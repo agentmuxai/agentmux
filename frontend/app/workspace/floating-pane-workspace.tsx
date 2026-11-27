@@ -1049,7 +1049,8 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
             pane,
             { tabId: sourceTabId, workspaceId: sourceWsId },
             { tabId: targetTabId, workspaceId: targetWsId },
-            { blockId: ghost.block_id, dir: ghost.dir },
+            // The middle of a pane (Center) joins its tabs; any other direction places the pane beside it.
+            { blockId: ghost.block_id, dir: ghost.dir, asTab: ghost.dir === 8 && !!ghost.block_id },
         );
         // After successful redock, source tab.blockids empties
         // → the auto-close watcher dismisses the floater.

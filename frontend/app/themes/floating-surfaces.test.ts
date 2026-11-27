@@ -73,7 +73,6 @@ const isFloating = (own: string): boolean => /position\s*:\s*(absolute|fixed)/.t
  * selector path, why]. A scrim or a tint over a pane is meant to show it through; a badge is a label, not a panel.
  */
 const NOT_A_SURFACE: [file: string, selector: string, why: string][] = [
-    ["app.scss", ".floating-redock-drop-placeholder", "a drop target's tint, meant to show the window under it"],
     ["element/blockstats.scss", ".block-stats-badge", "a dim readout label in a pane's corner, on its own tint, not a panel"],
     ["element/markdown.scss", ".am-media-enlarge", "an icon button over an image, tinted so it reads on any picture"],
     ["view/agent/agent-view.scss", ".pane-tab-strip", "pane chrome: the tab strip along a pane's edge, translucent on purpose"],
