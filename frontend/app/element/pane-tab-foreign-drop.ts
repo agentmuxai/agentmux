@@ -17,7 +17,6 @@ import { beginPillPlacement, dropPill, followPill, panePillZone, registerPillPan
 import { holdTabTearOff, tabTearOffOffered, tabTearOffShown } from "@/layout/lib/tabTearOff";
 import type { DropDirection } from "@/layout/lib/types";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
-import { edgeFlashArea } from "./drop-blink-clock";
 import { markLanded } from "./pane-tab-landing";
 import { createForeignHover } from "./pane-tab-foreign-hover";
 
@@ -321,8 +320,7 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
     const flashArea = (): number | undefined => {
         const r = flashEl?.getBoundingClientRect();
         if (!r) return undefined;
-        // A pane header flashes its two edge strips only; a strip used as its own drop zone, all of it.
-        return flashEl?.matches(PANE_HEADER_SELECTOR) ? edgeFlashArea(r.width, r.height) : r.width * r.height;
+        return r.width * r.height;
     };
     const {
         foreignHover,
@@ -354,9 +352,12 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             // class goes on imperatively, and comes off on cleanup: the header can outlive this strip.
             createEffect(() => {
                 highlightEl.classList.toggle("pane-header--foreign-hover", foreignHover());
-                highlightEl.classList.toggle("pane-header--no-blink", foreignHover() && flash() !== "blink");
+                highlightEl.classList.toggle("pane-header--no-blink", foreignHover() && flash() === "steady");
+                highlightEl.classList.toggle("pane-header--no-invert", foreignHover() && flash() === "plain");
             });
-            onCleanup(() => highlightEl.classList.remove("pane-header--foreign-hover", "pane-header--no-blink"));
+            onCleanup(() =>
+                highlightEl.classList.remove("pane-header--foreign-hover", "pane-header--no-blink", "pane-header--no-invert"),
+            );
         }
         const placement = createPillPlacement({
             body: props.bodyDrop,
