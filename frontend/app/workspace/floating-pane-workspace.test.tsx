@@ -602,12 +602,21 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
                 { blockId: "b1", members: ["b1"], activeBlockId: "b1" },
                 { tabId: "tab1", workspaceId: "ws1" },
                 { tabId: "tab9", workspaceId: "ws2" },
-                { blockId: "ghost-block", dir: 2 }
+                { blockId: "ghost-block", dir: 2, asTab: false }
             );
             const order = (m: { mock: { invocationCallOrder: number[] } }) => m.mock.invocationCallOrder[0];
             expect(order(h.api.windows.getFloatingRedockTarget)).toBeLessThan(
                 order(h.api.windows.clearFloatingRedockHover)
             );
+        });
+
+        it("floats on when the window holds no drop for it: the pointer was on none of its landing guides", async () => {
+            await armedDrag();
+            h.api.windows.getFloatingRedockTarget.mockResolvedValue({} as { block_id: string; dir: number });
+            release(700, 400);
+            await vi.waitFor(() => expect(h.api.windows.getFloatingRedockTarget).toHaveBeenCalledWith("main-1"));
+            await flush();
+            expect(h.redockFloaterPane).not.toHaveBeenCalled();
         });
 
         it("aborts when the cursor resolves to a different window than the armed target", async () => {
@@ -625,18 +634,13 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
             expect(h.redockFloaterPane).not.toHaveBeenCalled();
         });
 
-        it("docks with no ghost when no window was armed at release", async () => {
+        it("floats on where it was released when no landing guide was under the pointer", async () => {
             await armedDrag();
             h.arming.target.mockReturnValue(null);
             release();
-            await vi.waitFor(() => expect(h.redockFloaterPane).toHaveBeenCalledTimes(1));
+            await flush();
             expect(h.api.windows.getFloatingRedockTarget).not.toHaveBeenCalled();
-            expect(h.redockFloaterPane).toHaveBeenCalledWith(
-                { blockId: "b1", members: ["b1"], activeBlockId: "b1" },
-                { tabId: "tab1", workspaceId: "ws1" },
-                { tabId: "tab9", workspaceId: "ws2" },
-                { blockId: undefined, dir: undefined }
-            );
+            expect(h.redockFloaterPane).not.toHaveBeenCalled();
         });
 
         it("does nothing when the cursor is over no window", async () => {
