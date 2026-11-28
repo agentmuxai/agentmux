@@ -6,7 +6,7 @@ import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { beginPageCut } from "@/app/drag/page-cut-gate";
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
-import { usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
+import { usePaneOverlay, usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
 import { useModalLayer } from "@/element/modal-layer";
 import { BrainSpinner } from "@/app/element/BrainSpinner";
 import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
@@ -303,6 +303,19 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     );
 }
 
+/** The faded mark over a blank page. `data-pane-overlay` cuts it out of the native surface on Windows alone
+ *  (pane-overlay-auto.ts); `usePaneOverlay` does it on every platform, and the same rect registered twice on Windows is one
+ *  hole. It mounts only while the mark shows, so the hole is there for exactly as long. */
+function BlankPageLogo(): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
+    return (
+        <div class="browser-blank-logo" data-pane-overlay aria-hidden="true" ref={box}>
+            <EmptyPaneLogo />
+        </div>
+    );
+}
+
 /** What is drawn inside the page's placeholder: the empty state, the freeze snapshot, the sleep card, the loading overlay and the drag catcher. */
 function BrowserPageOverlays(props: {
     model: BrowserViewModel;
@@ -334,13 +347,11 @@ function BrowserPageOverlays(props: {
             </Show>
 
             {/* A blank page shows the faded AgentMux mark, as an empty Editor does. The page is a native surface above the DOM,
-                so this is tagged like the loading overlay below: pane-overlay-auto.ts cuts its rect out of the surface and the
-                pane's own background and mark show through. Decoration only: aria-hidden, no text, and the page itself (its
+                so it cuts its rect out of the surface (`BlankPageLogo`: tagged like the loading overlay below, and registered
+                explicitly because the tag works on Windows alone) and the pane's own background and mark show through. Decoration only: aria-hidden, no text, and the page itself (its
                 URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay. */}
             <Show when={props.blankLogo()}>
-                <div class="browser-blank-logo" data-pane-overlay aria-hidden="true">
-                    <EmptyPaneLogo />
-                </div>
+                <BlankPageLogo />
             </Show>
 
             {/* `data-pane-overlay`: pane-overlay-auto.ts finds the element and punches a hole through the

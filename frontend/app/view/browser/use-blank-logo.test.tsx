@@ -16,7 +16,12 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => 
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabId: () => "t1" }));
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: () => () => undefined }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: () => {} }));
-vi.mock("@/app/platform/pane-overlay", () => ({ usePaneOverlay: () => {} }));
+const overlay = vi.hoisted(() => ({ registered: [] as (() => HTMLElement | null | undefined)[] }));
+vi.mock("@/app/platform/pane-overlay", () => ({
+    usePaneOverlay: (getEl: () => HTMLElement | null | undefined) => {
+        overlay.registered.push(getEl);
+    },
+}));
 vi.mock("./use-pane-rect-sync", () => ({
     usePaneRectSync: () => ({ paneCreated: () => true, createPane: async () => {}, paneRect: () => null }),
 }));
@@ -34,6 +39,7 @@ import { BrowserViewComponent } from "./browser-view";
 import { BLANK_LOGO_HOLD_MS, isBlankPage, showBlankLogo, useBlankLogo } from "./use-blank-logo";
 
 beforeEach(() => {
+    overlay.registered.length = 0;
     window.api = makeTestHostApi({}, { nativeBrowserPane: true });
 });
 afterEach(() => {
@@ -215,6 +221,17 @@ describe("the mark in the browser view", () => {
         expect(el.textContent?.trim()).toBe("");
         expect(el.querySelector(".empty-pane-logo")).not.toBeNull();
         expect(el.querySelectorAll("a, button, input, [tabindex], [role]").length).toBe(0);
+    });
+
+    it("registers its box with the pane overlay on every platform, since the tag alone works on Windows only", () => {
+        const { mark } = mount("about:blank");
+        expect(overlay.registered.length).toBe(1);
+        expect(overlay.registered[0]()).toBe(mark());
+    });
+
+    it("registers nothing on a loaded page", () => {
+        mount("https://example.com/");
+        expect(overlay.registered.length).toBe(0);
     });
 
     it("is inside the page placeholder and absent on a loaded page", () => {
