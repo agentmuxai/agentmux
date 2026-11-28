@@ -283,18 +283,6 @@ impl StdoutReader {
 
         // Publish line as MPS blockfile event and write-through to FileStore
         // for persistent history (Phase 1.3).
-        //
-        // debug, not info: fires on EVERY output line a streaming agent
-        // produces — the single largest contributor (~27%) to an
-        // unrotated 406 MB launcher-log mirror on a real machine
-        // (SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29 P1). Default
-        // production filter is info, so this is now suppressed unless
-        // RUST_LOG=debug is set.
-        tracing::debug!(
-            block_id = %self.block_id_read,
-            line_len = line.len(),
-            "persistent stdout → blockfile"
-        );
         if let Some(ref broker) = self.broker_read {
             if outcome.release_parked_notices {
                 for notice in crate::backend::memory::delivery_state::take_parked_notices(&self.block_id_read) {
