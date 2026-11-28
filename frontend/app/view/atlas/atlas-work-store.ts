@@ -50,6 +50,7 @@ export function useAtlasWork(
     });
     return createMemo(() => {
         const who = agent();
-        return who?.blockId ? agentWork(who.blockId, facts(), tasks(), who) : null;
+        // A card with no pane still lists the tasks waiting for the agent: only the clone and held-task lookups need the pane.
+        return who ? agentWork(who.blockId, facts(), tasks(), who) : null;
     });
 }

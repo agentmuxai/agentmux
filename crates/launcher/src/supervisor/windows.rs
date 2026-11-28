@@ -69,7 +69,7 @@ async fn kill_wedged_srv(
     let dump = srv_wedge_dump(
         srv_child.id(),
         srv_child.raw_handle().and_then(crate::host_hang_dump::copy_handle),
-        crate::host_hang_dump::srv_wedge_prefix(dir_hash),
+        crate::host_hang_dump::srv_wedge_dir(dir_hash).zip(crate::host_hang_dump::srv_wedge_prefix(dir_hash)),
     );
     crate::srv_liveness::dump_then_kill(dump, crate::srv_liveness::WEDGE_DUMP_BUDGET, |dump_note| {
         log(&format!(
@@ -81,23 +81,24 @@ async fn kill_wedged_srv(
     .await;
 }
 
-/// A minidump of a wedged srv into `C:\CrashDumps\agentmuxsrv`, and its size. Takes ownership of
-/// `handle` (a copy of the one `CreateProcess` gave the launcher; srv refuses other openers) and closes it
-/// on every path. Dropping the future early (the caller's time budget) leaves the write to finish.
+/// A minidump of a wedged srv into the user's own dump folder (`host_hang_dump::srv_wedge_dir`: under
+/// `%LOCALAPPDATA%`, not a machine-wide folder), and its size. `target` is that folder and the dump's
+/// file-name prefix. Takes ownership of `handle` (a copy of the one `CreateProcess` gave the launcher;
+/// srv refuses other openers) and closes it on every path. Dropping the future early (the caller's
+/// time budget) leaves the write to finish; it never overlaps another dump (`write_srv_wedge_dump`).
 async fn srv_wedge_dump(
     pid: Option<u32>,
     handle: Option<usize>,
-    prefix: Option<String>,
+    target: Option<(std::path::PathBuf, String)>,
 ) -> Result<(std::path::PathBuf, u64), String> {
-    let (Some(pid), Some(prefix)) = (pid, prefix) else {
+    let (Some(pid), Some((dir, prefix))) = (pid, target) else {
         if let Some(h) = handle {
             crate::host_hang_dump::close_copy(h);
         }
-        return Err("srv pid or instance key unusable".to_string());
+        return Err("srv pid, dump folder or instance key unusable".to_string());
     };
     let written = tokio::task::spawn_blocking(move || {
-        let dir = std::path::Path::new(crate::host_hang_dump::SRV_WEDGE_DIR);
-        let out = crate::host_hang_dump::write_srv_wedge_dump(pid, handle, dir, &prefix);
+        let out = crate::host_hang_dump::write_srv_wedge_dump(pid, handle, &dir, &prefix);
         if let Some(h) = handle {
             crate::host_hang_dump::close_copy(h);
         }

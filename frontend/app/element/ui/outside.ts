@@ -25,6 +25,12 @@ export function outsideRoots(keep: Element): Element[] {
 /** How long, in ms, a frame spends on staged changes: one root always goes, more while it is under this. */
 export const STAGE_BUDGET_MS = 6;
 
+/**
+ * The most roots a frame switches. The time budget alone cannot bound the work: it measures `setAttribute`, and the
+ * restyle of a root's descendants happens after the loop, so many large subtrees could all switch in one frame.
+ */
+export const STAGE_MAX_ROOTS = 4;
+
 // What each root is to have, by attribute, and the order they were asked in.
 const wanted = new Map<Element, Map<string, boolean>>();
 let frame: number | undefined;
@@ -38,10 +44,11 @@ function apply(el: Element, attr: string, on: boolean): void {
 function run(): void {
     frame = undefined;
     const start = performance.now();
+    let done = 0;
     for (const [el, attrs] of wanted) {
         for (const [attr, on] of attrs) if (el.isConnected) apply(el, attr, on);
         wanted.delete(el);
-        if (performance.now() - start >= STAGE_BUDGET_MS) break;
+        if (++done >= STAGE_MAX_ROOTS || performance.now() - start >= STAGE_BUDGET_MS) break;
     }
     if (wanted.size > 0 && typeof requestAnimationFrame === "function") frame = requestAnimationFrame(run);
 }
