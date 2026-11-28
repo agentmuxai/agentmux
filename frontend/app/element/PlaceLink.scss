@@ -8,7 +8,7 @@
     color: var(--link-color);
     text-decoration: underline;
     text-underline-offset: 2px;
-    cursor: pointer;
+    // The hand pointer is the app-wide rule for every link (app.scss, cursor layer).
 
     &:hover {
         text-decoration-thickness: 2px;
