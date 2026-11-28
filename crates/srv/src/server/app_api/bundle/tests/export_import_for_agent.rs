@@ -1345,71 +1345,62 @@ async fn an_agent_scoped_export_takes_the_hint_from_the_agent_not_the_bundle() {
 }
 
 // docs/specs/SPEC_AGENT_IDENTITY_HISTORY_PERSISTENCE_PROTOCOL_2026_08_16.md
-// §3.3 — bundle.export_for_agent_with_history.
+// §3.3 — bundle.export_for_agent_with_history, which carries the history store's compact form
+// (docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md §3, the bundle export row).
 
 mod with_history_tests {
     use super::*;
-    use crate::backend::history::adapter::{DiscoveredFile, HistoryAdapter, HistoryError, HistorySession, SessionMeta};
-    use crate::backend::history::index::SessionIndex;
-    use crate::backend::history::HistoryService;
+    use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+    use std::collections::HashMap;
+    use std::sync::Arc;
 
-    /// Tags every discovered file with a fixed identity_id -- enough to
-    /// exercise the agent_id -> identity_id -> sessions chain without a
-    /// real filesystem scan.
-    struct MockAdapter {
-        files: Vec<DiscoveredFile>,
-        identity_id: String,
-    }
-    impl HistoryAdapter for MockAdapter {
-        fn provider(&self) -> &str {
-            "mock"
-        }
-        fn discover_files(&self) -> Result<Vec<DiscoveredFile>, HistoryError> {
-            Ok(self.files.iter().map(|f| DiscoveredFile { file_path: f.file_path.clone(), mtime_ms: f.mtime_ms }).collect())
-        }
-        fn extract_meta(&self, file_path: &str) -> Result<Option<SessionMeta>, HistoryError> {
-            let id = std::path::Path::new(file_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            Ok(Some(SessionMeta {
-                session_id: id,
-                file_path: file_path.to_string(),
-                provider: "mock".to_string(),
-                model: String::new(),
-                slug: String::new(),
-                working_directory: "/proj".to_string(),
-                created_at: 0,
-                modified_at: 0,
-                message_count: 0,
-                first_user_message: String::new(),
-                file_size_bytes: 0,
-                git_branch: String::new(),
-                total_tokens: 0,
-                subagent_count: 0,
-                identity_id: self.identity_id.clone(),
-                starts_undated: false,
-            }))
-        }
-        fn parse_file(&self, _: &str) -> Result<Option<HistorySession>, HistoryError> {
-            Ok(None)
-        }
+    fn put(store: &FileStore, zone: &str, name: &str, body: &str) {
+        let meta: FileMeta = HashMap::new();
+        store.make_file(zone, name, meta, FileOpts::default()).unwrap();
+        store.write_file(zone, name, body.as_bytes()).unwrap();
     }
 
-    fn link_agent_to_identity(state: &AppState, agent_id: &str, account_id: &str) {
+    fn user(text: &str) -> String {
+        json!({ "type": "user", "session_id": "s", "message": { "role": "user", "content": text } }).to_string()
+    }
+
+    fn fragment(text: &str) -> String {
+        let event = json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } });
+        json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }).to_string()
+    }
+
+    fn message_start(id: &str) -> String {
+        let event = json!({ "type": "message_start", "message": { "id": id, "role": "assistant", "content": [] } });
+        json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }).to_string()
+    }
+
+    fn block_start() -> String {
+        let event = json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } });
+        json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }).to_string()
+    }
+
+    fn assistant(id: &str, text: &str) -> String {
+        json!({ "type": "assistant", "session_id": "s", "message": { "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }] } }).to_string()
+    }
+
+    fn setup() -> AppState {
+        let state = test_state();
+        let config_dir = tempfile::tempdir().unwrap();
+        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
+        make_bundle(&state, "bundle-1", "Be helpful.");
         state
-            .id_store
-            .identity_upsert(&crate::backend::storage::store::IdentityAccount {
-                id: account_id.to_string(),
-                name: format!("claude-{account_id}"),
-                provider: "claude".to_string(),
-                kind: "pat".to_string(),
-                display_name: String::new(),
-                secret_ref: crate::backend::storage::store::SecretRef::OAuthConfigDir { dir: String::new() },
-                context: serde_json::json!({}),
-                status: "unknown".to_string(),
-                created_at: 0,
-                updated_at: 0,
-            })
-            .unwrap();
-        state.id_store.agent_identity_link(agent_id, account_id, "claude").unwrap();
+    }
+
+    async fn export(state: &AppState, transcripts: Option<Arc<FileStore>>) -> BundleExportWithHistoryResponse {
+        bundle_export_for_agent_with_history_impl(
+            state.id_store.clone(),
+            state.identity_store.clone(),
+            &state.mstore,
+            transcripts,
+            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
+        )
+        .await
+        .unwrap()
     }
 
     fn unzip_paths(zip_base64: &str) -> Vec<String> {
@@ -1419,260 +1410,143 @@ mod with_history_tests {
         (0..archive.len()).map(|i| archive.by_index(i).unwrap().name().to_string()).collect()
     }
 
-    /// The `armory.json` manifest out of an exported zip.
-    fn unzip_manifest(zip_base64: &str) -> serde_json::Value {
+    /// The text of the file in an exported zip whose path ends with `suffix`.
+    fn unzip_file(zip_base64: &str, suffix: &str) -> String {
         use base64::Engine as _;
         use std::io::Read as _;
         let bytes = base64::engine::general_purpose::STANDARD.decode(zip_base64).unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let name = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().to_string())
-            .find(|n| n.ends_with("bundle.json"))
-            .expect("export must contain bundle.json");
+            .find(|n| n.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no file ending {suffix} in the archive"));
         let mut content = String::new();
         archive.by_name(&name).unwrap().read_to_string(&mut content).unwrap();
-        serde_json::from_str(&content).unwrap()
+        content
+    }
+
+    /// The `bundle.json` manifest out of an exported zip.
+    fn unzip_manifest(zip_base64: &str) -> serde_json::Value {
+        serde_json::from_str(&unzip_file(zip_base64, "bundle.json")).unwrap()
     }
 
     #[tokio::test]
-    async fn includes_the_agents_sessions_alongside_the_normal_bundle_files() {
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        link_agent_to_identity(&state, "agent-1", "acct-mine");
+    async fn includes_the_agents_conversation_alongside_the_normal_bundle_files() {
+        let state = setup();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
+        put(&store, "agent:agent-1:current", "output", &format!("{}\n{}\n", user("now"), assistant("m1", "hi")));
+        put(&store, "agent:agent-1:archive:300", "output", &format!("{}\n", user("before")));
+        put(&store, "agent:agent-2:current", "output", &format!("{}\n", user("someone else's")));
 
-        let session_dir = tempfile::tempdir().unwrap();
-        let session_path = session_dir.path().join("sess-1.jsonl");
-        std::fs::write(&session_path, "{\"role\":\"user\"}\n").unwrap();
+        let result = export(&state, Some(store)).await;
 
-        let index = SessionIndex::with_isolated_roots(
-            vec![Box::new(MockAdapter {
-                files: vec![DiscoveredFile { file_path: session_path.to_string_lossy().into_owned(), mtime_ms: 1 }],
-                identity_id: "acct-mine".to_string(),
-            })],
-            vec![session_dir.path().to_path_buf()],
-        );
-        let history_service = HistoryService::from_index(index);
-
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(history_service),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.history_session_count, 1);
+        assert_eq!(result.history_session_count, 2);
         let paths = unzip_paths(&result.zip_base64);
         assert!(paths.iter().any(|p| p.ends_with("instructions/AGENTS.md")), "base bundle files must still be present: {paths:?}");
-        assert!(paths.iter().any(|p| p.ends_with("history/mock/sess-1.jsonl")), "session must be included under history/: {paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("history/current.jsonl")), "{paths:?}");
+        assert!(paths.iter().any(|p| p.ends_with("history/archive-300.jsonl")), "{paths:?}");
+        assert!(unzip_file(&result.zip_base64, "history/current.jsonl").contains("\"hi\""));
+        assert!(!unzip_file(&result.zip_base64, "history/current.jsonl").contains("someone else"), "another agent's conversation must not ride along");
 
-        // SPEC_INSTRUCTION_AND_MEMORY_PORTABILITY_2026_09_09.md §3.5: the
-        // files above were in the archive but invisible to anything reading
-        // components.* to learn what the archive holds.
-        let manifest = unzip_manifest(&result.zip_base64);
+        // SPEC_INSTRUCTION_AND_MEMORY_PORTABILITY_2026_09_09.md §3.5: the files above are registered in the manifest too.
         assert_eq!(
-            manifest["components"]["history"],
-            json!(["history/mock/sess-1.jsonl"]),
+            unzip_manifest(&result.zip_base64)["components"]["history"],
+            json!(["history/current.jsonl", "history/archive-300.jsonl"]),
             "history must be registered in the manifest, not just zipped"
+        );
+        assert!(
+            result.warnings.iter().any(|w| w.contains("contains the agent's conversation")),
+            "the export must say it holds the conversation: {:?}",
+            result.warnings
         );
     }
 
     #[tokio::test]
-    async fn an_exported_session_holds_no_value_srv_holds_secret() {
-        use base64::Engine as _;
-        use std::io::Read as _;
+    async fn the_export_holds_the_compact_form_not_the_streamed_fragments() {
+        let state = setup();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
+        let body = [user("hello"), message_start("m1"), block_start(), fragment("h"), fragment("i"), assistant("m1", "hi")].join("\n") + "\n";
+        put(&store, "agent:agent-1:current", "output", &body);
+
+        let result = export(&state, Some(store)).await;
+
+        let text = unzip_file(&result.zip_base64, "history/current.jsonl");
+        assert!(!text.contains("stream_event"), "{text}");
+        assert_eq!(text.lines().count(), 2, "{text}");
+    }
+
+    /// No provider session file is read or included, whatever the machine holds (SPEC_HISTORY_COMPACT_FORM_ONLY §3).
+    #[tokio::test]
+    async fn no_provider_session_file_is_included() {
+        let state = setup();
+        let provider_dir = tempfile::tempdir().unwrap();
+        std::fs::write(provider_dir.path().join("sess-1.jsonl"), "{\"role\":\"user\",\"out\":\"provider-copy-canary\"}\n").unwrap();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
+        put(&store, "agent:agent-1:current", "output", &format!("{}\n", user("hello")));
+
+        let result = export(&state, Some(store)).await;
+
+        let paths = unzip_paths(&result.zip_base64);
+        for path in paths.iter().filter(|p| p.contains("/history/")) {
+            assert!(path.ends_with("/history/current.jsonl") || path.contains("/history/archive-"), "only the store's sessions: {path}");
+        }
+        assert!(!unzip_file(&result.zip_base64, "history/current.jsonl").contains("provider-copy-canary"));
+    }
+
+    #[tokio::test]
+    async fn an_exported_conversation_holds_no_value_srv_holds_secret() {
         let value = "canary-export-8863-PqRs";
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        link_agent_to_identity(&state, "agent-1", "acct-mine");
-        let session_dir = tempfile::tempdir().unwrap();
-        let session_path = session_dir.path().join("sess-1.jsonl");
-        std::fs::write(&session_path, format!("{{\"role\":\"user\",\"out\":\"env {value}\"}}\n")).unwrap();
+        let state = setup();
         crate::backend::transcript::withhold::register(value);
-        let index = SessionIndex::with_isolated_roots(
-            vec![Box::new(MockAdapter {
-                files: vec![DiscoveredFile { file_path: session_path.to_string_lossy().into_owned(), mtime_ms: 1 }],
-                identity_id: "acct-mine".to_string(),
-            })],
-            vec![session_dir.path().to_path_buf()],
-        );
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(HistoryService::from_index(index)),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
+        put(&store, "agent:agent-1:current", "output", &format!("{}\n", user(&format!("env {value}"))));
+
+        let result = export(&state, Some(store)).await;
+
         assert_eq!(result.history_session_count, 1);
-        let bytes = base64::engine::general_purpose::STANDARD.decode(&result.zip_base64).unwrap();
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
-        let name = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
-            .find(|n| n.ends_with("history/mock/sess-1.jsonl"))
-            .unwrap();
-        let mut content = String::new();
-        archive.by_name(&name).unwrap().read_to_string(&mut content).unwrap();
+        let content = unzip_file(&result.zip_base64, "history/current.jsonl");
         assert!(!content.contains(value), "a value reached the archive: {content}");
         assert!(content.contains(crate::backend::transcript::withhold::MARK), "{content}");
     }
 
     #[tokio::test]
-    async fn omits_the_history_component_when_no_session_was_included() {
+    async fn omits_the_history_component_when_no_conversation_was_included() {
         // Absence already means "none"; an empty array would assert
         // "this archive has an empty history", which is a different claim.
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        // No identity link -> no sessions discovered.
+        let state = setup();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
 
-        let index = SessionIndex::with_isolated_roots(vec![], vec![]);
-        let history_service = HistoryService::from_index(index);
-
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(history_service),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
+        let result = export(&state, Some(store)).await;
 
         assert_eq!(result.history_session_count, 0);
+        let paths = unzip_paths(&result.zip_base64);
+        assert!(!paths.iter().any(|p| p.contains("/history/")), "no history/ entries when the store has none: {paths:?}");
         let manifest = unzip_manifest(&result.zip_base64);
-        assert!(
-            manifest["components"].get("history").is_none(),
-            "no sessions must leave the history component absent: {}",
-            manifest["components"]
-        );
+        assert!(manifest["components"].get("history").is_none(), "{}", manifest["components"]);
+        assert!(!result.warnings.iter().any(|w| w.contains("contains the agent's conversation")), "{:?}", result.warnings);
     }
 
     #[tokio::test]
-    async fn succeeds_with_zero_sessions_when_the_agent_has_no_linked_identity() {
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        // No link_agent_to_identity call -- agent has no bound account.
+    async fn an_empty_session_is_not_a_conversation() {
+        let state = setup();
+        let store = Arc::new(FileStore::open_in_memory().unwrap());
+        put(&store, "agent:agent-1:current", "output", "");
 
-        let history_service = HistoryService::from_index(SessionIndex::with_isolated_roots(vec![], vec![]));
-
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(history_service),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
+        let result = export(&state, Some(store)).await;
 
         assert_eq!(result.history_session_count, 0);
-        let paths = unzip_paths(&result.zip_base64);
-        assert!(!paths.iter().any(|p| p.contains("history/")), "no history/ entries when nothing is linked: {paths:?}");
     }
 
     #[tokio::test]
-    async fn warns_and_continues_when_a_transcript_file_cannot_be_read() {
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        link_agent_to_identity(&state, "agent-1", "acct-mine");
+    async fn warns_and_continues_when_the_history_store_is_not_available() {
+        let state = setup();
 
-        // Points at a file that will never exist on disk.
-        let missing_path = std::env::temp_dir().join("amx-nonexistent-session-xyz.jsonl");
-        let index = SessionIndex::with_isolated_roots(
-            vec![Box::new(MockAdapter {
-                files: vec![DiscoveredFile { file_path: missing_path.to_string_lossy().into_owned(), mtime_ms: 1 }],
-                identity_id: "acct-mine".to_string(),
-            })],
-            vec![],
-        );
-        // Note: refresh() would normally skip a file it can't stat via
-        // discover_files' own is_dir/exists checks in the real adapter,
-        // but MockAdapter unconditionally reports it as discovered so
-        // extract_meta -- and therefore the export's own read -- is what
-        // actually exercises the missing-file path here.
-        let history_service = HistoryService::from_index(index);
+        let result = export(&state, None).await;
 
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(history_service),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.history_session_count, 0, "unreadable session must not count as included");
-        let warnings = &result.warnings;
-        assert!(
-            warnings.iter().any(|w| w.contains("failed to read session")),
-            "must warn about the unreadable session: {warnings:?}"
-        );
-    }
-
-    // reagentx P1 on PR #2613: an oversized transcript must be skipped
-    // (never truncated -- a partial JSONL file can fail or misparse on
-    // the receiving end) and warned about, not silently included or
-    // read into memory unbounded.
-    #[tokio::test]
-    async fn skips_and_warns_on_a_transcript_over_the_size_limit() {
-        let state = test_state();
-        let config_dir = tempfile::tempdir().unwrap();
-        make_agent(&state, "agent-1", "/work/proj", config_dir.path());
-        make_bundle(&state, "bundle-1", "Be helpful.");
-        link_agent_to_identity(&state, "agent-1", "acct-mine");
-
-        let session_dir = tempfile::tempdir().unwrap();
-        let oversized_path = session_dir.path().join("sess-huge.jsonl");
-        {
-            // Sparse file -- claims MAX_HISTORY_SESSION_FILE_SIZE_BYTES + 1
-            // bytes via metadata without actually writing/allocating
-            // that much, matching read_abf_file_path's own sparse-file
-            // test technique above.
-            let file = std::fs::File::create(&oversized_path).unwrap();
-            file.set_len(MAX_HISTORY_SESSION_FILE_SIZE_BYTES + 1).unwrap();
-        }
-
-        let index = SessionIndex::with_isolated_roots(
-            vec![Box::new(MockAdapter {
-                files: vec![DiscoveredFile { file_path: oversized_path.to_string_lossy().into_owned(), mtime_ms: 1 }],
-                identity_id: "acct-mine".to_string(),
-            })],
-            vec![session_dir.path().to_path_buf()],
-        );
-        let history_service = HistoryService::from_index(index);
-
-        let result = bundle_export_for_agent_with_history_impl(
-            state.id_store.clone(),
-            state.identity_store.clone(),
-            &state.mstore,
-            std::sync::Arc::new(history_service),
-            ExportForAgentWithHistoryReq { bundle_id: "bundle-1".to_string(), agent_id: "agent-1".to_string() },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.history_session_count, 0, "oversized session must not count as included");
+        assert_eq!(result.history_session_count, 0);
+        assert!(result.warnings.iter().any(|w| w.contains("history store is not available")), "{:?}", result.warnings);
         let paths = unzip_paths(&result.zip_base64);
-        assert!(!paths.iter().any(|p| p.contains("sess-huge")), "oversized session must not be in the zip: {paths:?}");
-        let warnings = &result.warnings;
-        assert!(
-            warnings.iter().any(|w| w.contains("exceeds") && w.contains("sess-huge")),
-            "must warn about the size limit: {warnings:?}"
-        );
+        assert!(paths.iter().any(|p| p.ends_with("instructions/AGENTS.md")), "the base bundle is still exported: {paths:?}");
     }
 
     // reagentx P1, third review round: a per-session cap alone doesn't
