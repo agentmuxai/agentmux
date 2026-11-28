@@ -785,6 +785,7 @@ async fn watch(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
             "agent": agent,
             "max_lines": args.get("max_lines").and_then(Value::as_u64),
             "after": args.get("after").and_then(Value::as_u64),
+            "gen": str_arg(args, "gen"),
             "wait_seconds": wait,
         }))
         .send()
