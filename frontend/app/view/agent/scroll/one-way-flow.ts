@@ -101,6 +101,12 @@ export class OneWayFlow {
      * above it must still be caught.
      */
     private baseline: Map<string, number> | null = null;
+    /**
+     * The scrollTop the baseline's tops were taken at, kept current by every write and every user scroll. Between two
+     * observations the rows move only by scrolling (anything that resizes or moves a row is an observation), so a scroll
+     * shifts the whole baseline by its distance, with no read of the rows.
+     */
+    private baselineScrollTop = 0;
     private lastWidth = -1;
     /** The scroller's clientHeight at the last observation: a change is a resize, which lands at the bottom at once. */
     private lastHeight = -1;
@@ -178,7 +184,7 @@ export class OneWayFlow {
             el.scrollTop = target;
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
-        this.baseline = this.readAllTops(el);
+        this.rebaseline(el, el.scrollTop); // perf:allow-layout-read — user-initiated jump
     }
 
     /**
@@ -219,7 +225,7 @@ export class OneWayFlow {
             el.scrollTop = target;
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
-        this.baseline = this.readAllTops(el);
+        this.rebaseline(el, el.scrollTop); // perf:allow-layout-read — once, when the pane is shown
     }
 
     /** `/clear` or a fresh session in the pane: nothing to compare against. */
@@ -239,7 +245,10 @@ export class OneWayFlow {
         if (!el) return false;
         this.follower.stop();
         const movedUp = geo.scrollTop < this.follower.position - 1;
-        this.baseline = this.readAllTops(el);
+        // A scroll moves every row by the same distance, so the record shifts with it: no read of the rows, which is
+        // a forced layout whenever the content changed since the last frame (a user scroll batch comes every frame).
+        if (this.baseline) this.shiftBaseline(geo.scrollTop);
+        else this.rebaseline(el, geo.scrollTop);
         return movedUp && this.host.following();
     }
 
@@ -278,6 +287,8 @@ export class OneWayFlow {
             return;
         }
         let live = el.scrollTop; // perf:allow-layout-read — ResizeObserver callback (layout clean)
+        let rows: Map<string, { top: number; bottom: number }> | null = null;
+        let settledTop = live; // the scrollTop in effect after this observation (a snap lands during the follower's update)
         const sh = el.scrollHeight; // perf:allow-layout-read — ResizeObserver callback (layout clean)
         // A pane resize or a zoom is the user's own change (spec §1): it lands at the true
         // bottom at once. A first observation has nothing to compare against.
@@ -303,13 +314,17 @@ export class OneWayFlow {
             }
             this.lastGeo = { scrollHeight: sh, clientHeight: ch };
             this.follower.update(live, sh - ch, ch);
+            settledTop = this.follower.position;
         } else if (this.active()) {
             let wanted = live;
+            // One read of the rows for this observation: the comparison below and the record for the next one both
+            // come from it (our own write only shifts every row by the same distance).
+            rows = this.readRows(el);
             if (this.baseline) {
                 // Only rows on screen now count. A row that moved down and is
                 // on screen now was on screen before too, so this is exactly the
                 // set that can show a downward move.
-                const d = largestDownwardMove(this.baseline, this.readOnScreen(el, ch));
+                const d = largestDownwardMove(this.baseline, onScreenTops(rows, ch));
                 if (d > 0) {
                     // Growth made room for the scroll back, so it can reach `d`. A
                     // shrink (or a taller scroller) did not: the rows stay where the
@@ -320,11 +335,14 @@ export class OneWayFlow {
                     if (wanted > live) this.host.note?.(`comp:${Math.round(wanted - live)}`);
                 }
             }
+            const before = live;
             if (wanted > live + MOVE_EPSILON_PX) {
                 el.scrollTop = wanted;
                 live = el.scrollTop; // perf:allow-layout-read — after the write: one layout, inside the RO callback
                 this.host.wrote({ scrollTop: live, scrollHeight: sh, clientHeight: ch });
             }
+            this.baseline = topsShiftedBy(rows, live - before);
+            this.baselineScrollTop = live;
             // The geometry any write from here reports.
             this.lastGeo = { scrollHeight: sh, clientHeight: ch };
             this.follower.update(live, sh - ch, ch);
@@ -337,7 +355,7 @@ export class OneWayFlow {
             if (this.host.following()) this.recheckSoon();
         }
         this.lastGeo = { scrollHeight: sh, clientHeight: ch };
-        this.baseline = this.readAllTops(el);
+        if (!rows) this.rebaseline(el, settledTop);
         this.host.observed?.({ scrollTop: live, scrollHeight: sh, clientHeight: ch });
     }
 
@@ -364,6 +382,7 @@ export class OneWayFlow {
         el.scrollTop = top;
         // Our own move: shift the record, so it is never mistaken for content moving.
         if (this.baseline) for (const [k, v] of this.baseline) this.baseline.set(k, v - delta);
+        this.baselineScrollTop = top;
         this.host.wrote({ scrollTop: top, ...this.lastGeo });
     }
 
@@ -392,19 +411,35 @@ export class OneWayFlow {
         return out;
     }
 
-    /** Tops of the rows on screen now. */
-    private readOnScreen(el: HTMLElement, clientHeight: number): Map<string, number> {
-        const out = new Map<string, number>();
-        for (const [id, r] of this.readRows(el)) if (r.bottom > 0 && r.top < clientHeight) out.set(id, r.top);
-        return out;
+    /** The record for the next comparison, read now: every mounted row's top, with the scrollTop it was taken at. */
+    private rebaseline(el: HTMLElement, scrollTop: number): void {
+        this.baseline = topsShiftedBy(this.readRows(el), 0);
+        this.baselineScrollTop = scrollTop;
     }
 
-    /** The record for the next comparison: every mounted row's top. */
-    private readAllTops(el: HTMLElement): Map<string, number> {
-        const out = new Map<string, number>();
-        for (const [id, r] of this.readRows(el)) out.set(id, r.top);
-        return out;
+    /** The scroller moved to `scrollTop` with nothing else changing: every row moved the same distance. */
+    private shiftBaseline(scrollTop: number): void {
+        const moved = scrollTop - this.baselineScrollTop;
+        this.baselineScrollTop = scrollTop;
+        if (moved === 0 || !this.baseline) return;
+        for (const [k, v] of this.baseline) this.baseline.set(k, v - moved);
     }
+}
+
+type RowBoxes = ReadonlyMap<string, { top: number; bottom: number }>;
+
+/** Tops of the rows on screen (below the scroller's top edge, above its bottom edge). Pure. */
+export function onScreenTops(rows: RowBoxes, clientHeight: number): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const [id, r] of rows) if (r.bottom > 0 && r.top < clientHeight) out.set(id, r.top);
+    return out;
+}
+
+/** Every row's top, moved up by `moved` (the distance the scroller moved down since the rows were read). Pure. */
+export function topsShiftedBy(rows: RowBoxes, moved: number): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const [id, r] of rows) out.set(id, r.top - moved);
+    return out;
 }
 
 /**
