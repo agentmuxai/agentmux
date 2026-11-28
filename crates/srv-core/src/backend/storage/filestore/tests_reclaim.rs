@@ -273,3 +273,28 @@ fn a_new_shared_store_gives_freed_pages_back_by_itself_and_an_existing_one_is_le
     let (old, _) = store_with_free_pages(dir.path());
     assert_eq!(FileStore::open_global_transcripts(&old).unwrap().page_stats().unwrap().3, 0, "an existing store is not changed by opening it");
 }
+
+#[test]
+fn the_original_a_reclaim_replaces_is_overwritten_before_it_is_unlinked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store_with_free_pages(dir.path());
+    let paths = Paths::for_db(&path);
+    super::erase::seen::take();
+    reclaim::request(&path, "test", 1).unwrap();
+    let Outcome::Done(_) = reclaim::run_at_start(&path, alone, 2) else { panic!("expected Done") };
+    assert!(!paths.pre.exists() && !paths.new.exists());
+    let erased = super::erase::seen::take();
+    assert!(erased.iter().any(|(p, size, zeroed)| p == &paths.pre && *size > 0 && *zeroed), "the original: {erased:?}");
+    assert!(erased.iter().all(|e| e.2), "every erased file read back as zeros: {erased:?}");
+}
+
+#[test]
+fn a_finished_swap_overwrites_the_original_it_drops() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store_with_free_pages(dir.path());
+    let paths = Paths::for_db(&path);
+    copy_store(&path, &paths.pre);
+    super::erase::seen::take();
+    assert_eq!(reclaim::recover(&paths), Recovered::Finished);
+    assert!(super::erase::seen::take().iter().any(|e| e.0 == paths.pre && e.2));
+}
