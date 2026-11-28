@@ -57,6 +57,17 @@ pub struct SwapPlan<'a> {
     /// The most bytes appended to the old file since the build read it that the swap copies. More
     /// than this returns [`SwapOutcome::Behind`] and the worker reads on.
     pub max_tail: i64,
+    /// Where the receive times of the copied tail are: the old sidecar and the byte of it the worker
+    /// has read up to. Its records for the copied lines move to their new offsets; with none, one
+    /// record at the first copied line says it was seen at the swap.
+    pub stamps: Option<SwapStamps<'a>>,
+}
+
+/// The old receive-time sidecar, for the lines the swap copies.
+#[derive(Debug, Clone, Copy)]
+pub struct SwapStamps<'a> {
+    pub old: &'a str,
+    pub read_to: i64,
 }
 
 /// How a swap ended. Everything but `Swapped` changes nothing.
@@ -75,6 +86,31 @@ pub enum SwapOutcome {
 }
 
 impl FileStore {
+    /// Delete `names` of a zone in one transaction, unless the first of them was written to within
+    /// `fresh_ms` (a build another pass is still making). Returns whether they are gone, which is
+    /// the case when they were deleted or were not there.
+    #[track_caller]
+    pub fn discard_unless_fresh(&self, zone_id: &str, names: &[&str], fresh_ms: i64) -> Result<bool, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let gone = self.write_txn(|tx| {
+            if let Some(first) = names.first() {
+                if let Some(row) = super::counter::read_row(tx, zone_id, first)? {
+                    if now - row.modts < fresh_ms {
+                        return Ok(false);
+                    }
+                }
+            }
+            for name in names {
+                delete_rows(tx, zone_id, name)?;
+            }
+            Ok(true)
+        })?;
+        if gone {
+            self.forget_cached(zone_id, names);
+        }
+        Ok(gone)
+    }
+
     /// Swap a built `next` file in for `name` in one transaction (see the module doc).
     #[track_caller]
     pub fn swap_in_next(&self, zone_id: &str, base: &SwapBase, plan: &SwapPlan<'_>) -> Result<SwapOutcome, StoreError> {
@@ -111,12 +147,10 @@ impl FileStore {
                     return Ok(SwapOutcome::Behind { old_size: old.size });
                 }
                 let (pos, _) = Self::append_in_tx(tx, zone_id, plan.next, &bytes, AppendMode::Lines, now)?;
-                // The copied lines take the time they were seen to, to the second, from now: their
-                // own records go with the old sidecar. One record is enough for a few lines.
                 if let Some(rename) = plan.renames.iter().find(|r| r.to.ends_with(".tsidx")) {
+                    let stamps = tail_stamps(tx, zone_id, plan.stamps, base.size, &bytes, pos.offset, now)?;
                     ensure_counted_file(tx, zone_id, rename.from, now, &opts_json)?;
-                    let stamp = format!("{{\"off\":{},\"ms\":{now}}}\n", pos.offset.max(0));
-                    Self::append_in_tx(tx, zone_id, rename.from, stamp.as_bytes(), AppendMode::Raw, now)?;
+                    Self::append_in_tx(tx, zone_id, rename.from, stamps.as_bytes(), AppendMode::Raw, now)?;
                 }
             }
             // Deletes first, then renames: a rename onto a name that still exists would collide.
@@ -149,6 +183,56 @@ impl FileStore {
         }
         Ok(outcome)
     }
+}
+
+/// The receive-time records for the lines copied across: the old sidecar's records from `read_to`
+/// that fall in the copied bytes, moved to the offset their line has in the new file (the last
+/// record of each line wins); one record at the first copied line, at `now`, when there are none.
+/// `tail` holds the bytes copied, which began at `old_at` in the old file and now start at `new_at`.
+fn tail_stamps(
+    tx: &rusqlite::Transaction<'_>,
+    zone_id: &str,
+    stamps: Option<SwapStamps<'_>>,
+    old_at: i64,
+    tail: &[u8],
+    new_at: i64,
+    now: i64,
+) -> Result<String, StoreError> {
+    // Where each counted line of the tail starts, in the old file and in the new one (blank lines go).
+    let mut starts: Vec<(i64, i64)> = Vec::new();
+    let (mut old_off, mut new_off) = (old_at, new_at.max(0));
+    for raw in tail.split_inclusive(|b| *b == b'\n') {
+        let line = raw.strip_suffix(b"\n").unwrap_or(raw);
+        if !super::lines::is_blank_line(line) {
+            starts.push((old_off, new_off));
+            new_off += raw.len() as i64;
+        }
+        old_off += raw.len() as i64;
+    }
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    if let Some(SwapStamps { old, read_to }) = stamps {
+        let size = super::counter::read_row(tx, zone_id, old)?.map_or(0, |r| r.size);
+        if read_to >= 0 && size > read_to {
+            let raw = super::counter::read_bytes_exact(tx, zone_id, old, read_to, size - read_to)?.unwrap_or_default();
+            for line in String::from_utf8_lossy(&raw).lines() {
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+                let (Some(off), Some(ms)) = (v.get("off").and_then(|v| v.as_i64()), v.get("ms").and_then(|v| v.as_i64())) else { continue };
+                if off < old_at {
+                    continue;
+                }
+                let i = starts.partition_point(|s| s.0 <= off);
+                let Some(&(_, at)) = i.checked_sub(1).and_then(|i| starts.get(i)) else { continue };
+                match out.last_mut() {
+                    Some(last) if last.0 == at => last.1 = ms,
+                    _ => out.push((at, ms)),
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push((starts.first().map_or(new_at.max(0), |s| s.1), now));
+    }
+    Ok(out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}\n")).collect())
 }
 
 /// An empty counted file if `name` is missing, as `make_file` makes one.

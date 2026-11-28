@@ -599,8 +599,23 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>) {
             if !policy.enabled {
                 return;
             }
+            // The pass stops between windows when the setting is turned off while it runs. (A quit ends
+            // the process; a swap is one transaction, so a pass cut off there leaves the old file.)
             let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let watcher = {
+                let (config, stop) = (Arc::clone(&config), Arc::clone(&stop));
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                        if !backend::transcript::migrate_run::Policy::from_extra(&config.get_settings().extra).enabled {
+                            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                })
+            };
             let ran = tokio::task::spawn_blocking(move || backend::transcript::migrate_run::pass_global(&policy, &stop)).await;
+            watcher.abort();
             match ran {
                 Ok(Some(summary)) => tracing::info!(?summary, "history compact migration pass complete"),
                 Ok(None) => tracing::debug!("history compact migration skipped: no global transcript store"),

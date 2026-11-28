@@ -303,3 +303,36 @@ fn a_pass_over_the_store_takes_each_agent_zone_and_survives_one_that_fails() {
     let size = fs.line_state("block-1", "output").unwrap().unwrap().size;
     assert!(String::from_utf8(fs.read_bytes_db("block-1", "output", 0, size).unwrap()).unwrap().contains("stream_event"));
 }
+
+#[test]
+fn the_live_window_keeps_its_receive_times() {
+    let mut old = old_transcript(2);
+    old.extend([init(), user("still going")]);
+    old.extend(fragments("live", "half an answer"));
+    let fs = store(&old);
+    let mut at = 0;
+    let mut stamps = String::new();
+    let mut live_user = 0;
+    for (i, l) in old.iter().enumerate() {
+        if l.contains("still going") {
+            live_user = at;
+        }
+        stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 1000 + i));
+        at += l.len() + 1;
+    }
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output.tsidx", stamps.as_bytes()).unwrap();
+    let before_tail = text(&fs, "output")[..live_user].to_string();
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let new_text = text(&fs, "output");
+    let start = new_text.find("still going").map(|p| new_text[..p].rfind('\n').map_or(0, |n| n + 1)).unwrap();
+    assert!(start < before_tail.len(), "the earlier turns shrank");
+    let new_stamps = text(&fs, "output.tsidx");
+    let live_ms = 1000 + old.iter().position(|l| l.contains("still going")).unwrap();
+    assert!(new_stamps.contains(&format!("{{\"off\":{start},\"ms\":{live_ms}}}")), "{new_stamps}");
+    // Every record points at the start of a line.
+    for l in new_stamps.lines() {
+        let off = serde_json::from_str::<Value>(l).unwrap()["off"].as_u64().unwrap() as usize;
+        assert!(off == 0 || new_text.as_bytes()[off - 1] == b'\n', "{l}");
+    }
+}

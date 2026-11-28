@@ -26,7 +26,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::compact::{self, WindowEnd};
-use crate::backend::storage::filestore::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename};
+use crate::backend::storage::filestore::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename, SwapStamps};
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::{is_blank_line, FileMeta, FileOpts, FileStore};
 
 /// The file the compact transcript is built in, beside `output`.
@@ -104,6 +105,8 @@ pub struct Report {
     pub lines_after: u64,
     pub windows: u32,
     pub stats: compact::Stats,
+    /// This pass made `output.next` (so it, and only it, deletes it if the pass does not finish).
+    pub created_next: bool,
 }
 
 impl Report {
@@ -117,6 +120,7 @@ impl Report {
             lines_after: 0,
             windows: 0,
             stats: compact::Stats::default(),
+            created_next: false,
         }
     }
 }
@@ -156,15 +160,19 @@ fn read_old(fs: &FileStore, zone: &str, gen: &str, pos: i64, len: i64) -> Result
 }
 
 /// One receive-time record of the old sidecar: the line at byte `off` was seen at `ms`.
-fn parse_stamps(raw: &[u8]) -> Vec<(i64, i64)> {
-    let mut out: Vec<(i64, i64)> = Vec::new();
-    for line in String::from_utf8_lossy(raw).lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if let (Some(off), Some(ms)) = (v.get("off").and_then(Value::as_i64), v.get("ms").and_then(Value::as_i64)) {
-            out.push((off, ms));
+/// Each is `(off, ms, at)`, where `at` is the byte of the sidecar the record starts at. `raw` is whole
+/// lines read from byte `from` of the sidecar.
+fn parse_stamps(raw: &[u8], from: i64) -> Vec<(i64, i64, i64)> {
+    let mut out: Vec<(i64, i64, i64)> = Vec::new();
+    let mut at = from;
+    for line in String::from_utf8_lossy(raw).split_inclusive('\n') {
+        if let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) {
+            if let (Some(off), Some(ms)) = (v.get("off").and_then(Value::as_i64), v.get("ms").and_then(Value::as_i64)) {
+                out.push((off, ms, at));
+            }
         }
+        at += line.len() as i64;
     }
-    out.sort_by_key(|r| r.0);
     out
 }
 
@@ -182,7 +190,9 @@ struct Build<'a> {
     new_size: i64,
     new_lines: u64,
     /// Old receive-time records not yet translated, oldest first.
-    stamps: std::collections::VecDeque<(i64, i64)>,
+    stamps: std::collections::VecDeque<(i64, i64, i64)>,
+    /// The old sidecar's bytes read so far.
+    stamps_read_to: i64,
     stamps_out: Vec<(i64, i64)>,
     hash: Sha256,
     runs: Vec<Run>,
@@ -190,6 +200,27 @@ struct Build<'a> {
 }
 
 impl Build<'_> {
+    /// Read the old sidecar's records appended since the last read. A sidecar that shrank was replaced;
+    /// its records no longer say anything about this file and are dropped.
+    fn pull_stamps(&mut self) {
+        let Ok(Some(state)) = self.fs.line_state(self.zone, "output.tsidx") else { return };
+        if state.size < self.stamps_read_to {
+            self.stamps.clear();
+            self.stamps_read_to = state.size;
+            return;
+        }
+        let Ok(raw) = self.fs.read_bytes_db(self.zone, "output.tsidx", self.stamps_read_to, state.size - self.stamps_read_to) else { return };
+        let whole = raw.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
+        self.stamps.extend(parse_stamps(&raw[..whole], self.stamps_read_to));
+        self.stamps_read_to += whole as i64;
+    }
+
+    /// Where the swap reads the old sidecar from: the first record not yet turned into one of the new
+    /// file's (those are for the lines the swap copies), or the end of what was read.
+    fn stamps_from(&self) -> i64 {
+        self.stamps.front().map_or(self.stamps_read_to, |s| s.2)
+    }
+
     /// Plan, check and append one window of whole lines (the last of them a turn boundary, or the
     /// window is the open end of the file: `end`).
     fn window(&mut self, chunk: &[u8], end: WindowEnd) -> Result<(), String> {
@@ -206,6 +237,9 @@ impl Build<'_> {
             }
             at += raw.len() as i64;
         }
+        // The records of the lines just read were written with them (one transaction), so reading the
+        // sidecar now, after the window, has every one of them.
+        self.pull_stamps();
         let (new_lines, plan) = compact::compact_lines(&lines, end);
         compact::verify(&lines, &new_lines).map_err(|f| format!("window at byte {}: check {f}", self.pos))?;
         // The map: where each old line lands in the new bytes, for the receive times, and the dropped runs.
@@ -236,7 +270,7 @@ impl Build<'_> {
         }
         // Receive times of the lines in this window, at their new offsets (the last record per new offset).
         let window_end = at;
-        while let Some(&(off, ms)) = self.stamps.front() {
+        while let Some(&(off, ms, _)) = self.stamps.front() {
             if off >= window_end {
                 break;
             }
@@ -361,7 +395,8 @@ pub fn migrate_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &Atom
         Ok(o) => o,
         Err(e) => Outcome::Failed(e),
     };
-    if !opts.dry_run && !matches!(report.outcome, Outcome::Swapped { .. } | Outcome::Empty | Outcome::AlreadyCompact | Outcome::Busy) {
+    // Only a build this pass made is this pass's to throw away.
+    if report.created_next && !matches!(report.outcome, Outcome::Swapped { .. }) {
         discard(fs, zone);
     }
     report
@@ -400,12 +435,10 @@ fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, 
 }
 
 fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report) -> Result<Outcome, String> {
-    if !opts.dry_run {
-        let building = fs.stat(zone, NEXT).map_err(|e| format!("stat: {e}"))?;
-        if building.is_some_and(|f| agentmux_common::time::now_ms() - f.modts < opts.busy_ms) {
-            return Ok(Outcome::Busy);
-        }
-        discard(fs, zone);
+    // A leftover older than a pass takes between two windows is a crash's; a newer one is another
+    // pass's, and this zone is left to it. One transaction, so two passes cannot both delete it.
+    if !opts.dry_run && !fs.discard_unless_fresh(zone, &[NEXT, NEXT_TSIDX], opts.busy_ms).map_err(|e| format!("discard: {e}"))? {
+        return Ok(Outcome::Busy);
     }
     let Some(stat) = fs.stat(zone, "output").map_err(|e| format!("stat: {e}"))? else { return Ok(Outcome::Empty) };
     if stat.size == 0 {
@@ -420,10 +453,14 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         return Ok(Outcome::AlreadyCompact);
     }
     if !opts.dry_run {
-        fs.make_file(zone, NEXT, FileMeta::new(), FileOpts::default()).map_err(|e| format!("create: {e}"))?;
+        // Another pass that got here first made it: it is theirs, and not this pass's to delete.
+        match fs.make_file(zone, NEXT, FileMeta::new(), FileOpts::default()) {
+            Ok(()) => report.created_next = true,
+            Err(StoreError::AlreadyExists) => return Ok(Outcome::Busy),
+            Err(e) => return Err(format!("create: {e}")),
+        }
         fs.make_file(zone, NEXT_TSIDX, FileMeta::new(), FileOpts::default()).map_err(|e| format!("create: {e}"))?;
     }
-    let stamps = fs.read_file(zone, "output.tsidx").ok().flatten().map(|b| parse_stamps(&b)).unwrap_or_default();
     let mut b = Build {
         fs,
         zone,
@@ -433,7 +470,8 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         old_lines: 0,
         new_size: 0,
         new_lines: 0,
-        stamps: stamps.into(),
+        stamps: Default::default(),
+        stamps_read_to: 0,
         stamps_out: Vec::new(),
         hash: Sha256::new(),
         runs: Vec::new(),
@@ -463,6 +501,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 drop: vec!["output.idx"],
                 records: vec![],
                 max_tail: opts.max_tail,
+                stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
             };
             match swap_with_record(fs, zone, &base, plan, &b, size)? {
                 SwapOutcome::Swapped { new_gen, .. } => break Outcome::Swapped { new_gen },

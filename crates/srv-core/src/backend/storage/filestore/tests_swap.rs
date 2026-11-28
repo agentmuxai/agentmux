@@ -49,6 +49,7 @@ fn plan(max_tail: i64) -> SwapPlan<'static> {
         drop: vec!["output.idx"],
         records: vec![("output.consol", b"{\"done\":1}\n".to_vec())],
         max_tail,
+        stamps: None,
     }
 }
 
@@ -179,4 +180,35 @@ fn frames_move_with_their_file() {
     assert_eq!(text(&fs, "output"), want, "the framed bytes read back under the new name");
     assert!(!fs.frame_starts(ZONE, "output").unwrap().is_empty(), "the frame moved with the file");
     assert!(fs.frame_starts(ZONE, "output.next").unwrap().is_empty());
+}
+
+
+#[test]
+fn the_receive_times_of_the_copied_lines_move_with_them() {
+    use super::swap::SwapStamps;
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    let read_to = fs.line_state(ZONE, "output.tsidx").unwrap().unwrap().size;
+    // Two lines and a blank one between them appended since, each with its record: `c` at 4, `d` at 7.
+    fs.append_data(ZONE, "output", b"c\n\nd\n").unwrap();
+    fs.append_data(ZONE, "output.tsidx", b"{\"off\":4,\"ms\":50}\n{\"off\":7,\"ms\":60}\n").unwrap();
+    let mut p = plan(1 << 20);
+    p.stamps = Some(SwapStamps { old: "output.tsidx", read_to });
+    let out = fs.swap_in_next(ZONE, &base, &p).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { tail: 5, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the blank line is not a line");
+    let stamps = text(&fs, "output.tsidx");
+    assert!(stamps.ends_with("{\"off\":4,\"ms\":50}\n{\"off\":6,\"ms\":60}\n"), "{stamps}");
+}
+
+#[test]
+fn a_build_made_a_moment_ago_is_not_discarded_and_an_old_one_is() {
+    let fs = mem();
+    put(&fs, "output.next", b"x\n");
+    put(&fs, "output.next.tsidx", b"y\n");
+    assert!(!fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap());
+    assert!(exists(&fs, "output.next") && exists(&fs, "output.next.tsidx"));
+    assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 0).unwrap());
+    assert!(!exists(&fs, "output.next") && !exists(&fs, "output.next.tsidx"));
+    assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap(), "nothing there is gone");
 }
