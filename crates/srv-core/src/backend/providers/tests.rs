@@ -557,6 +557,90 @@ mod transcript_retention_tests {
         let claude = get_provider("claude").unwrap();
         assert!(seed_transcript_retention_if_missing(claude, "  ").is_err());
     }
+
+    // The retention after the history migration: the idle limit + 30 days, behind `history:sessionfilesweep`.
+
+    fn seed_days(dir: &std::path::Path, days: u32) -> bool {
+        seed_transcript_retention(get_provider("claude").unwrap(), &dir.to_string_lossy(), days).unwrap()
+    }
+
+    fn days_in(dir: &std::path::Path) -> u64 {
+        settings(dir)["cleanupPeriodDays"].as_u64().unwrap()
+    }
+
+    fn extra(pairs: &[(&str, serde_json::Value)]) -> std::collections::HashMap<String, serde_json::Value> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+
+    #[test]
+    fn the_retention_stays_forever_until_the_flag_is_on() {
+        assert_eq!(transcript_retention_days(&extra(&[])), 36_500);
+        assert_eq!(transcript_retention_days(&extra(&[("agent:rawsessionidledays", serde_json::json!(3))])), 36_500);
+    }
+
+    #[test]
+    fn with_the_flag_on_the_retention_is_the_idle_limit_plus_30() {
+        let on = |idle: Option<serde_json::Value>| {
+            let mut e = extra(&[("history:sessionfilesweep", serde_json::json!(true))]);
+            if let Some(v) = idle {
+                e.insert("agent:rawsessionidledays".to_string(), v);
+            }
+            transcript_retention_days(&e)
+        };
+        assert_eq!(on(None), 37, "the default idle limit is 7");
+        assert_eq!(on(Some(serde_json::json!(3))), 33);
+        assert_eq!(on(Some(serde_json::json!(0))), 31, "the idle limit is at least 1");
+        assert_eq!(on(Some(serde_json::json!(99))), 60, "and at most 30");
+    }
+
+    #[test]
+    fn the_old_values_are_raised_to_the_new_one_and_a_persons_value_is_not() {
+        for old in [180, 36_500] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("settings.json"), format!(r#"{{"cleanupPeriodDays":{old},"theme":"dark"}}"#)).unwrap();
+            assert!(seed_days(dir.path(), 37), "{old} is AgentMux's own");
+            assert_eq!(days_in(dir.path()), 37);
+            assert_eq!(settings(dir.path())["theme"], "dark");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.json"), r#"{"cleanupPeriodDays":90}"#).unwrap();
+        assert!(!seed_days(dir.path(), 37));
+        assert_eq!(days_in(dir.path()), 90);
+    }
+
+    #[test]
+    fn a_value_agentmux_wrote_follows_the_idle_limit_and_goes_back_when_the_flag_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(seed_days(dir.path(), 37));
+        assert!(!seed_days(dir.path(), 37), "nothing to do the second time");
+        assert!(seed_days(dir.path(), 44), "the idle limit moved to 14");
+        assert_eq!(days_in(dir.path()), 44);
+        assert!(seed_days(dir.path(), 36_500), "the flag went off");
+        assert_eq!(days_in(dir.path()), 36_500);
+        assert!(!dir.path().join(".agentmux-seeded.json").exists(), "the record goes with the last value");
+    }
+
+    #[test]
+    fn a_person_who_sets_the_value_agentmux_wrote_before_is_not_overwritten_once_the_record_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("settings.json"), r#"{"cleanupPeriodDays":37}"#).unwrap();
+        assert!(!seed_days(dir.path(), 44), "37 with no record is a choice");
+        assert_eq!(days_in(dir.path()), 37);
+    }
+
+    #[test]
+    fn the_retention_and_the_compact_window_keep_each_others_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = get_provider("claude").unwrap();
+        assert!(seed_days(dir.path(), 37));
+        assert!(seed_auto_compact_window(claude, &dir.path().to_string_lossy(), 600_000).unwrap());
+        assert!(seed_days(dir.path(), 44), "the compact seed did not erase the retention record");
+        assert!(seed_auto_compact_window(claude, &dir.path().to_string_lossy(), 400_000).unwrap(), "nor the other way round");
+        assert_eq!(days_in(dir.path()), 44);
+        assert_eq!(settings(dir.path())["autoCompactWindow"], 433_000);
+        assert!(seed_auto_compact_window(claude, &dir.path().to_string_lossy(), 0).unwrap());
+        assert!(seed_days(dir.path(), 51), "turning the window off kept the retention record");
+    }
 }
 
 mod claude_md_placeholder_tests {
