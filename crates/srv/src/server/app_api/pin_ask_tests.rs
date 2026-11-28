@@ -286,3 +286,37 @@ async fn a_request_that_does_not_fit_what_srv_holds_is_refused_before_anyone_is_
 fn a_reason_is_one_line_of_plain_text() {
     assert_eq!(clean_reason("charlie\nnow runs\t the   stable install\u{7}").unwrap(), "charlie now runs the stable install");
 }
+
+#[tokio::test]
+async fn another_agents_yes_is_not_told_to_an_agent_that_asked_for_something_else() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinask-j", "key-a", "key-b");
+    ask(&state, &asker(), &move_req("pinask-j", "key-b"), now()).unwrap();
+    let id = waiting("pinask-j")[0].id.clone();
+    let (err, _) = window(&state, &id, true).await;
+    assert_eq!(err, "");
+    // The asking agent is told it was allowed.
+    assert_eq!(ask(&state, &asker(), &move_req("pinask-j", "key-b"), now()).unwrap()["status"], "allowed");
+    // The same agent naming another key, and another agent naming the same key, are not: nothing is refused for the name now.
+    let other_key = ask(&state, &asker(), &move_req("pinask-j", "key-z"), now()).unwrap_err().message;
+    assert!(other_key.contains("no other key has been shown"), "{other_key}");
+    let other_agent = Asker { slug: "korp".into(), name: "Korp".into(), block_id: "pane-2".into() };
+    let told = ask(&state, &other_agent, &move_req("pinask-j", "key-b"), now()).unwrap_err().message;
+    assert!(told.contains("no other key has been shown"), "{told}");
+}
+
+#[tokio::test]
+async fn two_agents_each_get_their_own_card_and_the_person_answering_one_ends_both() {
+    let state = crate::server::tests::test_state();
+    seed(&state, "pinask-k", "key-a", "key-b");
+    let korp = Asker { slug: "korp".into(), name: "Korp".into(), block_id: "pane-2".into() };
+    ask(&state, &asker(), &move_req("pinask-k", "key-b"), now()).unwrap();
+    ask(&state, &korp, &move_req("pinask-k", "key-b"), now()).unwrap();
+    let cards = waiting("pinask-k");
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards.iter().map(|c| (c.agent.as_str(), c.block_id.as_str())).collect::<Vec<_>>(), vec![("Fenn", "pane-1"), ("Korp", "pane-2")]);
+    let (err, data) = window(&state, &cards[0].id, true).await;
+    assert_eq!((err.as_str(), data.unwrap()["outcome"].as_str()), ("", Some("changed")));
+    assert_eq!(pinned(&state, "pinask-k").as_deref(), Some("key-b"));
+    assert!(waiting("pinask-k").is_empty(), "the pin changed, so the other agent's card for it is gone too");
+}
