@@ -1114,3 +1114,68 @@ fn two_containers_of_one_account_syncing_at_once_leave_the_newest_login_in_the_a
     let beside = std::fs::read_dir(&config).unwrap().count();
     assert_eq!(beside, 2, "no temporary file left beside the account's file");
 }
+
+/// A Keychain, safe to share between threads, whose first write waits until it is told to go. Every read and the
+/// start of every write are noted in order.
+struct Gated {
+    entry: std::sync::Mutex<String>,
+    log: std::sync::Mutex<Vec<&'static str>>,
+    first_write: std::sync::atomic::AtomicBool,
+    entered: std::sync::mpsc::SyncSender<()>,
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl Keychain for Gated {
+    fn read(&self, _service: &str) -> Result<Option<Zeroizing<String>>, String> {
+        self.log.lock().unwrap().push("read");
+        Ok(Some(Zeroizing::new(self.entry.lock().unwrap().clone())))
+    }
+    fn write(&self, _service: &str, value: &str) -> Result<(), String> {
+        self.log.lock().unwrap().push("write");
+        if self.first_write.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            let _ = self.entered.send(());
+            let _ = self.release.lock().unwrap().recv();
+        }
+        *self.entry.lock().unwrap() = value.to_string();
+        Ok(())
+    }
+}
+
+#[test]
+fn a_second_container_refreshing_while_the_first_is_written_waits_and_does_not_overwrite_it() {
+    let (tmp, config) = setup();
+    let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let kc = std::sync::Arc::new(Gated {
+        entry: std::sync::Mutex::new(login(100, "old")),
+        log: std::sync::Mutex::new(Vec::new()),
+        first_write: std::sync::atomic::AtomicBool::new(false),
+        entered: entered_tx,
+        release: std::sync::Mutex::new(release_rx),
+    });
+    let root = tmp.path().join("root");
+    // Two containers of one account, both made from the same login, and both refresh from it.
+    let a = prepare(&*kc, &root, "agentmux-a", &config, None, &mut |_| {}).unwrap();
+    let b = prepare(&*kc, &root, "agentmux-b", &config, None, &mut |_| {}).unwrap();
+    std::fs::write(a.join(".credentials.json"), login(300, "a")).unwrap();
+    std::fs::write(b.join(".credentials.json"), login(400, "b")).unwrap();
+    kc.log.lock().unwrap().clear();
+    kc.first_write.store(true, std::sync::atomic::Ordering::SeqCst);
+
+    let sync = |name: &'static str| {
+        let (kc, root, config) = (kc.clone(), root.clone(), config.clone());
+        std::thread::spawn(move || prepare(&*kc, &root, name, &config, Some(ACCOUNT), &mut |_| {}).unwrap())
+    };
+    let first = sync("agentmux-a");
+    entered_rx.recv_timeout(std::time::Duration::from_secs(20)).expect("the first write started");
+    let second = sync("agentmux-b");
+    // The second sync has had every chance to read the account's login, and has not: it waits for the first.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(*kc.log.lock().unwrap(), vec!["read", "write"], "the second container waits while the first is written");
+    release_tx.send(()).unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
+
+    assert_eq!(json(&kc.entry.lock().unwrap()), json(&login(300, "a")), "the first refresh stands: it is not written over");
+    assert_eq!(kc.log.lock().unwrap().iter().filter(|e| **e == "write").count(), 1, "one write to the account");
+    assert_eq!(json(&held(&b)), json(&login(300, "a")), "the second container's copy, made from the replaced refresh token, gets the account's login");
+}
