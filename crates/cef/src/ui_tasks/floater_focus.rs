@@ -41,8 +41,11 @@ pub(crate) fn after_show(window: &cef::Window, previous: Option<u32>) {
     if previous.is_none() || floater == 0 {
         return;
     }
+    // One flag for the three checks: once the foreground went back, a later check must not take it from a floater the
+    // person has since chosen.
+    let handed_back = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     for delay_ms in [40, 200, 600] {
-        let mut task = ReturnFocusTask::new(previous, floater);
+        let mut task = ReturnFocusTask::new(previous, floater, handed_back.clone());
         post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
     }
 }
@@ -55,15 +58,22 @@ wrap_task! {
     struct ReturnFocusTask {
         previous: Option<u32>,
         floater: u32,
+        handed_back: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
     impl Task {
         fn execute(&self) {
+            if self.handed_back.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
             let Some(back) = window_to_return_to(self.previous, x11::active_window(), self.floater) else {
                 return;
             };
             match x11::activate(back) {
-                Ok(()) => tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened"),
+                Ok(()) => {
+                    self.handed_back.store(true, std::sync::atomic::Ordering::SeqCst);
+                    tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened");
+                }
                 Err(e) => tracing::warn!(target: "pool:pane", "[floater] could not hand the foreground back: {e}"),
             }
         }
@@ -88,7 +98,8 @@ mod x11 {
         let root = conn.setup().roots.get(screen)?.root;
         let prop = atom(&conn, b"_NET_ACTIVE_WINDOW").ok()?;
         let reply = conn.get_property(false, root, prop, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
-        reply.value32()?.next().filter(|w| *w != 0)
+        let first = reply.value32()?.next();
+        first.filter(|w| *w != 0)
     }
 
     /// Ask the window manager to activate `window`: the `_NET_ACTIVE_WINDOW` client message to the root, from a
