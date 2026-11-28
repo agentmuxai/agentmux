@@ -342,3 +342,56 @@ fn a_line_still_refused_after_a_catch_up_stays_held_and_arrives_in_order() {
     assert!(order.windows(2).all(|w| w[0] < w[1]), "in order: {out}");
     assert_eq!(out.lines().count(), 5, "each line once: {out}");
 }
+
+#[test]
+fn lines_held_for_a_zone_go_to_it_before_its_archive_and_never_into_the_next_conversation() {
+    let e = env("blk-fb-5");
+    e.write(None, &[user("first")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("refused")]);
+    refuse_writes(&e.gfs, false);
+    assert!(!e.output().contains("refused"));
+
+    // The conversation is archived before another append: what was held belongs to it.
+    assert!(settle(&e.gfs, ZONE));
+    assert_eq!(e.output().matches("refused").count(), 1, "the archive has the line: {}", e.output());
+    // The next conversation starts empty, and its first append does not bring the old line again.
+    e.gfs.delete_file(ZONE, "output").unwrap();
+    e.write(None, &[user("fresh")]);
+    let out = e.output();
+    assert!(out.contains("fresh") && !out.contains("refused") && !out.contains("first"), "{out}");
+}
+
+#[test]
+fn fragments_the_shared_store_refused_are_sent_to_it_ahead_of_the_next_ones_and_the_own_file_is_emptied() {
+    let e = env("blk-fb-6");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" }))]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "early ")]);
+    assert!(e.text(&e.fs, "blk-fb-6", LIVE_FILE).unwrap_or_default().contains("early "));
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[text_delta(0, "late")]);
+    let live = e.live();
+    assert!(live.find("early ").unwrap_or(usize::MAX) < live.find("late").unwrap_or(0), "in order in the shared live file: {live}");
+    assert!(e.text(&e.fs, "blk-fb-6", LIVE_FILE).is_none(), "the block's own file is emptied once the shared one has them");
+
+    // A kill now loses nothing: the shared live file alone holds the whole reply.
+    forget("blk-fb-6");
+    e.write(None, &[init()]);
+    assert!(e.output().contains("early late"), "{}", e.output());
+}
+
+#[test]
+fn fragments_kept_only_in_the_blocks_file_are_added_to_the_ones_the_shared_file_has_when_the_process_is_killed() {
+    let e = env("blk-fb-7");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "first part, ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "second part")]);
+    forget("blk-fb-7"); // killed during the outage
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("first part, second part"), "both parts, in order, in one reply: {out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant", "system"]);
+    assert!(e.text(&e.fs, "blk-fb-7", LIVE_FILE).is_none() && e.live().is_empty());
+}

@@ -306,10 +306,13 @@ pub(crate) fn append_transcript(
         match run {
             live::Run::Lines(lines) => append_lines_run(broker, block_id, &lines, filestore, global, stamp_tsidx, echo),
             live::Run::Fragments(lines) => {
-                live::append_fragments(&targets, &lines, global_only);
+                live::append_fragments(block_id, &targets, &lines, global_only);
                 publish_fragments(broker, block_id, &lines);
             }
-            live::Run::ClearLive => live::clear(&targets),
+            live::Run::ClearLive => {
+                live::clear(&targets);
+                live::clear_held_live(block_id);
+            }
         }
     }
 }
@@ -365,7 +368,7 @@ fn append_lines_run(
                 // The block's own copy takes this line below.
                 held.extend_from_slice(&records);
             }
-            live::put_unshared(block_id, held);
+            live::put_unshared(block_id, gfs, zone, held);
         }
     }
     let write_block_copy = !global_only || global_pos.as_ref().is_some_and(Option::is_none);
