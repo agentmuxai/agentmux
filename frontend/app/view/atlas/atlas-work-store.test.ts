@@ -86,6 +86,28 @@ describe("useAtlasWork", () => {
         dispose();
     });
 
+    it("lists the tasks waiting for a running agent that has no pane, and asks srv for nothing", async () => {
+        const fetched = serve([]);
+        kanban.tasks = [
+            { title: "W", state: "open", updated_at: 1, target_agent: "Ann", card: { num: 7, repo: "", branch: "", pr_url: "" }, holder: null },
+        ];
+        const [agent] = createSignal<{ blockId: string | null; name: string } | null>({ blockId: null, name: "Ann" });
+        let work!: ReturnType<typeof useAtlasWork>;
+        const dispose = createRoot((d) => {
+            work = useAtlasWork(agent, useAtlasTasks());
+            return d;
+        });
+        await settle();
+        expect(fetched).not.toHaveBeenCalled();
+        expect(work()).toEqual({
+            repo: null,
+            branch: null,
+            tasks: [{ num: 7, title: "W", pr: null, column: "backlog", held: false }],
+            more: 0,
+        });
+        dispose();
+    });
+
     it("asks again while the card stays open, and stops when it closes", async () => {
         const fetched = serve([]);
         const { work, setBlock, dispose } = mount("b1");
