@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 #[cfg(target_os = "linux")]
 use std::sync::Arc;
 
-#[cfg(target_os = "linux")]
+#[allow(unused_imports)]
 use cef::*;
 
 /// The X window to hand the foreground back to, when showing `floater` took it: the one that was active before the
@@ -36,6 +36,42 @@ pub(crate) fn before_show() -> Option<u32> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn before_show() -> Option<u32> {
     None
+}
+
+/// Labels of cold-path floaters (the pane pool was empty, so the window is created and shown later by the reveal path)
+/// that an agent opened without the person asking for them.
+#[cfg(target_os = "linux")]
+static COLD_INACTIVE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Remember that the cold-path floater `label` must not take the foreground when its reveal shows it (`activate` is
+/// false: an agent opened it).
+pub(crate) fn note_cold_inactive(label: &str, activate: Option<bool>) {
+    #[cfg(target_os = "linux")]
+    if activate == Some(false) {
+        COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner()).push(label.to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (label, activate);
+}
+
+/// Show `window` (the reveal path), handing the foreground back after it when `label` was noted as one that must not
+/// take it. Every other window is shown as before.
+pub(crate) fn show_window(label: &str, window: &cef::Window) {
+    #[cfg(target_os = "linux")]
+    let keep = {
+        let mut cold = COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        cold.iter().position(|l| l == label).map(|i| cold.remove(i)).is_some()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let keep = {
+        let _ = label;
+        false
+    };
+    let previous = if keep { before_show() } else { None };
+    window.show();
+    if keep {
+        after_show(window, previous);
+    }
 }
 
 /// After a floater is shown without the person asking for it: hand the foreground back if the show took it. The window

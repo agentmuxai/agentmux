@@ -31,8 +31,8 @@ pub(crate) mod focus;
 mod window_maximized;
 mod drag;
 mod pool;
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-mod floater_focus;
+#[allow(dead_code)]
+pub(crate) mod floater_focus;
 mod popup;
 mod pane_geometry;
 #[cfg(target_os = "windows")]

@@ -149,7 +149,7 @@ fn try_show_resolved_window(state: &Arc<AppState>, label: &str) -> bool {
                 "[startup-paint] Views reports visible but native HWND is hidden at gate-fire — showing anyway (issue #3028)"
             );
         }
-        window.show();
+        crate::ui_tasks::floater_focus::show_window(label, &window);
         if let Some(host) = browser.host() {
             host.set_focus(1);
         }
