@@ -7,6 +7,7 @@
 //
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
 //        [--lines 1400] [--streaming 4] [--rounds 3] [--load-secs 20] [--steady-secs 10] [--out DIR]
+//   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 --hold-secs 60 [--reveal-secs 15] [--patch ...] [...]
 //
 // Drives a `task dev` build on its own isolated home over CDP (never the machine's own instance), as
 // minimize-click-lab.mjs does: one window tab of --agents scripted agents, each given a transcript of --lines lines. A trial:
@@ -18,6 +19,12 @@
 // (as minimize-click-lab.mjs does), alternating before, after, before, after ... over --rounds, so a drift of the machine
 // does not read as a gain. The tree must start with the patch NOT applied and ends as it started.
 //
+// With --hold-secs N the trial is the held-pane case instead: the agents are spread over window tabs (4, 2, 4, 2), the page is
+// reloaded and settled, and for N seconds the agents on the tabs that are not shown stream (a turn every 12 s, so their
+// panes are held: hidden, taking the slow rate, their messages kept) while the first pane of the shown tab is typed into;
+// then the second tab is shown (a real click on its pill) and a key is typed into its first pane for --reveal-secs. Phases
+// "hold" and "reveal".
+//
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
 
@@ -26,7 +33,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
 import { generateConversation } from "./memory-lab/lib/conversation.mjs";
-import { connect, installScript } from "./memory-lab/lib/driver.mjs";
+import { connect, installScript, layoutFor } from "./memory-lab/lib/driver.mjs";
 import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-click-lab.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -101,6 +108,8 @@ function parseArgs(argv) {
     rounds: Number(get("--rounds", 3)),
     loadSecs: Number(get("--load-secs", 20)),
     steadySecs: Number(get("--steady-secs", 10)),
+    holdSecs: Number(get("--hold-secs", 0)),
+    revealSecs: Number(get("--reveal-secs", 15)),
   };
 }
 
@@ -143,10 +152,48 @@ async function trial(d, args, panes) {
   return { keys: { load: keysLoad, steady: keysSteady }, load: summarizeTyping(raw, "load"), steady: summarizeTyping(raw, "steady") };
 }
 
+/** The held-pane trial (see the header): hidden tabs stream while one pane is typed into, then a hidden tab is revealed. */
+async function holdTrial(d, args) {
+  const tabs = [...new Set(d.agents.map((a) => a.tabId))];
+  if (tabs.length < 2) throw new Error("the held-pane trial needs agents on at least two tabs");
+  const shown = d.agents.find((a) => a.tabId === tabs[0]);
+  const hidden = d.agents.filter((a) => a.tabId !== tabs[0]);
+  const reveal = d.agents.find((a) => a.tabId === tabs[1]);
+  await d.session.send("Page.enable");
+  const { identifier } = await d.session.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT });
+  await d.eval(`location.reload()`).catch(() => {});
+  await sleep(1500);
+  await d.reconnect();
+  await pageReady(d);
+  await d.eval(`document.querySelector('.tab[data-tab-id="${tabs[0]}"]').click()`);
+  await sleep(20000);
+  await d.eval(`window.__typeLab.setPhase("hold")`);
+  let typing = true;
+  const streamer = (async () => {
+    while (typing) {
+      await d.send(hidden.map((a) => a.blockId), { staggerMs: 200 }).catch(() => {});
+      await sleep(12000);
+    }
+  })();
+  const keysHold = await typeFor(d, shown.blockId, args.holdSecs);
+  typing = false;
+  await d.eval(`window.__typeLab.setPhase("reveal")`);
+  const pill = `.tab[data-tab-id="${tabs[1]}"]`;
+  const where = await d.eval(`(() => { const r = document.querySelector(${JSON.stringify(pill)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
+  await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1 });
+  await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1 });
+  const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs);
+  await streamer;
+  const raw = await d.eval(`window.__typeLab.read()`);
+  await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
+  return { keys: { hold: keysHold, reveal: keysReveal }, hold: summarizeTyping(raw, "hold"), reveal: summarizeTyping(raw, "reveal") };
+}
+
 function tableOf(results) {
   const rows = {};
   for (const [variant, trials] of Object.entries(results)) {
-    for (const phase of ["load", "steady"]) {
+    for (const phase of ["load", "steady", "hold", "reveal"].filter((p) => trials[0][p])) {
       const cols = Object.keys(trials[0][phase]);
       rows[`${variant} ${phase}`] = Object.fromEntries(cols.map((c) => [c, median(trials.map((t) => t[phase][c]))]));
     }
@@ -168,7 +215,7 @@ async function main() {
   await pageReady(d);
   await d.setupAccount();
   await pageReady(d);
-  await d.build([args.agents]);
+  await d.build(args.holdSecs > 0 ? layoutFor(args.agents) : [args.agents]);
   console.log(`dev build on port ${port}, ${d.agents.length} agents`);
   await fillTranscripts(d, args.lines);
   const panes = [...d.agents];
@@ -188,9 +235,9 @@ async function main() {
     for (const variant of variants) {
       await setVariant(variant);
       if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames");
-      const t = await trial(d, args, panes);
+      const t = args.holdSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
       (results[variant] ??= []).push(t);
-      console.log(variant, JSON.stringify({ load: t.load, steady: t.steady }));
+      console.log(variant, JSON.stringify(args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
       writeFileSync(join(args.out, "typing-backlog-lab.json"), JSON.stringify({ args, port, results }, null, 1));
     }
     const table = tableOf(results);
