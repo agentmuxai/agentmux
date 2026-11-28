@@ -15,6 +15,10 @@ const N: &str = "output";
 /// A value that appears nowhere else in the store, long enough to span pages.
 const MARKER: &[u8] = b"SCRUBMARKER-7f3a9c1e-";
 
+fn no_other_srv() -> Option<String> {
+    None
+}
+
 fn marker_text() -> Vec<u8> {
     let mut data = Vec::new();
     while data.len() < 150_000 {
@@ -73,7 +77,7 @@ fn a_deleted_conversation_is_in_neither_the_database_nor_its_log_once_the_log_is
     store.delete_zone("agent:gone:current").unwrap();
     // The delete freed the pages, secure_delete zeroed them: the database file has no marker
     // once the log's copy of the zeroed pages is back in it.
-    assert!(store.scrub_wal().unwrap(), "nothing else was using the store");
+    assert!(store.scrub_wal(no_other_srv).unwrap(), "nothing else was using the store");
     assert!(!holds_marker(&db), "the database file still holds the deleted bytes");
     assert!(!holds_marker(&wal), "the log still holds the deleted bytes");
     // The scrub left the store usable and sound.
@@ -92,7 +96,7 @@ fn the_log_keeps_the_old_bytes_without_a_scrub_which_is_what_the_scrub_is_for() 
     store.append_lines("agent:gone:current", N, &marker_text()).unwrap();
     store.delete_zone("agent:gone:current").unwrap();
     assert!(holds_marker(&wal), "without a scrub the log still has the page versions from before the delete");
-    assert!(store.scrub_wal().unwrap());
+    assert!(store.scrub_wal(no_other_srv).unwrap());
     assert!(!holds_marker(&wal));
     assert!(!holds_marker(&db));
 }
@@ -113,7 +117,7 @@ fn a_scrub_while_a_writer_keeps_writing_never_loses_a_commit() {
     };
     let mut ran = 0;
     while !writer.is_finished() {
-        if store.scrub_wal().unwrap() {
+        if store.scrub_wal(no_other_srv).unwrap() {
             ran += 1;
         }
     }
@@ -121,7 +125,7 @@ fn a_scrub_while_a_writer_keeps_writing_never_loses_a_commit() {
     assert!(ran > 0, "at least one scrub ran between the writes");
     let text = String::from_utf8(store.read_file("agent:w:current", N).unwrap().unwrap()).unwrap();
     assert_eq!(text.lines().count(), 300, "every acknowledged line is there");
-    assert!(store.scrub_wal().unwrap());
+    assert!(store.scrub_wal(no_other_srv).unwrap());
     let reopened = FileStore::open_global_transcripts(&db).unwrap();
     assert_eq!(String::from_utf8(reopened.read_file("agent:w:current", N).unwrap().unwrap()).unwrap().lines().count(), 300);
 }
@@ -129,7 +133,7 @@ fn a_scrub_while_a_writer_keeps_writing_never_loses_a_commit() {
 #[test]
 fn an_in_memory_store_has_no_log_to_scrub() {
     let memory = FileStore::open_in_memory().unwrap();
-    assert!(memory.scrub_wal().unwrap());
+    assert!(memory.scrub_wal(no_other_srv).unwrap());
     assert_eq!(memory.integrity(), None);
 }
 
@@ -148,6 +152,22 @@ fn a_sound_store_is_checked_at_start_and_the_check_is_repeated_on_its_timer() {
         Checkpointer::start_checking(&db, Duration::from_millis(10), FRAMES_THRESHOLD, Duration::from_millis(60)).unwrap();
     wait_for("a second check", || checkpointer.integrity().is_some_and(|i| i.checks >= 2));
     assert_eq!(checkpointer.integrity().unwrap().problem, None);
+}
+
+/// Another srv's checkpoint can copy back frames a reader of its own still needs, so the log is not overwritten while
+/// another srv has the store open: the scrub does not run, and says so, and the log is left as it was.
+#[test]
+fn the_log_is_not_overwritten_while_another_srv_has_the_store_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    let store = FileStore::open_global_transcripts(&db).unwrap();
+    store.make_file("agent:a:current", N, FileMeta::new(), FileOpts::default()).unwrap();
+    store.append_lines("agent:a:current", N, &marker_text()).unwrap();
+    let wal = dir.path().join("filestore.db-wal");
+    let before = std::fs::read(&wal).unwrap();
+    assert!(!store.scrub_wal(|| Some("agentmux-srv (pid 1) is running".to_string())).unwrap(), "it did not run");
+    assert_eq!(std::fs::read(&wal).unwrap(), before, "the log was not touched");
+    assert!(store.scrub_wal(no_other_srv).unwrap(), "alone, it runs");
 }
 
 /// A file that is not a database makes `quick_check` fail with an error, not return a problem row: that error is

@@ -9,8 +9,18 @@
 //! file, which releases its blocks without overwriting them, so for a removal that
 //! has to be real the log is overwritten in place first.
 //!
+//! The overwrite is only safe when no other process can use the log meanwhile. SQLite lets a reader
+//! hold a place in the log that a checkpoint of another process has already copied back, and neither
+//! `BEGIN IMMEDIATE` nor an empty backlog keeps such a reader out: zeroing the file under it fails
+//! its next read with "database disk image is malformed". So the scrub runs only when this srv is
+//! the only one with the store open (`others`, as `reclaim` asks it); with another srv running it
+//! does not run and says so. The readers and the checkpointer of this process are the ones the steps
+//! below keep out: its checkpoints are held off by `hold_pass`, so a reader of this process cannot
+//! have its frames copied back behind its back.
+//!
 //! The order matters, and each step is what makes the next one safe:
 //!
+//! 0. No other srv has the store open.
 //! 1. `wal_checkpoint(RESTART)` copies every frame back to the database and waits for
 //!    the readers still on the log, so nothing in the file is needed any more.
 //! 2. `BEGIN IMMEDIATE` takes the one write lock, so no writer starts a new log
@@ -35,13 +45,19 @@ impl FileStore {
     ///
     /// `Ok(true)`: the log holds nothing a deleted value could be read from (it was
     /// overwritten and cut, or there was no log). `Ok(false)`: it did not run, because
+    /// another srv has the store open (`others` names it: `framer::other_srv`), or
     /// readers or another writer were in the way within the busy timeout; nothing is
     /// harmed and the caller tries again later. An in-memory store has no log.
     ///
     /// It runs on a connection of its own, so this store's writer mutex is not held
     /// while it waits for other connections.
-    pub fn scrub_wal(&self) -> Result<bool, StoreError> {
+    pub fn scrub_wal(&self, others: impl Fn() -> Option<String>) -> Result<bool, StoreError> {
         let Some(db) = self.path().map(Path::to_path_buf) else { return Ok(true) };
+        // 0. Another srv's checkpoint could copy back frames a reader of its own still needs.
+        if let Some(who) = others() {
+            tracing::debug!(%who, "history store: the log is not scrubbed while another srv is running");
+            return Ok(false);
+        }
         let wal = sidecar(&db, "-wal");
         let shm = sidecar(&db, "-shm");
         // The background checkpointer must not start a pass of its own meanwhile: SQLite
