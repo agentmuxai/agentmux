@@ -1,0 +1,105 @@
+// @vitest-environment jsdom
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A sandboxed widget pane that is magnified or moved in the layout (its view mounts again, which builds a new frame) keeps
+ * running: the new frame's first load starts a new session. A frame that loads a second time has gone to another page and
+ * is stopped (#48688).
+ */
+import { cleanup, render } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widgets";
+
+vi.mock("@/app/backdrop/scope", () => ({ getPaneScope: () => () => undefined }));
+vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally: async () => {}, createBlockSplitVertically: async () => {} }));
+vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: () => {} }));
+vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "host" }));
+vi.mock("@/app/store/srv-info", () => ({ UI_VERSION: "1" }));
+vi.mock("@/layout/index", () => ({ addWidgetAsPaneTab: async () => {} }));
+vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForStaticTab: () => ({}) }));
+vi.mock("@/util/clipboard", () => ({ writeText: async () => {} }));
+vi.mock("@/util/endpoints", () => ({ getWebServerEndpoint: () => "http://localhost:1" }));
+vi.mock("./widget-panes", () => ({ setStatusLook: () => {} }));
+
+import { makeSandboxedPaneManifest } from "./sandboxed-widget-host";
+
+const pkg = { id: "acme.clock", name: "Clock", hash: "h", files_url: "/w/acme.clock/", granted: [] } as unknown as WidgetPackageInfo;
+const pane = { view: "ext:acme.clock/main", label: "Clock", icon: "clock", entry: "index.html" } as unknown as WidgetPaneInfo;
+const ctx = {
+    blockId: "blk-1",
+    meta: () => ({}),
+    setMeta: async () => {},
+    isFocused: () => false,
+    visibility: () => "active",
+} as never;
+
+afterEach(() => cleanup());
+
+/** The frame in the container, with what the host posts to it (the connect message) recorded. */
+function frameOf(container: HTMLElement): { el: HTMLIFrameElement; posts: unknown[] } {
+    const el = container.querySelector("iframe") as HTMLIFrameElement;
+    const posts: unknown[] = [];
+    vi.spyOn(el.contentWindow!, "postMessage").mockImplementation(((m: unknown) => {
+        posts.push(m);
+    }) as never);
+    return { el, posts };
+}
+
+const connects = (posts: unknown[]) => posts.filter((m) => (m as { type?: string })?.type === "agentmux:connect").length;
+
+describe("a sandboxed widget pane that mounts again", () => {
+    it("connects on its first load", () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const { container } = render(() => <>{inst.component({ ctx })}</>);
+        const { el, posts } = frameOf(container);
+        el.dispatchEvent(new Event("load"));
+        expect(connects(posts)).toBe(1);
+        expect(container.querySelector(".sandboxed-widget-failure")).toBeNull();
+        inst.dispose?.();
+    });
+
+    it("keeps running when the view mounts again (a magnify or a move), on a new session", () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const first = render(() => <>{inst.component({ ctx })}</>);
+        const a = frameOf(first.container);
+        a.el.dispatchEvent(new Event("load"));
+        expect(connects(a.posts)).toBe(1);
+        first.unmount();
+
+        const second = render(() => <>{inst.component({ ctx })}</>);
+        const b = frameOf(second.container);
+        b.el.dispatchEvent(new Event("load"));
+        expect(second.container.querySelector(".sandboxed-widget-failure")).toBeNull();
+        expect(connects(b.posts)).toBe(1);
+        inst.dispose?.();
+    });
+
+    it("stops a frame that loads a second time: it went to another page and gets no port", () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const { container } = render(() => <>{inst.component({ ctx })}</>);
+        const { el, posts } = frameOf(container);
+        el.dispatchEvent(new Event("load"));
+        el.dispatchEvent(new Event("load"));
+        expect(container.querySelector(".sandboxed-widget-failure")?.textContent).toContain("Clock left its page and was stopped.");
+        expect(connects(posts)).toBe(1);
+        inst.dispose?.();
+    });
+
+    it("still stops a mounted-again frame that then loads a second time", () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const first = render(() => <>{inst.component({ ctx })}</>);
+        frameOf(first.container).el.dispatchEvent(new Event("load"));
+        first.unmount();
+        const second = render(() => <>{inst.component({ ctx })}</>);
+        const b = frameOf(second.container);
+        b.el.dispatchEvent(new Event("load"));
+        b.el.dispatchEvent(new Event("load"));
+        expect(second.container.querySelector(".sandboxed-widget-failure")?.textContent).toContain("left its page");
+        expect(connects(b.posts)).toBe(1);
+        inst.dispose?.();
+    });
+});

@@ -77,7 +77,6 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
 
     let port: MessagePort | null = null;
     let iframe: HTMLIFrameElement | null = null;
-    let loads = 0;
     let disposed = false;
     // One per session: a request still running when the widget restarts
     // finishes against its own session's state and port, never the new one's.
@@ -168,7 +167,6 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
 
     const restart = () => {
         closePort();
-        loads = 0;
         setFailure(null);
         setGeneration((g) => g + 1);
     };
@@ -204,7 +202,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         own.start();
         iframe!.contentWindow?.postMessage({ type: "agentmux:connect", protocols: [PROTOCOL] }, "*", [channel.port2]);
         setTimeout(() => {
-            if (!state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
+            if (state === session && !state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
         }, HELLO_TIMEOUT_MS);
     };
 
@@ -262,10 +260,18 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                         src={src()}
                     />
                 ) as HTMLIFrameElement;
+                // Loads are counted per frame. The pane's view mounts again when the pane is magnified or moved in the
+                // layout, and that builds a new frame: a fresh document from this pane's own address, so its first load
+                // starts a new session (the old one's port is closed). A second load of the same frame is the widget
+                // having gone somewhere else, which stops it: the port is never handed to a page that is not its own.
+                let loads = 0;
                 el.addEventListener("load", () => {
                     loads++;
-                    if (loads === 1) connect();
-                    else stop(`${pkg.name} left its page and was stopped.`);
+                    if (loads === 1) {
+                        iframe = el;
+                        closePort();
+                        connect();
+                    } else stop(`${pkg.name} left its page and was stopped.`);
                 });
                 iframe = el;
                 return el;
