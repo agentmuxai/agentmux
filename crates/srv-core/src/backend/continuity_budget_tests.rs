@@ -112,3 +112,33 @@ fn nothing_shortened_says_nothing() {
     let p = build(&[user("go"), say("ok")], Some(&summary(2)), None);
     assert!(!p.contains("Shortened to fit"), "{p}");
 }
+
+#[test]
+fn the_calls_share_the_exchange_budget_and_the_whole_packet_stays_within_it() {
+    let call = |i: usize| {
+        serde_json::json!({"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": format!("c{i}"), "name": "Bash", "input": {"command": format!("run {i}")}}
+        ]}})
+        .to_string()
+    };
+    let result = |i: usize| {
+        serde_json::json!({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": format!("c{i}"), "content": "output ".repeat(400)}
+        ]}})
+        .to_string()
+    };
+    let mut lines = Vec::new();
+    for turn in 0..30 {
+        lines.push(user(&format!("request {turn} {}", "word ".repeat(300))));
+        for i in 0..6 {
+            lines.push(call(turn * 6 + i));
+            lines.push(result(turn * 6 + i));
+        }
+        lines.push(say(&format!("reply {turn} {}", "word ".repeat(300))));
+    }
+    let p = build(&lines, Some(&summary(400)), Some("- Kanban tasks you hold (claimed): #1 t"));
+    assert!(p.chars().count() <= PACKET_BUDGET_CHARS + 1_500, "{} chars", p.chars().count());
+    assert!(p.matches("\n- Bash: run ").count() <= 8 * 3, "the calls are bounded: {}", p.matches("\n- Bash: run ").count());
+    assert!(p.contains("- Bash: run 179"), "the newest call is listed: {p}");
+    assert!(p.contains("earlier turns"), "{p}");
+}
