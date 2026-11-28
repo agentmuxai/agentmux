@@ -32,11 +32,7 @@ impl PersistentSubprocessController {
         } = ctx;
         let mut reader = BufReader::new(stderr_pipe).lines();
         while let Ok(Some(line)) = reader.next_line().await {
-            tracing::warn!(
-                block_id = %block_id_stderr,
-                line = %line,
-                "persistent stderr"
-            );
+            crate::backend::blockcontroller::stderr_log::log_stderr_line(&block_id_stderr, "persistent", &line, true);
             // Claude Code's own message when `--resume <sid>` targets a
             // conversation its current CLAUDE_CONFIG_DIR can't see — e.g.
             // after a relogin/reseed moves the agent onto a different

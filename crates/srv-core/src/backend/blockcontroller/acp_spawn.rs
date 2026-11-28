@@ -118,11 +118,7 @@ impl AcpController {
                     Ok(None) => break,
                     Ok(Some(line)) => {
                         if !line.trim().is_empty() {
-                            tracing::warn!(
-                                block_id = %block_id_stderr,
-                                line = %line,
-                                "ACP agent stderr"
-                            );
+                            crate::backend::blockcontroller::stderr_log::log_stderr_line(&block_id_stderr, "ACP agent", &line, true);
                         }
                     }
                 }

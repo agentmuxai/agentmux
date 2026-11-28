@@ -38,6 +38,7 @@ pub mod session_agent;
 pub mod session_recovery;
 pub mod session_stats;
 pub mod shell;
+pub(crate) mod stderr_log;
 pub mod subprocess;
 pub mod term_size;
 pub mod watchdog;

@@ -252,7 +252,7 @@ impl MspController {
                     if line.trim().is_empty() {
                         continue;
                     }
-                    tracing::warn!(block_id = %block_id, line = %line, "[msp] muse serve stderr");
+                    crate::backend::blockcontroller::stderr_log::log_stderr_line(&block_id, "msp muse serve", &line, true);
                     let mut inner = inner.lock().unwrap();
                     if inner.stderr_tail.len() == STDERR_TAIL_LINES {
                         inner.stderr_tail.pop_front();
