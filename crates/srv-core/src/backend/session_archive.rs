@@ -28,6 +28,7 @@ use crate::backend::blockcontroller::session_stats::{
 use crate::backend::obj::{Block, MetaMapType};
 use crate::backend::storage::filestore::{FileStore, FileMeta, FileOpts};
 use crate::backend::storage::store::Store;
+use crate::backend::transcript::source::TranscriptSource;
 
 // ---- Meta key constants for archival state ----
 
@@ -94,14 +95,32 @@ fn ensure_archive_dir(archive_dir: &Path) -> Result<(), String> {
 ///
 /// Returns `(archived_bytes, archived_at_ms)`.
 /// If the FileStore entry is missing or empty, returns `(0, now_ms)` — no-op.
+///
+/// The bytes come from where the pane reads them ([`TranscriptSource`]): the agent's own zone in the global
+/// transcript store when the block is a defined agent's and the zone has content, else the block's own copy.
+/// Only the block's own files are deleted (the zone holds the agent's whole record and is not this block's to
+/// delete); with no block copy that delete finds nothing.
 pub fn archive_session_output(
     mstore: &Arc<Store>,
     filestore: &Arc<FileStore>,
     block_id: &str,
     archive_dir: &Path,
 ) -> Result<(u64, i64), String> {
-    // Read existing data from FileStore
-    let raw_bytes = match filestore.read_file(block_id, OUTPUT_FILENAME) {
+    let global = crate::backend::agent_session::global_transcript_store().map(|g| g.as_ref());
+    archive_session_output_with(mstore, filestore, global, block_id, archive_dir)
+}
+
+/// [`archive_session_output`] with the global transcript store given (tests install none).
+pub fn archive_session_output_with(
+    mstore: &Arc<Store>,
+    filestore: &Arc<FileStore>,
+    global: Option<&FileStore>,
+    block_id: &str,
+    archive_dir: &Path,
+) -> Result<(u64, i64), String> {
+    let source = TranscriptSource::resolve_with(filestore, global, mstore, block_id);
+    // Read existing data from the transcript's source
+    let raw_bytes = match source.fs.read_file(&source.zone, OUTPUT_FILENAME) {
         Ok(Some(b)) if !b.is_empty() => b,
         Ok(_) => {
             // Nothing to archive
@@ -140,7 +159,7 @@ pub fn archive_session_output(
 
     // Sidecar follows output: archive its bytes next to the .jsonl.gz
     // (best-effort — auxiliary timing data) before it is deleted below.
-    if let Ok(Some(ts_bytes)) = filestore.read_file(block_id, TSIDX_FILENAME) {
+    if let Ok(Some(ts_bytes)) = source.fs.read_file(&source.zone, TSIDX_FILENAME) {
         if !ts_bytes.is_empty() {
             let ts_path = archive_dir.join(format!("{}.tsidx.gz", block_id));
             if let Err(e) = write_gz(&ts_bytes, &ts_path) {
@@ -259,9 +278,23 @@ pub fn restore_session_output(
 
 /// Read the raw session output bytes, whether from FileStore (live) or archive.
 /// Returns `(bytes, line_count)`.
+///
+/// Live output is read from where the pane reads it ([`TranscriptSource`]): the agent's own zone in the global
+/// transcript store when the block is a defined agent's and the zone has content, else the block's own copy.
 pub fn read_session_output(
     mstore: &Arc<Store>,
     filestore: &Arc<FileStore>,
+    block_id: &str,
+) -> Result<(Vec<u8>, u64), String> {
+    let global = crate::backend::agent_session::global_transcript_store().map(|g| g.as_ref());
+    read_session_output_with(mstore, filestore, global, block_id)
+}
+
+/// [`read_session_output`] with the global transcript store given (tests install none).
+pub fn read_session_output_with(
+    mstore: &Arc<Store>,
+    filestore: &Arc<FileStore>,
+    global: Option<&FileStore>,
     block_id: &str,
 ) -> Result<(Vec<u8>, u64), String> {
     // Check if session is archived
@@ -286,8 +319,10 @@ pub fn read_session_output(
             .to_string();
         read_gz(Path::new(&archive_path_str))?
     } else {
-        filestore
-            .read_file(block_id, OUTPUT_FILENAME)
+        let source = TranscriptSource::resolve_with(filestore, global, mstore, block_id);
+        source
+            .fs
+            .read_file(&source.zone, OUTPUT_FILENAME)
             .map_err(|e| format!("filestore read: {e}"))?
             .unwrap_or_default()
     };
@@ -547,5 +582,140 @@ mod tests {
         write_gz(data, tmp.path()).unwrap();
         let out = read_gz(tmp.path()).unwrap();
         assert_eq!(out, data);
+    }
+
+    // ---- where a block's transcript is read from (single copy first, the block's own copy otherwise) ----
+
+    const SINGLE_DEF: &str = "def-single-copy";
+
+    struct Rig {
+        _dir: tempfile::TempDir,
+        mstore: Arc<Store>,
+        block_fs: Arc<FileStore>,
+        global: FileStore,
+        block_id: String,
+    }
+
+    /// A defined agent's block (`agentId` = [`SINGLE_DEF`]), a block store and a global transcript store, all in memory.
+    fn rig() -> Rig {
+        use crate::backend::obj::{Block, MetaMapType};
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mstore = Arc::new(Store::open(&dir.path().join("objects.db")).expect("mstore"));
+        let block_id = uuid::Uuid::new_v4().to_string();
+        let mut meta = MetaMapType::new();
+        meta.insert("agentId".to_string(), serde_json::json!(SINGLE_DEF));
+        let mut block = Block { oid: block_id.clone(), parentoref: String::new(), version: 1, runtimeopts: None, stickers: None, meta, subblockids: None };
+        mstore.insert(&mut block).expect("insert block");
+        Rig { _dir: dir, mstore, block_fs: Arc::new(FileStore::open_in_memory().unwrap()), global: FileStore::open_in_memory().unwrap(), block_id }
+    }
+
+    fn put(fs: &FileStore, zone: &str, name: &str, bytes: &[u8]) {
+        fs.make_file(zone, name, FileMeta::default(), FileOpts::default()).unwrap();
+        fs.append_data(zone, name, bytes).unwrap();
+    }
+
+    impl Rig {
+        fn zone(&self) -> String {
+            crate::backend::agent_session::agent_current_zone(SINGLE_DEF)
+        }
+        fn export(&self, with_global: bool) -> (Vec<u8>, u64) {
+            read_session_output_with(&self.mstore, &self.block_fs, with_global.then_some(&self.global), &self.block_id).unwrap()
+        }
+    }
+
+    #[test]
+    fn an_export_of_a_defined_agents_block_reads_the_single_copy_when_the_block_has_none() {
+        let r = rig();
+        put(&r.global, &r.zone(), OUTPUT_FILENAME, b"only
+in the zone
+");
+        assert_eq!(r.export(true), (b"only
+in the zone
+".to_vec(), 2));
+    }
+
+    #[test]
+    fn an_export_reads_the_block_copy_when_there_is_no_single_copy() {
+        let r = rig();
+        put(&r.block_fs, &r.block_id, OUTPUT_FILENAME, b"block
+copy
+");
+        assert_eq!(r.export(true), (b"block
+copy
+".to_vec(), 2), "an empty zone: the block's own copy");
+        assert_eq!(r.export(false), (b"block
+copy
+".to_vec(), 2), "no global store: the block's own copy");
+    }
+
+    #[test]
+    fn an_export_reads_the_single_copy_when_the_block_has_one_too() {
+        let r = rig();
+        put(&r.global, &r.zone(), OUTPUT_FILENAME, b"one
+two
+three
+");
+        put(&r.block_fs, &r.block_id, OUTPUT_FILENAME, b"one
+two
+");
+        assert_eq!(r.export(true), (b"one
+two
+three
+".to_vec(), 3), "the copy the pane reads");
+        assert_eq!(r.export(false).0, b"one
+two
+".to_vec(), "without a global store the block's own copy is all there is");
+    }
+
+    #[test]
+    fn a_block_that_is_not_a_defined_agents_reads_its_own_copy() {
+        use crate::backend::obj::{Block, MetaMapType};
+        let r = rig();
+        put(&r.global, &r.zone(), OUTPUT_FILENAME, b"the agent's record
+");
+        let mut meta = MetaMapType::new();
+        meta.insert("view".to_string(), serde_json::json!("term"));
+        let other = uuid::Uuid::new_v4().to_string();
+        let mut block = Block { oid: other.clone(), parentoref: String::new(), version: 1, runtimeopts: None, stickers: None, meta, subblockids: None };
+        r.mstore.insert(&mut block).unwrap();
+        put(&r.block_fs, &other, OUTPUT_FILENAME, b"its own
+");
+        let (bytes, _) = read_session_output_with(&r.mstore, &r.block_fs, Some(&r.global), &other).unwrap();
+        assert_eq!(bytes, b"its own
+".to_vec());
+    }
+
+    #[test]
+    fn an_archive_takes_the_single_copy_and_leaves_the_agents_zone_alone() {
+        let r = rig();
+        let record = b"line one
+line two
+";
+        put(&r.global, &r.zone(), OUTPUT_FILENAME, record);
+        put(&r.global, &r.zone(), TSIDX_FILENAME, b"stamps");
+        let archive_dir = tempfile::tempdir().unwrap();
+        let (bytes, at) = archive_session_output_with(&r.mstore, &r.block_fs, Some(&r.global), &r.block_id, archive_dir.path()).unwrap();
+        assert_eq!(bytes, record.len() as u64);
+        assert!(at > 0);
+        let gz = archive_dir.path().join(format!("{}.jsonl.gz", r.block_id));
+        assert_eq!(read_gz(&gz).unwrap(), record.to_vec(), "the archive holds the single copy");
+        let ts = archive_dir.path().join(format!("{}.tsidx.gz", r.block_id));
+        assert_eq!(read_gz(&ts).unwrap(), b"stamps".to_vec(), "and its receive times");
+        assert_eq!(r.global.read_file(&r.zone(), OUTPUT_FILENAME).unwrap().as_deref(), Some(&record[..]), "the agent's zone is not the block's to delete");
+        // Archived: the export reads the archive, not the zone.
+        assert_eq!(r.export(true), (record.to_vec(), 2));
+    }
+
+    #[test]
+    fn an_archive_of_the_block_copy_is_as_it_was() {
+        let r = rig();
+        put(&r.block_fs, &r.block_id, OUTPUT_FILENAME, b"block
+copy
+");
+        let archive_dir = tempfile::tempdir().unwrap();
+        let (bytes, _) = archive_session_output_with(&r.mstore, &r.block_fs, Some(&r.global), &r.block_id, archive_dir.path()).unwrap();
+        assert_eq!(bytes, 11);
+        assert!(r.block_fs.stat(&r.block_id, OUTPUT_FILENAME).unwrap().is_none(), "the block's copy is deleted");
+        assert_eq!(archive_session_output_with(&r.mstore, &r.block_fs, Some(&r.global), &r.block_id, archive_dir.path()).unwrap().0, 0, "nothing left to archive");
     }
 }

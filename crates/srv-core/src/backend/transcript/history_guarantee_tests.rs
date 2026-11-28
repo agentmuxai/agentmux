@@ -300,10 +300,71 @@ fn history_guarantee_a_foreign_session_file_is_not_deleted() {
     unimplemented!("test 6 of section 13");
 }
 
+/// A container's provider home as a folder of the temporary home: what the runtime's archive and exec would reach.
+struct VolumeHome(PathBuf);
+
+impl VolumeHome {
+    fn project(&self) -> PathBuf {
+        self.0.join("projects/-work")
+    }
+}
+
+impl crate::backend::container_sessions::ContainerHome for VolumeHome {
+    fn stage_out(&self, _project: &str, sid: &str, dest: &Path) -> Result<(), String> {
+        fn copy(from: &Path, to: &Path) {
+            if from.is_dir() {
+                std::fs::create_dir_all(to).unwrap();
+                for e in std::fs::read_dir(from).unwrap().flatten() {
+                    copy(&e.path(), &to.join(e.file_name()));
+                }
+            } else {
+                std::fs::copy(from, to).unwrap();
+            }
+        }
+        for name in [format!("{sid}.jsonl"), sid.to_string()] {
+            if self.project().join(&name).exists() {
+                copy(&self.project().join(&name), &dest.join(&name));
+            }
+        }
+        Ok(())
+    }
+
+    fn remove(&self, _project: &str, sid: &str) -> Result<(), String> {
+        let _ = std::fs::remove_file(self.project().join(format!("{sid}.jsonl")));
+        let _ = std::fs::remove_dir_all(self.project().join(sid));
+        Ok(())
+    }
+}
+
+// Test 7: a container agent's session files.
+
 #[test]
-#[ignore = "piece 3e: the container path removes session files by session id through the container, or a helper container when it is stopped"]
 fn history_guarantee_a_container_agents_session_files_are_removed_by_session_id() {
-    unimplemented!("section 5.4, container agents");
+    use crate::backend::container_sessions::end_container_session;
+    use crate::backend::transcript::provider_end::{FsZone, Zone};
+    let h = Home::new();
+    reply(&h);
+    // The files sit in the container's volume, not in the host's provider home; another session is beside them.
+    let volume = VolumeHome(h.path("container-volume"));
+    for sid in [SID, OTHER_SID] {
+        std::fs::create_dir_all(volume.project().join(sid).join("tool-results")).unwrap();
+        let record = json!({ "type": "user", "sessionId": sid, "uuid": "u-1", "message": { "role": "user", "content": format!("{A} {G}") } });
+        std::fs::write(volume.project().join(format!("{sid}.jsonl")), format!("{record}\n")).unwrap();
+        std::fs::write(volume.project().join(sid).join("tool-results/spill.txt"), format!("spill {G}")).unwrap();
+    }
+    assert_eq!(h.total(G), 4, "both sessions are in the volume");
+    let read = FsZone { fs: &h.gfs, zone: ZONE };
+    let write = FsZone { fs: &h.gfs, zone: "agent-uid:uid-guar:provider" };
+    let out = end_container_session(&volume, "-work", SID, &[&read], &write, &mut || Ok(Box::new(()))).unwrap();
+    assert_eq!(out.removed_files, 2, "{out:?}");
+    assert!(!volume.project().join(format!("{SID}.jsonl")).exists() && !volume.project().join(SID).exists(), "the session's files are gone from the container");
+    assert!(volume.project().join(format!("{OTHER_SID}.jsonl")).exists(), "another session of the volume is not touched");
+    // What only the provider's file held is in the store, and nothing of the session is left on the host outside it.
+    let imported = String::from_utf8(write.read_all(&format!("import/{SID}/{SID}.jsonl")).unwrap()).unwrap();
+    assert!(imported.contains(G), "the provider-only content was imported before the removal");
+    assert_eq!(h.scan(G).iter().filter(|(p, _)| p.starts_with(h.path("container-volume").join("projects/-work").join(SID))).count(), 0);
+    let staged = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().any(|e| e.path().join("0/-work").join(format!("{SID}.jsonl")).exists());
+    assert!(!staged, "no staged copy of the session is left in the temp area");
 }
 
 #[test]

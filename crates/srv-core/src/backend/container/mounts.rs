@@ -141,6 +141,11 @@ impl ContainerManager {
     }
 }
 
+/// The named volume that is a container agent's provider home (`CONTAINER_CLAUDE_DIR`).
+pub fn claude_volume_name(container_name: &str) -> String {
+    format!("agentmux-claude-{container_name}")
+}
+
 /// The mounts that make up the agent's home dir inside the container.
 ///
 /// The per-agent named volume stays mounted at [`CONTAINER_CLAUDE_DIR`] exactly
@@ -189,7 +194,7 @@ impl ContainerManager {
 pub(super) fn agent_home_mounts(container_name: &str, spec: &ContainerMountSpec) -> Vec<Mount> {
     let mut mounts = vec![Mount {
         target: Some(CONTAINER_CLAUDE_DIR.to_string()),
-        source: Some(format!("agentmux-claude-{container_name}")),
+        source: Some(claude_volume_name(container_name)),
         typ: Some(MountTypeEnum::VOLUME),
         read_only: Some(false),
         ..Default::default()
