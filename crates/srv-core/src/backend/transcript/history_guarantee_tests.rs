@@ -256,7 +256,9 @@ fn history_guarantee_a_provider_file_of_a_live_session_is_not_ended_and_a_second
     }
     let roots = Roots { shared: Some(h.path("shared")), agentmux_home: Some(h.dir.path().to_path_buf()), attachments: None };
     let now = agentmux_common::time::now_ms() + 40 * 24 * 60 * 60 * 1000;
-    let ended = ended_sessions("uid-guar", &crate::backend::continuity_segments::segments(&h.gfs, "uid-guar"), &roots, &Policy { enabled: true, idle_days: 7 }, now);
+    let ended = ended_sessions("uid-guar", &crate::backend::continuity_segments::segments(&h.gfs, "uid-guar"), &roots, &Policy { enabled: true, idle_days: 60 }, now);
+    // The session the agent is in has not been idle for the limit: whether it runs is the lease's to say, and a
+    // session idle past the limit with no end event (a crash) does end (`provider_sessions`).
     assert_eq!(ended.iter().map(|e| e.sid.as_str()).collect::<Vec<_>>(), vec![SID], "only the session the agent left has ended");
     assert_eq!(h.total(G), 2, "both provider files are still there: a sweep that is not run removes nothing");
 }
