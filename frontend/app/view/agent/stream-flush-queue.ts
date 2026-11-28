@@ -221,9 +221,19 @@ function landSlice(model: AgentPaneModel, work: PendingWork, shouldYield?: () =>
     const cap = shouldYield ? (userIsInteracting() ? NODES_PER_SLICE_INTERACTING : NODES_PER_SLICE) : Number.POSITIVE_INFINITY;
     const newNow = work.newNodes.slice(0, cap);
     left.newNodes = work.newNodes.slice(newNow.length);
-    // The updates follow the last new node (an update names a node that is in the document), and go the same way: a slice at a time.
-    const updatesNow = left.newNodes.length === 0 ? work.updates.slice(0, cap) : [];
-    left.updates = work.updates.slice(updatesNow.length);
+    // An update goes with the first slice in which its node is in the document (one already there, or one of this slice's new
+    // nodes), so a session boundary in a slice retires a tool an update of the same backlog names, as one flush does. The
+    // updates of a node still to come, and every update after one that waited for the same node, wait for it; a slice takes
+    // at most `cap` updates.
+    const later = new Set(left.newNodes.map((n) => n.id));
+    const updatesNow: DocumentNode[] = [];
+    for (const u of work.updates) {
+        if (updatesNow.length < cap && !later.has(u.id)) updatesNow.push(u);
+        else {
+            left.updates.push(u);
+            later.add(u.id); // a later update of the same node must not overtake this one
+        }
+    }
     model.dispatchDoc({ type: "StreamFlush", newNodes: newNow, updatedNodes: updatesNow });
     let blocked = left.newNodes.length > 0 || left.updates.length > 0 || (shouldYield?.() ?? false);
     // Each later list lands from its head, in order, until the slice is used; a list after a blocked one is kept whole.

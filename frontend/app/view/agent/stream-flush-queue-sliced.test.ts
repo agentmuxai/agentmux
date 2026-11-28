@@ -106,7 +106,7 @@ function landSliced(model: any, nodes: number, chunks: number): number {
 }
 
 describe("a pane's flush queue, sliced", () => {
-    it("lands exactly what an unsliced flush lands, in the same order", () => {
+    it("lands exactly what an unsliced flush lands, in the same order (an update goes with the slice that has its node)", () => {
         const whole = makeModel();
         const q = createStreamFlushQueue(whole.model);
         fill(q, 150, 90);
@@ -116,7 +116,10 @@ describe("a pane's flush queue, sliced", () => {
         const framesTaken = landSliced(sliced.model, 150, 90);
 
         expect(framesTaken).toBeGreaterThan(1);
-        expect(sliced.events).toEqual(whole.events);
+        const withoutUpdates = (events: string[]) => events.filter((e) => !e.startsWith("upd:"));
+        expect(withoutUpdates(sliced.events)).toEqual(withoutUpdates(whole.events));
+        expect(sliced.events.filter((e) => e.startsWith("upd:"))).toEqual(whole.events.filter((e) => e.startsWith("upd:")));
+        expect(sliced.events.indexOf("upd:n0")).toBeGreaterThan(sliced.events.indexOf("new:n0"));
         expect(sliced.events).toHaveLength(150 + 1 + 90 + 1 + 5 + 1);
     });
 
@@ -160,8 +163,10 @@ describe("a pane's flush queue, sliced", () => {
         frame();
         expect(m.events.some((e) => e.startsWith("chunk:"))).toBe(false);
         frame();
-        // The third slice has the last nodes and the update, so the chunks begin after them.
-        expect(m.events.indexOf("upd:n0")).toBeGreaterThan(m.events.indexOf(`new:n${NODES_PER_SLICE * 3 - 1}`));
+        // The update of n0 went with the slice that had n0; the chunks begin after the last new node.
+        expect(m.events.indexOf("upd:n0")).toBeGreaterThan(m.events.indexOf("new:n0"));
+        expect(m.events.indexOf("upd:n0")).toBeLessThan(m.events.indexOf(`new:n${NODES_PER_SLICE}`));
+        expect(m.events.indexOf("chunk:t1:c0")).toBeGreaterThan(m.events.indexOf(`new:n${NODES_PER_SLICE * 3 - 1}`));
     });
 
     it("what is pushed between slices lands after what was already waiting", () => {
@@ -264,5 +269,38 @@ describe("a hidden pane's flush queue, sliced", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("updates in a sliced flush", () => {
+    it("an update of a node already in the document goes with the first slice, with a boundary that may retire it", () => {
+        const m = makeModel();
+        const q = createStreamFlushQueue(m.model);
+        for (let i = 0; i < NODES_PER_SLICE * 2; i++) q.pushNewNode(node(`n${i}`));
+        q.pushUpdatedNode(node("old-tool"));
+        q.scheduleFlush();
+        frame();
+        expect(m.events.indexOf("upd:old-tool")).toBeGreaterThan(m.events.indexOf("new:n0"));
+        expect(m.events.indexOf("upd:old-tool")).toBeGreaterThan(-1); // in slice one, not after the last new node
+        expect(m.events.includes(`new:n${NODES_PER_SLICE * 2 - 1}`)).toBe(false);
+    });
+
+    it("an update of a node still to come waits for it, and so does a later update of the same node", () => {
+        const m = makeModel();
+        const q = createStreamFlushQueue(m.model);
+        for (let i = 0; i < NODES_PER_SLICE * 2; i++) q.pushNewNode(node(`n${i}`));
+        const late = `n${NODES_PER_SLICE + 5}`;
+        q.pushUpdatedNode(node(late));
+        q.pushUpdatedNode(node("other"));
+        q.pushUpdatedNode(node(late));
+        q.scheduleFlush();
+        frame();
+        expect(m.events.includes(`upd:${late}`)).toBe(false);
+        expect(m.events.includes("upd:other")).toBe(true);
+        let n = 0;
+        while (frames.length > 0 && n++ < 20) frame();
+        const lateAt = m.events.map((e, i) => (e === `upd:${late}` ? i : -1)).filter((i) => i >= 0);
+        expect(lateAt).toHaveLength(2);
+        expect(lateAt[0]).toBeGreaterThan(m.events.indexOf(`new:${late}`));
     });
 });
