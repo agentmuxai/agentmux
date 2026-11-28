@@ -155,7 +155,7 @@ impl ContainerManager {
 }
 
 /// How the container ended.
-async fn wait(docker: &Docker, name: &str) -> Result<i64, String> {
+pub(super) async fn wait(docker: &Docker, name: &str) -> Result<i64, String> {
     let mut ended = docker.wait_container(name, Some(WaitContainerOptions { condition: "not-running" }));
     match ended.next().await {
         Some(Ok(done)) => Ok(done.status_code),

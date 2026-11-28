@@ -24,6 +24,7 @@ pub mod keychain_credentials;
 pub mod mount_source;
 pub mod mounts;
 pub mod oneshot;
+pub mod session_files;
 pub mod status_source;
 pub(crate) use self::mounts::container_memory_dir;
 pub mod pull;
@@ -55,8 +56,7 @@ use bollard::Docker;
 use self::mount_source::fold_mount_source;
 use self::mounts::{agent_home_mounts, host_name_for_new_container};
 use bollard::container::{
-    Config, CreateContainerOptions, ListContainersOptions, StartContainerOptions,
-    StopContainerOptions,
+    Config, CreateContainerOptions, ListContainersOptions, StartContainerOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use bollard::models::{ContainerInspectResponse, HostConfig, Mount, MountTypeEnum};

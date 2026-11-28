@@ -154,7 +154,7 @@
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
 197 crates/srv-core/src/backend/blockcontroller/persistent/resume_retry.rs::PersistentSubprocessController::retry_after_resume_failure
 155 crates/srv-core/src/backend/blockcontroller/persistent/segments.rs::PersistentSubprocessController::apply_resume_gate_with
-151 crates/srv-core/src/backend/blockcontroller/shell/file_ops.rs::handle_append_block_file
+139 crates/srv-core/src/backend/blockcontroller/shell/file_ops.rs::handle_append_block_file
 162 crates/srv-core/src/backend/blockcontroller/shell/indexing.rs::build_output_idx_from
 145 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::ShellController::start
 147 crates/srv-core/src/backend/blockcontroller/shell/lifecycle.rs::run_pty_output_flusher
@@ -247,7 +247,7 @@
 155 crates/srv/src/server/agent_handlers/template_create.rs::create_from_template
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 103 crates/srv/src/server/app_api/bundle/export_for_agent.rs::build_export_for_agent
-115 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
+105 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
 156 crates/srv/src/server/app_api/bundle/import.rs::bundle_import_preview_impl
 142 crates/srv/src/server/app_api/dev_server.rs::handle_register_dev_server
 120 crates/srv/src/server/app_api/global_memory.rs::global_memory_write_inner

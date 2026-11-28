@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::backend::mps;
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::append::append_transcript_with;
+use crate::backend::transcript::append::append_transcript;
 
 const ZONE: &str = "agent:def-live:current";
 
@@ -26,7 +26,7 @@ impl Env {
     /// Append `lines` as one call, as the stdout reader does for each line the CLI writes.
     fn write(&self, broker: Option<&mps::Broker>, lines: &[String]) {
         let data = lines.iter().map(|l| format!("{l}\n")).collect::<String>();
-        append_transcript_with(broker, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None, false);
+        append_transcript(broker, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
     }
 
     fn text(&self, fs: &FileStore, zone: &str, name: &str) -> Option<String> {
@@ -102,7 +102,7 @@ fn a_streamed_reply_leaves_no_fragment_in_output_and_an_empty_live_file() {
     assert_eq!(kinds(&e.output()), vec!["user", "assistant", "result"]);
     assert!(!e.output().contains("stream_event"));
     assert_eq!(e.live(), "", "the fragments left the live file once the message stopped");
-    assert!(e.text(&e.fs, "blk-1", LIVE_FILE).is_none() && e.text(&e.fs, "blk-1", "output").unwrap().lines().count() == 3, "the block's own copy is the same");
+    assert!(e.text(&e.fs, "blk-1", LIVE_FILE).is_none() && e.text(&e.fs, "blk-1", "output").is_none(), "the block has no copy of its own");
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn fragments_of_a_reply_in_progress_are_in_the_live_file_only() {
     assert_eq!(e.output(), "");
     assert_eq!(e.live().lines().count(), 3);
     assert!(e.live().contains("so far"));
-    assert_eq!(e.text(&e.fs, "blk-2", LIVE_FILE).unwrap().lines().count(), 3, "and in the block's copy");
+    assert!(e.text(&e.fs, "blk-2", LIVE_FILE).is_none(), "and none in the block, which has no copy of its own");
 }
 
 #[test]
@@ -232,16 +232,21 @@ fn archiving_after_a_kill_keeps_the_leftover_with_its_own_conversation() {
 }
 
 #[test]
-fn a_cut_off_reply_the_shared_zone_failed_to_keep_is_recovered_from_the_other_copy() {
+fn a_cut_off_reply_of_a_writer_with_only_the_blocks_own_copy_is_recovered_from_it() {
+    // A writer fenced out of the agent's record passes no shared zone: the block's own files are all it has,
+    // and a defined agent's other writes (one shared copy) leave no second copy to recover from.
     let e = env("blk-10");
+    let write = |l: String| append_transcript(None, "blk-10", format!("{l}
+").as_bytes(), Some(&e.fs), None, true, None);
     for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "kept only in the block's copy")] {
-        e.write(None, &[l]);
+        write(l);
     }
-    e.gfs.delete_file(ZONE, LIVE_FILE).unwrap(); // the shared zone's live write had failed
     forget("blk-10");
-    e.write(None, &[init()]);
-    assert_eq!(kinds(&e.output()), vec!["user", "assistant", "system"]);
-    assert!(e.output().contains("kept only in the block's copy"));
+    write(init());
+    let held = e.text(&e.fs, "blk-10", "output").unwrap_or_default();
+    assert_eq!(kinds(&held), vec!["user", "assistant", "system"]);
+    assert!(held.contains("kept only in the block's copy"));
+    assert!(e.text(&e.gfs, ZONE, "output").is_none(), "nothing reached the shared zone");
 }
 
 #[test]
@@ -254,7 +259,7 @@ fn settling_a_zone_with_no_live_file_is_a_success() {
 fn a_write_without_an_agent_stream_is_not_split() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());
     let frag = start("m1");
-    append_transcript_with(None, "term-1", format!("{frag}\n").as_bytes(), Some(&fs), None, false, None, false);
+    append_transcript(None, "term-1", format!("{frag}\n").as_bytes(), Some(&fs), None, false, None);
     assert!(fs.read_file("term-1", LIVE_FILE).unwrap().is_none());
     assert!(String::from_utf8(fs.read_file("term-1", "output").unwrap().unwrap()).unwrap().contains("stream_event"));
 }

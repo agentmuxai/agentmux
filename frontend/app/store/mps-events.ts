@@ -181,6 +181,8 @@ export const WpsEvent = {
     WidgetRequests: "widgetrequests",
     /** Agents' asks for the go-ahead with a host agent that shares a folder with a container agent: `{ asks }`. */
     FolderOverlapAsks: "folderoverlapasks",
+    /** Agents' asks to move or forget a pin, waiting for the person: `{ asks }`. */
+    PinAsks: "pinasks",
     /** The Vault changed, or agents' requests for entries did: `{ requests, changed_ms }`. */
     Vault: "vault",
     /** srv recorded an incident (a corrupt transcript zone, `backend::transcript::damage`): its notice shows now, not at the next window start. */
@@ -201,6 +203,7 @@ export const WpsEvent = {
     MemoriesChanged: "memories:changed",
     OpenFloatingPane: "openfloatingpane",
     PlaceFloatingPane: "placefloatingpane",
+    MeasurePanes: "measurepanes",
     SigninLink: "identity:signinlink",
     GoogleNotice: "google:notice",
     ProcessBrokerTrackedBlocksChanged: "processbroker:tracked-blocks-changed",

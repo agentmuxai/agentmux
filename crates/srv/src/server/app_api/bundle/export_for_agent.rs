@@ -253,50 +253,36 @@ pub(super) fn sessions_within_total_budget(sizes: &[u64], total_cap: u64) -> (us
 /// `bundle.export_for_agent` — see `COMMAND_BUNDLE_EXPORT_FOR_AGENT_WITH_HISTORY`'s
 /// doc comment for why conversation transcripts must never ride along in
 /// the default (shareable, reusable-across-agents) bundle export. Builds
-/// the identical base export, then appends every session
-/// `HistoryService::sessions_for_agent` finds for this agent under
-/// `history/<provider>/<session_id>.jsonl`. Always returns a zip — a
-/// multi-file, potentially large archive has no sensible inline-JSON
-/// shape, unlike the plain export's optional format. A transcript that
-/// fails to read (deleted, permission issue, or over
-/// `MAX_HISTORY_SESSION_FILE_SIZE_BYTES`) is warned about and skipped,
-/// never fails the whole export — same best-effort philosophy as the
-/// memory-splicing step above.
+/// the identical base export, then appends the agent's conversation as the
+/// history store holds it (`bundle_conversation`): one `history/*.jsonl` file
+/// for the current session and one for each archived one, in the compact form.
+/// A provider's own session file is never read or included
+/// (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` §3, the bundle export row):
+/// it is a second raw copy of the conversation, removed by session id when a
+/// session ends. Always returns a zip — a multi-file, potentially large archive
+/// has no sensible inline-JSON shape, unlike the plain export's optional
+/// format. The archive is returned to the caller and AgentMux keeps no copy of
+/// it; the warnings say that it holds the conversation. A session that fails to
+/// render (damaged, or over `MAX_HISTORY_SESSION_FILE_SIZE_BYTES`) is warned
+/// about and skipped, never fails the whole export — same best-effort
+/// philosophy as the memory-splicing step above.
 ///
-/// reagentx P1 on PR #2613, all addressed:
-/// - `sessions_for_agent(..., force_refresh: true)` — this export claims
-///   completeness ("included N of N known sessions"), so it can't rely on
-///   the interactive lazy-refresh-if-empty behavior; a session created
-///   since the index was first populated (by ANY prior call) must not be
-///   silently missing.
-/// - `sessions_for_agent` itself runs inside its own `spawn_blocking` —
-///   `force_refresh: true` means it calls `SessionIndex::refresh()`,
-///   which synchronously walks and parses every session file for every
-///   provider on disk. A second review round caught that only the LATER
-///   file-read/zip/encode step (below) had been moved off the async
-///   worker thread; this earlier, more expensive full-index-rebuild step
-///   was still running inline on it. Takes `Arc<Store>`/
-///   `Arc<HistoryService>` (not bare refs) specifically so a clone can
-///   cross into this closure — `build_export_for_agent` above still
-///   receives them by reference (`Arc` derefs to `&Store` for free), no
-///   signature change needed there.
-/// - the actual file reads + zip + base64 encode run inside their own
-///   `spawn_blocking` — synchronous, potentially slow I/O and CPU work
-///   that must not block the async RPC worker thread either. Only the
-///   already-resolved, owned `export`/`sessions` data crosses into that
-///   closure.
-/// - `MAX_TOTAL_HISTORY_BYTES` — a third review round caught that the
-///   per-session cap alone doesn't bound an agent with MANY sessions each
-///   just under it; the sibling import path enforces an analogous total
-///   cap (`MAX_TOTAL_UNCOMPRESSED_BYTES`). See `sessions_within_total_budget`.
+/// - the reads, the rendering, the zip and the base64 encode run inside their
+///   own `spawn_blocking` — synchronous, potentially slow I/O and CPU work
+///   that must not block the async RPC worker thread.
+/// - `MAX_TOTAL_HISTORY_BYTES` — a per-session cap alone doesn't bound an
+///   agent with MANY sessions each just under it; the sibling import path
+///   enforces an analogous total cap (`MAX_TOTAL_UNCOMPRESSED_BYTES`). The
+///   current session comes first, then the archives newest first, so the cap
+///   cuts the oldest. See `sessions_within_total_budget`.
 pub(super) async fn bundle_export_for_agent_with_history_impl(
     id_store: Arc<crate::backend::storage::store::Store>,
     identity_store: Arc<crate::backend::storage::store::Store>,
     mstore: &crate::backend::storage::store::Store,
-    history_service: Arc<crate::backend::history::HistoryService>,
+    transcripts: Option<Arc<crate::backend::storage::filestore::FileStore>>,
     req: ExportForAgentWithHistoryReq,
 ) -> Result<BundleExportWithHistoryResponse, String> {
-    let (export, _agent, all_warnings, missing_skill_ids) = build_export_for_agent(
+    let (export, agent, all_warnings, missing_skill_ids) = build_export_for_agent(
         &id_store,
         mstore,
         &identity_store,
@@ -305,83 +291,73 @@ pub(super) async fn bundle_export_for_agent_with_history_impl(
         "bundle.export_for_agent_with_history",
     )
     .await?;
-
-    let agent_id = req.agent_id.clone();
-    let (sessions, session_count, _has_more) = {
-        // identity_store, not id_store — agent-identity links now live in
-        // the permanently-global identity store
-        // (SPEC_IDENTITY_STORE_SPLIT_2026_08_17.md); reagentx P1 review on
-        // PR #2632. build_export_for_agent above still reads the BUNDLE via
-        // id_store — bundle routing isn't part of this fix's scope.
-        let identity_store = identity_store.clone();
-        let history_service = history_service.clone();
-        tokio::task::spawn_blocking(move || {
-            history_service.sessions_for_agent(&identity_store, &agent_id, 0, usize::MAX, "modified_at", "desc", true)
-        })
-        .await
-        .map_err(|e| format!("bundle.export_for_agent_with_history: blocking task panicked: {e}"))?
-        .map_err(|e| format!("bundle.export_for_agent_with_history: {e}"))?
-    };
+    let definition_id = agent.id.clone();
 
     tokio::task::spawn_blocking(move || {
         let mut export = export;
         let mut all_warnings = all_warnings;
-
-        // Pass 1: stat every session, drop per-file-oversized ones. No
-        // reads yet — just sizes, so the pure budget decision below (pass
-        // 2) can be tested with tiny numbers instead of real files.
-        let mut sized: Vec<(&crate::backend::history::adapter::SessionMeta, u64)> = Vec::new();
-        for session in &sessions {
-            match std::fs::metadata(&session.file_path) {
-                Ok(meta) if meta.len() > MAX_HISTORY_SESSION_FILE_SIZE_BYTES => {
-                    all_warnings.push(format!(
-                        "history: skipped session {} ({}) — {} bytes exceeds the {} byte per-session limit",
-                        session.session_id, session.file_path, meta.len(), MAX_HISTORY_SESSION_FILE_SIZE_BYTES
-                    ));
-                }
-                Ok(meta) => sized.push((session, meta.len())),
-                Err(e) => all_warnings.push(format!(
-                    "history: failed to read session {} ({}): {e}",
-                    session.session_id, session.file_path
-                )),
-            }
-        }
-
-        // Pass 2: how many of the (already most-recent-first-ordered)
-        // remaining sessions fit within the aggregate cap.
-        let sizes: Vec<u64> = sized.iter().map(|(_, size)| *size).collect();
-        let sized_count = sized.len();
-        let (fit_count, stopped_at_total_cap) = sessions_within_total_budget(&sizes, MAX_TOTAL_HISTORY_BYTES);
-        if stopped_at_total_cap {
-            let total: u64 = sizes[..fit_count].iter().sum();
-            all_warnings.push(format!(
-                "history: stopped after {total} bytes (limit {MAX_TOTAL_HISTORY_BYTES}) — {} additional session(s) omitted, oldest first",
-                sized_count - fit_count
-            ));
-        }
-
-        // Pass 3: actually read + include only what fit.
         let mut included = 0u32;
         let mut history_paths: Vec<String> = Vec::new();
-        for (session, _size) in sized.into_iter().take(fit_count) {
-            match std::fs::read_to_string(&session.file_path) {
-                Ok(content) => {
-                    let out_path =
-                        format!("history/{}/{}.jsonl", session.provider, session.session_id);
-                    export.files.push(crate::backend::bundle_export::BundleExportFile {
-                        path: out_path.clone(),
-                        content: crate::backend::transcript::withhold::text(&content).into_owned(),
-                    });
-                    history_paths.push(out_path);
-                    included += 1;
+
+        match transcripts {
+            None => all_warnings.push("history: the history store is not available, so no conversation was included".to_string()),
+            Some(store) => {
+                let found = crate::backend::bundle_conversation::conversations(&store, &definition_id).unwrap_or_else(|e| {
+                    all_warnings.push(format!("history: failed to list the conversations: {e}"));
+                    Vec::new()
+                });
+                let known = found.len();
+
+                // Pass 1: drop per-session-oversized ones. No reads yet — just the sizes the store
+                // reports, so the pure budget decision below can be tested with tiny numbers.
+                let mut sized = Vec::new();
+                for conversation in found {
+                    if conversation.size.max(0) as u64 > MAX_HISTORY_SESSION_FILE_SIZE_BYTES {
+                        all_warnings.push(format!(
+                            "history: skipped {} — {} bytes exceeds the {} byte per-session limit",
+                            conversation.path, conversation.size, MAX_HISTORY_SESSION_FILE_SIZE_BYTES
+                        ));
+                    } else {
+                        sized.push(conversation);
+                    }
                 }
-                Err(e) => all_warnings.push(format!(
-                    "history: failed to read session {} ({}): {e}",
-                    session.session_id, session.file_path
-                )),
+
+                // Pass 2: how many of the (already newest-first) remaining sessions fit within the aggregate cap.
+                let sizes: Vec<u64> = sized.iter().map(|c| c.size.max(0) as u64).collect();
+                let sized_count = sized.len();
+                let (fit_count, stopped_at_total_cap) = sessions_within_total_budget(&sizes, MAX_TOTAL_HISTORY_BYTES);
+                if stopped_at_total_cap {
+                    let total: u64 = sizes[..fit_count].iter().sum();
+                    all_warnings.push(format!(
+                        "history: stopped after {total} bytes (limit {MAX_TOTAL_HISTORY_BYTES}) — {} additional session(s) omitted, oldest first",
+                        sized_count - fit_count
+                    ));
+                }
+
+                // Pass 3: render and include only what fit.
+                for conversation in sized.into_iter().take(fit_count) {
+                    if crate::backend::transcript::damage::is_damaged(&conversation.zone) {
+                        all_warnings.push(format!("history: skipped {} — the store found it damaged", conversation.path));
+                        continue;
+                    }
+                    match crate::backend::bundle_conversation::render(&store, &conversation.zone) {
+                        Ok(content) => {
+                            export.files.push(crate::backend::bundle_export::BundleExportFile { path: conversation.path.clone(), content });
+                            history_paths.push(conversation.path);
+                            included += 1;
+                        }
+                        Err(e) => all_warnings.push(format!("history: failed to read {}: {e}", conversation.path)),
+                    }
+                }
+                all_warnings.push(format!("history: included {included} of {known} known session(s)"));
             }
         }
-        all_warnings.push(format!("history: included {included} of {session_count} known session(s)"));
+        if included > 0 {
+            all_warnings.push(
+                "history: this archive contains the agent's conversation, in the history store's compact form; keep it as private as the store itself"
+                    .to_string(),
+            );
+        }
 
         // §3.5: the files above are in the archive; say so in the manifest too.
         // Must happen before zipping — the manifest (bundle.json) is zipped from export.files.
@@ -427,17 +403,17 @@ pub(super) fn register_bundle_export_for_agent_with_history(engine: &Arc<WshRpcE
     let id_store = state.id_store.clone();
     let identity_store = state.identity_store.clone();
     let mstore = state.mstore.clone();
-    let history_service = state.history_service.clone();
+    let transcripts = state.global_transcript_store.clone();
     engine.register_typed(
         COMMAND_BUNDLE_EXPORT_FOR_AGENT_WITH_HISTORY,
         move |req: ExportForAgentWithHistoryReq, _ctx| {
             let id_store = id_store.clone();
             let identity_store = identity_store.clone();
             let mstore = mstore.clone();
-            let history_service = history_service.clone();
+            let transcripts = transcripts.clone();
             async move {
                 crate::backend::bundle_use::note("export_for_agent_with_history");
-                bundle_export_for_agent_with_history_impl(id_store, identity_store, &mstore, history_service, req).await
+                bundle_export_for_agent_with_history_impl(id_store, identity_store, &mstore, transcripts, req).await
             }
         },
     );

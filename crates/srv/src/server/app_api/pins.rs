@@ -28,6 +28,7 @@ use crate::server::reactive::lan_continuity::{self, fingerprint};
 use crate::server::reactive::lan_refusals;
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    super::pin_ask::register(engine, state);
     let st = state.clone();
     engine.register_typed(COMMAND_PINS_LIST, move |_req: CommandPinsListData, ctx| {
         let state = st.clone();
@@ -45,7 +46,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = st.clone();
         async move {
             operator(&ctx)?;
-            change(&state, &req, Change::Forget)?;
+            change(&state, &req, Change::Forget, None)?;
             list(&state)
         }
     });
@@ -56,7 +57,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move {
             if ctx.agent_id.is_empty() {
                 operator(&ctx)?;
-                change(&state, &req, Change::Adopt)?;
+                change(&state, &req, Change::Adopt, None)?;
             } else {
                 agent_adopt(&state, &ctx, &req).await?;
             }
@@ -108,7 +109,7 @@ fn operator(ctx: &RpcContext) -> Result<(), String> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Change {
+pub(super) enum Change {
     Forget,
     Adopt,
 }
@@ -175,24 +176,31 @@ fn list(state: &AppState) -> Result<PinnedSendersResult, String> {
     Ok(PinnedSendersResult { lan, wan })
 }
 
-fn label(host_hint: &str, instance_id: &str) -> String {
+pub(super) fn label(host_hint: &str, instance_id: &str) -> String {
     agentmux_common::jekt_sign::wan_instance_display_label(host_hint, instance_id)
 }
 
-fn change(state: &AppState, req: &CommandPinsChangeData, how: Change) -> Result<(), String> {
+/// Changes one pin. `by` is the agent that asked and that the person allowed on a card (`pin_ask`), and `None` when the
+/// person's own window makes the change: the log says which, and for an agent's change it says the person confirmed it.
+pub(super) fn change(state: &AppState, req: &CommandPinsChangeData, how: Change, by: Option<&str>) -> Result<(), String> {
     let agent = req.agent_id.trim().to_lowercase();
     if agent.is_empty() {
         return Err("pins: no agent named".to_string());
     }
     let done = match req.kind.as_str() {
-        "lan" => change_lan(state, &agent, how, req.expect.as_deref())?,
+        "lan" => change_lan(state, &agent, how, req.expect.as_deref(), by)?,
         "wan" => change_wan(&agent, req.channel.as_deref().ok_or("pins: a WAN pin needs its channel")?, how, req.expect.as_deref())?,
         other => return Err(format!("pins: unknown kind {other:?} (lan or wan)")),
     };
     // Accepting the first key of a name that had no pin is a `first-pin`, as it is when an agent or a vouching install does it.
     let action = if how == Change::Adopt && req.kind == "lan" && done.0.is_none() { "first-pin" } else { how.as_str() };
-    lan_continuity::audit(&json!({ "action": action, "kind": req.kind, "agent": agent, "channel": req.channel, "from": done.0, "to": done.1, "by": "operator" }));
+    let mut entry = json!({ "action": action, "kind": req.kind, "agent": agent, "channel": req.channel, "from": done.0, "to": done.1, "by": by.unwrap_or("operator") });
+    if by.is_some() {
+        entry["confirmed_by"] = json!("person");
+    }
+    lan_continuity::audit(&entry);
     state.broker.publish_event::<crate::backend::mps_events::PinsChanged>(&(), vec![], 0);
+    super::pin_ask::pin_changed(state, &req.kind, &agent, req.channel.as_deref().unwrap_or_default());
     Ok(())
 }
 
@@ -201,7 +209,7 @@ type Moved = (Option<String>, Option<String>);
 
 /// An adoption is of what the screen showed: `shown` must be the refused key or
 /// install srv holds now, or something else was refused in between.
-fn confirm_shown(expect: Option<&str>, held: &str, agent: &str) -> Result<(), String> {
+pub(super) fn confirm_shown(expect: Option<&str>, held: &str, agent: &str) -> Result<(), String> {
     match expect {
         Some(shown) if shown == held => Ok(()),
         Some(_) => Err(format!("pins: what was refused for {agent} has changed since the list; look at it again")),
@@ -209,7 +217,7 @@ fn confirm_shown(expect: Option<&str>, held: &str, agent: &str) -> Result<(), St
     }
 }
 
-fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>) -> Result<Moved, String> {
+fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>, by: Option<&str>) -> Result<Moved, String> {
     let store_err = |e: crate::backend::storage::error::StoreError| format!("pins: {e}");
     match how {
         Change::Forget => {
@@ -226,7 +234,8 @@ fn change_lan(state: &AppState, agent: &str, how: Change, expect: Option<&str>) 
             confirm_shown(expect, &fingerprint(&refused.key_b64), agent)?;
             let old = state.mstore.lan_peer_pubkey_pin_replace(agent, &refused.key_b64).map_err(store_err)?;
             if let Some(old) = &old {
-                lan_continuity::retire(state, agent, old, "operator");
+                let retired_by = by.map_or_else(|| "operator".to_string(), |agent| format!("{agent}, confirmed by the person"));
+                lan_continuity::retire(state, agent, old, &retired_by);
             }
             lan_refusals::clear(agent);
             Ok((old.map(|k| fingerprint(&k)), Some(fingerprint(&refused.key_b64))))

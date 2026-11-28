@@ -6,11 +6,14 @@
 pub mod append;
 pub mod attribution;
 pub mod compact;
+pub mod consol;
 pub mod counting;
 pub mod damage;
 pub mod framer;
 pub mod images;
 pub mod live;
+pub mod migrate;
+pub mod migrate_run;
 pub mod origin_ledger;
 pub mod origin_resign;
 pub mod origin_sig;
@@ -23,3 +26,5 @@ pub mod withhold;
 pub mod withhold_sources;
 #[cfg(test)]
 mod withhold_sources_tests;
+#[cfg(test)]
+mod history_guarantee_tests;

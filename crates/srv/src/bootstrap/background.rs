@@ -104,6 +104,7 @@ pub fn spawn_background_subsystems(
     start_session_archiver(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
+    start_history_compact_migration(&config_watcher);
 
     BackgroundSubsystems {
         event_bus,
@@ -581,6 +582,44 @@ fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::Confi
                 Ok(Some(report)) => tracing::info!(?report, "provider session sweep complete"),
                 Ok(None) => tracing::debug!("provider session sweep skipped: no global transcript store or no lease store"),
                 Err(e) => tracing::warn!(error = %e, "provider session sweep failed"),
+            }
+        }
+    }));
+}
+
+/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly,
+/// when `history:compactmigrate` or its dry run is set. Each zone is rewritten beside its old file and
+/// swapped in one transaction; a zone that fails a check is left as it was.
+fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>) {
+    let config = Arc::clone(config);
+    tokio::spawn(run_archive_sweeps(move || {
+        let config = Arc::clone(&config);
+        async move {
+            let policy = backend::transcript::migrate_run::Policy::from_extra(&config.get_settings().extra);
+            if !policy.enabled {
+                return;
+            }
+            // The pass stops between windows when the setting is turned off while it runs. (A quit ends
+            // the process; a swap is one transaction, so a pass cut off there leaves the old file.)
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let watcher = {
+                let (config, stop) = (Arc::clone(&config), Arc::clone(&stop));
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                        if !backend::transcript::migrate_run::Policy::from_extra(&config.get_settings().extra).enabled {
+                            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                            return;
+                        }
+                    }
+                })
+            };
+            let ran = tokio::task::spawn_blocking(move || backend::transcript::migrate_run::pass_global(&policy, &stop)).await;
+            watcher.abort();
+            match ran {
+                Ok(Some(summary)) => tracing::info!(?summary, "history compact migration pass complete"),
+                Ok(None) => tracing::debug!("history compact migration skipped: no global transcript store"),
+                Err(e) => tracing::warn!(error = %e, "history compact migration pass failed"),
             }
         }
     }));
