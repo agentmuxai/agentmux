@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::backend::attachments::store::{text_cache_ids, Store};
 use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
@@ -56,12 +57,14 @@ impl Policy {
 pub struct Roots {
     pub shared: Option<PathBuf>,
     pub agentmux_home: Option<PathBuf>,
+    /// The attachment store, whose extracted-text cache goes with the session that was told of it.
+    pub attachments: Option<PathBuf>,
 }
 
 impl Roots {
     pub fn from_env() -> Self {
         let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
-        Self { shared, agentmux_home: crate::srv_info::agentmux_root() }
+        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")) }
     }
 
     /// Whether `config_dir` is a provider home AgentMux made: under the shared `providers` or `identities`, or a
@@ -234,6 +237,8 @@ pub struct Report {
     pub removed_files: usize,
     pub imported_records: usize,
     pub imported_files: usize,
+    /// Extracted-text files of attachments that the ended sessions told their agents of.
+    pub removed_text_caches: usize,
     /// Left for later: the agent is running or starting.
     pub skipped: usize,
     pub failed: usize,
@@ -283,8 +288,13 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
             }
             Ok(Box::new(held))
         };
+        // The session's own file says which text versions its agent was told of; read before it is removed.
+        let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
         match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
             Ok(o) => {
+                if let Some(root) = &roots.attachments {
+                    report.removed_text_caches += Store::new(root.clone()).remove_text_caches(&told);
+                }
                 report.removed_files += o.removed_files;
                 report.imported_records += o.imported_records;
                 report.imported_files += o.imported_files;
@@ -300,6 +310,25 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
             }
         }
     }
+}
+
+/// The attachments whose extracted text the session's file names (the message that gave the agent its files says
+/// where each text version is). Empty when the file cannot be read: nothing is then deleted.
+fn text_caches_told(files: &SessionFiles) -> Vec<String> {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(&files.jsonl) else { return Vec::new() };
+    let mut ids: Vec<String> = Vec::new();
+    let mut line = Vec::new();
+    let mut reader = std::io::BufReader::new(file);
+    while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        for id in text_cache_ids(&String::from_utf8_lossy(&line)) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        line.clear();
+    }
+    ids
 }
 
 /// The agent uids that have a segment log.
