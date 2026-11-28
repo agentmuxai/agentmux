@@ -7,6 +7,7 @@ import {
     ACTIVE_MS,
     createFrameSampler,
     MAX_PANES,
+    gestureOf,
     POINTER_HOLD_MAX_MS,
     SAMPLE_EVENTS,
     startFrameSampler,
@@ -65,7 +66,7 @@ describe("the frame sampler", () => {
         expect(lines).toHaveLength(1);
         // 6 gaps after the first frame: 25 and 33.4 are over 17 only, 120 is over all three; 16.7 and 16.6 are on time.
         expect(lines[0]).toBe(
-            "[perf] frame-sample window=main block=ab12cd34 view=agent period=0s frames=6 over17=3 over33=1 over50=1 worst=120ms"
+            "[perf] frame-sample window=main block=ab12cd34 view=agent gesture=pointer period=0s frames=6 over17=3 over33=1 over50=1 worst=120ms"
         );
     });
 
@@ -97,9 +98,9 @@ describe("the frame sampler", () => {
         frame(60);
         s.flush();
         expect(lines.map((l) => l.replace(/^.*main /, ""))).toEqual([
-            "block=ab12cd34 view=agent period=0s frames=1 over17=1 over33=1 over50=0 worst=40ms",
-            "block=99999999 view=- period=0s frames=1 over17=0 over33=0 over50=0 worst=17ms",
-            "block=- view=- period=0s frames=1 over17=1 over33=1 over50=1 worst=60ms",
+            "block=ab12cd34 view=agent gesture=pointer period=0s frames=1 over17=1 over33=1 over50=0 worst=40ms",
+            "block=99999999 view=- gesture=pointer period=0s frames=1 over17=0 over33=0 over50=0 worst=17ms",
+            "block=- view=- gesture=pointer period=0s frames=1 over17=1 over33=1 over50=1 worst=60ms",
         ]);
     });
 
@@ -120,6 +121,34 @@ describe("the frame sampler", () => {
         const total = lines.reduce((n, l) => n + Number(/frames=(\d+)/.exec(l)![1]), 0);
         // 14 frames, the first of which only starts the clock
         expect(total).toBe(2 * (MAX_PANES + 3) - 1);
+    });
+
+    it("counts typing, scrolling and pressing apart in one pane, each under its own gesture", () => {
+        const { inPane } = page();
+        const s = make();
+        s.note(inPane, "key");
+        frame(16.7);
+        frame(16.7);
+        frame(60);
+        s.note(inPane, "scroll");
+        frame(16.7);
+        frame(40);
+        s.flush();
+        const byGesture = Object.fromEntries(
+            lines.map((l) => [/gesture=(\w+)/.exec(l)![1], /frames=(\d+) over17=(\d+) over33=(\d+) over50=(\d+)/.exec(l)!.slice(1).map(Number)])
+        );
+        // the frame after a gesture is counted for it: key has 2 gaps (16.7 on time, 60 over all three), scroll has 2 (the on-time one and 40)
+        expect(Object.keys(byGesture).sort()).toEqual(["key", "scroll"]);
+        expect(byGesture.key[3]).toBe(1);
+        expect(byGesture.scroll[2]).toBe(1);
+        expect(lines.every((l) => l.includes("block=ab12cd34 view=agent"))).toBe(true);
+    });
+
+    it("a wheel turn and a touch move are scroll, a key is key, a press is pointer", () => {
+        expect(gestureOf("wheel")).toBe("scroll");
+        expect(gestureOf("touchmove")).toBe("scroll");
+        expect(gestureOf("keydown")).toBe("key");
+        expect(gestureOf("pointerdown")).toBe("pointer");
     });
 
     it("writes the period's lines once and starts the next period empty", () => {

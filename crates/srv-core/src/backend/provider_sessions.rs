@@ -195,11 +195,14 @@ fn definition_of(s: &Segment) -> Option<String> {
     crate::backend::agent_session::is_valid_definition_id(id).then(|| id.to_string())
 }
 
-/// The agent's ended sessions whose file is there, from its segments (oldest first).
+/// The agent's ended sessions whose file is there, from its segments (oldest first). The newest session is
+/// ended when it has been idle for the limit; whether the agent is running now is for the lease to say.
 pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &Policy, now_ms: i64) -> Vec<Ended> {
     let Some(newest) = segments.iter().rev().find_map(|s| s.start.provider_session_id.clone()) else { return Vec::new() };
-    let running = segments.last().is_some_and(|s| s.ended_at_ms.is_none());
-    let last_end = segments.last().and_then(|s| s.ended_at_ms).unwrap_or(0);
+    // A segment with no end event is not proof that the agent runs: a crash, a kill or a power loss never
+    // writes one. Whether the agent runs is the lease's to say, which the sweep holds before it removes
+    // anything and looks at again under the removal. An unclosed segment counts from the time it started.
+    let last_seen = segments.last().map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for s in segments.iter().filter(|s| s.start.provider == "claude") {
@@ -216,7 +219,7 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
         }
         let reason = if sid != newest {
             Reason::Replaced
-        } else if !running && now_ms - written.max(last_end) >= i64::from(policy.idle_days) * DAY_MS {
+        } else if now_ms - written.max(last_seen) >= i64::from(policy.idle_days) * DAY_MS {
             Reason::Idle
         } else {
             continue;
