@@ -3,7 +3,7 @@
 
 //! Overwrite-then-unlink of whole copies (`erase.rs`).
 
-use super::{erase_database, erase_file, seen, sync_to_disk};
+use super::{erase_database, erase_file, make_store_durable, seen, sync_to_disk};
 
 fn secret(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8 | 1).collect()
@@ -100,4 +100,17 @@ fn a_file_is_flushed_and_a_missing_one_is_an_error() {
     sync_to_disk(&path).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), secret(1000), "flushing changes nothing");
     assert!(sync_to_disk(&dir.path().join("missing.db")).is_err());
+}
+
+#[test]
+fn a_store_is_made_durable_and_a_missing_one_is_not_created() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("store.db");
+    let c = rusqlite::Connection::open(&db).unwrap();
+    c.execute_batch("CREATE TABLE t(x); INSERT INTO t VALUES (1);").unwrap();
+    drop(c);
+    make_store_durable(&db).unwrap();
+    let missing = dir.path().join("missing.db");
+    assert!(make_store_durable(&missing).is_err());
+    assert!(!missing.exists(), "a store that is not there is not created");
 }

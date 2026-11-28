@@ -182,6 +182,23 @@ pub(super) fn opens(path: &Path) -> bool {
         .is_ok()
 }
 
+/// Erase the original a finished swap replaced (`paths.pre`), once the store now at `paths.db` is on
+/// the disk. If it cannot be flushed the original stays where it is: the next start's [`recover`]
+/// finishes the swap, so a power loss never finds the original zeroed and its replacement not saved.
+/// Returns whether the original was erased.
+fn erase_original_after_swap(paths: &Paths) -> bool {
+    match super::erase::make_store_durable(&paths.db) {
+        Ok(()) => {
+            remove_with_sidecars(&paths.pre);
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "history reclaim: the new store could not be flushed to disk; the original is kept until the next start");
+            false
+        }
+    }
+}
+
 /// Put right whatever an interrupted reclaim left (spec §4.3). Runs at every
 /// start, before the store opens, whether or not a reclaim was asked for.
 pub fn recover(paths: &Paths) -> Recovered {
@@ -202,7 +219,9 @@ pub fn recover(paths: &Paths) -> Recovered {
     }
     if has_db && has_pre {
         if opens(&paths.db) {
-            remove_with_sidecars(&paths.pre);
+            if !erase_original_after_swap(paths) {
+                return Recovered::Nothing;
+            }
             tracing::info!("history reclaim: finished an interrupted swap");
             return Recovered::Finished;
         }
@@ -452,7 +471,7 @@ fn rewrite_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>) -> Resu
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail("the rewritten store didn't open; the original is back".to_string()));
     }
-    remove_with_sidecars(&paths.pre);
+    erase_original_after_swap(paths);
     let after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     Ok(Some((before_bytes, after_bytes)))
 }

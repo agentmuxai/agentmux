@@ -239,23 +239,12 @@ pub(super) enum Settled {
     Stuck,
 }
 
-/// Fold the rebuilt store's log into its file and flush the file (and its folder) to the disk. The
-/// rebuild was written without per-write flushes, so until this runs a power loss could leave the
-/// swapped-in store short while the original is already zeroed.
-fn make_store_durable(db: &Path) -> std::io::Result<()> {
-    // Never create: a rebuilt store that is not there must read as a failure, not as an empty new one.
-    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| std::io::Error::other(e.to_string()))?;
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(|e| std::io::Error::other(e.to_string()))?;
-    drop(conn);
-    super::erase::sync_to_disk(db)
-}
-
 /// Erase the original (`paths.pre`) when it was verified redundant (`verified`) **and** the rebuilt
 /// store is on the disk; keep it at `kept` otherwise (a store that cannot be made durable keeps the
 /// original too).
 pub(super) fn settle_original(paths: &Paths, kept: &Path, verified: bool) -> Settled {
     if verified {
-        match make_store_durable(&paths.db) {
+        match super::erase::make_store_durable(&paths.db) {
             Ok(()) => {
                 remove_with_sidecars(&paths.pre);
                 return Settled::Erased;

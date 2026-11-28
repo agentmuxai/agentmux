@@ -15,6 +15,8 @@
 use std::io::Write;
 use std::path::Path;
 
+use rusqlite::{Connection, OpenFlags};
+
 use super::reclaim::sidecar;
 
 /// Zeros written per call; the file is overwritten in place, never grown.
@@ -68,6 +70,17 @@ pub fn sync_to_disk(path: &Path) -> std::io::Result<()> {
         std::fs::File::open(dir)?.sync_all()?;
     }
     Ok(())
+}
+
+/// Fold a store's log into its file and flush the file (and, where the platform allows, its folder)
+/// to the disk. A rewrite or a rebuild is written without per-write flushes, so until this runs a power
+/// loss could leave the swapped-in store short while the original, once erased, is already zeros. It
+/// never creates a store: one that is not there is an error.
+pub fn make_store_durable(db: &Path) -> std::io::Result<()> {
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|e| std::io::Error::other(e.to_string()))?;
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).map_err(|e| std::io::Error::other(e.to_string()))?;
+    drop(conn);
+    sync_to_disk(db)
 }
 
 /// Erase `path` and its `-wal` and `-shm` files. It never fails the caller: a file that cannot be
