@@ -40,7 +40,7 @@ pub struct SwapRename<'a> {
 }
 
 /// What a swap asks for beyond the main file.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct SwapPlan<'a> {
     /// The built file that becomes the old one (`output.next` for `output`).
     pub next: &'a str,
@@ -57,6 +57,10 @@ pub struct SwapPlan<'a> {
     /// The most bytes appended to the old file since the build read it that the swap copies. More
     /// than this returns [`SwapOutcome::Behind`] and the worker reads on.
     pub max_tail: i64,
+    /// Small files of the zone that hold a position in the old file (the pane's snapshot), each
+    /// rewritten in the same transaction by the function: given the bytes it has now, it returns the
+    /// bytes to put, or `None` to leave the file. A file that is missing is skipped.
+    pub rewrite: Vec<(&'a str, &'a dyn Fn(&[u8]) -> Option<Vec<u8>>)>,
     /// Where the receive times of the copied tail are: the old sidecar and the byte of it the worker
     /// has read up to. Its records for the copied lines move to their new offsets; with none, one
     /// record at the first copied line says it was seen at the swap.
@@ -148,9 +152,14 @@ impl FileStore {
                 }
                 let (pos, _) = Self::append_in_tx(tx, zone_id, plan.next, &bytes, AppendMode::Lines, now)?;
                 if let Some(rename) = plan.renames.iter().find(|r| r.to.ends_with(".tsidx")) {
-                    let stamps = tail_stamps(tx, zone_id, plan.stamps, base.size, &bytes, pos.offset, now)?;
-                    ensure_counted_file(tx, zone_id, rename.from, now, &opts_json)?;
-                    Self::append_in_tx(tx, zone_id, rename.from, stamps.as_bytes(), AppendMode::Raw, now)?;
+                    // A tail with no record of its own keeps the time of the record before it, which is how
+                    // an unstamped line is read; a time is made up only for a file with no records at all.
+                    let covered = super::counter::read_row(tx, zone_id, rename.from)?.is_some_and(|r| r.size > 0);
+                    let stamps = tail_stamps(tx, zone_id, plan.stamps, base.size, &bytes, pos.offset, now, covered)?;
+                    if !stamps.is_empty() {
+                        ensure_counted_file(tx, zone_id, rename.from, now, &opts_json)?;
+                        Self::append_in_tx(tx, zone_id, rename.from, stamps.as_bytes(), AppendMode::Raw, now)?;
+                    }
                 }
             }
             // Deletes first, then renames: a rename onto a name that still exists would collide.
@@ -163,6 +172,13 @@ impl FileStore {
             rename_rows(tx, zone_id, plan.next, plan.name)?;
             for r in &plan.renames {
                 rename_rows(tx, zone_id, r.from, r.to)?;
+            }
+            for (name, f) in &plan.rewrite {
+                let Some(row) = super::counter::read_row(tx, zone_id, name)? else { continue };
+                let Some(bytes) = super::counter::read_bytes_exact(tx, zone_id, name, 0, row.size)? else { continue };
+                if let Some(new) = f(&bytes) {
+                    Self::replace_content_in(tx, zone_id, name, &new, now)?;
+                }
             }
             for (name, bytes) in &plan.records {
                 ensure_counted_file(tx, zone_id, name, now, &opts_json)?;
@@ -179,6 +195,7 @@ impl FileStore {
             forget.extend(plan.drop.iter().copied());
             forget.extend(plan.renames.iter().flat_map(|r| [r.from, r.to]));
             forget.extend(plan.records.iter().map(|(n, _)| *n));
+            forget.extend(plan.rewrite.iter().map(|(n, _)| *n));
             self.forget_cached(zone_id, &forget);
         }
         Ok(outcome)
@@ -187,7 +204,8 @@ impl FileStore {
 
 /// The receive-time records for the lines copied across: the old sidecar's records from `read_to`
 /// that fall in the copied bytes, moved to the offset their line has in the new file (the last
-/// record of each line wins); one record at the first copied line, at `now`, when there are none.
+/// record of each line wins). With none, and no record before them in the new sidecar (`covered`), one
+/// record at the first copied line, at `now`; with none and a record before, nothing.
 /// `tail` holds the bytes copied, which began at `old_at` in the old file and now start at `new_at`.
 fn tail_stamps(
     tx: &rusqlite::Transaction<'_>,
@@ -197,6 +215,7 @@ fn tail_stamps(
     tail: &[u8],
     new_at: i64,
     now: i64,
+    covered: bool,
 ) -> Result<String, StoreError> {
     // Where each counted line of the tail starts, in the old file and in the new one (blank lines go).
     let mut starts: Vec<(i64, i64)> = Vec::new();
@@ -229,7 +248,7 @@ fn tail_stamps(
             }
         }
     }
-    if out.is_empty() {
+    if out.is_empty() && !covered {
         out.push((starts.first().map_or(new_at.max(0), |s| s.1), now));
     }
     Ok(out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}\n")).collect())

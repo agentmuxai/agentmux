@@ -326,3 +326,53 @@ fn a_watch_shows_no_value_srv_holds_secret_in_a_line_stored_before_it_was_known(
     assert!(!after.lines[0].contains(value) && after.lines[0].contains(withhold::MARK), "{}", after.lines[0]);
     assert_eq!(after.next, before.next);
 }
+
+/// One finished turn as an old build wrote it: ten lines, six of them streaming fragments.
+fn old_turn(n: usize) -> String {
+    let ev = |event: Value| json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }).to_string();
+    let id = format!("m{n}");
+    let text = format!("answer {n}");
+    let mut v = vec![
+        json!({ "type": "system", "subtype": "init", "session_id": "s" }).to_string(),
+        json!({ "type": "user", "session_id": "s", "message": { "role": "user", "content": format!("question {n}") } }).to_string(),
+        ev(json!({ "type": "message_start", "message": { "id": id, "role": "assistant", "content": [] } })),
+        ev(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })),
+        ev(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "answer " } })),
+        ev(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": n.to_string() } })),
+        ev(json!({ "type": "content_block_stop", "index": 0 })),
+        ev(json!({ "type": "message_stop" })),
+    ];
+    v.push(json!({ "type": "assistant", "session_id": "s", "message": { "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }] } }).to_string());
+    v.push(json!({ "type": "result", "session_id": "s", "subtype": "success" }).to_string());
+    v.iter().map(|l| format!("{l}\n")).collect()
+}
+
+#[tokio::test]
+async fn a_cursor_given_before_the_transcript_was_swapped_for_its_compact_form_still_fits() {
+    use crate::backend::transcript::migrate::{migrate_zone, Options, Outcome};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    seed_agent_block(&state, &tabs[0], "ws-caller").await;
+    let block = seed_agent_block(&state, &tabs[0], "ws-target").await;
+    append(&state, &block, &(old_turn(0) + &old_turn(1)));
+    let (_, first) = call(&state, Some("ws-caller"), json!({ "agent": "ws-target" })).await;
+    assert_eq!(lines(&first).len(), 20);
+    let (next, gen) = (first["next"].as_u64().unwrap(), first["gen"].as_str().expect("an answer says which file it read").to_string());
+    // The agent goes on; then the file is swapped for its compact form.
+    append(&state, &block, &old_turn(2));
+    let opts = Options { pause: std::time::Duration::ZERO, ..Options::default() };
+    let report = migrate_zone(&state.filestore, &block, &opts, &std::sync::atomic::AtomicBool::new(false));
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+
+    let (_, moved) = call(&state, Some("ws-caller"), json!({ "agent": "ws-target", "after": next, "gen": gen })).await;
+    assert_eq!(moved["reset"], false, "{moved}");
+    assert_eq!(lines(&moved).len(), 4, "the third turn, compact: init, question, answer, result");
+    assert!(lines(&moved)[1].contains("question 2") && !lines(&moved).iter().any(|l| l.contains("stream_event")), "{moved}");
+    assert_ne!(moved["gen"].as_str().unwrap(), gen);
+    // The new cursor goes on from there.
+    let (_, none) = call(&state, Some("ws-caller"), json!({ "agent": "ws-target", "after": moved["next"], "gen": moved["gen"] })).await;
+    assert_eq!(lines(&none).len(), 0);
+    // A cursor of a file the record does not know (a generation that was never swapped) is a replay.
+    let (_, unknown) = call(&state, Some("ws-caller"), json!({ "agent": "ws-target", "after": next, "gen": "no-such-generation" })).await;
+    assert_eq!(unknown["reset"], true);
+}

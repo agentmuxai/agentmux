@@ -50,6 +50,7 @@ fn plan(max_tail: i64) -> SwapPlan<'static> {
         records: vec![("output.consol", b"{\"done\":1}\n".to_vec())],
         max_tail,
         stamps: None,
+        rewrite: vec![],
     }
 }
 
@@ -83,8 +84,25 @@ fn lines_appended_since_the_build_are_copied_across_as_they_are() {
     assert!(matches!(out, SwapOutcome::Swapped { old_size: 8, tail: 4, .. }), "{out:?}");
     assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n");
     assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, 4);
-    // The copied lines have a receive-time record of their own.
-    assert!(text(&fs, "output.tsidx").contains("\"off\":4"), "{}", text(&fs, "output.tsidx"));
+    // They have no record of their own and the sidecar has one before them: they keep its time.
+    assert_eq!(text(&fs, "output.tsidx"), "{\"off\":0,\"ms\":1}
+");
+}
+
+#[test]
+fn a_sidecar_with_no_records_gets_one_for_the_copied_lines() {
+    let fs = mem();
+    let base = setup(&fs, b"a
+b
+", b"a
+b
+");
+    fs.delete_files(ZONE, &["output.next.tsidx"]).unwrap();
+    fs.append_lines(ZONE, "output", b"c
+d
+").unwrap();
+    fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
+    assert!(text(&fs, "output.tsidx").starts_with("{\"off\":4,\"ms\":"), "{}", text(&fs, "output.tsidx"));
 }
 
 #[test]
@@ -211,4 +229,36 @@ fn a_build_made_a_moment_ago_is_not_discarded_and_an_old_one_is() {
     assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 0).unwrap());
     assert!(!exists(&fs, "output.next") && !exists(&fs, "output.next.tsidx"));
     assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap(), "nothing there is gone");
+}
+
+#[test]
+fn a_tail_with_no_record_of_its_own_keeps_the_time_of_the_record_before_it() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.append_lines(ZONE, "output", b"c\n").unwrap();
+    fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
+    assert_eq!(text(&fs, "output.tsidx"), "{\"off\":0,\"ms\":1}\n", "no made-up time for the tail");
+}
+
+#[test]
+fn a_snapshot_is_rewritten_in_the_same_transaction_and_a_failure_leaves_it() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    put(&fs, "output.state.json", b"{\"highWaterMark\":10}\n");
+    let bump = |b: &[u8]| -> Option<Vec<u8>> { Some(String::from_utf8_lossy(b).replace("10", "7").into_bytes()) };
+    let mut p = plan(1 << 20);
+    p.rewrite = vec![("output.state.json", &bump), ("missing.json", &bump)];
+    fs.conn()
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_consol BEFORE INSERT ON db_wave_file WHEN NEW.name = 'output.consol'
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+    assert!(fs.swap_in_next(ZONE, &base, &p).is_err());
+    assert_eq!(text(&fs, "output.state.json"), "{\"highWaterMark\":10}\n");
+    fs.conn().lock().unwrap().execute_batch("DROP TRIGGER no_consol").unwrap();
+    assert!(matches!(fs.swap_in_next(ZONE, &base, &p).unwrap(), SwapOutcome::Swapped { .. }));
+    assert_eq!(text(&fs, "output.state.json"), "{\"highWaterMark\":7}\n");
 }

@@ -594,6 +594,7 @@ pub(crate) const AGENTS_TOOL: &str = r#"{
       "days":             { "type": "integer", "description": "message_stats: how many days back (default 7, at most 31)" },
       "max_lines":        { "type": "integer", "description": "transcript, watch: the most lines to return (default 100, at most 500)" },
       "after":            { "type": "integer", "description": "watch: the next from the last answer: only lines written since" },
+      "gen":              { "type": "string", "description": "watch: the gen from the same answer as after, so the position still fits when the transcript was rewritten in between" },
       "wait_seconds":     { "type": "integer", "description": "watch: with after, wait up to this long (at most 25) for a new line" },
       "tab_id":           { "type": "string", "description": "open: the tab to open it in (default: the active tab)" },
       "focus":            { "type": "boolean", "description": "open: ignored. An agent's open never takes the person's tab, focus or caret" },
