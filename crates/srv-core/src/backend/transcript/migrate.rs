@@ -377,15 +377,12 @@ fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, 
             return Ok((Vec::new(), false));
         }
         let bytes = read_old(fs, zone, gen, pos, want)?.ok_or("the file changed while it was read")?;
-        let whole_len = bytes.iter().rposition(|c| *c == b'
-').map_or(0, |p| p + 1);
+        let whole_len = bytes.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
         let text = std::str::from_utf8(&bytes[..whole_len]).map_err(|e| format!("window at byte {pos}: not UTF-8 ({e})"))?;
         let (mut cut, mut at) = (None, 0usize);
-        for raw in text.split_inclusive('
-') {
+        for raw in text.split_inclusive('\n') {
             at += raw.len();
-            if compact::is_turn_boundary(raw.trim_end_matches('
-')) {
+            if compact::is_turn_boundary(raw.trim_end_matches('\n')) {
                 cut = Some(at);
             }
         }
