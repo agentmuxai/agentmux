@@ -133,8 +133,15 @@ pub fn newest_modified_ms(files: &SessionFiles) -> Option<i64> {
     members(files).ok()?.iter().filter_map(|m| stamp(&m.path)).max()
 }
 
+/// What every file of the session holds right now, in order: its name inside the session, its size and its SHA-256. A
+/// copy of a session is the same session when its fingerprint is equal (the container path compares the staged copy
+/// with what the container holds before it removes anything there). A link or a special file is an error.
+pub fn fingerprint(files: &SessionFiles) -> Result<Vec<(String, u64, [u8; 32])>, String> {
+    members(files)?.into_iter().map(|m| file_digest(&m.path).map(|(size, sum)| (m.rel, size, sum))).collect()
+}
+
 /// A session id that names a file safely: letters, digits, `-` and `_`, and no longer than a path part needs.
-fn valid_sid(sid: &str) -> bool {
+pub fn valid_sid(sid: &str) -> bool {
     (8..=80).contains(&sid.len()) && sid.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
