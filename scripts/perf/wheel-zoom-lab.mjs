@@ -4,7 +4,7 @@
 //
 // The Ctrl+wheel zoom lab: what a run of zoom ticks costs the page, before and after a change (#48684).
 //
-//   node scripts/perf/wheel-zoom-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12] [--ticks 6]
+//   node scripts/perf/wheel-zoom-lab.mjs --home .dev-home/5302 [--patch <change.patch> [--patch2 <on-top.patch>]] [--agents 12] [--ticks 6]
 //        [--tick-ms 120] [--repeat 4] [--streaming 4] [--lines 1400] [--rounds 1] [--out DIR]
 //
 // Drives a `task dev` build on its own isolated home over CDP, as minimize-click-lab.mjs does (same setup: one window tab
@@ -19,7 +19,8 @@
 // Cases: `idle` (no agent is streaming) and `busy` (--streaming agents are given a turn just before the gesture).
 // With --patch (a patch of the frontend that Vite serves from the clone) the lab applies it and takes it off between runs
 // (--rounds N alternates before, after, before, after ...), so before and after are measured in one session on the same
-// transcripts; the tree must start with the patch NOT applied and ends as it started.
+// transcripts; the tree must start with the patch NOT applied and ends as it started. --patch2 is a second change on top of
+// the first (a patch from the first change's tree to the second's): a third variant, `after2`, in each round.
 //
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
@@ -124,6 +125,8 @@ function parseArgs(argv) {
   return {
     home: resolve(get("--home", "")),
     patch: get("--patch", "") ? resolve(get("--patch", "")) : "",
+    // A second change on top of the first (a patch from the first's tree to the second's): the variant `after2`.
+    patch2: get("--patch2", "") ? resolve(get("--patch2", "")) : "",
     out: resolve(get("--out", `wheel-zoom-lab-${new Date().toISOString().replace(/[:.]/g, "-")}`)),
     agents: Number(get("--agents", 12)),
     ticks: Number(get("--ticks", 6)),
@@ -166,7 +169,8 @@ async function main() {
   mkdirSync(args.out, { recursive: true });
   const port = findInstancePort(args.home);
   if (!port) throw new Error(`no running dev build is using ${args.home}`);
-  const variants = args.patch ? Array.from({ length: args.rounds }, (_, r) => ["before", "after"].map((v) => ({ v, key: args.rounds > 1 ? `${v}-${r + 1}` : v }))).flat() : [{ v: "before", key: "before" }];
+  const variants = args.patch ? Array.from({ length: args.rounds }, (_, r) => (args.patch2 ? ["before", "after", "after2"] : ["before", "after"]).map((v) => ({ v, key: args.rounds > 1 ? `${v}-${r + 1}` : v }))).flat() : [{ v: "before", key: "before" }];
+  if (args.patch2 && (!args.patch || !existsSync(args.patch2))) throw new Error("--patch2 needs --patch and must name a patch that applies on top of it");
   if (args.patch && !existsSync(args.patch)) throw new Error("--patch must name the change as a patch of the tree (git diff base..change -- frontend)");
   const script = join(args.home, "wheel-lab-conversation.json");
   writeFileSync(script, JSON.stringify(generateConversation({ turns: 40, seed: 1, realistic: true })));
@@ -184,12 +188,14 @@ async function main() {
   await pageReady(d);
   await sleep(30000);
 
-  let applied = false;
+  const patches = [args.patch, args.patch2].filter(Boolean);
+  const levelOf = { before: 0, after: 1, after2: 2 };
+  let level = 0; // how many of the patches are on the tree
   const setVariant = async (variant) => {
-    const want = variant === "after";
-    if (want !== applied) {
-      git(want ? ["apply", args.patch] : ["apply", "-R", args.patch]);
-      applied = want;
+    const want = levelOf[variant];
+    if (want !== level) {
+      while (level < want) git(["apply", patches[level++]]);
+      while (level > want) git(["apply", "-R", patches[--level]]);
       await sleep(6000); // Vite picks the files up
       await d.eval(`location.reload()`).catch(() => {});
       await sleep(4000);
