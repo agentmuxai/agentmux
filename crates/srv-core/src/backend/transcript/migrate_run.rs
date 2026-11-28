@@ -11,7 +11,10 @@
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
+use super::copies;
 use super::migrate::{migrate_all, Options, Outcome, Report};
+use crate::backend::storage::filestore::FileStore;
+use crate::backend::storage::store::Store;
 
 /// Turns the pass on.
 pub const KEY_MIGRATE: &str = "history:compactmigrate";
@@ -94,6 +97,19 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
     Some(summarize(&reports, policy.dry_run))
 }
 
+/// One pass over this channel's per-channel copies of defined agents' conversations (check L5): each
+/// is deleted once every kept line of it is in the shared store, and what the store lacked is put there
+/// first. Runs after [`pass_global`], in the same pass. `None` when the pass is off or there is no shared
+/// store. Blocking: run it on a blocking thread.
+pub fn pass_copies(policy: &Policy, stop: &AtomicBool, own: &FileStore, mstore: &Store) -> Option<copies::Summary> {
+    if !policy.enabled {
+        return None;
+    }
+    let opts = copies::Options { dry_run: policy.dry_run, ..copies::Options::default() };
+    let reports = copies::pass(own, mstore, &opts, stop)?;
+    Some(copies::summarize(&reports, policy.dry_run))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,5 +137,8 @@ mod tests {
     #[test]
     fn an_off_pass_does_not_touch_the_store() {
         assert_eq!(pass_global(&Policy { enabled: false, dry_run: false }, &AtomicBool::new(false)), None);
+        let (fs, store) = (FileStore::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
+        let off = Policy { enabled: false, dry_run: false };
+        assert_eq!(pass_copies(&off, &AtomicBool::new(false), &fs, &store), None);
     }
 }
