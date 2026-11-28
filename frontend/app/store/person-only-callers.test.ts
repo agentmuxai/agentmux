@@ -53,6 +53,8 @@ const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "jobs.templates.uninstall",
     "kanban.act",
     "pins.adopt",
+    "pins.ask.answer",
+    "pins.asks",
     "pins.forget",
     "pins.list",
     "tooldecision",
@@ -70,6 +72,7 @@ const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PROMPTS: Record<string, string[]> = {
     "app/view/agent/hooks/useAgentDecisions.ts": ["app/view/agent/components/decision-panel-view.tsx"],
     "app/view/agent/hooks/useAgentQuestions.ts": ["app/view/agent/components/question-panel-view.tsx"],
+    "app/view/agent/components/pin-ask-cards.tsx": ["app/view/agent/components/pin-ask-cards.tsx"],
     "app/view/browser/browser-signin-key.tsx": ["app/view/browser/browser-signin-key.tsx"],
     "app/view/browser/browser-signin-list.tsx": ["app/view/browser/browser-signin-list.tsx"],
     "app/view/browser/browser-signin-offer.tsx": ["app/view/browser/browser-signin-offer.tsx"],
