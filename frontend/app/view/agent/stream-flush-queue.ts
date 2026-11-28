@@ -32,7 +32,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { bashDescription, isAcceptedBackgroundLaunch, parseTaskNotification } from "../../agent-model/tool-adapter";
 import { injectedTurn } from "../../agent-model/cli-wrappers";
-import { cancelStreamFlush, noteFlushDetail, requestStreamFlush, type FlushRate } from "./stream-scheduler";
+import { cancelStreamFlush, noteFlushDetail, requestStreamFlush, userIsInteracting, type FlushRate } from "./stream-scheduler";
 import type { DocumentNode, ShellNode, ToolLogChunk } from "../../agent-model/types";
 
 // Unique per queue instance, not per block: a pane that remounts briefly has
@@ -161,8 +161,10 @@ export interface StreamFlushQueue {
      * Streaming via StreamFlushObserved at t+6ms, then nothing). Safe to
      * call with an RAF still armed: the eventual RAF callback finds empty
      * queues and no-ops, so no empty StreamFlushObserved is ever dispatched.
+     * Given `shouldYield` (the inbox's slice) it lands one slice and asks the
+     * scheduler for the rest.
      */
-    flushNow(): void;
+    flushNow(shouldYield?: () => boolean): void;
     /** Cancel any in-flight RAF and clear every pending queue (nodes, chunks, shell state). Used by the truncate-reset path. */
     resetAll(): void;
     /**
@@ -198,8 +200,10 @@ interface PendingWork {
     shellExits: PendingShellExit[];
 }
 
-/** New nodes one slice takes from the scheduler: StreamFlush runs the reducer over each, and each row renders. */
+/** New nodes (or updates) one slice takes from the scheduler: StreamFlush runs the reducer over each, and each row renders, after the store writes the slice clock sees. */
 export const NODES_PER_SLICE = 60;
+/** The same while the user is typing or pointing: a few rows a frame, so the render after the batch stays short. */
+export const NODES_PER_SLICE_INTERACTING = 8;
 
 /**
  * Lands one slice of `work` in the documented order: StreamFlush (new + updated nodes) → ToolChunkAppend → ShellNodeCreate →
@@ -214,12 +218,14 @@ function landSlice(model: AgentPaneModel, work: PendingWork, shouldYield?: () =>
     // Document mutation first — the reducer owns dedup, in-place updates, and the markdown-content merge. StreamFlush
     // must run BEFORE ToolChunkAppend so that any ToolNode created by this flush exists before we try to append chunks to
     // it (the MPS late-subscribe case drops chunks that arrive first).
-    const newNow = shouldYield ? work.newNodes.slice(0, NODES_PER_SLICE) : work.newNodes;
+    const cap = shouldYield ? (userIsInteracting() ? NODES_PER_SLICE_INTERACTING : NODES_PER_SLICE) : Number.POSITIVE_INFINITY;
+    const newNow = work.newNodes.slice(0, cap);
     left.newNodes = work.newNodes.slice(newNow.length);
-    const updatesNow = left.newNodes.length === 0 ? work.updates : [];
-    if (left.newNodes.length > 0) left.updates = work.updates;
+    // The updates follow the last new node (an update names a node that is in the document), and go the same way: a slice at a time.
+    const updatesNow = left.newNodes.length === 0 ? work.updates.slice(0, cap) : [];
+    left.updates = work.updates.slice(updatesNow.length);
     model.dispatchDoc({ type: "StreamFlush", newNodes: newNow, updatedNodes: updatesNow });
-    let blocked = left.newNodes.length > 0 || (shouldYield?.() ?? false);
+    let blocked = left.newNodes.length > 0 || left.updates.length > 0 || (shouldYield?.() ?? false);
     // Each later list lands from its head, in order, until the slice is used; a list after a blocked one is kept whole.
     const land = <T,>(list: T[], dispatch: (item: T) => void): T[] => {
         if (blocked) return list;
@@ -334,11 +340,11 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
         pushShellChunk(shellId, chunk) { pendingShellChunks.push({ shellId, chunk }); },
         pushShellExit(shellId, status, exitCode, exitedAt) { pendingShellExits.push({ shellId, status, exitCode, exitedAt }); },
         scheduleFlush,
-        flushNow() {
+        flushNow(shouldYield) {
             // Withdraw the pending request too (not just rely on its
             // empty-queue no-op), so the scheduler doesn't hold a slot for it.
             cancelStreamFlush(schedulerId);
-            flushPendingNodes();
+            if (flushPendingNodes(shouldYield)) scheduleFlush();
         },
         resetAll() {
             cancelStreamFlush(schedulerId);

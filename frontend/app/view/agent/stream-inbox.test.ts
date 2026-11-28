@@ -211,14 +211,25 @@ describe("createPaneInbox", () => {
         expect(calls).toEqual(["write"]);
     });
 
-    it("a tool chunk makes the pane deliver what it holds before the chunk is queued", () => {
+    it("a tool chunk is queued behind what the pane holds, and the delivery's nodes are written in the same turn", () => {
         const calls: string[] = [];
         const pane = createPaneInbox<number>("blk", fakeRaw(calls), () => false);
         const { subject, emit } = makeSubject();
         pane.subscribe(subject, (n) => calls.push(`msg${n}`));
         emit(1);
         pane.queue.pushToolChunk("t", {} as never);
-        expect(calls).toEqual(["msg1", "write", "chunk"]); // the delivery's nodes are written in the same turn
+        expect(calls).toEqual([]); // the chunk's arrival hands nothing on: it waits its turn
+        frame();
+        expect(calls).toEqual(["msg1", "chunk", "write"]);
+    });
+
+    it("a tool chunk with nothing held goes straight to the queue", () => {
+        const calls: string[] = [];
+        const pane = createPaneInbox<number>("blk", fakeRaw(calls), () => false);
+        const { subject } = makeSubject();
+        pane.subscribe(subject, (n) => calls.push(`msg${n}`));
+        pane.queue.pushToolChunk("t", {} as never);
+        expect(calls).toEqual(["chunk"]);
     });
 
     it("the teardown unsubscribes and drops what is kept", () => {
@@ -245,9 +256,12 @@ describe("withInboxFirst", () => {
             pushShellExit: () => calls.push("shell-exit"),
         }) as unknown as StreamFlushQueue;
 
-    it("hands on what the inbox keeps before a tool chunk or a shell's create, chunk or exit goes in", () => {
+    it("asks the inbox to run a tool chunk or a shell's create, chunk or exit after what it keeps", () => {
         const calls: string[] = [];
-        const wrapped = withInboxFirst(fakeQueue(calls), () => calls.push("inbox"));
+        const wrapped = withInboxFirst(fakeQueue(calls), (run) => {
+            calls.push("inbox");
+            run();
+        });
         wrapped.pushToolChunk("t", {} as never);
         wrapped.pushShellCreate({} as never);
         wrapped.pushShellChunk("s", {} as never);
@@ -257,7 +271,10 @@ describe("withInboxFirst", () => {
 
     it("leaves the other methods as they were", () => {
         const calls: string[] = [];
-        const wrapped = withInboxFirst(fakeQueue(calls), () => calls.push("inbox"));
+        const wrapped = withInboxFirst(fakeQueue(calls), (run) => {
+            calls.push("inbox");
+            run();
+        });
         wrapped.pushNewNode({} as never);
         expect(calls).toEqual(["node"]);
     });
@@ -374,5 +391,95 @@ describe("a pane's stream inbox, sliced", () => {
         expect(got).toEqual([0, 1]);
         expect(inbox.size()).toBe(0);
         expect(frames).toHaveLength(0);
+    });
+});
+
+describe("a pane's stream inbox, work queued behind its messages", () => {
+    const costly = (got: (number | string)[]) => (n: number) => {
+        got.push(n);
+        clock += 1;
+    };
+
+    it("runs at once when nothing is kept", () => {
+        const got: (number | string)[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        inbox.after(() => got.push("run"));
+        expect(got).toEqual(["run"]);
+    });
+
+    it("waits for the messages kept before it, and does not force a backlog on in its own task", () => {
+        const got: (number | string)[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        inbox.after(() => got.push("chunk"));
+        expect(got).toEqual([]); // nothing handed on by the chunk's arrival
+        let n = 0;
+        while (frames.length > 0 && n++ < 50) frame();
+        expect(got).toEqual([...Array.from({ length: 100 }, (_, i) => i), "chunk"]);
+    });
+
+    it("keeps its place between messages that arrive on either side of it", () => {
+        const got: (number | string)[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        inbox.push(1);
+        inbox.after(() => got.push("a"));
+        inbox.push(2);
+        inbox.after(() => got.push("b"));
+        frame();
+        expect(got).toEqual([1, "a", 2, "b"]);
+    });
+
+    it("work a delivery makes runs at once, in the order of the delivery (a record that makes a chunk)", () => {
+        const got: (number | string)[] = [];
+        let inbox!: ReturnType<typeof createStreamInbox<number>>;
+        inbox = createStreamInbox<number>("blk", (n) => {
+            got.push(n);
+            inbox.after(() => got.push(`chunk-of-${n}`));
+        });
+        inbox.push(1);
+        inbox.push(2);
+        frame();
+        expect(got).toEqual([1, "chunk-of-1", 2, "chunk-of-2"]);
+    });
+
+    it("a throw in afterHandOn does not lose the messages left after a slice", async () => {
+        const got: number[] = [];
+        let throwOnce = true;
+        const inbox = createStreamInbox<number>(
+            "blk",
+            (n) => {
+                got.push(n);
+                clock += 1;
+            },
+            undefined,
+            () => {
+                if (throwOnce) {
+                    throwOnce = false;
+                    throw new Error("the queue's flush failed");
+                }
+            },
+        );
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        const errors: unknown[] = [];
+        const onError = (e: unknown) => void errors.push(e);
+        process.on("uncaughtException", onError);
+        frame(); // the scheduler reports the throw on a microtask; the messages are what matter here
+        await Promise.resolve();
+        process.off("uncaughtException", onError);
+        const first = got.length;
+        expect(errors).toHaveLength(1);
+        expect(first).toBeLessThan(100);
+        expect(inbox.size()).toBe(100 - first);
+    });
+
+    it("gives afterHandOn the slice, so the queue it lands does not run past it", () => {
+        const seen: (boolean | undefined)[] = [];
+        const inbox = createStreamInbox<number>("blk", () => {}, undefined, (shouldYield) => void seen.push(shouldYield?.()));
+        inbox.push(1);
+        frame();
+        inbox.push(2);
+        inbox.flushNow();
+        expect(seen[0]).toBe(false); // inside a slice, with time left
+        expect(seen[1]).toBeUndefined(); // flushNow has no slice
     });
 });

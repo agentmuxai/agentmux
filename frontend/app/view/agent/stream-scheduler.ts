@@ -75,6 +75,9 @@ export const HIDDEN_DELAY_MS = 250;
 export const MAX_WAIT_MS = 300;
 /** With no animation frames (`document.hidden`), one pane flushes this often. */
 export const HIDDEN_DRAIN_MS = 1000;
+/** A drain tick runs up to this many slices, and none after it has run this long (ms). */
+const DRAIN_SLICES_PER_TICK = 4;
+const DRAIN_TICK_MS = 50;
 /** A frame at 60 Hz: a pane due within it is armed on the frame, not a timer. */
 const FRAME_MS = 16;
 
@@ -148,6 +151,8 @@ const rateOf = (req: Request): FlushRate => req.rate?.() ?? "full";
 const delayOf = (rate: FlushRate): number =>
     rate === "hidden" ? HIDDEN_DELAY_MS : rate === "background" ? BACKGROUND_DELAY_MS : 0;
 const RANK: Record<FlushRate, number> = { full: 0, background: 1, hidden: 2 };
+/** How long after its request a pane is due: its rate's delay, none for the next slice of a backlog it has begun. */
+const dueIn = (req: Request): number => ((req.slices ?? 0) > 0 ? 0 : delayOf(rateOf(req)));
 
 function clearTimer(): void {
     if (timerId != null) clearTimeout(timerId);
@@ -168,7 +173,7 @@ function arm(): void {
     const t = now();
     let soonest = Number.POSITIVE_INFINITY;
     for (const req of pending.values()) {
-        soonest = Math.min(soonest, req.requestedAt + delayOf(rateOf(req)) - t);
+        soonest = Math.min(soonest, req.requestedAt + dueIn(req) - t);
     }
     if (soonest <= FRAME_MS) {
         clearTimer();
@@ -192,10 +197,19 @@ function armDrain(): void {
     drainId = setTimeout(() => {
         drainId = null;
         if (!document.hidden) return arm();
+        // A window that draws no frames has nothing to keep responsive: the pane that is drained runs a few slices of its backlog a tick, so it does not pile up.
+        const began = now();
         const oldest = pending.entries().next().value as [string, Request] | undefined;
         if (oldest) {
-            runOne(oldest[0], oldest[1], SLICE_BUDGET_IDLE_MS);
-            stats.drained++;
+            const id = oldest[0];
+            let req = oldest[1];
+            for (let i = 0; i < DRAIN_SLICES_PER_TICK; i++) {
+                runOne(id, req, SLICE_BUDGET_IDLE_MS);
+                stats.drained++;
+                const next = pending.get(id);
+                if (!next || (next.slices ?? 0) === 0 || now() - began >= DRAIN_TICK_MS) break;
+                req = next;
+            }
         }
         armDrain();
     }, HIDDEN_DRAIN_MS);
@@ -326,7 +340,7 @@ function runFrame(): void {
     for (const [id, req] of pending) {
         const rate = rateOf(req);
         const waited = t - req.requestedAt;
-        if (waited < delayOf(rate)) continue;
+        if (waited < dueIn(req)) continue;
         // A request that has waited MAX_WAIT_MS goes first, so busy "full" panes cannot starve it.
         due.push({ id, req, rate, rank: waited >= MAX_WAIT_MS ? -1 : RANK[rate] });
     }

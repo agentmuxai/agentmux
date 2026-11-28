@@ -427,6 +427,37 @@ describe("flush rates", () => {
         expect(streamSchedulerStats().drained).toBe(2);
     });
 
+    it("a page that draws no frames runs a few slices of the backlog it is draining each tick, not one a second", () => {
+        Object.defineProperty(document, "hidden", { value: true, configurable: true });
+        let left = 10;
+        let calls = 0;
+        requestStreamFlush("a", () => {
+            calls++;
+            clock += 5;
+            return --left > 0;
+        });
+        vi.advanceTimersByTime(HIDDEN_DRAIN_MS);
+        expect(calls).toBeGreaterThan(1);
+        expect(calls).toBeLessThanOrEqual(4);
+        vi.advanceTimersByTime(HIDDEN_DRAIN_MS);
+        expect(calls).toBeGreaterThan(4);
+    });
+
+    it("the next slice of a backlog is due at once, even for a hidden pane: its delay was waited before the first slice", () => {
+        let left = 3;
+        let calls = 0;
+        requestStreamFlush("h", () => {
+            calls++;
+            return --left > 0;
+        }, () => "hidden");
+        advance(HIDDEN_DELAY_MS);
+        expect(calls).toBe(1);
+        advance(16); // well under HIDDEN_DELAY_MS
+        expect(calls).toBe(2);
+        advance(16);
+        expect(calls).toBe(3);
+    });
+
     it("a background request is not left behind the later wake-up a hidden pane had set", () => {
         const order: string[] = [];
         requestStreamFlush("hid", () => order.push("hid"), () => "hidden");

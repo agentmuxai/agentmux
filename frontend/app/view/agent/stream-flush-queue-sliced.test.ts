@@ -9,7 +9,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode, ShellNode, ToolLogChunk } from "../../agent-model/types";
-import { createStreamFlushQueue, NODES_PER_SLICE } from "./stream-flush-queue";
+import { createStreamFlushQueue, NODES_PER_SLICE, NODES_PER_SLICE_INTERACTING } from "./stream-flush-queue";
 import {
     SLICE_BUDGET_IDLE_MS,
     SLICE_BUDGET_INTERACTING_MS,
@@ -139,7 +139,7 @@ describe("a pane's flush queue, sliced", () => {
     it(`takes a smaller slice while the user is typing (${SLICE_BUDGET_INTERACTING_MS} ms)`, () => {
         const m = makeModel();
         const q = createStreamFlushQueue(m.model);
-        fill(q, 10, 300);
+        fill(q, 6, 300);
         q.scheduleFlush();
         __markInputForTests();
         const before = clock + 16;
@@ -200,5 +200,46 @@ describe("a pane's flush queue, sliced", () => {
         frame();
         expect(frames).toHaveLength(0);
         expect(m.events).toHaveLength(3 + 1 + 2 + 1 + 5 + 1);
+    });
+});
+
+describe("a pane's flush queue, sliced further", () => {
+    it(`lands only ${NODES_PER_SLICE_INTERACTING} new nodes a slice while the user is typing`, () => {
+        const m = makeModel();
+        const q = createStreamFlushQueue(m.model);
+        fill(q, 100, 0);
+        q.scheduleFlush();
+        __markInputForTests();
+        frame();
+        expect(m.observed[0]).toBe(NODES_PER_SLICE_INTERACTING);
+        expect(q.hasPendingNewOrUpdated()).toBe(true);
+    });
+
+    it("slices the updates too, after the last new node, and chunks wait behind them", () => {
+        const m = makeModel();
+        const q = createStreamFlushQueue(m.model);
+        for (let i = 0; i < 200; i++) q.pushUpdatedNode(node(`u${i}`));
+        q.pushToolChunk("t1", chunk("c0"));
+        q.scheduleFlush();
+        frame();
+        expect(m.events.filter((e) => e.startsWith("upd:"))).toHaveLength(NODES_PER_SLICE);
+        expect(m.events.some((e) => e.startsWith("chunk:"))).toBe(false);
+        let n = 0;
+        while (frames.length > 0 && n++ < 20) frame();
+        expect(m.events.filter((e) => e.startsWith("upd:"))).toHaveLength(200);
+        expect(m.events.indexOf("chunk:t1:c0")).toBeGreaterThan(m.events.lastIndexOf("upd:u199") - 1);
+    });
+
+    it("flushNow given a slice lands a slice and asks the scheduler for the rest", () => {
+        const m = makeModel();
+        const q = createStreamFlushQueue(m.model);
+        fill(q, 40, 400);
+        let budget = 10;
+        q.flushNow(() => --budget <= 0);
+        expect(m.events.length).toBeLessThan(40 + 1 + 400 + 1 + 5 + 1);
+        expect(frames.length).toBe(1); // the rest is requested
+        let n = 0;
+        while (frames.length > 0 && n++ < 100) frame();
+        expect(m.events).toHaveLength(40 + 1 + 400 + 1 + 5 + 1);
     });
 });

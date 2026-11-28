@@ -28,6 +28,8 @@ export interface StreamInbox<T> {
     push(message: T): void;
     /** Hand on everything kept so far, now, in order. */
     flushNow(): void;
+    /** Run `run` once the messages kept so far have been handed on: at once when none are kept, else in their turn, in order. */
+    after(run: () => void): void;
     /** Messages kept and not yet handed on. */
     size(): number;
     /** The pane is going away: what is kept is dropped and no turn stays requested. */
@@ -37,32 +39,29 @@ export interface StreamInbox<T> {
 /**
  * A tool's or shell's output chunks reach the pane by their own subscription and are dropped by the reducer when
  * the node they belong to is not in the document yet. That node comes from a transcript record, which the inbox may still
- * be keeping. So a chunk (or a shell's create or exit) first has the inbox hand on what it holds: a record that arrived
- * before the chunk is parsed before it, as it was when each message was parsed on arrival.
+ * be keeping. So a chunk (or a shell's create or exit) is queued in the inbox behind what it holds (`after`): a record that
+ * arrived before the chunk is parsed before it, as it was when each message was parsed on arrival, and the chunk waits for
+ * its turn in a slice instead of forcing the whole backlog on in the chunk's own task.
  */
-export function withInboxFirst(queue: StreamFlushQueue, handOnKept: () => void): StreamFlushQueue {
+export function withInboxFirst(queue: StreamFlushQueue, after: (run: () => void) => void): StreamFlushQueue {
     return {
         ...queue,
         pushToolChunk(toolId, chunk) {
-            handOnKept();
-            queue.pushToolChunk(toolId, chunk);
+            after(() => queue.pushToolChunk(toolId, chunk));
         },
         pushShellCreate(node) {
-            handOnKept();
-            queue.pushShellCreate(node);
+            after(() => queue.pushShellCreate(node));
         },
         pushShellChunk(shellId, chunk) {
-            handOnKept();
-            queue.pushShellChunk(shellId, chunk);
+            after(() => queue.pushShellChunk(shellId, chunk));
         },
         pushShellExit(shellId, status, exitCode, exitedAt) {
-            handOnKept();
-            queue.pushShellExit(shellId, status, exitCode, exitedAt);
+            after(() => queue.pushShellExit(shellId, status, exitCode, exitedAt));
         },
     };
 }
 
-/** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
+/** What `createPaneInbox` hands the hook: the pane's flush queue (chunks queue behind the inbox) and the subscription. */
 export interface PaneInbox<T> {
     queue: StreamFlushQueue;
     /** Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. Returns the teardown. */
@@ -75,11 +74,16 @@ export interface PaneInbox<T> {
  */
 export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, hide: () => boolean): PaneInbox<T> {
     let inbox: StreamInbox<T> | undefined;
-    const queue = createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide);
+    const queue = createHidingStreamFlushQueue(withInboxFirst(rawQueue, (run) => (inbox ? inbox.after(run) : run())), hide);
     return {
         queue,
         subscribe(subject, deliver) {
-            inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), () => rawQueue.flushNow());
+            inbox = createStreamInbox<T>(
+                blockId,
+                deliver,
+                () => paneFlushRate(blockId),
+                (shouldYield) => rawQueue.flushNow(shouldYield),
+            );
             const mine = inbox;
             const subscription = subject.subscribe((msg) => mine.push(msg));
             return () => {
@@ -93,20 +97,26 @@ export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, 
 
 let inboxSeq = 0;
 
+/** What the inbox keeps in arrival order: a message for `deliver`, or work that must run after the messages before it. */
+type Kept<T> = { message: T } | { run: () => void };
+
 /**
  * `deliver` gets each message in arrival order. `blockId` names the pane to the scheduler as
  * `<blockId>#inbox-<n>`, so work waiting here counts as the block's work waiting
  * (`hasPendingStreamFlushForBlock`). `rate` is read afresh each frame. `afterHandOn` runs once
- * after each hand-on (the pane's flush queue lands what the messages parsed into).
+ * after each hand-on (the pane's flush queue lands what the messages parsed into); given `shouldYield` it lands only a
+ * slice and asks for the rest itself.
  */
 export function createStreamInbox<T>(
     blockId: string,
     deliver: (message: T) => void,
     rate?: () => FlushRate,
-    afterHandOn?: () => void,
+    afterHandOn?: (shouldYield?: () => boolean) => void,
 ): StreamInbox<T> {
-    let kept: T[] = [];
+    let kept: Kept<T>[] = [];
     let disposed = false;
+    /** A hand-on is delivering: what it delivers is in order already, so work it makes runs at once. */
+    let delivering = false;
     const schedulerId = `${blockId}#inbox-${++inboxSeq}`;
 
     /**
@@ -114,8 +124,8 @@ export function createStreamInbox<T>(
      * used: what it parsed lands (`afterHandOn`), the rest goes back to the head of what is kept, in order, and it returns
      * true so the scheduler asks again in a later frame. Run by `flushNow` it has none and hands on everything.
      * The messages being handed on are taken out of `kept` first: delivering one can reach this inbox again (a tool chunk
-     * hands the inbox on before it is queued, `withInboxFirst`), and that nested call must find nothing of this batch to
-     * deliver a second time.
+     * asks to run after the messages, `withInboxFirst`), and that nested call must find nothing of this batch to
+     * deliver a second time. The tail goes back before anything else can throw.
      */
     function handOn(shouldYield?: () => boolean): boolean {
         if (kept.length === 0) return false;
@@ -123,24 +133,30 @@ export function createStreamInbox<T>(
         kept = [];
         let handed = 0;
         batch(() => {
-            while (handed < batchOfMessages.length && !disposed) {
-                const message = batchOfMessages[handed++];
-                try {
-                    deliver(message);
-                } catch (err) {
-                    // One message's failure is reported (window.onerror and the render trail still see it)
-                    // without losing the messages after it.
-                    queueMicrotask(() => {
-                        throw err;
-                    });
+            delivering = true;
+            try {
+                while (handed < batchOfMessages.length && !disposed) {
+                    const item = batchOfMessages[handed++];
+                    try {
+                        if ("run" in item) item.run();
+                        else deliver(item.message);
+                    } catch (err) {
+                        // One message's failure is reported (window.onerror and the render trail still see it)
+                        // without losing the messages after it.
+                        queueMicrotask(() => {
+                            throw err;
+                        });
+                    }
+                    if (shouldYield?.()) break;
                 }
-                if (shouldYield?.()) break;
+            } finally {
+                delivering = false;
+                if (!disposed && handed < batchOfMessages.length) kept = batchOfMessages.slice(handed).concat(kept);
             }
             // What the messages produced lands in the same turn: one parse pass and one document write
             // per pane per frame, in one scheduler slot, not a second request that waits for another frame.
-            afterHandOn?.();
+            afterHandOn?.(shouldYield);
         });
-        if (!disposed && handed < batchOfMessages.length) kept = batchOfMessages.slice(handed).concat(kept);
         noteFlushDetail(`msgs=${handed} kept=${kept.length}`);
         return kept.length > 0;
     }
@@ -148,7 +164,13 @@ export function createStreamInbox<T>(
     return {
         push(message) {
             if (disposed) return;
-            kept.push(message);
+            kept.push({ message });
+            requestStreamFlush(schedulerId, handOn, rate);
+        },
+        after(run) {
+            // Nothing kept, or already delivering (so the work comes from a message being parsed, in order): now.
+            if (disposed || delivering || kept.length === 0) return run();
+            kept.push({ run });
             requestStreamFlush(schedulerId, handOn, rate);
         },
         flushNow() {
