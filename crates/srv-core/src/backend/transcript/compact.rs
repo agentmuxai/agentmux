@@ -233,6 +233,14 @@ fn is_boundary(v: &Value) -> bool {
     }
 }
 
+/// Whether a stored line is a turn boundary (a `result`, or a session `init`), as the planner reads it.
+pub fn is_turn_boundary(line: &str) -> bool {
+    if !line.starts_with('{') {
+        return false;
+    }
+    serde_json::from_str::<Value>(line).is_ok_and(|v| is_boundary(&v))
+}
+
 impl Msg {
     /// Take one fragment event of this message (its line is already recorded).
     fn take_event(&mut self, ev: &str, event: &Value) {

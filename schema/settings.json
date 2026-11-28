@@ -1178,6 +1178,18 @@
           "description": "Remove the files of an agent's ended Claude sessions (it moved to another session, or its newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps is proved to hold what they hold. Off until the history migration turns it on. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
           "x-section": "Agents"
         },
+        "history:compactmigrate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Rewrite each agent's saved conversation into its compact form in the background (the streaming fragments are removed; every other line is kept byte for byte), one file at a time, never editing the old file in place. Off until the history changes have soaked. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 9.",
+          "x-section": "Agents"
+        },
+        "history:compactmigratedryrun": {
+          "type": "boolean",
+          "default": false,
+          "description": "Run the compact-form rewrite as a check only: read every agent's saved conversation, plan and verify the result, write nothing, and log counts. Runs without history:compactmigrate.",
+          "x-section": "Agents"
+        },
         "cli:usepath": {
           "type": "array",
           "items": {

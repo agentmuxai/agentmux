@@ -1,0 +1,569 @@
+// Copyright 2025-2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The upgrade's reduce step: one zone's `output` is rewritten into the compact form
+//! (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` section 9, checks L1 to L4).
+//!
+//! The old file is never edited. The worker reads it through snapshots in windows that end at a turn
+//! boundary, runs [`compact::compact_lines`] on each, checks the result with [`compact::verify`],
+//! and appends it to `output.next` (with `output.next.tsidx`, the receive times of the lines that
+//! were kept, translated to the new offsets). When it has read to the old file's end, one
+//! transaction ([`FileStore::swap_in_next`]) checks the old file is still what was read, copies the
+//! few lines appended since, and renames the new rows over the old. A crash at any point leaves the
+//! old file; a leftover `output.next` is discarded and the zone starts again.
+//!
+//! What is written to `output.consol` is counts, hashes and the line map, never conversation text:
+//! the map is the dropped runs, so that a position in the old file translates exactly to the new one.
+//!
+//! This module does not decide when to run (the background pass does) and does not translate
+//! positions for readers (the readers' piece does). Nothing here is on by default.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use super::compact::{self, WindowEnd};
+use crate::backend::storage::filestore::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename, SwapStamps};
+use crate::backend::storage::error::StoreError;
+use crate::backend::storage::filestore::{is_blank_line, FileMeta, FileOpts, FileStore};
+
+/// The file the compact transcript is built in, beside `output`.
+pub const NEXT: &str = "output.next";
+/// Its receive-time sidecar.
+pub const NEXT_TSIDX: &str = "output.next.tsidx";
+/// The record of what was done, one JSON line per entry, appended at each swap.
+pub const CONSOL: &str = "output.consol";
+
+/// What a pass does and how fast.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The size of one window read from the old file; a window is cut to whole lines and extended to
+    /// the next turn boundary, up to `max_window_bytes`.
+    pub window_bytes: i64,
+    pub max_window_bytes: i64,
+    /// The most the swap copies across from the end of the old file, as it is.
+    pub max_tail: i64,
+    /// Read, plan and check everything; write nothing. The report has the counts.
+    pub dry_run: bool,
+    /// Between windows, so the pass is polite to what else uses the store.
+    pub pause: Duration,
+    /// How many times a swap that found the old file moved on is tried again before the pass gives up.
+    pub swap_attempts: u32,
+    /// A half-built file written to within this many ms belongs to a pass that is still running (in
+    /// another srv on the same store); an older one is a crash's leftover and is discarded.
+    pub busy_ms: i64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            window_bytes: 16 << 20,
+            max_window_bytes: 256 << 20,
+            max_tail: 8 << 20,
+            dry_run: false,
+            pause: Duration::from_millis(50),
+            swap_attempts: 5,
+            busy_ms: 10 * 60 * 1000,
+        }
+    }
+}
+
+/// How a zone's pass ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// No `output`, or an empty one.
+    Empty,
+    /// A pass already made this file compact and nothing has been appended with a fragment since.
+    AlreadyCompact,
+    /// Dry run: everything was read and checked, nothing written.
+    DryRun,
+    /// The compact file is `output` now.
+    Swapped { new_gen: String },
+    /// The file changed under the pass (rewritten, repaired, trimmed); the build was thrown away and
+    /// the zone is tried again at the next pass.
+    Stale,
+    /// A check failed or the file could not be read; nothing changed. Counts and positions only.
+    Failed(String),
+    /// Asked to stop; the half-built file was thrown away.
+    Stopped,
+    /// Another pass (another srv on the same store) is building this zone's file now.
+    Busy,
+}
+
+
+/// Counts for one zone. No content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    pub zone: String,
+    pub outcome: Outcome,
+    pub bytes_before: i64,
+    pub bytes_after: i64,
+    pub lines_before: u64,
+    pub lines_after: u64,
+    pub windows: u32,
+    pub stats: compact::Stats,
+    /// This pass made `output.next` (so it, and only it, deletes it if the pass does not finish).
+    pub created_next: bool,
+}
+
+impl Report {
+    fn new(zone: &str) -> Self {
+        Self {
+            zone: zone.to_string(),
+            outcome: Outcome::Empty,
+            bytes_before: 0,
+            bytes_after: 0,
+            lines_before: 0,
+            lines_after: 0,
+            windows: 0,
+            stats: compact::Stats::default(),
+            created_next: false,
+        }
+    }
+}
+
+/// A run of old lines the compact form dropped, and what stands in their place: the exact map from
+/// an old line number to the new one (`new = old - dropped before + synthesized before`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    /// The first dropped line, as a counted line number of the old file.
+    pub old_line: u64,
+    pub dropped: u64,
+    /// Lines written after the run in place of its fragments (interrupted replies).
+    pub synthesized: u64,
+}
+
+/// Whether a stop was asked for.
+fn stopped(stop: &AtomicBool) -> bool {
+    stop.load(Ordering::Relaxed)
+}
+
+/// The old file's state in one snapshot: `(size, gen)`; `None` for no counted file.
+fn old_state(fs: &FileStore, zone: &str) -> Result<Option<(i64, String)>, String> {
+    let file = fs.read_snapshot(|s| s.file(zone, "output")).map_err(|e| format!("read: {e}"))?;
+    Ok(file.and_then(|f| f.gen.map(|g| (f.size, g))))
+}
+
+/// The bytes `[pos, pos + len)` of `output`, only if it is still generation `gen`.
+fn read_old(fs: &FileStore, zone: &str, gen: &str, pos: i64, len: i64) -> Result<Option<Vec<u8>>, String> {
+    fs.read_snapshot(|s| {
+        let Some(file) = s.file(zone, "output")? else { return Ok(None) };
+        if file.gen.as_deref() != Some(gen) || file.size < pos + len {
+            return Ok(None);
+        }
+        s.bytes(zone, "output", pos, len)
+    })
+    .map_err(|e| format!("read: {e}"))
+}
+
+/// One receive-time record of the old sidecar: the line at byte `off` was seen at `ms`.
+/// Each is `(off, ms, at)`, where `at` is the byte of the sidecar the record starts at. `raw` is whole
+/// lines read from byte `from` of the sidecar.
+fn parse_stamps(raw: &[u8], from: i64) -> Vec<(i64, i64, i64)> {
+    let mut out: Vec<(i64, i64, i64)> = Vec::new();
+    let mut at = from;
+    for line in String::from_utf8_lossy(raw).split_inclusive('\n') {
+        if let Ok(v) = serde_json::from_str::<Value>(line.trim_end()) {
+            if let (Some(off), Some(ms)) = (v.get("off").and_then(Value::as_i64), v.get("ms").and_then(Value::as_i64)) {
+                out.push((off, ms, at));
+            }
+        }
+        at += line.len() as i64;
+    }
+    out
+}
+
+/// The state of one pass over one zone.
+struct Build<'a> {
+    fs: &'a FileStore,
+    zone: &'a str,
+    opts: &'a Options,
+    gen: String,
+    /// The old file's bytes covered so far (a line boundary).
+    pos: i64,
+    /// The old file's counted lines covered so far.
+    old_lines: u64,
+    /// The new file's size and counted lines so far.
+    new_size: i64,
+    new_lines: u64,
+    /// Old receive-time records not yet translated, oldest first.
+    stamps: std::collections::VecDeque<(i64, i64, i64)>,
+    /// The old sidecar's bytes read so far.
+    stamps_read_to: i64,
+    stamps_out: Vec<(i64, i64)>,
+    hash: Sha256,
+    runs: Vec<Run>,
+    report: Report,
+}
+
+impl Build<'_> {
+    /// Read the old sidecar's records appended since the last read. A sidecar that shrank was replaced;
+    /// its records no longer say anything about this file and are dropped.
+    fn pull_stamps(&mut self) {
+        let Ok(Some(state)) = self.fs.line_state(self.zone, "output.tsidx") else { return };
+        if state.size < self.stamps_read_to {
+            self.stamps.clear();
+            self.stamps_read_to = state.size;
+            return;
+        }
+        let Ok(raw) = self.fs.read_bytes_db(self.zone, "output.tsidx", self.stamps_read_to, state.size - self.stamps_read_to) else { return };
+        let whole = raw.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
+        self.stamps.extend(parse_stamps(&raw[..whole], self.stamps_read_to));
+        self.stamps_read_to += whole as i64;
+    }
+
+    /// Where the swap reads the old sidecar from: the first record not yet turned into one of the new
+    /// file's (those are for the lines the swap copies), or the end of what was read.
+    fn stamps_from(&self) -> i64 {
+        self.stamps.front().map_or(self.stamps_read_to, |s| s.2)
+    }
+
+    /// Plan, check and append one window of whole lines (the last of them a turn boundary, or the
+    /// window is the open end of the file: `end`).
+    fn window(&mut self, chunk: &[u8], end: WindowEnd) -> Result<(), String> {
+        let text = std::str::from_utf8(chunk).map_err(|e| format!("window at byte {}: not UTF-8 ({e})", self.pos))?;
+        // Counted lines only, each with the byte offset it starts at.
+        let mut lines: Vec<&str> = Vec::new();
+        let mut starts: Vec<i64> = Vec::new();
+        let mut at = self.pos;
+        for raw in text.split_inclusive('\n') {
+            let line = raw.strip_suffix('\n').unwrap_or(raw);
+            if !is_blank_line(line.as_bytes()) {
+                lines.push(line);
+                starts.push(at);
+            }
+            at += raw.len() as i64;
+        }
+        // The records of the lines just read were written with them (one transaction), so reading the
+        // sidecar now, after the window, has every one of them.
+        self.pull_stamps();
+        let (new_lines, plan) = compact::compact_lines(&lines, end);
+        compact::verify(&lines, &new_lines).map_err(|f| format!("window at byte {}: check {f}", self.pos))?;
+        // The map: where each old line lands in the new bytes, for the receive times, and the dropped runs.
+        let mut new_starts: Vec<i64> = Vec::with_capacity(lines.len());
+        let mut cursor = self.new_size;
+        let mut synth = plan.synth.iter().peekable();
+        let mut run: Option<Run> = None;
+        for (i, line) in lines.iter().enumerate() {
+            new_starts.push(cursor);
+            if plan.actions[i] == compact::Action::Keep {
+                if let Some(r) = run.take() {
+                    self.runs.push(r);
+                }
+                cursor += line.len() as i64 + 1;
+            } else {
+                let r = run.get_or_insert(Run { old_line: self.old_lines + i as u64, dropped: 0, synthesized: 0 });
+                r.dropped += 1;
+            }
+            while let Some(s) = synth.next_if(|s| s.after == i) {
+                cursor += s.line.len() as i64 + 1;
+                if let Some(r) = run.as_mut() {
+                    r.synthesized += 1;
+                }
+            }
+        }
+        if let Some(r) = run.take() {
+            self.runs.push(r);
+        }
+        // Receive times of the lines in this window, at their new offsets (the last record per new offset).
+        let window_end = at;
+        while let Some(&(off, ms, _)) = self.stamps.front() {
+            if off >= window_end {
+                break;
+            }
+            self.stamps.pop_front();
+            let idx = starts.partition_point(|s| *s <= off).saturating_sub(1);
+            let new_off = new_starts.get(idx).copied().unwrap_or(self.new_size);
+            match self.stamps_out.last_mut() {
+                // Same new offset as the record before it: the later one is the nearer to the line.
+                Some(last) if last.0 == new_off => last.1 = ms,
+                _ => self.stamps_out.push((new_off, ms)),
+            }
+        }
+        // Append, hashing what is kept (the conversation sequence, the record's evidence).
+        let mut out = String::with_capacity(chunk.len());
+        for l in &new_lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        for (i, l) in lines.iter().enumerate() {
+            if plan.actions[i] == compact::Action::Keep {
+                self.hash.update(l.as_bytes());
+                self.hash.update(b"\n");
+            }
+        }
+        if !self.opts.dry_run && !out.is_empty() {
+            self.fs.append_lines(self.zone, NEXT, out.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            if !self.stamps_out.is_empty() {
+                let raw: String = self.stamps_out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}
+")).collect();
+                self.fs.append_lines(self.zone, NEXT_TSIDX, raw.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            }
+        }
+        self.stamps_out.clear();
+        self.pos += chunk.len() as i64;
+        self.old_lines += lines.len() as u64;
+        self.new_size += out.len() as i64;
+        self.new_lines += new_lines.len() as u64;
+        self.report.windows += 1;
+        let s = &plan.stats;
+        let r = &mut self.report.stats;
+        r.lines += s.lines;
+        r.kept += s.kept;
+        r.dropped_fragments += s.dropped_fragments;
+        r.interrupted_lines += s.interrupted_lines;
+        r.unproven_fragments += s.unproven_fragments;
+        r.pending_fragments += s.pending_fragments;
+        r.orphan_fragments += s.orphan_fragments;
+        Ok(())
+    }
+
+    /// The record of this pass, as the lines appended to `output.consol`: the map, then the summary
+    /// (small, so that its reader can take the file's last few KiB).
+    fn record(&self, old: &SwapBase, new_gen: &str, old_size: i64, tail: i64) -> Vec<u8> {
+        let runs: Vec<[u64; 3]> = self.runs.iter().map(|r| [r.old_line, r.dropped, r.synthesized]).collect();
+        let map = json!({ "k": "map", "gen_before": old.gen, "gen_after": new_gen, "runs": runs });
+        let done = json!({
+            "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
+            "gen_before": old.gen, "gen_after": new_gen,
+            "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail,
+            "lines_before": self.old_lines, "lines_after": self.new_lines,
+            "dropped_fragments": self.report.stats.dropped_fragments,
+            "interrupted_lines": self.report.stats.interrupted_lines,
+            "unproven_fragments": self.report.stats.unproven_fragments,
+            "pending_fragments": self.report.stats.pending_fragments,
+            "orphan_fragments": self.report.stats.orphan_fragments,
+            "sequence_sha256": hex::encode(self.hash.clone().finalize()),
+            "ok": true,
+        });
+        format!("{map}\n{done}\n").into_bytes()
+    }
+}
+
+/// The last summary line of `output.consol` (a `"k":"done"` entry), if there is one.
+fn last_done(fs: &FileStore, zone: &str) -> Option<Value> {
+    let size = fs.line_state(zone, CONSOL).ok()??.size;
+    let from = (size - 8192).max(0);
+    let raw = fs.read_bytes_db(zone, CONSOL, from, size - from).ok()?;
+    String::from_utf8_lossy(&raw)
+        .lines()
+        .rev()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|v| v.get("k").and_then(Value::as_str) == Some("done"))
+}
+
+/// Whether the zone's `output` was made compact by an earlier pass and nothing with a fragment has
+/// been appended since. A cheap check: the file's generation and the bytes past the recorded size.
+fn already_compact(fs: &FileStore, zone: &str, gen: &str, size: i64) -> bool {
+    let Some(done) = last_done(fs, zone) else { return false };
+    if done.get("gen_after").and_then(Value::as_str) != Some(gen) || done.get("ok") != Some(&Value::Bool(true)) {
+        return false;
+    }
+    // The file the pass produced ends where it recorded (plus the lines copied from the old end,
+    // which it counted in `bytes_after`); what has been appended since must hold no fragment.
+    let covered = done.get("bytes_after").and_then(Value::as_i64).unwrap_or(-1);
+    if covered < 0 || covered > size || done.get("pending_fragments").and_then(Value::as_u64).unwrap_or(1) != 0 {
+        return false;
+    }
+    let tail = size - covered;
+    if tail == 0 {
+        return true;
+    }
+    if tail > 64 << 20 {
+        return false;
+    }
+    match fs.read_bytes_db(zone, "output", covered, tail) {
+        Ok(bytes) => !bytes.windows(14).any(|w| w == b"\"stream_event\""),
+        Err(_) => false,
+    }
+}
+
+/// Throw away a half-built file and its sidecar.
+fn discard(fs: &FileStore, zone: &str) {
+    if let Err(e) = fs.delete_files(zone, &[NEXT, NEXT_TSIDX]) {
+        tracing::warn!(zone = %zone, error = %e, "history migrate: could not remove the half-built file");
+    }
+}
+
+/// Make one zone's `output` compact. See the module doc. Safe to call again at any time.
+pub fn migrate_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool) -> Report {
+    let mut report = Report::new(zone);
+    report.outcome = match run_zone(fs, zone, opts, stop, &mut report) {
+        Ok(o) => o,
+        Err(e) => Outcome::Failed(e),
+    };
+    // Only a build this pass made is this pass's to throw away.
+    if report.created_next && !matches!(report.outcome, Outcome::Swapped { .. }) {
+        discard(fs, zone);
+    }
+    report
+}
+
+/// The next window of the old file: whole lines, ending at the last turn boundary in what was read.
+/// It grows until it holds one or reaches the end of the file; the end of the file with none is a
+/// reply in progress (`false`).
+fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, opts: &Options) -> Result<(Vec<u8>, bool), String> {
+    let mut want = opts.window_bytes.min(remaining);
+    loop {
+        if want == 0 {
+            return Ok((Vec::new(), false));
+        }
+        let bytes = read_old(fs, zone, gen, pos, want)?.ok_or("the file changed while it was read")?;
+        let whole_len = bytes.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
+        let text = std::str::from_utf8(&bytes[..whole_len]).map_err(|e| format!("window at byte {pos}: not UTF-8 ({e})"))?;
+        let (mut cut, mut at) = (None, 0usize);
+        for raw in text.split_inclusive('\n') {
+            at += raw.len();
+            if compact::is_turn_boundary(raw.trim_end_matches('\n')) {
+                cut = Some(at);
+            }
+        }
+        if let Some(cut) = cut {
+            return Ok((bytes[..cut].to_vec(), true));
+        }
+        if want >= remaining {
+            return Ok((bytes[..whole_len].to_vec(), false));
+        }
+        if want >= opts.max_window_bytes {
+            return Err(format!("no turn boundary within {want} bytes after byte {pos}"));
+        }
+        want = (want * 2).min(remaining).min(opts.max_window_bytes);
+    }
+}
+
+fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report) -> Result<Outcome, String> {
+    // A leftover older than a pass takes between two windows is a crash's; a newer one is another
+    // pass's, and this zone is left to it. One transaction, so two passes cannot both delete it.
+    if !opts.dry_run && !fs.discard_unless_fresh(zone, &[NEXT, NEXT_TSIDX], opts.busy_ms).map_err(|e| format!("discard: {e}"))? {
+        return Ok(Outcome::Busy);
+    }
+    let Some(stat) = fs.stat(zone, "output").map_err(|e| format!("stat: {e}"))? else { return Ok(Outcome::Empty) };
+    if stat.size == 0 {
+        return Ok(Outcome::Empty);
+    }
+    if !super::counting::ensure_counted(fs, zone, Duration::from_secs(30)) {
+        return Err("the file has no line count yet".to_string());
+    }
+    let Some((size0, gen)) = old_state(fs, zone)? else { return Err("the file has no line count".to_string()) };
+    report.bytes_before = size0;
+    if already_compact(fs, zone, &gen, size0) {
+        return Ok(Outcome::AlreadyCompact);
+    }
+    if !opts.dry_run {
+        // Another pass that got here first made it: it is theirs, and not this pass's to delete.
+        match fs.make_file(zone, NEXT, FileMeta::new(), FileOpts::default()) {
+            Ok(()) => report.created_next = true,
+            Err(StoreError::AlreadyExists) => return Ok(Outcome::Busy),
+            Err(e) => return Err(format!("create: {e}")),
+        }
+        fs.make_file(zone, NEXT_TSIDX, FileMeta::new(), FileOpts::default()).map_err(|e| format!("create: {e}"))?;
+    }
+    let mut b = Build {
+        fs,
+        zone,
+        opts,
+        gen: gen.clone(),
+        pos: 0,
+        old_lines: 0,
+        new_size: 0,
+        new_lines: 0,
+        stamps: Default::default(),
+        stamps_read_to: 0,
+        stamps_out: Vec::new(),
+        hash: Sha256::new(),
+        runs: Vec::new(),
+        report: report.clone(),
+    };
+    let mut swaps = 0;
+    let out = loop {
+        if stopped(stop) {
+            break Outcome::Stopped;
+        }
+        let Some((size, now_gen)) = old_state(fs, zone)? else { break Outcome::Stale };
+        if now_gen != b.gen || size < b.pos {
+            break Outcome::Stale;
+        }
+        let remaining = size - b.pos;
+        let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
+        if !has_boundary && remaining <= opts.max_tail {
+            // Everything that holds a finished turn is read: what is left is the live window.
+            if opts.dry_run {
+                break Outcome::DryRun;
+            }
+            let base = SwapBase { gen: b.gen.clone(), size: b.pos };
+            let plan = SwapPlan {
+                next: NEXT,
+                name: "output",
+                renames: vec![SwapRename { from: NEXT_TSIDX, to: "output.tsidx" }],
+                drop: vec!["output.idx"],
+                records: vec![],
+                max_tail: opts.max_tail,
+                stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
+            };
+            match swap_with_record(fs, zone, &base, plan, &b, size)? {
+                SwapOutcome::Swapped { new_gen, .. } => break Outcome::Swapped { new_gen },
+                SwapOutcome::Stale => break Outcome::Stale,
+                SwapOutcome::NotBuilt => return Err("the built file is not counted".to_string()),
+                SwapOutcome::Behind { .. } => {
+                    swaps += 1;
+                    if swaps >= opts.swap_attempts {
+                        return Err("the file keeps growing under the swap".to_string());
+                    }
+                    std::thread::sleep(opts.pause);
+                    continue;
+                }
+            }
+        }
+        if chunk.is_empty() {
+            return Err(format!("no whole line at byte {} (a line longer than the window, or an unterminated end)", b.pos));
+        }
+        b.window(&chunk, WindowEnd::Open)?;
+        if !opts.pause.is_zero() {
+            std::thread::sleep(opts.pause);
+        }
+    };
+    *report = b.report.clone();
+    report.bytes_after = b.new_size;
+    report.lines_before = b.old_lines;
+    report.lines_after = b.new_lines;
+    // L4: nothing but the live window's own fragments remains.
+    Ok(out)
+}
+
+/// The swap with its record. The record names the new generation, which the new file already has
+/// (it was minted when the file was made), so it is read first.
+fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, mut plan: SwapPlan<'_>, b: &Build<'_>, old_size: i64) -> Result<SwapOutcome, String> {
+    let new_gen = fs
+        .line_state(zone, NEXT)
+        .map_err(|e| format!("read: {e}"))?
+        .and_then(|s| s.counted)
+        .map(|c| c.gen)
+        .ok_or("the built file is not counted")?;
+    plan.records = vec![(CONSOL, b.record(base, &new_gen, old_size, old_size - base.size))];
+    fs.swap_in_next(zone, base, &plan).map_err(|e| format!("swap: {e}"))
+}
+
+/// Run the pass over every zone of the store under `prefix` (`agent:`), one at a time. Returns the
+/// reports; a zone's failure never stops the next.
+pub fn migrate_all(fs: &Arc<FileStore>, prefix: &str, opts: &Options, stop: &AtomicBool) -> Vec<Report> {
+    let mut zones = fs.zone_ids_with_prefix(prefix).unwrap_or_default();
+    zones.sort();
+    let mut reports = Vec::new();
+    for zone in zones {
+        if stopped(stop) {
+            break;
+        }
+        if fs.stat(&zone, "output").ok().flatten().is_none() {
+            continue;
+        }
+        reports.push(migrate_zone(fs, &zone, opts, stop));
+    }
+    reports
+}
+
+#[cfg(test)]
+#[path = "migrate_tests.rs"]
+mod tests;

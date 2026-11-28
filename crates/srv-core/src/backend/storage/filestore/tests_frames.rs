@@ -327,6 +327,8 @@ fn only_known_code_reads_the_part_table_directly() {
         "backend/storage/filestore/reclaim.rs",
         // Salvages a damaged store row by row, frames and parts both, without decoding either.
         "backend/storage/filestore/repair.rs",
+        // Deletes or renames a file's parts together with its frames, in one transaction, without decoding either.
+        "backend/storage/filestore/swap.rs",
         // Names the tables a snapshot copies row by row, leaving out transcript zones; it decodes no part.
         "backend/storage/snapshot.rs",
     ];

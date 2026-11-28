@@ -1,0 +1,338 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use serde_json::json;
+
+const ZONE: &str = "agent:def-m:current";
+
+fn line(v: Value) -> String {
+    v.to_string()
+}
+
+fn ev(event: Value) -> String {
+    line(json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }))
+}
+
+fn init() -> String {
+    line(json!({ "type": "system", "subtype": "init", "session_id": "s" }))
+}
+
+fn user(text: &str) -> String {
+    line(json!({ "type": "user", "session_id": "s", "message": { "role": "user", "content": text } }))
+}
+
+fn result() -> String {
+    line(json!({ "type": "result", "session_id": "s", "subtype": "success" }))
+}
+
+fn assistant(id: &str, text: &str) -> String {
+    line(json!({ "type": "assistant", "session_id": "s", "message": { "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }] } }))
+}
+
+/// The fragments of one streamed text reply (not its complete line).
+fn fragments(id: &str, text: &str) -> Vec<String> {
+    let half = text.len() / 2;
+    vec![
+        ev(json!({ "type": "message_start", "message": { "id": id, "role": "assistant", "content": [] } })),
+        ev(json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })),
+        ev(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": &text[..half] } })),
+        ev(json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": &text[half..] } })),
+        ev(json!({ "type": "content_block_stop", "index": 0 })),
+        ev(json!({ "type": "message_stop" })),
+    ]
+}
+
+/// A finished turn as an old build wrote it: the question, the fragments, the complete reply, the end.
+fn old_turn(n: usize) -> Vec<String> {
+    let id = format!("m{n}");
+    let text = format!("answer number {n} with some words in it");
+    let mut v = vec![init(), user(&format!("question {n}"))];
+    v.extend(fragments(&id, &text));
+    v.push(assistant(&id, &text));
+    v.push(result());
+    v
+}
+
+fn store(lines: &[String]) -> Arc<FileStore> {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", join(lines).as_bytes()).unwrap();
+    fs
+}
+
+fn join(lines: &[String]) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+fn text(fs: &FileStore, name: &str) -> String {
+    let size = fs.line_state(ZONE, name).unwrap().map_or(0, |s| s.size);
+    String::from_utf8(fs.read_bytes_db(ZONE, name, 0, size).unwrap()).unwrap()
+}
+
+fn gen(fs: &FileStore) -> String {
+    fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().gen
+}
+
+fn exists(fs: &FileStore, name: &str) -> bool {
+    fs.line_state(ZONE, name).unwrap().is_some()
+}
+
+fn quick() -> Options {
+    Options { pause: Duration::ZERO, ..Options::default() }
+}
+
+fn never() -> AtomicBool {
+    AtomicBool::new(false)
+}
+
+fn old_transcript(turns: usize) -> Vec<String> {
+    (0..turns).flat_map(old_turn).collect()
+}
+
+fn done(fs: &FileStore) -> Value {
+    last_done(fs, ZONE).expect("a done record")
+}
+
+#[test]
+fn a_transcript_with_fragments_becomes_its_compact_form() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    let before = gen(&fs);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let (want, plan) = compact::compact_lines(&old, WindowEnd::Open);
+    assert_eq!(text(&fs, "output"), join(&want));
+    assert!(compact::no_fragments(&text(&fs, "output").lines().collect::<Vec<_>>()).is_ok());
+    assert_ne!(gen(&fs), before, "readers of the old generation reopen");
+    assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, want.len() as u64);
+    assert_eq!(report.stats.dropped_fragments, plan.stats.dropped_fragments);
+    assert_eq!((report.lines_before, report.lines_after), (old.len() as u64, want.len() as u64));
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX));
+    let d = done(&fs);
+    assert_eq!(d["lines_before"], old.len());
+    assert_eq!(d["lines_after"], want.len());
+    assert_eq!(d["dropped_fragments"], 18);
+    assert_eq!(d["gen_before"], before.as_str());
+    assert_eq!(d["gen_after"], gen(&fs).as_str());
+    assert_eq!(d["ok"], true);
+}
+
+#[test]
+fn the_record_holds_counts_and_the_line_map_and_no_conversation_text() {
+    let fs = store(&old_transcript(2));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let consol = text(&fs, CONSOL);
+    assert!(!consol.contains("answer number") && !consol.contains("question"));
+    let map: Value = serde_json::from_str(consol.lines().next().unwrap()).unwrap();
+    // Each turn is init, user, six fragments, the complete line, result: the fragments are lines 2 to 7 and 12 to 17.
+    assert_eq!(map["runs"], json!([[2, 6, 0], [12, 6, 0]]));
+    // New number = old number minus the dropped lines before it.
+    let new_of = |old: u64| old - map["runs"].as_array().unwrap().iter().filter(|r| r[0].as_u64().unwrap() + r[1].as_u64().unwrap() <= old).map(|r| r[1].as_u64().unwrap()).sum::<u64>();
+    let new_text = text(&fs, "output");
+    let new_lines: Vec<&str> = new_text.lines().collect();
+    assert!(new_lines[new_of(8) as usize].contains("\"assistant\""));
+    assert!(new_lines[new_of(9) as usize].contains("\"result\""));
+}
+
+#[test]
+fn receive_times_move_to_the_new_offsets_of_the_lines_they_stamped() {
+    let old = old_transcript(2);
+    let fs = store(&old);
+    // A record at every line: the line number is the time.
+    let mut at = 0;
+    let mut stamps = String::new();
+    for (i, l) in old.iter().enumerate() {
+        stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 1000 + i));
+        at += l.len() + 1;
+    }
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output.tsidx", stamps.as_bytes()).unwrap();
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let new_text = text(&fs, "output");
+    let new_stamps: Vec<(usize, i64)> = text(&fs, "output.tsidx")
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .map(|v| (v["off"].as_u64().unwrap() as usize, v["ms"].as_i64().unwrap()))
+        .collect();
+    assert!(new_stamps.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1), "{new_stamps:?}");
+    for (off, _) in &new_stamps {
+        assert!(*off == 0 || new_text.as_bytes()[off - 1] == b'\n', "a record points into the middle of a line");
+    }
+    // The complete reply of turn 0 (old line 8) was stamped 1008 and the fragments before it 1002..1007:
+    // all of them collapse onto it, and the record kept is the nearest, its own.
+    let reply = new_text.find("answer number 0").unwrap();
+    let start = new_text[..reply].rfind('\n').map_or(0, |p| p + 1);
+    assert!(new_stamps.contains(&(start, 1008)), "{new_stamps:?}");
+}
+
+#[test]
+fn a_dry_run_reads_and_checks_everything_and_writes_nothing() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    let (before, size) = (gen(&fs), text(&fs, "output"));
+    let report = migrate_zone(&fs, ZONE, &Options { dry_run: true, ..quick() }, &never());
+    assert_eq!(report.outcome, Outcome::DryRun);
+    assert_eq!(report.stats.dropped_fragments, 18);
+    assert_eq!(report.lines_before, old.len() as u64);
+    assert_eq!((gen(&fs), text(&fs, "output")), (before, size));
+    assert!(!exists(&fs, NEXT) && !exists(&fs, CONSOL));
+}
+
+#[test]
+fn a_reply_in_progress_at_the_end_is_copied_as_it_is() {
+    let mut old = old_transcript(2);
+    let live = vec![init(), user("still going")];
+    old.extend(live.clone());
+    old.extend(fragments("live", "half an answer"));
+    let fs = store(&old);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let new_text = text(&fs, "output");
+    let tail: Vec<String> = live.into_iter().chain(fragments("live", "half an answer")).collect();
+    assert!(new_text.ends_with(&join(&tail)), "the live window is kept as it was");
+    assert_eq!(new_text.matches("stream_event").count(), 6, "only the live reply's fragments remain");
+    // The pass covered up to the live reply's first line (`user`); `init` before it is a turn boundary.
+    assert_eq!(done(&fs)["bytes_after"].as_i64().unwrap() as usize, new_text.len() - join(&tail[1..]).len());
+    assert_eq!(done(&fs)["pending_fragments"], 0);
+}
+
+#[test]
+fn a_reply_cut_off_before_its_complete_line_becomes_an_interrupted_line() {
+    let mut old = vec![init(), user("hi")];
+    old.extend(fragments("cut", "the reply that was cut"));
+    old.push(result());
+    let fs = store(&old);
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let new_text = text(&fs, "output");
+    assert!(!new_text.contains("stream_event"));
+    assert!(new_text.contains("interrupted") && new_text.contains("the reply that was cut"), "{new_text}");
+    assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, 4);
+    let map: Value = serde_json::from_str(text(&fs, CONSOL).lines().next().unwrap()).unwrap();
+    assert_eq!(map["runs"], json!([[2, 6, 1]]), "six fragments stand where one interrupted line is");
+}
+
+#[test]
+fn windows_of_any_size_give_the_same_file() {
+    let old = old_transcript(5);
+    let whole = store(&old);
+    migrate_zone(&whole, ZONE, &quick(), &never());
+    for window_bytes in [1, 700, 3000] {
+        let fs = store(&old);
+        let opts = Options { window_bytes, max_tail: 1, ..quick() };
+        let report = migrate_zone(&fs, ZONE, &opts, &never());
+        assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{window_bytes}: {:?}", report.outcome);
+        assert_eq!(text(&fs, "output"), text(&whole, "output"), "window {window_bytes}");
+        assert!(report.windows >= 2, "{window_bytes}: {}", report.windows);
+    }
+}
+
+#[test]
+fn a_second_pass_finds_nothing_to_do_until_a_fragment_is_appended() {
+    let fs = store(&old_transcript(2));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let compact_text = text(&fs, "output");
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+    // A new build appends complete lines only: still compact.
+    fs.append_lines(ZONE, "output", join(&[init(), user("later"), assistant("z", "fine"), result()]).as_bytes()).unwrap();
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+    // An old build appends a reply with fragments: the next pass removes them.
+    let mut reply = vec![init(), user("from an old build")];
+    reply.extend(fragments("o", "streamed"));
+    reply.push(assistant("o", "streamed"));
+    reply.push(result());
+    fs.append_lines(ZONE, "output", join(&reply).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("stream_event"));
+    assert!(text(&fs, "output").starts_with(&compact_text));
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::AlreadyCompact);
+}
+
+#[test]
+fn a_stop_leaves_the_old_file_and_no_half_built_one() {
+    let old = old_transcript(2);
+    let fs = store(&old);
+    let before = text(&fs, "output");
+    let stop = AtomicBool::new(true);
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &stop).outcome, Outcome::Stopped);
+    assert_eq!(text(&fs, "output"), before);
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX) && !exists(&fs, CONSOL));
+}
+
+#[test]
+fn a_leftover_half_built_file_from_a_crash_is_discarded() {
+    let fs = store(&old_transcript(2));
+    fs.make_file(ZONE, NEXT, FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, NEXT, b"{\"type\":\"user\",\"half\":true}\n").unwrap();
+    // Written to a moment ago: another pass is building it, and this one leaves it alone.
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Busy);
+    assert!(text(&fs, NEXT).contains("half"));
+    // Untouched for longer than a pass takes between two windows: a crash's leftover.
+    let report = migrate_zone(&fs, ZONE, &Options { busy_ms: 0, ..quick() }, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("half"));
+    assert!(!exists(&fs, NEXT));
+}
+
+#[test]
+fn a_zone_without_a_transcript_and_one_with_nothing_to_drop_are_left_alone() {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Empty);
+    let plain = vec![init(), user("a"), assistant("a", "b"), result()];
+    let fs = store(&plain);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }));
+    assert_eq!(text(&fs, "output"), join(&plain), "kept byte for byte");
+    assert_eq!(report.stats.dropped_fragments, 0);
+}
+
+#[test]
+fn a_pass_over_the_store_takes_each_agent_zone_and_survives_one_that_fails() {
+    let fs = store(&old_transcript(1));
+    let other = "agent:def-n:current";
+    fs.make_file(other, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(other, "output", join(&old_transcript(1)).as_bytes()).unwrap();
+    fs.make_file("block-1", "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines("block-1", "output", join(&old_transcript(1)).as_bytes()).unwrap();
+    let reports = migrate_all(&fs, "agent:", &quick(), &never());
+    assert_eq!(reports.len(), 2);
+    assert!(reports.iter().all(|r| matches!(r.outcome, Outcome::Swapped { .. })));
+    assert!(text(&fs, "output").contains("answer number 0"));
+    // A block's own copy is not an agent zone: the per-channel pass is another step.
+    let size = fs.line_state("block-1", "output").unwrap().unwrap().size;
+    assert!(String::from_utf8(fs.read_bytes_db("block-1", "output", 0, size).unwrap()).unwrap().contains("stream_event"));
+}
+
+#[test]
+fn the_live_window_keeps_its_receive_times() {
+    let mut old = old_transcript(2);
+    old.extend([init(), user("still going")]);
+    old.extend(fragments("live", "half an answer"));
+    let fs = store(&old);
+    let mut at = 0;
+    let mut stamps = String::new();
+    let mut live_user = 0;
+    for (i, l) in old.iter().enumerate() {
+        if l.contains("still going") {
+            live_user = at;
+        }
+        stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 1000 + i));
+        at += l.len() + 1;
+    }
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output.tsidx", stamps.as_bytes()).unwrap();
+    let before_tail = text(&fs, "output")[..live_user].to_string();
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let new_text = text(&fs, "output");
+    let start = new_text.find("still going").map(|p| new_text[..p].rfind('\n').map_or(0, |n| n + 1)).unwrap();
+    assert!(start < before_tail.len(), "the earlier turns shrank");
+    let new_stamps = text(&fs, "output.tsidx");
+    let live_ms = 1000 + old.iter().position(|l| l.contains("still going")).unwrap();
+    assert!(new_stamps.contains(&format!("{{\"off\":{start},\"ms\":{live_ms}}}")), "{new_stamps}");
+    // Every record points at the start of a line.
+    for l in new_stamps.lines() {
+        let off = serde_json::from_str::<Value>(l).unwrap()["off"].as_u64().unwrap() as usize;
+        assert!(off == 0 || new_text.as_bytes()[off - 1] == b'\n', "{l}");
+    }
+}

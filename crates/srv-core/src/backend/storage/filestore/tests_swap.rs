@@ -1,0 +1,214 @@
+// Copyright 2025-2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The migration's swap: `output.next` becomes `output` in one transaction (`swap.rs`).
+
+use super::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename};
+use super::{FileMeta, FileOpts, FileStore};
+
+const ZONE: &str = "agent:def-1:current";
+
+fn mem() -> FileStore {
+    FileStore::open_in_memory().unwrap()
+}
+
+fn put(fs: &FileStore, name: &str, data: &[u8]) {
+    fs.make_file(ZONE, name, FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, name, data).unwrap();
+}
+
+fn gen(fs: &FileStore, name: &str) -> String {
+    fs.line_state(ZONE, name).unwrap().unwrap().counted.unwrap().gen
+}
+
+fn exists(fs: &FileStore, name: &str) -> bool {
+    fs.line_state(ZONE, name).unwrap().is_some()
+}
+
+fn text(fs: &FileStore, name: &str) -> String {
+    let size = fs.line_state(ZONE, name).unwrap().unwrap().size;
+    String::from_utf8(fs.read_bytes_db(ZONE, name, 0, size).unwrap()).unwrap()
+}
+
+/// `output` with `old`, a finished `output.next` with `new`, sidecars for both, and the base the
+/// build covered.
+fn setup(fs: &FileStore, old: &[u8], new: &[u8]) -> SwapBase {
+    put(fs, "output", old);
+    put(fs, "output.tsidx", b"{\"off\":0,\"ms\":1}\n");
+    put(fs, "output.idx", b"idx");
+    put(fs, "output.next", new);
+    put(fs, "output.next.tsidx", b"{\"off\":0,\"ms\":1}\n");
+    SwapBase { gen: gen(fs, "output"), size: old.len() as i64 }
+}
+
+fn plan(max_tail: i64) -> SwapPlan<'static> {
+    SwapPlan {
+        next: "output.next",
+        name: "output",
+        renames: vec![SwapRename { from: "output.next.tsidx", to: "output.tsidx" }],
+        drop: vec!["output.idx"],
+        records: vec![("output.consol", b"{\"done\":1}\n".to_vec())],
+        max_tail,
+        stamps: None,
+    }
+}
+
+#[test]
+fn the_built_file_takes_the_old_one_s_name_and_everything_derived_is_replaced() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nfrag\nb\n", b"a\nb\n");
+    let g_old = gen(&fs, "output");
+    let g_next = gen(&fs, "output.next");
+    let out = fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
+    assert_eq!(out, SwapOutcome::Swapped { old_size: 9, tail: 0, new_gen: g_next.clone() });
+    assert_eq!(text(&fs, "output"), "a\nb\n");
+    assert_eq!(gen(&fs, "output"), g_next);
+    assert_ne!(gen(&fs, "output"), g_old, "a reader holding the old generation must reopen");
+    assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, 2);
+    assert!(!exists(&fs, "output.next") && !exists(&fs, "output.next.tsidx"));
+    assert!(!exists(&fs, "output.idx"), "the old index describes the old bytes");
+    assert_eq!(text(&fs, "output.tsidx"), "{\"off\":0,\"ms\":1}\n");
+    assert_eq!(text(&fs, "output.consol"), "{\"done\":1}\n");
+    // Through the cache too.
+    assert_eq!(fs.stat(ZONE, "output").unwrap().unwrap().size, 4);
+    assert_eq!(fs.read_file(ZONE, "output").unwrap().unwrap(), b"a\nb\n");
+}
+
+#[test]
+fn lines_appended_since_the_build_are_copied_across_as_they_are() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.append_lines(ZONE, "output", b"c\nd\n").unwrap();
+    let out = fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { old_size: 8, tail: 4, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n");
+    assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, 4);
+    // The copied lines have a receive-time record of their own.
+    assert!(text(&fs, "output.tsidx").contains("\"off\":4"), "{}", text(&fs, "output.tsidx"));
+}
+
+#[test]
+fn a_file_rewritten_since_the_build_is_stale_and_nothing_changes() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.write_file(ZONE, "output", b"a\nB\n").unwrap();
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap(), SwapOutcome::Stale);
+    assert_eq!(text(&fs, "output"), "a\nB\n");
+    assert!(exists(&fs, "output.next") && exists(&fs, "output.idx") && !exists(&fs, "output.consol"));
+}
+
+#[test]
+fn a_file_that_shrank_is_stale() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.replace_file(ZONE, "output", b"a\n", &[]).unwrap();
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap(), SwapOutcome::Stale);
+    assert_eq!(text(&fs, "output"), "a\n");
+}
+
+#[test]
+fn a_build_that_does_not_end_on_a_line_boundary_is_stale() {
+    let fs = mem();
+    let mut base = setup(&fs, b"abc\ndef\n", b"abc\ndef\n");
+    base.size = 6;
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap(), SwapOutcome::Stale);
+    assert_eq!(text(&fs, "output"), "abc\ndef\n");
+}
+
+#[test]
+fn more_than_the_most_tail_is_behind_and_changes_nothing() {
+    let fs = mem();
+    let base = setup(&fs, b"a\n", b"a\n");
+    fs.append_lines(ZONE, "output", b"bbbbbbbb\n").unwrap();
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(4)).unwrap(), SwapOutcome::Behind { old_size: 11 });
+    assert_eq!(text(&fs, "output"), "a\nbbbbbbbb\n");
+    assert_eq!(text(&fs, "output.next"), "a\n");
+}
+
+#[test]
+fn a_missing_next_is_not_built() {
+    let fs = mem();
+    put(&fs, "output", b"a\n");
+    let base = SwapBase { gen: gen(&fs, "output"), size: 2 };
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap(), SwapOutcome::NotBuilt);
+    assert_eq!(text(&fs, "output"), "a\n");
+}
+
+#[test]
+fn a_failure_part_way_leaves_every_file_as_it_was() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nfrag\nb\n", b"a\nb\n");
+    let g_old = gen(&fs, "output");
+    // The record is the last step; make it fail.
+    fs.conn()
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER no_consol BEFORE INSERT ON db_wave_file WHEN NEW.name = 'output.consol'
+             BEGIN SELECT RAISE(ABORT, 'injected'); END;",
+        )
+        .unwrap();
+    assert!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).is_err());
+    assert_eq!(text(&fs, "output"), "a\nfrag\nb\n");
+    assert_eq!(gen(&fs, "output"), g_old);
+    assert_eq!(text(&fs, "output.next"), "a\nb\n");
+    assert!(exists(&fs, "output.idx") && exists(&fs, "output.next.tsidx"));
+    assert_eq!(text(&fs, "output.tsidx"), "{\"off\":0,\"ms\":1}\n");
+}
+
+#[test]
+fn frames_move_with_their_file() {
+    use super::frames::{CODEC_ZSTD, FRAME_PARTS};
+    let fs = mem();
+    let base = setup(&fs, b"a
+", b"a
+");
+    // A built file big enough for one whole frame of parts, and the frame written.
+    let line = "x".repeat(255) + "
+";
+    let big = line.repeat(5000);
+    fs.append_lines(ZONE, "output.next", big.as_bytes()).unwrap();
+    let pds = super::core::PART_DATA_SIZE as i64;
+    let size = fs.line_state(ZONE, "output.next").unwrap().unwrap().size;
+    assert!(size > (FRAME_PARTS as i64 + 1) * pds, "setup: the file must span a frame and more");
+    let framed = fs.frame_parts(ZONE, "output.next", 0, FRAME_PARTS, CODEC_ZSTD).unwrap();
+    assert!(matches!(framed, super::frames::FrameOutcome::Framed { .. }), "setup: {framed:?}");
+    assert!(!fs.frame_starts(ZONE, "output.next").unwrap().is_empty());
+    let want = text(&fs, "output.next");
+    let out = fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), want, "the framed bytes read back under the new name");
+    assert!(!fs.frame_starts(ZONE, "output").unwrap().is_empty(), "the frame moved with the file");
+    assert!(fs.frame_starts(ZONE, "output.next").unwrap().is_empty());
+}
+
+
+#[test]
+fn the_receive_times_of_the_copied_lines_move_with_them() {
+    use super::swap::SwapStamps;
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    let read_to = fs.line_state(ZONE, "output.tsidx").unwrap().unwrap().size;
+    // Two lines and a blank one between them appended since, each with its record: `c` at 4, `d` at 7.
+    fs.append_data(ZONE, "output", b"c\n\nd\n").unwrap();
+    fs.append_data(ZONE, "output.tsidx", b"{\"off\":4,\"ms\":50}\n{\"off\":7,\"ms\":60}\n").unwrap();
+    let mut p = plan(1 << 20);
+    p.stamps = Some(SwapStamps { old: "output.tsidx", read_to });
+    let out = fs.swap_in_next(ZONE, &base, &p).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { tail: 5, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the blank line is not a line");
+    let stamps = text(&fs, "output.tsidx");
+    assert!(stamps.ends_with("{\"off\":4,\"ms\":50}\n{\"off\":6,\"ms\":60}\n"), "{stamps}");
+}
+
+#[test]
+fn a_build_made_a_moment_ago_is_not_discarded_and_an_old_one_is() {
+    let fs = mem();
+    put(&fs, "output.next", b"x\n");
+    put(&fs, "output.next.tsidx", b"y\n");
+    assert!(!fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap());
+    assert!(exists(&fs, "output.next") && exists(&fs, "output.next.tsidx"));
+    assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 0).unwrap());
+    assert!(!exists(&fs, "output.next") && !exists(&fs, "output.next.tsidx"));
+    assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap(), "nothing there is gone");
+}
