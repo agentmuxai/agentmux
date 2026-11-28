@@ -3,7 +3,7 @@
 **Date:** 2026-10-18
 **Author:** Maricon@charlie
 **Type:** Spec (an allocator setting; no behaviour change)
-**Status:** active — the change and its tests are in PR #5103. Windows checked (2026-11-28, recorded on the PR): the cap is not compiled on Windows and the hand-built runtime runs there. No before and after of Windows' own heap was made.
+**Status:** active â€” the change and its tests are in PR #5103. Windows checked (2026-11-28, recorded on the PR): the cap is not compiled on Windows and the hand-built runtime runs there. No before and after of Windows' own heap was made.
 **Part of:** track E (srv's memory) of the 500 MB budget (`docs/reports/REPORT_MEMORY_FOOTPRINT_500MB_BUDGET_2026_10_12.md`). Asked by Camper@narko, after the measurements below.
 **Platform:** **Linux with glibc only.** Windows and macOS have their own allocators; this changes nothing there.
 

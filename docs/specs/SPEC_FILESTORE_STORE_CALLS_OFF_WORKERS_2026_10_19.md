@@ -5,7 +5,7 @@
 **Date:** 2026-10-19
 **Author:** Maricon@charlie
 **Type:** Spec (a scheduling change; no change to what is stored or read)
-**Status:** active � the change and its tests are in PR #5148. Windows check done (2026-10-19, recorded on the PR): no regression; the benefit (other requests staying fast while the store lock is held) was not shown at 4 agents. Remaining: the write-volume work that goes with it (`SPEC_FILESTORE_WRITE_VOLUME_AND_GROUP_COMMIT_2026_10_19.md`).
+**Status:** active — the change and its tests are in PR #5148. Windows check done (2026-10-19, recorded on the PR): no regression; the benefit (other requests staying fast while the store lock is held) was not shown at 4 agents. Remaining: the write-volume work that goes with it (`SPEC_FILESTORE_WRITE_VOLUME_AND_GROUP_COMMIT_2026_10_19.md`).
 **Issue:** #5141 (store stalls of 8–18 s when the disk stalls). Decided by Camper@narko as the first, independent fix.
 **Platform:** all.
 
