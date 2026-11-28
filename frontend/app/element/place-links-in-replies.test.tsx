@@ -50,10 +50,10 @@ describe("place links in a conversation", () => {
     });
 
     it("in a file's preview, where nothing is linked beyond web addresses, a place is its words and no link (G4)", async () => {
-        const { container } = render(() => <Markdown text="See [the docs](agentmux://vault) and https://example.com" />);
+        const { container } = render(() => <Markdown text="See [the docs](agentmux://vault), agentmux://task/123 and https://example.com" />);
         await screen.findByRole("link", { name: "https://example.com" });
         expect(container.querySelector('a[href^="agentmux:"]')).toBeNull();
-        expect(container.textContent).toContain("See the docs and");
+        expect(container.textContent).toContain("See the docs, agentmux://task/123 and");
     });
 
     it("is never opened by the generic link handlers, where a link from a web page also arrives (G4d)", () => {

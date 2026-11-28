@@ -13,14 +13,15 @@ export const linkify = new LinkifyIt();
 linkify.set({ fuzzyLink: true, fuzzyEmail: false });
 
 // A place in AgentMux written bare (`agentmux://settings/recording`), up to the first space; trailing punctuation is the
-// sentence's. Only a place this build opens, or a task, is a link: the surface then draws it (deep links R16, G4).
+// sentence's. Only a place this build opens is a link, and the surface then draws it or not (deep links R16, G4); the
+// task shorthand (`agentmux://task/<n>`) is not linked bare, so it cannot get past a surface that draws no places.
 linkify.add("agentmux:", {
     validate(text: string, pos: number): number {
         const m = /^\/\/[^\s<>"'`]+/.exec(text.slice(pos));
         if (!m) return 0;
         const body = m[0].replace(/[.,;:!?)\]]+$/, "");
         const kind = classifyHref(`agentmux:${body}`).kind;
-        return kind === "place" || kind === "task" ? body.length : 0;
+        return kind === "place" ? body.length : 0;
     },
 });
 
