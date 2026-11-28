@@ -5,9 +5,11 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { liveFloaterWindow, openFloatingPane } from "@/app/store/open-floating-pane";
+import { liveSizeOf, measurePanes } from "@/app/store/measure-panes";
 import { placeFloatingPane } from "@/app/store/place-floating-pane";
 import { getApi } from "@/util/app-api";
 import type { OpenFloatingPaneEvent } from "@/types/rpc/OpenFloatingPaneEvent";
+import type { MeasurePanesEvent } from "@/types/rpc/MeasurePanesEvent";
 import type { PlaceFloatingPaneEvent } from "@/types/rpc/PlaceFloatingPaneEvent";
 
 export function handleOpenFloatingPaneEvent(data: OpenFloatingPaneEvent): Promise<void> {
@@ -34,6 +36,20 @@ export function handlePlaceFloatingPaneEvent(data: PlaceFloatingPaneEvent): Prom
                 await RpcApi.PaneFloatPlacedCommand(TabRpcClient, args);
             } catch (e) {
                 console.warn("[placefloatingpane] pane.floatplaced failed", String(e));
+            }
+        },
+    });
+}
+
+/** `measurepanes` in any window: `measure-panes.ts` wired to the page and srv. */
+export function handleMeasurePanesEvent(data: MeasurePanesEvent): Promise<void> {
+    return measurePanes(data, {
+        sizeOf: liveSizeOf,
+        answer: async (args) => {
+            try {
+                await RpcApi.PaneFloatPlacedCommand(TabRpcClient, args);
+            } catch (e) {
+                console.warn("[measurepanes] pane.floatplaced failed", String(e));
             }
         },
     });

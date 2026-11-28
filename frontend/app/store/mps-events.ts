@@ -203,6 +203,7 @@ export const WpsEvent = {
     MemoriesChanged: "memories:changed",
     OpenFloatingPane: "openfloatingpane",
     PlaceFloatingPane: "placefloatingpane",
+    MeasurePanes: "measurepanes",
     SigninLink: "identity:signinlink",
     GoogleNotice: "google:notice",
     ProcessBrokerTrackedBlocksChanged: "processbroker:tracked-blocks-changed",

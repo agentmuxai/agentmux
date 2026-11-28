@@ -834,6 +834,24 @@ impl Store {
             .ok()
     }
 
+    /// Delete the extracted-text cache of each attachment in `ids`, under every fingerprint (`<id>.<fp>.text.<ext>`).
+    /// The original and the other derived files stay: the next send finds the metadata incomplete and extracts the
+    /// text again ([`Self::meta`]). An id that is not an id names nothing. Returns how many files were removed.
+    pub fn remove_text_caches(&self, ids: &[String]) -> usize {
+        let mut removed = 0;
+        for id in ids.iter().filter(|id| is_valid_id(id)) {
+            let Ok(entries) = std::fs::read_dir(self.root.join("derived").join(Self::shard(id))) else { continue };
+            for e in entries.flatten() {
+                let name = e.file_name();
+                let is_cache = name.to_str().and_then(|n| n.strip_prefix(id.as_str())).and_then(|rest| rest.strip_prefix('.')).is_some_and(|rest| rest.split_once(".text.").is_some_and(|(fp, ext)| !fp.is_empty() && !fp.contains('.') && !ext.is_empty() && !ext.contains('.')));
+                if is_cache && e.file_type().is_ok_and(|t| t.is_file()) && std::fs::remove_file(e.path()).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        removed
+    }
+
     /// Delete attachment files unused for `retention` (or for
     /// [`UNSENT_MAX_AGE`] when the attachment was never sent), and
     /// `incoming/` leftovers older than an hour. Returns how many files were
@@ -990,6 +1008,22 @@ fn mime_for(kind: FileKind, ext: &str) -> String {
         _ => "application/octet-stream",
     }
     .to_string()
+}
+
+/// The attachments whose extracted text `text` names: a message tells the agent where the text version is
+/// (`.../derived/<xx>/<id>.<fp>.text.<ext>`), so the session that was told holds that path. Ids only, each once, in
+/// order of appearance; what it names is removed from this store only ([`Store::remove_text_caches`]).
+pub fn text_cache_ids(text: &str) -> Vec<String> {
+    static ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = ID.get_or_init(|| regex::Regex::new(r"derived[/\\]+[0-9a-f]{2}[/\\]+([0-9a-f]{64})\.[A-Za-z0-9-]+\.text\.[A-Za-z0-9]+").expect("a fixed pattern"));
+    let mut out: Vec<String> = Vec::new();
+    for c in re.captures_iter(text) {
+        let id = c[1].to_string();
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// A user's file name made safe as a single path component: separators,
@@ -1381,5 +1415,45 @@ mod tests {
         assert_eq!((again.send_width, again.send_height), (800, 400));
         // The original fingerprint is untouched.
         assert_eq!(s.meta(&id, &fingerprint(2000)).unwrap().send_width, 1200);
+    }
+
+    fn derived_file(s: &Store, id: &str, name: &str) -> PathBuf {
+        let dir = s.root().join("derived").join(&id[..2]);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(format!("{id}.{name}"));
+        std::fs::write(&p, b"x").unwrap();
+        p
+    }
+
+    #[test]
+    fn a_message_that_names_the_text_version_names_its_attachment() {
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let note = format!("1. report.pdf [PDF, 2 pages; text version: /home/u/.agentmux/data/attachments/derived/aa/{a}.v1-e1568.text.txt]\n2. memo.docx [text version: C:\\\\Users\\\\u\\\\attachments\\\\derived\\\\bb\\\\{b}.v1-e1568.text.txt] again /derived/aa/{a}.v1-e1568.text.txt");
+        assert_eq!(text_cache_ids(&note), vec![a, b]);
+        assert!(text_cache_ids("a plain message with no attachment").is_empty());
+        let near = format!("derived/aa/{}.v1.thumb.png and derived/aa/{}.v1.json", "a".repeat(64), "a".repeat(64));
+        assert!(text_cache_ids(&near).is_empty(), "only a text version is a text cache");
+    }
+
+    #[test]
+    fn removing_the_text_cache_leaves_the_original_and_the_rest_and_the_next_send_extracts_again() {
+        let (_dir, s) = store();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        let (text, text_old, thumb, meta, sent) = (
+            derived_file(&s, &a, "v1-e1568.text.txt"),
+            derived_file(&s, &a, "v1-e1024.text.md"),
+            derived_file(&s, &a, "v1-e1568.thumb.png"),
+            derived_file(&s, &a, "v1-e1568.json"),
+            derived_file(&s, &a, "sent"),
+        );
+        let other = derived_file(&s, &b, "v1-e1568.text.txt");
+        let blob = s.blob_path(&a, "pdf");
+        std::fs::create_dir_all(blob.parent().unwrap()).unwrap();
+        std::fs::write(&blob, b"%PDF").unwrap();
+        assert_eq!(s.remove_text_caches(&[a.clone(), "../../etc/passwd".to_string(), "short".to_string()]), 2);
+        assert!(!text.exists() && !text_old.exists());
+        assert!(thumb.exists() && meta.exists() && sent.exists() && blob.exists(), "only the text goes");
+        assert!(other.exists(), "another attachment's text stays");
+        assert_eq!(s.remove_text_caches(&[a]), 0, "a second removal finds nothing");
     }
 }

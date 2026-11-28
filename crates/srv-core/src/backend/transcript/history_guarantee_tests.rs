@@ -254,7 +254,7 @@ fn history_guarantee_a_provider_file_of_a_live_session_is_not_ended_and_a_second
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, format!("{G}\n")).unwrap();
     }
-    let roots = Roots { shared: Some(h.path("shared")), agentmux_home: Some(h.dir.path().to_path_buf()) };
+    let roots = Roots { shared: Some(h.path("shared")), agentmux_home: Some(h.dir.path().to_path_buf()), attachments: None };
     let now = agentmux_common::time::now_ms() + 40 * 24 * 60 * 60 * 1000;
     let ended = ended_sessions("uid-guar", &crate::backend::continuity_segments::segments(&h.gfs, "uid-guar"), &roots, &Policy { enabled: true, idle_days: 7 }, now);
     assert_eq!(ended.iter().map(|e| e.sid.as_str()).collect::<Vec<_>>(), vec![SID], "only the session the agent left has ended");

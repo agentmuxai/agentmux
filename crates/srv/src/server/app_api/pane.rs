@@ -14,6 +14,10 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
 /// open is waiting for (`floater_place`).
 fn register_pane_float_placed(engine: &Arc<WshRpcEngine>) {
     engine.register_typed("pane.floatplaced", move |cmd: crate::backend::rpc_types::CommandPaneFloatPlacedData, _ctx| async move {
+        // The answer to `measurepanes` (`Pane layout`'s docked sizes) comes back the same way.
+        if let Some(sizes) = cmd.sizes {
+            return Ok(crate::backend::rpc_types::PaneFloatPlacedResult { delivered: crate::server::pane_measure::answered(&cmd.request_id, sizes) });
+        }
         let answer = match (cmd.placed, cmd.error) {
             (Some(placed), _) => Ok(placed),
             (None, why) => Err(why.unwrap_or_else(|| "the window gave no reason".to_string())),

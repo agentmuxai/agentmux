@@ -785,6 +785,15 @@
     }
   },
   {
+    "event": "measurepanes",
+    "payloadTs": {
+      "imports": [
+        "MeasurePanesEvent"
+      ],
+      "name": "MeasurePanesEvent"
+    }
+  },
+  {
     "event": "media:file_changed",
     "payloadTs": {
       "imports": [

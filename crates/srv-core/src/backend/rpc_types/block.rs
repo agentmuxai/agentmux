@@ -1016,6 +1016,24 @@ pub struct CommandPaneFloatPlacedData {
     #[serde(default)]
     #[ts(optional)]
     pub error: Option<String>,
+    /// The answer to `measurepanes`: how big the window draws each pane it was asked about.
+    #[serde(default)]
+    #[ts(optional)]
+    pub sizes: Option<Vec<MeasuredPane>>,
+}
+
+/// One pane's drawn size, in CSS pixels. Both absent: the window does not draw that pane now.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+#[serde(rename_all = "snake_case")]
+pub struct MeasuredPane {
+    pub block_id: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub width: Option<f64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub height: Option<f64>,
 }
 
 /// Result of `pane.floatplaced`.
