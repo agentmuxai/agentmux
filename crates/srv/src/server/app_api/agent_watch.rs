@@ -156,9 +156,17 @@ impl Source {
         let (fs, zone) = super::global_output_source(&state.filestore, &state.global_transcript_store, &state.mstore, block_id, OUTPUT_FILE)
             .filter(|(gfs, zone)| zone_is_live(gfs, zone, &state.filestore, block_id, crate::backend::transcript::source::OWN_NEWER_SLACK_MS))
             .unwrap_or_else(|| (state.filestore.clone(), block_id.to_string()));
+        let gen = counted_gen(&fs, &zone);
         let stat = fs.stat(&zone, OUTPUT_FILE).map_err(|e| format!("filestore stat: {e}"))?;
-        let gen = fs.line_state(&zone, OUTPUT_FILE).ok().flatten().and_then(|s| s.counted).map(|c| c.gen);
         Ok(stat.map(|f| Source { fs, zone, whole: None, size: f.size, gen }))
+    }
+
+    /// The generation of the file now: not the one it was opened with when a swap came in between.
+    fn gen_now(&self) -> Option<String> {
+        match &self.whole {
+            Some(_) => None,
+            None => counted_gen(&self.fs, &self.zone),
+        }
     }
 
     /// `len` bytes from `from`, and where they really start (a circular file may have dropped the front).
@@ -207,6 +215,14 @@ impl Source {
     }
 }
 
+/// The counted generation of the transcript file, `None` when it has none.
+fn counted_gen(fs: &crate::backend::storage::filestore::FileStore, zone: &str) -> Option<String> {
+    fs.line_state(zone, OUTPUT_FILE).ok().flatten().and_then(|s| s.counted).map(|c| c.gen)
+}
+
+/// Times a read starts again because the file was swapped while it was read.
+const READ_ATTEMPTS: usize = 3;
+
 /// What one read of the transcript gave.
 struct Read {
     /// The generation of the file the lines came from.
@@ -221,11 +237,27 @@ struct Read {
 /// The lines after `after`, or the tail of the transcript when `after` is `None` or no longer valid.
 /// A line longer than a read is searched for its end, up to [`MAX_SCAN_BYTES`], and a longer one is
 /// skipped with a marker line, so a cursor never stops in front of a line or lands inside one.
+///
+/// The generation, the size and the bytes must be of one file: a swap that lands during the read
+/// would pair a position in the new file with the old generation, so the generation is read again
+/// afterwards and the read starts over when it changed.
 fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, gen: Option<&str>, max: usize) -> Result<Read, String> {
-    let Some(src) = Source::open(state, block_id)? else {
-        let lines = Lines { lines: Vec::new(), next: 0, more: false };
-        return Ok(Read { gen: None, lines, reset: after.is_some_and(|a| a > 0), archived: false });
-    };
+    let mut attempt = 1;
+    loop {
+        let Some(src) = Source::open(state, block_id)? else {
+            let lines = Lines { lines: Vec::new(), next: 0, more: false };
+            return Ok(Read { gen: None, lines, reset: after.is_some_and(|a| a > 0), archived: false });
+        };
+        let read = read_from(&src, after, gen, max)?;
+        if attempt >= READ_ATTEMPTS || src.gen_now() == src.gen {
+            return Ok(read);
+        }
+        attempt += 1;
+    }
+}
+
+/// One read of an opened source.
+fn read_from(src: &Source, after: Option<u64>, gen: Option<&str>, max: usize) -> Result<Read, String> {
     let archived = src.whole.is_some();
     let size = src.size;
     let mut reset = false;

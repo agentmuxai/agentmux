@@ -54,7 +54,9 @@ export const paneCaptureInFlight = inFlight;
 export function beginPaneCapture(): () => void {
     const mine = ++current;
     setInFlight(true);
-    const done = () => {
+    // `timedOut` is the gate's own timer running out: not worked out from how long the drag was held, which counts
+    // from the drag's start and not from the capture's.
+    const finish = (timedOut: boolean) => {
         if (mine !== current) return;
         current++;
         clearTimeout(timer);
@@ -63,11 +65,11 @@ export function beginPaneCapture(): () => void {
         if (dragBeganAt !== undefined) {
             const heldMs = lastDoneAt - dragBeganAt;
             dragBeganAt = undefined;
-            Logger.info("dnd:cross", "[tearoff-perf] the drag's drawing was held for the picture", { heldMs, timedOut: heldMs >= CAPTURE_GATE_MAX_MS });
+            Logger.info("dnd:cross", "[tearoff-perf] the drag's drawing was held for the picture", { heldMs, timedOut });
         }
     };
-    const timer = setTimeout(done, CAPTURE_GATE_MAX_MS);
-    return done;
+    const timer = setTimeout(() => finish(true), CAPTURE_GATE_MAX_MS);
+    return () => finish(false);
 }
 
 /** Test hook. */

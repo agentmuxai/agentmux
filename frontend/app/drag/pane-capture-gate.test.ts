@@ -65,6 +65,23 @@ describe("the gate a pane's picture holds the drag's drawing behind", () => {
         expect(logged.lines[0].data).toEqual({ heldMs: CAPTURE_GATE_MAX_MS, timedOut: true });
     });
 
+    it("logs a drag that began part way into a stalled capture as timed out, though it was held less than the limit", () => {
+        beginPaneCapture();
+        vi.advanceTimersByTime(100);
+        document.dispatchEvent(new Event("dragstart"));
+        vi.advanceTimersByTime(CAPTURE_GATE_MAX_MS - 100);
+        expect(logged.lines).toHaveLength(1);
+        expect(logged.lines[0].data).toEqual({ heldMs: CAPTURE_GATE_MAX_MS - 100, timedOut: true });
+    });
+
+    it("logs a capture that finished just after the limit's worth of holding as not timed out", () => {
+        const done = beginPaneCapture();
+        document.dispatchEvent(new Event("dragstart"));
+        vi.advanceTimersByTime(CAPTURE_GATE_MAX_MS - 1);
+        done();
+        expect(logged.lines[0].data).toEqual({ heldMs: CAPTURE_GATE_MAX_MS - 1, timedOut: false });
+    });
+
     it("logs no hold when the picture was ready before the drag began, and nothing when there was no picture", () => {
         document.dispatchEvent(new Event("dragstart"));
         expect(logged.lines).toEqual([]);

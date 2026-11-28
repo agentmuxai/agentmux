@@ -376,3 +376,23 @@ async fn a_cursor_given_before_the_transcript_was_swapped_for_its_compact_form_s
     let (_, unknown) = call(&state, Some("ws-caller"), json!({ "agent": "ws-target", "after": next, "gen": "no-such-generation" })).await;
     assert_eq!(unknown["reset"], true);
 }
+
+#[tokio::test]
+async fn a_read_notices_that_the_file_was_swapped_while_it_was_read() {
+    use crate::backend::transcript::migrate::{migrate_zone, Options, Outcome};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ws-target").await;
+    append(&state, &block, &(old_turn(0) + &old_turn(1)));
+    let src = Source::open(&state, &block).unwrap().expect("the transcript exists");
+    let gen = src.gen.clone().expect("a transcript is counted");
+    assert_eq!(src.gen_now().as_deref(), Some(gen.as_str()), "nothing changed yet");
+    // The swap lands after the source was opened: the generation it was opened with is no longer the file's.
+    let opts = Options { pause: std::time::Duration::ZERO, ..Options::default() };
+    let report = migrate_zone(&state.filestore, &block, &opts, &std::sync::atomic::AtomicBool::new(false));
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(src.gen_now().is_some_and(|g| g != gen), "a read that began before the swap must start over");
+    // A fresh read is of the new file, and says so.
+    let read = read_lines(&state, &block, None, None, 100).unwrap();
+    assert_eq!(read.gen, src.gen_now());
+}
