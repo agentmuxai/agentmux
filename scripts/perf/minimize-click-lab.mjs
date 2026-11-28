@@ -229,9 +229,9 @@ function parseArgs(argv) {
   };
 }
 
-const git = (args) => execFileSync("git", args, { encoding: "utf8" });
+export const git = (args) => execFileSync("git", args, { encoding: "utf8" });
 
-async function pageReady(d) {
+export async function pageReady(d) {
   for (let waited = 0; !(await d.eval(`typeof TabRpcClient === "object" && !!document.querySelector(".tab[data-tab-id]")`).catch(() => false)); waited += 1000) {
     if (waited > 180000) throw new Error("the page had no RPC client and tabs after 3 minutes");
     await sleep(1000);
@@ -243,7 +243,7 @@ async function lineCount(d, blockId) {
   return Number(r?.count ?? 0);
 }
 
-async function fillTranscripts(d, lines) {
+export async function fillTranscripts(d, lines) {
   for (let round = 1; round <= 40; round++) {
     const counts = await Promise.all(d.agents.map((a) => lineCount(d, a.blockId)));
     console.log(`  transcripts: ${counts.join(" ")} lines`);
@@ -284,7 +284,7 @@ async function clickOnce(d, blockId, chip, restMs = 0, control = ".block-frame-m
 }
 
 /** Gives `n` agents a turn and lets their panes start streaming. */
-async function startStreaming(d, panes, n) {
+export async function startStreaming(d, panes, n) {
   await d.send(panes.slice(0, n).map((a) => a.blockId));
   await sleep(1500);
 }
