@@ -527,3 +527,34 @@ fn a_task_the_board_started_or_tracked_for_an_agent_is_that_agents_and_taking_it
     event_with(&s, "c", 6000, "operator", "started", "on loap-3");
     assert_eq!(s.work_held_at("loap", 6500).unwrap(), None);
 }
+
+#[test]
+fn a_filer_has_filed_since_a_time_only_when_a_task_of_theirs_was_enqueued_then() {
+    let (s, _d) = store();
+    s.work_queue_enqueue(&item("a", 1000)).unwrap();
+    s.work_card_create("a", &NewCard { filed_by: "Korp".into(), ..Default::default() }, 1000).unwrap();
+    assert!(s.work_card_filed_since("Korp", 0).unwrap());
+    assert!(s.work_card_filed_since("Korp", 1000).unwrap(), "a task enqueued at the turn's start counts");
+    assert!(!s.work_card_filed_since("Korp", 1001).unwrap(), "one from before the turn does not");
+    assert!(!s.work_card_filed_since("Naki-2", 0).unwrap(), "another filer's tasks do not");
+}
+
+#[test]
+fn a_task_whose_claims_ran_out_after_a_pull_request_merged_is_held_with_the_reason_not_failed() {
+    use crate::backend::storage::work_queue::LEASE_EXPIRED_MERGED;
+    let (s, _d) = store();
+    for id in ["shipped", "dead"] {
+        s.work_queue_enqueue(&WorkItem { max_attempts: 1, ..item(id, 1000) }).unwrap();
+    }
+    assert!(claim(&s, "holder-1", "").is_some());
+    assert!(claim(&s, "holder-2", "").is_some());
+    s.work_pr_merged("shipped", 2000, 2000).unwrap();
+    let (reopened, failed) = s.work_queue_reap(1_000_000).unwrap();
+    assert_eq!((reopened, failed), (0, 1), "only the one with no merged pull request is failed");
+    let shipped = s.work_queue_get("shipped").unwrap().unwrap();
+    assert_eq!((shipped.state.as_str(), shipped.claimed_by.as_str(), shipped.result.as_str()), (work_state::HELD, "", LEASE_EXPIRED_MERGED));
+    let dead = s.work_queue_get("dead").unwrap().unwrap();
+    assert_eq!(dead.state, work_state::FAILED);
+    // Held, it is not handed to the next claim.
+    assert!(claim(&s, "holder-3", "").is_none());
+}

@@ -54,7 +54,7 @@ import { fireAndForget } from "@/util/util";
 import { AMBIENT_TITLE_PULL_TIMEOUT_MS } from "./ambient-rpc";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import { isUsableTitle } from "@/app/store/ambient-title";
-import { lastPromptToStore, META_LAST_PROMPT } from "@/app/store/swarm-line";
+import { lastPromptToStore, META_LAST_PROMPT, META_LAST_PROMPT_AT } from "@/app/store/swarm-line";
 import { isTitleAged, META_HUMAN_TURNS, nextHumanTurn, titleRequest } from "@/app/store/title-schedule";
 import { recentActivityEntries } from "../ambient-activity";
 import type { DocumentNode } from "../../../agent-model/types";
@@ -111,7 +111,7 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         fireAndForget(() =>
             ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
                 [META_HUMAN_TURNS]: turn,
-                ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt } : {}),
+                ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt, [META_LAST_PROMPT_AT]: Date.now() } : {}),
             } as any)
         );
         // An aged title is judged afresh: the model is not shown it, so "still the same goal" is
