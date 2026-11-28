@@ -95,7 +95,7 @@ fn stale(what: String) -> Refusal {
 fn pin_now(state: &AppState, kind: &str, agent: &str, channel: &str) -> Result<Option<(String, String)>, Refusal> {
     match kind {
         "lan" => {
-            let Some(key) = state.mstore.lan_peer_pubkey_pin_load(agent).map_err(internal)? else { return Ok(None) };
+            let Some((key, _since)) = state.mstore.lan_peer_pubkey_pin_since(agent).map_err(internal)? else { return Ok(None) };
             let bound = state.mstore.lan_pin_installed(agent).ok().flatten().map(|i| label(&i.host_hint, &i.instance_id)).unwrap_or_default();
             Ok(Some((fingerprint(&key), bound)))
         }
