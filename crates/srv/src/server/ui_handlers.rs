@@ -1150,7 +1150,7 @@ pub(crate) async fn handle_ui_browser_handoff(
     let (answer, waiting) = match raised.answer_within(crate::server::browser_waiting::grace()).await {
         Ok(answered) => answered,
         Err(raised) => {
-            let who = crate::server::browser_waiting::Handoff { agent: &req.auth.agent_id, block_id: &block_id, banner_at: &banner_at, reason: &reason, watch };
+            let who = crate::server::browser_waiting::Handoff { agent: &req.auth.agent_id, block_id: &block_id, banner_at: &banner_at, reason: &reason, watch, float: floated.clone() };
             return crate::server::browser_waiting::detach_handoff(&state, who, raised, tracked, wait, started);
         }
     };
