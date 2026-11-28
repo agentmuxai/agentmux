@@ -105,17 +105,16 @@ fn a_session_the_agent_left_ends_and_the_one_it_is_in_stays() {
     e.start(3_000, SID2, &e.config);
     e.put(SID1, "old");
     e.put(SID2, "current");
-    let ended = e.ended(&on(7), later());
+    let ended = e.ended(&on(60), later());
     assert_eq!(ended.len(), 1);
     assert_eq!((ended[0].sid.as_str(), ended[0].reason), (SID1, Reason::Replaced));
 }
 
 #[test]
-fn the_newest_session_ends_only_when_nothing_holds_it_and_it_has_been_idle_long_enough() {
+fn the_newest_session_ends_only_when_it_has_been_idle_long_enough() {
     let e = Env::new();
     let a = e.start(1_000, SID1, &e.config);
     e.put(SID1, "idle");
-    assert!(e.ended(&on(7), later()).is_empty(), "a running process holds it");
     e.end(&a, 2_000);
     assert_eq!(e.ended(&on(7), later()).iter().map(|x| x.reason).collect::<Vec<_>>(), [Reason::Idle]);
     assert!(e.ended(&on(30), now() + 10 * DAY_MS).is_empty(), "not idle long enough for 30 days");
@@ -193,7 +192,7 @@ fn a_sweep_removes_the_session_the_store_holds_and_keeps_the_current_one() {
     e.put(SID1, "kept in the store");
     e.put(SID2, "current");
     e.store(&format!("agent:{DEF}:current"), SID1, "kept in the store");
-    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
     assert_eq!((r.agents, r.ended, r.removed_files, r.imported_records, r.failed), (1, 1, 1, 0, 0));
     assert!(!e.file(SID1).exists() && e.file(SID2).exists());
 }
@@ -304,7 +303,7 @@ fn the_text_a_session_was_told_of_goes_with_it_and_the_current_sessions_stays() 
     e.put(SID1, &told(&ended_text));
     e.put(SID2, &told(&current_text));
     e.store(&format!("agent:{DEF}:current"), SID1, &told(&ended_text));
-    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
     assert_eq!((r.removed_files, r.removed_text_caches, r.failed), (1, 1, 0), "{r:?}");
     assert!(!ended_text.exists(), "its agent was told of it, and the session is gone");
     assert!(current_text.exists(), "the session the agent is in may still read it");
@@ -338,8 +337,29 @@ fn a_text_cache_shared_with_a_session_that_is_still_there_stays() {
     e.put(SID1, &format!("{} and {}", told(&shared), told(&alone)));
     e.put(SID2, &told(&shared));
     e.store(&format!("agent:{DEF}:current"), SID1, &format!("{} and {}", told(&shared), told(&alone)));
-    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    let r = sweep(&e.fs, &e.roots, &on(60), later(), &e.admit);
     assert_eq!((r.removed_files, r.removed_text_caches), (1, 1), "{r:?}");
     assert!(shared.exists(), "a session that was not ended holds a path to it");
     assert!(!alone.exists(), "only the ended session was told of this one");
+}
+
+
+#[test]
+fn a_session_whose_segment_never_ended_is_swept_once_idle_and_not_while_the_agent_holds_its_lease() {
+    // A crash, a kill or a power loss writes no end event: the newest segment stays open for good.
+    let e = Env::new();
+    e.start(1_000, SID1, &e.config);
+    e.put(SID1, "left open by a crash");
+    e.store(&format!("agent:{DEF}:current"), SID1, "left open by a crash");
+    assert_eq!(e.ended(&on(7), later()).iter().map(|x| x.reason).collect::<Vec<_>>(), [Reason::Idle]);
+    assert!(e.ended(&on(7), now() + 2 * DAY_MS).is_empty(), "not idle long enough");
+    // An agent that runs holds its lease: nothing is removed, and it is not a failure.
+    let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None).unwrap();
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.ended, r.removed_files, r.skipped, r.failed), (1, 0, 1, 0));
+    assert!(e.file(SID1).exists());
+    e.leases.release(&running).unwrap();
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.removed_files, r.failed), (1, 0));
+    assert!(!e.file(SID1).exists());
 }
