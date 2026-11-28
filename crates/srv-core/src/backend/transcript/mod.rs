@@ -29,3 +29,5 @@ pub mod withhold_sources;
 mod withhold_sources_tests;
 #[cfg(test)]
 mod history_guarantee_tests;
+#[cfg(test)]
+mod stream_cost_tests;
