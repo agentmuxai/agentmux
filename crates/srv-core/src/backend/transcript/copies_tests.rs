@@ -19,8 +19,23 @@ fn line(n: usize) -> String {
     format!("{{\"type\":\"user\",\"n\":{n}}}\n")
 }
 
-fn fragment(n: usize) -> String {
-    format!("{{\"type\":\"stream_event\",\"n\":{n}}}\n")
+fn event(event: serde_json::Value) -> String {
+    format!("{}\n", serde_json::json!({ "type": "stream_event", "session_id": "s", "parent_tool_use_id": null, "event": event }))
+}
+
+/// The fragments of a streamed reply of one text block, and the complete line that follows them.
+fn streamed(id: &str, text: &str) -> (String, String) {
+    let fragments = [
+        event(serde_json::json!({ "type": "message_start", "message": { "id": id, "role": "assistant", "content": [] } })),
+        event(serde_json::json!({ "type": "content_block_start", "index": 0, "content_block": { "type": "text", "text": "" } })),
+        event(serde_json::json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": text } })),
+    ]
+    .concat();
+    let complete = format!(
+        "{}\n",
+        serde_json::json!({ "type": "assistant", "session_id": "s", "message": { "id": id, "role": "assistant", "content": [{ "type": "text", "text": text }] } })
+    );
+    (fragments, complete)
 }
 
 fn put(fs: &FileStore, zone: &str, body: &str) {
@@ -68,13 +83,41 @@ fn a_copy_whose_lines_are_all_in_the_store_is_deleted() {
 }
 
 #[test]
-fn blank_lines_and_fragments_are_not_a_copys_conversation() {
+fn blank_lines_and_the_fragments_of_a_complete_reply_are_not_a_copys_conversation() {
     let s = stores();
-    put(&s.own, BLOCK, &format!("{}{}\n  \n{}{}", line(0), fragment(1), line(1), fragment(2)));
-    put(&s.global, &agent_current_zone(DEF), &lines(0..2));
+    let (fragments, complete) = streamed("m1", "the whole reply");
+    put(&s.own, BLOCK, &format!("{}{}\n  \n{}{}", line(0), fragments, complete, line(1)));
+    put(&s.global, &agent_current_zone(DEF), &format!("{}{}{}", line(0), complete, line(1)));
     let report = reconcile(&s, opts());
     assert_eq!(report.outcome, Outcome::Deleted, "{report:?}");
-    assert_eq!(report.kept, 2);
+    assert_eq!(report.kept, 3);
+}
+
+#[test]
+fn a_reply_that_was_cut_off_and_is_only_in_the_copy_is_kept_as_its_interrupted_line() {
+    let s = stores();
+    let (fragments, _) = streamed("m2", "half of an answer");
+    put(&s.own, BLOCK, &format!("{}{}", line(0), fragments));
+    put(&s.global, &agent_current_zone(DEF), &line(0));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.outcome.clone(), report.missing, report.placed), (Outcome::Deleted, 1, Placed::Recovered), "{report:?}");
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    let held = text(&s.global, &archives[0]);
+    assert!(held.contains("half of an answer") && held.contains("interrupted"), "{held}");
+    assert!(copy_is_gone(&s));
+}
+
+#[test]
+fn a_fragment_that_cannot_be_proven_redundant_is_not_dropped_with_the_copy() {
+    let s = stores();
+    // A fragment of a message nothing in the copy started: it is kept by the reduce pass, so it must be in the store.
+    let orphan = event(serde_json::json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "found nowhere else" } }));
+    put(&s.own, BLOCK, &format!("{}{}", line(0), orphan));
+    put(&s.global, &agent_current_zone(DEF), &line(0));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (1, Placed::Recovered), "{report:?}");
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    assert!(text(&s.global, &archives[0]).contains("found nowhere else"));
 }
 
 #[test]
@@ -97,11 +140,12 @@ fn a_line_the_store_lacks_is_put_in_the_store_before_the_copy_goes() {
 #[test]
 fn a_store_that_holds_no_conversation_takes_the_copy_as_its_current_one() {
     let s = stores();
-    put(&s.own, BLOCK, &format!("{}{}", lines(0..3), fragment(9)));
+    let (fragments, complete) = streamed("m1", "reply");
+    put(&s.own, BLOCK, &format!("{}{}{}", lines(0..3), fragments, complete));
     let report = reconcile(&s, opts());
     assert_eq!(report.outcome, Outcome::Deleted, "{report:?}");
     assert_eq!(report.placed, Placed::Current);
-    assert_eq!(text(&s.global, &agent_current_zone(DEF)), lines(0..3), "kept lines only: the fragment is not carried over");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), format!("{}{}", lines(0..3), complete), "the compact form: the fragments are not carried over");
     assert!(copy_is_gone(&s));
     assert!(s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap().is_empty());
 }
@@ -241,4 +285,30 @@ fn a_pass_summary_counts_and_names_nothing() {
         false,
     );
     assert_eq!((s.blocks, s.deleted, s.waiting, s.failed, s.missing_lines, s.placed_recovered, s.bytes), (4, 2, 1, 1, 2, 1, 40));
+}
+
+#[test]
+fn an_agent_with_an_archive_and_a_new_empty_session_does_not_take_the_copy_as_its_current_conversation() {
+    let s = stores();
+    put(&s.own, BLOCK, &lines(0..3));
+    put(&s.global, &crate::backend::agent_session::zone_naming::agent_archive_zone(DEF, 5), &lines(0..1));
+    s.global.make_file(&agent_current_zone(DEF), OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (2, Placed::Recovered), "{report:?}");
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), "", "the new session starts clean");
+}
+
+#[test]
+fn the_sidecars_of_a_copy_that_is_not_there_are_removed_under_the_lock() {
+    let s = stores();
+    s.own.make_file(BLOCK, TSIDX_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    s.own.make_file(BLOCK, "output.idx", FileMeta::default(), FileOpts::default()).unwrap();
+    assert_eq!(reconcile(&s, opts()).outcome, Outcome::Nothing);
+    assert!(copy_is_gone(&s));
+    // A copy that appeared since the look is not touched.
+    let stop = never();
+    let run = Run { own: &s.own, global: &s.global, opts: opts(), stop: &stop };
+    put(&s.own, BLOCK, &line(0));
+    run.remove_leftovers(BLOCK).unwrap();
+    assert_eq!(text(&s.own, BLOCK), line(0));
 }

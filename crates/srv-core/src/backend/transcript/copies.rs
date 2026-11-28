@@ -7,8 +7,8 @@
 //! Before new data was written once, to the agent's zone in the shared store, every line was also
 //! written to `output` in the zone of the block that ran it, in this channel's own store. Those
 //! copies are the second full copy of a conversation. A copy goes only when **every kept line of it
-//! is in the shared store**: its lines, minus the blank ones and the streaming fragments (the kinds
-//! the reduce pass drops), compared by hash, as a multiset, with the lines of the agent's current
+//! is in the shared store**: its lines in the compact form (minus the blank ones and the fragments the
+//! reduce pass proves redundant; a cut-off reply as its interrupted line), compared by hash, as a multiset, with the lines of the agent's current
 //! conversation and its archives. A line the store lacks is put there first: in the agent's current
 //! zone when that is empty (the copy was the conversation), otherwise in a new archive zone of its
 //! own, so nothing is inserted into the middle of a conversation another srv may be appending to.
@@ -145,12 +145,6 @@ fn is_blank(line: &[u8]) -> bool {
     line.iter().all(u8::is_ascii_whitespace)
 }
 
-/// A streaming fragment, a line the reduce pass drops.
-fn is_fragment(line: &[u8]) -> bool {
-    let has = |needle: &[u8]| line.windows(needle.len()).any(|w| w == needle);
-    has(b"stream_event") && std::str::from_utf8(line).is_ok_and(super::compact::is_fragment)
-}
-
 fn key(line: &[u8]) -> u128 {
     let digest = Sha256::digest(line);
     u128::from_be_bytes(digest[..16].try_into().expect("16 bytes"))
@@ -181,15 +175,44 @@ struct Kept {
     lines: usize,
 }
 
-fn kept_lines(fs: &FileStore, block: &str) -> Result<(Kept, Seen), Fail> {
-    let mut kept = Kept { counts: HashMap::new(), lines: 0 };
+/// How much of a copy is planned at once: a window ends at the first turn boundary after this.
+const WINDOW_BYTES: usize = 8 << 20;
+
+/// Calls `on_line` with each line of the copy in the compact form, in order: the lines the reduce pass
+/// would write for it, which are its lines without the blank ones and without the fragments of a message
+/// that has a complete line, with a reply that was cut off as the interrupted line it reassembles to.
+/// A fragment that cannot be proven redundant stays, as it does in the pass, so what only the copy holds
+/// is never taken for redundant.
+fn reduced_lines(fs: &FileStore, block: &str, on_line: &mut dyn FnMut(&[u8])) -> Result<Seen, Fail> {
+    use super::compact::{compact_lines, is_turn_boundary, WindowEnd};
+    let (mut window, mut bytes): (Vec<String>, usize) = (Vec::new(), 0);
+    let plan = |window: &mut Vec<String>, end: WindowEnd, on_line: &mut dyn FnMut(&[u8])| {
+        compact_lines(window, end).0.iter().for_each(|l| on_line(l.as_bytes()));
+        window.clear();
+    };
     let was = stream_lines(fs, block, OUTPUT_FILE, &mut |line| {
-        if !is_blank(line) && !is_fragment(line) {
-            *kept.counts.entry(key(line)).or_insert(0) += 1;
-            kept.lines += 1;
+        if is_blank(line) {
+            return;
+        }
+        let Ok(text) = std::str::from_utf8(line) else { return on_line(line) };
+        bytes += line.len();
+        window.push(text.to_string());
+        if bytes >= WINDOW_BYTES && is_turn_boundary(text) {
+            plan(&mut window, WindowEnd::Open, on_line);
+            bytes = 0;
         }
     })?
     .ok_or(Fail::Changed)?;
+    plan(&mut window, WindowEnd::Final, on_line);
+    Ok(was)
+}
+
+fn kept_lines(fs: &FileStore, block: &str) -> Result<(Kept, Seen), Fail> {
+    let mut kept = Kept { counts: HashMap::new(), lines: 0 };
+    let was = reduced_lines(fs, block, &mut |line| {
+        *kept.counts.entry(key(line)).or_insert(0) += 1;
+        kept.lines += 1;
+    })?;
     Ok((kept, was))
 }
 
@@ -226,10 +249,7 @@ fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, us
 /// The kept lines of the copy that `lacking` counts, in the copy's order, one line each.
 fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>) -> Result<Vec<u8>, Fail> {
     let mut out = Vec::new();
-    stream_lines(fs, block, OUTPUT_FILE, &mut |line| {
-        if is_blank(line) || is_fragment(line) {
-            return;
-        }
+    reduced_lines(fs, block, &mut |line| {
         if let Some(n) = lacking.get_mut(&key(line)).filter(|n| **n > 0) {
             *n -= 1;
             if out.len() <= MAX_MISSING_BYTES {
@@ -253,7 +273,12 @@ fn withheld(lines: &[u8]) -> Vec<u8> {
 fn place(global: &Arc<FileStore>, def: &str, lines: &[u8]) -> Result<Placed, String> {
     let lines = withheld(lines);
     let current = agent_current_zone(def);
-    let empty = global.stat(&current, OUTPUT_FILE).map_err(|e| format!("stat: {e}"))?.map_or(true, |f| f.size == 0);
+    // Only an agent with no conversation in the store takes the copy as its current one: with an archive, or a
+    // current zone that is empty because a new session has just begun, the lines would be mixed into it.
+    let mut empty = true;
+    for zone in conversation_zones(global, def)? {
+        empty &= global.stat(&zone, OUTPUT_FILE).map_err(|e| format!("stat: {e}"))?.map_or(true, |f| f.size == 0);
+    }
     let (zone, placed) = if empty {
         super::append::mirror_append_to_global(global, &current, &lines).ok_or("the store did not take the lines")?;
         (current, Placed::Current)
@@ -311,6 +336,18 @@ impl Run<'_> {
         })
     }
 
+    /// The sidecars of a copy that is not there. Under the block's transcript lock, looking again that
+    /// there is still no `output`: a write that fell back to the block's copy may have made it since.
+    fn remove_leftovers(&self, block: &str) -> Result<(), Fail> {
+        super::append::with_transcript_order(block, || {
+            if seen(self.own, block, OUTPUT_FILE)?.is_none() {
+                self.own.delete_files(block, &COPY_FILES).map_err(|e| format!("delete: {e}"))?;
+            }
+            Ok::<(), String>(())
+        })?;
+        Ok(())
+    }
+
     /// Checks one block's copy against the store, puts what the store lacks in it, and deletes the copy.
     pub fn reconcile(&self, block: &str, def: &str) -> Report {
         let mut report = Report::new(block, Outcome::Stopped);
@@ -326,7 +363,7 @@ impl Run<'_> {
         let now_ms = agentmux_common::time::now_ms();
         if let Some(early) = skip(self.own, block, def, &self.opts, now_ms)? {
             if early == Outcome::Nothing && !self.opts.dry_run {
-                self.own.delete_files(block, &COPY_FILES).map_err(|e| Fail::Store(format!("delete: {e}")))?;
+                self.remove_leftovers(block)?;
             }
             return Ok(early);
         }
@@ -432,7 +469,31 @@ pub fn pass(own: &FileStore, mstore: &Store, opts: &Options, stop: &AtomicBool) 
         reports.push(report);
         std::thread::sleep(opts.pause);
     }
+    scrub_after_deleting(own, opts, reports.iter().any(|r| r.outcome == Outcome::Deleted));
     Some(reports)
+}
+
+/// A copy was deleted and its log not yet scrubbed: set by the deletion, cleared once the log is overwritten.
+static LOG_TO_SCRUB: AtomicBool = AtomicBool::new(false);
+
+/// The deleted rows are not recoverable from the store's write-ahead log: it is overwritten in place
+/// (`FileStore::scrub_wal`). It does not run while another srv has the store open, and then it is tried
+/// again by the next pass, which has nothing left to delete.
+fn scrub_after_deleting(own: &FileStore, opts: &Options, deleted: bool) {
+    if opts.dry_run {
+        return;
+    }
+    if deleted {
+        LOG_TO_SCRUB.store(true, Ordering::Relaxed);
+    }
+    if !LOG_TO_SCRUB.load(Ordering::Relaxed) {
+        return;
+    }
+    match own.scrub_wal(super::framer::other_srv) {
+        Ok(true) => LOG_TO_SCRUB.store(false, Ordering::Relaxed),
+        Ok(false) => tracing::info!("history copies: the store's log is scrubbed by a later pass"),
+        Err(e) => tracing::warn!(error = %e, "history copies: the store's log could not be scrubbed"),
+    }
 }
 
 #[cfg(test)]
