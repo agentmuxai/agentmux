@@ -101,7 +101,9 @@ function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => voi
     onCleanup(watchFrame(el));
     el.addEventListener("load", () => {
         loads++;
-        if (loads === 1 || movedFrames.delete(el)) first();
+        // The marker is consumed on every load, the first included, so a move before the first load cannot excuse a later one.
+        const moved = movedFrames.delete(el);
+        if (loads === 1 || moved) first();
         else again();
     });
 }

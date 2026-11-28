@@ -103,6 +103,26 @@ describe("a sandboxed widget pane that mounts again", () => {
         inst.dispose?.();
     });
 
+    it("a move before the first load does not excuse a later load: it still stops the widget", async () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const { container } = render(() => <>{inst.component({ ctx })}</>);
+        const first = frameOf(container);
+        // Moved before its initial document has loaded.
+        const elsewhere = document.createElement("div");
+        document.body.appendChild(elsewhere);
+        elsewhere.appendChild(first.el);
+        await Promise.resolve();
+        const el = frameOf(elsewhere);
+        el.el.dispatchEvent(new Event("load"));
+        expect(connects(el.posts)).toBe(1);
+        // A navigation with no move since: stopped, and no second connect.
+        el.el.dispatchEvent(new Event("load"));
+        expect(document.querySelector(".sandboxed-widget-failure")?.textContent).toContain("left its page");
+        expect(connects(el.posts)).toBe(1);
+        elsewhere.remove();
+        inst.dispose?.();
+    });
+
     it("stops a frame that loads a second time: it went to another page and gets no port", () => {
         const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
         const { container } = render(() => <>{inst.component({ ctx })}</>);
