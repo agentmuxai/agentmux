@@ -18,9 +18,8 @@ pub struct Purpose {
     pub tag: &'static str,
     /// The CLI call's time limit, spawn to exit.
     pub timeout: Duration,
-    /// Whether the outcome log may carry the reply's text. Off for a purpose whose
-    /// reply restates the conversation itself (the continuity state), which must
-    /// not be copied into the srv log.
+    /// Whether the outcome log is given the reply, for its length. Off for a purpose whose
+    /// reply restates the conversation itself (the continuity state): its length says too much. Never the text.
     pub logs_reply: bool,
     /// Which queue its calls wait in (`limits`).
     pub class: Class,
@@ -115,7 +114,7 @@ mod tests {
     }
 
     /// The continuity state restates the conversation (its goal, the latest
-    /// request, exact identifiers): its text never goes to the srv log (#4501).
+    /// request, exact identifiers): the srv log is not even told its length (#4501).
     #[test]
     fn only_replies_that_restate_the_conversation_stay_out_of_the_log() {
         let quiet: Vec<&str> = ALL.iter().filter(|p| !p.logs_reply).map(|p| p.tag).collect();
