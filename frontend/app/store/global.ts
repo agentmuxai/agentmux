@@ -4,6 +4,7 @@
 //
 // Global app state — migrated from Jotai atoms to SolidJS signals.
 
+import { placeMessage } from "@/app/deeplinks/place-markup";
 import { hostHas } from "@/util/host-caps";
 import { loadWindowSystem } from "@/app/host/window-system";
 import { loadWindowButtonLayout } from "@/app/window/window-button-layout";
@@ -308,7 +309,7 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         pushNotification({
             icon: "fa-mobile-screen",
             title: "Device paired",
-            message: `${deviceName} can now watch this computer's agents. Settings > Paired devices can revoke it.`,
+            ...placeMessage("devices.paired.toast", { device: deviceName }),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,

@@ -3,6 +3,7 @@
 
 /** The request a browser pane puts over its page when an agent or the page waits on the person: its words for each kind, and its buttons. */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { createSignal, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -270,7 +271,7 @@ function AttentionActions(props: Part & LineView & { model: BrowserViewModel }):
             <Show when={a().kind === "bypass" && !a().local}>
                 <Button
                     density={attentionLook(a()).density}
-                    title={t("browser.attention.alwaysTitle")}
+                    title={placeText("browser.attention.alwaysTitle")}
                     onClick={() => model.resolveAttention("approve_always").catch(() => {})}
                 >
                     {t("browser.attention.always", {

@@ -12,6 +12,7 @@ import { clearNotificationAction, setNotificationAction } from "@/app/notificati
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { pushNotification } from "@/store/global";
+import { placeMessage } from "@/app/deeplinks/place-markup";
 import { fireAndForget } from "@/util/util";
 import { setWidgetBarState } from "./action-widgets-config";
 
@@ -34,7 +35,7 @@ export function hideFromWidgetBar(key: string, settings: Record<string, any>, wm
         pushNotification({
             icon: "fa-eye-slash",
             title: `${wmap[key]?.label ?? "Widget"} hidden`,
-            message: "Show it again in Settings → Widgets.",
+            ...placeMessage("widgets.barHidden.showAgain"),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,

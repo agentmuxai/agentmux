@@ -3,6 +3,7 @@
 
 /** The bundle manager's detail: the read-only view and the edit form with its validation report. */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { For, Show, type Accessor, type JSX } from "solid-js";
 import { Tooltip } from "@/app/element/tooltip";
 import { t } from "@/app/i18n/i18n";
@@ -38,7 +39,7 @@ function BundleIdentityFields(props: { draft: Accessor<BundleDraft>; act: Bundle
             <label class="bundle-view-field">
                 <span class="bundle-view-field-label">
                     {t("bundle.form.name")}
-                    <FieldHelp text={t("bundle.form.nameHelp")} />
+                    <FieldHelp text={placeText("bundle.form.nameHelp")} />
                 </span>
                 <TextInput variant="plain"
                     class="bundle-view-input"
