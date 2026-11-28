@@ -42,7 +42,7 @@ function sameWords(a: string, b: string): boolean {
 }
 
 // Bidirectional overrides, zero-width and other control characters: never shown in a link's words (G8).
-const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 
 /** The words a link shows: without hidden characters; words that spell another `agentmux:` address show the real one. */
 function shownWords(text: string, link: ParsedDeepLink): string {

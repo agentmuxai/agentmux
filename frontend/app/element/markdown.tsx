@@ -43,7 +43,9 @@ export function __resetMarkdownRenderStats(): void {
  * patched in place (see `describeTail`). Only tags whose text lands directly in
  * an element of a known tag are listed; `p` goes through a component that
  * renders `div.paragraph`. Headings are deliberately absent — their text is
- * also their slug id and TOC entry.
+ * also their slug id and TOC entry. Nor is the text of an `agentmux:` link: a
+ * place link's words decide what it shows beside them, so it is drawn again
+ * (PlaceLink) whenever they change (deep links R20, G8).
  */
 const PATCHABLE_TEXT_PARENT: Record<string, string> = {
     p: "DIV",
@@ -89,21 +91,22 @@ function describeTail(children: HastLike[]): TailDescription {
     let patchIndex = -1;
     let patchParentTag = "";
     const parts: string[] = [];
-    const walk = (nodes: HastLike[], parentTag: string, inHeading: boolean): void => {
+    const walk = (nodes: HastLike[], parentTag: string, fixed: boolean): void => {
         for (const n of nodes) {
             if (n.type === "text") {
                 const value = n.value ?? "";
                 parts.push("#");
                 const i = texts.push(value) - 1;
                 if (value.trim() !== "") {
-                    const tag = inHeading ? undefined : PATCHABLE_TEXT_PARENT[parentTag];
+                    const tag = fixed ? undefined : PATCHABLE_TEXT_PARENT[parentTag];
                     patchIndex = tag ? i : -1;
                     patchParentTag = tag ?? "";
                 }
             } else if (n.type === "element") {
                 const tag = n.tagName ?? "";
                 parts.push(`<${tag}${JSON.stringify(n.properties ?? {})}`);
-                walk(n.children ?? [], tag, inHeading || /^h[1-6]$/.test(tag));
+                const place = tag === "a" && /^\s*agentmux:/i.test(String(n.properties?.href ?? ""));
+                walk(n.children ?? [], tag, fixed || place || /^h[1-6]$/.test(tag));
                 parts.push(">");
             } else {
                 parts.push(`[${n.type}:${JSON.stringify(n.value ?? "")}]`);

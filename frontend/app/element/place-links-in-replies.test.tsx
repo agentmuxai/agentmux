@@ -7,6 +7,7 @@
 // link handlers.
 
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const opened = vi.hoisted(() => [] as string[]);
@@ -78,8 +79,23 @@ describe("a link's words (G8)", () => {
         expect(screen.getByRole("link").textContent).toBe("Vault");
     });
 
-    it("shows the real address when the words spell another agentmux: address", () => {
-        render(() => <PlaceLink to="vault" text="agentmux://settings/recording" form="agent" />);
-        expect(screen.getByRole("link").textContent).toBe("agentmux://vault");
+    it("shows the real address when the words spell another agentmux: address, even with a word joiner in them", () => {
+        render(() => (
+            <>
+                <PlaceLink to="vault" text="agentmux://settings/recording" form="agent" />
+                <PlaceLink to="vault" text={"agent⁠mux://settings/recording"} form="agent" />
+            </>
+        ));
+        expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual(["agentmux://vault", "agentmux://vault"]);
+    });
+
+    it("draws a streamed place link again when its words change, so the real place beside them follows (R20)", async () => {
+        const [text, setText] = createSignal("[Vault](agentmux://vault)");
+        render(() => <Markdown text={text()} streaming entities={conversation} />);
+        await screen.findByRole("link", { name: "Vault" });
+        expect(screen.queryByTestId("place-link-real")).toBeNull();
+        setText("[Settings](agentmux://vault)");
+        await screen.findByRole("link", { name: "Settings" });
+        expect(screen.getByTestId("place-link-real").textContent).toBe(" (Vault)");
     });
 });
