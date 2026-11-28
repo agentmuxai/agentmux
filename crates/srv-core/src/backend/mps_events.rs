@@ -182,6 +182,8 @@ events! {
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
+    /// The agents' asks to move or forget a pin, waiting for the person.
+    PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
     Vault: super::mps::EVENT_VAULT => VaultEvent,
     /// A pane's process status changed (`broker::process`).
@@ -510,6 +512,13 @@ pub struct WidgetRequestsEvent {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct FolderOverlapAsksEvent {
     pub asks: Vec<crate::backend::folder_overlap_asks::FolderAsk>,
+}
+
+/// `pinasks`: the asks now waiting for the person.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PinAsksEvent {
+    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
 }
 
 /// `vault`: the Vault changed (`changed_ms`), or its requests did. Any

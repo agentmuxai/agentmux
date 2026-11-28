@@ -350,6 +350,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "pane.open",
     "pane.removeTab",
     "pins.adopt",
+    "pins.ask.answer",
+    "pins.asks",
     "pins.forget",
     "pins.list",
     "presence.publish-now",

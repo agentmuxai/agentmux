@@ -41,6 +41,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "env_set", tool: "AgentEnvSet", rename: &[] },
     Act { action: "set_seat", tool: "AgentSetSeat", rename: &[] },
     Act { action: "ask_go_ahead", tool: "AgentAskGoAhead", rename: &[] },
+    Act { action: "ask_pin_change", tool: "AgentAskPinChange", rename: &[] },
     Act { action: "rename", tool: "AgentRename", rename: &[] },
     Act { action: "update", tool: "AgentUpdate", rename: &[] },
     Act { action: "bundles", tool: "AgentBundles", rename: &[] },
@@ -102,6 +103,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentEnvSet" => env(cx, "set", &args).await,
                 "AgentSetSeat" => set_seats(cx, &args).await,
                 "AgentAskGoAhead" => ask_go_ahead(cx, &args).await,
+                "AgentAskPinChange" => ask_pin_change(cx, &args).await,
                 "AgentRename" => rename_agent(cx, &args).await,
                 "AgentUpdate" => definition_action(cx, "update", &args).await,
                 "AgentBundles" => definition_action(cx, "bundles", &args).await,
@@ -611,6 +613,31 @@ async fn ask_go_ahead(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("Agents ask_go_ahead: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `ask_pin_change`: asks the person to move or forget one pin (`/api/v1/agent/pin-ask`); srv builds the card from its own record of
+/// the pin, shows it in this agent's pane, and answers where the ask stands.
+async fn ask_pin_change(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let (Some(change), Some(kind), Some(agent_id)) = (str_arg(args, "pin_change"), str_arg(args, "pin_kind"), str_arg(args, "pin_agent")) else {
+        anyhow::bail!("Agents ask_pin_change needs pin_change (move or forget), pin_kind (lan or wan) and pin_agent (the name the pin is for), and a reason");
+    };
+    let url = format!("{}/api/v1/agent/pin-ask", cx.local_url.trim_end_matches('/'));
+    let body = json!({
+        "change": change,
+        "kind": kind,
+        "agent_id": agent_id,
+        "channel": str_arg(args, "pin_channel"),
+        "expect": str_arg(args, "pin_expect"),
+        "reason": str_arg(args, "reason").unwrap_or_default(),
+    });
+    let resp = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&body).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Agents ask_pin_change: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }

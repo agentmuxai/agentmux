@@ -329,6 +329,8 @@ fn only_known_code_reads_the_part_table_directly() {
         "backend/storage/filestore/repair.rs",
         // Deletes or renames a file's parts together with its frames, in one transaction, without decoding either.
         "backend/storage/filestore/swap.rs",
+        // Names the tables a snapshot copies row by row, leaving out transcript zones; it decodes no part.
+        "backend/storage/snapshot.rs",
     ];
     let mut unknown = Vec::new();
     for root in crate::test_support::server_src_roots() {

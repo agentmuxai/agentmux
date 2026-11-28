@@ -157,14 +157,12 @@ pub enum Recovered {
     Finished,
 }
 
-fn remove_quiet(path: &Path) {
-    let _ = std::fs::remove_file(path);
-}
-
+/// Remove a copy of the store and its `-wal` and `-shm` files. Every call site removes a copy (the
+/// rewrite, the original a swap replaced, a rewrite that did not open), so each file is overwritten
+/// with zeros and flushed before it is unlinked ([`super::erase`]): the copy's bytes do not stay in
+/// free disk space.
 pub(super) fn remove_with_sidecars(path: &Path) {
-    remove_quiet(path);
-    remove_quiet(&sidecar(path, "-wal"));
-    remove_quiet(&sidecar(path, "-shm"));
+    super::erase::erase_database(path);
 }
 
 pub(super) fn rename_with_sidecars(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -182,6 +180,23 @@ pub(super) fn opens(path: &Path) -> bool {
     Connection::open(path)
         .and_then(|c| c.query_row("SELECT count(*) FROM db_wave_file", [], |r| r.get::<_, i64>(0)))
         .is_ok()
+}
+
+/// Erase the original a finished swap replaced (`paths.pre`), once the store now at `paths.db` is on
+/// the disk. If it cannot be flushed the original stays where it is: the next start's [`recover`]
+/// finishes the swap, so a power loss never finds the original zeroed and its replacement not saved.
+/// Returns whether the original was erased.
+fn erase_original_after_swap(paths: &Paths) -> bool {
+    match super::erase::make_store_durable(&paths.db) {
+        Ok(()) => {
+            remove_with_sidecars(&paths.pre);
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "history reclaim: the new store could not be flushed to disk; the original is kept until the next start");
+            false
+        }
+    }
 }
 
 /// Put right whatever an interrupted reclaim left (spec §4.3). Runs at every
@@ -204,7 +219,9 @@ pub fn recover(paths: &Paths) -> Recovered {
     }
     if has_db && has_pre {
         if opens(&paths.db) {
-            remove_with_sidecars(&paths.pre);
+            if !erase_original_after_swap(paths) {
+                return Recovered::Nothing;
+            }
             tracing::info!("history reclaim: finished an interrupted swap");
             return Recovered::Finished;
         }
@@ -454,7 +471,7 @@ fn rewrite_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>) -> Resu
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail("the rewritten store didn't open; the original is back".to_string()));
     }
-    remove_with_sidecars(&paths.pre);
+    erase_original_after_swap(paths);
     let after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     Ok(Some((before_bytes, after_bytes)))
 }
