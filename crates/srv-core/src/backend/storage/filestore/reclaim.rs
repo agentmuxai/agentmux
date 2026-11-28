@@ -157,14 +157,12 @@ pub enum Recovered {
     Finished,
 }
 
-fn remove_quiet(path: &Path) {
-    let _ = std::fs::remove_file(path);
-}
-
+/// Remove a copy of the store and its `-wal` and `-shm` files. Every call site removes a copy (the
+/// rewrite, the original a swap replaced, a rewrite that did not open), so each file is overwritten
+/// with zeros and flushed before it is unlinked ([`super::erase`]): the copy's bytes do not stay in
+/// free disk space.
 pub(super) fn remove_with_sidecars(path: &Path) {
-    remove_quiet(path);
-    remove_quiet(&sidecar(path, "-wal"));
-    remove_quiet(&sidecar(path, "-shm"));
+    super::erase::erase_database(path);
 }
 
 pub(super) fn rename_with_sidecars(from: &Path, to: &Path) -> std::io::Result<()> {

@@ -210,3 +210,73 @@ fn a_start_after_a_crash_past_the_swap_still_puts_the_conversations_back() {
     assert!(!repair::needs_start(&path));
     assert_eq!(repair::run_at_start(&path, alone, no_restore, 10), Outcome::NotRequested, "once");
 }
+
+// A rebuilt store that read every row makes the damaged original redundant: it is erased, not kept.
+
+fn put_original(paths: &Paths) {
+    std::fs::write(&paths.pre, vec![0xABu8; 70_000]).unwrap();
+    std::fs::write(super::reclaim::sidecar(&paths.pre, "-wal"), vec![0xCDu8; 9_000]).unwrap();
+}
+
+#[test]
+fn an_original_whose_rows_were_all_copied_is_overwritten_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_original(&paths);
+    let kept = paths.damaged(5);
+    super::erase::seen::take();
+    assert_eq!(repair::settle_original(&paths, &kept, Some(0)), repair::Settled::Erased);
+    assert!(!paths.pre.exists() && !kept.exists());
+    assert!(!super::reclaim::sidecar(&paths.pre, "-wal").exists());
+    let erased = super::erase::seen::take();
+    assert_eq!(erased.len(), 2, "the original and its log: {erased:?}");
+    assert!(erased.iter().all(|e| e.2), "each read back as zeros before it was unlinked");
+}
+
+#[test]
+fn an_original_with_unread_rows_is_kept_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_original(&paths);
+    let kept = paths.damaged(5);
+    super::erase::seen::take();
+    assert_eq!(repair::settle_original(&paths, &kept, Some(3)), repair::Settled::Kept(kept.clone()));
+    assert_eq!(std::fs::read(&kept).unwrap(), vec![0xABu8; 70_000]);
+    assert!(!paths.pre.exists());
+    assert!(super::erase::seen::take().is_empty(), "nothing was overwritten");
+}
+
+#[test]
+fn an_original_whose_loss_is_not_known_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_original(&paths);
+    let kept = paths.damaged(5);
+    assert_eq!(repair::settle_original(&paths, &kept, None), repair::Settled::Kept(kept.clone()));
+    assert!(kept.exists());
+}
+
+#[test]
+fn a_swap_that_finished_after_a_copy_that_lost_nothing_erases_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    std::fs::copy(&path, &paths.pre).unwrap();
+    super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 0, ..Default::default() }).unwrap();
+    super::erase::seen::take();
+    repair::recover(&paths);
+    assert!(path.exists() && !paths.pre.exists());
+    assert!(!std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".damaged-")));
+    assert!(super::erase::seen::take().iter().any(|e| e.0 == paths.pre && e.2), "the original was overwritten first");
+}
+
+#[test]
+fn a_swap_that_finished_after_a_copy_that_lost_rows_keeps_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    std::fs::copy(&path, &paths.pre).unwrap();
+    super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 2, ..Default::default() }).unwrap();
+    repair::recover(&paths);
+    assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".damaged-")));
+}

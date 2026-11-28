@@ -16,9 +16,12 @@
 //!    row by row through its primary key, and each row that cannot be read is listed in the result
 //!    ([`Lost`]) with its zone.
 //! 3. The new file must pass `quick_check` and gets the original's `user_version`.
-//! 4. The original is moved aside as `filestore.db.damaged-<ms>` and **never deleted**: it holds the
-//!    rows the copy could not read, for the offline script, and the app does not decide that they
-//!    are worth nothing. The new file takes its place.
+//! 4. The original is moved aside and the new file takes its place. If the copy read **every** row,
+//!    the original holds nothing the new store lacks and is overwritten with zeros and deleted
+//!    ([`super::erase`]: a second copy of the conversation does not stay behind). If any row could
+//!    not be read, the original stays as `filestore.db.damaged-<ms>` and **is not deleted**: it holds
+//!    the rows the copy could not read, for the offline script, and the app does not decide that
+//!    they are worth nothing.
 //!
 //! 5. The conversation of each agent whose zone lost rows is put back from the per-channel copies of
 //!    it (`transcript_backfill::restore_damaged`), still under the gate and before the store is
@@ -117,7 +120,8 @@ pub struct Lost {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Last {
     pub at_ms: u64,
-    /// Where the damaged original is kept.
+    /// Where the damaged original is kept; empty when the copy read every row and the original was
+    /// erased.
     #[serde(default)]
     pub kept_as: String,
     #[serde(default)]
@@ -219,6 +223,31 @@ impl crate::boot_timing::StepOutcome for Outcome {
     }
 }
 
+/// What became of the original once the rebuilt store was in place.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Settled {
+    /// The copy read every row: the original held nothing the new store lacks, so it was overwritten
+    /// with zeros and deleted.
+    Erased,
+    /// Rows could not be read (or how many is not known): the original is kept here, as it always was.
+    Kept(PathBuf),
+    /// The original could not be moved aside; it stays as `.pre-repair`, which [`recover`] keeps.
+    Stuck,
+}
+
+/// Erase the original (`paths.pre`) when the copy lost no row, keep it at `kept` otherwise.
+/// `rows_lost` is `None` when the count is unknown, which keeps the original.
+pub(super) fn settle_original(paths: &Paths, kept: &Path, rows_lost: Option<u64>) -> Settled {
+    if rows_lost == Some(0) {
+        remove_with_sidecars(&paths.pre);
+        return Settled::Erased;
+    }
+    match rename_with_sidecars(&paths.pre, kept) {
+        Ok(()) => Settled::Kept(kept.to_path_buf()),
+        Err(_) => Settled::Stuck,
+    }
+}
+
 /// Put right whatever an interrupted repair left. Runs before a repair, whether or not one was
 /// asked for, under the gate.
 pub fn recover(paths: &Paths) {
@@ -234,8 +263,12 @@ pub fn recover(paths: &Paths) {
         // The new store is in place. If it opens, the original is kept where a repair keeps it.
         if opens(&paths.db) {
             let kept = paths.damaged(read_json::<Marker>(&paths.marker).map_or(0, |m| m.last_try_ms));
-            if rename_with_sidecars(&paths.pre, &kept).is_ok() {
-                tracing::info!(kept = %kept.display(), "history repair: finished an interrupted swap");
+            // What the interrupted repair recorded before its swap; without it the original is kept.
+            let rows_lost = read_json::<Last>(&paths.last).map(|l| l.rows_lost);
+            match settle_original(paths, &kept, rows_lost) {
+                Settled::Erased => tracing::info!("history repair: finished an interrupted swap; the original lost no row and was erased"),
+                Settled::Kept(at) => tracing::info!(kept = %at.display(), "history repair: finished an interrupted swap"),
+                Settled::Stuck => {}
             }
         } else {
             remove_with_sidecars(&paths.db);
@@ -408,9 +441,12 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail("the rebuilt store didn't open; the original is back".to_string()));
     }
-    // Past the swap: if this rename fails the original stays as `.pre-repair`, which `recover` keeps.
-    if rename_with_sidecars(&paths.pre, &kept).is_err() {
-        last.kept_as = paths.pre.to_string_lossy().into_owned();
+    // Past the swap: a copy that read every row makes the original redundant, so it is erased; one that
+    // lost rows keeps it. If the rename fails the original stays as `.pre-repair`, which `recover` keeps.
+    match settle_original(paths, &kept, Some(last.rows_lost)) {
+        Settled::Erased => last.kept_as = String::new(),
+        Settled::Kept(_) => {}
+        Settled::Stuck => last.kept_as = paths.pre.to_string_lossy().into_owned(),
     }
     last.after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     Ok(Some(last))
