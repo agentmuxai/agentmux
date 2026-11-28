@@ -412,6 +412,42 @@ fn identifiers_block(ids: &[String], max: usize) -> (String, usize) {
     (text, ids.len() - taken)
 }
 
+/// The newest turns that fit in `budget` characters, oldest first, each as the packet prints it. The
+/// calls take a share of the budget, the newest turns first; a turn the share can't cover keeps the
+/// line naming its tools. The newest turn is always kept.
+fn render_exchange(turns: &[Turn], steps: &[Vec<ToolStep>], budget: usize) -> Vec<String> {
+    let mut kept: Vec<String> = Vec::new();
+    let mut used = 0;
+    let mut calls_room = (budget / 3).min(CALLS_MAX_CHARS);
+    for (i, turn) in turns.iter().enumerate().rev() {
+        let plain = render(turn);
+        let r = if steps[i].is_empty() {
+            plain
+        } else {
+            // As many of the newest calls as the share covers, at least none.
+            let fit = (1..=steps[i].len().min(CALLS_PER_TURN)).rev().find_map(|limit| {
+                let detailed = render_with_calls(turn, &steps[i], limit);
+                let extra = detailed.len().saturating_sub(plain.len());
+                (extra <= calls_room).then_some((detailed, extra))
+            });
+            match fit {
+                Some((detailed, extra)) => {
+                    calls_room -= extra;
+                    detailed
+                }
+                None => plain,
+            }
+        };
+        if used + r.len() > budget && !kept.is_empty() {
+            break;
+        }
+        used += r.len();
+        kept.push(r);
+    }
+    kept.reverse();
+    kept
+}
+
 /// The packet for a transcript tail, or `None` when it holds no user message
 /// to continue from. `state`, when the agent has one, goes first: it covers
 /// what happened before the verbatim tail begins (§4.4: state first, tail
@@ -466,37 +502,7 @@ pub(crate) fn build_continuation_packet(
     };
 
     let exchange_budget = PACKET_BUDGET_CHARS.saturating_sub(fixed + ids.chars().count() + summary.chars().count());
-    let mut kept: Vec<String> = Vec::new();
-    let mut used = 0;
-    // The calls take a share of the exchange's budget, the newest turns first; a turn the share
-    // can't cover keeps the line naming its tools.
-    let mut calls_room = (exchange_budget / 3).min(CALLS_MAX_CHARS);
-    for (i, turn) in turns.iter().enumerate().rev() {
-        let plain = render(turn);
-        let r = if steps[i].is_empty() {
-            plain
-        } else {
-            // As many of the newest calls as the share covers, at least none.
-            let fit = (1..=steps[i].len().min(CALLS_PER_TURN)).rev().find_map(|limit| {
-                let detailed = render_with_calls(turn, &steps[i], limit);
-                let extra = detailed.len().saturating_sub(plain.len());
-                (extra <= calls_room).then_some((detailed, extra))
-            });
-            match fit {
-                Some((detailed, extra)) => {
-                    calls_room -= extra;
-                    detailed
-                }
-                None => plain,
-            }
-        };
-        if used + r.len() > exchange_budget && !kept.is_empty() {
-            break;
-        }
-        used += r.len();
-        kept.push(r);
-    }
-    kept.reverse();
+    let kept = render_exchange(&turns, &steps, exchange_budget);
     let omitted = turns.len() - kept.len();
 
     let status = if answered {
