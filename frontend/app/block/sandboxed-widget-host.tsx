@@ -67,6 +67,21 @@ function followTheme(blockId: string, send: () => void): MutationObserver {
     return observer;
 }
 
+/**
+ * Calls `first` on a frame's first load and `again` on every later one. Loads are counted per frame: the pane's view
+ * mounts again when the pane is magnified or moved in the layout, which builds a new frame (a fresh document from the
+ * pane's own address), so that frame's first load starts a new session. A second load of the same frame is the widget
+ * having gone somewhere else, which stops it: the port is never handed to a page that is not its own.
+ */
+function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => void): void {
+    let loads = 0;
+    el.addEventListener("load", () => {
+        loads++;
+        if (loads === 1) first();
+        else again();
+    });
+}
+
 function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, ctx: PaneTabHostContext): PaneTabInstance {
     const [title, setTitle] = createSignal<{ text: string; icon?: string } | null>(null);
     const [actions, setActions] = createSignal<{ id: string; icon: string; title: string }[]>([]);
@@ -171,7 +186,9 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         setGeneration((g) => g + 1);
     };
 
+    // A new session on the frame that just loaded: a previous frame's port and state are closed first.
     const connect = () => {
+        closePort();
         const started = generation();
         const channel = new MessageChannel();
         const own = channel.port1;
@@ -260,19 +277,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                         src={src()}
                     />
                 ) as HTMLIFrameElement;
-                // Loads are counted per frame. The pane's view mounts again when the pane is magnified or moved in the
-                // layout, and that builds a new frame: a fresh document from this pane's own address, so its first load
-                // starts a new session (the old one's port is closed). A second load of the same frame is the widget
-                // having gone somewhere else, which stops it: the port is never handed to a page that is not its own.
-                let loads = 0;
-                el.addEventListener("load", () => {
-                    loads++;
-                    if (loads === 1) {
-                        iframe = el;
-                        closePort();
-                        connect();
-                    } else stop(`${pkg.name} left its page and was stopped.`);
-                });
+                onFrameLoads(el, connect, () => stop(`${pkg.name} left its page and was stopped.`));
                 iframe = el;
                 return el;
             };

@@ -13,8 +13,8 @@ import type { WidgetPackageInfo, WidgetPaneInfo } from "@/app/store/rpc-api/widg
 
 vi.mock("@/app/backdrop/scope", () => ({ getPaneScope: () => () => undefined }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally: async () => {}, createBlockSplitVertically: async () => {} }));
-vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: () => {} }));
-vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/flash-notifications", async (orig) => ({ ...(await orig<object>()), pushNotification: () => {} }));
+vi.mock("@/app/store/mps", async (orig) => ({ ...(await orig<object>()), onMuxEvent: () => () => {} }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "host" }));
