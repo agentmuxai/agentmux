@@ -555,6 +555,8 @@ fn a_task_whose_claims_ran_out_after_a_pull_request_merged_is_held_with_the_reas
     assert_eq!((shipped.state.as_str(), shipped.claimed_by.as_str(), shipped.result.as_str()), (work_state::HELD, "", LEASE_EXPIRED_MERGED));
     let dead = s.work_queue_get("dead").unwrap().unwrap();
     assert_eq!(dead.state, work_state::FAILED);
-    // Held, it is not handed to the next claim.
+    // Held, it is not handed to the next claim; once the hold is lifted it can be claimed again, once.
     assert!(claim(&s, "holder-3", "").is_none());
+    s.work_unhold("shipped", 3000).unwrap().unwrap();
+    assert_eq!(claim(&s, "holder-3", "").unwrap().id, "shipped");
 }
