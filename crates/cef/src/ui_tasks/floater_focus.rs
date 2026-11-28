@@ -12,6 +12,11 @@
 // It may flicker for a frame. macOS and native Wayland are not handled here: nothing is changed on them.
 
 #[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
+
+#[cfg(target_os = "linux")]
 use cef::*;
 
 /// The X window to hand the foreground back to, when showing `floater` took it: the one that was active before the
@@ -33,48 +38,75 @@ pub(crate) fn before_show() -> Option<u32> {
     None
 }
 
-/// After a floater is shown without the person asking for it: hand the foreground back to `previous` if the show took
-/// it. Checked a few times, since the window manager gives it a moment after the window is mapped.
+/// After a floater is shown without the person asking for it: hand the foreground back if the show took it. The window
+/// manager gives it a moment after the window is mapped, and the page's own focus requests (the pane created inside
+/// the floater, its first load) can take it again about a second later, so the foreground is watched for a few
+/// seconds (see `GUARD_TICKS`).
 #[cfg(target_os = "linux")]
 pub(crate) fn after_show(window: &cef::Window, previous: Option<u32>) {
     let floater = window.window_handle() as u32;
-    if previous.is_none() || floater == 0 {
+    let Some(previous) = previous.filter(|_| floater != 0) else {
         return;
-    }
-    // One flag for the three checks: once the foreground went back, a later check must not take it from a floater the
-    // person has since chosen.
-    let handed_back = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    for delay_ms in [40, 200, 600] {
-        let mut task = ReturnFocusTask::new(previous, floater, handed_back.clone());
-        post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
-    }
+    };
+    let guard = Guard { other: Arc::new(AtomicU32::new(previous)), handed: Arc::new(AtomicU32::new(0)) };
+    post_tick(floater, guard, GUARD_TICKS, FIRST_TICK_MS);
 }
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn after_show(_window: &cef::Window, _previous: Option<u32>) {}
 
+/// How long the foreground is watched: this many checks, `TICK_MS` apart, the first after `FIRST_TICK_MS`.
+#[cfg(target_os = "linux")]
+const GUARD_TICKS: u32 = 30;
+#[cfg(target_os = "linux")]
+const FIRST_TICK_MS: i64 = 40;
+#[cfg(target_os = "linux")]
+const TICK_MS: i64 = 100;
+/// At most this many handbacks per floater, so a person who clicks the new floater (or a window manager that gives it
+/// the foreground again) is not fought for the whole watch.
+#[cfg(target_os = "linux")]
+const MAX_HANDBACKS: u32 = 2;
+
+/// What one floater's watch shares across its checks: the last window that was active and was not the floater (the
+/// person's choice, updated as they move), and how many handbacks were made.
+#[cfg(target_os = "linux")]
+#[derive(Clone)]
+struct Guard {
+    other: Arc<AtomicU32>,
+    handed: Arc<AtomicU32>,
+}
+
+#[cfg(target_os = "linux")]
+fn post_tick(floater: u32, guard: Guard, left: u32, delay_ms: i64) {
+    let mut task = ReturnFocusTask::new(floater, guard, left);
+    post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
+}
+
 #[cfg(target_os = "linux")]
 wrap_task! {
     struct ReturnFocusTask {
-        previous: Option<u32>,
         floater: u32,
-        handed_back: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        guard: Guard,
+        left: u32,
     }
 
     impl Task {
         fn execute(&self) {
-            if self.handed_back.load(std::sync::atomic::Ordering::SeqCst) {
-                return;
+            let active = x11::active_window();
+            if let Some(other) = active.filter(|a| *a != self.floater) {
+                self.guard.other.store(other, Ordering::SeqCst);
             }
-            let Some(back) = window_to_return_to(self.previous, x11::active_window(), self.floater) else {
-                return;
-            };
-            match x11::activate(back) {
-                Ok(()) => {
-                    self.handed_back.store(true, std::sync::atomic::Ordering::SeqCst);
-                    tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened");
+            let other = Some(self.guard.other.load(Ordering::SeqCst));
+            let wanted = window_to_return_to(other, active, self.floater);
+            if let Some(back) = wanted.filter(|_| self.guard.handed.load(Ordering::SeqCst) < MAX_HANDBACKS) {
+                self.guard.handed.fetch_add(1, Ordering::SeqCst);
+                match x11::activate(back) {
+                    Ok(()) => tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened"),
+                    Err(e) => tracing::warn!(target: "pool:pane", "[floater] could not hand the foreground back: {e}"),
                 }
-                Err(e) => tracing::warn!(target: "pool:pane", "[floater] could not hand the foreground back: {e}"),
+            }
+            if self.left > 1 {
+                post_tick(self.floater, self.guard.clone(), self.left - 1, TICK_MS);
             }
         }
     }
