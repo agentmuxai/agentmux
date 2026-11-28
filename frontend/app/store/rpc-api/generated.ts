@@ -257,6 +257,7 @@ import type { CommandPaneMoveTabData } from "@/types/rpc/CommandPaneMoveTabData"
 import type { CommandPaneMoveTabsData } from "@/types/rpc/CommandPaneMoveTabsData";
 import type { CommandPaneOpenData } from "@/types/rpc/CommandPaneOpenData";
 import type { CommandPaneTabData } from "@/types/rpc/CommandPaneTabData";
+import type { CommandPinsAskAnswerData } from "@/types/rpc/CommandPinsAskAnswerData";
 import type { CommandPinsChangeData } from "@/types/rpc/CommandPinsChangeData";
 import type { CommandPinsListData } from "@/types/rpc/CommandPinsListData";
 import type { CommandReadEditorFileData } from "@/types/rpc/CommandReadEditorFileData";
@@ -539,6 +540,8 @@ import type { PaneTabEditResult } from "@/types/rpc/PaneTabEditResult";
 import type { PayloadSchemaReq } from "@/types/rpc/PayloadSchemaReq";
 import type { PayloadSchemaResp } from "@/types/rpc/PayloadSchemaResp";
 import type { PinnedSendersResult } from "@/types/rpc/PinnedSendersResult";
+import type { PinsAskAnswerResult } from "@/types/rpc/PinsAskAnswerResult";
+import type { PinsAsksResult } from "@/types/rpc/PinsAsksResult";
 import type { PollProviderAuthReq } from "@/types/rpc/PollProviderAuthReq";
 import type { PollSessionResult } from "@/types/rpc/PollSessionResult";
 import type { PresencePublishNowResult } from "@/types/rpc/PresencePublishNowResult";
@@ -2513,6 +2516,18 @@ export const GeneratedApi = {
   // command "pins.adopt"
   PinsAdoptCommand(client: RpcClient, data: CommandPinsChangeData, opts?: RpcOpts): Promise<PinnedSendersResult> {
     return client.rpcCall("pins.adopt", data, opts);
+  },
+  // command "pins.ask.answer"
+  PinsAskAnswerCommand(
+    client: RpcClient,
+    data: CommandPinsAskAnswerData,
+    opts?: RpcOpts
+  ): Promise<PinsAskAnswerResult> {
+    return client.rpcCall("pins.ask.answer", data, opts);
+  },
+  // command "pins.asks"
+  PinsAsksCommand(client: RpcClient, data: any, opts?: RpcOpts): Promise<PinsAsksResult> {
+    return client.rpcCall("pins.asks", data, opts);
   },
   // command "pins.forget"
   PinsForgetCommand(client: RpcClient, data: CommandPinsChangeData, opts?: RpcOpts): Promise<PinnedSendersResult> {

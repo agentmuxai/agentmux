@@ -17,6 +17,7 @@ pub mod copy;
 pub mod core;
 pub mod counter;
 pub mod deltas;
+pub mod erase;
 pub mod frames;
 pub mod ijson;
 pub mod lines;
@@ -26,6 +27,7 @@ pub mod parts;
 pub mod reclaim;
 pub mod repair;
 pub mod replace;
+pub mod swap;
 pub mod trim;
 pub mod truncate_owner;
 pub mod types;
@@ -46,6 +48,8 @@ mod tests_counter;
 mod tests_lost_parts;
 #[cfg(test)]
 mod tests_replace;
+#[cfg(test)]
+mod tests_swap;
 #[cfg(test)]
 mod tests_stamp_throttle;
 #[cfg(test)]

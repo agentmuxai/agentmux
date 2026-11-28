@@ -50,6 +50,11 @@ pub(crate) struct WatchRequest {
     /// The `next` of the last answer: only lines after it.
     #[serde(default)]
     after: Option<u64>,
+    /// The `gen` of the answer `after` came from. When the transcript was rewritten since (swapped for
+    /// its compact form), `after` is moved to the same place in the new file; without it, a cursor
+    /// that no longer fits is a replay.
+    #[serde(default)]
+    gen: Option<String>,
     #[serde(default)]
     wait_seconds: Option<u64>,
 }
@@ -131,6 +136,8 @@ struct Source {
     zone: String,
     whole: Option<Vec<u8>>,
     size: i64,
+    /// The counted generation of the file (a different one is a rewritten file); `None` for an archive.
+    gen: Option<String>,
 }
 
 impl Source {
@@ -144,13 +151,22 @@ impl Source {
             .is_some_and(|at| at > 0);
         if archived {
             let (bytes, _) = crate::backend::session_archive::read_session_output(&state.mstore, &state.filestore, block_id)?;
-            return Ok(Some(Source { fs: state.filestore.clone(), zone: block_id.to_string(), size: bytes.len() as i64, whole: Some(bytes) }));
+            return Ok(Some(Source { fs: state.filestore.clone(), zone: block_id.to_string(), size: bytes.len() as i64, whole: Some(bytes), gen: None }));
         }
         let (fs, zone) = super::global_output_source(&state.filestore, &state.global_transcript_store, &state.mstore, block_id, OUTPUT_FILE)
             .filter(|(gfs, zone)| zone_is_live(gfs, zone, &state.filestore, block_id, crate::backend::transcript::source::OWN_NEWER_SLACK_MS))
             .unwrap_or_else(|| (state.filestore.clone(), block_id.to_string()));
+        let gen = counted_gen(&fs, &zone);
         let stat = fs.stat(&zone, OUTPUT_FILE).map_err(|e| format!("filestore stat: {e}"))?;
-        Ok(stat.map(|f| Source { fs, zone, whole: None, size: f.size }))
+        Ok(stat.map(|f| Source { fs, zone, whole: None, size: f.size, gen }))
+    }
+
+    /// The generation of the file now: not the one it was opened with when a swap came in between.
+    fn gen_now(&self) -> Option<String> {
+        match &self.whole {
+            Some(_) => None,
+            None => counted_gen(&self.fs, &self.zone),
+        }
     }
 
     /// `len` bytes from `from`, and where they really start (a circular file may have dropped the front).
@@ -199,8 +215,18 @@ impl Source {
     }
 }
 
+/// The counted generation of the transcript file, `None` when it has none.
+fn counted_gen(fs: &crate::backend::storage::filestore::FileStore, zone: &str) -> Option<String> {
+    fs.line_state(zone, OUTPUT_FILE).ok().flatten().and_then(|s| s.counted).map(|c| c.gen)
+}
+
+/// Times a read starts again because the file was swapped while it was read.
+const READ_ATTEMPTS: usize = 3;
+
 /// What one read of the transcript gave.
 struct Read {
+    /// The generation of the file the lines came from.
+    gen: Option<String>,
     lines: Lines,
     /// The cursor asked for bytes the file no longer holds, or is past its end: this is a replay.
     reset: bool,
@@ -211,14 +237,40 @@ struct Read {
 /// The lines after `after`, or the tail of the transcript when `after` is `None` or no longer valid.
 /// A line longer than a read is searched for its end, up to [`MAX_SCAN_BYTES`], and a longer one is
 /// skipped with a marker line, so a cursor never stops in front of a line or lands inside one.
-fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, max: usize) -> Result<Read, String> {
-    let Some(src) = Source::open(state, block_id)? else {
-        let lines = Lines { lines: Vec::new(), next: 0, more: false };
-        return Ok(Read { lines, reset: after.is_some_and(|a| a > 0), archived: false });
-    };
+///
+/// The generation, the size and the bytes must be of one file: a swap that lands during the read
+/// would pair a position in the new file with the old generation, so the generation is read again
+/// afterwards and the read starts over when it changed.
+fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, gen: Option<&str>, max: usize) -> Result<Read, String> {
+    let mut attempt = 1;
+    loop {
+        let Some(src) = Source::open(state, block_id)? else {
+            let lines = Lines { lines: Vec::new(), next: 0, more: false };
+            return Ok(Read { gen: None, lines, reset: after.is_some_and(|a| a > 0), archived: false });
+        };
+        let read = read_from(&src, after, gen, max)?;
+        if attempt >= READ_ATTEMPTS || src.gen_now() == src.gen {
+            return Ok(read);
+        }
+        attempt += 1;
+    }
+}
+
+/// One read of an opened source.
+fn read_from(src: &Source, after: Option<u64>, gen: Option<&str>, max: usize) -> Result<Read, String> {
     let archived = src.whole.is_some();
     let size = src.size;
     let mut reset = false;
+    // The file was rewritten since the cursor was given out: the same place in the new file, or a replay.
+    let after = match (after, gen, src.gen.as_deref()) {
+        (Some(at), Some(then), Some(now)) if then != now => {
+            let maps = crate::backend::transcript::consol::maps(&src.fs, &src.zone);
+            let moved = crate::backend::transcript::consol::translate_byte(&maps, then, now, at as i64).filter(|b| *b >= 0);
+            reset = moved.is_none();
+            moved.map(|b| b as u64)
+        }
+        _ => after,
+    };
     if let Some(after) = after.map(|a| a as i64) {
         if after <= size {
             let mut len = (size - after).min(CHUNK_BYTES);
@@ -233,7 +285,7 @@ fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, max: usize) 
                 if !lines.lines.is_empty() || lines.next > after as u64 || after + len >= size {
                     // Bytes past this window are still to read, even when it held few lines.
                     lines.more |= at + (data.len() as i64) < size;
-                    return Ok(Read { lines, reset: false, archived });
+                    return Ok(Read { gen: src.gen.clone(), lines, reset: false, archived });
                 }
                 if len >= MAX_SCAN_BYTES {
                     let lines = match src.find_newline(after + len)? {
@@ -245,7 +297,7 @@ fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, max: usize) 
                         // Still being written: nothing to move past yet.
                         None => Lines { lines: Vec::new(), next: after as u64, more: false },
                     };
-                    return Ok(Read { lines, reset: false, archived });
+                    return Ok(Read { gen: src.gen.clone(), lines, reset: false, archived });
                 }
                 len = (len * 2).min(size - after);
             }
@@ -260,7 +312,7 @@ fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, max: usize) 
         let (at, data) = src.span(start, size - start)?;
         let lines = lines_of(&data, at as u64, at > 0, true, max);
         if !lines.lines.is_empty() || at == 0 {
-            return Ok(Read { lines, reset, archived });
+            return Ok(Read { gen: src.gen.clone(), lines, reset, archived });
         }
         if window >= MAX_SCAN_BYTES {
             // The last line is longer than a replay looks back (and may still be written): the cursor
@@ -271,7 +323,7 @@ fn read_lines(state: &AppState, block_id: &str, after: Option<u64>, max: usize) 
                 next: src.last_boundary()? as u64,
                 more: true,
             };
-            return Ok(Read { lines: skipped, reset, archived });
+            return Ok(Read { gen: src.gen.clone(), lines: skipped, reset, archived });
         }
         window *= 2;
     }
@@ -294,8 +346,8 @@ async fn watch(state: &AppState, req: &WatchRequest) -> Result<Value, Refusal> {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(req.wait_seconds.unwrap_or(0).min(MAX_WAIT_SECONDS));
     loop {
         let (reader, block) = (state.clone(), block_id.clone());
-        let (after, max_lines) = (req.after, max);
-        let read = tokio::task::spawn_blocking(move || read_lines(&reader, &block, after, max_lines))
+        let (after, gen, max_lines) = (req.after, req.gen.clone(), max);
+        let read = tokio::task::spawn_blocking(move || read_lines(&reader, &block, after, gen.as_deref(), max_lines))
             .await
             .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents watch: {e}")))?
             .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents watch {}: {e}", target.name)))?;
@@ -311,7 +363,7 @@ async fn watch(state: &AppState, req: &WatchRequest) -> Result<Value, Refusal> {
             let runtime = crate::server::agent_runtime::list(state, now).into_iter().find(|r| r.agent_id == target.agent_id);
             return Ok(json!({
                 "agent": target.name, "agent_id": target.agent_id, "block_id": block_id,
-                "lines": read.lines.lines, "next": read.lines.next, "more": read.lines.more, "reset": read.reset,
+                "lines": read.lines.lines, "next": read.lines.next, "gen": read.gen, "more": read.lines.more, "reset": read.reset,
                 "turn_active": turn_active,
                 "runtime": runtime.map(|r| json!({ "state": r.state, "desired": r.desired })),
             }));

@@ -1,0 +1,125 @@
+// Copyright 2025-2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! When the compact-form reduce pass runs, and what it tells the log
+//! (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` sections 9 and 15, PR 6).
+//!
+//! The pass is off until the settings say so. `history:compactmigrate` turns it on;
+//! `history:compactmigratedryrun` makes it read, plan and check every zone and write nothing, and
+//! report counts, which is how the first run on a real store is judged before it changes one.
+
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+
+use super::migrate::{migrate_all, Options, Outcome, Report};
+
+/// Turns the pass on.
+pub const KEY_MIGRATE: &str = "history:compactmigrate";
+/// Makes the pass read and check only.
+pub const KEY_DRY_RUN: &str = "history:compactmigratedryrun";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    pub enabled: bool,
+    pub dry_run: bool,
+}
+
+impl Policy {
+    /// What the settings ask for. A missing or mistyped key is off. A dry run runs on its own, without
+    /// the first setting: it writes nothing.
+    pub fn from_extra(extra: &HashMap<String, serde_json::Value>) -> Self {
+        let on = |k: &str| extra.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+        let dry_run = on(KEY_DRY_RUN);
+        Self { enabled: on(KEY_MIGRATE) || dry_run, dry_run }
+    }
+}
+
+/// Counts of one pass over the store. No names, no content.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub dry_run: bool,
+    pub zones: usize,
+    pub swapped: usize,
+    pub already_compact: usize,
+    pub dry_ran: usize,
+    pub empty: usize,
+    pub stale: usize,
+    pub busy: usize,
+    pub failed: usize,
+    pub stopped: usize,
+    pub bytes_before: i64,
+    pub bytes_after: i64,
+    pub dropped_fragments: usize,
+    pub interrupted_lines: usize,
+    pub unproven_fragments: usize,
+}
+
+/// The counts of a pass, from its reports.
+pub fn summarize(reports: &[Report], dry_run: bool) -> Summary {
+    let mut s = Summary { dry_run, zones: reports.len(), ..Summary::default() };
+    for r in reports {
+        match r.outcome {
+            Outcome::Swapped { .. } => s.swapped += 1,
+            Outcome::AlreadyCompact => s.already_compact += 1,
+            Outcome::DryRun => s.dry_ran += 1,
+            Outcome::Empty => s.empty += 1,
+            Outcome::Stale => s.stale += 1,
+            Outcome::Busy => s.busy += 1,
+            Outcome::Failed(_) => s.failed += 1,
+            Outcome::Stopped => s.stopped += 1,
+        }
+        s.bytes_before += r.bytes_before;
+        s.bytes_after += r.bytes_after;
+        s.dropped_fragments += r.stats.dropped_fragments;
+        s.interrupted_lines += r.stats.interrupted_lines;
+        s.unproven_fragments += r.stats.unproven_fragments;
+    }
+    s
+}
+
+/// One pass over the shared transcript store's agent zones, when the settings ask for it. `None`
+/// when the pass is off or the store is not open. Blocking: run it on a blocking thread.
+pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
+    if !policy.enabled {
+        return None;
+    }
+    let global = crate::backend::agent_session::global_transcript_store()?;
+    let opts = Options { dry_run: policy.dry_run, ..Options::default() };
+    let reports = migrate_all(global, "agent:", &opts, stop);
+    for r in &reports {
+        if let Outcome::Failed(why) = &r.outcome {
+            tracing::warn!(zone = %r.zone, why = %why, "history migration: a zone was left as it was");
+        }
+    }
+    Some(summarize(&reports, policy.dry_run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn extra(pairs: &[(&str, serde_json::Value)]) -> HashMap<String, serde_json::Value> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.clone())).collect()
+    }
+
+    #[test]
+    fn the_pass_is_off_unless_a_setting_turns_it_on() {
+        assert_eq!(Policy::from_extra(&extra(&[])), Policy { enabled: false, dry_run: false });
+        assert!(!Policy::from_extra(&extra(&[(KEY_MIGRATE, json!("yes"))])).enabled, "a mistyped value is off");
+        assert_eq!(Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(true))])), Policy { enabled: true, dry_run: false });
+    }
+
+    #[test]
+    fn a_dry_run_needs_no_other_setting_and_writes_nothing() {
+        let p = Policy::from_extra(&extra(&[(KEY_DRY_RUN, json!(true))]));
+        assert_eq!(p, Policy { enabled: true, dry_run: true });
+        let both = Policy::from_extra(&extra(&[(KEY_MIGRATE, json!(true)), (KEY_DRY_RUN, json!(true))]));
+        assert!(both.dry_run, "the dry run wins when both are set");
+    }
+
+    #[test]
+    fn an_off_pass_does_not_touch_the_store() {
+        assert_eq!(pass_global(&Policy { enabled: false, dry_run: false }, &AtomicBool::new(false)), None);
+    }
+}

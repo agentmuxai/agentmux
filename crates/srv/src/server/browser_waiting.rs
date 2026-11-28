@@ -293,6 +293,8 @@ pub(crate) struct Handoff<'a> {
     pub reason: &'a str,
     /// What the pane's file inputs held when the hand-off began (`browser_attached`).
     pub watch: super::browser_attached::Watch,
+    /// How a `floating: true` on the call went (`pane_dock::float_for_handoff`), which the waiting answer carries too.
+    pub float: Option<Value>,
 }
 
 /// The call that raised a hand-off returns "waiting" now; a task of srv's waits on for the person's Done or
@@ -337,6 +339,9 @@ pub(crate) fn detach_handoff(
     });
     let mut data = waiting_json(&id);
     data["handoff_id"] = json!(id);
+    if let Some(float) = who.float {
+        data["float"] = float;
+    }
     (axum::http::StatusCode::OK, axum::Json(json!({ "ok": true, "data": data }))).into_response()
 }
 
