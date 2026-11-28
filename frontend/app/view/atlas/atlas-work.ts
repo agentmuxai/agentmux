@@ -103,19 +103,22 @@ export function nodeTasks(all: readonly AtlasTask[], cap = MAX_NODE_TASKS): Node
 
 /**
  * The work of the agent in pane `blockId`: where its clone is, else where its newest held task says the work is, and
- * its tasks. With `owner` the tasks waiting for the agent follow those it holds. Null when srv knows of neither.
+ * its tasks. With `owner` the tasks waiting for the agent follow those it holds. Null when srv knows of neither. An
+ * agent with no pane (`blockId` null) has no clone or held task to look up, but the tasks waiting for it still show.
  */
 export function agentWork(
-    blockId: string,
+    blockId: string | null,
     facts: readonly WorkFact[],
     tasks: readonly KanbanTask[],
     owner?: Omit<TaskOwner, "blockId">
 ): AtlasWork | null {
-    const fact = facts.find((f) => f.block_id === blockId);
+    const fact = blockId ? facts.find((f) => f.block_id === blockId) : undefined;
     const mine = tasksOf({ name: "", ...owner, blockId }, tasks);
-    const held = tasks
-        .filter((t) => t.holder?.block_id === blockId && !OVER.has(t.state))
-        .sort((a, b) => b.updated_at - a.updated_at);
+    const held = blockId
+        ? tasks
+              .filter((t) => t.holder?.block_id === blockId && !OVER.has(t.state))
+              .sort((a, b) => b.updated_at - a.updated_at)
+        : [];
     // The clone's own branch when srv has probed it; else the branch a held task was filed with.
     const filed = text(fact?.branch) ? undefined : held.find((t) => text(t.card.branch))?.card;
     const repo = filed ? text(filed.repo) : text(fact?.repo);

@@ -18,6 +18,20 @@ describe("switch-activity", () => {
         expect(dirty.mix).toBe("waveobj:update:2,blockfile:1");
     });
 
+    it("keeps the right counts through a burst of more than 512 events in the window", () => {
+        for (let i = 0; i < 700; i++) noteSwitchActivity("waveobj:update", 300 + (i % 100));
+        for (let i = 0; i < 600; i++) noteSwitchActivity("blockfile", 700 + (i % 100));
+        const dirty = dirtyAtClick(1200);
+        expect(dirty.total).toBe(1300);
+        expect(dirty.mix).toBe("waveobj:update:700,blockfile:600");
+    });
+
+    it("forgets what is older than the window, and keeps no more than a few seconds of buckets", () => {
+        for (let t = 0; t < 60_000; t += 50) noteSwitchActivity("blockfile", t);
+        expect(dirtyAtClick(60_000).total).toBeLessThanOrEqual(22);
+        expect(dirtyAtClick(5000).total).toBe(0);
+    });
+
     it("says nothing when nothing arrived", () => {
         expect(dirtyAtClick(5000)).toEqual({ total: 0, mix: "" });
     });
