@@ -31,12 +31,15 @@ vi.mock("@/app/drag/drag-session", () => ({ ELEMENT_DRAG_KINDS: [], isAnyUnderwa
 vi.mock("@/app/element/BrainSpinner", () => ({ BrainSpinner: () => null }));
 
 import { BrowserViewComponent } from "./browser-view";
-import { isBlankPage, showBlankLogo, useBlankLogo } from "./use-blank-logo";
+import { BLANK_LOGO_HOLD_MS, isBlankPage, showBlankLogo, useBlankLogo } from "./use-blank-logo";
 
 beforeEach(() => {
     window.api = makeTestHostApi({}, { nativeBrowserPane: true });
 });
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
 
 describe("isBlankPage", () => {
     it("is true for about:blank, with or without a query or fragment, in any case", () => {
@@ -55,24 +58,35 @@ describe("isBlankPage", () => {
 
 describe("showBlankLogo", () => {
     it("shows on a blank page, loading or not", () => {
-        expect(showBlankLogo({ url: "about:blank", loading: false, settledBlank: true })).toBe(true);
-        expect(showBlankLogo({ url: "about:blank", loading: true, settledBlank: false })).toBe(true);
+        expect(showBlankLogo({ url: "about:blank", loading: false, settledBlank: true, holding: false })).toBe(true);
+        expect(showBlankLogo({ url: "about:blank", loading: true, settledBlank: false, holding: false })).toBe(true);
     });
 
     it("holds through the first load out of a blank page, so no blank frame shows", () => {
-        expect(showBlankLogo({ url: "https://example.com/", loading: true, settledBlank: true })).toBe(true);
+        expect(showBlankLogo({ url: "https://example.com/", loading: true, settledBlank: true, holding: false })).toBe(true);
     });
 
     it("is gone once the real page has loaded", () => {
-        expect(showBlankLogo({ url: "https://example.com/", loading: false, settledBlank: true })).toBe(false);
+        expect(showBlankLogo({ url: "https://example.com/", loading: false, settledBlank: true, holding: false })).toBe(false);
+    });
+
+    it("holds a moment past the load's end, for the page's first paint", () => {
+        expect(showBlankLogo({ url: "https://example.com/", loading: false, settledBlank: true, holding: true })).toBe(true);
     });
 
     it("never shows for a load out of a real page: the old page stays until the new one paints", () => {
-        expect(showBlankLogo({ url: "https://b.example/", loading: true, settledBlank: false })).toBe(false);
+        expect(showBlankLogo({ url: "https://b.example/", loading: true, settledBlank: false, holding: false })).toBe(false);
     });
 });
 
 describe("useBlankLogo", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     function pane(url: string, loading: boolean) {
         const [urlAtom, setUrl] = createSignal(url);
         const [loadingAtom, setLoading] = createSignal(loading);
@@ -103,6 +117,11 @@ describe("useBlankLogo", () => {
         p.navigate("https://example.com/");
         expect(p.shown()).toBe(true);
         p.setLoading(false);
+        // The load-end event comes before the page's first paint: the mark stays for the hold, then goes.
+        expect(p.shown()).toBe(true);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS - 1);
+        expect(p.shown()).toBe(true);
+        vi.advanceTimersByTime(1);
         expect(p.shown()).toBe(false);
         p.dispose();
     });
@@ -117,6 +136,7 @@ describe("useBlankLogo", () => {
         p.navigate("https://other.example/");
         expect(p.shown()).toBe(true);
         p.setLoading(false);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
         expect(p.shown()).toBe(false);
         p.dispose();
     });
@@ -135,8 +155,28 @@ describe("useBlankLogo", () => {
         p.navigate("https://down.example/");
         p.setUrl("data:text/html,error");
         p.setLoading(false);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
         expect(p.shown()).toBe(false);
         p.dispose();
+    });
+
+    it("returning to about:blank during the hold keeps the mark, and the stale hold timer does not hide it later", () => {
+        const p = pane("about:blank", false);
+        p.navigate("https://example.com/");
+        p.setLoading(false);
+        p.navigate("about:blank");
+        p.setLoading(false);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS * 2);
+        expect(p.shown()).toBe(true);
+        p.dispose();
+    });
+
+    it("disposing the pane clears a running hold", () => {
+        const p = pane("about:blank", false);
+        p.navigate("https://example.com/");
+        p.setLoading(false);
+        p.dispose();
+        expect(vi.getTimerCount()).toBe(0);
     });
 });
 
@@ -183,7 +223,8 @@ describe("the mark in the browser view", () => {
         expect(container.querySelector(".browser-placeholder .browser-blank-logo")).toBeNull();
     });
 
-    it("shows on blank, holds through the load out of it and goes when the page has loaded", () => {
+    it("shows on blank, holds through the load out of it and a moment past, then goes", () => {
+        vi.useFakeTimers();
         const { mark, setUrl, setLoading, container } = mount("about:blank");
         expect(container.querySelector(".browser-placeholder .browser-blank-logo")).not.toBeNull();
         batch(() => {
@@ -192,6 +233,8 @@ describe("the mark in the browser view", () => {
         });
         expect(mark()).not.toBeNull();
         setLoading(false);
+        expect(mark()).not.toBeNull();
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
         expect(mark()).toBeNull();
         setUrl("about:blank");
         expect(mark()).not.toBeNull();
