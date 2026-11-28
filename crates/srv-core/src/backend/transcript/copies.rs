@@ -154,17 +154,27 @@ fn key(line: &[u8]) -> u128 {
 /// file was when the read began; `None` for no file. The read is of one file: a write that grows it
 /// is not seen, a swap or a delete is [`Fail::Changed`].
 fn stream_lines(fs: &FileStore, zone: &str, name: &str, on_line: &mut dyn FnMut(&[u8])) -> Result<Option<Seen>, Fail> {
+    stream_lines_at(fs, zone, name, &mut |_, line| on_line(line))
+}
+
+/// [`stream_lines`] with each line's byte offset in the file.
+fn stream_lines_at(fs: &FileStore, zone: &str, name: &str, on_line: &mut dyn FnMut(u64, &[u8])) -> Result<Option<Seen>, Fail> {
     let Some(was) = seen(fs, zone, name)? else { return Ok(None) };
-    let (mut pos, mut carry) = (0, Vec::new());
+    let (mut pos, mut carry, mut carry_at) = (0, Vec::new(), 0u64);
     while pos < was.size {
         let len = CHUNK.min(was.size - pos);
         carry.extend_from_slice(&read_chunk(fs, zone, name, &was, pos, len)?);
         pos += len;
         let whole = carry.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        carry.drain(..whole).as_slice().split(|b| *b == b'\n').for_each(|l| on_line(l));
+        let mut at = carry_at;
+        carry.drain(..whole).as_slice().split(|b| *b == b'\n').for_each(|l| {
+            on_line(at, l);
+            at += l.len() as u64 + 1;
+        });
+        carry_at += whole as u64;
     }
     if !carry.is_empty() {
-        on_line(&carry);
+        on_line(carry_at, &carry);
     }
     Ok(Some(was))
 }
@@ -182,34 +192,39 @@ const WINDOW_BYTES: usize = 8 << 20;
 /// would write for it, which are its lines without the blank ones and without the fragments of a message
 /// that has a complete line, with a reply that was cut off as the interrupted line it reassembles to.
 /// A fragment that cannot be proven redundant stays, as it does in the pass, so what only the copy holds
-/// is never taken for redundant.
-fn reduced_lines(fs: &FileStore, block: &str, on_line: &mut dyn FnMut(&[u8])) -> Result<Seen, Fail> {
+/// is never taken for redundant. Each call has where the line is in the copy: a kept line at its own offset, a
+/// reply that was cut off at its last fragment's.
+fn reduced_lines(fs: &FileStore, block: &str, on_line: &mut dyn FnMut(u64, &[u8])) -> Result<Seen, Fail> {
     use super::compact::{compact_lines, is_turn_boundary, WindowEnd};
-    let (mut window, mut bytes): (Vec<String>, usize) = (Vec::new(), 0);
-    let plan = |window: &mut Vec<String>, end: WindowEnd, on_line: &mut dyn FnMut(&[u8])| {
-        compact_lines(window, end).0.iter().for_each(|l| on_line(l.as_bytes()));
+    // The window's lines, and where each one is in the copy.
+    let (mut window, mut at, mut bytes): (Vec<String>, Vec<u64>, usize) = (Vec::new(), Vec::new(), 0);
+    let plan = |window: &mut Vec<String>, at: &mut Vec<u64>, end: WindowEnd, on_line: &mut dyn FnMut(u64, &[u8])| {
+        let (lines, plan) = compact_lines(window, end);
+        lines.iter().zip(plan.sources()).for_each(|(l, from)| on_line(at[from], l.as_bytes()));
         window.clear();
+        at.clear();
     };
-    let was = stream_lines(fs, block, OUTPUT_FILE, &mut |line| {
+    let was = stream_lines_at(fs, block, OUTPUT_FILE, &mut |off, line| {
         if is_blank(line) {
             return;
         }
-        let Ok(text) = std::str::from_utf8(line) else { return on_line(line) };
+        let Ok(text) = std::str::from_utf8(line) else { return on_line(off, line) };
         bytes += line.len();
         window.push(text.to_string());
+        at.push(off);
         if bytes >= WINDOW_BYTES && is_turn_boundary(text) {
-            plan(&mut window, WindowEnd::Open, on_line);
+            plan(&mut window, &mut at, WindowEnd::Open, on_line);
             bytes = 0;
         }
     })?
     .ok_or(Fail::Changed)?;
-    plan(&mut window, WindowEnd::Final, on_line);
+    plan(&mut window, &mut at, WindowEnd::Final, on_line);
     Ok(was)
 }
 
 fn kept_lines(fs: &FileStore, block: &str) -> Result<(Kept, Seen), Fail> {
     let mut kept = Kept { counts: HashMap::new(), lines: 0 };
-    let was = reduced_lines(fs, block, &mut |line| {
+    let was = reduced_lines(fs, block, &mut |_, line| {
         *kept.counts.entry(key(line)).or_insert(0) += 1;
         kept.lines += 1;
     })?;
@@ -246,32 +261,61 @@ fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, us
     Ok(())
 }
 
+/// Lines of the copy to put in the store, as they will be written (through the rule of a live write: a value
+/// srv withholds is not written), and where each is: its offset in what is written and in the copy.
+struct Recovered {
+    bytes: Vec<u8>,
+    at: Vec<(u64, u64)>,
+}
+
 /// The kept lines of the copy that `lacking` counts, in the copy's order, one line each.
-fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>) -> Result<Vec<u8>, Fail> {
-    let mut out = Vec::new();
-    reduced_lines(fs, block, &mut |line| {
+fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>) -> Result<Recovered, Fail> {
+    let mut out = Recovered { bytes: Vec::new(), at: Vec::new() };
+    reduced_lines(fs, block, &mut |off, line| {
         if let Some(n) = lacking.get_mut(&key(line)).filter(|n| **n > 0) {
             *n -= 1;
-            if out.len() <= MAX_MISSING_BYTES {
-                out.extend_from_slice(line);
-                out.push(b'\n');
+            if out.bytes.len() <= MAX_MISSING_BYTES {
+                out.at.push((out.bytes.len() as u64, off));
+                out.bytes.extend_from_slice(super::withhold::text(&String::from_utf8_lossy(line)).as_bytes());
+                out.bytes.push(b'\n');
             }
         }
     })?;
     Ok(out)
 }
 
-/// The lines in the shared store, written through the rule of a live write: a value srv withholds is
-/// not written.
-fn withheld(lines: &[u8]) -> Vec<u8> {
-    let text = String::from_utf8_lossy(lines);
-    super::withhold::text(&text).into_owned().into_bytes()
+/// The times the copy received the recovered lines at, as the records of the placed file's `output.tsidx`
+/// (`(offset in the placed lines, ms)`), one where the time changes. Nothing when the copy has no times.
+fn received_times(own: &FileStore, block: &str, lines: &Recovered) -> Vec<(i64, i64)> {
+    let size = match own.stat(block, TSIDX_FILE) {
+        Ok(Some(f)) if f.size > 0 => f.size,
+        _ => return Vec::new(),
+    };
+    let offsets: Vec<u64> = lines.at.iter().map(|(_, copy)| *copy).collect();
+    if offsets.windows(2).any(|w| w[1] < w[0]) {
+        return Vec::new();
+    }
+    let read = |off: i64, len: i64| own.read_at(block, TSIDX_FILE, off, len).map(|(_, data)| Some(data));
+    let Ok(Some(times)) = crate::backend::blockcontroller::shell::stamps::stamps_for(&read, size, &offsets) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    for ((placed, _), ms) in lines.at.iter().zip(times) {
+        if ms > 0 && out.last().map_or(true, |(_, last)| *last != ms) {
+            out.push((*placed as i64, ms));
+        }
+    }
+    out
 }
 
-/// Puts the lines the store lacked in it. In the agent's current zone when that holds no conversation,
-/// otherwise in a new archive zone. The lines are read back before this answers.
-fn place(global: &Arc<FileStore>, def: &str, lines: &[u8]) -> Result<Placed, String> {
-    let lines = withheld(lines);
+/// The records of an `output.tsidx` for `(offset, ms)` times: a line each.
+fn tsidx_records(times: &[(i64, i64)]) -> Vec<u8> {
+    times.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}\n")).collect::<String>().into_bytes()
+}
+
+/// Puts the lines the store lacked in it, with the times they were received at. In the agent's current zone
+/// when that holds no conversation, otherwise in a new archive zone. The lines are read back before this answers.
+fn place(global: &Arc<FileStore>, def: &str, lines: &[u8], times: &[(i64, i64)]) -> Result<Placed, String> {
     let current = agent_current_zone(def);
     // Only an agent with no conversation in the store takes the copy as its current one: with an archive, or a
     // current zone that is empty because a new session has just begun, the lines would be mixed into it.
@@ -280,14 +324,14 @@ fn place(global: &Arc<FileStore>, def: &str, lines: &[u8]) -> Result<Placed, Str
         empty &= global.stat(&zone, OUTPUT_FILE).map_err(|e| format!("stat: {e}"))?.map_or(true, |f| f.size == 0);
     }
     let (zone, placed) = if empty {
-        super::append::mirror_append_to_global(global, &current, &lines).ok_or("the store did not take the lines")?;
+        super::append::mirror_append_with_stamps(global, &current, lines, times).ok_or("the store did not take the lines")?;
         (current, Placed::Current)
     } else {
-        (crate::backend::agent_session::archive::archive_lines(global, def, &lines)?, Placed::Recovered)
+        (crate::backend::agent_session::archive::archive_lines(global, def, lines, &tsidx_records(times))?, Placed::Recovered)
     };
     let back = global.read_file(&zone, OUTPUT_FILE).map_err(|e| format!("read back: {e}"))?.unwrap_or_default();
     let landed = match placed {
-        Placed::Current => back.ends_with(&lines),
+        Placed::Current => back.ends_with(lines),
         _ => back == lines,
     };
     if landed {
@@ -382,10 +426,10 @@ impl Run<'_> {
         }
         if !lacking.is_empty() {
             let lines = missing_lines(self.own, block, lacking)?;
-            if lines.len() > MAX_MISSING_BYTES {
+            if lines.bytes.len() > MAX_MISSING_BYTES {
                 return Ok(Outcome::Failed("more missing lines than a pass holds".to_string()));
             }
-            report.placed = place(self.global, def, &lines)?;
+            report.placed = place(self.global, def, &lines.bytes, &received_times(self.own, block, &lines))?;
         }
         Ok(if self.delete_if_unchanged(block, &was)? { Outcome::Deleted } else { Outcome::Changed })
     }
