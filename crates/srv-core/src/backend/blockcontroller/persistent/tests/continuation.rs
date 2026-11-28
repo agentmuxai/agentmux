@@ -513,3 +513,22 @@ fn carrying_the_record_never_waits_on_the_handler_lock_the_caller_holds() {
         Err(_) => panic!("carry_continuation waited on the reactive handler lock its own thread holds"),
     }
 }
+
+/// A session that ended has no provider file to resume, so the agent continues from the packet, and the
+/// packet carries the tool calls and what they returned, not only the words (the compact-form spec, 5.4).
+#[test]
+fn an_ended_sessions_packet_carries_its_tool_calls_and_their_output() {
+    let local = FileStore::open_in_memory().unwrap();
+    let global = FileStore::open_in_memory().unwrap();
+    let history = [
+        r#"{"type":"user","message":{"role":"user","content":"which branch is the fix on"}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"git branch --show-current"}}]}}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"manoz/the-fix"}]}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"It is on manoz/the-fix."}]}}"#,
+    ];
+    write_agent_zone(&global, &stream(&history));
+
+    let packet = packet_from(&local, Some((&global, AGENT_ZONE))).expect("the agent's record is carried");
+    assert!(packet.contains("- Bash: git branch --show-current\n  → manoz/the-fix"), "{packet}");
+    assert!(packet.contains("It is on manoz/the-fix."), "{packet}");
+}
