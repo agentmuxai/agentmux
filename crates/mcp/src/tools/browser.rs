@@ -278,7 +278,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let resp = client
         .post(&req_url)
         .header(AUTH_KEY_HEADER, auth_key)
-        .json(&agentmux_common::api_types::UiBrowserHandoffRequest { auth, pane: pane_arg(arguments), reason, timeout_minutes })
+        .json(&agentmux_common::api_types::UiBrowserHandoffRequest { auth, pane: pane_arg(arguments), reason, timeout_minutes, floating: arguments.get("floating").and_then(|v| v.as_bool()) })
         .timeout(wait)
         .send()
         .await
@@ -299,6 +299,10 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     // Which files the person attached, as srv worded it (names only; the file itself is never sent here).
     if let Some(files) = body.pointer("/data/attached").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         answer = format!("{answer} {files}");
+    }
+    // `floating: true` that could not be done: the pane stayed where it was.
+    if let Some(why) = body.pointer("/data/float/why").and_then(|v| v.as_str()) {
+        answer = format!("{answer} The pane was not floated: {why}");
     }
     Ok(match body.pointer("/data/handoff_id").and_then(|v| v.as_str()) {
         Some(id) => format!("{answer} (handoff_id: {id})"),

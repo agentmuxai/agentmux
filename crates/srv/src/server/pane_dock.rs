@@ -204,6 +204,25 @@ pub(crate) async fn float_pane(
     Ok(body)
 }
 
+/// A browser handoff that asked for `floating: true`: the pane the person is asked to work in gets a window of its own
+/// first, at a browser's default size and place (docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §4,
+/// choice 1, opt in: the page is made again in the new window, so it reloads). `None` when the agent did not ask;
+/// else `{ "floated": true }`, or `{ "floated": false, "why": ... }` when the pane stays where it is (it is not
+/// the caller's, the cap of four, the rate limit): the handoff goes on either way and the banner shows there.
+pub(crate) async fn float_for_handoff(state: &AppState, asked: Option<bool>, agent: Option<&str>, pane: &str) -> Option<serde_json::Value> {
+    if asked != Some(true) {
+        return None;
+    }
+    let Some(agent) = agent else { return Some(json!({ "floated": false, "why": "only an agent known by its token floats a pane" })) };
+    if super::pane_openers::opened_by(pane, agent) && super::pane_openers::is_floating(pane) {
+        return Some(json!({ "floated": true }));
+    }
+    Some(match float_pane(state, agent, pane, &Default::default()).await {
+        Ok(_) => json!({ "floated": true }),
+        Err((_, why)) => json!({ "floated": false, "why": why }),
+    })
+}
+
 #[cfg(test)]
 #[path = "pane_dock_tests.rs"]
 mod tests;

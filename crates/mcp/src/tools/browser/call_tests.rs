@@ -135,6 +135,22 @@ fn cases() -> Vec<Case> {
         ),
         c(
             "BrowserHandoff",
+            json!({ "reason": "log in", "floating": true }),
+            ok(json!({ "answer": "done", "float": { "floated": true } })),
+            "/api/v1/ui/browser/handoff",
+            json!({ "reason": "log in", "floating": true }),
+            &["The user clicked Done."],
+        ),
+        c(
+            "BrowserHandoff",
+            json!({ "reason": "log in", "floating": true }),
+            ok(json!({ "answer": "done", "float": { "floated": false, "why": "FLOATER_LIMIT: you have 4 floating panes open" } })),
+            "/api/v1/ui/browser/handoff",
+            json!({ "reason": "log in", "floating": true }),
+            &["The user clicked Done.", "The pane was not floated: FLOATER_LIMIT"],
+        ),
+        c(
+            "BrowserHandoff",
             json!({ "reason": "log in" }),
             ok(json!({ "answer": "cancelled" })),
             "/api/v1/ui/browser/handoff",

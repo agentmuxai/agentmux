@@ -277,3 +277,60 @@ async fn a_stop_docks_the_floaters_its_agent_opened_and_no_one_elses() {
         pane_openers::forget(b);
     }
 }
+
+#[tokio::test]
+async fn a_handoff_floats_a_docked_browser_only_when_asked_and_says_when_it_could_not() {
+    let state = test_state();
+    let (tab, _, _, pane) = a_tab_with_two_panes(&state, "browser").await;
+    let (_, _, _, others) = a_tab_with_two_panes(&state, "browser").await;
+    let (agent, other) = (an_agent(), an_agent());
+    pane_openers::record(&pane, &agent, false);
+    pane_openers::record(&others, &other, false);
+    let seen = watch(&state, rect());
+
+    assert_eq!(float_for_handoff(&state, None, Some(&agent), &pane).await, None, "not asked: nothing moves");
+    assert_eq!(float_for_handoff(&state, Some(false), Some(&agent), &pane).await, None);
+    assert!(seen.lock().unwrap().is_empty() && !pane_openers::is_floating(&pane));
+
+    let refused = float_for_handoff(&state, Some(true), Some(&agent), &others).await.unwrap();
+    assert_eq!(refused["floated"], json!(false));
+    assert!(refused["why"].as_str().unwrap().starts_with("NOT_YOURS"), "{refused}");
+    let anonymous = float_for_handoff(&state, Some(true), None, &pane).await.unwrap();
+    assert_eq!(anonymous["floated"], json!(false));
+
+    assert_eq!(float_for_handoff(&state, Some(true), Some(&agent), &pane).await, Some(json!({ "floated": true })));
+    assert!(pane_openers::is_floating(&pane));
+    assert_ne!(home_of(&state, &pane).await.unwrap().0, tab, "it has a window of its own");
+    let place = seen.lock().unwrap()[0]["place"].clone();
+    assert_eq!((place["width"].clone(), place["height"].clone(), place["spot"].clone()), (json!(1040.0), json!(760.0), json!("right")));
+    assert_eq!(place["activate"], json!(false), "it never takes the foreground");
+
+    assert_eq!(float_for_handoff(&state, Some(true), Some(&agent), &pane).await, Some(json!({ "floated": true })), "already floating is as asked");
+    assert_eq!(seen.lock().unwrap().len(), 1, "and nothing is asked of the window again");
+    for b in [&pane, &others] {
+        pane_openers::forget(b);
+    }
+}
+
+#[tokio::test]
+async fn a_handoff_at_the_cap_leaves_the_browser_docked_and_says_why() {
+    let state = test_state();
+    let (_, _, _, docked) = a_tab_with_two_panes(&state, "browser").await;
+    let agent = an_agent();
+    pane_openers::record(&docked, &agent, false);
+    let mut open = Vec::new();
+    for _ in 0..floater_place::MAX_FLOATERS {
+        let (_, _, _, floater) = a_tab_with_two_panes(&state, "sysinfo").await;
+        pane_openers::record(&floater, &agent, true);
+        open.push(floater);
+    }
+
+    let answer = float_for_handoff(&state, Some(true), Some(&agent), &docked).await.unwrap();
+
+    assert_eq!(answer["floated"], json!(false));
+    assert!(answer["why"].as_str().unwrap().starts_with("FLOATER_LIMIT"), "{answer}");
+    assert!(!pane_openers::is_floating(&docked), "the banner shows in the pane where it is");
+    for b in open.iter().chain([&docked]) {
+        pane_openers::forget(b);
+    }
+}
