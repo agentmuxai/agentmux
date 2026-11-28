@@ -178,6 +178,12 @@ export interface PaneOverlayOptions {
      * whole window, as it does for a menu or a dialog. Ignored with `keys`, which takes the keyboard.
      */
     passive?: boolean;
+    /**
+     * Take the first rectangle from the ResizeObserver's first answer, which comes after the frame's layout, not from a
+     * read in the task that mounted the overlay: that read lays the whole page out where the person pressed a key
+     * (the command palette's open, 260 to 444 ms on a loaded window). Ignored where there is no ResizeObserver.
+     */
+    firstReadAfterLayout?: boolean;
 }
 let releaseScheduled = false;
 
@@ -582,11 +588,11 @@ export function usePaneOverlay(getEl: Accessor<HTMLElement | null | undefined>, 
     let observer: ResizeObserver | undefined;
     let styleObserver: MutationObserver | undefined;
     onMount(() => {
-        update();
+        const el = getEl();
+        if (!(opts?.firstReadAfterLayout && el && typeof ResizeObserver !== "undefined")) update();
         window.addEventListener("resize", update);
         overlayUpdaters.add(update);
         startHiddenTabWatcher();
-        const el = getEl();
         if (el && typeof ResizeObserver !== "undefined") {
             // An overlay's box changing size (including a collapse to 0 under
             // `display:none`) fires no `resize`, so a ResizeObserver drops or

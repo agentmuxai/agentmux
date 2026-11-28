@@ -52,6 +52,20 @@ export function fuzzySearch<T>(items: T[], query: string, options: IFuseOptions<
 }
 
 /**
+ * A `fuzzySearch` of one fixed list that builds its index once, on the first query, and keeps it: for a list searched on
+ * every keystroke, where `fuzzySearch` would build the index again each time.
+ */
+export function createFuzzySearch<T>(items: T[], options: IFuseOptions<T>): (query: string) => T[] {
+    let fuse: Fuse<T> | undefined;
+    return (query) => {
+        const q = query.trim();
+        if (!q) return items;
+        fuse ??= new Fuse<T>(items, { ...DEFAULT_FUZZY_OPTIONS, ...options });
+        return fuse.search(q).map((r) => r.item);
+    };
+}
+
+/**
  * Search where what the user typed counts first. Names that contain `query`
  * (case-insensitive) are returned, best first: the exact name, then names that
  * start with it, then names with it at a word start, then the rest, each group
@@ -73,7 +87,9 @@ export function literalFirstSearch<T>(
     items: T[],
     query: string,
     text: (item: T) => string | readonly (string | null | undefined)[],
-    fuzzyOptions: IFuseOptions<T>
+    fuzzyOptions: IFuseOptions<T>,
+    /** The fuzzy fallback, when the caller holds one that keeps its index between queries. */
+    fuzzy?: (query: string) => T[]
 ): T[] {
     const q = query.trim();
     if (!q) return items;
@@ -93,7 +109,7 @@ export function literalFirstSearch<T>(
         if (rank >= 0) hits.push({ item, rank, index });
     });
     if (hits.length > 0) return hits.sort((a, b) => a.rank - b.rank || a.index - b.index).map((h) => h.item);
-    return fuzzySearch(items, q, fuzzyOptions);
+    return fuzzy ? fuzzy(q) : fuzzySearch(items, q, fuzzyOptions);
 }
 
 // Added to a match in an item's other words, so it ranks below any name match
