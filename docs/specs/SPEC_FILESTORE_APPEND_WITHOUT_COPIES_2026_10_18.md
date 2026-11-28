@@ -5,7 +5,7 @@
 **Date:** 2026-10-18
 **Author:** Maricon@charlie
 **Type:** Spec (less allocation in the store's append path; no behaviour change)
-**Status:** active â€” the change and its tests are in PR #5090; remaining: a reading on Windows' heap (Camper, with Loap-3's memory lab, after it merges), which decides whether it also lowers memory there. On Linux it does not (Â§4).
+**Status:** active — the change and its tests are in PR #5090; remaining: a reading on Windows' heap, which decides whether it also lowers memory there (on Linux it does not, §4). Not measured on Windows: a revert of #5090 no longer applies to later commits, so a fair before and after needs a portable and a replacement srv built at the #5090 commit and its parent.
 **Part of:** track E (srv's memory) of the 500 MB budget (`docs/reports/REPORT_MEMORY_FOOTPRINT_500MB_BUDGET_2026_10_12.md`). Asked by Camper@narko, after the breakdown below.
 
 ## 1. The problem
