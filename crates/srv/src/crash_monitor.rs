@@ -47,6 +47,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 const DIR_ENV: &str = "AGENTMUX_CRASH_DIR";
 /// The data home of this instance (the launcher gives it to srv; the monitor, started by srv, inherits it).
 const DATA_HOME_ENV: &str = "AGENTMUX_DATA_HOME";
+/// The canonical data folder the launcher exports to srv; it wins over the retired [`DATA_HOME_ENV`].
+const DATA_DIR_ENV: &str = "AGENTMUX_DATA_DIR";
+/// A socket path longer than this many bytes would not fit `sun_path` (108 bytes on Windows).
+const SOCKET_PATH_MAX: usize = 100;
 /// Crash dumps kept per instance; older ones are deleted.
 const DUMPS_KEPT: usize = 3;
 /// A dump older than this is deleted whenever a srv starts or a dump is written.
@@ -65,9 +69,19 @@ fn dump_dir() -> PathBuf {
     std::env::var_os(DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
         per_user_dump_dir(
             std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from),
-            std::env::var_os(DATA_HOME_ENV).as_deref(),
+            instance_home().as_deref(),
         )
     })
+}
+
+/// This instance's data folder: the launcher's canonical `AGENTMUX_DATA_DIR`, else the retired
+/// `AGENTMUX_DATA_HOME`. The monitor, started by srv, inherits both.
+fn instance_home() -> Option<std::ffi::OsString> {
+    first_set(std::env::var_os(DATA_DIR_ENV), std::env::var_os(DATA_HOME_ENV))
+}
+
+fn first_set(canonical: Option<std::ffi::OsString>, retired: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    canonical.filter(|v| !v.is_empty()).or_else(|| retired.filter(|v| !v.is_empty()))
 }
 
 /// `<base>\CrashDumps\agentmuxsrv\<instance>`, `base` being the user's `%LOCALAPPDATA%` (the temporary
@@ -125,6 +139,19 @@ fn socket_path(dir: &std::path::Path, srv_pid: u32) -> PathBuf {
     dir.join(format!("monitor-{srv_pid}.sock"))
 }
 
+/// The folder the sockets live in: the dump folder, unless a socket there would not fit the
+/// `sun_path` limit (a long or redirected profile path), when the user's temporary folder (also the
+/// user's own) is used. Srv and its monitor compute the same answer from the same dump folder.
+fn socket_dir(dump_dir: &Path) -> PathBuf {
+    // The longest name: `monitor-4294967295.sock`.
+    let longest = dump_dir.join("monitor-4294967295.sock");
+    if longest.as_os_str().len() <= SOCKET_PATH_MAX {
+        dump_dir.to_path_buf()
+    } else {
+        std::env::temp_dir()
+    }
+}
+
 /// Remove the sockets of monitors that were killed before they could (their srv's pid is in the
 /// name; a day-old file of any other pid is no one's).
 fn prune_stale_sockets(dir: &std::path::Path, own_pid: u32, max_age: std::time::Duration) {
@@ -160,9 +187,10 @@ pub fn run_monitor(parent_pid: Option<u32>) {
         // Continue — create_minidump_file will fail gracefully per dump request.
     }
     // Without a pid (an invocation from before the pid was passed) the old shared name.
+    let socket_dir = socket_dir(&dump_dir);
     let socket = match parent_pid {
-        Some(pid) => socket_path(&dump_dir, pid),
-        None => dump_dir.join("monitor.sock"),
+        Some(pid) => socket_path(&socket_dir, pid),
+        None => socket_dir.join("monitor.sock"),
     };
     eprintln!(
         "[crash-monitor] started (pid={}), writing dumps to {}",
@@ -364,11 +392,12 @@ pub fn spawn_and_attach() -> Option<CrashHandlerGuard> {
     let dir = dump_dir();
     let _ = make_dump_dir(&dir);
     let pid = std::process::id();
-    prune_stale_sockets(&dir, pid, std::time::Duration::from_secs(24 * 3600));
+    let sockets = socket_dir(&dir);
+    prune_stale_sockets(&sockets, pid, std::time::Duration::from_secs(24 * 3600));
     prune_old_dumps(&dir, DUMPS_KEPT, DUMP_MAX_AGE_SECS, agentmux_common::time::now_secs_u64());
 
     let mut child = spawn_monitor(pid)?;
-    let client = connect_to_monitor(&dir, pid, &mut child)?;
+    let client = connect_to_monitor(&sockets, pid, &mut child)?;
 
     // Install Vectored Exception Handler.
     //
@@ -568,6 +597,30 @@ mod tests {
         std::fs::write(&fresh, b"x").unwrap();
         prune_old_dumps(dir.path(), DUMPS_KEPT, DUMP_MAX_AGE_SECS, now);
         assert!(!old.exists() && fresh.exists());
+    }
+
+    #[test]
+    fn the_instance_is_told_by_the_launchers_data_folder_before_the_retired_one() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(first_set(os("canon"), os("old")), os("canon"));
+        assert_eq!(first_set(os(""), os("old")), os("old"));
+        assert_eq!(first_set(None, os("old")), os("old"));
+        assert_eq!(first_set(None, None), None);
+        // A launcher that exports only the canonical folder still gets a folder per instance.
+        let base = Some(PathBuf::from("base"));
+        let a = per_user_dump_dir(base.clone(), first_set(os("data-a"), None).as_deref());
+        let b = per_user_dump_dir(base, first_set(os("data-b"), None).as_deref());
+        assert_ne!(a, b);
+        assert!(!a.ends_with("default"));
+    }
+
+    #[test]
+    fn a_socket_that_would_not_fit_the_path_limit_moves_to_the_temp_folder() {
+        let short = PathBuf::from("C:/Users/x/AppData/Local/CrashDumps/agentmuxsrv/0123456789abcdef");
+        assert_eq!(socket_dir(&short), short);
+        assert!(socket_path(&socket_dir(&short), u32::MAX).as_os_str().len() <= 107);
+        let long = PathBuf::from(format!("C:/Users/{}/AppData/Local/CrashDumps/agentmuxsrv/0123456789abcdef", "n".repeat(60)));
+        assert_eq!(socket_dir(&long), std::env::temp_dir());
     }
 
     #[test]
