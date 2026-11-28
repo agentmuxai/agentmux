@@ -263,3 +263,82 @@ fn a_write_without_an_agent_stream_is_not_split() {
     assert!(fs.read_file("term-1", LIVE_FILE).unwrap().is_none());
     assert!(String::from_utf8(fs.read_file("term-1", "output").unwrap().unwrap()).unwrap().contains("stream_event"));
 }
+
+/// Make every write to the store fail (not as damage: a refusal that goes away), and let them through again.
+fn refuse_writes(fs: &FileStore, refuse: bool) {
+    let on = if refuse { "ON" } else { "OFF" };
+    fs.conn().lock().unwrap().execute_batch(&format!("PRAGMA query_only={on};")).unwrap();
+}
+
+#[test]
+fn a_fragment_is_kept_once_while_the_shared_store_takes_it() {
+    let e = env("blk-fb-1");
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "one copy")] {
+        e.write(None, &[l]);
+    }
+    assert!(e.live().contains("one copy"));
+    assert!(e.text(&e.fs, "blk-fb-1", LIVE_FILE).is_none(), "a defined agent's fragment is not also written to the block's own copy");
+}
+
+#[test]
+fn a_fragment_the_shared_store_refused_is_kept_in_the_blocks_own_live_file_and_recovered_after_a_kill() {
+    let e = env("blk-fb-2");
+    e.write(None, &[user("go")]);
+    refuse_writes(&e.gfs, true);
+    for l in [start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "streamed while the store refused")] {
+        e.write(None, &[l]);
+    }
+    assert!(e.live().is_empty(), "the shared store took nothing");
+    assert!(e.text(&e.fs, "blk-fb-2", LIVE_FILE).unwrap_or_default().contains("streamed while the store refused"), "the block's own copy has it");
+
+    // The process is killed; the next one finds the shared store working again.
+    forget("blk-fb-2");
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("streamed while the store refused"), "recovered into the shared transcript: {out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant", "system"]);
+    assert!(e.text(&e.fs, "blk-fb-2", LIVE_FILE).is_none(), "the block's live file is emptied once recovered");
+}
+
+#[test]
+fn a_line_the_shared_store_refused_reaches_it_before_the_next_one_so_the_transcript_is_not_split() {
+    let e = env("blk-fb-3");
+    e.write(None, &[user("first")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("second")]);
+    e.write(None, &[user("third")]);
+    assert!(!e.output().contains("second"), "nothing reached the shared store yet");
+    let own = e.text(&e.fs, "blk-fb-3", "output").unwrap_or_default();
+    assert!(own.contains("second") && own.contains("third"), "the block's copy holds what the shared store refused: {own}");
+
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("fourth")]);
+    let out = e.output();
+    let at = |w: &str| out.find(w).unwrap_or_else(|| panic!("{w} is missing from the shared transcript: {out}"));
+    assert!(at("first") < at("second") && at("second") < at("third") && at("third") < at("fourth"), "in order: {out}");
+    assert_eq!(out.matches("second").count(), 1, "each line once: {out}");
+
+    // Caught up: the next line goes straight through and nothing is sent twice.
+    e.write(None, &[user("fifth")]);
+    assert_eq!(e.output().matches("second").count(), 1);
+    assert!(e.output().contains("fifth"));
+}
+
+#[test]
+fn a_line_still_refused_after_a_catch_up_stays_held_and_arrives_in_order() {
+    let e = env("blk-fb-4");
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("a")]);
+    e.write(None, &[user("b")]);
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("c")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("d")]);
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("e")]);
+    let out = e.output();
+    let order: Vec<usize> = ["\"a\"", "\"b\"", "\"c\"", "\"d\"", "\"e\""].iter().map(|w| out.find(w).unwrap_or_else(|| panic!("{w} missing: {out}"))).collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "in order: {out}");
+    assert_eq!(out.lines().count(), 5, "each line once: {out}");
+}

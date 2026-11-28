@@ -36,6 +36,33 @@ struct State {
     reply: LiveReply,
     /// The live file has been looked at since this process started.
     looked: bool,
+    /// Complete lines only the block's own copy of `output` holds, because the append to the shared transcript failed:
+    /// the next shared append sends them first (see `append.rs`).
+    unshared: Vec<u8>,
+}
+
+/// The most lines held back this way for one block. Past it the shared transcript is not caught up from memory: the
+/// block's own copy has them all, and the copies pass reconciles it later.
+const UNSHARED_CAP: usize = 16 << 20;
+
+/// Take the lines the shared transcript lacks, in order; empty when it has everything.
+pub(crate) fn take_unshared(block_id: &str) -> Vec<u8> {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    states.get_mut(block_id).map(|st| std::mem::take(&mut st.unshared)).unwrap_or_default()
+}
+
+/// Remember the lines the shared transcript still lacks (empty: it lacks none).
+pub(crate) fn put_unshared(block_id: &str, lines: Vec<u8>) {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if lines.is_empty() {
+        if let Some(st) = states.get_mut(block_id) {
+            st.unshared = Vec::new();
+        }
+    } else if lines.len() > UNSHARED_CAP {
+        tracing::warn!(block = %block_id, bytes = lines.len(), "transcript: too much is held only in the block's own copy to send it from memory");
+    } else {
+        states.entry(block_id.to_string()).or_default().unshared = lines;
+    }
 }
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Default::default);
@@ -100,37 +127,45 @@ pub(crate) fn forget(block_id: &str) {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
 }
 
-/// The files a block's live fragments are written to and cleared from: the same zones its complete
-/// lines go to.
+/// The files a block's live fragments are read from and cleared from: the shared zone first, then the block's own
+/// copy. A fragment is written to the block's own only when the shared write failed ([`append_fragments`]), so it
+/// is empty in the ordinary case, and a restart still finds what a refused shared write would have lost.
 pub(crate) fn targets(
     block_id: &str,
     filestore: Option<&Arc<FileStore>>,
     global: Option<(&Arc<FileStore>, &str)>,
-    global_only: bool,
 ) -> Vec<(Arc<FileStore>, String)> {
     let mut out = Vec::new();
     if let Some((gfs, zone)) = global {
         out.push((gfs.clone(), zone.to_string()));
     }
-    if let Some(fs) = filestore.filter(|_| !global_only) {
+    if let Some(fs) = filestore {
         out.push((fs.clone(), block_id.to_string()));
     }
     out
 }
 
-/// Append fragment lines to the live file of every target, creating it on first write.
-pub(crate) fn append_fragments(targets: &[(Arc<FileStore>, String)], bytes: &[u8]) {
+/// Append fragment lines to one live file, creating it on first write.
+fn append_live(fs: &FileStore, zone: &str, bytes: &[u8]) -> Result<(), StoreError> {
+    let put = || fs.append_data(zone, LIVE_FILE, bytes);
+    match put() {
+        Err(StoreError::NotFound) => match fs.make_file(zone, LIVE_FILE, HashMap::new(), FileOpts::default()) {
+            Ok(()) | Err(StoreError::AlreadyExists) => put().map(|_| ()),
+            Err(e) => Err(e),
+        },
+        other => other.map(|_| ()),
+    }
+}
+
+/// Append fragment lines to the live file of the targets, creating it on first write. With `single_copy` (a defined
+/// agent's stream) the first target that takes them keeps the only copy, and the next is written only when that
+/// one refused: a reply that streams while the shared store is failing is still on disk if the process dies.
+pub(crate) fn append_fragments(targets: &[(Arc<FileStore>, String)], bytes: &[u8], single_copy: bool) {
     for (fs, zone) in targets {
-        let mut put = || fs.append_data(zone, LIVE_FILE, bytes);
-        let made = match put() {
-            Err(StoreError::NotFound) => match fs.make_file(zone, LIVE_FILE, HashMap::new(), FileOpts::default()) {
-                Ok(()) | Err(StoreError::AlreadyExists) => put(),
-                Err(e) => Err(e),
-            },
-            other => other,
-        };
-        if let Err(e) = made {
-            tracing::warn!(zone = %zone, error = %e, "transcript live file: append failed");
+        match append_live(fs, zone, bytes) {
+            Ok(()) if single_copy => return,
+            Ok(()) => {}
+            Err(e) => tracing::warn!(zone = %zone, error = %e, "transcript live file: append failed"),
         }
     }
 }

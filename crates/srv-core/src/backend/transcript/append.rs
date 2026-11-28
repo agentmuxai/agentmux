@@ -296,7 +296,7 @@ pub(crate) fn append_transcript(
     }
     // An agent stream: the fragments of a reply in progress are held in `output.live`, not in `output`.
     let global_only = global.is_some_and(|(_, zone)| is_defined_agent_zone(zone));
-    let targets = live::targets(block_id, filestore, global, global_only);
+    let targets = live::targets(block_id, filestore, global);
     if let Some(left) = live::recover_once(block_id, &targets) {
         if !left.is_empty() {
             append_lines_run(broker, block_id, &left, filestore, global, stamp_tsidx, None);
@@ -306,7 +306,7 @@ pub(crate) fn append_transcript(
         match run {
             live::Run::Lines(lines) => append_lines_run(broker, block_id, &lines, filestore, global, stamp_tsidx, echo),
             live::Run::Fragments(lines) => {
-                live::append_fragments(&targets, &lines);
+                live::append_fragments(&targets, &lines, global_only);
                 publish_fragments(broker, block_id, &lines);
             }
             live::Run::ClearLive => live::clear(&targets),
@@ -350,7 +350,22 @@ fn append_lines_run(
     let mut global_pos = None;
     if global_only {
         if let Some((gfs, zone)) = global {
-            global_pos = Some(mirror_append_to_global(gfs, zone, &records));
+            // Lines only the block's own copy holds (an earlier shared append failed) go to the shared transcript
+            // first, in order, so it is never missing a line the block's copy has once it takes appends again.
+            let mut held = live::take_unshared(block_id);
+            let mut caught_up = true;
+            if !held.is_empty() {
+                caught_up = mirror_append_to_global(gfs, zone, &held).is_some();
+                if caught_up {
+                    held.clear();
+                }
+            }
+            global_pos = Some(if caught_up { mirror_append_to_global(gfs, zone, &records) } else { None });
+            if global_pos.as_ref().is_some_and(Option::is_none) {
+                // The block's own copy takes this line below.
+                held.extend_from_slice(&records);
+            }
+            live::put_unshared(block_id, held);
         }
     }
     let write_block_copy = !global_only || global_pos.as_ref().is_some_and(Option::is_none);
