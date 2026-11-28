@@ -558,5 +558,7 @@ fn a_task_whose_claims_ran_out_after_a_pull_request_merged_is_held_with_the_reas
     // Held, it is not handed to the next claim; once the hold is lifted it can be claimed again, once.
     assert!(claim(&s, "holder-3", "").is_none());
     s.work_unhold("shipped", 3000).unwrap().unwrap();
-    assert_eq!(claim(&s, "holder-3", "").unwrap().id, "shipped");
+    let again = claim(&s, "holder-3", "").unwrap();
+    assert_eq!(again.id, "shipped");
+    assert_eq!(again.attempts, shipped.attempts + 1, "the attempt number only goes up: it fences the claim's own calls");
 }
