@@ -225,7 +225,7 @@ fn an_original_whose_rows_were_all_copied_is_overwritten_and_deleted() {
     put_original(&paths);
     let kept = paths.damaged(5);
     super::erase::seen::take();
-    assert_eq!(repair::settle_original(&paths, &kept, Some(0)), repair::Settled::Erased);
+    assert_eq!(repair::settle_original(&paths, &kept, true), repair::Settled::Erased);
     assert!(!paths.pre.exists() && !kept.exists());
     assert!(!super::reclaim::sidecar(&paths.pre, "-wal").exists());
     let erased = super::erase::seen::take();
@@ -240,29 +240,29 @@ fn an_original_with_unread_rows_is_kept_whole() {
     put_original(&paths);
     let kept = paths.damaged(5);
     super::erase::seen::take();
-    assert_eq!(repair::settle_original(&paths, &kept, Some(3)), repair::Settled::Kept(kept.clone()));
+    assert_eq!(repair::settle_original(&paths, &kept, false), repair::Settled::Kept(kept.clone()));
     assert_eq!(std::fs::read(&kept).unwrap(), vec![0xABu8; 70_000]);
     assert!(!paths.pre.exists());
     assert!(super::erase::seen::take().is_empty(), "nothing was overwritten");
 }
 
 #[test]
-fn an_original_whose_loss_is_not_known_is_kept() {
+fn an_original_that_was_not_verified_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::for_db(&dir.path().join("filestore.db"));
     put_original(&paths);
     let kept = paths.damaged(5);
-    assert_eq!(repair::settle_original(&paths, &kept, None), repair::Settled::Kept(kept.clone()));
+    assert_eq!(repair::settle_original(&paths, &kept, false), repair::Settled::Kept(kept.clone()));
     assert!(kept.exists());
 }
 
 #[test]
-fn a_swap_that_finished_after_a_copy_that_lost_nothing_erases_the_original() {
+fn a_swap_that_finished_after_a_verified_copy_erases_the_original() {
     let dir = tempfile::tempdir().unwrap();
     let (path, _) = store(dir.path());
     let paths = Paths::for_db(&path);
     std::fs::copy(&path, &paths.pre).unwrap();
-    super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 0, ..Default::default() }).unwrap();
+    super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 0, original_verified: true, ..Default::default() }).unwrap();
     super::erase::seen::take();
     repair::recover(&paths);
     assert!(path.exists() && !paths.pre.exists());
@@ -277,6 +277,51 @@ fn a_swap_that_finished_after_a_copy_that_lost_rows_keeps_the_original() {
     let paths = Paths::for_db(&path);
     std::fs::copy(&path, &paths.pre).unwrap();
     super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 2, ..Default::default() }).unwrap();
+    repair::recover(&paths);
+    assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".damaged-")));
+}
+
+// The loss count is not proof (a row the primary-key index does not list is never counted), so the
+// original is erased only when each table also counts the same, by a scan of the table, in both stores.
+
+#[test]
+fn two_stores_with_the_same_rows_count_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let copy = dir.path().join("copy.db");
+    std::fs::copy(&path, &copy).unwrap();
+    assert!(repair::same_row_counts(&path, &copy));
+}
+
+#[test]
+fn a_store_missing_a_row_the_original_has_does_not_count_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let copy = dir.path().join("copy.db");
+    std::fs::copy(&path, &copy).unwrap();
+    {
+        let c = rusqlite::Connection::open(&copy).unwrap();
+        let gone = c.execute("DELETE FROM db_file_data WHERE rowid = (SELECT min(rowid) FROM db_file_data)", []).unwrap();
+        assert_eq!(gone, 1);
+    }
+    assert!(!repair::same_row_counts(&path, &copy));
+}
+
+#[test]
+fn a_store_that_does_not_open_does_not_count_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    assert!(!repair::same_row_counts(&path, &dir.path().join("missing.db")));
+}
+
+#[test]
+fn a_swap_that_finished_after_a_copy_that_was_not_verified_keeps_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    std::fs::copy(&path, &paths.pre).unwrap();
+    // No lost rows recorded, but the counts were not proved equal.
+    super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 0, original_verified: false, ..Default::default() }).unwrap();
     repair::recover(&paths);
     assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".damaged-")));
 }
