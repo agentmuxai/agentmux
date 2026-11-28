@@ -32,7 +32,8 @@ pub(super) async fn run_open(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         Some(_) => anyhow::bail!("profile must be a string"),
     };
     let limited = allowed_origins.is_some();
-    let floating = arguments.get("floating").and_then(Value::as_bool).filter(|f| *f);
+    // `false` is sent as given: it keeps the browser docked when the person has set agent browsers to float.
+    let floating = arguments.get("floating").and_then(Value::as_bool);
     let place = PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?;
     let req_url = format!("{}/api/v1/ui/browser/open", local_url.trim_end_matches('/'));
     let resp = client

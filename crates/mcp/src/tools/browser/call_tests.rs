@@ -46,6 +46,14 @@ fn cases() -> Vec<Case> {
             &["limited to allowed_origins", "It browses Incognito"],
         ),
         c(
+            "OpenBrowser",
+            json!({ "url": "https://a.example", "floating": false }),
+            ok(json!({ "pane": "p3" })),
+            "/api/v1/ui/browser/open",
+            json!({ "url": "https://a.example", "floating": false }),
+            &["Its pane id is p3"],
+        ),
+        c(
             "BrowserSnapshot",
             json!({ "pane": "p1" }),
             ok(json!({ "url": "https://x.example", "refs": 3, "snapshot": "page body" })),

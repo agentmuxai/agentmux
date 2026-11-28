@@ -10,6 +10,7 @@
 //! - Write-through cache with periodic flush (5s default).
 //! - Background flusher via `tokio::spawn` + `tokio::time::interval`.
 
+pub mod at_rest;
 pub mod cache;
 pub mod checkpointer;
 pub mod copy;

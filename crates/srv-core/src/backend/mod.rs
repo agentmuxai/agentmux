@@ -59,6 +59,7 @@ pub mod panic_watch;
 pub mod disk_notice;
 pub mod old_versions;
 pub mod old_versions_service;
+pub mod bundle_conversation;
 pub mod bundle_export;
 pub mod bundle_import;
 pub mod bundle_import_skill_text;
