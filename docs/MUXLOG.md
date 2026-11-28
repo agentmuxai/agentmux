@@ -164,9 +164,10 @@ always pin a specific one with `-i`.
 - **Rendering** turns each NDJSON line into `HH:MM:SS  LEVEL  target  message`.
   Tracing targets are shortened (`agentmux_cef::commands::backend` → `cef:backend`).
   Use `--raw` for the original JSON, `--verbose` to see the structured fields.
-- **Transcript noise is excluded by default.** The sidecar log is mostly agent
-  conversation (`subprocess stdout → blockfile`); `muxlog` drops it so searches
-  hit real events. Pass `-a` to include it.
+- **Transcript noise is excluded by default.** Logs written by older versions
+  are mostly agent conversation (`subprocess stdout → blockfile`); `muxlog` drops
+  it so searches hit real events. Pass `-a` to include it. Current versions no
+  longer write that line, and no log level carries conversation text.
 - **Follow is efficient** on huge logs — a plain `tail` reads only the end of the
   file; a `grep`/recipe/filter scans the whole history so no match is missed.
 - **Fallback:** if `node` isn't on `PATH`, `muxlog` degrades to the legacy
