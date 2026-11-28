@@ -78,6 +78,31 @@ describe("a sandboxed widget pane that mounts again", () => {
         inst.dispose?.();
     });
 
+    it("keeps running when the same frame is moved to another parent and reloads (a magnify re-parents the pane)", async () => {
+        const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
+        const { container } = render(() => <>{inst.component({ ctx })}</>);
+        const a = frameOf(container);
+        a.el.dispatchEvent(new Event("load"));
+        expect(connects(a.posts)).toBe(1);
+
+        // The frame is taken out of the document and put back elsewhere; the browser reloads it.
+        const elsewhere = document.createElement("div");
+        document.body.appendChild(elsewhere);
+        elsewhere.appendChild(a.el);
+        await Promise.resolve();
+        const after = frameOf(elsewhere);
+        after.el.dispatchEvent(new Event("load"));
+        expect(document.querySelector(".sandboxed-widget-failure")).toBeNull();
+        expect(connects(after.posts)).toBe(1);
+
+        // A later load with no move in between is the widget going somewhere else.
+        after.el.dispatchEvent(new Event("load"));
+        expect(document.querySelector(".sandboxed-widget-failure")?.textContent).toContain("left its page");
+        expect(connects(after.posts)).toBe(1);
+        elsewhere.remove();
+        inst.dispose?.();
+    });
+
     it("stops a frame that loads a second time: it went to another page and gets no port", () => {
         const inst = makeSandboxedPaneManifest(pkg, pane).create(ctx);
         const { container } = render(() => <>{inst.component({ ctx })}</>);

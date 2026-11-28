@@ -14,7 +14,7 @@
  * granted permissions (and again by srv for what reaches srv).
  */
 
-import { createEffect, createSignal, on, Show } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { getPaneScope } from "@/app/backdrop/scope";
 import { Button } from "@/app/element/ui";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
@@ -67,17 +67,41 @@ function followTheme(blockId: string, send: () => void): MutationObserver {
     return observer;
 }
 
+/** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
+const movedFrames = new WeakSet<HTMLIFrameElement>();
+const watchedFrames = new Set<HTMLIFrameElement>();
+let frameWatcher: MutationObserver | null = null;
+
+/** Marks each watched frame that leaves the document (itself, or inside what was removed) until its next load. Returns the stop. */
+function watchFrame(el: HTMLIFrameElement): () => void {
+    watchedFrames.add(el);
+    frameWatcher ??= new MutationObserver((records) => {
+        for (const r of records)
+            for (const n of r.removedNodes) for (const f of watchedFrames) if (n === f || (n instanceof Element && n.contains(f))) movedFrames.add(f);
+    });
+    frameWatcher.observe(document.documentElement, { childList: true, subtree: true });
+    return () => {
+        watchedFrames.delete(el);
+        movedFrames.delete(el);
+        if (watchedFrames.size === 0) {
+            frameWatcher?.disconnect();
+            frameWatcher = null;
+        }
+    };
+}
+
 /**
- * Calls `first` on a frame's first load and `again` on every later one. Loads are counted per frame: the pane's view
- * mounts again when the pane is magnified or moved in the layout, which builds a new frame (a fresh document from the
- * pane's own address), so that frame's first load starts a new session. A second load of the same frame is the widget
- * having gone somewhere else, which stops it: the port is never handed to a page that is not its own.
+ * Calls `first` on a frame's first load, and again after a load that follows the frame being taken out of the document and
+ * put back (a magnify or a move re-parents the pane, and the browser reloads the frame from the pane's own address: a quiet
+ * restart on a new session). Any other later load is `again`: the widget has gone somewhere else, which stops it, so the port
+ * is not handed to a page that is not its own. The pane's view mounting again builds a new frame, whose first load is `first`.
  */
 function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => void): void {
     let loads = 0;
+    onCleanup(watchFrame(el));
     el.addEventListener("load", () => {
         loads++;
-        if (loads === 1) first();
+        if (loads === 1 || movedFrames.delete(el)) first();
         else again();
     });
 }
