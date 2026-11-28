@@ -29,19 +29,28 @@
 //!   kernel which terminates the process before returning to user mode. VEH is bypassed.
 //!   Use WER `LocalDumps` for that (already configured via `enable-wer-dumps.reg`).
 //!
-//! Dump location: `C:\CrashDumps\agentmuxsrv\agentmuxsrv-<unix_ts>-<pid>.dmp`
-//! Socket path:   `C:\CrashDumps\agentmuxsrv\monitor.sock`
+//! Dump location: `%LOCALAPPDATA%\CrashDumps\agentmuxsrv\<instance>\agentmuxsrv-<unix_ts>-<pid>.dmp`, the
+//! user's own profile folder (Windows scopes it to that user), one folder per instance. A dump holds the
+//! stacks of the crashed process, which can hold secrets that were in flight, so it is never written to a
+//! machine-wide folder that every local user can read. The newest [`DUMPS_KEPT`] are kept and none lives
+//! longer than [`DUMP_MAX_AGE_SECS`].
+//! Socket path:   `<that folder>\monitor-<srv pid>.sock`
 
 #![cfg(windows)]
 
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-const DUMP_DIR: &str = r"C:\CrashDumps\agentmuxsrv";
 /// Names another folder for the dumps and sockets (the crash monitor tests use a temporary one).
 const DIR_ENV: &str = "AGENTMUX_CRASH_DIR";
+/// The data home of this instance (the launcher gives it to srv; the monitor, started by srv, inherits it).
+const DATA_HOME_ENV: &str = "AGENTMUX_DATA_HOME";
+/// Crash dumps kept per instance; older ones are deleted.
+const DUMPS_KEPT: usize = 3;
+/// A dump older than this is deleted whenever a srv starts or a dump is written.
+const DUMP_MAX_AGE_SECS: u64 = 7 * 24 * 60 * 60;
 /// How long a monitor waits for its srv to connect before it gives up, in ms. The environment
 /// variable shortens it for the tests.
 const FIRST_CLIENT_GRACE_MS: u64 = 60_000;
@@ -53,7 +62,60 @@ const MSG_KIND_CRASH_PID: u32 = 0;
 static CLIENT_SEEN: AtomicBool = AtomicBool::new(false);
 
 fn dump_dir() -> PathBuf {
-    std::env::var_os(DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(DUMP_DIR))
+    std::env::var_os(DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| {
+        per_user_dump_dir(
+            std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()).map(PathBuf::from),
+            std::env::var_os(DATA_HOME_ENV).as_deref(),
+        )
+    })
+}
+
+/// `<base>\CrashDumps\agentmuxsrv\<instance>`, `base` being the user's `%LOCALAPPDATA%` (the temporary
+/// folder, which is also the user's own, when there is none). The instance key is a hash of the
+/// instance's data home, so pruning one instance's dumps never touches another running instance's.
+fn per_user_dump_dir(base: Option<PathBuf>, data_home: Option<&std::ffi::OsStr>) -> PathBuf {
+    let base = base.unwrap_or_else(std::env::temp_dir);
+    base.join("CrashDumps").join("agentmuxsrv").join(instance_key(data_home))
+}
+
+/// FNV-1a over the lower-cased data home: stable between the srv and the monitor it starts.
+fn instance_key(data_home: Option<&std::ffi::OsStr>) -> String {
+    let Some(home) = data_home.filter(|h| !h.is_empty()) else { return "default".to_string() };
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in home.to_string_lossy().to_lowercase().bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Make the dump folder, owner-only where the platform has modes (nothing to do on Windows, whose
+/// per-user folder is scoped by the profile's access list).
+fn make_dump_dir(dir: &Path) -> std::io::Result<()> {
+    agentmux_common::data_paths::ensure_owner_only_dir(dir)?;
+    std::fs::create_dir_all(dir)
+}
+
+/// The seconds a dump's name carries: `agentmuxsrv-<seconds>-<pid or unknown>.dmp`.
+fn dump_secs(name: &str) -> Option<u64> {
+    name.strip_prefix("agentmuxsrv-")?.strip_suffix(".dmp")?.split('-').next()?.parse().ok()
+}
+
+/// Delete the crash dumps in `dir` that are not among the newest `keep` or are older than `max_age_secs`
+/// at `now_secs`. Only `agentmuxsrv-<seconds>-<pid>.dmp` files are touched. Best-effort.
+fn prune_old_dumps(dir: &Path, keep: usize, max_age_secs: u64, now_secs: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut dumps: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| Some((dump_secs(&e.file_name().to_string_lossy())?, e.path())))
+        .collect();
+    dumps.sort();
+    let excess = dumps.len().saturating_sub(keep);
+    for (i, (secs, path)) in dumps.into_iter().enumerate() {
+        if i < excess || now_secs.saturating_sub(secs) > max_age_secs {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// The Unix Domain Socket one srv and its monitor talk over. Every srv has its own: a shared
@@ -93,7 +155,7 @@ fn prune_stale_sockets(dir: &std::path::Path, own_pid: u32, max_age: std::time::
 /// nobody uses would otherwise run for ever and hold the exe open.
 pub fn run_monitor(parent_pid: Option<u32>) {
     let dump_dir = dump_dir();
-    if let Err(e) = std::fs::create_dir_all(&dump_dir) {
+    if let Err(e) = make_dump_dir(&dump_dir) {
         eprintln!("[crash-monitor] failed to create dump dir {}: {}", dump_dir.display(), e);
         // Continue — create_minidump_file will fail gracefully per dump request.
     }
@@ -174,6 +236,7 @@ impl minidumper::ServerHandler for CrashDumpHandler {
         match result {
             Ok(binary) => {
                 eprintln!("[crash-monitor] dump written: {}", binary.path.display());
+                prune_old_dumps(&self.dump_dir, DUMPS_KEPT, DUMP_MAX_AGE_SECS, agentmux_common::time::now_secs_u64());
             }
             Err(e) => {
                 eprintln!("[crash-monitor] failed to write dump: {}", e);
@@ -299,9 +362,10 @@ fn connect_to_monitor_socket(dir: &std::path::Path, srv_pid: u32) -> Option<mini
 pub fn spawn_and_attach() -> Option<CrashHandlerGuard> {
     // Ensure dump directory exists before spawning the monitor.
     let dir = dump_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    let _ = make_dump_dir(&dir);
     let pid = std::process::id();
     prune_stale_sockets(&dir, pid, std::time::Duration::from_secs(24 * 3600));
+    prune_old_dumps(&dir, DUMPS_KEPT, DUMP_MAX_AGE_SECS, agentmux_common::time::now_secs_u64());
 
     let mut child = spawn_monitor(pid)?;
     let client = connect_to_monitor(&dir, pid, &mut child)?;
@@ -447,6 +511,72 @@ mod tests {
             .map(|e| e.metadata().map(|m| m.len()).unwrap_or(0))
             .max()
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn the_dumps_go_to_the_users_own_folder_one_per_instance_never_a_machine_wide_one() {
+        let base = PathBuf::from("base");
+        let a = per_user_dump_dir(Some(base.clone()), Some(std::ffi::OsStr::new(r"C:\Users\x\.agentmux\data-a")));
+        let b = per_user_dump_dir(Some(base.clone()), Some(std::ffi::OsStr::new(r"C:\Users\x\.agentmux\data-b")));
+        let a_again = per_user_dump_dir(Some(base.clone()), Some(std::ffi::OsStr::new(r"c:\users\x\.agentmux\DATA-A")));
+        assert_ne!(a, b, "pruning one instance's dumps must not touch another's");
+        assert_eq!(a, a_again, "the srv and its monitor agree on the folder (case-insensitive path)");
+        assert!(a.starts_with(base.join("CrashDumps").join("agentmuxsrv")), "{}", a.display());
+        assert!(!a.starts_with(r"C:\CrashDumps"), "not the machine-wide folder");
+        assert!(per_user_dump_dir(Some(base.clone()), None).ends_with("default"));
+        assert!(per_user_dump_dir(None, None).starts_with(std::env::temp_dir()), "no profile variable: the user's temp folder");
+    }
+
+    #[test]
+    fn the_newest_three_dumps_are_kept_and_none_lives_past_a_week() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = 20 * DUMP_MAX_AGE_SECS;
+        let make = |name: &str| std::fs::write(dir.path().join(name), b"x").unwrap();
+        // Five fresh dumps (a mix of pid and unknown), one a second past a week, one exactly a week.
+        for (i, n) in [100u64, 200, 300, 400, 500].iter().enumerate() {
+            make(&format!("agentmuxsrv-{}-{}.dmp", now - n, if i == 4 { "unknown".into() } else { (1000 + i).to_string() }));
+        }
+        make(&format!("agentmuxsrv-{}-7.dmp", now - DUMP_MAX_AGE_SECS - 1));
+        make(&format!("agentmuxsrv-{}-8.dmp", now - DUMP_MAX_AGE_SECS));
+        make("monitor-9.sock");
+        make("notes.txt");
+        make("agentmuxsrv-wedge-abc-000000000001-pid1.dmp");
+
+        prune_old_dumps(dir.path(), DUMPS_KEPT, DUMP_MAX_AGE_SECS, now);
+
+        let mut left: Vec<String> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        let mut want = vec![
+            format!("agentmuxsrv-{}-1000.dmp", now - 100),
+            format!("agentmuxsrv-{}-1001.dmp", now - 200),
+            format!("agentmuxsrv-{}-1002.dmp", now - 300),
+            "monitor-9.sock".to_string(),
+            "notes.txt".to_string(),
+            "agentmuxsrv-wedge-abc-000000000001-pid1.dmp".to_string(),
+        ];
+        want.sort();
+        assert_eq!(left, want, "the newest three stay; older dumps, the week-old ones included, go; other files stay");
+    }
+
+    #[test]
+    fn a_dump_older_than_a_week_goes_even_when_it_is_the_only_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = 20 * DUMP_MAX_AGE_SECS;
+        let old = dir.path().join(format!("agentmuxsrv-{}-1.dmp", now - DUMP_MAX_AGE_SECS - 1));
+        let fresh = dir.path().join(format!("agentmuxsrv-{}-2.dmp", now - 5));
+        std::fs::write(&old, b"x").unwrap();
+        std::fs::write(&fresh, b"x").unwrap();
+        prune_old_dumps(dir.path(), DUMPS_KEPT, DUMP_MAX_AGE_SECS, now);
+        assert!(!old.exists() && fresh.exists());
+    }
+
+    #[test]
+    fn the_dump_folder_is_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let nested = dir.path().join("CrashDumps").join("agentmuxsrv").join("abc");
+        make_dump_dir(&nested).unwrap();
+        assert!(nested.is_dir());
+        make_dump_dir(&nested).unwrap();
     }
 
     #[test]
