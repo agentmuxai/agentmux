@@ -316,12 +316,14 @@ impl Build<'_> {
 
     /// The record of this pass, as the lines appended to `output.consol`: the map, then the summary
     /// (small, so that its reader can take the file's last few KiB).
-    fn record(&self, old: &SwapBase, new_gen: &str, old_size: i64, tail: i64) -> Vec<u8> {
-        let map = Map { gen_before: old.gen.clone(), gen_after: new_gen.to_string(), runs: self.runs.clone(), byte_runs: self.byte_runs.clone() }.to_json();
+    fn record(&self, old: &SwapBase, new_gen: &str, old_size: i64, tail: &TailCopy) -> Vec<u8> {
+        let mut byte_runs = self.byte_runs.clone();
+        byte_runs.extend(tail.dropped.iter().copied());
+        let map = Map { gen_before: old.gen.clone(), gen_after: new_gen.to_string(), runs: self.runs.clone(), byte_runs }.to_json();
         let done = json!({
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
-            "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail,
+            "bytes_before": old_size, "bytes_after": self.new_size, "tail_bytes": tail.bytes,
             "lines_before": self.old_lines, "lines_after": self.new_lines,
             "dropped_fragments": self.report.stats.dropped_fragments,
             "interrupted_lines": self.report.stats.interrupted_lines,
@@ -465,7 +467,14 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     if stat.size == 0 {
         return Ok(Outcome::Empty);
     }
-    if !super::counting::ensure_counted(fs, zone, Duration::from_secs(30)) {
+    if opts.dry_run {
+        // A preview writes nothing, and counting a legacy file writes its epoch: a file with none is
+        // left for the real pass, and the report says only how big it is.
+        if old_state(fs, zone)?.is_none() {
+            report.bytes_before = stat.size;
+            return Ok(Outcome::DryRun);
+        }
+    } else if !super::counting::ensure_counted(fs, zone, Duration::from_secs(30)) {
         return Err("the file has no line count yet".to_string());
     }
     let Some((size0, gen)) = old_state(fs, zone)? else { return Err("the file has no line count".to_string()) };
@@ -546,6 +555,33 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     Ok(out)
 }
 
+/// The live tail the swap copies as it is, but through the line rule of an append: a blank line in it
+/// is not carried over, so the map says where those bytes were.
+struct TailCopy {
+    bytes: i64,
+    dropped: Vec<ByteRun>,
+}
+
+/// The blank lines of the old file's end, `base.size..old_size`, as the runs the copy leaves out. A
+/// tail the swap will not take (longer than `max_tail`, or not readable under `base.gen`) has none:
+/// the swap answers `Behind` or `Stale` and the record is not written.
+fn tail_copy(fs: &FileStore, zone: &str, base: &SwapBase, old_size: i64, opts: &Options) -> Result<TailCopy, String> {
+    let bytes = old_size - base.size;
+    let mut dropped = Vec::new();
+    if bytes > 0 && bytes <= opts.max_tail {
+        if let Some(tail) = read_old(fs, zone, &base.gen, base.size, bytes)? {
+            let mut at = base.size;
+            for raw in tail.split_inclusive(|b| *b == b'\n') {
+                if raw.ends_with(b"\n") && is_blank_line(raw) {
+                    dropped.push(ByteRun { old_at: at, old_len: raw.len() as i64, new_len: 0 });
+                }
+                at += raw.len() as i64;
+            }
+        }
+    }
+    Ok(TailCopy { bytes, dropped })
+}
+
 /// The swap with its record. The record names the new generation, which the new file already has
 /// (it was minted when the file was made), so it is read first.
 fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, old_size: i64, opts: &Options) -> Result<SwapOutcome, String> {
@@ -555,6 +591,7 @@ fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, 
         .and_then(|s| s.counted)
         .map(|c| c.gen)
         .ok_or("the built file is not counted")?;
+    let tail = tail_copy(fs, zone, base, old_size, opts)?;
     // The pane's snapshot counts lines of the old file: its position moves through the same map.
     let map = Map { gen_before: base.gen.clone(), gen_after: new_gen.clone(), runs: b.runs.clone(), byte_runs: b.byte_runs.clone() };
     let snapshot = move |bytes: &[u8]| -> Option<Vec<u8>> {
@@ -568,7 +605,7 @@ fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, 
         name: "output",
         renames: vec![SwapRename { from: NEXT_TSIDX, to: "output.tsidx" }],
         drop: vec!["output.idx"],
-        records: vec![(CONSOL, b.record(base, &new_gen, old_size, old_size - base.size))],
+        records: vec![(CONSOL, b.record(base, &new_gen, old_size, &tail))],
         rewrite: vec![(SNAPSHOT, &snapshot)],
         max_tail: opts.max_tail,
         stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),

@@ -129,6 +129,22 @@ describe("[perf] border-content", () => {
         expect(lines(warn)[0]).toContain("mid-drag catch-ups none; behind at release 0");
     });
 
+    it("takes a body whose frame went back to its held size as not behind when released before the clock ran", () => {
+        const size = { w: 400, h: 300 };
+        const el = frame(size);
+        const [dragging, setDragging] = createSignal(true);
+        const dispose = mount(dragging, el, "agent");
+        for (let i = 0; i < 6; i++) move();
+        size.w = 450;
+        observed.report!(el);
+        size.w = 400; // back where it was, and the drag ends before any catch-up runs
+        observed.report!(el);
+        vi.advanceTimersByTime(30);
+        setDragging(false);
+        dispose();
+        expect(lines(warn)[0]).toContain("mid-drag catch-ups none; behind at release 0");
+    });
+
     it("counts a body that is never held (a browser pane) as behind by nothing", () => {
         const size = { w: 400, h: 300 };
         const el = frame(size);
