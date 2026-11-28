@@ -150,6 +150,33 @@ fn a_sound_store_is_checked_at_start_and_the_check_is_repeated_on_its_timer() {
     assert_eq!(checkpointer.integrity().unwrap().problem, None);
 }
 
+/// A file that is not a database makes `quick_check` fail with an error, not return a problem row: that error is
+/// recorded as the finding, and a busy or interrupted store is not.
+#[test]
+fn a_store_that_cannot_be_read_as_a_database_is_recorded_as_damaged() {
+    use super::checkpointer::run_quick_check;
+    use std::sync::Mutex;
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("filestore.db");
+    std::fs::write(&db, vec![0x5Au8; 16384]).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let record = Mutex::new(None);
+    run_quick_check(&conn, &record);
+    let found = record.lock().unwrap().clone().expect("the failure to read is a finding, not silence");
+    assert!(found.problem.as_ref().is_some_and(|p| p.contains("cannot be read")), "{found:?}");
+    assert_eq!(found.checks, 1);
+
+    // An interrupted check is not a finding about the store.
+    let sound = tempfile::tempdir().unwrap();
+    let ok = FileStore::open_global_transcripts(&sound.path().join("filestore.db")).unwrap();
+    drop(ok);
+    let conn = rusqlite::Connection::open(sound.path().join("filestore.db")).unwrap();
+    let record = Mutex::new(None);
+    conn.get_interrupt_handle().interrupt();
+    run_quick_check(&conn, &record);
+    assert!(record.lock().unwrap().as_ref().is_none_or(|i| i.problem.is_none()), "an interrupt says nothing about damage");
+}
+
 #[test]
 fn a_store_with_a_damaged_page_is_reported_at_start_and_not_silently_trusted() {
     let dir = tempfile::tempdir().unwrap();

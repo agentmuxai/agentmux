@@ -78,19 +78,31 @@ pub(super) fn quick_check(conn: &rusqlite::Connection) -> rusqlite::Result<Optio
     Ok(if first == "ok" { None } else { Some(first) })
 }
 
-fn run_quick_check(conn: &rusqlite::Connection, record: &Mutex<Option<Integrity>>) {
+/// Does this error say the store itself is damaged (a corrupt file, or one that is not a database), rather than that it
+/// was busy, locked or interrupted? A badly damaged store makes `quick_check` fail with an error instead of returning a
+/// problem row, so that error is the finding.
+fn says_damaged(e: &rusqlite::Error) -> bool {
+    matches!(e, rusqlite::Error::SqliteFailure(f, _) if matches!(f.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase))
+}
+
+/// Record what one structural check found.
+fn record_check(record: &Mutex<Option<Integrity>>, problem: Option<String>) {
+    let mut last = record.lock().unwrap_or_else(|e| e.into_inner());
+    let checks = last.as_ref().map_or(0, |i| i.checks) + 1;
+    let at_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+    match &problem {
+        Some(problem) => tracing::error!(problem = %problem, "history store: quick_check found damage"),
+        None => tracing::debug!("history store: quick_check ok"),
+    }
+    *last = Some(Integrity { at_ms, problem, checks });
+}
+
+pub(super) fn run_quick_check(conn: &rusqlite::Connection, record: &Mutex<Option<Integrity>>) {
     match quick_check(conn) {
-        Ok(problem) => {
-            let mut last = record.lock().unwrap_or_else(|e| e.into_inner());
-            let checks = last.as_ref().map_or(0, |i| i.checks) + 1;
-            let at_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
-            match &problem {
-                Some(problem) => tracing::error!(problem = %problem, "history store: quick_check found damage"),
-                None => tracing::debug!("history store: quick_check ok"),
-            }
-            *last = Some(Integrity { at_ms, problem, checks });
-        }
-        // A busy or locked store says nothing about its health: the next time asks again.
+        Ok(problem) => record_check(record, problem),
+        // The store cannot even be read as a database: that is the damage the check exists to find.
+        Err(e) if says_damaged(&e) => record_check(record, Some(format!("the store cannot be read: {e}"))),
+        // A busy, locked or interrupted store says nothing about its health: the next time asks again.
         Err(e) => tracing::debug!(error = %e, "history store: quick_check could not run; asking again next time"),
     }
 }
@@ -140,8 +152,11 @@ impl Checkpointer {
             .spawn(move || {
                 let mut last_written: Option<SystemTime> = None;
                 let (mut wait, mut last_look) = (poll, None);
-                // At start, on this thread so the open does not wait for a scan of the whole store.
-                run_quick_check(&conn, &thread_integrity);
+                // At start, on this thread so the open does not wait for a scan of the whole store. A store
+                // that is already being dropped is not scanned.
+                if !thread_stop.load(Ordering::Relaxed) {
+                    run_quick_check(&conn, &thread_integrity);
+                }
                 let mut next_check = std::time::Instant::now() + check_every;
                 while !thread_stop.load(Ordering::Relaxed) {
                     std::thread::park_timeout(wait);
@@ -204,9 +219,14 @@ impl Checkpointer {
 impl Drop for Checkpointer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.interrupt.interrupt();
         if let Some(thread) = self.thread.take() {
-            thread.thread().unpark();
+            // SQLite drops an interrupt that arrives while no statement runs, so one that lands just before a scan
+            // starts would be lost: ask again until the thread has ended.
+            while !thread.is_finished() {
+                self.interrupt.interrupt();
+                thread.thread().unpark();
+                std::thread::sleep(Duration::from_millis(1));
+            }
             let _ = thread.join();
         }
     }
