@@ -334,6 +334,34 @@ describe("a pane's stream inbox, sliced", () => {
         expect(got).toEqual([0, 2, 3]);
     });
 
+    it("a delivery that reaches the inbox again (a tool chunk hands it on first) delivers nothing twice, and the tail stays in order", () => {
+        const got: number[] = [];
+        let inbox!: ReturnType<typeof createStreamInbox<number>>;
+        inbox = createStreamInbox<number>("blk", (n) => {
+            got.push(n);
+            clock += 1;
+            inbox.flushNow(); // withInboxFirst does this on a chunk or shell push, from inside a delivery
+        });
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        let n = 0;
+        frame();
+        while (frames.length > 0 && n++ < 50) frame();
+        expect(got).toEqual(Array.from({ length: 100 }, (_, i) => i));
+        expect(inbox.size()).toBe(0);
+    });
+
+    it("the same, handed on whole by flushNow", () => {
+        const got: number[] = [];
+        let inbox!: ReturnType<typeof createStreamInbox<number>>;
+        inbox = createStreamInbox<number>("blk", (n) => {
+            got.push(n);
+            inbox.flushNow();
+        });
+        for (let i = 0; i < 10; i++) inbox.push(i);
+        inbox.flushNow();
+        expect(got).toEqual(Array.from({ length: 10 }, (_, i) => i));
+    });
+
     it("a pane disposed in the middle of a slice hands on nothing more", () => {
         const got: number[] = [];
         let inbox!: ReturnType<typeof createStreamInbox<number>>;

@@ -111,17 +111,20 @@ export function createStreamInbox<T>(
 
     /**
      * Hands on the kept messages in order. Run by the scheduler it is given `shouldYield` and stops when the slice is
-     * used: what it parsed lands (`afterHandOn`), the rest stays kept, in order, and it returns true so the scheduler
-     * asks again in a later frame. Run by `flushNow` it has none and hands on everything.
+     * used: what it parsed lands (`afterHandOn`), the rest goes back to the head of what is kept, in order, and it returns
+     * true so the scheduler asks again in a later frame. Run by `flushNow` it has none and hands on everything.
+     * The messages being handed on are taken out of `kept` first: delivering one can reach this inbox again (a tool chunk
+     * hands the inbox on before it is queued, `withInboxFirst`), and that nested call must find nothing of this batch to
+     * deliver a second time.
      */
     function handOn(shouldYield?: () => boolean): boolean {
         if (kept.length === 0) return false;
+        const batchOfMessages = kept;
+        kept = [];
         let handed = 0;
         batch(() => {
-            // Only what was kept when this turn began: a message that arrives while it runs waits for the next turn.
-            const end = kept.length;
-            while (handed < end && !disposed) {
-                const message = kept[handed++];
+            while (handed < batchOfMessages.length && !disposed) {
+                const message = batchOfMessages[handed++];
                 try {
                     deliver(message);
                 } catch (err) {
@@ -133,11 +136,11 @@ export function createStreamInbox<T>(
                 }
                 if (shouldYield?.()) break;
             }
-            kept = disposed ? [] : kept.slice(handed);
             // What the messages produced lands in the same turn: one parse pass and one document write
             // per pane per frame, in one scheduler slot, not a second request that waits for another frame.
             afterHandOn?.();
         });
+        if (!disposed && handed < batchOfMessages.length) kept = batchOfMessages.slice(handed).concat(kept);
         noteFlushDetail(`msgs=${handed} kept=${kept.length}`);
         return kept.length > 0;
     }
