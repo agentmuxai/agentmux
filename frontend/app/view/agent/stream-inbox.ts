@@ -155,7 +155,12 @@ export function createStreamInbox<T>(
             }
             // What the messages produced lands in the same turn: one parse pass and one document write
             // per pane per frame, in one scheduler slot, not a second request that waits for another frame.
-            afterHandOn?.(shouldYield);
+            try {
+                afterHandOn?.(shouldYield);
+            } finally {
+                // A landing that throws is reported by the scheduler and ends this request: the tail still asks again.
+                if (kept.length > 0 && !disposed) requestStreamFlush(schedulerId, handOn, rate);
+            }
         });
         noteFlushDetail(`msgs=${handed} kept=${kept.length}`);
         return kept.length > 0;

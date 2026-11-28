@@ -470,6 +470,10 @@ describe("a pane's stream inbox, work queued behind its messages", () => {
         expect(errors).toHaveLength(1);
         expect(first).toBeLessThan(100);
         expect(inbox.size()).toBe(100 - first);
+        // ...and they are handed on in the end, without another message to wake the inbox
+        let n = 0;
+        while (frames.length > 0 && n++ < 50) frame();
+        expect(got).toEqual(Array.from({ length: 100 }, (_, i) => i));
     });
 
     it("gives afterHandOn the slice, so the queue it lands does not run past it", () => {
