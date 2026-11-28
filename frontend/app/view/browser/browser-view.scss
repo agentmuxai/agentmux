@@ -833,19 +833,19 @@ $browser-nav-stack-below: 388px;
 }
 
 // The faded AgentMux mark over a blank page (use-blank-logo.ts), the same mark an empty Editor shows (EmptyPaneLogo). Fills
-// .browser-placeholder like the loading overlay, so its clip lines up with the native surface. It paints no backing of its
-// own: while it shows, the view and the placeholder let go of their main-background fill (`is-blank-page`), so the hole
-// shows the pane frame's own body, which is what an empty Editor shows on every platform and theme (a fixed colour measured
-// 8, 17 or 34 against the Editor's, by platform). The page is cut out of the hole, so nothing of it bleeds through.
-.browser-view.is-blank-page,
-.browser-view.is-blank-page .browser-placeholder {
-    background: transparent;
-}
-
+// .browser-placeholder like the loading overlay, so its clip lines up with the native surface. The backing is one opaque
+// colour, because what shows through the hole is the window itself, which is black where the page paints nothing (a
+// transparent backing came out pure black in a real Linux window). It matches an empty Editor's body as measured: the main
+// background on Windows and Linux; on macOS the block colour over it, which is half-clear, stacked here to stay opaque.
 .browser-blank-logo {
     @include mixins.abs-fill;
+    background: var(--main-bg-color);
     pointer-events: none;
     overflow: hidden;
+}
+
+body.platform-darwin .browser-blank-logo {
+    background: linear-gradient(var(--block-bg-color), var(--block-bg-color)), var(--main-bg-color);
 }
 
 // Small corner badge used instead of .browser-loading-overlay once the pane

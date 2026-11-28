@@ -256,15 +256,6 @@ describe("the mark in the browser view", () => {
         expect(overlay.registered[0]()).toBe(mark());
     });
 
-    it("marks the view while it shows, so the page area is left to the pane's own body colour", () => {
-        vi.useFakeTimers();
-        const { container, setUrl } = mount("about:blank");
-        expect(container.querySelector(".browser-view.is-blank-page")).not.toBeNull();
-        setUrl("https://example.com/");
-        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
-        expect(container.querySelector(".browser-view.is-blank-page")).toBeNull();
-    });
-
     it("registers nothing on a loaded page", () => {
         mount("https://example.com/");
         expect(overlay.registered.length).toBe(0);
