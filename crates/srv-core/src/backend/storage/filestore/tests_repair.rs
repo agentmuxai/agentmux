@@ -276,6 +276,46 @@ fn a_swap_that_finished_after_a_verified_copy_erases_the_original() {
     assert!(super::erase::seen::take().iter().any(|e| e.0 == paths.pre && e.2), "the original was overwritten first");
 }
 
+// The record of the interrupted repair named the `.damaged` path the original would be kept at; once
+// recovery erases the original instead, the record must not point at a file that never existed.
+#[test]
+fn a_swap_that_finished_and_erased_the_original_clears_the_kept_path_in_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    std::fs::copy(&path, &paths.pre).unwrap();
+    let kept = paths.damaged(7);
+    let recorded = repair::Last {
+        at_ms: 11,
+        kept_as: kept.to_string_lossy().into_owned(),
+        original_verified: true,
+        rows_copied: 9,
+        before_bytes: 123,
+        ..Default::default()
+    };
+    super::reclaim::write_json(&paths.last, &recorded).unwrap();
+    repair::recover(&paths);
+    assert!(!paths.pre.exists() && !kept.exists());
+    let after = super::reclaim::read_json::<repair::Last>(&paths.last).expect("the record is still there");
+    assert_eq!(after.kept_as, "", "it names no file");
+    assert!(after.original_verified);
+    assert_eq!((after.at_ms, after.rows_copied, after.before_bytes), (11, 9, 123), "the rest of the record is as it was");
+}
+
+#[test]
+fn a_swap_that_finished_and_kept_the_original_leaves_the_kept_path_in_the_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, _) = store(dir.path());
+    let paths = Paths::for_db(&path);
+    std::fs::copy(&path, &paths.pre).unwrap();
+    let kept = paths.damaged(7);
+    let recorded = repair::Last { kept_as: kept.to_string_lossy().into_owned(), original_verified: false, rows_copied: 9, ..Default::default() };
+    super::reclaim::write_json(&paths.last, &recorded).unwrap();
+    repair::recover(&paths);
+    let after = super::reclaim::read_json::<repair::Last>(&paths.last).unwrap();
+    assert_eq!(after.kept_as, recorded.kept_as);
+}
+
 #[test]
 fn a_swap_that_finished_after_a_copy_that_lost_rows_keeps_the_original() {
     let dir = tempfile::tempdir().unwrap();
