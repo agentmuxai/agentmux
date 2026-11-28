@@ -6,6 +6,7 @@ import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { fadeOutCopy } from "@/app/element/exit-copy";
 import { useMotion } from "@/app/motion/solid";
 import { Button } from "@/element/button";
+import { PlaceText } from "@/element/PlaceLink";
 import { CloseButton } from "@/element/ui";
 import { makeIconClass } from "@/util/util";
 import clsx from "clsx";
@@ -55,6 +56,16 @@ function useToastLife(root: () => HTMLElement | undefined, blockId: string | und
         if (el) fadeOutCopy(el, "slideY", { fixed: true });
         stopScope?.(); // after the copy is made: the copy that fades out keeps the pane's colours
     });
+}
+
+/** A toast's message: the app's own string with its place links when it has one (`messageKey`), else its words as text. */
+function ToastMessage(props: { notification: NotificationType }): JSX.Element {
+    const n = props.notification;
+    return (
+        <Show when={n.message || n.messageKey}>
+            <div class="notification-message">{n.messageKey ? <PlaceText k={n.messageKey} params={n.messageParams} via="toast" /> : n.message}</div>
+        </Show>
+    );
 }
 
 const NotificationItem = ({
@@ -142,9 +153,7 @@ const NotificationItem = ({
                     <Show when={timestamp && !isBubble}>
                         <div class="notification-timestamp">{formatTimestamp(timestamp)}</div>
                     </Show>
-                    <Show when={message}>
-                        <div class="notification-message">{message}</div>
-                    </Show>
+                    <ToastMessage notification={notification} />
                     <Show when={actions && actions.length > 0}>
                         <div class="notification-actions">
                             <For each={actions}>

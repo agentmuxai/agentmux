@@ -1,0 +1,25 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../mixins.scss";
+
+// A link to a place (PlaceLink.tsx). No size of its own: the text around it sets it (R21).
+.place-link {
+    color: var(--link-color);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+
+    &:hover {
+        text-decoration-thickness: 2px;
+    }
+
+    &:focus-visible {
+        @include mixins.focus-ring;
+    }
+}
+
+// The real place, beside an agent's words that name it otherwise (R20).
+.place-link-real {
+    color: var(--secondary-text-color);
+}

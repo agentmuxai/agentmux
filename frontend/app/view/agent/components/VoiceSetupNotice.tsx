@@ -10,6 +10,8 @@
 import { Show, type JSX } from "solid-js";
 import { Button, Notice } from "@/app/element/ui";
 import { getVoiceSession, type VoiceSetupGap } from "@/app/hook/useVoiceInput";
+import { placeText } from "@/app/deeplinks/place-markup";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { t } from "@/app/i18n/i18n";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 
@@ -21,7 +23,7 @@ export function voiceSetupText(gap: Pick<VoiceSetupGap, "missing">): string {
         case "whisper-model":
             return "Local Whisper is chosen but its model file wasn't found: pick a model, or add a Groq key.";
         case "off":
-            return t("voice.setupNotice.off");
+            return placeText("voice.setupNotice.off");
         default:
             return "It needs a transcription engine: add a Groq key, or choose local Whisper.";
     }
@@ -53,7 +55,7 @@ export function VoiceSetupNotice(props: { blockId: string }): JSX.Element {
                     }
                     onDismiss={dismiss}
                 >
-                    {voiceSetupText(g())}
+                    {g().missing === "off" ? <PlaceText k="voice.setupNotice.off" via="notice" /> : voiceSetupText(g())}
                 </Notice>
             )}
         </Show>

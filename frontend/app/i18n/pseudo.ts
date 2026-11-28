@@ -12,14 +12,16 @@ const ACCENTED: Record<string, string> = {
     N: "Ñ", O: "Ó", P: "Þ", Q: "Ƣ", R: "Ŕ", S: "Š", T: "Ţ", U: "Ú", V: "Ṽ", W: "Ŵ", X: "Ẋ", Y: "Ý", Z: "Ž",
 };
 
-const PLACEHOLDER = /(\{\{[^}]*\}\})/;
+// A `{{name}}` and the markup of `Rich` and of place links (`<place to="..."/>`) pass through untouched.
+const PLACEHOLDER = /(\{\{[^}]*\}\}|<\/?(?:place|strong|code|em)\b[^>]*>)/;
+const PLACEHOLDERS = new RegExp(PLACEHOLDER.source, "g");
 
 /** `Open agent` becomes `[Ópéñ ágéñţ ~~~~]`; `{{name}}` placeholders pass through untouched. */
 export function pseudoLocalize(text: string): string {
-    const letters = text.replace(/\{\{[^}]*\}\}/g, "").replace(/[^A-Za-z]/g, "").length;
+    const letters = text.replace(PLACEHOLDERS, "").replace(/[^A-Za-z]/g, "").length;
     const body = text
         .split(PLACEHOLDER)
-        .map((piece) => (PLACEHOLDER.test(piece) ? piece : [...piece].map((ch) => ACCENTED[ch] ?? ch).join("")))
+        .map((piece) => (new RegExp(`^${PLACEHOLDER.source}$`).test(piece) ? piece : [...piece].map((ch) => ACCENTED[ch] ?? ch).join("")))
         .join("");
     return `[${body}${" ~".repeat(Math.ceil(letters * 0.3 / 2))}]`;
 }

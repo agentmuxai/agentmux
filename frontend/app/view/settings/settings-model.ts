@@ -167,7 +167,8 @@ export class SettingsViewModel {
     /** Which click of the cog asked (`settings:kanban-ask`): a second click on the same board is a new ask. */
     kanbanAsk: () => number;
     /** A setting row a link asked for (`settings:reveal`, its id) and which ask it was (`settings:reveal-ask`). */
-    revealRequest: () => { id: string; ask: number } | null;
+    /** A link's setting row to reveal; `focus` when the person's own click asked for it (G13). */
+    revealRequest: () => { id: string; ask: number; focus: boolean } | null;
     /** Clears the ask once the row is shown, so a remount does not show it again. */
     clearReveal: () => void;
 
@@ -213,9 +214,10 @@ export class SettingsViewModel {
         this.revealRequest = () => {
             const id = block?.meta()?.["settings:reveal"];
             const ask = block?.meta()?.["settings:reveal-ask"];
-            return typeof id === "string" && id ? { id, ask: typeof ask === "number" ? ask : 0 } : null;
+            const focus = block?.meta()?.["deeplink:focus"] === true;
+            return typeof id === "string" && id ? { id, ask: typeof ask === "number" ? ask : 0, focus } : null;
         };
-        this.clearReveal = () => void block?.setMeta({ "settings:reveal": null, "settings:reveal-ask": null });
+        this.clearReveal = () => void block?.setMeta({ "settings:reveal": null, "settings:reveal-ask": null, "deeplink:focus": null });
         const [query, setQuery] = createSignal("");
         this.query = query;
         this.setQuery = setQuery;

@@ -48,8 +48,10 @@ describe("VoiceSetupNotice", () => {
         render(() => <VoiceSetupNotice blockId="blk" />);
         const text = screen.getByRole("status").textContent;
         expect(text).toContain("Voice input is turned off");
-        expect(text).toContain("Turn it on in Settings > Recording");
+        expect(text).toContain("Turn it on in Settings › Recording");
         expect(text).not.toContain("isn't set up");
+        // The place is a link to the switch itself (R17).
+        expect(screen.getByRole("link", { name: "Settings › Recording" }).getAttribute("href")).toBe("agentmux://settings/recording#recording.enable_voice_input");
         expect(screen.getByRole("button", { name: "Open Recording settings" })).toBeTruthy();
     });
 

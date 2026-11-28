@@ -227,6 +227,19 @@ describe("the Vault pane", () => {
         expect(blockMeta()["vault:entry-link"]).toBeNull();
     });
 
+    it("holds the linked row in the link's outline, and gives it focus only when the person's own click asked (D10, G13)", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef", "deeplink:focus": true });
+        const { container } = renderVault();
+        const row = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(row);
+        expect(blockMeta()["deeplink:focus"]).toBeNull();
+    });
+
     it("leaves the Vault as it is for a link id no entry has, once a fresh list lacks it too", async () => {
         setBlockMeta({ "vault:entry-link": "e_ffffffffffffffff" });
         renderVault();
