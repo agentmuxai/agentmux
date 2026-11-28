@@ -79,7 +79,7 @@ pub const SETTLED_MS: u64 = 10 * 60 * 1000;
 
 struct Settled {
     identity: String,
-    /// The pin it was for, whatever the change.
+    /// What the yes or no was for: the change, the pin, the agent that asked and the key or install it named.
     pin: String,
     outcome: Outcome,
     at_ms: u64,
@@ -101,18 +101,30 @@ pub fn asks() -> &'static Asks {
     ASKS.get_or_init(Asks::default)
 }
 
-/// The change an ask is for, by what the person is shown: the same change asked again is the same ask.
+/// The change an ask is for, by what the person is shown and who asks: the same agent asking the same change again is the
+/// same ask, and another agent's ask for it is its own, in its own pane.
 fn identity(ask: &PinAsk) -> String {
-    [&ask.change, &ask.kind, &ask.agent_id, &ask.channel, &ask.from, &ask.to].map(String::as_str).join("\u{1f}")
+    [&ask.change, &ask.kind, &ask.agent_id, &ask.channel, &ask.from, &ask.to, &ask.asker_id].map(String::as_str).join("\u{1f}")
 }
 
-/// The pin an ask is about, whatever the change: one ask waits for a pin at a time.
-fn pin_key(change: &str, kind: &str, agent_id: &str, channel: &str) -> String {
-    [change, kind, agent_id, channel].join("\u{1f}")
+/// What a yes was for, as the agent that asked can say it again: the change, the pin, the asker, and the key or install it named
+/// (the refused one for a move, the pinned one for a forget). Another agent, or the same one naming something else, does not match.
+fn allowed_key(change: &str, kind: &str, agent_id: &str, channel: &str, asker_id: &str, named: &str) -> String {
+    [change, kind, agent_id, channel, asker_id, named].join("\u{1f}")
 }
 
-fn same_pin(a: &PinAsk, b: &PinAsk) -> bool {
-    a.kind == b.kind && a.agent_id == b.agent_id && a.channel == b.channel
+/// What `ask` was shown as the thing named: where an agent says what it saw (`expect`).
+fn named_by(ask: &PinAsk) -> &str {
+    if ask.change == "move" {
+        &ask.to
+    } else {
+        &ask.from
+    }
+}
+
+/// One ask waits for a pin from one agent at a time: the same agent asking another change for it replaces its own ask.
+fn same_pin_and_asker(a: &PinAsk, b: &PinAsk) -> bool {
+    a.kind == b.kind && a.agent_id == b.agent_id && a.channel == b.channel && a.asker_id == b.asker_id
 }
 
 impl Asks {
@@ -121,7 +133,7 @@ impl Asks {
         let (kept, ended): (Vec<_>, Vec<_>) = std::mem::take(&mut state.open).into_iter().partition(|ask| now_ms.saturating_sub(ask.requested_ms) < OPEN_MS);
         state.open = kept;
         for ask in ended {
-            state.settled.push(Settled { identity: identity(&ask), pin: pin_key(&ask.change, &ask.kind, &ask.agent_id, &ask.channel), outcome: Outcome::Expired, at_ms: ask.requested_ms.saturating_add(OPEN_MS) });
+            state.settled.push(Settled { identity: identity(&ask), pin: allowed_key(&ask.change, &ask.kind, &ask.agent_id, &ask.channel, &ask.asker_id, named_by(&ask)), outcome: Outcome::Expired, at_ms: ask.requested_ms.saturating_add(OPEN_MS) });
         }
         state.settled.retain(|s| now_ms.saturating_sub(s.at_ms) < SETTLED_MS);
         state
@@ -144,7 +156,7 @@ impl Asks {
         if let Some(kept) = state.open.iter().find(|k| identity(k) == id) {
             return Asked::Waiting { ask: kept.clone(), new: false };
         }
-        state.open.retain(|k| !same_pin(k, &ask));
+        state.open.retain(|k| !same_pin_and_asker(k, &ask));
         if state.open.len() >= MAX_OPEN {
             state.open.remove(0);
         }
@@ -169,13 +181,13 @@ impl Asks {
         let mut state = self.lock(now_ms);
         let id = identity(ask);
         state.settled.retain(|s| s.identity != id);
-        state.settled.push(Settled { identity: id, pin: pin_key(&ask.change, &ask.kind, &ask.agent_id, &ask.channel), outcome, at_ms: now_ms });
+        state.settled.push(Settled { identity: id, pin: allowed_key(&ask.change, &ask.kind, &ask.agent_id, &ask.channel, &ask.asker_id, named_by(ask)), outcome, at_ms: now_ms });
     }
 
     /// How long ago the person allowed this kind of change for this pin, when they did within [`SETTLED_MS`]: what an agent
     /// asking again is told once the pin has moved and there is nothing left to ask about.
-    pub fn allowed_ago_ms(&self, change: &str, kind: &str, agent_id: &str, channel: &str, now_ms: u64) -> Option<u64> {
-        let pin = pin_key(change, kind, agent_id, channel);
+    pub fn allowed_ago_ms(&self, change: &str, kind: &str, agent_id: &str, channel: &str, asker_id: &str, named: &str, now_ms: u64) -> Option<u64> {
+        let pin = allowed_key(change, kind, agent_id, channel, asker_id, named);
         self.lock(now_ms).settled.iter().filter(|s| s.pin == pin && s.outcome == Outcome::Allowed).map(|s| now_ms.saturating_sub(s.at_ms)).min()
     }
 
@@ -278,13 +290,39 @@ mod tests {
     #[test]
     fn an_agent_asking_again_after_a_yes_is_told_how_long_ago() {
         let asks = Asks::default();
-        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", 0), None);
+        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", "fenn", "f2", 0), None);
         asks.ask(ask("a", "move", "f1", "f2", 0), 0);
         let taken = asks.take("a", 5).unwrap();
         asks.settle(&taken, Outcome::Allowed, 5);
-        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", 65), Some(60));
-        assert_eq!(asks.allowed_ago_ms("forget", "lan", "opaz", "", 65), None, "a yes to a move is not a yes to a forget");
-        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", 5 + SETTLED_MS), None, "and it is forgotten after a while");
+        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", "fenn", "f2", 65), Some(60));
+        assert_eq!(asks.allowed_ago_ms("forget", "lan", "opaz", "", "fenn", "f1", 65), None, "a yes to a move is not a yes to a forget");
+        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", "fenn", "f3", 65), None, "nor is it a yes to another key than the one allowed");
+        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", "someone-else", "f2", 65), None, "nor is it told to another agent");
+        assert_eq!(asks.allowed_ago_ms("move", "lan", "opaz", "", "fenn", "f2", 5 + SETTLED_MS), None, "and it is forgotten after a while");
+    }
+
+    #[test]
+    fn two_agents_asking_the_same_change_each_have_their_own_ask_in_their_own_pane() {
+        let asks = Asks::default();
+        asks.ask(ask("a", "move", "f1", "f2", 0), 0);
+        let mut other = ask("b", "move", "f1", "f2", 1);
+        other.asker_id = "korp".into();
+        other.agent = "Korp".into();
+        other.block_id = "b2".into();
+        let Asked::Waiting { ask: second, new } = asks.ask(other.clone(), 1) else { panic!("waiting") };
+        assert!(new, "it is not told it is the first agent's ask");
+        assert_eq!((second.id.as_str(), second.block_id.as_str()), ("b", "b2"));
+        assert_eq!(asks.list(1).len(), 2);
+        // The first agent's no is not the second agent's.
+        let first = asks.take("a", 2).unwrap();
+        asks.settle(&first, Outcome::Declined, 2);
+        assert!(matches!(asks.ask(other, 3), Asked::Waiting { new: false, .. }), "the second agent's ask still waits and is not declined");
+        // One agent replacing its own ask leaves the other agents' alone.
+        let mut forget = ask("c", "forget", "f1", "", 4);
+        forget.asker_id = "korp".into();
+        asks.ask(forget, 4);
+        let waiting: Vec<_> = asks.list(4).into_iter().map(|a| a.id).collect();
+        assert_eq!(waiting, vec!["c".to_string()]);
     }
 
     #[test]

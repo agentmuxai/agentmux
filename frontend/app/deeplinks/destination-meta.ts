@@ -21,6 +21,8 @@ export const DEST_META = {
     settingsRevealAsk: "settings:reveal-ask",
     vaultRequest: "vault:request",
     vaultEntryLink: "vault:entry-link",
+    /** One-shot, beside a reveal: the open was the person's own, so the revealed place takes focus (G13). Cleared with the reveal. */
+    placeFocus: "deeplink:focus",
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",

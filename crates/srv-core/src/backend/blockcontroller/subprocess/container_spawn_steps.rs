@@ -578,7 +578,7 @@ impl Turn {
         let s = String::from_utf8_lossy(message);
         for line in s.lines() {
             if !line.trim().is_empty() {
-                tracing::info!(block_id = %block_id, stderr = %line, "container exec stderr");
+                crate::backend::blockcontroller::stderr_log::log_stderr_line(block_id, "container exec", line, false);
                 // Retain the last ~40 non-empty lines for classification
                 // (mirrors host_spawn.rs's stderr_tail cap).
                 stderr_tail.push(line.to_string());

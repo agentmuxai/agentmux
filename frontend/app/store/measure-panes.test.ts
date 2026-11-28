@@ -31,8 +31,18 @@ describe("liveSizeOf", () => {
         document.body.innerHTML = '<div data-blockid="b-1"></div>';
         const frame = document.querySelector("[data-blockid]") as HTMLElement;
         frame.getBoundingClientRect = () => ({ width: 321, height: 123 }) as DOMRect;
+        frame.checkVisibility = () => true;
 
         expect(liveSizeOf("b-1")).toEqual({ width: 321, height: 123 });
         expect(liveSizeOf("b-2")).toBeNull();
+    });
+
+    it("answers null for a frame the window keeps laid out but hides (an inactive keep-alive tab)", () => {
+        document.body.innerHTML = '<div data-blockid="b-1"></div>';
+        const frame = document.querySelector("[data-blockid]") as HTMLElement;
+        frame.getBoundingClientRect = () => ({ width: 321, height: 123 }) as DOMRect;
+        frame.checkVisibility = () => false;
+
+        expect(liveSizeOf("b-1")).toBeNull();
     });
 });

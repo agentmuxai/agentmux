@@ -702,7 +702,7 @@ pub fn promote_pane_pool_window(
         // it can be runtime-verified. The equivalent re-key + payload
         // `windowLabel` should be applied here (via `post_promote_pane_pool_window`)
         // as a follow-up on macOS/Linux.
-        let _ = (parent_hwnd, activate); // unused on non-Windows: CEF Views' show() activates (SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §8)
+        let _ = parent_hwnd; // unused on non-Windows; `activate: false` hands the foreground back on Linux (`ui_tasks::floater_focus`)
         let _ = snapshot; // Windows only for now (phase 3.1)
         let dispatch = state.host_dispatch(
             crate::reducer::HostCommand::PopAndPromoteFrontPanePoolWindow,
@@ -729,7 +729,7 @@ pub fn promote_pane_pool_window(
         }
 
         crate::ui_tasks::post_promote_pane_pool_window(
-            state, &label, pane_id, workspace_id, x, y, width, height,
+            state, &label, pane_id, workspace_id, x, y, width, height, activate,
         );
         defer_pane_pool_refill(state, &label);
 

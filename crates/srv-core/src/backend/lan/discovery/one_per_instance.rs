@@ -105,6 +105,22 @@ fn better(a: &LanInstance, b: &LanInstance) -> bool {
     key(a) < key(b)
 }
 
+/// The facts about a machine that an entry with blank TXT data lacks: its host name, channel and operating
+/// system. They belong to the machine at an address, not to a release, so an entry that replaces another at
+/// the same address and port keeps what the old one knew. The version, build and key are the release's and
+/// the install's, and are never copied: a newer entry's blank is the peer's word, not a gap.
+fn keep_known_machine(winner: &mut LanInstance, from: &LanInstance) {
+    if winner.hostname.trim().is_empty() {
+        winner.hostname = from.hostname.clone();
+    }
+    if winner.channel.is_empty() {
+        winner.channel = from.channel.clone();
+    }
+    if winner.os.is_empty() {
+        winner.os = from.os.clone();
+    }
+}
+
 /// Removes from the table every entry that another entry at the same address and port has replaced: one this
 /// machine last reached before the other was reached, so a stale entry is not kept alive by the probe answers
 /// its successor's address gets. An entry never reached is never removed (a peer that has just come back is
@@ -115,8 +131,22 @@ pub(super) fn drop_superseded(instances: &mut std::collections::HashMap<String, 
         let at = newest.entry((inst.address.clone(), inst.port)).or_default();
         *at = (*at).max(inst.last_polled_ok);
     }
+    // What a replaced entry knew about the machine: a replacement that came with blank TXT data keeps the host name,
+    // so a host named in a remote operation still resolves. The most recently heard from entry with a name is the one read.
+    let mut known: std::collections::HashMap<(String, u16), LanInstance> = std::collections::HashMap::new();
+    for inst in instances.values().filter(|i| !i.address.is_empty() && !i.hostname.trim().is_empty()) {
+        let slot = known.entry((inst.address.clone(), inst.port)).or_insert_with(|| inst.clone());
+        if inst.last_seen > slot.last_seen {
+            *slot = inst.clone();
+        }
+    }
     let before = instances.len();
     instances.retain(|_, i| i.last_polled_ok == 0 || i.address.is_empty() || i.last_polled_ok >= newest[&(i.address.clone(), i.port)]);
+    for inst in instances.values_mut().filter(|i| !i.address.is_empty()) {
+        if let Some(old) = known.get(&(inst.address.clone(), inst.port)) {
+            keep_known_machine(inst, old);
+        }
+    }
     instances.len() != before
 }
 
@@ -125,8 +155,20 @@ pub fn one_per_instance(peers: Vec<LanInstance>) -> Vec<LanInstance> {
     let mut out: Vec<LanInstance> = Vec::with_capacity(peers.len());
     for peer in peers {
         match out.iter().position(|kept| same_instance(kept, &peer)) {
-            Some(i) if better(&peer, &out[i]) => out[i] = peer,
-            Some(_) => {}
+            Some(i) if better(&peer, &out[i]) => {
+                let mut winner = peer;
+                if same_endpoint(&winner, &out[i]) {
+                    keep_known_machine(&mut winner, &out[i]);
+                }
+                out[i] = winner;
+            }
+            Some(i) => {
+                if same_endpoint(&out[i], &peer) {
+                    let mut winner = out[i].clone();
+                    keep_known_machine(&mut winner, &peer);
+                    out[i] = winner;
+                }
+            }
             None => out.push(peer),
         }
     }
@@ -334,6 +376,60 @@ mod tests {
         table.get_mut("new").unwrap().last_polled_ok = 1_000;
         assert!(drop_superseded(&mut table));
         assert_eq!(table.keys().collect::<Vec<_>>(), ["new"]);
+    }
+
+    /// The reachable entry at an address resolved with blank TXT data (no host name, channel or system), and the older entry that
+    /// knew them is the one that is dropped or passed over.
+    fn blank_current_and_named_old() -> (LanInstance, LanInstance) {
+        let (mut old, mut blank) = left_behind_and_current();
+        old.os = "linux".into();
+        blank.hostname.clear();
+        blank.channel.clear();
+        blank.os.clear();
+        blank.version.clear();
+        (old, blank)
+    }
+
+    #[test]
+    fn a_reachable_entry_with_blank_text_keeps_the_host_name_of_the_entry_it_replaces_in_the_listing() {
+        let (old, blank) = blank_current_and_named_old();
+        for order in [vec![old.clone(), blank.clone()], vec![blank.clone(), old.clone()]] {
+            let listed = one_per_instance(order);
+            assert_eq!(listed.len(), 1, "{listed:?}");
+            assert_eq!(listed[0].last_polled_ok, 900, "the entry this machine can reach is the one shown");
+            assert_eq!((listed[0].hostname.as_str(), listed[0].channel.as_str(), listed[0].os.as_str()), ("charlie", "local-main-aaaaaa-00000000", "linux"));
+            assert_eq!(listed[0].version, "", "a release's version is not carried across: blank is the peer's word");
+            assert_eq!(listed[0].auth_key, "new-key", "nor is its key");
+        }
+    }
+
+    #[test]
+    fn pruning_the_older_entry_leaves_the_survivor_with_the_name_it_knew() {
+        let (old, blank) = blank_current_and_named_old();
+        let mut table = std::collections::HashMap::new();
+        table.insert("old".to_string(), old);
+        table.insert("blank".to_string(), blank);
+        assert!(drop_superseded(&mut table));
+        assert_eq!(table.keys().collect::<Vec<_>>(), ["blank"]);
+        assert_eq!(table["blank"].hostname, "charlie", "a host named in a remote operation still resolves");
+        assert_eq!((table["blank"].channel.as_str(), table["blank"].os.as_str()), ("local-main-aaaaaa-00000000", "linux"));
+        assert_eq!(table["blank"].version, "");
+    }
+
+    #[test]
+    fn a_blank_entry_at_another_port_or_address_takes_nothing_from_the_named_one() {
+        let (old, mut blank) = blank_current_and_named_old();
+        blank.port = 29701;
+        let mut table = std::collections::HashMap::new();
+        table.insert("old".to_string(), old);
+        table.insert("blank".to_string(), blank);
+        assert!(!drop_superseded(&mut table));
+        assert_eq!(table["blank"].hostname, "", "another port is another instance");
+        let (old, mut blank) = blank_current_and_named_old();
+        blank.address = "198.51.100.99".into();
+        let listed = one_per_instance(vec![old, blank]);
+        assert_eq!(listed.len(), 2, "no shared address and different keys: two instances, each as it said");
+        assert!(listed.iter().any(|p| p.hostname.is_empty()));
     }
 
     #[test]
