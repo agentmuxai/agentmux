@@ -589,6 +589,17 @@
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "history:sessionfilesweep": false,
 
+    // Rewrite each agent's saved conversation into its compact form in the background (the
+    // streaming fragments are removed; every other line is kept byte for byte), one file at a
+    // time, never editing the old file in place. Off until the history changes have soaked. See
+    // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 9.
+    // "history:compactmigrate": false,
+
+    // Run the compact-form rewrite as a check only: read every agent's saved conversation, plan
+    // and verify the result, write nothing, and log counts. Runs without
+    // history:compactmigrate.
+    // "history:compactmigratedryrun": false,
+
     // Agent CLIs to run from your own copy on PATH instead of the one AgentMux installs and
     // pins, by provider id (for example goose). Off for every CLI by default: AgentMux runs
     // only its own copy and never touches yours. Set it from a CLI's row in Toolchain (Use the

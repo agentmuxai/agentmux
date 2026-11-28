@@ -51,6 +51,9 @@ pub struct Options {
     pub pause: Duration,
     /// How many times a swap that found the old file moved on is tried again before the pass gives up.
     pub swap_attempts: u32,
+    /// A half-built file written to within this many ms belongs to a pass that is still running (in
+    /// another srv on the same store); an older one is a crash's leftover and is discarded.
+    pub busy_ms: i64,
 }
 
 impl Default for Options {
@@ -62,6 +65,7 @@ impl Default for Options {
             dry_run: false,
             pause: Duration::from_millis(50),
             swap_attempts: 5,
+            busy_ms: 10 * 60 * 1000,
         }
     }
 }
@@ -84,7 +88,10 @@ pub enum Outcome {
     Failed(String),
     /// Asked to stop; the half-built file was thrown away.
     Stopped,
+    /// Another pass (another srv on the same store) is building this zone's file now.
+    Busy,
 }
+
 
 /// Counts for one zone. No content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,14 +361,53 @@ pub fn migrate_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &Atom
         Ok(o) => o,
         Err(e) => Outcome::Failed(e),
     };
-    if !opts.dry_run && !matches!(report.outcome, Outcome::Swapped { .. } | Outcome::Empty | Outcome::AlreadyCompact) {
+    if !opts.dry_run && !matches!(report.outcome, Outcome::Swapped { .. } | Outcome::Empty | Outcome::AlreadyCompact | Outcome::Busy) {
         discard(fs, zone);
     }
     report
 }
 
+/// The next window of the old file: whole lines, ending at the last turn boundary in what was read.
+/// It grows until it holds one or reaches the end of the file; the end of the file with none is a
+/// reply in progress (`false`).
+fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, opts: &Options) -> Result<(Vec<u8>, bool), String> {
+    let mut want = opts.window_bytes.min(remaining);
+    loop {
+        if want == 0 {
+            return Ok((Vec::new(), false));
+        }
+        let bytes = read_old(fs, zone, gen, pos, want)?.ok_or("the file changed while it was read")?;
+        let whole_len = bytes.iter().rposition(|c| *c == b'
+').map_or(0, |p| p + 1);
+        let text = std::str::from_utf8(&bytes[..whole_len]).map_err(|e| format!("window at byte {pos}: not UTF-8 ({e})"))?;
+        let (mut cut, mut at) = (None, 0usize);
+        for raw in text.split_inclusive('
+') {
+            at += raw.len();
+            if compact::is_turn_boundary(raw.trim_end_matches('
+')) {
+                cut = Some(at);
+            }
+        }
+        if let Some(cut) = cut {
+            return Ok((bytes[..cut].to_vec(), true));
+        }
+        if want >= remaining {
+            return Ok((bytes[..whole_len].to_vec(), false));
+        }
+        if want >= opts.max_window_bytes {
+            return Err(format!("no turn boundary within {want} bytes after byte {pos}"));
+        }
+        want = (want * 2).min(remaining).min(opts.max_window_bytes);
+    }
+}
+
 fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report) -> Result<Outcome, String> {
     if !opts.dry_run {
+        let building = fs.stat(zone, NEXT).map_err(|e| format!("stat: {e}"))?;
+        if building.is_some_and(|f| agentmux_common::time::now_ms() - f.modts < opts.busy_ms) {
+            return Ok(Outcome::Busy);
+        }
         discard(fs, zone);
     }
     let Some(stat) = fs.stat(zone, "output").map_err(|e| format!("stat: {e}"))? else { return Ok(Outcome::Empty) };
@@ -406,34 +452,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
             break Outcome::Stale;
         }
         let remaining = size - b.pos;
-        // One window: whole lines, ending at the last turn boundary in what was read. It grows until
-        // it holds one or reaches the end of the file; the end of the file with none is a reply in progress.
-        let mut want = opts.window_bytes.min(remaining);
-        let (chunk, has_boundary) = loop {
-            if want == 0 {
-                break (Vec::new(), false);
-            }
-            let bytes = read_old(fs, zone, &b.gen, b.pos, want)?.ok_or("the file changed while it was read")?;
-            let whole_len = bytes.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
-            let text = std::str::from_utf8(&bytes[..whole_len]).map_err(|e| format!("window at byte {}: not UTF-8 ({e})", b.pos))?;
-            let (mut cut, mut at) = (None, 0usize);
-            for raw in text.split_inclusive('\n') {
-                at += raw.len();
-                if compact::is_turn_boundary(raw.trim_end_matches('\n')) {
-                    cut = Some(at);
-                }
-            }
-            if let Some(cut) = cut {
-                break (bytes[..cut].to_vec(), true);
-            }
-            if want >= remaining {
-                break (bytes[..whole_len].to_vec(), false);
-            }
-            if want >= opts.max_window_bytes {
-                return Err(format!("no turn boundary within {want} bytes after byte {}", b.pos));
-            }
-            want = (want * 2).min(remaining).min(opts.max_window_bytes);
-        };
+        let (chunk, has_boundary) = next_window(fs, zone, &b.gen, b.pos, remaining, opts)?;
         if !has_boundary && remaining <= opts.max_tail {
             // Everything that holds a finished turn is read: what is left is the live window.
             if opts.dry_run {

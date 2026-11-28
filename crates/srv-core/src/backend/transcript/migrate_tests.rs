@@ -265,7 +265,12 @@ fn a_leftover_half_built_file_from_a_crash_is_discarded() {
     let fs = store(&old_transcript(2));
     fs.make_file(ZONE, NEXT, FileMeta::new(), FileOpts::default()).unwrap();
     fs.append_lines(ZONE, NEXT, b"{\"type\":\"user\",\"half\":true}\n").unwrap();
-    migrate_zone(&fs, ZONE, &quick(), &never());
+    // Written to a moment ago: another pass is building it, and this one leaves it alone.
+    assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Busy);
+    assert!(text(&fs, NEXT).contains("half"));
+    // Untouched for longer than a pass takes between two windows: a crash's leftover.
+    let report = migrate_zone(&fs, ZONE, &Options { busy_ms: 0, ..quick() }, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
     assert!(!text(&fs, "output").contains("half"));
     assert!(!exists(&fs, NEXT));
 }
