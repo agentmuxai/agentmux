@@ -57,6 +57,19 @@ pub fn erase_file(path: &Path) -> std::io::Result<()> {
     std::fs::remove_file(path)
 }
 
+/// Flush `path` to the disk, and where the platform allows it the folder holding it (so the file's
+/// name is durable too). The caller does this to a replacement **before** it destroys what the
+/// replacement replaces: a power loss must never find the original zeroed and the replacement not yet
+/// on the disk. On Windows the folder cannot be opened for a flush; the file's own flush is what it gets.
+pub fn sync_to_disk(path: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(path)?.sync_all()?;
+    #[cfg(unix)]
+    if let Some(dir) = path.parent() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
 /// Erase `path` and its `-wal` and `-shm` files. It never fails the caller: a file that cannot be
 /// overwritten is still unlinked, which is what these call sites did before (the bytes then stay in
 /// free space until reused), and the refusal is logged.

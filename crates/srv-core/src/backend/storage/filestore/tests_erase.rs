@@ -3,7 +3,7 @@
 
 //! Overwrite-then-unlink of whole copies (`erase.rs`).
 
-use super::{erase_database, erase_file, seen};
+use super::{erase_database, erase_file, seen, sync_to_disk};
 
 fn secret(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i % 251) as u8 | 1).collect()
@@ -90,4 +90,14 @@ fn a_link_is_unlinked_and_the_file_it_points_at_is_not_touched() {
     assert!(!link.exists() && target.exists());
     assert_eq!(std::fs::read(&target).unwrap(), secret(5000));
     assert!(seen::take().is_empty());
+}
+
+#[test]
+fn a_file_is_flushed_and_a_missing_one_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept.db");
+    std::fs::write(&path, secret(1000)).unwrap();
+    sync_to_disk(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), secret(1000), "flushing changes nothing");
+    assert!(sync_to_disk(&dir.path().join("missing.db")).is_err());
 }

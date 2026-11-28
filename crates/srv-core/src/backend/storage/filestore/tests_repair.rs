@@ -218,10 +218,16 @@ fn put_original(paths: &Paths) {
     std::fs::write(super::reclaim::sidecar(&paths.pre, "-wal"), vec![0xCDu8; 9_000]).unwrap();
 }
 
+fn put_rebuilt(paths: &Paths) {
+    let c = rusqlite::Connection::open(&paths.db).unwrap();
+    c.execute_batch("CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT); INSERT INTO t(b) VALUES ('x');").unwrap();
+}
+
 #[test]
 fn an_original_whose_rows_were_all_copied_is_overwritten_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    put_rebuilt(&paths);
     put_original(&paths);
     let kept = paths.damaged(5);
     super::erase::seen::take();
@@ -324,4 +330,17 @@ fn a_swap_that_finished_after_a_copy_that_was_not_verified_keeps_the_original() 
     super::reclaim::write_json(&paths.last, &repair::Last { rows_copied: 9, rows_lost: 0, original_verified: false, ..Default::default() }).unwrap();
     repair::recover(&paths);
     assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".damaged-")));
+}
+
+#[test]
+fn a_verified_original_is_kept_when_the_rebuilt_store_cannot_be_flushed() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::for_db(&dir.path().join("filestore.db"));
+    // No rebuilt store at `paths.db`: nothing to make durable, so the original must not be destroyed.
+    put_original(&paths);
+    let kept = paths.damaged(5);
+    super::erase::seen::take();
+    assert_eq!(repair::settle_original(&paths, &kept, true), repair::Settled::Kept(kept.clone()));
+    assert_eq!(std::fs::read(&kept).unwrap(), vec![0xABu8; 70_000]);
+    assert!(super::erase::seen::take().is_empty(), "nothing was overwritten");
 }
