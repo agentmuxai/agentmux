@@ -832,6 +832,16 @@ $browser-nav-stack-below: 388px;
     }
 }
 
+// The faded AgentMux mark over a blank page (use-blank-logo.ts), the same mark an empty Editor shows (EmptyPaneLogo). Fills
+// .browser-placeholder like the loading overlay, so its pane-overlay-auto.ts clip lines up with the native surface, and uses
+// the same opaque pane colour: a translucent one would let the surface's own white page bleed through.
+.browser-blank-logo {
+    @include mixins.abs-fill;
+    background-color: rgb(from var(--block-bg-color) r g b);
+    pointer-events: none;
+    overflow: hidden;
+}
+
 // Small corner badge used instead of .browser-loading-overlay once the pane
 // has already painted real content once (layer 2,
 // SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md — see
