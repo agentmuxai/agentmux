@@ -61,8 +61,8 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
     return (
         <section class="vault-request-card" aria-label={title()} data-testid="pin-ask-card">
             <h3 class="vault-request-card-title">{title()}</h3>
+            {/* What changes comes first and the explanation after it: in a short pane the body scrolls, and Allow stays in view. */}
             <div class="vault-request-card-body">
-                <p class="warden-manager-dim">{t("pinAsk.intro", { what: what() })}</p>
                 <p data-testid="pin-ask-now">
                     <strong>{t("pinAsk.now")}:</strong> {trusted(ask(), ask().from, ask().from_install)}
                 </p>
@@ -76,6 +76,7 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
                         : t("pinAsk.effectForget", { name: ask().agent_id, what: what() })}
                 </p>
                 <p data-testid="pin-ask-reason">{t("pinAsk.reason", { agent: ask().agent, reason: ask().reason })}</p>
+                <p class="warden-manager-dim">{t("pinAsk.intro", { what: what() })}</p>
                 <p class="warden-manager-dim">{t("pinAsk.hint")}</p>
                 <Show when={error()}>
                     <p role="alert">{error()}</p>
