@@ -450,6 +450,13 @@ export class TranscriptCursor {
             return;
         }
         const b = this.batch;
+        // Records with no position (the fragments of a reply in progress, which the store keeps in a live file and
+        // the feed carries with none) follow each other in the batch as they arrived: there is nothing to number, and
+        // one parse of a burst costs far less than one per event. A record with a position never joins them.
+        if (b && !b.from && !from && b.text.endsWith("\n")) {
+            b.text += text;
+            return;
+        }
         // Joins the waiting records only when it starts exactly where they end, line by line, so the parser numbers
         // every line as it would have if each event had come alone.
         if (
