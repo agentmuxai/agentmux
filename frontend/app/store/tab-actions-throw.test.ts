@@ -38,6 +38,7 @@ vi.mock("./tab-reveal", () => ({
     logUngatedReveal: () => {},
     tabWasShown: () => false,
     whenGateLifted: (fn: () => void) => fn(),
+    tabSwitching: () => false,
 }));
 
 import { createMemo, createRoot } from "solid-js";
