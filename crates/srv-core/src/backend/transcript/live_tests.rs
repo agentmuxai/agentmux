@@ -232,16 +232,21 @@ fn archiving_after_a_kill_keeps_the_leftover_with_its_own_conversation() {
 }
 
 #[test]
-fn a_cut_off_reply_the_shared_zone_failed_to_keep_is_recovered_from_the_other_copy() {
+fn a_cut_off_reply_of_a_writer_with_only_the_blocks_own_copy_is_recovered_from_it() {
+    // A writer fenced out of the agent's record passes no shared zone: the block's own files are all it has,
+    // and a defined agent's other writes (one shared copy) leave no second copy to recover from.
     let e = env("blk-10");
+    let write = |l: String| append_transcript(None, "blk-10", format!("{l}
+").as_bytes(), Some(&e.fs), None, true, None);
     for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "kept only in the block's copy")] {
-        e.write(None, &[l]);
+        write(l);
     }
-    e.gfs.delete_file(ZONE, LIVE_FILE).unwrap(); // the shared zone's live write had failed
     forget("blk-10");
-    e.write(None, &[init()]);
-    assert_eq!(kinds(&e.output()), vec!["user", "assistant", "system"]);
-    assert!(e.output().contains("kept only in the block's copy"));
+    write(init());
+    let held = e.text(&e.fs, "blk-10", "output").unwrap_or_default();
+    assert_eq!(kinds(&held), vec!["user", "assistant", "system"]);
+    assert!(held.contains("kept only in the block's copy"));
+    assert!(e.text(&e.gfs, ZONE, "output").is_none(), "nothing reached the shared zone");
 }
 
 #[test]
