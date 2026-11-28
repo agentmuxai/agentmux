@@ -331,7 +331,12 @@ export function usePaneBodyHold(
         const kind = untrack(view);
         if (kind !== undefined && HEAVY_VIEWS.has(kind)) heavy.add(catchUp);
         addCatchUp(catchUp, { view: untrack(view) ?? "?", el: content() });
-        onCleanup(() => removeCatchUp(catchUp));
+        onCleanup(() => {
+            // Released before the clock ran: a frame that went back to the held size is not behind by anything.
+            const el = content();
+            if (el && behindSince.has(el) && sameHold(untrack(hold), bodySize(el))) behindSince.delete(el);
+            removeCatchUp(catchUp);
+        });
     });
     createEffect(() => {
         const el = content();
