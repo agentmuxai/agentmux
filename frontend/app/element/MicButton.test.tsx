@@ -77,6 +77,6 @@ describe("MicButton", () => {
         expect(wrap(container).classList.contains("mic-blocked")).toBe(true);
         const title = container.querySelector("button")!.getAttribute("title")!;
         expect(title).toContain("isn't set up");
-        expect(title).toContain("Settings > Recording");
+        expect(title).toContain("Settings › Recording");
     });
 });

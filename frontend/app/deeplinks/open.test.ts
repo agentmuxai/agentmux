@@ -133,6 +133,17 @@ describe("openDestination: outcomes", () => {
         expect((await ex.open("agentmux://vault/entry/e_ab12cd34", { source: PERSON })).place).toBeUndefined();
         expect((await ex.open("agentmux://vault/entry/e_ffff0000", { source: PERSON })).place).toBe("missing");
     });
+
+    it("asks the place a person's click reveals to take focus, and never for an agent's open (G13)", async () => {
+        const w = fakeWindow();
+        const ex = new Executor(w.deps);
+        const mine = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(w.panes.get(mine.blockId!)?.meta["deeplink:focus"]).toBe(true);
+        const plain = await ex.open("agentmux://kanban/task/3", { source: PERSON });
+        expect(w.panes.get(plain.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+        const theirs = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
+        expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+    });
 });
 
 describe("agent opens", () => {

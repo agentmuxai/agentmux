@@ -367,7 +367,7 @@ async function shrinkToFit(jpeg_base64: string): Promise<string | null> {
  * (window:keepinactivetabslaidout=false) or opacity; checkVisibility()
  * covers all of them. Without it, rects plus computed visibility.
  */
-function isRendered(el: Element): boolean {
+export function isRendered(el: Element): boolean {
     if (typeof el.checkVisibility === "function") {
         return el.checkVisibility({
             contentVisibilityAuto: true,

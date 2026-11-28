@@ -306,6 +306,7 @@ wrap_task! {
         y: i32,
         width: i32,
         height: i32,
+        activate: bool,
     }
 
     impl Task {
@@ -325,7 +326,13 @@ wrap_task! {
                 width: self.width,
                 height: self.height,
             }));
+            // An agent's floating pane must not take the foreground (placement spec §2.4): Views' show() activates,
+            // so on Linux the foreground is handed back right after (`floater_focus`).
+            let previous = if self.activate { None } else { super::floater_focus::before_show() };
             window.show();
+            if !self.activate {
+                super::floater_focus::after_show(&window, previous);
+            }
 
             tracing::info!(
                 target: "pool:pane",
@@ -368,6 +375,7 @@ pub fn post_promote_pane_pool_window(
     y: i32,
     width: i32,
     height: i32,
+    activate: bool,
 ) {
     let mut task = PromotePanePoolWindowTask::new(
         state.clone(),
@@ -378,6 +386,7 @@ pub fn post_promote_pane_pool_window(
         y,
         width,
         height,
+        activate,
     );
     post_task(ThreadId::UI, Some(&mut task));
 }

@@ -38,6 +38,7 @@ import {
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
+import { markPlace } from "@/app/deeplinks/place-mark";
 
 /** What may ask the person while they use the Vault, said before it does. */
 function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
@@ -106,10 +107,14 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             const entry = entries.find((e) => e.link_id === link);
             if (!entry && ++looked < 2) return;
             looked = 0;
-            model.setMeta({ "vault:entry-link": null });
+            const focus = model.entryLinkFocusAtom();
+            model.setMeta({ "vault:entry-link": null, "deeplink:focus": null });
             if (!entry) return;
             setSection(entry.section as VaultPaneSection);
-            requestAnimationFrame(() => root.current?.querySelector(`[data-entry="${CSS.escape(entry.id)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+            requestAnimationFrame(() => {
+                const row = root.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry.id)}"]`);
+                if (row) markPlace(row, { focus });
+            });
         })
     );
 }

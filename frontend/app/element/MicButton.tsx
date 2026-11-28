@@ -7,6 +7,8 @@ import { getSettingsKeyAtom } from "@/app/store/global";
 import { Show, type JSX } from "solid-js";
 import "./MicButton.scss";
 import { shortcutFor } from "@/app/keybindings";
+import { placeText } from "@/app/deeplinks/place-markup";
+import { t } from "@/app/i18n/i18n";
 
 interface MicButtonProps {
     blockId: string;
@@ -38,9 +40,9 @@ export function MicButton(props: MicButtonProps): JSX.Element {
             case "audio-capture":
                 return "No microphone detected";
             case "not-configured":
-                return "Voice input isn't set up: it needs a transcription engine (Settings > Recording)";
             case "service-not-allowed":
-                return "Voice transcription unavailable in this build";
+                // The toast's words for the same cause (app-init.ts), its link as the place's name.
+                return `${t("voice.notSetUp.title")}. ${placeText("voice.notSetUp.message")}`;
             default:
                 return "Voice input unavailable";
         }

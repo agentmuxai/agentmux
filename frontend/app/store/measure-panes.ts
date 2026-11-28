@@ -7,6 +7,7 @@
  * srv with `pane.floatplaced` and `sizes`. A pane the window does not draw (not in the page, or with no area) is
  * answered with no width or height, never a guess.
  */
+import { isRendered } from "@/app/drag/tearoff-snapshot";
 import type { MeasuredPane } from "@/types/rpc/MeasuredPane";
 import type { MeasurePanesEvent } from "@/types/rpc/MeasurePanesEvent";
 
@@ -25,10 +26,13 @@ export async function measurePanes(data: MeasurePanesEvent, deps: Deps): Promise
     await deps.answer({ request_id: data.request_id, sizes });
 }
 
-/** A pane's frame in the live page: the element that carries `data-blockid`. */
+/**
+ * A pane's frame in the live page: the element that carries `data-blockid`. A pane in a tab slot the window keeps
+ * laid out but hides (an inactive keep-alive tab) has a real size and no pixels, so it is answered as not drawn.
+ */
 export function liveSizeOf(blockId: string): { width: number; height: number } | null {
     const frame = [...document.querySelectorAll<HTMLElement>("[data-blockid]")].find((el) => el.getAttribute("data-blockid") === blockId);
-    if (frame === undefined) {
+    if (frame === undefined || !isRendered(frame)) {
         return null;
     }
     const r = frame.getBoundingClientRect();

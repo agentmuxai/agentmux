@@ -164,7 +164,7 @@
     "frontend/app/view/agent/components/UserMessageBlock.tsx": 5,
     "frontend/app/view/agent/components/vault-request-card/vault-request-cards.tsx": 8,
     "frontend/app/view/agent/components/vault-request-card/vault-row-asks.tsx": 6,
-    "frontend/app/view/agent/components/VoiceSetupNotice.tsx": 2,
+    "frontend/app/view/agent/components/VoiceSetupNotice.tsx": 1,
     "frontend/app/view/agent/components/working-row-view.tsx": 2,
     "frontend/app/view/agent/endpoint-notice-card.tsx": 4,
     "frontend/app/view/agent/history/AgentHistoryView.tsx": 2,
