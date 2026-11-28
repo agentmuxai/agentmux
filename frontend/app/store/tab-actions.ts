@@ -17,7 +17,7 @@ import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
-import { holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, tabWasShown, whenGateLifted } from "./tab-reveal";
+import { holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
 import { activeTabId, workspace } from "./window-identity";
@@ -359,7 +359,10 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 // slow, the hold timed out) is not its reveal, so wait for the next lift, for a while: a switch the
                 // backend refuses never commits, and says so instead of waiting for ever.
                 const uncommitted = cold && current && activeTabId() !== tabId;
-                if (uncommitted && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
+                // Nor is a gate the committed tab's commit raised again (a slow answer: the hold timed out first, then
+                // `scheduleRevealLift` held the tab once more): the tab is still hidden behind it.
+                const hidden = cold && current && !uncommitted && tabSwitching();
+                if ((uncommitted || hidden) && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
                 const longest = longestTaskStartedBetween(clickedAt, end);
                 console.info(
                     `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""}`

@@ -41,12 +41,15 @@ const holdRevealGate = vi.fn();
 const scheduleRevealLift = vi.fn();
 const logUngatedReveal = vi.fn();
 const shown = new Set<string>();
+let gateUp = false;
+const gateWaiters: Array<() => void> = [];
 vi.mock("./tab-reveal", () => ({
     holdRevealGate: (id: string) => holdRevealGate(id),
     scheduleRevealLift: () => scheduleRevealLift(),
     logUngatedReveal: (id: string) => logUngatedReveal(id),
     tabWasShown: (id: string) => shown.has(id),
-    whenGateLifted: (fn: () => void) => fn(),
+    whenGateLifted: (fn: () => void) => (gateUp ? gateWaiters.push(fn) : fn()),
+    tabSwitching: () => gateUp,
 }));
 
 import { setActiveTab } from "./tab-actions";
@@ -54,6 +57,7 @@ import { setActiveTab } from "./tab-actions";
 describe("setActiveTab reveal gate", () => {
     beforeEach(() => {
         mockActiveTabId = "tab-a";
+        gateUp = false;
         keepLaidOut = false;
         shown.clear();
         holdRevealGate.mockClear();
@@ -133,6 +137,32 @@ describe("setActiveTab reveal gate", () => {
         expect(lines[0]).toContain("uncommitted=true");
         expect(frames).toHaveLength(0);
         now.mockRestore();
+        info.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
+    it("waits for a gate the commit raised again before it logs a cold swap", async () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        const swapLines = () => info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] tab-switch-swap"));
+        const run = () => {
+            for (let i = 0; i < 8 && frames.length > 0; i++) frames.splice(0).forEach((cb) => cb(0));
+        };
+        keepLaidOut = true;
+        gateWaiters.length = 0;
+        await setActiveTab("tab-b"); // the first lift: the swap check is queued for two frames on
+        mockActiveTabId = "tab-b"; // the backend commits the tab
+        gateUp = true; // and the commit's reveal lift raises the gate again
+        run();
+        expect(swapLines()).toEqual([]);
+        expect(gateWaiters).toHaveLength(1);
+        gateUp = false; // the second lift
+        gateWaiters.splice(0).forEach((fn) => fn());
+        run();
+        expect(swapLines()).toHaveLength(1);
+        expect(swapLines()[0]).toContain("kind=cold");
+        expect(swapLines()[0]).not.toContain("uncommitted");
         info.mockRestore();
         vi.unstubAllGlobals();
     });
