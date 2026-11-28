@@ -29,6 +29,19 @@ fn read_all(fs: &FileStore, zone: &str) -> Vec<u8> {
     fs.read_file(zone, N).unwrap().unwrap()
 }
 
+/// Copy every frame back and cut the log. A pass that finds the store busy (the check at start still reading it, or the
+/// background checkpoint) stops early and says so, and the size a test reads next would then depend on the timing:
+/// ask again until one runs to the end.
+fn checkpoint_fully(fs: &FileStore) {
+    for _ in 0..200 {
+        if fs.checkpoint_truncate_apart().unwrap() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    panic!("the store stayed busy for five seconds");
+}
+
 /// A shared store with three transcripts, the first framed, and a fourth
 /// deleted so the file holds free pages. Returns the store's path and what
 /// each kept transcript reads.
@@ -49,7 +62,7 @@ fn store_with_free_pages(dir: &Path) -> (PathBuf, Vec<(String, Vec<u8>)>) {
     }
     assert!(matches!(fs.frame_parts("agent:a:current", N, 0, FRAME_PARTS, CODEC_ZSTD).unwrap(), FrameOutcome::Framed { .. }));
     fs.delete_zone("agent:gone:current").unwrap();
-    fs.checkpoint_truncate_apart().unwrap();
+    checkpoint_fully(&fs);
     let (_, _, free, auto_vacuum) = fs.page_stats().unwrap();
     assert!(free > 500, "the delete left free pages ({free})");
     assert_eq!(auto_vacuum, 0);
@@ -232,7 +245,7 @@ fn incremental_steps_give_freed_pages_back() {
     let given = fs.reclaim_free_pages().unwrap();
     assert_eq!(given, free);
     assert_eq!(fs.page_stats().unwrap().2, 0);
-    fs.checkpoint_truncate_apart().unwrap();
+    checkpoint_fully(&fs);
     for (zone, data) in &kept {
         assert_eq!(&read_all(&fs, zone), data);
     }
