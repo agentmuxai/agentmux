@@ -393,3 +393,54 @@ fn the_snapshot_s_line_moves_with_the_swap() {
     assert_eq!(snap["schemaVersion"], 2, "nothing else in it changes");
     assert_eq!(text(&fs, "output").lines().nth(8).unwrap(), old[20], "the line the pane was about to show is the same line");
 }
+
+#[test]
+fn a_dry_run_does_not_count_a_file_that_has_no_line_count() {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output", join(&old_transcript(2)).as_bytes()).unwrap();
+    // What a file written before the line count existed looks like: no epoch.
+    fs.conn()
+        .lock()
+        .unwrap()
+        .execute("UPDATE db_wave_file SET gen = NULL, lines = NULL, lines_size = NULL, lines_tail = NULL, lines_modts = NULL, lines_rev = NULL", [])
+        .unwrap();
+    let before = fs.line_state(ZONE, "output").unwrap().unwrap();
+    assert!(before.counted.is_none(), "a legacy file has no epoch");
+    let report = migrate_zone(&fs, ZONE, &Options { dry_run: true, ..quick() }, &never());
+    assert_eq!(report.outcome, Outcome::DryRun);
+    assert_eq!(report.bytes_before, before.size);
+    let after = fs.line_state(ZONE, "output").unwrap().unwrap();
+    assert!(after.counted.is_none(), "the preview started a count");
+    assert_eq!(after.size, before.size);
+    // The real pass counts it and migrates it.
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+}
+
+#[test]
+fn a_cursor_in_the_copied_tail_moves_past_the_blank_lines_the_copy_leaves_out() {
+    use crate::backend::transcript::consol::{chain, maps};
+    // A legacy file that holds blank lines, in its finished turns and in the reply still in progress.
+    let mut old = join(&old_transcript(2));
+    let tail_start = old.len();
+    old.push_str(&format!("\n{}\n \n{}\n\n", init(), user("still going")));
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output", old.as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let new_text = text(&fs, "output");
+    let all = maps(&fs, ZONE);
+    let hops = chain(&all, &report_gen_before(&all), &gen(&fs)).expect("the swap is recorded");
+    let at = |old_pos: usize| hops.iter().fold(old_pos as i64, |p, m| m.byte(p)) as usize;
+    // The end of the old file is the end of the new one.
+    assert_eq!(at(old.len()), new_text.len());
+    // A position right after the blank line that follows `init` is the start of the next line.
+    let second = old[tail_start..].find(&user("still going")).unwrap() + tail_start;
+    assert!(new_text[at(second)..].starts_with(&user("still going")), "{}", &new_text[at(second)..]);
+}
+
+fn report_gen_before(all: &[crate::backend::transcript::consol::Map]) -> String {
+    all.last().expect("a map").gen_before.clone()
+}
