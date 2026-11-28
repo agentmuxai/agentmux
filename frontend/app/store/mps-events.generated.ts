@@ -61,6 +61,7 @@ import type { LanDiscoveryError } from "@/types/rpc/LanDiscoveryError";
 import type { LanFirewall } from "@/types/rpc/LanFirewall";
 import type { LanInstanceList } from "@/types/rpc/LanInstanceList";
 import type { LspMessageEvent } from "@/types/rpc/LspMessageEvent";
+import type { MeasurePanesEvent } from "@/types/rpc/MeasurePanesEvent";
 import type { MergeFlowEvent } from "@/types/rpc/MergeFlowEvent";
 import type { MessageAcceptedEvent } from "@/types/rpc/MessageAcceptedEvent";
 import type { MessageFlowEvent } from "@/types/rpc/MessageFlowEvent";
@@ -206,6 +207,7 @@ export type MuxEventPayloads = {
   "lsp:message": LspMessageEvent;
   "mcp:changed": null;
   "mcp:observed": BlockRefEvent;
+  measurepanes: MeasurePanesEvent;
   "media:file_changed": PathChangedEvent;
   "memories:changed": null;
   "merge-flow": MergeFlowEvent;
@@ -353,6 +355,7 @@ export const TYPED_MUX_EVENTS = [
   "lsp:message",
   "mcp:changed",
   "mcp:observed",
+  "measurepanes",
   "media:file_changed",
   "memories:changed",
   "merge-flow",

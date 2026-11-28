@@ -189,6 +189,7 @@ pub(crate) mod browser_owner;
 pub(crate) mod browser_same_site;
 pub(crate) mod browser_pane_gone;
 pub(crate) mod pane_openers;
+pub(crate) mod pane_measure;
 pub(crate) mod pane_place;
 pub(crate) mod pane_dock;
 pub(crate) mod browser_pane_records;
