@@ -5,11 +5,24 @@
 // (markdown pipeline) and linkified-text.tsx (plain-text nodes).
 
 import LinkifyIt from "linkify-it";
+import { classifyHref } from "./link-target";
 
 export const linkify = new LinkifyIt();
 // fuzzyLink: bare domains (github.com, localhost:3000) detected without http://
 // fuzzyEmail off: avoids false positives on name@host patterns in shell output
 linkify.set({ fuzzyLink: true, fuzzyEmail: false });
+
+// A place in AgentMux written bare (`agentmux://settings/recording`), up to the first space; trailing punctuation is the
+// sentence's. Only a place this build opens, or a task, is a link: the surface then draws it (deep links R16, G4).
+linkify.add("agentmux:", {
+    validate(text: string, pos: number): number {
+        const m = /^\/\/[^\s<>"'`]+/.exec(text.slice(pos));
+        if (!m) return 0;
+        const body = m[0].replace(/[.,;:!?)\]]+$/, "");
+        const kind = classifyHref(`agentmux:${body}`).kind;
+        return kind === "place" || kind === "task" ? body.length : 0;
+    },
+});
 
 // Local / private-network addresses stay on http://, everything else → https://
 // Covers: loopback, any-addr, IPv6 loopback, RFC 1918 class A/B/C
@@ -79,5 +92,5 @@ export function isLikelyFilename(schema: string, url: string): boolean {
 // Allow-list of schemes safe to pass to openExternal. No :// requirement —
 // mailto: and ssh: are valid without it.
 export function isSafeHref(url: string): boolean {
-    return /^(https?|ftp|mailto|ssh|file):/i.test(url) || url.startsWith("//");
+    return /^(https?|ftp|mailto|ssh|file|agentmux):/i.test(url) || url.startsWith("//");
 }

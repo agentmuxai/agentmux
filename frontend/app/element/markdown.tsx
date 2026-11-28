@@ -149,6 +149,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
+import { PlaceLink } from "./PlaceLink";
 import { deadReason, isPlain, requestFileCheck } from "@/app/links/file-check-store";
 import { getSettingsKeyAtom } from "../store/global";
 import { rehypeLinkifyWith } from "./rehype-linkify";
@@ -191,16 +192,35 @@ function resolveHyperElements(nodes: JSX.Element[]): JSX.Element[] {
     return out;
 }
 
+/** The words of a link's children, which are text or DOM nodes once rendered. */
+function textOf(children: unknown): string {
+    if (children == null || children === false) return "";
+    if (typeof children === "string" || typeof children === "number") return String(children);
+    if (Array.isArray(children)) return children.map(textOf).join("");
+    if (typeof Node !== "undefined" && children instanceof Node) return children.textContent ?? "";
+    if (typeof children === "function") return textOf((children as () => unknown)());
+    return "";
+}
+
 const Link = ({
     setFocusedHeading,
     props,
     media,
+    places,
 }: {
     props: JSX.AnchorHTMLAttributes<HTMLAnchorElement>;
     setFocusedHeading: (href: string) => void;
     /** The agent's message the link is in: a path link of a container agent is opened by srv from the agent's folders. */
     media?: MarkdownMediaOpts;
+    /** The surface is a conversation (it links entities): a place link is drawn in its agent form. Elsewhere (a file's
+     *  preview) a place is its words, never a link (deep links G4). */
+    places?: boolean;
 }) => {
+    const place = classifyHref((props as any).href);
+    if (place.kind === "place") {
+        const words = textOf((props as any).children);
+        return places ? <PlaceLink to={place.link} text={words} form="agent" /> : <span>{words}</span>;
+    }
     const owner = () => (media ? { blockId: media.blockId, confined: media.confined } : undefined);
     // A file the message names: srv says on hover whether it is in the agent's folders, and a dead one is a muted word.
     const fileOf = () => {
@@ -570,7 +590,7 @@ function createJsxRuntimeOptions(markdownComponents: ReturnType<typeof createMar
 
 function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap }: MarkdownComponentDeps) {
     const markdownComponents: Record<string, any> = {
-        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} />,
+        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} places={Boolean(props.entities)} />,
         p: (props: any) => <div class="paragraph" {...props} />,
         h1: (props: any) => <Heading props={props} hnum={1} />,
         h2: (props: any) => <Heading props={props} hnum={2} />,

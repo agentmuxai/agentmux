@@ -3,6 +3,8 @@
 
 import { createMemo, For, type JSX } from "solid-js";
 import { onLinkAuxClick, onLinkClick } from "./link-open";
+import { classifyHref } from "./link-target";
+import { PlaceLink } from "./PlaceLink";
 import { linkify, normalizeHref, isLikelyFilename, isSafeHref } from "./linkify-config";
 
 type Segment = { text: string; href?: string };
@@ -50,6 +52,9 @@ export const LinkifiedText = (props: { text: string }): JSX.Element => {
         <For each={segments()}>
             {(seg) => {
                 if (seg.href && isSafeHref(seg.href)) {
+                    const target = classifyHref(seg.href);
+                    // A place in an agent's or a person's words: the agent form, which shows where it really goes (R20).
+                    if (target.kind === "place") return <PlaceLink to={target.link} text={seg.text} form="agent" />;
                     return (
                         <a
                             href={seg.href}
