@@ -40,13 +40,20 @@ describe("place links in a conversation", () => {
     });
 
     it("links a bare place address, leaving the sentence's full stop out, and leaves an address that isn't a place as text", async () => {
-        render(() => <LinkifiedText text="Set it at agentmux://settings/recording. Not agentmux://nowhere/at/all either." />);
+        render(() => <LinkifiedText places text="Set it at agentmux://settings/recording. Not agentmux://nowhere/at/all either." />);
         const a = screen.getByRole("link");
         expect(a.getAttribute("href")).toBe("agentmux://settings/recording");
         expect(a.textContent).toBe("agentmux://settings/recording");
         expect(screen.queryByTestId("place-link-real")).not.toBeNull();
         expect(document.body.textContent).toContain("Not agentmux://nowhere/at/all either.");
         expect(screen.getAllByRole("link")).toHaveLength(1);
+    });
+
+    it("in shell output, a place address stays text like everything a command prints (G4c)", () => {
+        const { container } = render(() => <LinkifiedText text="printed agentmux://vault and https://example.com" />);
+        expect(container.querySelector('a[href^="agentmux:"]')).toBeNull();
+        expect(container.textContent).toBe("printed agentmux://vault and https://example.com");
+        expect(screen.getByRole("link").getAttribute("href")).toBe("https://example.com");
     });
 
     it("in a file's preview, where nothing is linked beyond web addresses, a place is its words and no link (G4)", async () => {

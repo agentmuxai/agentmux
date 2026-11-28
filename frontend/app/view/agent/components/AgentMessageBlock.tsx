@@ -43,7 +43,7 @@ export const AgentMessageBlock = (props: AgentMessageBlockProps): JSX.Element =>
                     <span class="agent-message-method">Method: {props.node.method}</span>
                 </div>
                 <pre class="agent-message-body">
-                    <LinkifiedText text={props.node.message} />
+                    <LinkifiedText text={props.node.message} places />
                 </pre>
             </>
         }
