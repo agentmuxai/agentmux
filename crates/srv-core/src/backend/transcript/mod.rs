@@ -7,6 +7,7 @@ pub mod append;
 pub mod attribution;
 pub mod compact;
 pub mod consol;
+pub mod copies;
 pub mod counting;
 pub mod damage;
 pub mod framer;

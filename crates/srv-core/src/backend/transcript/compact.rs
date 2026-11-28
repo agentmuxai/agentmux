@@ -635,7 +635,7 @@ fn parse(line: &str) -> Option<Value> {
     }
 }
 
-fn is_fragment(line: &str) -> bool {
+pub(crate) fn is_fragment(line: &str) -> bool {
     parse(line).is_some_and(|v| line_type(&v) == "stream_event")
 }
 
