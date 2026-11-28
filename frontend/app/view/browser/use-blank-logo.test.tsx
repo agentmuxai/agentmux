@@ -177,6 +177,33 @@ describe("useBlankLogo", () => {
         p.dispose();
     });
 
+    it("holds through a load whichever of the address and loading the model reports first", () => {
+        const p = pane("about:blank", false);
+        // The address commits first, with no load running yet.
+        p.setUrl("https://example.com/");
+        expect(p.shown()).toBe(true);
+        // The load starts inside the hold and outlasts it: the mark stays for the whole load.
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS - 50);
+        p.setLoading(true);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS * 4);
+        expect(p.shown()).toBe(true);
+        // Its end starts the hold again, for the first paint, and then the mark goes.
+        p.setLoading(false);
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS - 1);
+        expect(p.shown()).toBe(true);
+        vi.advanceTimersByTime(1);
+        expect(p.shown()).toBe(false);
+        p.dispose();
+    });
+
+    it("an address that commits and never loads gives the mark up after one hold", () => {
+        const p = pane("about:blank", false);
+        p.setUrl("https://example.com/");
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
+        expect(p.shown()).toBe(false);
+        p.dispose();
+    });
+
     it("disposing the pane clears a running hold", () => {
         const p = pane("about:blank", false);
         p.navigate("https://example.com/");
@@ -227,6 +254,15 @@ describe("the mark in the browser view", () => {
         const { mark } = mount("about:blank");
         expect(overlay.registered.length).toBe(1);
         expect(overlay.registered[0]()).toBe(mark());
+    });
+
+    it("marks the view while it shows, so the page area is left to the pane's own body colour", () => {
+        vi.useFakeTimers();
+        const { container, setUrl } = mount("about:blank");
+        expect(container.querySelector(".browser-view.is-blank-page")).not.toBeNull();
+        setUrl("https://example.com/");
+        vi.advanceTimersByTime(BLANK_LOGO_HOLD_MS);
+        expect(container.querySelector(".browser-view.is-blank-page")).toBeNull();
     });
 
     it("registers nothing on a loaded page", () => {

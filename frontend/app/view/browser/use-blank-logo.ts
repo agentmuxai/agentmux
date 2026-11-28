@@ -6,7 +6,8 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack, type Access
 /**
  * How long the mark stays after a load that leaves a blank page has ended. The load-end event comes before the
  * page's first paint: on Windows the page area showed white for about 120 ms between them, so the mark holds a
- * little longer than that. The page's own state has no first-paint signal for a pane to wait on.
+ * little longer than that. The page's own state has no first-paint signal for a pane to wait on. (`loadingAtom`
+ * itself already trails the backend's load end by the model's 200 ms hide debounce.)
  */
 export const BLANK_LOGO_HOLD_MS = 250;
 
@@ -29,31 +30,37 @@ export function showBlankLogo(f: { url: string; loading: boolean; settledBlank: 
 
 /**
  * The mark's show/hide state for a pane. `settledBlank` is whether the last page that finished loading (or the
- * pane's first address, before any load) was blank; it is only updated when no load is running. When a load out
- * of a blank page ends, `holding` keeps the mark for BLANK_LOGO_HOLD_MS.
+ * pane's first address, before any load) was blank. When no load is running and the address is a real page, the
+ * hold starts and `settledBlank` clears when it ends; that holds whichever of the address and `loading` the model
+ * reports first, since a load that starts during the hold keeps `settledBlank` and restarts the hold when it ends.
  */
 export function useBlankLogo(model: { urlAtom: Accessor<string>; loadingAtom: Accessor<boolean> }): Accessor<boolean> {
     const [settledBlank, setSettledBlank] = createSignal(isBlankPage(model.urlAtom()));
     const [holding, setHolding] = createSignal(false);
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
-    const clearHold = () => {
+    const stopTimer = () => {
         if (holdTimer) clearTimeout(holdTimer);
         holdTimer = undefined;
+    };
+    const endHold = () => {
+        holdTimer = undefined;
         setHolding(false);
+        // A load that began during the hold owns the mark now, and restarts the hold when it ends.
+        if (!model.loadingAtom()) setSettledBlank(false);
     };
     createEffect(() => {
         if (model.loadingAtom()) return;
-        const blankNow = isBlankPage(model.urlAtom());
-        if (untrack(settledBlank) && !blankNow) {
-            clearHold();
+        if (isBlankPage(model.urlAtom())) {
+            stopTimer();
+            setHolding(false);
+            setSettledBlank(true);
+        } else if (untrack(settledBlank)) {
+            stopTimer();
             setHolding(true);
-            holdTimer = setTimeout(clearHold, BLANK_LOGO_HOLD_MS);
-        } else if (blankNow) {
-            clearHold();
+            holdTimer = setTimeout(endHold, BLANK_LOGO_HOLD_MS);
         }
-        setSettledBlank(blankNow);
     });
-    onCleanup(clearHold);
+    onCleanup(stopTimer);
     return createMemo(() =>
         showBlankLogo({ url: model.urlAtom(), loading: model.loadingAtom(), settledBlank: settledBlank(), holding: holding() }),
     );

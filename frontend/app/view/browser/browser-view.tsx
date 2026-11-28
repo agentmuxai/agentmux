@@ -255,7 +255,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     const sleepCard = useSleepCard({ model, sl, paneCreated: rectSync.paneCreated, diag });
 
     return (
-        <div class="browser-view">
+        <div class="browser-view" classList={{ "is-blank-page": blankLogo() }}>
             <BrowserNavBar
                 model={model}
                 windowLabel={windowLabel}
