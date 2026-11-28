@@ -264,7 +264,7 @@ fn provider_zone(uid: &str) -> Option<String> {
 }
 
 /// End the sessions of one agent. Every failure is counted and logged and removes nothing.
-fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report) {
+fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report, text_caches: &mut Vec<String>) {
     let Some(write_zone) = provider_zone(uid) else { return };
     let ended = ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms);
     report.ended += ended.len();
@@ -292,9 +292,7 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
         let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
         match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
             Ok(o) => {
-                if let Some(root) = &roots.attachments {
-                    report.removed_text_caches += Store::new(root.clone()).remove_text_caches(&told);
-                }
+                text_caches.extend(told);
                 report.removed_files += o.removed_files;
                 report.imported_records += o.imported_records;
                 report.imported_files += o.imported_files;
@@ -349,11 +347,39 @@ pub fn sweep(fs: &FileStore, roots: &Roots, policy: &Policy, now_ms: i64, admit:
     if !policy.enabled {
         return report;
     }
+    let mut text_caches = Vec::new();
     for uid in agent_uids(fs) {
         report.agents += 1;
-        sweep_agent(fs, &uid, roots, policy, now_ms, admit, &mut report);
+        sweep_agent(fs, &uid, roots, policy, now_ms, admit, &mut report, &mut text_caches);
     }
+    report.removed_text_caches = remove_unreferenced_text_caches(fs, roots, text_caches);
     report
+}
+
+/// Delete the text caches of `ended` that no session file left on disk names. An attachment's id is its content hash,
+/// so one cache is shared by every session that was given the same document, of this agent and of any other: it goes
+/// only when the last session that names it has gone. Every agent's remaining session files are read for that (after
+/// the sweep, so the files just removed are not among them), and only when there is something to delete.
+fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec<String>) -> usize {
+    let Some(root) = &roots.attachments else { return 0 };
+    ended.sort();
+    ended.dedup();
+    let mut seen = HashSet::new();
+    for uid in agent_uids(fs) {
+        for s in segs::segments(fs, &uid).iter().filter(|s| s.start.provider == "claude") {
+            if ended.is_empty() {
+                return 0;
+            }
+            let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
+            let Some(file) = crate::backend::session_backfill::session_file_path(config, &s.start.cwd, sid) else { continue };
+            let Some(files) = file.parent().and_then(|dir| SessionFiles::at(dir, sid)) else { continue };
+            if files.jsonl.is_file() && seen.insert(files.jsonl.clone()) {
+                let named = text_caches_told(&files);
+                ended.retain(|id| !named.contains(id));
+            }
+        }
+    }
+    Store::new(root.clone()).remove_text_caches(&ended)
 }
 
 /// [`sweep`] over the global transcript store, where the segment logs, the conversation zones and the agent's provider

@@ -325,3 +325,21 @@ fn a_session_that_is_not_removed_keeps_the_text_it_named() {
     assert!(text.exists());
     e.leases.release(&running).unwrap();
 }
+
+#[test]
+fn a_text_cache_shared_with_a_session_that_is_still_there_stays() {
+    let e = Env::new();
+    let (_, shared) = text_cache(&e, 'a');
+    let (_, alone) = text_cache(&e, 'b');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.start(3_000, SID2, &e.config);
+    // The same document, so the same id, was given to the session that ended and to the one the agent is in.
+    e.put(SID1, &format!("{} and {}", told(&shared), told(&alone)));
+    e.put(SID2, &told(&shared));
+    e.store(&format!("agent:{DEF}:current"), SID1, &format!("{} and {}", told(&shared), told(&alone)));
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.removed_files, r.removed_text_caches), (1, 1), "{r:?}");
+    assert!(shared.exists(), "a session that was not ended holds a path to it");
+    assert!(!alone.exists(), "only the ended session was told of this one");
+}
