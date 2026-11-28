@@ -6675,6 +6675,44 @@
     }
   },
   {
+    "command": "pins.ask.answer",
+    "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsAskAnswerData",
+    "requestName": "CommandPinsAskAnswerData",
+    "requestTs": {
+      "imports": [
+        "CommandPinsAskAnswerData"
+      ],
+      "name": "CommandPinsAskAnswerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAskAnswerResult",
+    "responseName": "PinsAskAnswerResult",
+    "responseTs": {
+      "imports": [
+        "PinsAskAnswerResult"
+      ],
+      "name": "PinsAskAnswerResult"
+    }
+  },
+  {
+    "command": "pins.asks",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::pins::PinsAsksResult",
+    "responseName": "PinsAsksResult",
+    "responseTs": {
+      "imports": [
+        "PinsAsksResult"
+      ],
+      "name": "PinsAsksResult"
+    }
+  },
+  {
     "command": "pins.forget",
     "request": "agentmux_srv_core::backend::rpc_types::pins::CommandPinsChangeData",
     "requestName": "CommandPinsChangeData",

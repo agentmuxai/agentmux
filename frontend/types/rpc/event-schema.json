@@ -785,6 +785,15 @@
     }
   },
   {
+    "event": "measurepanes",
+    "payloadTs": {
+      "imports": [
+        "MeasurePanesEvent"
+      ],
+      "name": "MeasurePanesEvent"
+    }
+  },
+  {
     "event": "media:file_changed",
     "payloadTs": {
       "imports": [
@@ -904,6 +913,15 @@
         "PaneConfirmView"
       ],
       "name": "PaneConfirmView"
+    }
+  },
+  {
+    "event": "pinasks",
+    "payloadTs": {
+      "imports": [
+        "PinAsksEvent"
+      ],
+      "name": "PinAsksEvent"
     }
   },
   {

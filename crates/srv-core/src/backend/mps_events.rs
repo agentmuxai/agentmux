@@ -182,6 +182,8 @@ events! {
     WidgetRequests: super::mps::EVENT_WIDGET_REQUESTS => WidgetRequestsEvent,
     /// The agents' asks for the person's go-ahead with a host agent that shares a folder with a container agent.
     FolderOverlapAsks: super::mps::EVENT_FOLDER_OVERLAP_ASKS => FolderOverlapAsksEvent,
+    /// The agents' asks to move or forget a pin, waiting for the person.
+    PinAsks: super::mps::EVENT_PIN_ASKS => PinAsksEvent,
     /// The Vault changed, or its agents' requests did; never an entry or a value.
     Vault: super::mps::EVENT_VAULT => VaultEvent,
     /// A pane's process status changed (`broker::process`).
@@ -234,6 +236,8 @@ events! {
     OpenFloatingPane: "openfloatingpane" => OpenFloatingPaneEvent,
     /// Ask a floating pane's own window to move, resize or report where it is (`server::pane_place`).
     PlaceFloatingPane: "placefloatingpane" => PlaceFloatingPaneEvent,
+    /// Ask a window how big its docked panes are drawn, for `Pane layout` (`server::pane_measure`).
+    MeasurePanes: "measurepanes" => MeasurePanesEvent,
     /// The LAN peers this instance sees (`lan::discovery`).
     LanInstances: "laninstances" => crate::backend::lan::discovery::LanInstanceList,
     /// LAN discovery couldn't start, or a daemon rebuild failed.
@@ -512,6 +516,13 @@ pub struct FolderOverlapAsksEvent {
     pub asks: Vec<crate::backend::folder_overlap_asks::FolderAsk>,
 }
 
+/// `pinasks`: the asks now waiting for the person.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct PinAsksEvent {
+    pub asks: Vec<crate::backend::pin_asks::PinAsk>,
+}
+
 /// `vault`: the Vault changed (`changed_ms`), or its requests did. Any
 /// subscriber may read it, agents included, so it carries no entry: the pane
 /// asks the host for the list.
@@ -680,6 +691,16 @@ pub struct PlaceFloatingPaneEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub place: Option<FloaterPlace>,
+}
+
+/// `measurepanes`: `Pane layout`'s question how big a window draws its docked panes. Sent to that window, which answers
+/// with `pane.floatplaced` and `sizes` (SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §2.3).
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct MeasurePanesEvent {
+    /// The id the window answers with.
+    pub request_id: String,
+    pub block_ids: Vec<String>,
 }
 
 /// What an agent asked for a floating pane (SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §2.1, §3). The

@@ -282,6 +282,16 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         },
         initOpts.windowId
     );
+    // `Pane layout`'s question how big this window draws some of its panes.
+    onMuxEvent(
+        WpsEvent.MeasurePanes,
+        (data) => {
+            void import("@/app/store/open-floating-pane-live")
+                .then(({ handleMeasurePanesEvent }) => handleMeasurePanesEvent(data))
+                .catch((e) => console.error("[measurepanes] failed to measure panes", e));
+        },
+        initOpts.windowId
+    );
     onMuxEvent(WpsEvent.MuxObjBatchedUpdates, (updates) => {
         // All updates from one atomic backend transition, applied in
         // one batch() flush (updateMuxObjects) so the UI can't paint

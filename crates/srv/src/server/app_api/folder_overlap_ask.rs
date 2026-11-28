@@ -40,7 +40,7 @@ pub(crate) struct Refusal {
     pub message: String,
 }
 
-fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
+pub(crate) fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal {
     Refusal { status, message: message.into() }
 }
 
@@ -52,8 +52,13 @@ pub(crate) struct Asker {
 }
 
 fn asker_of(state: &AppState, caller: Option<&Caller>) -> Result<Asker, Refusal> {
+    asker_named(state, caller, "no agent token: Agents ask_go_ahead is an agent's ask; the person goes ahead from the AgentMux window")
+}
+
+/// The agent a request's token names, with the pane its card shows in. `no_token` is what a request with none is told.
+pub(crate) fn asker_named(state: &AppState, caller: Option<&Caller>, no_token: &str) -> Result<Asker, Refusal> {
     let Some(uid) = caller.and_then(Caller::uid) else {
-        return Err(refuse(StatusCode::UNAUTHORIZED, "no agent token: Agents ask_go_ahead is an agent's ask; the person goes ahead from the AgentMux window"));
+        return Err(refuse(StatusCode::UNAUTHORIZED, no_token));
     };
     let def = state
         .mstore
