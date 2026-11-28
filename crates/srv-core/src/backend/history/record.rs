@@ -59,6 +59,8 @@ struct Run {
 /// How far a zone has been read, and what was found.
 #[derive(Debug, Default, Clone)]
 struct ZoneScan {
+    /// The generation of `output` that `read_to` and the runs are positions in.
+    gen: Option<String>,
     /// Bytes of complete lines already read.
     read_to: i64,
     runs: Vec<Run>,
@@ -322,8 +324,15 @@ fn scan_zone(store: &FileStore, zone: &str, scan: &mut ZoneScan) -> Result<(), S
             return Ok(());
         }
     };
-    if size < scan.read_to {
+    // A file that was swapped for its compact form is another file under the same name: its bytes and
+    // lines moved, so what was read of the old one says nothing about it. (The same file, only
+    // appended to, keeps its generation.)
+    let gen = store.line_state(zone, OUTPUT_FILE).map_err(|e| e.to_string())?.and_then(|s| s.counted).map(|c| c.gen);
+    if size < scan.read_to || (gen.is_some() && scan.gen.is_some() && gen != scan.gen) {
         *scan = ZoneScan::default();
+    }
+    if gen.is_some() {
+        scan.gen = gen;
     }
     let from = scan.read_to;
     let mut last_complete = from;
@@ -665,5 +674,31 @@ mod damage_tests {
         assert_eq!(left.len(), 1, "only the archive is still read: {left:?}");
         assert_eq!(left[0].session_id, "before");
         assert!(problems.iter().any(|p| p.contains(&current) && p.contains("damaged")), "the record says what it left out: {problems:?}");
+    }
+}
+
+#[cfg(test)]
+mod swap_tests {
+    use super::fixtures::*;
+    use super::*;
+
+    /// The record remembers how far it read; a file swapped for its compact form is another file, and
+    /// even when it is longer than what was read of the old one, none of that is kept.
+    #[test]
+    fn a_zone_swapped_for_its_compact_form_is_read_again_from_the_start() {
+        let fs = store();
+        let z = zone();
+        append(&fs, &z, &[init("s1", "/a"), assistant("s1", "hi")]);
+        let records = AgentRecords::new(Some(fs.clone()));
+        let ids = |records: &AgentRecords| {
+            let mut ids: Vec<String> = records.sessions_of(UID).0.into_iter().map(|s| s.session_id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(&records), ["s1"]);
+        let after = [init("s2", "/b"), assistant("s2", "a much longer reply than the one before it, so the file is bigger"), assistant("s2", "and another")].join("\n") + "\n";
+        assert!(after.len() as i64 > fs.stat(&z, OUTPUT_FILE).unwrap().unwrap().size);
+        fs.replace_file(&z, OUTPUT_FILE, after.as_bytes(), &[]).unwrap();
+        assert_eq!(ids(&records), ["s2"], "nothing of the old file's scan is kept");
     }
 }

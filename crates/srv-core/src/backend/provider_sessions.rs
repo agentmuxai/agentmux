@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::backend::attachments::store::{text_cache_ids, Store};
 use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
@@ -56,12 +57,14 @@ impl Policy {
 pub struct Roots {
     pub shared: Option<PathBuf>,
     pub agentmux_home: Option<PathBuf>,
+    /// The attachment store, whose extracted-text cache goes with the session that was told of it.
+    pub attachments: Option<PathBuf>,
 }
 
 impl Roots {
     pub fn from_env() -> Self {
         let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
-        Self { shared, agentmux_home: crate::srv_info::agentmux_root() }
+        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")) }
     }
 
     /// Whether `config_dir` is a provider home AgentMux made: under the shared `providers` or `identities`, or a
@@ -223,6 +226,9 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
     out
 }
 
+/// Why a removal was left for later: not a failure.
+const RUNNING: &str = "the agent is running or starting";
+
 /// What a sweep did, in counts.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Report {
@@ -231,6 +237,10 @@ pub struct Report {
     pub removed_files: usize,
     pub imported_records: usize,
     pub imported_files: usize,
+    /// Extracted-text files of attachments that the ended sessions told their agents of.
+    pub removed_text_caches: usize,
+    /// Left for later: the agent is running or starting.
+    pub skipped: usize,
     pub failed: usize,
 }
 
@@ -254,10 +264,17 @@ fn provider_zone(uid: &str) -> Option<String> {
 }
 
 /// End the sessions of one agent. Every failure is counted and logged and removes nothing.
-fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report) {
+fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report, text_caches: &mut Vec<String>) {
     let Some(write_zone) = provider_zone(uid) else { return };
-    for e in ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms) {
-        report.ended += 1;
+    let ended = ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms);
+    report.ended += ended.len();
+    // An agent that is running holds its lease: look before the proof, which is the long part.
+    if !ended.is_empty() && admit.hold(uid).is_none() {
+        report.skipped += ended.len();
+        tracing::debug!(agent = %uid, sessions = ended.len(), "provider session sweep: the agent is running or starting");
+        return;
+    }
+    for e in ended {
         let Some(files) = SessionFiles::at(&e.project_dir, &e.sid) else { continue };
         let zone_names = conversation_zones(fs, &e.definition_id);
         let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
@@ -265,18 +282,25 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
         // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
         // resume this session now, and look again under it that the session is still ended.
         let mut admit_removal = || -> Result<Box<dyn Hold>, String> {
-            let held = admit.hold(uid).ok_or_else(|| "the agent is running or starting".to_string())?;
+            let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
             if !ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms).iter().any(|x| x.sid == e.sid) {
                 return Err("the session is in use again".to_string());
             }
             Ok(Box::new(held))
         };
+        // The session's own file says which text versions its agent was told of; read before it is removed.
+        let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
         match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
             Ok(o) => {
+                text_caches.extend(told);
                 report.removed_files += o.removed_files;
                 report.imported_records += o.imported_records;
                 report.imported_files += o.imported_files;
                 tracing::info!(agent = %uid, session = %e.sid, reason = ?e.reason, files = o.files, records = o.records, matched = o.matched, imported_records = o.imported_records, imported_files = o.imported_files, "provider session ended");
+            }
+            Err(err) if err == RUNNING => {
+                report.skipped += 1;
+                tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
             }
             Err(err) => {
                 report.failed += 1;
@@ -284,6 +308,25 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
             }
         }
     }
+}
+
+/// The attachments whose extracted text the session's file names (the message that gave the agent its files says
+/// where each text version is). Empty when the file cannot be read: nothing is then deleted.
+fn text_caches_told(files: &SessionFiles) -> Vec<String> {
+    use std::io::BufRead;
+    let Ok(file) = std::fs::File::open(&files.jsonl) else { return Vec::new() };
+    let mut ids: Vec<String> = Vec::new();
+    let mut line = Vec::new();
+    let mut reader = std::io::BufReader::new(file);
+    while reader.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        for id in text_cache_ids(&String::from_utf8_lossy(&line)) {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        line.clear();
+    }
+    ids
 }
 
 /// The agent uids that have a segment log.
@@ -304,11 +347,39 @@ pub fn sweep(fs: &FileStore, roots: &Roots, policy: &Policy, now_ms: i64, admit:
     if !policy.enabled {
         return report;
     }
+    let mut text_caches = Vec::new();
     for uid in agent_uids(fs) {
         report.agents += 1;
-        sweep_agent(fs, &uid, roots, policy, now_ms, admit, &mut report);
+        sweep_agent(fs, &uid, roots, policy, now_ms, admit, &mut report, &mut text_caches);
     }
+    report.removed_text_caches = remove_unreferenced_text_caches(fs, roots, text_caches);
     report
+}
+
+/// Delete the text caches of `ended` that no session file left on disk names. An attachment's id is its content hash,
+/// so one cache is shared by every session that was given the same document, of this agent and of any other: it goes
+/// only when the last session that names it has gone. Every agent's remaining session files are read for that (after
+/// the sweep, so the files just removed are not among them), and only when there is something to delete.
+fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec<String>) -> usize {
+    let Some(root) = &roots.attachments else { return 0 };
+    ended.sort();
+    ended.dedup();
+    let mut seen = HashSet::new();
+    for uid in agent_uids(fs) {
+        for s in segs::segments(fs, &uid).iter().filter(|s| s.start.provider == "claude") {
+            if ended.is_empty() {
+                return 0;
+            }
+            let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
+            let Some(file) = crate::backend::session_backfill::session_file_path(config, &s.start.cwd, sid) else { continue };
+            let Some(files) = file.parent().and_then(|dir| SessionFiles::at(dir, sid)) else { continue };
+            if files.jsonl.is_file() && seen.insert(files.jsonl.clone()) {
+                let named = text_caches_told(&files);
+                ended.retain(|id| !named.contains(id));
+            }
+        }
+    }
+    Store::new(root.clone()).remove_text_caches(&ended)
 }
 
 /// [`sweep`] over the global transcript store, where the segment logs, the conversation zones and the agent's provider

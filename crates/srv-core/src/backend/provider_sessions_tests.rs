@@ -32,7 +32,7 @@ impl Env {
         let config = shared.join("providers").join("claude");
         std::fs::create_dir_all(&config).unwrap();
         let cwd = dir.path().join("work").to_string_lossy().into_owned();
-        let roots = Roots { shared: Some(shared), agentmux_home: Some(dir.path().to_path_buf()) };
+        let roots = Roots { shared: Some(shared), agentmux_home: Some(dir.path().to_path_buf()), attachments: Some(dir.path().join("attachments")) };
         let leases = Arc::new(LeaseStore::open(&dir.path().join("registry")).unwrap());
         let admit = Admission::with_store(Arc::clone(&leases), std::time::Duration::from_secs(2));
         Self { dir, fs: FileStore::open_in_memory().unwrap(), roots, admit, leases, config: config.to_string_lossy().into_owned(), cwd }
@@ -234,7 +234,7 @@ fn an_agent_that_holds_its_lease_is_not_swept_and_is_once_it_lets_go() {
     e.store(&format!("agent:{DEF}:current"), SID1, "old");
     let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None).unwrap();
     let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
-    assert_eq!((r.ended, r.removed_files, r.failed), (1, 0, 1), "the agent is running: nothing removed");
+    assert_eq!((r.ended, r.removed_files, r.skipped, r.failed), (1, 0, 1, 0), "the agent is running: nothing removed, and not a failure");
     assert!(e.file(SID1).exists());
     e.leases.release(&running).unwrap();
     let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
@@ -277,4 +277,69 @@ fn a_child_file_written_lately_keeps_the_session_from_ending() {
     std::fs::write(folder.join("agent-1.jsonl"), "{}
 ").unwrap();
     assert!(e.ended(&on(7), now()).is_empty(), "a child file written just now keeps it");
+}
+
+fn text_cache(e: &Env, id_char: char) -> (String, std::path::PathBuf) {
+    let id = id_char.to_string().repeat(64);
+    let dir = e.dir.path().join("attachments/derived").join(&id[..2]);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{id}.v1-e1568.text.txt"));
+    std::fs::write(&path, "extracted").unwrap();
+    (id, path)
+}
+
+fn told(path: &std::path::Path) -> String {
+    format!("1. report.pdf [PDF; text version: {}]", path.display())
+}
+
+#[test]
+fn the_text_a_session_was_told_of_goes_with_it_and_the_current_sessions_stays() {
+    let e = Env::new();
+    let (_, ended_text) = text_cache(&e, 'a');
+    let (_, current_text) = text_cache(&e, 'b');
+    let (_, other_text) = text_cache(&e, 'c');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.start(3_000, SID2, &e.config);
+    e.put(SID1, &told(&ended_text));
+    e.put(SID2, &told(&current_text));
+    e.store(&format!("agent:{DEF}:current"), SID1, &told(&ended_text));
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.removed_files, r.removed_text_caches, r.failed), (1, 1, 0), "{r:?}");
+    assert!(!ended_text.exists(), "its agent was told of it, and the session is gone");
+    assert!(current_text.exists(), "the session the agent is in may still read it");
+    assert!(other_text.exists(), "an attachment no ended session names is not touched");
+}
+
+#[test]
+fn a_session_that_is_not_removed_keeps_the_text_it_named() {
+    let e = Env::new();
+    let (_, text) = text_cache(&e, 'a');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.start(3_000, SID2, &e.config);
+    e.put(SID1, &told(&text));
+    let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None).unwrap();
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.skipped, r.removed_text_caches), (1, 0));
+    assert!(text.exists());
+    e.leases.release(&running).unwrap();
+}
+
+#[test]
+fn a_text_cache_shared_with_a_session_that_is_still_there_stays() {
+    let e = Env::new();
+    let (_, shared) = text_cache(&e, 'a');
+    let (_, alone) = text_cache(&e, 'b');
+    let a = e.start(1_000, SID1, &e.config);
+    e.end(&a, 2_000);
+    e.start(3_000, SID2, &e.config);
+    // The same document, so the same id, was given to the session that ended and to the one the agent is in.
+    e.put(SID1, &format!("{} and {}", told(&shared), told(&alone)));
+    e.put(SID2, &told(&shared));
+    e.store(&format!("agent:{DEF}:current"), SID1, &format!("{} and {}", told(&shared), told(&alone)));
+    let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
+    assert_eq!((r.removed_files, r.removed_text_caches), (1, 1), "{r:?}");
+    assert!(shared.exists(), "a session that was not ended holds a path to it");
+    assert!(!alone.exists(), "only the ended session was told of this one");
 }

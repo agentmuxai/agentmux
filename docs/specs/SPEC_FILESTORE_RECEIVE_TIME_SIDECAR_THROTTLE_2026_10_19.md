@@ -5,7 +5,7 @@
 **Date:** 2026-10-19
 **Author:** Maricon@charlie
 **Type:** Spec (a write-volume change; what readers see differs by under a second)
-**Status:** active — the change and its tests are in the PR that adds this file (#5171); remaining: Posa's A/B on the Windows machine that stalls.
+**Status:** active — the change and its tests are in the PR that adds this file (#5171). Windows check done (2026-10-19, recorded on the PR): the Linux saving carries over (about 46% fewer bytes written, about 39% less srv CPU at 12 agents).
 **Issue:** #5141. Measured in `docs/reports/REPORT_FILESTORE_WRITE_VOLUME_2026_10_19.md`.
 **Platform:** all; measured on Linux.
 

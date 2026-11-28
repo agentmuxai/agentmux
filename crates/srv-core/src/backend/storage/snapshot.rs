@@ -48,6 +48,18 @@ pub const MAX_SNAPSHOTS_PER_CHANNEL: usize = 5;
 /// DBs included in a snapshot. Lean-cut: SQLite files only.
 const SNAPSHOT_DB_NAMES: &[&str] = &["objects.db", "sagas.db", "filestore.db"];
 
+/// The database whose transcript zones a snapshot leaves out.
+const FILESTORE_DB_NAME: &str = "filestore.db";
+
+/// Every transcript zone starts with this (`agent:<id>:current`, its
+/// archives, and the files kept beside them). A snapshot never holds a
+/// conversation: the one stored copy lives in the shared transcript store, and
+/// a snapshot of it would be a second copy of what that store keeps once.
+const TRANSCRIPT_ZONE_PREFIX: &str = "agent:";
+
+/// The filestore tables that carry a `zoneid`.
+const ZONE_TABLES: &[&str] = &["db_wave_file", "db_file_data", "db_file_frame"];
+
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
     #[error("io error during snapshot ({path}): {source}")]
@@ -122,9 +134,13 @@ pub fn create_snapshot(
         }
         let dst = snap_dir.join(db_name);
         // A consistent copy including committed WAL frames, read-only on the
-        // source (`db_copy`).
-        crate::backend::storage::db_copy::copy_database(&src, &dst)
-            .map_err(|e| SnapshotError::io(&dst, std::io::Error::other(e)))?;
+        // source (`db_copy`). The filestore's transcript zones are left out.
+        let copied = if *db_name == FILESTORE_DB_NAME {
+            crate::backend::storage::db_copy::copy_database_excluding_zones(&src, &dst, TRANSCRIPT_ZONE_PREFIX, ZONE_TABLES)
+        } else {
+            crate::backend::storage::db_copy::copy_database(&src, &dst)
+        };
+        copied.map_err(|e| SnapshotError::io(&dst, std::io::Error::other(e)))?;
     }
     info!(
         snapshot = %snap_dir.display(),
@@ -313,6 +329,43 @@ mod tests {
         conn.execute_batch("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (1);")
             .unwrap();
         assert_eq!(needs_snapshot(&p, 4).unwrap(), Some(0));
+    }
+
+    #[test]
+    fn a_snapshot_of_the_filestore_holds_no_transcript_zone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db_dir = tmp.path().join("db");
+        let snaps_dir = tmp.path().join("snapshots");
+        fs::create_dir_all(&db_dir).unwrap();
+        let conn = Connection::open(db_dir.join("filestore.db")).unwrap();
+        crate::backend::storage::migrations::run_filestore_migrations(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO db_wave_file (zoneid, name, size) VALUES ('agent:a:current', 'output', 24);
+             INSERT INTO db_file_data VALUES ('agent:a:current', 'output', 0, 'SNAPSHOT-MARKER-TRANSCRIPT');
+             INSERT INTO db_wave_file (zoneid, name, size) VALUES ('agent:a:archive:9', 'output', 24);
+             INSERT INTO db_file_data VALUES ('agent:a:archive:9', 'output', 0, 'SNAPSHOT-MARKER-ARCHIVE');
+             INSERT INTO db_wave_file (zoneid, name, size) VALUES ('block-1', 'term', 13);
+             INSERT INTO db_file_data VALUES ('block-1', 'term', 0, 'terminal text');",
+        )
+        .unwrap();
+
+        let snap = create_snapshot(&db_dir, &snaps_dir, "stable", "0.60.46").unwrap();
+        let copy = Connection::open(snap.join("filestore.db")).unwrap();
+        let zones: Vec<String> = copy
+            .prepare("SELECT zoneid FROM db_wave_file")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(zones, vec!["block-1"]);
+        let parts: i64 = copy.query_row("SELECT COUNT(*) FROM db_file_data", [], |r| r.get(0)).unwrap();
+        assert_eq!(parts, 1);
+        drop(copy);
+        for entry in fs::read_dir(&snap).unwrap().flatten() {
+            let bytes = fs::read(entry.path()).unwrap();
+            assert!(!bytes.windows(15).any(|w| w == b"SNAPSHOT-MARKER"), "{:?} holds a transcript", entry.path());
+        }
     }
 
     #[test]
