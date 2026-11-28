@@ -136,8 +136,35 @@ export function versionOf(path) {
     return VERSION_IN_PATH.exec(path.replace(/\\/g, "/").split("/").slice(-3).join("/"))?.[1] ?? "unknown";
 }
 
-export function dayOf(path, line) {
-    return DAY_IN_LINE.exec(line)?.[1] ?? DAY_IN_NAME.exec(basename(path))?.[1] ?? "unknown";
+export function dayOf(path, line, recordDay) {
+    return recordDay ?? DAY_IN_LINE.exec(line)?.[1] ?? DAY_IN_NAME.exec(basename(path))?.[1] ?? "unknown";
+}
+
+/** The largest of a list; a loop, because spreading a long list into `Math.max` overflows the call stack. */
+export function maxOf(list) {
+    let max = Number.NEGATIVE_INFINITY;
+    for (const v of list) if (v > max) max = v;
+    return max;
+}
+
+/**
+ * A host log line as `{ text, day }`. The host writes JSON records (`{"timestamp":..., "fields":{"message":...}}`) with
+ * the page's console text in `fields.message`; a line that is not such a record is plain text and is used as it is.
+ */
+export function decodeLine(line) {
+    if (line.charCodeAt(0) === 123 /* { */) {
+        try {
+            const rec = JSON.parse(line);
+            const message = rec?.fields?.message;
+            if (typeof message === "string") {
+                const day = typeof rec.timestamp === "string" ? DAY_IN_LINE.exec(rec.timestamp)?.[1] : undefined;
+                return { text: message, day };
+            }
+        } catch {
+            // not JSON after all: read it as text
+        }
+    }
+    return { text: line, day: undefined };
 }
 
 /** The p-th percentile (0..1) of a list, nearest rank; 0 for an empty list. */
@@ -151,7 +178,7 @@ export function percentile(list, p) {
 export function stat(bucket, metric) {
     const list = bucket.values.get(metric);
     if (!list || list.length === 0) return "-";
-    return `${list.length}/${Math.round(percentile(list, 0.95))}/${Math.max(...list)}`;
+    return `${list.length}/${Math.round(percentile(list, 0.95))}/${maxOf(list)}`;
 }
 
 /** Read the files and return Map<version, {total, days: Map<day, bucket>, blocks: Map<id8, {n, worst, totalMs}>}>. */
@@ -162,13 +189,14 @@ export async function summarize(paths) {
         const entry = versions.get(version) ?? { total: newBucket(), days: new Map(), blocks: new Map(), scripts: new Map() };
         versions.set(version, entry);
         const rl = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
-        for await (const line of rl) {
-            if (!line.includes("[perf]")) continue;
-            const day = dayOf(path, line);
+        for await (const raw of rl) {
+            if (!raw.includes("[perf]")) continue;
+            const { text, day: recordDay } = decodeLine(raw);
+            const day = dayOf(path, text, recordDay);
             const dayBucket = entry.days.get(day) ?? newBucket();
             entry.days.set(day, dayBucket);
-            addLine(entry.total, line, entry.blocks, entry.scripts);
-            addLine(dayBucket, line);
+            addLine(entry.total, text, entry.blocks, entry.scripts);
+            addLine(dayBucket, text);
         }
     }
     return versions;
@@ -235,7 +263,7 @@ export function toJson(versions) {
         metrics: Object.fromEntries(
             [...b.values.entries()].map(([k, list]) => [
                 k,
-                { lines: list.length, p95: Math.round(percentile(list, 0.95)), max: Math.max(...list) },
+                { lines: list.length, p95: Math.round(percentile(list, 0.95)), max: maxOf(list) },
             ])
         ),
     });
