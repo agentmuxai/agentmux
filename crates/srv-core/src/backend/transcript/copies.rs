@@ -323,7 +323,7 @@ impl Run<'_> {
     }
 
     fn check(&self, block: &str, def: &str, report: &mut Report) -> Result<Outcome, Fail> {
-        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+        let now_ms = agentmux_common::time::now_ms();
         if let Some(early) = skip(self.own, block, def, &self.opts, now_ms)? {
             if early == Outcome::Nothing && !self.opts.dry_run {
                 self.own.delete_files(block, &COPY_FILES).map_err(|e| Fail::Store(format!("delete: {e}")))?;
