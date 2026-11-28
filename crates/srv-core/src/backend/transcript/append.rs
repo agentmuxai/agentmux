@@ -297,7 +297,7 @@ pub(crate) fn append_transcript(
     // An agent stream: the fragments of a reply in progress are held in `output.live`, not in `output`.
     let global_only = global.is_some_and(|(_, zone)| is_defined_agent_zone(zone));
     let targets = live::targets(block_id, filestore, global);
-    if let Some(left) = live::recover_once(block_id, &targets) {
+    if let Some(left) = live::recover_once(block_id, &targets, global_only) {
         if !left.is_empty() {
             append_lines_run(broker, block_id, &left, filestore, global, stamp_tsidx, None);
         }
