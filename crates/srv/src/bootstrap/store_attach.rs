@@ -210,6 +210,10 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                 None
             } else {
                 let path = dir.join("filestore.db");
+                // The one copy of a conversation: only its owner may open the folder and what is in it, as it was
+                // left by an earlier version too (SPEC_HISTORY_COMPACT_FORM_ONLY §7). Again after the open below,
+                // for the log files the database makes.
+                crate::backend::storage::filestore::at_rest::secure_at_start(&dir);
                 // Give freed space back, if the Storage view asked and no other srv
                 // runs (SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23 §4), then hold the
                 // gate shared while opening, so an srv starting meanwhile waits. The
@@ -265,6 +269,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                 drop(gate);
                 match opened {
                     Ok(fs) => {
+                        crate::backend::storage::filestore::at_rest::secure_at_start(&dir);
                         tracing::info!(dir = %dir.display(), "global transcripts: store attached");
                         // This srv reads compressed frames (transcript::framer).
                         crate::backend::transcript::framer::mark_reader(&dir);
