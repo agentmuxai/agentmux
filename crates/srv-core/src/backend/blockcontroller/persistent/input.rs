@@ -621,7 +621,8 @@ impl PersistentSubprocessController {
             "deferred messages were accepted but never delivered"
         );
         for queued in stranded {
-            tracing::warn!(block_id = %block_id, message = %queued.line, "stranded deferred message");
+            // The length only: the line is the person's or another agent's message text, which no log carries.
+            tracing::warn!(block_id = %block_id, line_len = queued.line.len(), "stranded deferred message");
         }
     }
 
