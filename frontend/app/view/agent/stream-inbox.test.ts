@@ -7,6 +7,7 @@ import { createPaneInbox, createStreamInbox, withInboxFirst } from "./stream-inb
 import {
     HIDDEN_DELAY_MS,
     MAX_PANES_PER_FRAME_IDLE,
+    SLICE_BUDGET_IDLE_MS,
     __resetStreamSchedulerForTests,
     hasPendingStreamFlushForBlock,
     type FlushRate,
@@ -259,5 +260,91 @@ describe("withInboxFirst", () => {
         const wrapped = withInboxFirst(fakeQueue(calls), () => calls.push("inbox"));
         wrapped.pushNewNode({} as never);
         expect(calls).toEqual(["node"]);
+    });
+});
+
+describe("a pane's stream inbox, sliced", () => {
+    /** Each message costs 1 ms of the fake clock. */
+    const costly = (got: number[]) => (n: number) => {
+        got.push(n);
+        clock += 1;
+    };
+
+    it("a big backlog is handed on over several frames, none dropped, the order kept, afterHandOn once per slice", () => {
+        const got: number[] = [];
+        const after = vi.fn();
+        const inbox = createStreamInbox<number>("blk", costly(got), undefined, after);
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        frame();
+        expect(got.length).toBeGreaterThan(0);
+        expect(got.length).toBeLessThan(100);
+        expect(inbox.size()).toBe(100 - got.length);
+        expect(after).toHaveBeenCalledTimes(1);
+        let n = 0;
+        while (frames.length > 0 && n++ < 50) frame();
+        expect(got).toEqual(Array.from({ length: 100 }, (_, i) => i));
+        expect(inbox.size()).toBe(0);
+        expect(after.mock.calls.length).toBeGreaterThan(1);
+    });
+
+    it("a slice runs for its budget, not for the whole backlog", () => {
+        const got: number[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        for (let i = 0; i < 500; i++) inbox.push(i);
+        const before = clock + 16;
+        frame();
+        expect(clock - before).toBeLessThanOrEqual(SLICE_BUDGET_IDLE_MS + 1);
+    });
+
+    it("a message that arrives between slices is handed on after the ones that were waiting", () => {
+        const got: number[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        for (let i = 0; i < 60; i++) inbox.push(i);
+        frame();
+        inbox.push(1000);
+        let n = 0;
+        while (frames.length > 0 && n++ < 50) frame();
+        expect(got).toEqual([...Array.from({ length: 60 }, (_, i) => i), 1000]);
+    });
+
+    it("flushNow hands on everything kept, in one go, whatever it costs", () => {
+        const got: number[] = [];
+        const inbox = createStreamInbox<number>("blk", costly(got));
+        for (let i = 0; i < 200; i++) inbox.push(i);
+        inbox.flushNow();
+        expect(got).toHaveLength(200);
+        expect(inbox.size()).toBe(0);
+        frame();
+        expect(got).toHaveLength(200);
+    });
+
+    it("one message's failure does not stop the slice", async () => {
+        const got: number[] = [];
+        const inbox = createStreamInbox<number>("blk", (n) => {
+            if (n === 1) throw new Error("bad message");
+            got.push(n);
+        });
+        for (let i = 0; i < 4; i++) inbox.push(i);
+        const errors: unknown[] = [];
+        const onError = (e: unknown) => void errors.push(e);
+        process.on("uncaughtException", onError);
+        frame();
+        await Promise.resolve();
+        process.off("uncaughtException", onError);
+        expect(got).toEqual([0, 2, 3]);
+    });
+
+    it("a pane disposed in the middle of a slice hands on nothing more", () => {
+        const got: number[] = [];
+        let inbox!: ReturnType<typeof createStreamInbox<number>>;
+        inbox = createStreamInbox<number>("blk", (n) => {
+            got.push(n);
+            if (n === 1) inbox.dispose();
+        });
+        for (let i = 0; i < 5; i++) inbox.push(i);
+        frame();
+        expect(got).toEqual([0, 1]);
+        expect(inbox.size()).toBe(0);
+        expect(frames).toHaveLength(0);
     });
 });

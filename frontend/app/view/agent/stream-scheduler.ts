@@ -41,6 +41,13 @@
  *    HIDDEN_DRAIN_MS instead of letting everything pile up for the frame that
  *    shows the window again.
  *
+ *  - A pane's flush is time-sliced: it is given `shouldYield` and stops once it has run for SLICE_BUDGET_INTERACTING_MS
+ *    (input within INPUT_WINDOW_MS) or SLICE_BUDGET_IDLE_MS, lands what it has, and returns true; the scheduler asks for
+ *    the rest as a new request, at the back of the queue, so the panes that were waiting go between the slices. The cap
+ *    on panes per frame cannot bound a frame when one pane is handed a backlog of thousands of messages or chunks
+ *    (measured: single flushes of 7 to 17 s, typing input delayed by as much). Order and completeness are those of an
+ *    unsliced flush; `flushNow` and the pane's own end-of-turn flush still land everything at once.
+ *
  * Each flush is isolated: one pane's exception is reported (rethrown on a
  * microtask, so window.onerror and the render trail still see it) without
  * stopping the other panes' flushes in the same frame.
@@ -71,9 +78,24 @@ export const HIDDEN_DRAIN_MS = 1000;
 /** A frame at 60 Hz: a pane due within it is armed on the frame, not a timer. */
 const FRAME_MS = 16;
 
+/**
+ * A pane's flush. The scheduler passes `shouldYield`: true once the flush has used its slice of the frame. A flush that
+ * has more to do then lands what it has, keeps the rest and returns true, and the scheduler asks for it again in a later
+ * frame (at the back of the queue, so the other panes go between the slices). Only `true` means more: a flush that returns anything else is done; one
+ * called outside the scheduler (`flushNow`) is given no `shouldYield` and drains everything, in the same order.
+ */
+export type FlushFn = (shouldYield?: () => boolean) => unknown;
+
+/** How long one pane's flush may run in a frame in which the user is typing or pointing, in ms of script. */
+export const SLICE_BUDGET_INTERACTING_MS = 6;
+/** How long one pane's flush may run in any other frame, in ms of script. */
+export const SLICE_BUDGET_IDLE_MS = 24;
+
 interface Request {
-    flush: () => void;
+    flush: FlushFn;
     requestedAt: number;
+    /** Slices this backlog has already had; 0 for a request that is not a continuation. */
+    slices?: number;
     rate?: () => FlushRate;
 }
 
@@ -172,7 +194,7 @@ function armDrain(): void {
         if (!document.hidden) return arm();
         const oldest = pending.entries().next().value as [string, Request] | undefined;
         if (oldest) {
-            runOne(oldest[0], oldest[1]);
+            runOne(oldest[0], oldest[1], SLICE_BUDGET_IDLE_MS);
             stats.drained++;
         }
         armDrain();
@@ -191,7 +213,7 @@ let slowSkipped = 0;
  * `[perf] long-frame` names this scheduler's frame callback but not which pane's flush filled it. A flush over
  * SLOW_FLUSH_MS says so, with the block (the queue registers as `<blockId>#<n>`) and how long it ran. Never content.
  */
-function noteSlowFlush(id: string, took: number, at: number): void {
+function noteSlowFlush(id: string, took: number, at: number, slice: number, more: boolean, held: string): void {
     if (at - slowWindowStart >= 60_000) {
         slowWindowStart = at;
         slowInWindow = 0;
@@ -203,14 +225,32 @@ function noteSlowFlush(id: string, took: number, at: number): void {
     slowInWindow++;
     const skipped = slowSkipped ? ` (+${slowSkipped} slow flushes not logged)` : "";
     slowSkipped = 0;
-    console.warn(`[perf] slow-flush block=${id.split("#")[0].slice(0, 8)} ${Math.round(took)}ms${skipped}`);
+    const what = `${slice > 1 || more ? ` slice=${slice}` : ""}${more ? " more=1" : ""}${held ? ` ${held}` : ""}`;
+    console.warn(`[perf] slow-flush block=${id.split("#")[0].slice(0, 8)} ${Math.round(took)}ms${what}${skipped}`);
 }
 
-function runOne(id: string, req: Request): void {
+/** What the flush that is running says it held, as counts (`msgs=412 nodes=3`), for the slow-flush line. Never content. */
+let flushDetail = "";
+
+/** Called by a flush while it runs: the counts of what this slice handled. Cleared when the flush ends. */
+export function noteFlushDetail(detail: string): void {
+    flushDetail = detail;
+}
+
+/** A `shouldYield` that turns true `budgetMs` after it was made. */
+function yieldAfter(budgetMs: number): () => boolean {
+    const deadline = now() + budgetMs;
+    return () => now() >= deadline;
+}
+
+function runOne(id: string, req: Request, budgetMs: number): void {
     pending.delete(id);
     const started = now();
+    flushDetail = "";
+    const slice = (req.slices ?? 0) + 1;
+    let more = false;
     try {
-        req.flush();
+        more = req.flush(yieldAfter(budgetMs)) === true;
     } catch (err) {
         // Keep the other panes flushing; still surface the error.
         queueMicrotask(() => {
@@ -218,7 +258,12 @@ function runOne(id: string, req: Request): void {
         });
     }
     const ended = now();
-    if (ended - started >= SLOW_FLUSH_MS) noteSlowFlush(id, ended - started, ended);
+    // What is left asks again as a new request, behind the panes that were waiting; a request the flush itself made
+    // (more messages arrived while it ran) is already there and keeps its place.
+    if (more && !pending.has(id)) pending.set(id, { flush: req.flush, requestedAt: ended, rate: req.rate, slices: slice });
+    if (more) stats.sliced++;
+    if (ended - started >= SLOW_FLUSH_MS) noteSlowFlush(id, ended - started, ended, slice, more, flushDetail);
+    flushDetail = "";
 }
 
 /**
@@ -254,6 +299,8 @@ export interface StreamSchedulerStats {
     longestFrameMs: number;
     /** Flushes made by the timer of a page that draws no frames. */
     drained: number;
+    /** Flushes that used their slice and left the rest for a later frame. */
+    sliced: number;
 }
 
 const stats: StreamSchedulerStats = {
@@ -263,6 +310,7 @@ const stats: StreamSchedulerStats = {
     deferred: 0,
     longestFrameMs: 0,
     drained: 0,
+    sliced: 0,
 };
 
 /** A read-only copy of the counters, for the always-on frame sample (#47731) and the lab. */
@@ -297,7 +345,7 @@ function runFrame(): void {
         // The budget is checked before each pane after the first, so a slow flush cannot be followed by more.
         if (ran > 0 && now() - t >= FRAME_BUDGET_MS) break;
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
-        runOne(d.id, d.req);
+        runOne(d.id, d.req, interacting ? SLICE_BUDGET_INTERACTING_MS : SLICE_BUDGET_IDLE_MS);
         ran++;
         if (d.rate === "hidden") hiddenRan++;
     }
@@ -318,7 +366,7 @@ function runFrame(): void {
  * request time, which the starvation guard uses); the newest `flush` and
  * `rate` are kept. `rate` is read at each frame (default: "full").
  */
-export function requestStreamFlush(paneId: string, flush: () => void, rate?: () => FlushRate): void {
+export function requestStreamFlush(paneId: string, flush: FlushFn, rate?: () => FlushRate): void {
     listenForInput();
     const existing = pending.get(paneId);
     if (existing) {
@@ -365,7 +413,7 @@ export function __resetStreamSchedulerForTests(): void {
     slowWindowStart = Number.NEGATIVE_INFINITY;
     slowInWindow = 0;
     slowSkipped = 0;
-    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0 });
+    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0, sliced: 0 });
 }
 
 /** Tests only: record an input at the current time without dispatching an event. */

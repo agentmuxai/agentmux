@@ -21,7 +21,7 @@ import { batch } from "solid-js";
 import { createHidingStreamFlushQueue } from "./hiding-stream-flush-queue";
 import type { StreamFlushQueue } from "./stream-flush-queue";
 import { paneFlushRate } from "./stream-flush-rate";
-import { cancelStreamFlush, requestStreamFlush, type FlushRate } from "./stream-scheduler";
+import { cancelStreamFlush, noteFlushDetail, requestStreamFlush, type FlushRate } from "./stream-scheduler";
 
 export interface StreamInbox<T> {
     /** Keep `message` for the pane's next turn in a frame. */
@@ -109,12 +109,19 @@ export function createStreamInbox<T>(
     let disposed = false;
     const schedulerId = `${blockId}#inbox-${++inboxSeq}`;
 
-    function handOn(): void {
-        if (kept.length === 0) return;
-        const batchOfMessages = kept;
-        kept = [];
+    /**
+     * Hands on the kept messages in order. Run by the scheduler it is given `shouldYield` and stops when the slice is
+     * used: what it parsed lands (`afterHandOn`), the rest stays kept, in order, and it returns true so the scheduler
+     * asks again in a later frame. Run by `flushNow` it has none and hands on everything.
+     */
+    function handOn(shouldYield?: () => boolean): boolean {
+        if (kept.length === 0) return false;
+        let handed = 0;
         batch(() => {
-            for (const message of batchOfMessages) {
+            // Only what was kept when this turn began: a message that arrives while it runs waits for the next turn.
+            const end = kept.length;
+            while (handed < end && !disposed) {
+                const message = kept[handed++];
                 try {
                     deliver(message);
                 } catch (err) {
@@ -124,11 +131,15 @@ export function createStreamInbox<T>(
                         throw err;
                     });
                 }
+                if (shouldYield?.()) break;
             }
+            kept = disposed ? [] : kept.slice(handed);
             // What the messages produced lands in the same turn: one parse pass and one document write
             // per pane per frame, in one scheduler slot, not a second request that waits for another frame.
             afterHandOn?.();
         });
+        noteFlushDetail(`msgs=${handed} kept=${kept.length}`);
+        return kept.length > 0;
     }
 
     return {

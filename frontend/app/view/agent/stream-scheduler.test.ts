@@ -11,6 +11,8 @@ import {
     MAX_PANES_PER_FRAME_IDLE,
     MAX_PANES_PER_FRAME_WHILE_INTERACTING,
     MAX_WAIT_MS,
+    SLICE_BUDGET_IDLE_MS,
+    SLICE_BUDGET_INTERACTING_MS,
     SLOW_FLUSH_MS,
     STARVATION_MS,
     type FlushRate,
@@ -18,6 +20,7 @@ import {
     __resetStreamSchedulerForTests,
     cancelStreamFlush,
     hasPendingStreamFlush,
+    noteFlushDetail,
     requestStreamFlush,
     streamSchedulerStats,
 } from "./stream-scheduler";
@@ -476,5 +479,137 @@ describe("flush rates", () => {
         expect(s.panes).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.maxPanesInFrame).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.deferred).toBe(1);
+    });
+});
+
+describe("a flush that has more to do (a sliced flush)", () => {
+    it("is given a slice: it yields once the budget is used, and asks for the next frame", () => {
+        const slices: number[] = [];
+        let left = 40;
+        requestStreamFlush("a", (shouldYield) => {
+            let done = 0;
+            while (left > 0) {
+                left--;
+                done++;
+                clock += 2; // each item takes 2 ms
+                if (shouldYield?.()) break;
+            }
+            slices.push(done);
+            return left > 0;
+        });
+        frame();
+        const per = SLICE_BUDGET_IDLE_MS / 2;
+        expect(slices).toEqual([per]);
+        expect(hasPendingStreamFlush("a")).toBe(true);
+        for (let i = 0; i < 4; i++) {
+            clock += 16;
+            frame();
+        }
+        expect(slices).toEqual([per, per, per, 40 - 3 * per]); // every item ran, one slice a frame
+        expect(hasPendingStreamFlush("a")).toBe(false);
+    });
+
+    it("uses the smaller slice while the user is typing", () => {
+        let done = 0;
+        requestStreamFlush("a", (shouldYield) => {
+            done = 0;
+            while (done < 100) {
+                done++;
+                clock += 1;
+                if (shouldYield?.()) break;
+            }
+            return done < 100;
+        });
+        __markInputForTests();
+        frame();
+        expect(done).toBe(SLICE_BUDGET_INTERACTING_MS);
+    });
+
+    it("goes to the back of the queue, so the panes that were waiting run between its slices", () => {
+        const order: string[] = [];
+        let left = 3;
+        requestStreamFlush("big", () => {
+            order.push("big");
+            return --left > 0;
+        });
+        requestStreamFlush("b", () => void order.push("b"));
+        requestStreamFlush("c", () => void order.push("c"));
+        __markInputForTests();
+        for (let i = 0; i < 6; i++) {
+            clock += 16;
+            frame();
+        }
+        expect(order).toEqual(["big", "b", "c", "big", "big"]);
+        expect(hasPendingStreamFlush("big")).toBe(false);
+    });
+
+    it("lets a flush that returns nothing, true or false behave as before, and counts the sliced ones", () => {
+        requestStreamFlush("a", () => undefined);
+        requestStreamFlush("b", () => false);
+        let left = 2;
+        requestStreamFlush("c", () => --left > 0);
+        frame();
+        expect(streamSchedulerStats().sliced).toBe(1);
+        expect(hasPendingStreamFlush("a")).toBe(false);
+        expect(hasPendingStreamFlush("b")).toBe(false);
+        expect(hasPendingStreamFlush("c")).toBe(true);
+    });
+
+    it("keeps the request the flush itself made, not a second one", () => {
+        let calls = 0;
+        const flush = (): boolean => {
+            calls++;
+            if (calls === 1) requestStreamFlush("a", flush); // more arrived while it ran
+            return true;
+        };
+        requestStreamFlush("a", flush);
+        frame();
+        clock += 16;
+        frame();
+        expect(calls).toBe(2); // one request per frame, never two
+    });
+
+    it("says in the slow-flush line that it has more, with the counts the flush noted", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        requestStreamFlush("0123456789abcdef#1", () => {
+            noteFlushDetail("msgs=40 kept=900");
+            clock += SLOW_FLUSH_MS + 4;
+            return true;
+        });
+        frame();
+        expect(warn).toHaveBeenCalledWith("[perf] slow-flush block=01234567 20ms slice=1 more=1 msgs=40 kept=900");
+        warn.mockRestore();
+    });
+
+    it("a flush's detail is not carried to the next flush", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        requestStreamFlush("aaaaaaaa#1", () => noteFlushDetail("msgs=1"));
+        requestStreamFlush("bbbbbbbb#1", () => {
+            clock += SLOW_FLUSH_MS + 1;
+        });
+        frame();
+        expect(warn).toHaveBeenCalledWith("[perf] slow-flush block=bbbbbbbb 17ms");
+        warn.mockRestore();
+    });
+});
+
+describe("slow-flush slice numbers", () => {
+    it("numbers the slices of one backlog, so the last one says how many it took", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let left = 3;
+        requestStreamFlush("0123456789abcdef#1", () => {
+            clock += SLOW_FLUSH_MS + 4;
+            return --left > 0;
+        });
+        for (let i = 0; i < 3; i++) {
+            clock += 16;
+            frame();
+        }
+        expect(warn.mock.calls.map((c) => c[0])).toEqual([
+            "[perf] slow-flush block=01234567 20ms slice=1 more=1",
+            "[perf] slow-flush block=01234567 20ms slice=2 more=1",
+            "[perf] slow-flush block=01234567 20ms slice=3",
+        ]);
+        warn.mockRestore();
     });
 });

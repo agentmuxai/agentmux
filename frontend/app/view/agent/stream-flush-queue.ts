@@ -32,7 +32,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { bashDescription, isAcceptedBackgroundLaunch, parseTaskNotification } from "../../agent-model/tool-adapter";
 import { injectedTurn } from "../../agent-model/cli-wrappers";
-import { cancelStreamFlush, requestStreamFlush, type FlushRate } from "./stream-scheduler";
+import { cancelStreamFlush, noteFlushDetail, requestStreamFlush, type FlushRate } from "./stream-scheduler";
 import type { DocumentNode, ShellNode, ToolLogChunk } from "../../agent-model/types";
 
 // Unique per queue instance, not per block: a pane that remounts briefly has
@@ -188,6 +188,74 @@ function idleNoticeOnly(model: AgentPaneModel, added: DocumentNode[], updated: D
     return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice");
 }
 
+/** What a queue holds for one flush, in the order it lands. */
+interface PendingWork {
+    newNodes: DocumentNode[];
+    updates: DocumentNode[];
+    chunks: PendingChunk[];
+    shellCreates: PendingShellCreate[];
+    shellChunks: PendingShellChunk[];
+    shellExits: PendingShellExit[];
+}
+
+/** New nodes one slice takes from the scheduler: StreamFlush runs the reducer over each, and each row renders. */
+export const NODES_PER_SLICE = 60;
+
+/**
+ * Lands one slice of `work` in the documented order: StreamFlush (new + updated nodes) → ToolChunkAppend → ShellNodeCreate →
+ * ShellChunkAppend → ShellStatusUpdate → StreamFlushObserved, and returns what it did not land. With no `shouldYield` it
+ * lands everything. With one it stops once the slice is used (a dispatch always completes, and each list lands at least
+ * one item before it asks), and a later list never lands before an earlier one is whole, so the order is the one an
+ * unsliced flush has: the updates go with the last of the new nodes, and chunks wait for the nodes they belong to.
+ * Must run inside the pane's one batch().
+ */
+function landSlice(model: AgentPaneModel, work: PendingWork, shouldYield?: () => boolean): PendingWork {
+    const left: PendingWork = { newNodes: [], updates: [], chunks: [], shellCreates: [], shellChunks: [], shellExits: [] };
+    // Document mutation first — the reducer owns dedup, in-place updates, and the markdown-content merge. StreamFlush
+    // must run BEFORE ToolChunkAppend so that any ToolNode created by this flush exists before we try to append chunks to
+    // it (the MPS late-subscribe case drops chunks that arrive first).
+    const newNow = shouldYield ? work.newNodes.slice(0, NODES_PER_SLICE) : work.newNodes;
+    left.newNodes = work.newNodes.slice(newNow.length);
+    const updatesNow = left.newNodes.length === 0 ? work.updates : [];
+    if (left.newNodes.length > 0) left.updates = work.updates;
+    model.dispatchDoc({ type: "StreamFlush", newNodes: newNow, updatedNodes: updatesNow });
+    let blocked = left.newNodes.length > 0 || (shouldYield?.() ?? false);
+    // Each later list lands from its head, in order, until the slice is used; a list after a blocked one is kept whole.
+    const land = <T,>(list: T[], dispatch: (item: T) => void): T[] => {
+        if (blocked) return list;
+        let i = 0;
+        while (i < list.length) {
+            dispatch(list[i++]);
+            if (shouldYield?.()) break;
+        }
+        const rest = list.slice(i);
+        blocked = rest.length > 0 || (list.length > 0 && (shouldYield?.() ?? false));
+        return rest;
+    };
+    left.chunks = land(work.chunks, ({ toolId, chunk }) => model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk }));
+    left.shellCreates = land(work.shellCreates, ({ node }) => model.dispatchDoc({ type: "ShellNodeCreate", node }));
+    left.shellChunks = land(work.shellChunks, ({ shellId, chunk }) => model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk }));
+    left.shellExits = land(work.shellExits, ({ shellId, status, exitCode, exitedAt }) =>
+        model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt }));
+    const chunksDone = work.chunks.length - left.chunks.length;
+    const createsDone = work.shellCreates.length - left.shellCreates.length;
+    // Lifecycle counter bump — agent-pane-state owns streaming metadata (active flag + bufferSize + lastEventTime).
+    model.dispatchPane({
+        type: "StreamFlushObserved",
+        addedCount: newNow.length,
+        at: Date.now(),
+        // Shell CHUNKS and EXITS are excluded deliberately: they are a background process writing to (or closing) its own
+        // dock row, which says nothing about whether the model is working. Every other queue does imply turn activity — a
+        // new node, an update, a tool chunk, or the agent opening a shell in the first place. Without this split, output
+        // from a long-lived background shell refreshed the turn idle clock on every flush and pinned the pane in Streaming
+        // for as long as that process lived.
+        turnRelevant:
+            (newNow.length > 0 || updatesNow.length > 0 || chunksDone > 0 || createsDone > 0)
+            && !idleNoticeOnly(model, newNow, updatesNow, chunksDone + createsDone),
+    });
+    return left;
+}
+
 /**
  * Build one flush queue for a mounted `useAgentStream` instance. `model` is
  * the per-pane dispatch handle — all six pending buffers below are wrapped
@@ -204,90 +272,47 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
     let pendingShellExits: PendingShellExit[] = [];
     const schedulerId = `${model.blockId}#${++queueSeq}`;
 
-    function flushPendingNodes() {
+    /**
+     * Lands what is pending. From the scheduler it is given `shouldYield` and lands one slice (see `landSlice`), keeps the
+     * rest, in order and in front of anything pushed since, and returns true so the scheduler asks again in a later
+     * frame; `flushNow` gives it none and lands everything.
+     */
+    function flushPendingNodes(shouldYield?: () => boolean): boolean {
         if (pendingNew.length === 0 && pendingUpdates.length === 0 && pendingChunks.length === 0
-            && pendingShellCreates.length === 0 && pendingShellChunks.length === 0 && pendingShellExits.length === 0) return;
+            && pendingShellCreates.length === 0 && pendingShellChunks.length === 0 && pendingShellExits.length === 0) return false;
 
-        const batchNew = pendingNew;
-        const batchUpdates = pendingUpdates;
-        const batchChunks = pendingChunks;
-        const batchShellCreates = pendingShellCreates;
-        const batchShellChunks = pendingShellChunks;
-        const batchShellExits = pendingShellExits;
+        const work: PendingWork = {
+            newNodes: pendingNew,
+            updates: pendingUpdates,
+            chunks: pendingChunks,
+            shellCreates: pendingShellCreates,
+            shellChunks: pendingShellChunks,
+            shellExits: pendingShellExits,
+        };
         pendingNew = [];
         pendingUpdates = [];
         pendingChunks = [];
         pendingShellCreates = [];
         pendingShellChunks = [];
         pendingShellExits = [];
+        noteFlushDetail(`nodes=${work.newNodes.length} updates=${work.updates.length} chunks=${work.chunks.length} shell=${work.shellCreates.length + work.shellChunks.length + work.shellExits.length}`);
 
-        // Wrap every store write in a single Solid batch so all reactive
-        // effects (partition memo → <Index> reconciler, DocumentRow
-        // re-renders, pane-state observers) settle together in one
-        // synchronous pass. Without batch(), the sequential writes below
-        // can interleave reactive re-renders: the first write triggers
-        // the <Index> outer reconciler, which starts inserting new DOM
-        // rows; a later write (or a concurrent DocumentRow update
-        // triggered by an earlier one) then mutates the same DOM subtree
-        // mid-reconcile, causing reconcileArrays to call replaceChild on
-        // a node that was just moved — the confirmed crash root cause
-        // (render_trail 2026-06-05: replaceChild / reconcileArrays /
-        // insertExpression in solid-js/web). See this module's top doc
-        // comment: this batch() call is the ONLY one for the whole hook.
+        // Wrap every store write in a single Solid batch so all reactive effects (partition memo → <Index> reconciler,
+        // DocumentRow re-renders, pane-state observers) settle together in one synchronous pass: interleaved re-renders
+        // were the confirmed replaceChild / reconcileArrays crash (render_trail 2026-06-05). This batch() call is the ONLY
+        // one for the whole hook.
+        let left: PendingWork = work;
         batch(() => {
-            // Document mutation first — the reducer owns dedup, in-place
-            // updates, and the markdown-content merge. StreamFlush must run
-            // BEFORE ToolChunkAppend so that any ToolNode created by this
-            // flush exists before we try to append chunks to it. Chunks that
-            // arrive before their ToolNode is created (the MPS late-subscribe
-            // case) are dropped by the reducer's findToolIndex guard; ordering
-            // StreamFlush first is the narrowest window possible.
-            model.dispatchDoc({
-                type: "StreamFlush",
-                newNodes: batchNew,
-                updatedNodes: batchUpdates,
-            });
-            // Tool-chunk appends after StreamFlush has committed the ToolNode.
-            for (const { toolId, chunk } of batchChunks) {
-                model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk });
-            }
-            // Shell: create nodes first, then chunks, then exits —
-            // same ordering guarantee as the tool_chunk/StreamFlush pair.
-            for (const { node } of batchShellCreates) {
-                model.dispatchDoc({ type: "ShellNodeCreate", node });
-            }
-            for (const { shellId, chunk } of batchShellChunks) {
-                model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk });
-            }
-            for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
-                model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });
-            }
-            // Lifecycle counter bump — agent-pane-state owns streaming
-            // metadata (active flag + bufferSize + lastEventTime).
-            model.dispatchPane({
-                type: "StreamFlushObserved",
-                addedCount: batchNew.length,
-                at: Date.now(),
-                // Shell CHUNKS and EXITS are excluded deliberately: they are a
-                // background process writing to (or closing) its own dock row,
-                // which says nothing about whether the model is working. Every
-                // other queue does imply turn activity — a new node, an update,
-                // a tool chunk, or the agent opening a shell in the first place.
-                //
-                // Without this split, output from a long-lived background shell
-                // refreshed the turn idle clock on every flush and pinned the
-                // pane in Streaming for as long as that process lived. The
-                // module comment above already noted that an all-empty flush
-                // never dispatches; the gap was that a shell-output-only flush
-                // is empty AS FAR AS THE TURN IS CONCERNED and still did.
-                turnRelevant:
-                    (batchNew.length > 0
-                        || batchUpdates.length > 0
-                        || batchChunks.length > 0
-                        || batchShellCreates.length > 0)
-                    && !idleNoticeOnly(model, batchNew, batchUpdates, batchChunks.length + batchShellCreates.length),
-            });
+            left = landSlice(model, work, shouldYield);
         });
+        pendingNew = left.newNodes.concat(pendingNew);
+        pendingUpdates = left.updates.concat(pendingUpdates);
+        pendingChunks = left.chunks.concat(pendingChunks);
+        pendingShellCreates = left.shellCreates.concat(pendingShellCreates);
+        pendingShellChunks = left.shellChunks.concat(pendingShellChunks);
+        pendingShellExits = left.shellExits.concat(pendingShellExits);
+        return left.newNodes.length + left.updates.length + left.chunks.length + left.shellCreates.length
+            + left.shellChunks.length + left.shellExits.length > 0;
     }
 
     // THE single flush-scheduling call site for the whole useAgentStream hook
