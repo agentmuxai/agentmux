@@ -1106,6 +1106,7 @@
     "voice.setupNotice.off": "Turn it on in <place to=\"settings/recording#recording.enable_voice_input\"/> to use the microphone and its shortcut.",
     "voice.notSetUp.title": "Voice transcription isn't set up",
     "voice.notSetUp.message": "It needs a transcription engine: choose one in <place to=\"settings/recording#recording.engine\"/>.",
+    "voice.notSetUp.where": "Set it in <place to=\"settings/recording#recording.engine\"/>.",
     "vault.form.deletedProfile": "A deleted profile",
     "vault.form.personal": "Personal",
     "vault.form.chooseExpiry": "Choose the expiry month and the year.",

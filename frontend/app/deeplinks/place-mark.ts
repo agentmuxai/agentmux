@@ -26,5 +26,28 @@ export function markPlace(el: HTMLElement, opts: { focus?: boolean } = {}): void
     if (opts.focus) {
         if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
         el.focus({ preventScroll: true });
+        keepFocus(el);
     }
+}
+
+/** How long the place keeps focus against the pane's own focus landing late (a pane focused on open puts the caret in
+ *  its first field a moment after); anything the person presses ends it at once. */
+const KEEP_FOCUS_MS = 1500;
+
+function keepFocus(el: HTMLElement): void {
+    const pane = el.closest<HTMLElement>("[data-blockid]") ?? el.ownerDocument.body;
+    const doc = el.ownerDocument;
+    const stop = () => {
+        clearTimeout(timer);
+        pane.removeEventListener("focusin", back, true);
+        doc.removeEventListener("pointerdown", stop, true);
+        doc.removeEventListener("keydown", stop, true);
+    };
+    const back = (e: FocusEvent) => {
+        if (e.target !== el && el.isConnected) el.focus({ preventScroll: true });
+    };
+    const timer = setTimeout(stop, KEEP_FOCUS_MS);
+    pane.addEventListener("focusin", back, true);
+    doc.addEventListener("pointerdown", stop, true);
+    doc.addEventListener("keydown", stop, true);
 }

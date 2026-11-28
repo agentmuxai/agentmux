@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import type { VoiceSetupGap } from "@/app/hook/useVoiceInput";
 
-const h = vi.hoisted(() => ({ openSettingsAt: vi.fn(async () => {}), voice: {} as Record<string, unknown> }));
-vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt: h.openSettingsAt }));
+const h = vi.hoisted(() => ({ openDestination: vi.fn(async () => ({ outcome: "opened", label: "" })), voice: {} as Record<string, unknown> }));
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: h.openDestination }));
 vi.mock("@/app/hook/useVoiceInput", () => ({ getVoiceSession: () => h.voice }));
 
 import { VoiceSetupNotice, voiceSetupText } from "./VoiceSetupNotice";
@@ -27,7 +27,7 @@ let lastError: ReturnType<typeof atom<string | null>>;
 const gap = (over: Partial<VoiceSetupGap> = {}): VoiceSetupGap => ({ blockId: "blk", missing: "groq-key", detail: "srv's own words", ...over });
 
 beforeEach(() => {
-    h.openSettingsAt.mockClear();
+    h.openDestination.mockClear();
     notSetUp = atom<VoiceSetupGap | null>(null);
     lastError = atom<string | null>(null);
     h.voice = { notSetUp, lastError };
@@ -39,7 +39,9 @@ describe("VoiceSetupNotice", () => {
         render(() => <VoiceSetupNotice blockId="blk" />);
         expect(screen.queryByRole("status")).toBeNull();
         notSetUp._set(gap());
-        expect(screen.getByRole("status").textContent).toContain("Voice input isn't set up");
+        expect(screen.getByRole("status").textContent).toContain("Voice transcription isn't set up");
+        // The place that fixes it is a link to the engine setting (R17).
+        expect(screen.getByRole("link", { name: "Settings › Recording" }).getAttribute("href")).toBe("agentmux://settings/recording#recording.engine");
         expect(screen.getByRole("status").textContent).toContain("add a Groq key, or choose local Whisper");
     });
 
@@ -71,7 +73,8 @@ describe("VoiceSetupNotice", () => {
         notSetUp._set(gap());
         render(() => <VoiceSetupNotice blockId="blk" />);
         fireEvent.click(screen.getByRole("button", { name: "Open Recording settings" }));
-        expect(h.openSettingsAt).toHaveBeenCalledWith("recording");
+        // Through the link, so the engine row is outlined and takes focus (D10, G13).
+        expect(h.openDestination).toHaveBeenCalledWith("agentmux://settings/recording#recording.engine", { source: { kind: "person", via: "notice" } });
         // Still there: the person may come back to it.
         expect(screen.getByRole("status")).toBeTruthy();
     });
