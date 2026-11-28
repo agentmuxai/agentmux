@@ -344,7 +344,7 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
             // Withdraw the pending request too (not just rely on its
             // empty-queue no-op), so the scheduler doesn't hold a slot for it.
             cancelStreamFlush(schedulerId);
-            if (flushPendingNodes(shouldYield)) scheduleFlush();
+            if (flushPendingNodes(shouldYield)) requestStreamFlush(schedulerId, flushPendingNodes, rate, true);
         },
         resetAll() {
             cancelStreamFlush(schedulerId);

@@ -458,6 +458,28 @@ describe("flush rates", () => {
         expect(calls).toBe(3);
     });
 
+    it("a flush that requests itself again and returns true still has its next slice counted, and due at once", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        let left = 3;
+        const flush = (): boolean => {
+            clock += SLOW_FLUSH_MS + 4;
+            left--;
+            if (left > 0) requestStreamFlush("0123456789abcdef#1", flush, () => "hidden");
+            return left > 0;
+        };
+        requestStreamFlush("0123456789abcdef#1", flush, () => "hidden");
+        advance(HIDDEN_DELAY_MS);
+        advance(16);
+        advance(16);
+        expect(left).toBe(0); // three slices in 32 ms, not 250 ms apart
+        expect(warn.mock.calls.map((c) => c[0])).toEqual([
+            "[perf] slow-flush block=01234567 20ms slice=1 more=1",
+            "[perf] slow-flush block=01234567 20ms slice=2 more=1",
+            "[perf] slow-flush block=01234567 20ms slice=3",
+        ]);
+        warn.mockRestore();
+    });
+
     it("a background request is not left behind the later wake-up a hidden pane had set", () => {
         const order: string[] = [];
         requestStreamFlush("hid", () => order.push("hid"), () => "hidden");
@@ -642,5 +664,26 @@ describe("slow-flush slice numbers", () => {
             "[perf] slow-flush block=01234567 20ms slice=3",
         ]);
         warn.mockRestore();
+    });
+});
+
+describe("slice bookkeeping when a flush asks again itself", () => {
+    it("what several parts of one flush note is joined into the one line", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        requestStreamFlush("0123456789abcdef#1", () => {
+            noteFlushDetail("nodes=3 chunks=9");
+            noteFlushDetail("msgs=40 kept=0");
+            clock += SLOW_FLUSH_MS + 1;
+        });
+        frame();
+        expect(warn).toHaveBeenCalledWith("[perf] slow-flush block=01234567 17ms nodes=3 chunks=9 msgs=40 kept=0");
+        warn.mockRestore();
+    });
+
+    it("a request marked as a continuation is due at once, whatever its rate", () => {
+        let calls = 0;
+        requestStreamFlush("h", () => void calls++, () => "hidden", true);
+        frame();
+        expect(calls).toBe(1);
     });
 });

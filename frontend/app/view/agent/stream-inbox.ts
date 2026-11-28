@@ -159,7 +159,7 @@ export function createStreamInbox<T>(
                 afterHandOn?.(shouldYield);
             } finally {
                 // A landing that throws is reported by the scheduler and ends this request: the tail still asks again.
-                if (kept.length > 0 && !disposed) requestStreamFlush(schedulerId, handOn, rate);
+                if (kept.length > 0 && !disposed) requestStreamFlush(schedulerId, handOn, rate, true);
             }
         });
         noteFlushDetail(`msgs=${handed} kept=${kept.length}`);

@@ -487,3 +487,55 @@ describe("a pane's stream inbox, work queued behind its messages", () => {
         expect(seen[1]).toBeUndefined(); // flushNow has no slice
     });
 });
+
+describe("a hidden pane's backlog", () => {
+    it("drains slice after slice a frame apart, not one slice per hidden-rate delay", () => {
+        const got: number[] = [];
+        const inbox = createStreamInbox<number>(
+            "blk",
+            (n) => {
+                got.push(n);
+                clock += 1;
+            },
+            () => "hidden",
+        );
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        const started = clock;
+        advance(HIDDEN_DELAY_MS); // the first slice is due after the rate's delay
+        const afterFirst = got.length;
+        expect(afterFirst).toBeGreaterThan(0);
+        expect(afterFirst).toBeLessThan(100);
+        let n = 0;
+        while (got.length < 100 && n++ < 20) frame();
+        expect(got).toHaveLength(100);
+        expect(clock - started).toBeLessThan(HIDDEN_DELAY_MS * 2); // the rest took frames, not 250 ms each
+    });
+
+    it("after a landing that throws, the next slice is also due at once", async () => {
+        const got: number[] = [];
+        let throwOnce = true;
+        const inbox = createStreamInbox<number>(
+            "blk",
+            (n) => {
+                got.push(n);
+                clock += 1;
+            },
+            () => "hidden",
+            () => {
+                if (throwOnce) {
+                    throwOnce = false;
+                    throw new Error("the queue's flush failed");
+                }
+            },
+        );
+        for (let i = 0; i < 100; i++) inbox.push(i);
+        const onError = () => {};
+        process.on("uncaughtException", onError);
+        advance(HIDDEN_DELAY_MS);
+        await Promise.resolve();
+        process.off("uncaughtException", onError);
+        let n = 0;
+        while (got.length < 100 && n++ < 20) frame();
+        expect(got).toHaveLength(100);
+    });
+});

@@ -246,9 +246,9 @@ function noteSlowFlush(id: string, took: number, at: number, slice: number, more
 /** What the flush that is running says it held, as counts (`msgs=412 nodes=3`), for the slow-flush line. Never content. */
 let flushDetail = "";
 
-/** Called by a flush while it runs: the counts of what this slice handled. Cleared when the flush ends. */
+/** Called by a flush while it runs: the counts of what this slice handled (what several parts of one flush note is joined). Cleared when the flush ends. */
 export function noteFlushDetail(detail: string): void {
-    flushDetail = detail;
+    flushDetail = flushDetail ? `${flushDetail} ${detail}` : detail;
 }
 
 /** A `shouldYield` that turns true `budgetMs` after it was made. */
@@ -274,7 +274,9 @@ function runOne(id: string, req: Request, budgetMs: number): void {
     const ended = now();
     // What is left asks again as a new request, behind the panes that were waiting; a request the flush itself made
     // (more messages arrived while it ran) is already there and keeps its place.
-    if (more && !pending.has(id)) pending.set(id, { flush: req.flush, requestedAt: ended, rate: req.rate, slices: slice });
+    const waiting = pending.get(id);
+    if (more && !waiting) pending.set(id, { flush: req.flush, requestedAt: ended, rate: req.rate, slices: slice });
+    else if (more && waiting && !waiting.slices) waiting.slices = slice; // the flush asked again itself: still a continuation
     if (more) stats.sliced++;
     if (ended - started >= SLOW_FLUSH_MS) noteSlowFlush(id, ended - started, ended, slice, more, flushDetail);
     flushDetail = "";
@@ -378,16 +380,18 @@ function runFrame(): void {
  * Ask for `flush` to run in an upcoming frame. Idempotent per pane: a pane
  * that already has a request keeps its place in the queue (and its original
  * request time, which the starvation guard uses); the newest `flush` and
- * `rate` are kept. `rate` is read at each frame (default: "full").
+ * `rate` are kept. `rate` is read at each frame (default: "full"). `continuation`: this is the next slice of a backlog
+ * the pane has begun, due at once whatever its rate.
  */
-export function requestStreamFlush(paneId: string, flush: FlushFn, rate?: () => FlushRate): void {
+export function requestStreamFlush(paneId: string, flush: FlushFn, rate?: () => FlushRate, continuation = false): void {
     listenForInput();
     const existing = pending.get(paneId);
     if (existing) {
         existing.flush = flush;
         existing.rate = rate;
+        if (continuation && !existing.slices) existing.slices = 1;
     } else {
-        pending.set(paneId, { flush, requestedAt: now(), rate });
+        pending.set(paneId, { flush, requestedAt: now(), rate, slices: continuation ? 1 : undefined });
     }
     arm();
 }

@@ -243,3 +243,26 @@ describe("a pane's flush queue, sliced further", () => {
         expect(m.events).toHaveLength(40 + 1 + 400 + 1 + 5 + 1);
     });
 });
+
+describe("a hidden pane's flush queue, sliced", () => {
+    it("the slices after the first are due at once, not a hidden-rate delay apart", () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            const m = makeModel();
+            const q = createStreamFlushQueue(m.model, () => "hidden");
+            fill(q, 40, 400);
+            q.scheduleFlush();
+            clock += 300;
+            vi.advanceTimersByTime(300);
+            frame(0);
+            expect(m.events.length).toBeGreaterThan(0);
+            expect(m.events.length).toBeLessThan(40 + 1 + 400 + 1 + 5 + 1);
+            // Only frames are armed (no timer fires here): had a slice waited the hidden rate's delay, the loop would stop early.
+            let n = 0;
+            while (frames.length > 0 && n++ < 100) frame();
+            expect(m.events).toHaveLength(40 + 1 + 400 + 1 + 5 + 1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
