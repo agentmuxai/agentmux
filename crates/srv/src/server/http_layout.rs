@@ -7,10 +7,12 @@
 use super::*;
 
 /// `GET /api/v1/layout` — read-only window → workspace → tab → pane tree.
-/// The floating panes agents opened say so and where they are (`pane_place::report_floaters`).
+/// The floating panes agents opened say so and where they are (`pane_place::report_floaters`); the docked panes in the
+/// window's showing tab say how big they are drawn (`pane_measure::report_docked`).
 pub(super) async fn handle_layout(State(state): State<AppState>) -> impl IntoResponse {
     let mut layout = service::agent_layout(&state.mstore);
     pane_place::report_floaters(&state, &mut layout).await;
+    pane_measure::report_docked(&state, &mut layout).await;
     Json(layout)
 }
 
