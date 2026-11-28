@@ -169,6 +169,25 @@ describe("useAgentActivitySummary — trigger", () => {
         dispose();
     });
 
+    it("stores when a message with a goal was sent, and leaves both values alone for a nudge", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+        const before = Date.now();
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "please fix the login redirect loop" });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:last_prompt"]).toBe("please fix the login redirect loop");
+        const at = hub.meta["term:last_prompt_at"] as number;
+        expect(at).toBeGreaterThanOrEqual(before);
+        setPhase({ kind: "Idle" } as TurnPhase);
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "yes" });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.meta["term:last_prompt"]).toBe("please fix the login redirect loop");
+        expect(hub.meta["term:last_prompt_at"]).toBe(at);
+        dispose();
+    });
+
     it("still fires normally when hidden is explicitly false or omitted", async () => {
         hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
         const { setPhase, dispose } = setup();

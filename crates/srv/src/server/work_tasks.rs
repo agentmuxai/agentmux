@@ -139,10 +139,34 @@ fn caller_reg(state: &AppState, caller: Option<&Caller>) -> Option<AgentRegistra
     state.reactive_handler.list_agents().into_iter().find(|r| r.uid.as_deref() == Some(uid))
 }
 
+/// How far a pane's stored prompt may be from the start of the turn and still be what started it. The pane writes the
+/// prompt as the message is sent and srv opens the turn right after, so the two differ by a moment; a prompt from an
+/// earlier turn is minutes or more away.
+const QUOTE_WINDOW_MS: u64 = 15_000;
+
+/// The operator's own words for a card, or nothing when they can't be tied to the task. A task carries a quote only when
+/// all of these hold, so a quote is never a guess:
+/// - the turn's own first trigger is a message the operator typed (not a broadcast, a jekt, a schedule, or a message that
+///   only joined the turn);
+/// - the pane stored that message as its last prompt at the start of this turn (`prompt_at_ms`), not an earlier one, since
+///   a pane keeps its last prompt that has a goal in it across turns and a nudge ("yes") does not replace it;
+/// - no other task was filed by this agent since the turn started (`already_filed`): a second task of a turn is a
+///   follow-up or a sweep, not what the message asked.
+fn quote_for_turn(turn: &Value, prompt: &str, prompt_at_ms: Option<u64>, already_filed: bool) -> String {
+    let own = turn.get("trigger").and_then(|t| t.get("kind")).and_then(Value::as_str) == Some("user");
+    let started = turn.get("started_at_ms").and_then(Value::as_u64);
+    let tied = matches!((started, prompt_at_ms), (Some(s), Some(p)) if s.abs_diff(p) <= QUOTE_WINDOW_MS);
+    if own && tied && !already_filed {
+        clean(prompt)
+    } else {
+        String::new()
+    }
+}
+
 /// Who asked for what the agent is doing now: the operator, when a message of
-/// theirs started or joined the agent's current turn (with their words);
-/// another agent, when its message started it; else other. `unknown` when the
-/// call carried no token.
+/// theirs started or joined the agent's current turn (with their words, when
+/// they are tied to this task: [`quote_for_turn`]); another agent, when its
+/// message started it; else other. `unknown` when the call carried no token.
 fn provenance(state: &AppState, reg: Option<&AgentRegistration>) -> (String, String, String) {
     let Some(reg) = reg else {
         return (String::new(), requested::UNKNOWN.into(), String::new());
@@ -162,14 +186,13 @@ fn provenance(state: &AppState, reg: Option<&AgentRegistration>) -> (String, Str
         triggers.extend(abs.iter());
     }
     if triggers.iter().any(|t| matches!(kind_of(t).as_str(), "user" | "broadcast")) {
-        let text = state
-            .mstore
-            .get::<crate::backend::obj::Block>(&reg.block_id)
-            .ok()
-            .flatten()
-            .map(|b| crate::backend::obj::meta_get_string(&b.meta, "term:last_prompt", ""))
-            .unwrap_or_default();
-        return ("operator".into(), requested::OPERATOR.into(), clean(&text));
+        let meta = state.mstore.get::<crate::backend::obj::Block>(&reg.block_id).ok().flatten().map(|b| b.meta);
+        let prompt = meta.as_ref().map(|m| crate::backend::obj::meta_get_string(m, "term:last_prompt", "")).unwrap_or_default();
+        let prompt_at = meta.as_ref().and_then(|m| m.get("term:last_prompt_at")).and_then(Value::as_u64);
+        let since = turn.get("started_at_ms").and_then(Value::as_u64).unwrap_or(0) as i64;
+        // A failed look counts as "filed": no quote is better than a wrong one.
+        let already_filed = state.work_store.work_card_filed_since(&reg.agent_id, since).unwrap_or(true);
+        return ("operator".into(), requested::OPERATOR.into(), quote_for_turn(&turn, &prompt, prompt_at, already_filed));
     }
     let first = turn.get("trigger");
     if first.map(kind_of).as_deref() == Some("agent") {

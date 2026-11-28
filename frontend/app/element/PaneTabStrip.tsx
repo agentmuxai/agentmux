@@ -316,7 +316,7 @@ function createStripState<T>(props: PaneTabStripProps<T>) {
         tabIds: () => props.tabs.map(props.getId),
         shown: () => windowDisplayed() && (blockVisibility?.() ?? "active") === "active",
         overflows: () => outer()?.scroller.overflows() ?? (edges.moreLeft() || edges.moreRight()),
-        edgeClearance: () => outer()?.scroller.edgeFadePx ?? STRIP_EDGE_FADE_PX,
+        edgeClearance: () => outer()?.scroller.edgeFadePx ?? (edges.fadeless() ? 0 : STRIP_EDGE_FADE_PX),
         lastTabEndsStrip: () => !outer(),
     });
     registerStripWithPane(scrollBox, reveal);
@@ -447,8 +447,8 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
                 "pane-tab-strip--foreign-hover": foreignHover() && highlightStrip(),
                 "pane-tab-strip--no-blink": foreignHover() && highlightStrip() && flash() === "steady",
                 "pane-tab-strip--no-invert": foreignHover() && highlightStrip() && flash() === "plain",
-                "has-more-left": s.edges.moreLeft(),
-                "has-more-right": s.edges.moreRight(),
+                "has-more-left": s.edges.moreLeft() && !s.edges.fadeless(),
+                "has-more-right": s.edges.moreRight() && !s.edges.fadeless(),
                 "pane-tab-strip--flush-left": s.edges.flushLeft(),
             }}
             ref={(el) => { s.refs.strip = el; }}

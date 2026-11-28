@@ -352,6 +352,20 @@ impl Store {
         Ok(board_num)
     }
 
+    /// Whether `filer` has filed a task since `since_ms` (a turn's start): by the time the task was enqueued, on any board.
+    pub fn work_card_filed_since(&self, filer: &str, since_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let found = conn
+            .query_row(
+                "SELECT 1 FROM db_work_cards c JOIN db_work_queue q ON q.id = c.work_id
+                  WHERE c.filed_by = ?1 AND q.created_at >= ?2 LIMIT 1",
+                params![filer, since_ms],
+                |_| Ok(()),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
     /// The task with this id or ref: `#12` or `12` (on the default board), or `work#12`.
     pub fn work_board_get(&self, id_or_ref: &str) -> Result<Option<BoardTask>, StoreError> {
         let key = id_or_ref.trim();

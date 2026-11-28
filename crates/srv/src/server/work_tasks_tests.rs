@@ -692,3 +692,41 @@ async fn the_holder_adds_pull_requests_and_takes_one_off_and_nobody_else_can() {
     assert_ne!(s, StatusCode::OK);
     assert_eq!(prs(&state), [1, 3], "nothing was taken off");
 }
+
+mod quote {
+    use super::super::{quote_for_turn, QUOTE_WINDOW_MS};
+    use serde_json::{json, Value};
+
+    fn turn(first: &str, started: u64) -> Value {
+        json!({"trigger": {"kind": first}, "started_at_ms": started})
+    }
+
+    #[test]
+    fn the_operators_own_message_that_started_this_turn_is_the_quote() {
+        assert_eq!(quote_for_turn(&turn("user", 100_000), "  fix the login race ", Some(99_000), false), "fix the login race");
+        assert_eq!(quote_for_turn(&turn("user", 100_000), "fix it", Some(100_000 + QUOTE_WINDOW_MS), false), "fix it", "at the edge");
+    }
+
+    #[test]
+    fn a_prompt_from_an_earlier_turn_is_no_quote() {
+        // The message that started this turn had no goal in it ("yes"), so the pane still holds the one before it.
+        assert_eq!(quote_for_turn(&turn("user", 100_000), "old request", Some(100_000 - QUOTE_WINDOW_MS - 1), false), "");
+        assert_eq!(quote_for_turn(&turn("user", 100_000), "old request", None, false), "", "no time stored: it can't be tied");
+        assert_eq!(quote_for_turn(&json!({"trigger": {"kind": "user"}}), "x", Some(1), false), "", "no start time: it can't be tied");
+    }
+
+    #[test]
+    fn a_turn_not_started_by_the_operators_own_message_has_no_quote() {
+        for kind in ["broadcast", "agent", "service", "schedule", "task", "supervisor", "system"] {
+            assert_eq!(quote_for_turn(&turn(kind, 100_000), "typed earlier", Some(100_000), false), "", "{kind}");
+        }
+        // A message that only joined a turn something else started is not what started it.
+        let joined = json!({"trigger": {"kind": "broadcast"}, "absorbed": [{"kind": "user"}], "started_at_ms": 100_000});
+        assert_eq!(quote_for_turn(&joined, "typed", Some(100_000), false), "");
+    }
+
+    #[test]
+    fn only_the_first_task_filed_in_the_turn_carries_the_quote() {
+        assert_eq!(quote_for_turn(&turn("user", 100_000), "fix it", Some(100_000), true), "");
+    }
+}

@@ -6,15 +6,17 @@ import { ELEMENT_DRAG_KINDS, isAnyUnderway } from "@/app/drag/drag-session";
 import { beginPageCut } from "@/app/drag/page-cut-gate";
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
-import { usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
+import { usePaneOverlay, usePaneOverlayRect, type OverlayRect } from "@/app/platform/pane-overlay";
 import { useModalLayer } from "@/element/modal-layer";
 import { BrainSpinner } from "@/app/element/BrainSpinner";
+import { EmptyPaneLogo } from "@/app/element/EmptyPaneLogo";
 import type { BrowserViewModel } from "./browser-model";
 import { usePaneRectSync } from "./use-pane-rect-sync";
 import { useDragSnapshot, type DragSnapshot } from "./use-drag-snapshot";
 import { useFreezeFrame } from "./use-freeze-frame";
 import { usePaneSleep } from "./use-pane-sleep";
 import { useLoadingOverlay, useSleepCard, type LoadingOverlay } from "./use-load-overlay";
+import { useBlankLogo } from "./use-blank-logo";
 import { useBrowserAuth } from "./use-browser-auth";
 import { Button } from "@/app/element/ui";
 import { BrowserSigninOffer, BrowserSigninPending } from "./browser-signin-offer";
@@ -249,6 +251,7 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
     });
     useBrowserAuth({ model, modalLayer, diag });
     const loadingOverlay = useLoadingOverlay(model);
+    const blankLogo = useBlankLogo(model);
     const sleepCard = useSleepCard({ model, sl, paneCreated: rectSync.paneCreated, diag });
 
     return (
@@ -291,10 +294,24 @@ function BrowserViewInner(props: { model: BrowserViewModel }): JSX.Element {
                     sleepCard={sleepCard}
                     wakeStartedAt={sl.wakeStartedAt}
                     loadingOverlay={loadingOverlay}
+                    blankLogo={blankLogo}
                     takeSnapshot={dragSnapshot.take}
                     pageRect={rectSync.pageRectCss}
                 />
             </div>
+        </div>
+    );
+}
+
+/** The faded mark over a blank page. `data-pane-overlay` cuts it out of the native surface on Windows alone
+ *  (pane-overlay-auto.ts); `usePaneOverlay` does it on every platform, and the same rect registered twice on Windows is one
+ *  hole. It mounts only while the mark shows, so the hole is there for exactly as long. */
+function BlankPageLogo(): JSX.Element {
+    let box: HTMLDivElement | undefined;
+    usePaneOverlay(() => box);
+    return (
+        <div class="browser-blank-logo" data-pane-overlay aria-hidden="true" ref={box}>
+            <EmptyPaneLogo />
         </div>
     );
 }
@@ -307,6 +324,7 @@ function BrowserPageOverlays(props: {
     sleepCard: Accessor<BrowserSleep | undefined>;
     wakeStartedAt: Accessor<number>;
     loadingOverlay: LoadingOverlay;
+    blankLogo: Accessor<boolean>;
     takeSnapshot: () => Promise<DragSnapshot | null>;
     pageRect: Accessor<OverlayRect | undefined>;
 }): JSX.Element {
@@ -326,6 +344,14 @@ function BrowserPageOverlays(props: {
                     src={freeze.freezeSnapshot()!}
                     style={freeze.freezeStyle()}
                 />
+            </Show>
+
+            {/* A blank page shows the faded AgentMux mark, as an empty Editor does. The page is a native surface above the DOM,
+                so it cuts its rect out of the surface (`BlankPageLogo`: tagged like the loading overlay below, and registered
+                explicitly because the tag works on Windows alone) and the pane's own background and mark show through. Decoration only: aria-hidden, no text, and the page itself (its
+                URL, its snapshot, its screenshot) is untouched. It sits under the sleep card and the loading overlay. */}
+            <Show when={props.blankLogo()}>
+                <BlankPageLogo />
             </Show>
 
             {/* `data-pane-overlay`: pane-overlay-auto.ts finds the element and punches a hole through the

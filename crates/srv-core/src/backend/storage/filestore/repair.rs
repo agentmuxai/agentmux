@@ -274,9 +274,20 @@ pub fn recover(paths: &Paths) {
         if opens(&paths.db) {
             let kept = paths.damaged(read_json::<Marker>(&paths.marker).map_or(0, |m| m.last_try_ms));
             // What the interrupted repair recorded before its swap; without it the original is kept.
-            let verified = read_json::<Last>(&paths.last).is_some_and(|l| l.original_verified);
+            let last = read_json::<Last>(&paths.last);
+            let verified = last.as_ref().is_some_and(|l| l.original_verified);
             match settle_original(paths, &kept, verified) {
-                Settled::Erased => tracing::info!("history repair: finished an interrupted swap; the original was verified redundant and erased"),
+                Settled::Erased => {
+                    // The record was written before the swap and names the original's `.damaged` path;
+                    // that file is gone now, so the record must not point at it.
+                    if let Some(mut last) = last {
+                        last.kept_as = String::new();
+                        if let Err(e) = write_json(&paths.last, &last) {
+                            tracing::warn!(error = %e, "history repair: could not record that the original was erased");
+                        }
+                    }
+                    tracing::info!("history repair: finished an interrupted swap; the original was verified redundant and erased");
+                }
                 Settled::Kept(at) => tracing::info!(kept = %at.display(), "history repair: finished an interrupted swap"),
                 Settled::Stuck => {}
             }

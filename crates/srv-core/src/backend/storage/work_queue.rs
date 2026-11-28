@@ -36,6 +36,10 @@ use serde::{Deserialize, Serialize};
 use super::store::Store;
 use super::StoreError;
 
+/// The note on a task whose last lease expired after a pull request of it merged: held, not failed.
+pub const LEASE_EXPIRED_MERGED: &str =
+    "lease expired after every claim was used, but a pull request of this task merged: check what is left, then complete it or take it back";
+
 /// Lifecycle state of a queue item. Stored as TEXT.
 pub mod work_state {
     /// Claimable.
@@ -579,8 +583,10 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: back to `open`, or to `failed`
-    /// once `attempts >= max_attempts`.
+    /// Reclaim every item whose lease expired: back to `open`, or once
+    /// `attempts >= max_attempts` to `held` when one of its pull requests has
+    /// merged (the work shipped; a person decides what is left, and the card says
+    /// why), else to `failed`.
     ///
     /// Returns `(reopened, failed)`. Safe to call on any interval; it is
     /// idempotent because an already-reaped row is no longer `claimed`.
@@ -589,6 +595,25 @@ impl Store {
         // Park the poison items FIRST — otherwise the reopen below would put a
         // row that has already exhausted its attempts back into the pool for
         // one more doomed round-trip.
+        // A task that ran out of claims because its holder was not running, but whose work merged, is not a failure:
+        // held, with the reason on the card.
+        conn.execute(
+            &format!(
+                "UPDATE db_work_queue
+                    SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
+                        result = CASE WHEN result = '' THEN '{why}' ELSE result END,
+                        updated_at = ?1
+                  WHERE state = '{c}' AND claim_expires IS NOT NULL
+                    AND claim_expires <= ?1 AND attempts >= max_attempts
+                    AND (EXISTS (SELECT 1 FROM db_work_card_prs p
+                                  WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
+                         OR EXISTS (SELECT 1 FROM db_work_prs p WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL))",
+                held = work_state::HELD,
+                why = LEASE_EXPIRED_MERGED,
+                c = work_state::CLAIMED
+            ),
+            params![now_ms],
+        )?;
         let failed = conn.execute(
             &format!(
                 "UPDATE db_work_queue
