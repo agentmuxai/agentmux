@@ -208,10 +208,21 @@ pub(crate) async fn float_pane(
 /// first, at a browser's default size and place (docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §4,
 /// choice 1, opt in: the page is made again in the new window, so it reloads). `None` when the agent did not ask;
 /// else `{ "floated": true }`, or `{ "floated": false, "why": ... }` when the pane stays where it is (it is not
-/// the caller's, the cap of four, the rate limit): the handoff goes on either way and the banner shows there.
-pub(crate) async fn float_for_handoff(state: &AppState, asked: Option<bool>, agent: Option<&str>, pane: &str) -> Option<serde_json::Value> {
+/// the caller's, the cap of four, the rate limit, a popup window, a pane already waiting on the person): the handoff goes on either way and the banner shows there.
+pub(crate) async fn float_for_handoff(state: &AppState, asked: Option<bool>, agent: Option<&str>, pane: &str, popup: bool) -> Option<serde_json::Value> {
     if asked != Some(true) {
         return None;
+    }
+    // Floating makes the page again, which would close a popup window and strand a banner the host could not show.
+    let stays = if popup {
+        Some("the handoff is for a popup window, which stays with its page")
+    } else if super::browser_attention::waiting_on_user(pane).is_some() {
+        Some("the pane is already waiting on the person")
+    } else {
+        None
+    };
+    if let Some(why) = stays {
+        return Some(json!({ "floated": false, "why": why }));
     }
     let Some(agent) = agent else { return Some(json!({ "floated": false, "why": "only an agent known by its token floats a pane" })) };
     if super::pane_openers::opened_by(pane, agent) && super::pane_openers::is_floating(pane) {
