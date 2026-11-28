@@ -183,6 +183,13 @@ async fn itest_session_files_come_out_and_go_by_id_running_and_stopped() {
     assert!(std::fs::read_dir(nothing.path()).unwrap().next().is_none());
     cm.session_files_remove(name, "-workspace", SID).await.expect("remove a missing session");
 
-    let _ = cm.remove(name, true).await;
-    let _ = cm.inner.docker.remove_volume(&volume, None).await;
+    // A container that is gone is not "no such session": the volume may still hold the files, so it is an error.
+    cm.remove(name, true).await.expect("remove the container");
+    let gone = tempfile::tempdir().unwrap();
+    let err = cm.session_files_stage_out(name, "-workspace", SID, gone.path()).await.unwrap_err();
+    assert!(err.contains("inspect"), "{err}");
+
+    for v in [volume, format!("agentmux-cli-{name}")] {
+        let _ = cm.inner.docker.remove_volume(&v, None).await;
+    }
 }

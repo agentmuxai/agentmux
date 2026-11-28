@@ -135,6 +135,9 @@ impl ContainerManager {
     /// empty. Works on a stopped container.
     pub async fn session_files_stage_out(&self, container_name: &str, project: &str, sid: &str, dest: &Path) -> Result<(), String> {
         let paths = session_paths(project, sid).ok_or("not a session this can name")?;
+        // The archive API answers 404 for a path the container lacks and for a container that is gone: only the first
+        // is a session that is not there, so the second is told apart here, before any path is asked for.
+        self.inner.docker.inspect_container(container_name, None).await.map_err(|e| format!("couldn't inspect the container: {e}"))?;
         for (path, top) in [(&paths.jsonl, format!("{sid}.jsonl")), (&paths.folder, sid.to_string())] {
             let mut stream = self.inner.docker.download_from_container(container_name, Some(DownloadFromContainerOptions { path: path.as_str() }));
             // The archive goes to an unnamed file that is gone with this call, then is unpacked from there.
