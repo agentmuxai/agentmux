@@ -672,6 +672,33 @@ pub const CLAUDE_TRANSCRIPT_RETENTION_DAYS: u32 = 36_500;
 /// it is AgentMux's own old value rather than a choice, so it is raised.
 const SUPERSEDED_TRANSCRIPT_RETENTION_DAYS: u64 = 180;
 
+/// Days added to the idle limit for Claude's own sweep, so it is only a backstop
+/// that fires after AgentMux's own proven removal would have run
+/// (`docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` section 5.5).
+const TRANSCRIPT_RETENTION_BACKSTOP_DAYS: u32 = 30;
+/// The sidecar key that records the retention AgentMux last wrote.
+const RETENTION_KEY: &str = "cleanupPeriodDays";
+
+/// The `cleanupPeriodDays` AgentMux seeds, from the live settings.
+///
+/// The flag is `history:sessionfilesweep`, which stays off until the history
+/// migration has proved every session and turns it on. Off: 36500, Claude's
+/// sweep never deletes. On: the idle limit + 30 days (31 to 60), so the sweep is a
+/// backstop behind AgentMux's own removal. Lowering it earlier would let the
+/// sweep delete files the store does not yet hold.
+pub fn transcript_retention_days(extra: &std::collections::HashMap<String, serde_json::Value>) -> u32 {
+    let policy = crate::backend::provider_sessions::Policy::from_extra(extra);
+    if policy.enabled {
+        policy.idle_days + TRANSCRIPT_RETENTION_BACKSTOP_DAYS
+    } else {
+        CLAUDE_TRANSCRIPT_RETENTION_DAYS
+    }
+}
+
+fn live_transcript_retention_days() -> u32 {
+    CONFIG.get().map_or(CLAUDE_TRANSCRIPT_RETENTION_DAYS, |c| transcript_retention_days(&c.get_settings().extra))
+}
+
 /// Seeds `cleanupPeriodDays` into an isolated Claude Code config dir's
 /// `settings.json` when it isn't set. Claude Code's default is 30 days, and
 /// its startup sweep deletes transcripts under `<config_dir>/projects`, which
@@ -679,15 +706,21 @@ const SUPERSEDED_TRANSCRIPT_RETENTION_DAYS: u64 = 180;
 /// launched an agent without this setting deleted every channel's month-old
 /// conversations, leaving `--resume` nothing to find.
 ///
-/// Claude only. Leaves an explicit `cleanupPeriodDays` alone, except the 180
-/// AgentMux itself used to seed, and never rewrites a `settings.json` it can't
-/// parse as a JSON object. Callers must only pass a dir already confirmed not
-/// to be the operator's ambient home. Returns `Ok(true)` only when it wrote the
-/// setting.
+/// The value is [`transcript_retention_days`] now. Claude only. Leaves an
+/// explicit `cleanupPeriodDays` alone, except values AgentMux itself wrote: the
+/// 180 and the 36500 it used to seed, and the last value it recorded in
+/// [`SEEDED_SIDECAR`], which follows the idle limit. Never rewrites a
+/// `settings.json` it can't parse as a JSON object. Callers must only pass a dir
+/// already confirmed not to be the operator's ambient home. Returns `Ok(true)`
+/// only when it wrote the setting.
 pub fn seed_transcript_retention_if_missing(
     provider: &ProviderConfig,
     config_dir: &str,
 ) -> std::io::Result<bool> {
+    seed_transcript_retention(provider, config_dir, live_transcript_retention_days())
+}
+
+fn seed_transcript_retention(provider: &ProviderConfig, config_dir: &str, days: u32) -> std::io::Result<bool> {
     if provider.auth_dir_name != "claude" {
         return Ok(false);
     }
@@ -697,7 +730,8 @@ pub fn seed_transcript_retention_if_missing(
             "config_dir is empty",
         ));
     }
-    let path = std::path::Path::new(config_dir).join("settings.json");
+    let dir = std::path::Path::new(config_dir);
+    let path = dir.join("settings.json");
     let mut settings = match std::fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(serde_json::Value::Object(map)) => map,
@@ -706,19 +740,22 @@ pub fn seed_transcript_retention_if_missing(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(e) => return Err(e),
     };
-    if settings.get("cleanupPeriodDays").is_some_and(|v| v.as_u64() != Some(SUPERSEDED_TRANSCRIPT_RETENTION_DAYS)) {
-        return Ok(false);
+    let desired = u64::from(days);
+    let current = settings.get(RETENTION_KEY);
+    if let Some(v) = current {
+        let recorded = read_sidecar(dir).get(RETENTION_KEY).and_then(serde_json::Value::as_u64);
+        let ours = v.as_u64().is_some_and(|n| {
+            n == SUPERSEDED_TRANSCRIPT_RETENTION_DAYS || n == u64::from(CLAUDE_TRANSCRIPT_RETENTION_DAYS) || Some(n) == recorded
+        });
+        if !ours || v.as_u64() == Some(desired) {
+            return Ok(false);
+        }
     }
-    settings.insert(
-        "cleanupPeriodDays".to_string(),
-        serde_json::json!(CLAUDE_TRANSCRIPT_RETENTION_DAYS),
-    );
-    let body = serde_json::to_string_pretty(&serde_json::Value::Object(settings))
-        .map_err(std::io::Error::other)?;
+    settings.insert(RETENTION_KEY.to_string(), serde_json::json!(desired));
     std::fs::create_dir_all(config_dir)?;
-    let tmp = path.with_extension("json.agentmux-tmp");
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, &path)?;
+    write_json_atomically(&path, &serde_json::Value::Object(settings))?;
+    // Only the new, shorter values are recorded: 36500 is told from a choice by its number.
+    set_sidecar_key(dir, RETENTION_KEY, (days != CLAUDE_TRANSCRIPT_RETENTION_DAYS).then_some(desired))?;
     Ok(true)
 }
 
@@ -804,11 +841,7 @@ pub fn seed_auto_compact_window(provider: &ProviderConfig, config_dir: &str, com
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
         Err(e) => return Err(e),
     };
-    let sidecar = dir.join(SEEDED_SIDECAR);
-    let seeded = std::fs::read_to_string(&sidecar)
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get(AUTO_COMPACT_WINDOW_KEY).and_then(serde_json::Value::as_u64));
+    let seeded = read_sidecar(dir).get(AUTO_COMPACT_WINDOW_KEY).and_then(serde_json::Value::as_u64);
     let current = settings.get(AUTO_COMPACT_WINDOW_KEY);
     let ours = match current {
         None => true,
@@ -826,13 +859,11 @@ pub fn seed_auto_compact_window(provider: &ProviderConfig, config_dir: &str, com
         Some(window) => {
             settings.insert(AUTO_COMPACT_WINDOW_KEY.to_string(), serde_json::json!(window));
             write_json_atomically(&path, &serde_json::Value::Object(settings))?;
-            let mut record = serde_json::Map::new();
-            record.insert(AUTO_COMPACT_WINDOW_KEY.to_string(), serde_json::json!(window));
-            write_json_atomically(&sidecar, &serde_json::Value::Object(record))?;
+            set_sidecar_key(dir, AUTO_COMPACT_WINDOW_KEY, Some(window))?;
             Ok(true)
         }
         None => {
-            let _ = std::fs::remove_file(&sidecar);
+            let _ = set_sidecar_key(dir, AUTO_COMPACT_WINDOW_KEY, None);
             if current.is_none() {
                 return Ok(false);
             }
@@ -841,6 +872,31 @@ pub fn seed_auto_compact_window(provider: &ProviderConfig, config_dir: &str, com
             Ok(true)
         }
     }
+}
+
+/// What AgentMux last wrote into `dir`'s [`SEEDED_SIDECAR`]; empty when there is none.
+fn read_sidecar(dir: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    match std::fs::read_to_string(dir.join(SEEDED_SIDECAR)).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+        Some(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// Records (`Some`) or forgets (`None`) one key in the sidecar, keeping the others. The file goes when the last key does.
+fn set_sidecar_key(dir: &std::path::Path, key: &str, value: Option<u64>) -> std::io::Result<()> {
+    let mut record = read_sidecar(dir);
+    match value {
+        Some(v) => record.insert(key.to_string(), serde_json::json!(v)),
+        None => record.remove(key),
+    };
+    let path = dir.join(SEEDED_SIDECAR);
+    if record.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    write_json_atomically(&path, &serde_json::Value::Object(record))
 }
 
 fn write_json_atomically(path: &std::path::Path, value: &serde_json::Value) -> std::io::Result<()> {
