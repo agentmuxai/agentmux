@@ -26,16 +26,17 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::compact::{self, WindowEnd};
+pub use super::consol::{ByteRun, Map, Run, CONSOL};
 use crate::backend::storage::filestore::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename, SwapStamps};
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::{is_blank_line, FileMeta, FileOpts, FileStore};
 
+/// The pane's snapshot, in the zone of the transcript it counts lines of.
+const SNAPSHOT: &str = "output.state.json";
 /// The file the compact transcript is built in, beside `output`.
 pub const NEXT: &str = "output.next";
 /// Its receive-time sidecar.
 pub const NEXT_TSIDX: &str = "output.next.tsidx";
-/// The record of what was done, one JSON line per entry, appended at each swap.
-pub const CONSOL: &str = "output.consol";
 
 /// What a pass does and how fast.
 #[derive(Debug, Clone)]
@@ -125,16 +126,6 @@ impl Report {
     }
 }
 
-/// A run of old lines the compact form dropped, and what stands in their place: the exact map from
-/// an old line number to the new one (`new = old - dropped before + synthesized before`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Run {
-    /// The first dropped line, as a counted line number of the old file.
-    pub old_line: u64,
-    pub dropped: u64,
-    /// Lines written after the run in place of its fragments (interrupted replies).
-    pub synthesized: u64,
-}
 
 /// Whether a stop was asked for.
 fn stopped(stop: &AtomicBool) -> bool {
@@ -196,6 +187,7 @@ struct Build<'a> {
     stamps_out: Vec<(i64, i64)>,
     hash: Sha256,
     runs: Vec<Run>,
+    byte_runs: Vec<ByteRun>,
     report: Report,
 }
 
@@ -268,6 +260,7 @@ impl Build<'_> {
         if let Some(r) = run.take() {
             self.runs.push(r);
         }
+        self.byte_runs.extend(byte_runs_of(&lines, &starts, self.pos, self.pos + chunk.len() as i64, &plan));
         // Receive times of the lines in this window, at their new offsets (the last record per new offset).
         let window_end = at;
         while let Some(&(off, ms, _)) = self.stamps.front() {
@@ -324,8 +317,7 @@ impl Build<'_> {
     /// The record of this pass, as the lines appended to `output.consol`: the map, then the summary
     /// (small, so that its reader can take the file's last few KiB).
     fn record(&self, old: &SwapBase, new_gen: &str, old_size: i64, tail: i64) -> Vec<u8> {
-        let runs: Vec<[u64; 3]> = self.runs.iter().map(|r| [r.old_line, r.dropped, r.synthesized]).collect();
-        let map = json!({ "k": "map", "gen_before": old.gen, "gen_after": new_gen, "runs": runs });
+        let map = Map { gen_before: old.gen.clone(), gen_after: new_gen.to_string(), runs: self.runs.clone(), byte_runs: self.byte_runs.clone() }.to_json();
         let done = json!({
             "k": "done", "v": 1, "at": agentmux_common::time::now_ms(),
             "gen_before": old.gen, "gen_after": new_gen,
@@ -341,6 +333,35 @@ impl Build<'_> {
         });
         format!("{map}\n{done}\n").into_bytes()
     }
+}
+
+/// The bytes of one window that the compact form did not carry over, as runs: dropped fragment lines,
+/// blank lines, and the interrupted lines written in place of fragments. `from..to` is the window.
+fn byte_runs_of(lines: &[&str], starts: &[i64], from: i64, to: i64, plan: &compact::Plan) -> Vec<ByteRun> {
+    let mut out = Vec::new();
+    let mut cur: Option<ByteRun> = None;
+    let mut at = from;
+    let mut synth = plan.synth.iter().peekable();
+    for (i, line) in lines.iter().enumerate() {
+        if starts[i] > at {
+            cur.get_or_insert(ByteRun { old_at: at, old_len: 0, new_len: 0 }).old_len += starts[i] - at;
+        }
+        let len = line.len() as i64 + 1;
+        if plan.actions[i] == compact::Action::Keep {
+            out.extend(cur.take());
+        } else {
+            cur.get_or_insert(ByteRun { old_at: starts[i], old_len: 0, new_len: 0 }).old_len += len;
+        }
+        while let Some(s) = synth.next_if(|s| s.after == i) {
+            cur.get_or_insert(ByteRun { old_at: starts[i] + len, old_len: 0, new_len: 0 }).new_len += s.line.len() as i64 + 1;
+        }
+        at = starts[i] + len;
+    }
+    if to > at {
+        cur.get_or_insert(ByteRun { old_at: at, old_len: 0, new_len: 0 }).old_len += to - at;
+    }
+    out.extend(cur);
+    out
 }
 
 /// The last summary line of `output.consol` (a `"k":"done"` entry), if there is one.
@@ -475,6 +496,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
         stamps_out: Vec::new(),
         hash: Sha256::new(),
         runs: Vec::new(),
+        byte_runs: Vec::new(),
         report: report.clone(),
     };
     let mut swaps = 0;
@@ -494,16 +516,7 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
                 break Outcome::DryRun;
             }
             let base = SwapBase { gen: b.gen.clone(), size: b.pos };
-            let plan = SwapPlan {
-                next: NEXT,
-                name: "output",
-                renames: vec![SwapRename { from: NEXT_TSIDX, to: "output.tsidx" }],
-                drop: vec!["output.idx"],
-                records: vec![],
-                max_tail: opts.max_tail,
-                stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
-            };
-            match swap_with_record(fs, zone, &base, plan, &b, size)? {
+            match swap_with_record(fs, zone, &base, &b, size, opts)? {
                 SwapOutcome::Swapped { new_gen, .. } => break Outcome::Swapped { new_gen },
                 SwapOutcome::Stale => break Outcome::Stale,
                 SwapOutcome::NotBuilt => return Err("the built file is not counted".to_string()),
@@ -535,14 +548,31 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
 
 /// The swap with its record. The record names the new generation, which the new file already has
 /// (it was minted when the file was made), so it is read first.
-fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, mut plan: SwapPlan<'_>, b: &Build<'_>, old_size: i64) -> Result<SwapOutcome, String> {
+fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, old_size: i64, opts: &Options) -> Result<SwapOutcome, String> {
     let new_gen = fs
         .line_state(zone, NEXT)
         .map_err(|e| format!("read: {e}"))?
         .and_then(|s| s.counted)
         .map(|c| c.gen)
         .ok_or("the built file is not counted")?;
-    plan.records = vec![(CONSOL, b.record(base, &new_gen, old_size, old_size - base.size))];
+    // The pane's snapshot counts lines of the old file: its position moves through the same map.
+    let map = Map { gen_before: base.gen.clone(), gen_after: new_gen.clone(), runs: b.runs.clone(), byte_runs: b.byte_runs.clone() };
+    let snapshot = move |bytes: &[u8]| -> Option<Vec<u8>> {
+        let mut v: Value = serde_json::from_slice(bytes).ok()?;
+        let hwm = v.get("highWaterMark")?.as_u64()?;
+        v["highWaterMark"] = json!(map.line(hwm));
+        serde_json::to_vec(&v).ok()
+    };
+    let plan = SwapPlan {
+        next: NEXT,
+        name: "output",
+        renames: vec![SwapRename { from: NEXT_TSIDX, to: "output.tsidx" }],
+        drop: vec!["output.idx"],
+        records: vec![(CONSOL, b.record(base, &new_gen, old_size, old_size - base.size))],
+        rewrite: vec![(SNAPSHOT, &snapshot)],
+        max_tail: opts.max_tail,
+        stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
+    };
     fs.swap_in_next(zone, base, &plan).map_err(|e| format!("swap: {e}"))
 }
 

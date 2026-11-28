@@ -336,3 +336,60 @@ fn the_live_window_keeps_its_receive_times() {
         assert!(off == 0 || new_text.as_bytes()[off - 1] == b'\n', "{l}");
     }
 }
+
+#[test]
+fn the_map_takes_every_kept_line_and_its_byte_to_the_same_line_in_the_new_file() {
+    use super::super::consol::maps;
+    // An old file with blank lines in it (an old build wrote some), fragments, and an interrupted reply.
+    let mut old = old_transcript(2);
+    old.splice(1..1, [String::new()]);
+    old.splice(12..12, [String::new(), String::new()]);
+    let mut cut = vec![init(), user("cut off")];
+    cut.extend(fragments("cut", "the reply that was cut"));
+    cut.push(result());
+    old.extend(cut);
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output", join(&old).as_bytes()).unwrap();
+    assert!(super::super::counting::ensure_counted(&fs, ZONE, Duration::from_secs(5)));
+    let old_text = join(&old);
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let map = maps(&fs, ZONE).pop().expect("a map");
+    let new_text = text(&fs, "output");
+    let new_lines: Vec<&str> = new_text.lines().collect();
+    let new_starts: Vec<usize> = new_text.split_inclusive('\n').scan(0, |at, l| { let s = *at; *at += l.len(); Some(s) }).collect();
+    // Every kept line of the old file, by its counted number and by its byte.
+    let (mut counted, mut at, mut kept) = (0u64, 0usize, 0);
+    for raw in old_text.split_inclusive('\n') {
+        let l = raw.trim_end_matches('\n');
+        if !l.trim().is_empty() {
+            if !l.contains("\"stream_event\"") {
+                let new_line = map.line(counted) as usize;
+                assert_eq!(new_lines[new_line], l, "line {counted}");
+                assert_eq!(map.byte(at as i64) as usize, new_starts[new_line], "byte {at}");
+                kept += 1;
+            }
+            counted += 1;
+        }
+        at += raw.len();
+    }
+    assert_eq!(kept, new_lines.len() - 1, "every new line but the interrupted one is a kept old line");
+    assert_eq!(map.byte(old_text.len() as i64) as usize, new_text.len(), "the end of the old file is the end of the new");
+    assert_eq!(map.line(counted) as usize, new_lines.len());
+}
+
+#[test]
+fn the_snapshot_s_line_moves_with_the_swap() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    // The pane was at the end of turn 2 (20 lines of 30) when it saved.
+    fs.make_file(ZONE, "output.state.json", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.state.json", b"{\"schemaVersion\":2,\"highWaterMark\":20,\"sourceBlockId\":\"\"}").unwrap();
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let snap: Value = serde_json::from_str(&text(&fs, "output.state.json")).unwrap();
+    // A turn of 10 old lines (6 of them fragments) is 4 new lines: two turns are 8.
+    assert_eq!(snap["highWaterMark"], 8);
+    assert_eq!(snap["schemaVersion"], 2, "nothing else in it changes");
+    assert_eq!(text(&fs, "output").lines().nth(8).unwrap(), old[20], "the line the pane was about to show is the same line");
+}
