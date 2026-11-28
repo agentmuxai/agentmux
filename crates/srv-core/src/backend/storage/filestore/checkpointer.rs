@@ -48,9 +48,59 @@ const IDLE_BACKOFF: u32 = 8;
 /// Cap the WAL file at 64 MB when a writer restarts the log after a complete
 /// checkpoint. It is per connection, so every connection to the store sets it.
 pub(super) const JOURNAL_SIZE_LIMIT: &str = "PRAGMA journal_size_limit=67108864;";
+/// A page a delete frees is zeroed in place, so removed content does not sit in the
+/// database file's free space (SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md §6.1). The
+/// setting belongs to a connection, so every connection that can write to the store
+/// sets it.
+pub(super) const SECURE_DELETE: &str = "PRAGMA secure_delete=ON;";
+/// How often the store's structure is checked again after the check at start
+/// (spec §7.4: "on the existing 30-minute checkpoint").
+pub(super) const QUICK_CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// The last structural check of a store (`PRAGMA quick_check`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Integrity {
+    /// When it finished, milliseconds since the Unix epoch.
+    pub at_ms: i64,
+    /// `None`: the store is sound. Otherwise the first problem SQLite reported: a
+    /// description of the structure (a page, an index), never a stored value.
+    pub problem: Option<String>,
+    /// Checks made so far, this one included.
+    pub checks: u64,
+}
+
+/// `PRAGMA quick_check`: `None` when the store is sound, else its first problem. It
+/// reads every page, so a large store takes a while, and it holds a read transaction
+/// for that time (a checkpoint that must wait for readers, the owner's TRUNCATE, then
+/// reports busy and finishes on its next pass).
+pub(super) fn quick_check(conn: &rusqlite::Connection) -> rusqlite::Result<Option<String>> {
+    let first: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+    Ok(if first == "ok" { None } else { Some(first) })
+}
+
+fn run_quick_check(conn: &rusqlite::Connection, record: &Mutex<Option<Integrity>>) {
+    match quick_check(conn) {
+        Ok(problem) => {
+            let mut last = record.lock().unwrap_or_else(|e| e.into_inner());
+            let checks = last.as_ref().map_or(0, |i| i.checks) + 1;
+            let at_ms = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64);
+            match &problem {
+                Some(problem) => tracing::error!(problem = %problem, "history store: quick_check found damage"),
+                None => tracing::debug!("history store: quick_check ok"),
+            }
+            *last = Some(Integrity { at_ms, problem, checks });
+        }
+        // A busy or locked store says nothing about its health: the next time asks again.
+        Err(e) => tracing::debug!(error = %e, "history store: quick_check could not run; asking again next time"),
+    }
+}
 
 pub(super) struct Checkpointer {
     stop: Arc<AtomicBool>,
+    /// The last `quick_check` (at start, then every [`QUICK_CHECK_EVERY`]).
+    integrity: Arc<Mutex<Option<Integrity>>>,
+    /// Ends a scan in progress when the store is dropped, so a close does not wait for the whole store to be read.
+    interrupt: rusqlite::InterruptHandle,
     /// Checkpoints this thread has run. Only the tests read it.
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     runs: Arc<AtomicU64>,
@@ -68,24 +118,39 @@ impl Checkpointer {
     }
 
     pub(super) fn start_with(db: &Path, poll: Duration, threshold: u32) -> Option<Self> {
+        Self::start_checking(db, poll, threshold, QUICK_CHECK_EVERY)
+    }
+
+    /// [`Self::start_with`] with the time between structural checks given.
+    pub(super) fn start_checking(db: &Path, poll: Duration, threshold: u32, check_every: Duration) -> Option<Self> {
         let conn = rusqlite::Connection::open(db).ok()?;
-        conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {JOURNAL_SIZE_LIMIT}")).ok()?;
+        conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {JOURNAL_SIZE_LIMIT} {SECURE_DELETE}")).ok()?;
         let wal = sidecar(db, "-wal");
         let shm = sidecar(db, "-shm");
         let stop = Arc::new(AtomicBool::new(false));
         let runs = Arc::new(AtomicU64::new(0));
         let pass = Arc::new(Mutex::new(()));
+        let integrity = Arc::new(Mutex::new(None));
+        let interrupt = conn.get_interrupt_handle();
         let (thread_stop, thread_runs, thread_pass) = (Arc::clone(&stop), Arc::clone(&runs), Arc::clone(&pass));
+        let thread_integrity = Arc::clone(&integrity);
         let slowest = poll * IDLE_BACKOFF;
         let thread = std::thread::Builder::new()
             .name("filestore-checkpoint".into())
             .spawn(move || {
                 let mut last_written: Option<SystemTime> = None;
                 let (mut wait, mut last_look) = (poll, None);
+                // At start, on this thread so the open does not wait for a scan of the whole store.
+                run_quick_check(&conn, &thread_integrity);
+                let mut next_check = std::time::Instant::now() + check_every;
                 while !thread_stop.load(Ordering::Relaxed) {
                     std::thread::park_timeout(wait);
                     if thread_stop.load(Ordering::Relaxed) {
                         break;
+                    }
+                    if std::time::Instant::now() >= next_check {
+                        run_quick_check(&conn, &thread_integrity);
+                        next_check = std::time::Instant::now() + check_every;
                     }
                     let written = std::fs::metadata(&wal).and_then(|m| m.modified()).ok();
                     let backlog = wal_backlog(&shm);
@@ -108,7 +173,12 @@ impl Checkpointer {
                 }
             })
             .ok()?;
-        Some(Self { stop, runs, pass, thread: Some(thread) })
+        Some(Self { stop, integrity, interrupt, runs, pass, thread: Some(thread) })
+    }
+
+    /// The last structural check, or `None` before the first one has finished.
+    pub(super) fn integrity(&self) -> Option<Integrity> {
+        self.integrity.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Wait for this thread's pass to end, if one is running, and keep the next
@@ -134,6 +204,7 @@ impl Checkpointer {
 impl Drop for Checkpointer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.interrupt.interrupt();
         if let Some(thread) = self.thread.take() {
             thread.thread().unpark();
             let _ = thread.join();

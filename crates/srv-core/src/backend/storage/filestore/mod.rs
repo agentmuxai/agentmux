@@ -25,6 +25,7 @@ pub mod parts;
 pub mod reclaim;
 pub mod repair;
 pub mod replace;
+pub mod scrub;
 pub mod trim;
 pub mod truncate_owner;
 pub mod types;
@@ -54,6 +55,8 @@ mod tests_readers;
 #[cfg(test)]
 mod tests_checkpoint;
 #[cfg(test)]
+mod tests_scrub;
+#[cfg(test)]
 mod tests_global_version;
 #[cfg(test)]
 mod tests_reclaim;
@@ -63,6 +66,7 @@ mod tests_repair;
 mod tests_tail_slack;
 
 #[allow(unused_imports)]
+pub use checkpointer::Integrity;
 pub use core::{FileStore, DEFAULT_FLUSH_SECS, MAX_CACHE_BYTES};
 pub use truncate_owner::TruncateOwner;
 pub use types::{FileMeta, FileOpts, MuxFile};
