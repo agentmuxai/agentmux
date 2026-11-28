@@ -111,6 +111,10 @@ pub const COMMAND_PINS_LIST: &str = "pins.list";
 pub const COMMAND_PINS_FORGET: &str = "pins.forget";
 /// Pin the key or install that was last refused for a name (operator only).
 pub const COMMAND_PINS_ADOPT: &str = "pins.adopt";
+/// The asks agents made to move or forget one pin, waiting for the person (read only).
+pub const COMMAND_PINS_ASKS: &str = "pins.asks";
+/// The person allows or refuses one agent's ask to change a pin (operator only).
+pub const COMMAND_PINS_ASK_ANSWER: &str = "pins.ask.answer";
 /// The person's standing browser grants, the presets and the known powers (the user only).
 pub const COMMAND_BROWSER_GRANTS_LIST: &str = "browsergrants.list";
 /// Give an agent powers on one site, until revoked (the user only).

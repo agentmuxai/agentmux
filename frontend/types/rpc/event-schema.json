@@ -907,6 +907,15 @@
     }
   },
   {
+    "event": "pinasks",
+    "payloadTs": {
+      "imports": [
+        "PinAsksEvent"
+      ],
+      "name": "PinAsksEvent"
+    }
+  },
+  {
     "event": "pins:changed",
     "payloadTs": {
       "imports": [],
