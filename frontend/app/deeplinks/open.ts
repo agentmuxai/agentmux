@@ -27,7 +27,7 @@ import type {
 } from "./open-types";
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
 import { destinationLabel, deepLinkView } from "./registry";
-import { isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
+import { DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
 
 /** What a pane is, for the replace rules (R5). */
 export interface PaneFacts {
@@ -201,6 +201,11 @@ export class Executor {
     }
 
     private async openForPerson(plan: PanePlan, label: string, options: OpenOptions): Promise<OpenOutcome> {
+        // G13: a person's click moves focus to the place it reveals; an agent's open never does.
+        if (plan.revealSetting !== undefined || plan.vaultEntry !== undefined) {
+            const focus = { [DEST_META.placeFocus]: true };
+            plan = { ...plan, meta: { ...plan.meta, ...focus }, focusMeta: { ...plan.focusMeta, ...focus } };
+        }
         const newPane = !!options.newPane || options.target?.kind === "new";
         const floating = !!options.floating || options.target?.kind === "window";
         const before = newPane || floating ? null : await this.deps.findPane(plan);

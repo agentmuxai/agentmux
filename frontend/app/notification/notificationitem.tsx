@@ -6,6 +6,7 @@ import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { fadeOutCopy } from "@/app/element/exit-copy";
 import { useMotion } from "@/app/motion/solid";
 import { Button } from "@/element/button";
+import { PlaceText } from "@/element/PlaceLink";
 import { CloseButton } from "@/element/ui";
 import { makeIconClass } from "@/util/util";
 import clsx from "clsx";
@@ -58,6 +59,16 @@ function useToastLife(root: () => HTMLElement | undefined, blockId: string | und
     });
 }
 
+/** A toast's message: the app's own string with its place links when it has one (`messageKey`), else its words as text. */
+function ToastMessage(props: { notification: NotificationType }): JSX.Element {
+    const n = props.notification;
+    return (
+        <Show when={n.message || n.messageKey}>
+            <div class="notification-message">{n.messageKey ? <PlaceText k={n.messageKey} params={n.messageParams} via="toast" /> : n.message}</div>
+        </Show>
+    );
+}
+
 const NotificationItem = ({
     notification,
     onRemove,
@@ -69,7 +80,7 @@ const NotificationItem = ({
     onMouseEnter,
     onMouseLeave,
 }: NotificationItemProps): JSX.Element => {
-    const { id, title, titleColor, message, icon, type, timestamp, persistent, actions } = notification;
+    const { id, title, titleColor, icon, type, timestamp, persistent, actions } = notification;
     const color = type === "error" ? "red" : type === "warning" ? "yellow" : "green";
     const nIcon = icon ? icon : "bell";
     // Hovering and keyboard focus each pause the toast's expiry; it resumes only when neither holds. A toast with a
@@ -134,9 +145,7 @@ const NotificationItem = ({
                     <Show when={timestamp && !isBubble}>
                         <div class="notification-timestamp">{formatTimestamp(timestamp)}</div>
                     </Show>
-                    <Show when={message}>
-                        <div class="notification-message">{message}</div>
-                    </Show>
+                    <ToastMessage notification={notification} />
                     <Show when={isBubble && notification.countdown}>
                         <ToastCountdownLine countdown={hold.countdown} ms={notification.countdown} />
                     </Show>

@@ -29,6 +29,7 @@ import { AdvancedSection } from "./sections/advanced-section";
 import "./settings.scss";
 import { DURATION_LINGER_MS } from "@/app/motion/tokens";
 import { focusWhenRendered } from "@/util/focusutil";
+import { markPlace } from "@/app/deeplinks/place-mark";
 
 // ── Config error banner ───────────────────────────────────────────────────────
 
@@ -108,8 +109,9 @@ function markRow(el: HTMLElement): void {
 }
 
 /**
- * A link to a setting (agentmux://settings/<section>#<id>): the same reveal as a search result, once the section has
- * drawn the row; a row that never appears within REVEAL_WAIT_MS leaves the section at its top. Called in a component.
+ * A link to a setting (agentmux://settings/<section>#<id>): the row scrolled to and held in the link's outline
+ * (markPlace), once the section has drawn it, with focus on it when the person's own click asked; a row that never
+ * appears within REVEAL_WAIT_MS leaves the section at its top. Called in a component.
  */
 function revealLinkedSetting(model: SettingsViewModel): void {
     createEffect(
@@ -126,7 +128,7 @@ function revealLinkedSetting(model: SettingsViewModel): void {
                 const tryReveal = () => {
                     const el = document.getElementById(`setting-${req.id}`);
                     if (el) {
-                        markRow(el);
+                        markPlace(el, { focus: req.focus });
                         model.clearReveal();
                     } else if (performance.now() < until) {
                         requestAnimationFrame(tryReveal);
