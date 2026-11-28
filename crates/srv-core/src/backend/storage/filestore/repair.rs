@@ -16,9 +16,12 @@
 //!    row by row through its primary key, and each row that cannot be read is listed in the result
 //!    ([`Lost`]) with its zone.
 //! 3. The new file must pass `quick_check` and gets the original's `user_version`.
-//! 4. The original is moved aside as `filestore.db.damaged-<ms>` and **never deleted**: it holds the
-//!    rows the copy could not read, for the offline script, and the app does not decide that they
-//!    are worth nothing. The new file takes its place.
+//! 4. The original is moved aside and the new file takes its place. If the copy read **every** row,
+//!    the original holds nothing the new store lacks and is overwritten with zeros and deleted
+//!    ([`super::erase`]: a second copy of the conversation does not stay behind). If any row could
+//!    not be read, the original stays as `filestore.db.damaged-<ms>` and **is not deleted**: it holds
+//!    the rows the copy could not read, for the offline script, and the app does not decide that
+//!    they are worth nothing.
 //!
 //! 5. The conversation of each agent whose zone lost rows is put back from the per-channel copies of
 //!    it (`transcript_backfill::restore_damaged`), still under the gate and before the store is
@@ -117,9 +120,14 @@ pub struct Lost {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Last {
     pub at_ms: u64,
-    /// Where the damaged original is kept.
+    /// Where the damaged original is kept; empty when it was proved redundant and erased.
     #[serde(default)]
     pub kept_as: String,
+    /// The copy lost no row **and** every table of the original, counted by a scan of the table itself,
+    /// has as many rows as the rebuilt store ([`same_row_counts`]): the original holds nothing the new
+    /// store lacks. Only then is the original erased; a record without it (an older one) keeps it.
+    #[serde(default)]
+    pub original_verified: bool,
     #[serde(default)]
     pub before_bytes: u64,
     #[serde(default)]
@@ -219,6 +227,37 @@ impl crate::boot_timing::StepOutcome for Outcome {
     }
 }
 
+/// What became of the original once the rebuilt store was in place.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Settled {
+    /// The copy read every row: the original held nothing the new store lacks, so it was overwritten
+    /// with zeros and deleted.
+    Erased,
+    /// Rows could not be read (or how many is not known): the original is kept here, as it always was.
+    Kept(PathBuf),
+    /// The original could not be moved aside; it stays as `.pre-repair`, which [`recover`] keeps.
+    Stuck,
+}
+
+/// Erase the original (`paths.pre`) when it was verified redundant (`verified`) **and** the rebuilt
+/// store is on the disk; keep it at `kept` otherwise (a store that cannot be made durable keeps the
+/// original too).
+pub(super) fn settle_original(paths: &Paths, kept: &Path, verified: bool) -> Settled {
+    if verified {
+        match super::erase::make_store_durable(&paths.db) {
+            Ok(()) => {
+                remove_with_sidecars(&paths.pre);
+                return Settled::Erased;
+            }
+            Err(e) => tracing::warn!(error = %e, "history repair: the rebuilt store could not be flushed to disk; the original is kept"),
+        }
+    }
+    match rename_with_sidecars(&paths.pre, kept) {
+        Ok(()) => Settled::Kept(kept.to_path_buf()),
+        Err(_) => Settled::Stuck,
+    }
+}
+
 /// Put right whatever an interrupted repair left. Runs before a repair, whether or not one was
 /// asked for, under the gate.
 pub fn recover(paths: &Paths) {
@@ -234,8 +273,12 @@ pub fn recover(paths: &Paths) {
         // The new store is in place. If it opens, the original is kept where a repair keeps it.
         if opens(&paths.db) {
             let kept = paths.damaged(read_json::<Marker>(&paths.marker).map_or(0, |m| m.last_try_ms));
-            if rename_with_sidecars(&paths.pre, &kept).is_ok() {
-                tracing::info!(kept = %kept.display(), "history repair: finished an interrupted swap");
+            // What the interrupted repair recorded before its swap; without it the original is kept.
+            let verified = read_json::<Last>(&paths.last).is_some_and(|l| l.original_verified);
+            match settle_original(paths, &kept, verified) {
+                Settled::Erased => tracing::info!("history repair: finished an interrupted swap; the original was verified redundant and erased"),
+                Settled::Kept(at) => tracing::info!(kept = %at.display(), "history repair: finished an interrupted swap"),
+                Settled::Stuck => {}
             }
         } else {
             remove_with_sidecars(&paths.db);
@@ -301,13 +344,22 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
             if let Some(done) = finish_restore(&paths, &restore) {
                 last = done;
             }
-            tracing::warn!(
-                rows_copied = last.rows_copied,
-                rows_lost = last.rows_lost,
-                zones = last.damaged_zones.len(),
-                kept_as = %last.kept_as,
-                "history repair: the shared store was rebuilt; the damaged original is kept"
-            );
+            if last.kept_as.is_empty() {
+                tracing::warn!(
+                    rows_copied = last.rows_copied,
+                    rows_lost = last.rows_lost,
+                    zones = last.damaged_zones.len(),
+                    "history repair: the shared store was rebuilt; the damaged original held nothing the new store lacks and was erased"
+                );
+            } else {
+                tracing::warn!(
+                    rows_copied = last.rows_copied,
+                    rows_lost = last.rows_lost,
+                    zones = last.damaged_zones.len(),
+                    kept_as = %last.kept_as,
+                    "history repair: the shared store was rebuilt; the damaged original is kept"
+                );
+            }
             Outcome::Done(Box::new(last))
         }
         Ok(None) => {
@@ -381,11 +433,15 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         return Err(Step::Wait(who));
     }
     let kept = paths.damaged(now_ms);
+    // The loss count alone is not proof: a row the primary-key index does not list is never counted. The
+    // original is redundant only when no row was lost and every table counts the same in both stores.
+    let original_verified = copied.lost_count == 0 && same_row_counts(&paths.db, &paths.new);
     let mut zones: Vec<String> = copied.zones.iter().cloned().collect();
     zones.sort();
     let mut last = Last {
         at_ms: now_ms,
         kept_as: kept.to_string_lossy().into_owned(),
+        original_verified,
         before_bytes,
         after_bytes: 0,
         took_ms: 0,
@@ -408,9 +464,12 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, now_ms:
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail("the rebuilt store didn't open; the original is back".to_string()));
     }
-    // Past the swap: if this rename fails the original stays as `.pre-repair`, which `recover` keeps.
-    if rename_with_sidecars(&paths.pre, &kept).is_err() {
-        last.kept_as = paths.pre.to_string_lossy().into_owned();
+    // Past the swap: a copy that read every row makes the original redundant, so it is erased; one that
+    // lost rows keeps it. If the rename fails the original stays as `.pre-repair`, which `recover` keeps.
+    match settle_original(paths, &kept, last.original_verified) {
+        Settled::Erased => last.kept_as = String::new(),
+        Settled::Kept(_) => {}
+        Settled::Stuck => last.kept_as = paths.pre.to_string_lossy().into_owned(),
     }
     last.after_bytes = std::fs::metadata(&paths.db).map(|m| m.len()).unwrap_or(0);
     Ok(Some(last))
@@ -471,6 +530,22 @@ fn tables_of(src: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
     let mut stmt = src.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
     rows.collect()
+}
+
+/// Whether every table of `original` has as many rows as the same table of `rebuilt`, each counted by
+/// a scan of the table itself (`NOT INDEXED`), not through an index: a row that a damaged page hid, or
+/// that the primary-key index did not list, shows as a smaller count in the rebuilt store. A table
+/// that cannot be counted in either store, or a store that does not open, is "not the same".
+pub(super) fn same_row_counts(original: &Path, rebuilt: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (open_read_only(original), open_read_only(rebuilt)) else { return false };
+    let Ok(tables) = tables_of(&a) else { return false };
+    tables.iter().all(|(name, _)| {
+        let sql = format!("SELECT count(*) FROM \"{name}\" NOT INDEXED");
+        match (a.query_row(&sql, [], |r| r.get::<_, i64>(0)), b.query_row(&sql, [], |r| r.get::<_, i64>(0))) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        }
+    })
 }
 
 /// A table's columns, and which of them make its primary key in order.

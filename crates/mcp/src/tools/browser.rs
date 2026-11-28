@@ -278,7 +278,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let resp = client
         .post(&req_url)
         .header(AUTH_KEY_HEADER, auth_key)
-        .json(&agentmux_common::api_types::UiBrowserHandoffRequest { auth, pane: pane_arg(arguments), reason, timeout_minutes })
+        .json(&agentmux_common::api_types::UiBrowserHandoffRequest { auth, pane: pane_arg(arguments), reason, timeout_minutes, floating: arguments.get("floating").and_then(|v| v.as_bool()) })
         .timeout(wait)
         .send()
         .await
@@ -289,8 +289,10 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("Browser handoff failed: HTTP {status} — {text}");
     }
     let body: Value = resp.json().await.map_err(|e| anyhow::anyhow!("Browser handoff: bad response: {e}"))?;
+    // `floating: true` that could not be done: the pane stayed where it was (said in a waiting answer too).
+    let not_floated = body.pointer("/data/float/why").and_then(|v| v.as_str()).map(|why| format!(" The pane was not floated: {why}"));
     if let Some(waiting) = super::browser_waiting::waiting_text(&body) {
-        return Ok(waiting);
+        return Ok(format!("{waiting}{}", not_floated.unwrap_or_default()));
     }
     let mut answer = handoff_answer_text(
         body.pointer("/data/answer").and_then(|v| v.as_str()).unwrap_or(""),
@@ -300,6 +302,7 @@ async fn run_handoff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     if let Some(files) = body.pointer("/data/attached").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         answer = format!("{answer} {files}");
     }
+    answer.push_str(&not_floated.unwrap_or_default());
     Ok(match body.pointer("/data/handoff_id").and_then(|v| v.as_str()) {
         Some(id) => format!("{answer} (handoff_id: {id})"),
         None => answer,

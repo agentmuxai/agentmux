@@ -1312,6 +1312,14 @@
             "method": "PinsAdoptCommand"
         },
         {
+            "command": "pins.ask.answer",
+            "method": "PinsAskAnswerCommand"
+        },
+        {
+            "command": "pins.asks",
+            "method": "PinsAsksCommand"
+        },
+        {
             "command": "pins.forget",
             "method": "PinsForgetCommand"
         },

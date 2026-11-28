@@ -1059,6 +1059,10 @@ pub struct UiBrowserHandoffRequest {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_minutes: Option<u64>,
+    /// `true`: float the pane first, so the step is in a window in front of the person. The page is made again
+    /// in the new window, so it reloads at its address; the agent asks for it before it fills anything in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub floating: Option<bool>,
 }
 
 /// `POST /api/v1/ui/browser/request_bypass` — backs Browser's `request_bypass`

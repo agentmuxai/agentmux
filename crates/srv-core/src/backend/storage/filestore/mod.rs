@@ -17,6 +17,7 @@ pub mod copy;
 pub mod core;
 pub mod counter;
 pub mod deltas;
+pub mod erase;
 pub mod frames;
 pub mod ijson;
 pub mod lines;

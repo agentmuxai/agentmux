@@ -19,7 +19,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::append::append_transcript_with;
+use crate::backend::transcript::append::append_transcript;
 use crate::backend::transcript::framer;
 use crate::backend::transcript::live::{self, LIVE_FILE};
 
@@ -69,10 +69,10 @@ impl Home {
         self.dir.path().join(rel)
     }
 
-    /// One line as the stdout reader appends it, in the default (single copy) mode.
+    /// One line as the stdout reader appends it, (a defined agent's line is written once, to its zone).
     fn write(&self, line: &Value) {
         let data = format!("{line}\n");
-        append_transcript_with(None, BLOCK, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None, true);
+        append_transcript(None, BLOCK, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
     }
 
     /// The provider's session file and a spill file of its session folder, under the agent's provider home.
