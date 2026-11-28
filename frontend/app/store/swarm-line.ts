@@ -53,6 +53,8 @@ export interface SwarmLine {
 /** Block meta keys this module reads. Written by the agent pane's hooks. */
 export const META_RESTORED = "term:restored_summary";
 export const META_LAST_PROMPT = "term:last_prompt";
+/** When `term:last_prompt` was stored (ms): srv takes it as what started a turn only when it is from that turn's start. */
+export const META_LAST_PROMPT_AT = "term:last_prompt_at";
 export const META_AWAITING_USER = "term:awaiting_user";
 /** The line the agent set (or the task title srv wrote on a claim), when it was set, and by whom
  *  (`agent` or `task`). Written by srv (crates/srv-core/src/backend/work_facts/live_phrase.rs). */

@@ -42,7 +42,7 @@ vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: () => () => ({ meta: hub.blockMeta }) },
 }));
 
-import { META_AWAITING_USER, META_LAST_PROMPT, META_RESTORED } from "@/app/store/swarm-line";
+import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
 import { useBlockActivity } from "./useBlockActivity";
 
 function endSession() {
@@ -82,7 +82,7 @@ describe("useBlockActivity at session end", () => {
             [META_AWAITING_USER]: true,
         };
         endSession();
-        expect(hub.updates[0]).toMatchObject({ [META_LAST_PROMPT]: null, [META_AWAITING_USER]: null });
+        expect(hub.updates[0]).toMatchObject({ [META_LAST_PROMPT]: null, [META_LAST_PROMPT_AT]: null, [META_AWAITING_USER]: null });
     });
 
     it("does not overwrite the restored title with a placeholder or nothing", () => {

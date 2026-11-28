@@ -39,7 +39,7 @@ import { ObjectService } from "@/app/store/services";
 import { fireAndForget } from "@/util/util";
 import { MOS } from "@/app/store/global";
 import { isUsableTitle } from "@/app/store/ambient-title";
-import { META_AWAITING_USER, META_LAST_PROMPT, META_RESTORED } from "@/app/store/swarm-line";
+import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
 import { META_HUMAN_TURNS, resetHumanTurns } from "@/app/store/title-schedule";
 import { META_OSC_TITLE, META_SUGGESTION, META_TITLE, META_TITLE_AT, META_TITLE_TURN } from "@/app/store/meta-keys";
 
@@ -69,6 +69,7 @@ function clearActivity(blockId: string): void {
             // after a restart, would open under the old session's last message
             // (ReAgent P2 on #4234).
             [META_LAST_PROMPT]: null,
+            [META_LAST_PROMPT_AT]: null,
             [META_AWAITING_USER]: null,
             // The title schedule counts this session's human turns from one.
             [META_HUMAN_TURNS]: null,
