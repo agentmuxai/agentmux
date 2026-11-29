@@ -1,0 +1,193 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::agent_config::{
+    write_claude_md_respecting_ownership, write_startup_instructions_respecting_existing,
+    AGENTMUX_MEMORY_FILENAME,
+};
+
+fn exclude_of(repo: &Path) -> String {
+    fs::read_to_string(repo.join(".git").join("info").join("exclude")).unwrap_or_default()
+}
+
+fn lines(text: &str) -> Vec<&str> {
+    text.lines().filter(|l| !l.starts_with('#')).collect()
+}
+
+fn repo() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".git").join("info")).unwrap();
+    dir
+}
+
+#[test]
+fn a_startup_file_in_a_repository_is_kept_out_of_its_commits_once() {
+    let dir = repo();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nnotes").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+    // Every launch writes it again, and the list does not grow.
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nnotes, again").unwrap();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nnotes, a third time").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+    assert!(dir.path().join("CLAUDE.md").is_file());
+}
+
+#[test]
+fn a_folder_that_becomes_a_repository_later_is_covered_by_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nfirst launch, no repository")
+        .unwrap();
+    assert!(
+        !dir.path().join(".git").exists(),
+        "a folder that is no repository gets no .git"
+    );
+    fs::create_dir_all(dir.path().join(".git").join("info")).unwrap();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\nsecond launch").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+}
+
+#[test]
+fn a_folder_inside_a_repository_is_excluded_by_its_path_from_the_root() {
+    let dir = repo();
+    let sub = dir.path().join("apps").join("one");
+    fs::create_dir_all(&sub).unwrap();
+    write_claude_md_respecting_ownership(&sub, "# Memory").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/apps/one/CLAUDE.md"]);
+}
+
+#[test]
+fn a_claude_md_that_is_the_persons_own_is_not_excluded_but_the_side_file_is() {
+    let dir = repo();
+    fs::write(dir.path().join("CLAUDE.md"), "# My project\nrules\n").unwrap();
+    write_claude_md_respecting_ownership(dir.path(), "# Memory\ncomposed").unwrap();
+    assert_eq!(
+        lines(&exclude_of(dir.path())),
+        ["/.claude/AGENTMUX_MEMORY.md"]
+    );
+    assert_eq!(AGENTMUX_MEMORY_FILENAME, ".claude/AGENTMUX_MEMORY.md");
+    assert!(
+        fs::read_to_string(dir.path().join("CLAUDE.md"))
+            .unwrap()
+            .starts_with("# My project"),
+        "the person's file is theirs"
+    );
+}
+
+#[test]
+fn another_harnesss_startup_file_is_kept_out_too() {
+    let dir = repo();
+    write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "composed").unwrap();
+    // A file the person wrote is left alone, and is not excluded.
+    fs::write(dir.path().join("GEMINI.md"), "mine").unwrap();
+    write_startup_instructions_respecting_existing(dir.path(), "GEMINI.md", "composed").unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/AGENTS.md"]);
+}
+
+#[test]
+fn a_nested_startup_file_is_excluded_by_its_whole_path() {
+    let dir = repo();
+    fs::create_dir_all(dir.path().join(".pi")).unwrap();
+    write_startup_instructions_respecting_existing(dir.path(), ".pi/APPEND_SYSTEM.md", "composed")
+        .unwrap();
+    assert_eq!(lines(&exclude_of(dir.path())), ["/.pi/APPEND_SYSTEM.md"]);
+}
+
+#[test]
+fn the_persons_own_exclude_lines_are_kept_and_the_entry_starts_a_new_line() {
+    let dir = repo();
+    fs::write(dir.path().join(".git/info/exclude"), "target/\n*.log").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(
+        lines(&exclude_of(dir.path())),
+        ["target/", "*.log", "/CLAUDE.md"]
+    );
+}
+
+#[test]
+fn an_entry_the_person_already_made_is_not_repeated() {
+    let dir = repo();
+    fs::write(dir.path().join(".git/info/exclude"), "/CLAUDE.md\n").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(exclude_of(dir.path()), "/CLAUDE.md\n");
+}
+
+#[test]
+fn a_repository_without_an_info_folder_gets_one() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+}
+
+#[test]
+fn a_linked_worktree_writes_to_the_main_repositorys_exclude() {
+    let main = repo();
+    let work = main.path().join("wt");
+    let git_dir = main.path().join(".git").join("worktrees").join("wt");
+    fs::create_dir_all(&git_dir).unwrap();
+    fs::create_dir_all(&work).unwrap();
+    fs::write(git_dir.join("commondir"), "../..\n").unwrap();
+    fs::write(
+        work.join(".git"),
+        format!("gitdir: {}\n", git_dir.display()),
+    )
+    .unwrap();
+    keep_out_of_git(&work, &["CLAUDE.md"]);
+    assert_eq!(
+        lines(&exclude_of(main.path())),
+        ["/CLAUDE.md"],
+        "the worktree shares the main repository's exclude"
+    );
+}
+
+#[test]
+fn a_submodule_style_git_file_with_a_relative_path_is_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir
+        .path()
+        .join("super")
+        .join(".git")
+        .join("modules")
+        .join("sub");
+    fs::create_dir_all(&real).unwrap();
+    let work = dir.path().join("super").join("sub");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join(".git"), "gitdir: ../.git/modules/sub\n").unwrap();
+    keep_out_of_git(&work, &["CLAUDE.md"]);
+    assert_eq!(
+        lines(&fs::read_to_string(real.join("info").join("exclude")).unwrap()),
+        ["/CLAUDE.md"]
+    );
+}
+
+#[test]
+fn a_folder_that_is_no_repository_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("a").join("b");
+    fs::create_dir_all(&sub).unwrap();
+    keep_out_of_git(&sub, &["CLAUDE.md"]);
+    assert!(!dir.path().join(".git").exists() && !sub.join(".git").exists());
+}
+
+#[test]
+fn a_broken_git_file_does_not_stop_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".git"), "not a pointer\n").unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    write_claude_md_respecting_ownership(dir.path(), "# Memory").unwrap();
+    assert!(
+        dir.path().join("CLAUDE.md").is_file(),
+        "the launch still writes its file"
+    );
+}
+
+#[test]
+fn characters_git_reads_as_a_pattern_are_escaped() {
+    let under = Path::new("my[app]/v*1");
+    assert_eq!(
+        pattern_for(under, "CLAUDE.md"),
+        "/my\\[app]/v\\*1/CLAUDE.md"
+    );
+    assert_eq!(pattern_for(Path::new(""), "a b "), "/a b\\ ");
+}
