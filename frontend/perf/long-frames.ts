@@ -55,6 +55,44 @@ function describeScript(s: LongFrameScript): string {
     return `${ms(s.duration)} ${who}${fn}${where}${forced}`.replace(/\s+/g, " ").trim();
 }
 
+/** Why a frame was long, in a word: the classes the typing probe counts its stalls by. */
+export type FrameCause = "forced-layout" | "ws-message" | "frame-callback" | "script" | "no-script";
+
+/**
+ * The class of a long frame. No script at all: the page was not running code (a stalled or throttled frame). Forced
+ * layout: at least half of the scripts' time was the browser laying the page out for a read. Otherwise by what invoked
+ * the slowest script: a websocket message, a frame callback, or any other script.
+ */
+export function classifyFrame(frame: LongFrame): FrameCause {
+    const scripts = frame.scripts ?? [];
+    if (scripts.length === 0) return "no-script";
+    const total = scripts.reduce((sum, s) => sum + s.duration, 0);
+    const forced = scripts.reduce((sum, s) => sum + (s.forcedStyleAndLayoutDuration ?? 0), 0);
+    if (total > 0 && forced * 2 >= total) return "forced-layout";
+    const top = scripts.reduce((a, b) => (b.duration > a.duration ? b : a));
+    const who = `${top.invokerType ?? ""} ${top.invoker ?? ""}`;
+    if (/onmessage/i.test(who)) return "ws-message";
+    if (/FrameRequestCallback/.test(who)) return "frame-callback";
+    return "script";
+}
+
+/** Who hears of each long frame, before the log's rate limit (the typing probe matches its stalls to them). */
+const frameListeners = new Set<(frame: LongFrame) => void>();
+export function subscribeLongFrames(listener: (frame: LongFrame) => void): () => void {
+    frameListeners.add(listener);
+    return () => void frameListeners.delete(listener);
+}
+
+/**
+ * Whether the page was in view when the line is written: a frame that is long while the window is hidden or not
+ * focused is not a frame a person waited for. Empty when it was visible and focused (and under node).
+ */
+export function pageState(): string {
+    if (typeof document === "undefined") return "";
+    if (document.visibilityState !== "visible") return " [page hidden]";
+    return document.hasFocus() ? "" : " [window not focused]";
+}
+
 /** One line for a long frame: its length, how it divides, and the slowest scripts in it. */
 export function describeLongFrame(frame: LongFrame): string {
     const end = frame.startTime + frame.duration;
@@ -89,7 +127,7 @@ export function createLongFrameLogger(
         inWindow++;
         const dropped = skipped ? ` (+${skipped} long frames not logged)` : "";
         skipped = 0;
-        log(`${PERF_LOG_PREFIX} ${describeLongFrame(frame)}${dropped}`);
+        log(`${PERF_LOG_PREFIX} ${describeLongFrame(frame)}${pageState()}${dropped}`);
     };
 }
 
@@ -100,7 +138,11 @@ export function startLongFrameObserver(): (() => void) | null {
     if (!supported?.includes("long-animation-frame")) return null;
     const logFrame = createLongFrameLogger((line) => console.warn(line));
     const observer = new PerformanceObserver((list) => {
-        for (const entry of list.getEntries()) logFrame(entry as unknown as LongFrame);
+        for (const entry of list.getEntries()) {
+            const frame = entry as unknown as LongFrame;
+            for (const listener of frameListeners) listener(frame);
+            logFrame(frame);
+        }
     });
     try {
         observer.observe({ type: "long-animation-frame", buffered: true });

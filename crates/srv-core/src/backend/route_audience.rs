@@ -339,6 +339,7 @@ pub const ROUTES: &[(Match, Audience)] = &[
     (Match::Route("/api/v1/ui/browser/handoff"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/locate"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/handoff_status"), Audience::Everyone),
+    (Match::Route("/api/v1/ui/browser/hide"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/list"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/request"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/navigate"), Audience::Everyone),

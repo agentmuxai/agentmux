@@ -1128,6 +1128,14 @@
             "method": "NativeMemoryReleaseCommand"
         },
         {
+            "command": "agent:memory:dreams_list",
+            "method": "DreamsListCommand"
+        },
+        {
+            "command": "agent:memory:dream_get",
+            "method": "DreamGetCommand"
+        },
+        {
             "command": "agent:memory:diff",
             "method": "NativeMemoryDiffCommand"
         },

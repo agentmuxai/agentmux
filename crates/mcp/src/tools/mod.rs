@@ -157,6 +157,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserLog", "Browser with action \"log\""),
     ("BrowserList", "Browser with action \"list\""),
     ("BrowserShow", "Browser with action \"show\""),
+    ("BrowserHide", "Browser with action \"hide\""),
     ("BrowserClose", "Browser with action \"close\""),
     ("BrowserNavigate", "Browser with action \"navigate\""),
     ("BrowserBack", "Browser with action \"back\""),
