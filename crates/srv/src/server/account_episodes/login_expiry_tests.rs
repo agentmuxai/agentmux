@@ -11,6 +11,12 @@ fn now() -> u64 {
     agentmux_common::time::now_ms_u64()
 }
 
+/// An account the person allowed an agent to be moved onto ("Fail over to this account").
+fn allowed(mut a: IdentityAccount) -> IdentityAccount {
+    a.context["failover_ok"] = json!(true);
+    a
+}
+
 /// The tests share the process's record of logins told about.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -59,7 +65,7 @@ async fn the_agents_move_to_a_valid_login_of_the_same_account_first() {
 async fn else_to_another_signed_in_account_that_can_run() {
     let _serial = serial();
     let state = test_state();
-    let block = on_an_expired_login(&state, vec![mail("gone", "needs_reauth", "gone@x.com"), mail("c", "valid", "c@x.com")], false).await;
+    let block = on_an_expired_login(&state, vec![mail("gone", "needs_reauth", "gone@x.com"), allowed(mail("c", "valid", "c@x.com"))], false).await;
 
     login_expiry::run(&state, &scan(&state, now()));
 
@@ -67,15 +73,18 @@ async fn else_to_another_signed_in_account_that_can_run() {
     cleanup(&[&block]);
 }
 
-/// A marked account, an unchecked one, a signed-out one and one a pane found out of quota are never
-/// chosen, so the agent stays and nobody is told.
+/// An account the person did not allow, an unchecked one, a signed-out one and one a pane found out
+/// of quota are never chosen, so the agent stays and nobody is told.
 #[tokio::test]
-async fn it_never_picks_a_marked_unchecked_signed_out_or_blocked_login() {
+async fn it_never_picks_a_not_allowed_unchecked_signed_out_or_blocked_login() {
     let _serial = serial();
     let state = test_state();
-    let mut marked = mail("no", "valid", "me@x.com");
-    marked.context["never_failover"] = json!(true);
-    let block = on_an_expired_login(&state, vec![marked, mail("new", "unknown", "me@x.com"), mail("dead", "expired", "me@x.com"), mail("full", "valid", "full@x.com")], false).await;
+    let block = on_an_expired_login(
+        &state,
+        vec![mail("no", "valid", "other@x.com"), allowed(mail("new", "unknown", "me@x.com")), allowed(mail("dead", "expired", "me@x.com")), allowed(mail("full", "valid", "full@x.com"))],
+        false,
+    )
+    .await;
     let tab = new_tab(&state).await;
     let full = pane(&state, &tab, "other", "Other", "full", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
 
@@ -179,7 +188,7 @@ async fn the_person_is_told_once_until_the_login_is_signed_in_again() {
 #[test]
 fn the_choice_prefers_the_same_account_then_the_oldest() {
     let from = mail("a", "expired", "me@x.com");
-    let mut old = mail("zz", "valid", "other@x.com");
+    let mut old = allowed(mail("zz", "valid", "other@x.com"));
     old.created_at = 1;
     let mut same = mail("b", "valid", "me@x.com");
     same.created_at = 9;
@@ -194,6 +203,10 @@ fn the_choice_prefers_the_same_account_then_the_oldest() {
     let left = |id: &str| id == "b";
     assert_eq!(login_expiry::choose(&all, &none, &left, &from).map(|a| a.id.as_str()), Some("zz"));
     assert!(login_expiry::choose(&[from.clone()], &none, &never, &from).is_none());
+    // Another account the person did not allow is never chosen; another login of the same account is.
+    let not_allowed = mail("zz", "valid", "other@x.com");
+    assert!(login_expiry::choose(&[from.clone(), not_allowed], &none, &never, &from).is_none());
+    assert_eq!(login_expiry::choose(&[from.clone(), same.clone()], &none, &never, &from).map(|a| a.id.as_str()), Some("b"));
 }
 
 /// An `expired` status alone can be an access token the CLI renews by itself: with no pane refused on

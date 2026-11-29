@@ -6,6 +6,7 @@
 // (SPEC_ACCOUNT_SWITCH_FROM_THE_COMPOSER_NO_BIND_2026_10_26.md).
 
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { FAILOVER_OFF_WHY } from "./account-failover";
 import type { Account } from "./identity-model";
 
 /**
@@ -19,10 +20,10 @@ export function buildAccountRowMenu(
      *  (SPEC_ARMORY_ACCOUNTS_DELETE_AND_INLINE_DETAIL_2026_10_04.md §3.1).
      *  Omitted → no delete item. */
     onDelete?: () => void,
-    /** Checked unless the account is marked "never fail over to this"; omitted → no item. */
+    /** Checked only once the person allowed it (off by default, with why); omitted → no item. */
     onSetFailover?: (allow: boolean) => void,
 ): ContextMenuItem[] {
-    const allowed = !account.context.never_failover;
+    const allowed = !!account.context.failover_ok;
     return [
         {
             label: "Copy account ID",
@@ -37,6 +38,7 @@ export function buildAccountRowMenu(
                       label: "Fail over to this account",
                       type: "checkbox",
                       checked: allowed,
+                      sublabel: allowed ? undefined : FAILOVER_OFF_WHY,
                       click: () => onSetFailover(!allowed),
                   },
               ] as ContextMenuItem[])

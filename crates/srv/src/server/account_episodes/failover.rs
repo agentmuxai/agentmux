@@ -4,17 +4,21 @@
 //! Automatic failover (`docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md` §4.4, D4):
 //! an agent whose pane hit a usage limit moves itself to another signed-in account of its
 //! provider that has quota, once its turn is over, and says so in one note to the agent and one
-//! to its lead.
+//! to its lead. **It is off for every provider until the person allows an account** (Connectors >
+//! Accounts > "Fail over to this account"): a provider's terms may not allow getting round a usage
+//! limit by changing accounts, so nothing moves an agent onto an account the person did not allow.
+//! A person's own switch of an agent's account (`agent.account.switch`) is never held back.
 //!
 //! It is `agent.account.switch` (`switch::switch_to`, `after_turn`) chosen by srv, so the move
 //! relinks, clears the old account's limit and restarts the pane the way every other switch does.
 //! It never picks:
-//! - an account the operator marked "never fail over to this" (`context.never_failover`);
+//! - an account the person has not allowed (`context.failover_ok`; no mark means not allowed);
 //! - an account that is not signed in (`valid`/`ok`; an unchecked one is not trusted with an
 //!   unattended move), or one a pane of another agent has just found out of quota;
 //! - an account of another provider.
 //!
-//! `agent:accountfailover` (default on; `false` turns it all off) is the one setting.
+//! `agent:accountfailover` (default on; `false` turns it all off, allowed accounts included) is the
+//! one setting.
 
 use std::collections::BTreeMap;
 
@@ -42,12 +46,15 @@ pub(super) const ACTOR_EXPIRED: &str = "failover:expired";
 pub(super) fn is_actor(actor: &str) -> bool {
     actor == ACTOR || actor == ACTOR_EXPIRED
 }
-/// The account's mark (in `context`): never move an agent onto it by itself.
-pub use crate::backend::storage::identities::NEVER_FAILOVER;
+/// The account's permission (in `context`): an agent out of quota may be moved onto it by itself.
+pub use crate::backend::storage::identities::FAILOVER_OK;
 
-/// Whether the operator marked `a` "never fail over to this".
-pub fn is_never(a: &IdentityAccount) -> bool {
-    a.context.get(NEVER_FAILOVER).and_then(|v| v.as_bool()).unwrap_or(false)
+/// The one sentence the log and the Identity panel give for why failover is off.
+pub const OFF_WHY: &str = "Failover on a usage limit is off until you allow an account, because moving an agent to another account when a limit is hit can break the provider's terms of use. Switching an agent's account yourself always works.";
+
+/// Whether the person allowed an agent out of quota to be moved onto `a`. Off unless they did.
+pub fn is_opted_in(a: &IdentityAccount) -> bool {
+    a.context.get(FAILOVER_OK).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// `identity.account.set_failover`.
@@ -55,7 +62,7 @@ pub fn is_never(a: &IdentityAccount) -> bool {
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct IdentityAccountSetFailoverReq {
     pub account_id: String,
-    /// `false` marks the account "never fail over to this"; `true` takes the mark off.
+    /// `true` allows an agent out of quota to be moved onto the account; `false` takes that away.
     pub allow: bool,
 }
 
@@ -69,7 +76,7 @@ pub struct IdentityAccountSetFailoverResult {
 
 /// `identity.account.set_failover`. BLOCKING (a store write).
 pub(super) fn set_failover(state: &AppState, req: &IdentityAccountSetFailoverReq) -> Result<IdentityAccountSetFailoverResult, String> {
-    let found = state.id_store.identity_set_never_failover(&req.account_id, !req.allow).map_err(|e| format!("identity.account.set_failover: {e}"))?;
+    let found = state.id_store.identity_set_failover_ok(&req.account_id, req.allow).map_err(|e| format!("identity.account.set_failover: {e}"))?;
     if !found {
         return Err(format!("identity.account.set_failover: no account {:?}", req.account_id));
     }
@@ -99,11 +106,30 @@ pub(super) fn enabled(state: &AppState) -> bool {
     state.config_watcher.extra_bool(SETTING).unwrap_or(true)
 }
 
+/// Whether any of `pane`'s provider's other accounts is one the person allowed.
+fn any_allowed(accounts: &[IdentityAccount], pane: &BlockedPane) -> bool {
+    accounts.iter().any(|a| canonical(&a.provider) == pane.provider && a.id != pane.account_id && is_opted_in(a))
+}
+
+/// Agents told (in the log) that failover is off for them, and for which account's limit: said once
+/// per limit, not on every refresh while it lasts.
+static TOLD_OFF: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Say in the log, once per agent and account, that no failover happens and why.
+fn say_off(pane: &BlockedPane) {
+    let mut told = TOLD_OFF.lock().unwrap_or_else(|e| e.into_inner());
+    if told.get(&pane.agent_id).is_some_and(|account| *account == pane.account_id) {
+        return;
+    }
+    told.insert(pane.agent_id.clone(), pane.account_id.clone());
+    tracing::info!(agent = %pane.agent_name, provider = %pane.provider, "account failover is off: no other {} account is allowed. {OFF_WHY}", pane.provider);
+}
+
 /// The account `pane`'s agent moves to: one of its provider's other accounts that is signed in,
-/// has quota, isn't marked and wasn't just left over its own limit, else why not.
+/// has quota, the person allowed and wasn't just left over its own limit, else why not.
 fn target<'a>(state: &AppState, accounts: &'a [IdentityAccount], pane: &BlockedPane, now_ms: u64) -> Result<&'a IdentityAccount, String> {
     let usable: Vec<IdentityAccount> =
-        accounts.iter().filter(|a| canonical(&a.provider) == pane.provider && signed_in(&a.status) && !is_never(a) && !recently_left(&a.id, now_ms)).cloned().collect();
+        accounts.iter().filter(|a| canonical(&a.provider) == pane.provider && signed_in(&a.status) && is_opted_in(a) && !recently_left(&a.id, now_ms)).cloned().collect();
     let chosen = pick(state, &usable, "any with quota", std::slice::from_ref(&pane.account_id), &pane.provider)?;
     accounts.iter().find(|a| a.id == chosen.id).ok_or_else(|| "the account is gone".to_string())
 }
@@ -125,6 +151,10 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
     let accounts = super::fresh::identity_list(state).unwrap_or_default();
     for (def_id, pane) in by_agent {
         if open_panes(state, def_id).iter().any(|b| b.meta.get(META_PENDING_ACCOUNT).is_some_and(|v| v.is_string())) {
+            continue;
+        }
+        if !any_allowed(&accounts, pane) {
+            say_off(pane);
             continue;
         }
         let now_ms = agentmux_common::time::now_ms_u64();

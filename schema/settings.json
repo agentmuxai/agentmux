@@ -1424,7 +1424,7 @@
         "agent:accountfailover": {
           "type": "boolean",
           "default": true,
-          "description": "On by default; set false to turn it off. When an agent hits its usage limit, AgentMux moves it, after its turn, to another signed-in account of the same provider that has quota, and tells the agent and its lead in one note. It never picks a signed-out account or one marked \"never fail over to this\" (right-click an account in Connectors). See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md section 4.4.",
+          "description": "The master switch for moving an agent to another account when it hits a usage limit; set false to turn it off for every account. Nothing moves by default: an agent only moves, after its turn, to a signed-in account of the same provider that has quota and that you allowed (right-click an account in Connectors, then Fail over to this account), because changing accounts to get round a usage limit can break a provider's terms of use. Switching an agent's account yourself always works. See docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md section 4.4.",
           "x-section": "Agents"
         },
         "agent:transcriptframes": {
