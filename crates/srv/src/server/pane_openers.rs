@@ -140,10 +140,12 @@ pub(crate) fn clear_background(block_id: &str) {
     crate::server::browser_owner::changed().notify_one();
 }
 
-/// A pane the person sees put back in the background: it is a background session again, from the pane that opened it.
-pub(crate) fn set_background(block_id: &str) {
+/// A pane the person sees put back in the background: it is a background session again, held by the agent pane `from`
+/// (where the person is told of it), which is kept if the pane was opened as a session from another.
+pub(crate) fn set_background(block_id: &str, from: &str) {
     if let Some(e) = lock().get_mut(block_id) {
         e.background = true;
+        e.from_block.get_or_insert_with(|| from.to_string());
     }
     crate::server::browser_owner::changed().notify_one();
 }

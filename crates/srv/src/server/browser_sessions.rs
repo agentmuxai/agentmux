@@ -115,7 +115,7 @@ fn not_hideable(agent: &str, pane: &str, is_browser: bool) -> Option<(StatusCode
 
 /// Put the caller's floating browser pane `pane` back in the background: its window goes above every display, at the
 /// size it has, and it counts against the background caps again.
-pub(crate) async fn hide(state: &AppState, agent: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
+pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
     let is_browser = state.mstore.get::<Block>(pane).ok().flatten().is_some_and(|b| b.meta.get("view").and_then(Value::as_str) == Some("browser"));
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
@@ -124,13 +124,14 @@ pub(crate) async fn hide(state: &AppState, agent: &str, pane: &str) -> Result<Va
     if let Some(why) = floater_place::background_limit(&mine, all) {
         return Err((StatusCode::TOO_MANY_REQUESTS, why));
     }
+    crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
     let Some(win) = crate::server::pane_place::window_of(state, pane).await else {
         return Err((StatusCode::CONFLICT, format!("NOT_FLOATING: the window of {pane} is not open (the person may have closed it)")));
     };
     let cmd = CommandPaneOpenData { floating: Some(true), background: true, ..Default::default() };
     match crate::server::pane_place::ask(state, win, pane, Some("size"), Some(&cmd), floater_place::WAIT).await {
         Ok(placed) => {
-            crate::server::pane_openers::set_background(pane);
+            crate::server::pane_openers::set_background(pane, from);
             audit(state, agent, "hide", pane);
             Ok(json!({ "pane": pane, "placed": placed }))
         }
@@ -145,12 +146,13 @@ pub(crate) async fn handle_ui_browser_hide(
     caller: Option<axum::Extension<crate::server::caller::Caller>>,
     Json(req): Json<agentmux_common::browser_control_types::UiBrowserHideRequest>,
 ) -> impl IntoResponse {
-    if let Err(e) = verified_block_id(&state, caller.as_deref(), &req.auth) {
-        return err_response(StatusCode::UNAUTHORIZED, e);
-    }
+    let from = match verified_block_id(&state, caller.as_deref(), &req.auth) {
+        Ok(block) => block,
+        Err(e) => return err_response(StatusCode::UNAUTHORIZED, e),
+    };
     let agent = agent_of(caller.as_deref(), &req.auth);
     tracing::info!(agent_id = %agent, pane = %req.pane, "[ui-automation] browser hide (back to a background session)");
-    match hide(&state, &agent, &req.pane).await {
+    match hide(&state, &agent, &from, &req.pane).await {
         Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response(),
         Err((code, e)) => err_response(code, e),
     }
@@ -274,7 +276,10 @@ pub(crate) async fn handoff_float(state: &AppState, asked: Option<bool>, agent: 
         return Ok(crate::server::pane_dock::float_for_handoff(state, asked, agent, pane, popup).await);
     }
     match bring_into_view(state, pane).await {
-        Ok(_) => Ok(Some(json!({ "floated": true, "shown": true }))),
+        Ok(_) => {
+            audit(state, &crate::server::pane_openers::opener_of(pane).unwrap_or_default(), "show for a hand-off", pane);
+            Ok(Some(json!({ "floated": true, "shown": true })))
+        }
         Err((_, why)) => Err(format!("this pane is a background session no screen shows, and it could not be shown for the hand-off: {why}")),
     }
 }
@@ -350,6 +355,18 @@ mod tests {
         for pane in ["hp-1", "hp-2", "hp-3"] {
             crate::server::pane_openers::forget(pane);
         }
+    }
+
+    #[test]
+    fn a_pane_hidden_is_held_by_the_agent_pane_that_hid_it() {
+        crate::server::pane_openers::record("sb-1", "alice", true);
+        assert!(!crate::server::pane_openers::background_by_block().values().any(|v| v.contains(&"sb-1".to_string())));
+        crate::server::pane_openers::set_background("sb-1", "agent-pane-1");
+        assert_eq!(crate::server::pane_openers::background_by_block().get("agent-pane-1"), Some(&vec!["sb-1".to_string()]));
+        // A session opened from one pane keeps it, whoever hides it again.
+        crate::server::pane_openers::set_background("sb-1", "agent-pane-2");
+        assert!(crate::server::pane_openers::background_by_block().get("agent-pane-2").is_none());
+        crate::server::pane_openers::forget("sb-1");
     }
 
     #[test]
