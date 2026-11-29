@@ -19,6 +19,7 @@ import { startFrameSampler } from "./frame-sample";
 import { startLongFrameObserver } from "./long-frames";
 import { peekMuxObject, makeORef } from "@/store/mos";
 import { createSlowInteractionLogger, type SlowInteraction } from "./slow-interactions";
+import { startTypingProbe } from "./typing-probe";
 import { perfStore } from "./store";
 
 const PERF_LOG_PREFIX = "[perf]";
@@ -116,7 +117,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver()].filter(
+    const stops = [startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe()].filter(
         (f): f is () => void => f != null,
     );
     return () => {
