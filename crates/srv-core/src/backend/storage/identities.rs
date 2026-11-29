@@ -31,9 +31,9 @@ use serde::{Deserialize, Serialize};
 use super::error::StoreError;
 use super::store::Store;
 
-/// The account's mark (in `context`): never move an agent onto it by itself.
+/// The account's permission (in `context`): an agent that hit a usage limit may be moved onto it. Absent = not allowed.
 /// `server::account_episodes::failover` re-exports it.
-pub const NEVER_FAILOVER: &str = "never_failover";
+pub const FAILOVER_OK: &str = "failover_ok";
 
 /// Provider-specific credential reference. Stored as JSON in
 /// `db_accounts.secret_ref`. `backend` is the discriminator.
@@ -381,16 +381,17 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Mark one account "never fail over to this" (`context.never_failover`) or take the mark
-    /// off, and change nothing else (the same narrow write as [`Self::identity_set_context_email`]).
+    /// Allow an agent to be moved onto one account when its own hits a usage limit
+    /// (`context.failover_ok`) or take the permission away, and change nothing else (the same
+    /// narrow write as [`Self::identity_set_context_email`]). No mark means not allowed.
     /// Returns whether a row was updated.
-    pub fn identity_set_never_failover(&self, id: &str, never: bool) -> Result<bool, StoreError> {
+    pub fn identity_set_failover_ok(&self, id: &str, ok: bool) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let object = "CASE WHEN json_valid(context) AND json_type(context) = 'object' THEN context ELSE '{}' END";
-        let sql = if never {
-            format!("UPDATE db_accounts SET context = json_set({object}, '$.never_failover', json('true')) WHERE id = ?1")
+        let sql = if ok {
+            format!("UPDATE db_accounts SET context = json_set({object}, '$.failover_ok', json('true')) WHERE id = ?1")
         } else {
-            format!("UPDATE db_accounts SET context = json_remove({object}, '$.never_failover') WHERE id = ?1")
+            format!("UPDATE db_accounts SET context = json_remove({object}, '$.failover_ok') WHERE id = ?1")
         };
         Ok(conn.execute(&sql, params![id])? > 0)
     }
@@ -414,9 +415,9 @@ impl Store {
         let stored: Option<String> = conn.query_row("SELECT context FROM db_accounts WHERE id = ?1", params![account.id], |r| r.get(0)).ok();
         if let Some(stored) = stored.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
             crate::identity::account_numbering::carry_over(&stored, &mut context);
-            // The operator's "never fail over to this" mark survives a re-sign-in that rebuilds the
-            // context; only `identity_set_never_failover` (or a context that says so) changes it.
-            let key = NEVER_FAILOVER;
+            // The person's "fail over to this account" permission survives a re-sign-in that rebuilds
+            // the context; only `identity_set_failover_ok` (or a context that says so) changes it.
+            let key = FAILOVER_OK;
             if let (Some(mark), Some(ctx)) = (stored.get(key), context.as_object_mut()) {
                 ctx.entry(key).or_insert_with(|| mark.clone());
             }

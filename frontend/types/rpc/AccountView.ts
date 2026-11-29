@@ -30,6 +30,6 @@ sign_in: string, quota: AccountQuota,
  */
 usage: AccountUsage, 
 /**
- * Marked "never fail over to this": no agent is moved onto it by itself (`failover`).
+ * The person allowed an agent out of quota to be moved onto it (`failover`); off unless they did.
  */
-never_failover: boolean, agents: Array<AccountAgent>, };
+failover_ok: boolean, agents: Array<AccountAgent>, };

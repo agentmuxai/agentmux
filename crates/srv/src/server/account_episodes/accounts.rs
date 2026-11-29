@@ -73,8 +73,8 @@ pub struct AccountView {
     /// How much of each usage window is used and when it resets, from the provider's own report
     /// (`backend::account_usage`); `not_reported` for a provider whose CLI reports none.
     pub usage: AccountUsage,
-    /// Marked "never fail over to this": no agent is moved onto it by itself (`failover`).
-    pub never_failover: bool,
+    /// The person allowed an agent out of quota to be moved onto it (`failover`); off unless they did.
+    pub failover_ok: bool,
     pub agents: Vec<AccountAgent>,
 }
 
@@ -142,7 +142,7 @@ pub(super) fn accounts(state: &AppState, now_ms: u64) -> Result<IdentityAccounts
             sign_in: a.status.clone(),
             quota,
             usage,
-            never_failover: super::failover::is_never(a),
+            failover_ok: super::failover::is_opted_in(a),
             agents,
         });
     }
