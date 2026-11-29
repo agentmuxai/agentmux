@@ -451,6 +451,9 @@ pub(crate) fn raise(state: &AppState, block_id: &str, agent_id: &str, kind: Kind
     // Unlocked before `waiting` can drop, which locks it again.
     drop(map);
     shown.map_err(AskError::NotShown)?;
+    if kind != Kind::Notice {
+        crate::server::browser_sessions::reveal_for_prompt(state, block_id);
+    }
     // The host leaves a page's dialogs to the person during a hand-off
     // (dialogs spec §4.3): it learns of one from the next push.
     if kind == Kind::Handoff {

@@ -175,16 +175,31 @@ pub fn register(engine: &std::sync::Arc<crate::backend::rpc::engine::WshRpcEngin
 }
 
 /// What a hand-off does about where its pane is: a background session is shown first (the person is asked to work in a
-/// page they can see), and the hand-off is refused when it cannot be, since its banner would wait on a window above every
-/// display. Any other pane is as `float_for_handoff` says.
+/// page they can see, whoever the caller is: it is the caller's hand-off to make), and the hand-off is refused when it
+/// cannot be, since its banner would wait on a window above every display. Any other pane is as `float_for_handoff` says.
 pub(crate) async fn handoff_float(state: &AppState, asked: Option<bool>, agent: Option<&str>, pane: &str, popup: bool) -> Result<Option<Value>, String> {
-    let (Some(agent), true) = (agent, crate::server::pane_openers::is_background(pane)) else {
+    if !crate::server::pane_openers::is_background(pane) {
         return Ok(crate::server::pane_dock::float_for_handoff(state, asked, agent, pane, popup).await);
-    };
-    match show(state, agent, pane).await {
+    }
+    match bring_into_view(state, pane).await {
         Ok(_) => Ok(Some(json!({ "floated": true, "shown": true }))),
         Err((_, why)) => Err(format!("this pane is a background session no screen shows, and it could not be shown for the hand-off: {why}")),
     }
+}
+
+/// A prompt for the person (an approval, a sign-in, a request for a value, a navigation to ask about) was raised in
+/// `pane`: when it is a background session its window is above every display, so it is shown, and the prompt is where
+/// the person can see it. Nothing else changes for a pane the person already sees.
+pub(crate) fn reveal_for_prompt(state: &AppState, pane: &str) {
+    if !crate::server::pane_openers::is_background(pane) {
+        return;
+    }
+    let (state, pane) = (state.clone(), pane.to_string());
+    tokio::spawn(async move {
+        if let Err((_, why)) = bring_into_view(&state, &pane).await {
+            tracing::warn!(pane = %pane, "[browser-sessions] a prompt waits in a background session that could not be shown: {why}");
+        }
+    });
 }
 
 /// `POST /api/v1/ui/browser/show` — show a background session.
