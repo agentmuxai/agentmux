@@ -14,6 +14,8 @@ use axum::Json;
 use serde_json::{json, Value};
 
 use crate::backend::obj::Block;
+use crate::backend::rpc::action_record::{ActionRecord, Target};
+use crate::backend::rpc::actor::Actor;
 use crate::backend::rpc_types::CommandPaneOpenData;
 use crate::server::app_api::floater_place;
 use crate::server::ui_handlers::{err_response, verified_block_id};
@@ -73,7 +75,9 @@ pub(crate) async fn show(state: &AppState, agent: &str, pane: &str) -> Result<Va
         return Err((StatusCode::TOO_MANY_REQUESTS, floater_place::limit_text(&open)));
     }
     crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
-    bring_into_view(state, pane).await
+    let shown = bring_into_view(state, pane).await?;
+    audit(state, agent, "show", pane);
+    Ok(shown)
 }
 
 /// Move the window of background session `pane` into the work area, on the right, keeping the size it has.
@@ -91,6 +95,107 @@ async fn bring_into_view(state: &AppState, pane: &str) -> Result<Value, (StatusC
         Err(crate::server::pane_place::Asked::NoAnswer) => {
             Err((StatusCode::GATEWAY_TIMEOUT, "NO_ANSWER: the session's window did not answer (it may still be starting): try again".to_string()))
         }
+    }
+}
+
+/// The refusal for a pane that is not a browser pane the caller opened and can put back in the background, or none.
+fn not_hideable(agent: &str, pane: &str, is_browser: bool) -> Option<(StatusCode, String)> {
+    if !crate::server::pane_openers::opened_by(pane, agent) {
+        return Some((StatusCode::FORBIDDEN, crate::server::pane_place::NOT_YOURS.to_string()));
+    }
+    if crate::server::pane_openers::is_background(pane) {
+        return Some((StatusCode::CONFLICT, format!("ALREADY_BACKGROUND: {pane} is already a background session")));
+    }
+    if !is_browser {
+        return Some((StatusCode::CONFLICT, format!("NOT_BROWSER: {pane} is not a browser pane: only a browser pane can be a background session")));
+    }
+    (!crate::server::pane_openers::is_floating(pane))
+        .then(|| (StatusCode::CONFLICT, format!("NOT_FLOATING: {pane} is not a floating pane: Pane float it first, then hide it")))
+}
+
+/// Put the caller's floating browser pane `pane` back in the background: its window goes above every display, at the
+/// size it has, and it counts against the background caps again.
+pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
+    if let Some(why) = floater_place::background_refusal(floater_place::BACKGROUND_PLATFORM) {
+        return Err((StatusCode::CONFLICT, why));
+    }
+    let is_browser = state.mstore.get::<Block>(pane).ok().flatten().is_some_and(|b| b.meta.get("view").and_then(Value::as_str) == Some("browser"));
+    if let Some(refusal) = not_hideable(agent, pane, is_browser) {
+        return Err(refusal);
+    }
+    let (mine, all) = (floater_place::live_background(state, Some(agent)).await, floater_place::live_background(state, None).await.len());
+    if let Some(why) = floater_place::background_limit(&mine, all) {
+        return Err((StatusCode::TOO_MANY_REQUESTS, why));
+    }
+    crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
+    let Some(win) = crate::server::pane_place::window_of(state, pane).await else {
+        return Err((StatusCode::CONFLICT, format!("NOT_FLOATING: the window of {pane} is not open (the person may have closed it)")));
+    };
+    let cmd = CommandPaneOpenData { floating: Some(true), background: true, ..Default::default() };
+    match crate::server::pane_place::ask(state, win, pane, Some("size"), Some(&cmd), floater_place::WAIT).await {
+        Ok(placed) => {
+            crate::server::pane_openers::set_background(pane, from);
+            audit(state, agent, "hide", pane);
+            Ok(json!({ "pane": pane, "placed": placed }))
+        }
+        Err(crate::server::pane_place::Asked::Failed(why)) => Err((StatusCode::BAD_GATEWAY, format!("the window could not hide it: {why}"))),
+        Err(crate::server::pane_place::Asked::NoAnswer) => Err((StatusCode::GATEWAY_TIMEOUT, "NO_ANSWER: the pane's window did not answer: try again".to_string())),
+    }
+}
+
+/// `POST /api/v1/ui/browser/hide` — put a floating browser pane back in the background.
+pub(crate) async fn handle_ui_browser_hide(
+    State(state): State<AppState>,
+    caller: Option<axum::Extension<crate::server::caller::Caller>>,
+    Json(req): Json<agentmux_common::browser_control_types::UiBrowserHideRequest>,
+) -> impl IntoResponse {
+    let from = match verified_block_id(&state, caller.as_deref(), &req.auth) {
+        Ok(block) => block,
+        Err(e) => return err_response(StatusCode::UNAUTHORIZED, e),
+    };
+    let agent = agent_of(caller.as_deref(), &req.auth);
+    tracing::info!(agent_id = %agent, pane = %req.pane, "[ui-automation] browser hide (back to a background session)");
+    match hide(&state, &agent, &from, &req.pane).await {
+        Ok(data) => (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response(),
+        Err((code, e)) => err_response(code, e),
+    }
+}
+
+/// The Audit row for something done to a background session: `what` (open, show, hide), by `agent`, naming the pane and the
+/// site it is on (the host and no more: never a path, a query or anything typed).
+pub(crate) fn audit(state: &AppState, agent: &str, what: &str, pane: &str) {
+    audit_by(state, Some(agent), what, pane);
+}
+
+/// The same row, by `agent`, or by the person when there is none (their own Show from the strip).
+fn audit_by(state: &AppState, agent: Option<&str>, what: &str, pane: &str) {
+    let site = state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default();
+    let store = state.mstore.clone();
+    let (agent, what, pane) = (agent.map(str::to_string), what.to_string(), pane.to_string());
+    // Off the caller's path: naming the agent reads the store.
+    tokio::task::spawn_blocking(move || {
+        let actor = match agent {
+            Some(agent) => Actor::Agent(store.agent_names_by_id(&agent).ok().flatten().map(|row| row.slug).unwrap_or(agent)),
+            None => Actor::Operator,
+        };
+        let subject = Some(format!("pane={pane} site={site}"));
+        let record = ActionRecord { actor, command: format!("browser session {what}"), target: Target { agent: None, block_id: Some(pane), subject }, request_id: String::new(), error: None };
+        crate::backend::reactive::get_global_handler().audit_action(&record);
+    });
+}
+
+/// The host of `url` (no scheme, sign-in, path or query), or the text itself when it is not an address.
+fn shown_site(url: &str) -> String {
+    let authority = url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    authority.rsplit('@').next().unwrap_or("").chars().take(120).collect()
+}
+
+/// Record `agent` as the opener of the floating pane `pane` (a background session when `cmd` says so, opened from the
+/// agent's pane `cmd.split_reference_block_id`), and, for a session, write its Audit row.
+pub(crate) fn note_opened(state: &AppState, pane: &str, agent: &str, cmd: &CommandPaneOpenData) {
+    crate::server::pane_openers::record_floating(pane, agent, cmd.background, cmd.split_reference_block_id.as_deref());
+    if cmd.background {
+        audit(state, agent, "open", pane);
     }
 }
 
@@ -169,6 +274,7 @@ pub fn register(engine: &std::sync::Arc<crate::backend::rpc::engine::WshRpcEngin
                 return Err(format!("NOT_BACKGROUND: {} is not a background session", cmd.pane));
             }
             bring_into_view(&state, &cmd.pane).await.map_err(|(_, why)| why)?;
+            audit_by(&state, None, "show (by the person)", &cmd.pane);
             Ok(BrowserSessionShowResult { shown: true })
         }
     });
@@ -182,7 +288,10 @@ pub(crate) async fn handoff_float(state: &AppState, asked: Option<bool>, agent: 
         return Ok(crate::server::pane_dock::float_for_handoff(state, asked, agent, pane, popup).await);
     }
     match bring_into_view(state, pane).await {
-        Ok(_) => Ok(Some(json!({ "floated": true, "shown": true }))),
+        Ok(_) => {
+            audit(state, &crate::server::pane_openers::opener_of(pane).unwrap_or_default(), "show for a hand-off", pane);
+            Ok(Some(json!({ "floated": true, "shown": true })))
+        }
         Err((_, why)) => Err(format!("this pane is a background session no screen shows, and it could not be shown for the hand-off: {why}")),
     }
 }
@@ -196,8 +305,9 @@ pub(crate) fn reveal_for_prompt(state: &AppState, pane: &str) {
     }
     let (state, pane) = (state.clone(), pane.to_string());
     tokio::spawn(async move {
-        if let Err((_, why)) = bring_into_view(&state, &pane).await {
-            tracing::warn!(pane = %pane, "[browser-sessions] a prompt waits in a background session that could not be shown: {why}");
+        match bring_into_view(&state, &pane).await {
+            Ok(_) => audit(&state, &crate::server::pane_openers::opener_of(&pane).unwrap_or_default(), "show for a request to the person", &pane),
+            Err((_, why)) => tracing::warn!(pane = %pane, "[browser-sessions] a prompt waits in a background session that could not be shown: {why}"),
         }
     });
 }
@@ -242,6 +352,40 @@ mod tests {
         assert!(floater_place::background_limit(&two, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
         assert!(floater_place::background_limit(&two[..1], 6).expect("six is the most").contains("on this machine"));
         assert!(floater_place::background_limit(&two[..1], 5).is_none());
+    }
+
+    #[test]
+    fn only_a_floating_browser_pane_the_caller_opened_can_be_hidden() {
+        crate::server::pane_openers::record("hp-1", "alice", true);
+        crate::server::pane_openers::record("hp-2", "alice", false);
+        crate::server::pane_openers::record_background("hp-3", "alice");
+        assert!(not_hideable("alice", "hp-1", true).is_none());
+        assert_eq!(not_hideable("bob", "hp-1", true).map(|r| r.0), Some(StatusCode::FORBIDDEN));
+        assert!(not_hideable("alice", "hp-1", false).expect("not a browser").1.starts_with("NOT_BROWSER"));
+        assert!(not_hideable("alice", "hp-2", true).expect("docked").1.starts_with("NOT_FLOATING"));
+        assert!(not_hideable("alice", "hp-3", true).expect("already hidden").1.starts_with("ALREADY_BACKGROUND"));
+        for pane in ["hp-1", "hp-2", "hp-3"] {
+            crate::server::pane_openers::forget(pane);
+        }
+    }
+
+    #[test]
+    fn a_pane_hidden_is_held_by_the_agent_pane_that_hid_it() {
+        crate::server::pane_openers::record("sb-1", "alice", true);
+        assert!(!crate::server::pane_openers::background_by_block().values().any(|v| v.contains(&"sb-1".to_string())));
+        crate::server::pane_openers::set_background("sb-1", "agent-pane-1");
+        assert_eq!(crate::server::pane_openers::background_by_block().get("agent-pane-1"), Some(&vec!["sb-1".to_string()]));
+        // A session opened from one pane keeps it, whoever hides it again.
+        crate::server::pane_openers::set_background("sb-1", "agent-pane-2");
+        assert!(crate::server::pane_openers::background_by_block().get("agent-pane-2").is_none());
+        crate::server::pane_openers::forget("sb-1");
+    }
+
+    #[test]
+    fn the_audit_names_the_site_and_nothing_after_it() {
+        assert_eq!(shown_site("https://example.com/pay?card=4111#x"), "example.com");
+        assert_eq!(shown_site("http://user:secret@host.test:8080/a"), "host.test:8080");
+        assert_eq!(shown_site("no address"), "no address");
     }
 
     #[test]

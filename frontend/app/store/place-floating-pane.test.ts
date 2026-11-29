@@ -29,6 +29,21 @@ const deps = (rect = { x: 300, y: 200, width: 900, height: 600 }) => ({
 const place = (over: Record<string, unknown> = {}) => ({ request_id: "req-1", cascade: 0, activate: false, background: false, ...over });
 const event = (over: Partial<PlaceFloatingPaneEvent> = {}): PlaceFloatingPaneEvent => ({ request_id: "req-1", block_id: "b1", ...over });
 
+describe("a pane put back in the background", () => {
+    it("keeps its size and goes above every display", async () => {
+        const d = deps();
+        await placeFloatingPane(event({ keep: "size", place: place({ background: true }) }), win(), d);
+        expect(d.setRect).toHaveBeenCalledWith({ x: 0, y: -32000, width: 900, height: 600 });
+        expect(d.answer.mock.calls[0][0].placed).toMatchObject({ width: 900, height: 600 });
+    });
+
+    it("is placed in the work area when it is not a background one", async () => {
+        const d = deps();
+        await placeFloatingPane(event({ keep: "size", place: place({ spot: "right" }) }), win(), d);
+        expect(d.setRect.mock.calls[0][0].y).toBeGreaterThanOrEqual(40);
+    });
+});
+
 describe("where a floating window is, with nothing to change", () => {
     it("answers its rect from the work area's top-left and sets nothing", async () => {
         const d = deps();
