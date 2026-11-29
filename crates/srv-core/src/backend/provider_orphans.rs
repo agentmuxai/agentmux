@@ -31,17 +31,31 @@ enum Owner {
     Several,
 }
 
+/// A folder that is a folder itself, not a link to one (a symlink, or on Windows a junction or any other reparse
+/// point): nothing is looked at or removed through a link, since it may lead out of the folders AgentMux owns.
+pub(super) fn real_dir(path: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    #[cfg(windows)]
+    let reparse = std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0;
+    #[cfg(not(windows))]
+    let reparse = false;
+    meta.is_dir() && !meta.file_type().is_symlink() && !reparse
+}
+
 /// The provider homes AgentMux made: a folder with a `projects` folder, found under the shared `providers` and
-/// `identities` folders.
+/// `identities` folders. Every folder on the way, and `projects` itself, must be a real folder.
 fn config_dirs(roots: &Roots) -> Vec<PathBuf> {
     fn collect(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
-        if dir.join("projects").is_dir() {
-            out.push(dir.to_path_buf());
+        if !real_dir(dir) {
+            return;
+        }
+        if dir.join("projects").exists() {
+            if real_dir(&dir.join("projects")) {
+                out.push(dir.to_path_buf());
+            }
         } else if depth > 0 {
             for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-                if entry.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
-                    collect(&entry.path(), depth - 1, out);
-                }
+                collect(&entry.path(), depth - 1, out);
             }
         }
     }
@@ -58,10 +72,10 @@ fn find(roots: &Roots, known: &HashSet<String>) -> Vec<Orphan> {
     let mut out = Vec::new();
     for config in config_dirs(roots) {
         for slug in std::fs::read_dir(config.join("projects")).into_iter().flatten().flatten() {
-            if !slug.file_type().is_ok_and(|t| t.is_dir() && !t.is_symlink()) {
+            let project_dir = slug.path();
+            if !real_dir(&project_dir) {
                 continue;
             }
-            let project_dir = slug.path();
             for file in std::fs::read_dir(&project_dir).into_iter().flatten().flatten() {
                 let path = file.path();
                 let Some(sid) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".jsonl")) else { continue };
@@ -115,10 +129,30 @@ fn uids_by_definition(fs: &FileStore) -> HashMap<String, Vec<String>> {
     out
 }
 
+/// Whether every agent's segment log can be read. A log that is damaged, or holds bytes but yields no segment, would
+/// hide the agent's sessions and its uid: nothing is then proven about whose a file is.
+fn segment_logs_readable(fs: &FileStore) -> bool {
+    agent_uids(fs).iter().all(|uid| {
+        let Some(zone) = segs::zone_for(uid) else { return false };
+        if crate::backend::transcript::damage::is_damaged(&zone) {
+            return false;
+        }
+        match fs.stat(&zone, segs::SEGMENTS_FILE) {
+            Ok(Some(file)) if file.size > 0 => !segs::segments(fs, uid).is_empty(),
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    })
+}
+
 /// End the session files no segment log names, whose owner the store knows. Does nothing while the switch is off.
 pub(super) fn sweep_orphans(fs: &FileStore, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, records: &AgentRecords) -> Report {
     let mut report = Report::default();
     if !policy.enabled {
+        return report;
+    }
+    if !segment_logs_readable(fs) {
+        tracing::warn!("provider session sweep: a segment log could not be read; orphan files left");
         return report;
     }
     let known: HashSet<String> = agent_uids(fs).iter().flat_map(|uid| segs::segments(fs, uid)).filter_map(|s| s.start.provider_session_id).collect();

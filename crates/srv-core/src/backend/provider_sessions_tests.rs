@@ -595,3 +595,55 @@ fn when_a_zone_cannot_be_read_no_owner_is_proven_and_the_orphans_are_left() {
     assert_eq!((r.orphans, r.ambiguous, r.removed_files), (2, 2, 0));
     assert!(e.file(SID1).exists() && e.file(SID2).exists());
 }
+
+#[test]
+fn an_unreadable_segment_log_leaves_every_orphan_alone() {
+    // A template-launched agent whose log cannot be read would show no uid: nothing is then proven about whose
+    // a file is, so nothing is removed (a control with a readable log removes the older session).
+    let e = Env::new();
+    e.put(SID1, "older");
+    e.put(SID2, "newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    use crate::backend::storage::filestore::{FileMeta, FileOpts};
+    e.fs.make_file("agent-uid:uid-damaged:segments", "segments.jsonl", FileMeta::default(), FileOpts::default()).unwrap();
+    e.fs.append_data("agent-uid:uid-damaged:segments", "segments.jsonl", b"{\"event\":\"start\",\"trunc\n").unwrap();
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!(r.removed_files, 0);
+    assert!(e.file(SID1).exists() && e.file(SID2).exists());
+    e.fs.delete_zone("agent-uid:uid-damaged:segments").unwrap();
+    assert_eq!(orphan_sweep(&e, 7, later()).removed_files, 2);
+}
+
+#[test]
+fn only_a_real_folder_is_a_provider_home_to_look_in() {
+    let e = Env::new();
+    let dir = e.dir.path().join("real");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(orphans::real_dir(&dir));
+    assert!(!orphans::real_dir(&e.dir.path().join("missing")));
+    let file = e.dir.path().join("file");
+    std::fs::write(&file, "x").unwrap();
+    assert!(!orphans::real_dir(&file));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_projects_folder_that_is_a_link_to_another_home_is_never_entered() {
+    // The target is outside the folders AgentMux owns: a file there must stay whatever the store says.
+    let e = Env::new();
+    let outside = e.dir.path().join("person").join("projects").join("p");
+    std::fs::create_dir_all(&outside).unwrap();
+    let file = outside.join(format!("{SID1}.jsonl"));
+    std::fs::write(&file, "{}\n").unwrap();
+    let home = e.dir.path().join("shared").join("providers").join("linked");
+    std::fs::create_dir_all(&home).unwrap();
+    std::os::unix::fs::symlink(e.dir.path().join("person").join("projects"), home.join("projects")).unwrap();
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "held");
+    e.store(&zone, SID2, "newer");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.orphans, r.removed_files), (0, 0));
+    assert!(file.exists());
+}
