@@ -47,7 +47,8 @@ vi.mock("@/app/store/focusManager", () => ({
 vi.mock("@/util/app-api", () => ({
     getApi: () => ({ browserPanes: { setOverlayClip: h.setClip }, getWindowLabel: () => "main" }),
 }));
-vi.mock("@/app/platform/pane-rect-registry", () => ({
+vi.mock("@/app/platform/pane-rect-registry", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
     paneCount: () => 12,
     anyPaneIntersects: () => true,
     getPaneRect: () => undefined,
