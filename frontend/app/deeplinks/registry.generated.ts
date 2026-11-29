@@ -308,6 +308,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                                     labelKey: "deeplinks.places.memory.personal"
                                 },
                                 {
+                                    id: "dreams",
+                                    labelKey: "deeplinks.places.memory.dreams"
+                                },
+                                {
                                     id: "skills",
                                     labelKey: "deeplinks.places.memory.skills"
                                 },

@@ -53,7 +53,7 @@ Agents: yes. Surfaces: desktop.
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Memory |
-| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
 
 ## Kanban (`kanban`)
 

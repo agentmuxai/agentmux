@@ -165,6 +165,7 @@
                             "values": [
                                 { "id": "global", "label": "deeplinks.places.memory.global" },
                                 { "id": "personal", "label": "deeplinks.places.memory.personal" },
+                                { "id": "dreams", "label": "deeplinks.places.memory.dreams" },
                                 { "id": "skills", "label": "deeplinks.places.memory.skills" },
                                 { "id": "bundles", "label": "deeplinks.places.memory.bundles" }
                             ]

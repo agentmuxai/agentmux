@@ -1,0 +1,84 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+import english from "@/app/i18n/locales/en.json";
+import {
+    appendPage,
+    costOf,
+    DREAMS_PAGE,
+    filesTouched,
+    find,
+    HOLD_REASONS,
+    listOf,
+    nextCursor,
+    OPS,
+    sizeChange,
+    STATES,
+    TRIGGERS,
+    usdText,
+} from "./dreams-model";
+
+const dream = (id: string, at: number) => ({ id, created_at_ms: at }) as never;
+
+describe("the names a dream's record is shown under", () => {
+    it("has a dictionary string for every state, trigger, hold reason and operation", () => {
+        for (const row of [...STATES, ...TRIGGERS, ...HOLD_REASONS, ...OPS]) {
+            expect(Object.keys(english), row.labelKey).toContain(row.labelKey);
+        }
+    });
+
+    it("names the states and triggers srv records", () => {
+        expect(STATES.map((s) => s.id)).toEqual(["queued", "running", "ready", "applied", "rejected", "reverted", "held", "failed"]);
+        expect(TRIGGERS.map((s) => s.id)).toEqual(["compaction", "idle", "built_up", "nightly", "person"]);
+        expect(OPS.map((s) => s.id)).toEqual(["add", "merge", "rewrite", "remove"]);
+    });
+
+    it("does not make up a name for one it does not know", () => {
+        expect(find(STATES, "dozing")).toBeUndefined();
+        expect(find(HOLD_REASONS, "something new")).toBeUndefined();
+    });
+});
+
+describe("a dream's cost", () => {
+    const base = { input_tokens: 0, output_tokens: 0, cost_known: false, cost_usd: 0 };
+    it("is nothing before any tokens were spent", () => {
+        expect(costOf(base)).toEqual({ kind: "none" });
+    });
+    it("is the plan's quota when the price is not known, dollars when it is", () => {
+        expect(costOf({ ...base, input_tokens: 4000, output_tokens: 300 })).toEqual({ kind: "quota" });
+        expect(costOf({ ...base, input_tokens: 4000, cost_known: true, cost_usd: 0.0123 })).toEqual({ kind: "usd", usd: 0.0123 });
+    });
+    it("reads to the tenth of a cent under a cent", () => {
+        expect(usdText(0.0043)).toBe("$0.0043");
+        expect(usdText(0.126)).toBe("$0.13");
+    });
+});
+
+describe("what a dream's operations hold", () => {
+    it("reads a JSON list of names, and an empty list for anything else", () => {
+        expect(listOf('["unsupported","risky"]')).toEqual(["unsupported", "risky"]);
+        expect(listOf("[]")).toEqual([]);
+        expect(listOf("not json")).toEqual([]);
+        expect(listOf('{"a":1}')).toEqual([]);
+        expect(listOf('["a",3,"",null]')).toEqual(["a"]);
+    });
+    it("counts the change in size and the files once each", () => {
+        expect(sizeChange({ base_text: "abcdef", new_text: "abc" })).toBe(-3);
+        expect(sizeChange({ base_text: "", new_text: "abc" })).toBe(3);
+        expect(filesTouched([{ filename: "b.md" }, { filename: "a.md" }, { filename: "b.md" }])).toEqual(["b.md", "a.md"]);
+    });
+});
+
+describe("paging the list", () => {
+    it("continues after the last dream of a full page, and stops after a short one", () => {
+        const full = Array.from({ length: DREAMS_PAGE }, (_, i) => dream(`d${i}`, 100 - i));
+        expect(nextCursor(full)).toEqual({ before_ms: 100 - (DREAMS_PAGE - 1), before_id: `d${DREAMS_PAGE - 1}` });
+        expect(nextCursor(full.slice(0, 3))).toBeUndefined();
+        expect(nextCursor([])).toBeUndefined();
+    });
+    it("does not list a dream twice when two pages overlap", () => {
+        const merged = appendPage([dream("a", 3), dream("b", 2)], [dream("b", 2), dream("c", 1)]);
+        expect(merged.map((d) => d.id)).toEqual(["a", "b", "c"]);
+    });
+});
