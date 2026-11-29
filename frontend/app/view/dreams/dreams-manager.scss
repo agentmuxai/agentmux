@@ -34,18 +34,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    width: 100%;
     padding: var(--space-1-5) var(--space-2);
-    border: 0;
-    background: transparent;
-    color: var(--main-text-color);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-
-    &:hover {
-        background: var(--hover-bg-color);
-    }
 }
 
 .dreams-row-when {

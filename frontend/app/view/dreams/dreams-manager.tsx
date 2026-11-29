@@ -5,6 +5,7 @@
 // (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Read-only: it lists the dreams, newest
 // first, and opens one to show what it read and what it proposes per file. The record is the person's, so srv hands
 // it to the AgentMux window only.
+// reactive-coverage: one-shot nothing in srv changes the record until the runner exists (build step 2); the list is read each time the section is opened, and Load more continues it
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader } from "@/app/element/ui";
@@ -169,8 +170,10 @@ export function DreamsManager(): JSX.Element {
                             const hold = () => find(HOLD_REASONS, d.hold_reason);
                             return (
                                 <li class="dreams-row" classList={{ "is-open": open() === d.id }}>
-                                    <button
+                                    <Button
+                                        variant="row"
                                         class="dreams-row-head"
+                                        pressed={open() === d.id}
                                         aria-expanded={open() === d.id}
                                         onClick={() => setOpen(open() === d.id ? null : d.id)}
                                     >
@@ -185,7 +188,7 @@ export function DreamsManager(): JSX.Element {
                                         <span class="dreams-row-cost">
                                             <CostText dream={d} />
                                         </span>
-                                    </button>
+                                    </Button>
                                     <Show when={d.state === "held" && d.hold_reason}>
                                         <div class="dreams-row-hold">
                                             {hold() ? t(hold()!.labelKey) : d.hold_reason}
