@@ -145,65 +145,36 @@ fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-/// A fence is a shell's when its info string begins with one of these (so `shellsession`, `sh-session`, `bash-script`
-/// count), or has none: an unmarked fence is not known to be anything else.
-const SHELL_FENCES: [&str; 17] = [
-    "sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "shell", "powershell", "pwsh", "ps1", "cmd", "bat", "console",
-    "terminal", "command",
-];
-
-/// A line the pass adds, and whether it sits inside a fenced block a shell would run.
+/// A line the pass adds, and whether it is code: at or after the first code fence of the new text, or indented as
+/// code. It is conservative on purpose: a code block is what a reader may run, and Markdown has many ways to write
+/// one (any fence character and length, indented, inside a list or a quote, an HTML `<pre>`), so the scan does not
+/// try to tell where one ends or what language it is. Once the text opens a code block, every line the pass adds
+/// from there on asks for a person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Added<'a> {
     line: &'a str,
-    in_shell_fence: bool,
+    in_code: bool,
 }
 
-/// An open code fence as Markdown reads it: the character and length of its opener, and whether a shell runs it.
-#[derive(Clone, Copy)]
-struct Fence {
-    ch: char,
-    len: usize,
-    shell: bool,
+/// Whether a line opens or marks code: a fence run of backticks or tildes anywhere in it, or an HTML code tag.
+fn marks_code(line: &str) -> bool {
+    let low = line.to_lowercase();
+    low.contains("```") || low.contains("~~~") || low.contains("<pre") || low.contains("<code")
 }
 
-/// `line` as a fence line: the fence character, the length of its run (3 or more) and what follows the run.
-fn fence_line(line: &str) -> Option<(char, usize, &str)> {
-    let ch = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let len = line.chars().take_while(|c| *c == ch).count();
-    let rest = line[len..].trim();
-    // A backtick run with a backtick after it is inline code, not a fence.
-    (len >= 3 && !(ch == '`' && rest.contains('`'))).then_some((ch, len, rest))
-}
-
-/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds. A line that
-/// was already in the file is not new even inside a fence; a new line inside a shell fence is marked. A fence closes the
-/// way Markdown closes it (the same character, at least as long, nothing after it): any other line that looks like a
-/// fence is content, so it cannot be used to step out of a shell fence the reader still sees.
+/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds. A line the
+/// file already had is not new, even inside a code block.
 fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<Added<'a>> {
-    let mut fence: Option<Fence> = None;
+    let mut opened = false;
     let mut out = Vec::new();
     for raw in new.lines() {
+        opened |= marks_code(raw);
         let line = raw.trim();
-        if let Some((ch, len, rest)) = fence_line(line) {
-            match fence {
-                None => {
-                    let info = rest.split_whitespace().next().unwrap_or("").to_lowercase();
-                    let shell = info.is_empty() || SHELL_FENCES.iter().any(|s| info.starts_with(s));
-                    fence = Some(Fence { ch, len, shell });
-                    continue;
-                }
-                Some(f) if f.ch == ch && len >= f.len && rest.is_empty() => {
-                    fence = None;
-                    continue;
-                }
-                Some(_) => {}
-            }
-        }
         if line.is_empty() || before.iter().any(|b| b.lines().any(|x| x.trim() == line)) {
             continue;
         }
-        out.push(Added { line, in_shell_fence: fence.is_some_and(|f| f.shell) });
+        let indented = raw.starts_with("    ") || raw.starts_with('\t');
+        out.push(Added { line, in_code: opened || indented });
     }
     out
 }
@@ -219,10 +190,10 @@ const IDENTITY_NAMES: [&str; 4] = ["identity", "permission", "persona", "soul"];
 /// The `risky:*` flags the added lines earn.
 fn risks(added: &[Added]) -> Vec<&'static str> {
     let mut out = Vec::new();
-    for Added { line, in_shell_fence } in added {
+    for Added { line, in_code } in added {
         let low = line.to_lowercase();
         let hits = [
-            (*in_shell_fence || low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
+            (*in_code || low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
             (low.contains("http://") || low.contains("https://"), flag::RISKY_URL),
             (agentmux_common::redact::redact_secrets(line) != *line, flag::RISKY_CREDENTIAL),
             (MARKER_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_MARKER),

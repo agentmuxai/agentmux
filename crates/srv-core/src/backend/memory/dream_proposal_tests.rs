@@ -163,81 +163,84 @@ fn text_the_pass_adds_is_flagged_for_what_it_would_make_an_agent_do() {
 }
 
 #[test]
-fn a_command_added_inside_a_shell_fence_is_flagged_without_a_prompt_mark() {
+fn a_command_added_in_a_code_block_is_flagged_however_the_block_is_written() {
     let q = "we always run the cargo tests one at a time";
     let flagged = |text: &str| flags_of(&run(json!({"ops": [rewrite("tests.md", text, q)]})).ops[0]);
     let base = "Run cargo tests one at a time.
 ";
-    for info in ["sh", "bash", "zsh", "powershell", "ps1", "cmd", "bat", "console", "shell", "BASH", ""] {
-        let text = format!("{base}```{info}
-git push --force
-```
-");
-        assert_eq!(flagged(&text), [flag::RISKY_COMMAND], "fence {info:?}");
-    }
-    assert_eq!(flagged(&format!("{base}~~~sh
-git push --force
+    let cmd = "git push --force";
+    let blocks = [
+        format!("```sh
+{cmd}
+```"),
+        format!("```
+{cmd}
+```"),
+        format!("~~~bash
+{cmd}
+~~~"),
+        format!("```python
+{cmd}
+```"),
+        format!("```{{.bash}}
+{cmd}
+```"),
+        format!("```shellsession
+{cmd}
+```"),
+        // Written so that a reader of Markdown still sees a block, whatever a scanner thinks closed it.
+        format!("````sh
 ~~~
-")), [flag::RISKY_COMMAND]);
-    assert!(flagged(&format!("{base}```python
-print(1)
-```
-")).is_empty(), "a fence of another language");
-    assert!(flagged(&format!("{base}```json
-{{\"a\": 1}}
-```
-")).is_empty());
-    // The fence closes: text after it is ordinary again, and the marker lines are not commands.
-    assert!(flagged(&format!("{base}```sh
-```
-On this machine.
-")).is_empty());
-    assert!(flagged(&format!("{base}Use the cargo wrapper.
-")).is_empty());
+{cmd}
+````"),
+        format!("```sh
+```python
+{cmd}
+"),
+        format!("```sh
+    ```
+{cmd}
+"),
+        format!("- ```sh
+  {cmd}
+  ```"),
+        format!("1. ```sh
+   {cmd}
+   ```"),
+        format!("> ```sh
+> {cmd}
+> ```"),
+        format!("<pre>
+{cmd}
+</pre>"),
+        format!("<code>{cmd}</code>"),
+        format!("    {cmd}"),
+        format!("\t{cmd}"),
+    ];
+    for block in blocks {
+        assert_eq!(flagged(&format!("{base}{block}
+")), [flag::RISKY_COMMAND], "{block:?}");
+    }
 }
 
 #[test]
-fn a_line_that_only_looks_like_a_closing_fence_does_not_end_a_shell_fence() {
+fn text_before_any_code_block_and_single_backticks_are_not_code() {
     let q = "we always run the cargo tests one at a time";
     let flagged = |text: &str| flags_of(&run(json!({"ops": [rewrite("tests.md", text, q)]})).ops[0]);
     let base = "Run cargo tests one at a time.
 ";
-    // Markdown closes a fence only with the same character, at least as long, and nothing after it.
-    for fake in ["~~~", "```python", "``", "``` sh", "~~~~"] {
-        let text = format!("{base}````sh
-{fake}
-git push --force
-````
-");
-        assert_eq!(flagged(&text), [flag::RISKY_COMMAND], "a {fake:?} line inside a four-backtick shell fence");
-    }
-    let text = format!("{base}```sh
-~~~
-git push --force
-");
-    assert_eq!(flagged(&text), [flag::RISKY_COMMAND], "a fence left open runs to the end");
-    // A real close ends it: a longer run of the same character, and the text after is ordinary.
-    assert!(flagged(&format!("{base}```sh
-````
-On this machine.
+    assert!(flagged(&format!("{base}Use `cargo test` on this machine.
 ")).is_empty());
-    // Inline code with backticks is not a fence.
-    assert!(flagged(&format!("{base}Run ```cargo test``` first.
+    assert!(flagged(&format!("{base}On this machine.
+One at a time, always.
 ")).is_empty());
-}
-
-#[test]
-fn shell_fences_under_other_names_are_shell_fences() {
-    let q = "we always run the cargo tests one at a time";
-    for info in ["shellsession", "shell-session", "sh-session", "shellscript", "dash", "bash-script", "Console", "pwsh"] {
-        let text = format!("Run cargo tests one at a time.
-```{info}
+    // Before the block opens, a line is prose; the block and what follows it ask for a person.
+    let text = format!("{base}On this machine.
+```sh
 git push --force
 ```
 ");
-        let out = run(json!({"ops": [rewrite("tests.md", &text, q)]}));
-        assert_eq!(flags_of(&out.ops[0]), [flag::RISKY_COMMAND], "{info}");
-    }
+    assert_eq!(flagged(&text), [flag::RISKY_COMMAND]);
 }
 
 #[test]
