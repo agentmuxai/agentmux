@@ -234,6 +234,8 @@ impl Store {
         )?;
         check_schema_compat(&conn, SHARED_STORE_SCHEMA_VERSION, "store.db")?;
         run_shared_store_schema(&conn)?;
+        // The record of memory passes is read through `id_store`, which is this store (or the channel's own).
+        conn.execute_batch(super::dreams::SCHEMA)?;
         stamp_version(&conn, SHARED_STORE_SCHEMA_VERSION)?;
         Ok(Self {
             conn: super::timed_mutex::TimedMutex::new(conn, "objects"),
@@ -395,6 +397,8 @@ impl Store {
         check_schema_compat(&conn, OBJECT_SCHEMA_VERSION, "objects.db")?;
         run_object_schema(&conn)?;
         conn.execute_batch(super::user_workspaces::SCHEMA)?;
+        // `id_store` is this store when there is no shared one, and the record of memory passes is read through it.
+        conn.execute_batch(super::dreams::SCHEMA)?;
         stamp_version(&conn, OBJECT_SCHEMA_VERSION)?;
         Ok(Self {
             conn: super::timed_mutex::TimedMutex::new(conn, "objects"),
