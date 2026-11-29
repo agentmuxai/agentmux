@@ -183,8 +183,8 @@ export function followPill(model: LayoutModel, client: { x: number; y: number })
         draggedId: pill.draggedId,
         foreignNode: pill.lone ? undefined : pill.standIn,
         pill: true,
-        // As the pane itself reads it (`pillZone`): the same drops, so the same spots.
-        center: at.ownPane ? "none" : "join",
+        // As the pane itself reads it (`pillZone`): the same drops, so the same spots. No join from the body.
+        center: "none",
     });
 }
 

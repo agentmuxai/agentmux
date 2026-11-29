@@ -97,11 +97,12 @@ describe("pillZone", () => {
         expect(pillZone(input(m, { x: h.right - 10, y: h.bottom - 1 }))).toEqual({ kind: "join" });
     });
 
-    it("the body joins too, off the spots and on the middle one", () => {
+    it("the body takes a tab only through its side spots: off the spots and on the middle there is no join", () => {
         const m = twoPanes();
-        expect(pillZone(input(m, offSpots(m)))).toEqual({ kind: "join" });
-        expect(guideIn(m)!.active).toBe(DropDirection.Center);
-        expect(pillZone(input(m, spot(m, DropDirection.Center)))).toEqual({ kind: "join" });
+        expect(pillZone(input(m, offSpots(m)))).toEqual({ kind: "none" });
+        expect(guideIn(m)!.spots.map((x) => x.direction)).not.toContain(DropDirection.Center);
+        // There is no middle spot to point at any more.
+        expect(() => spot(m, DropDirection.Center)).toThrow(/no spot for Center/);
     });
 
     it("a side's spot places the pill as a pane on that side", () => {
@@ -136,7 +137,7 @@ describe("pillZone", () => {
         // `b` is the only tab of `p2`, which stands to the right of `p1`.
         expect(pillSubject(m, "b")).toMatchObject({ sourceNodeId: "p2", lone: true, draggedId: "p2" });
         pillZone(input(m, offSpots(m), { blockId: "b" }));
-        expect(guideIn(m)!.spots.map((s) => s.direction)).toEqual([DropDirection.Top, DropDirection.Bottom, DropDirection.Left, DropDirection.Center]);
+        expect(guideIn(m)!.spots.map((s) => s.direction)).toEqual([DropDirection.Top, DropDirection.Bottom, DropDirection.Left]);
         expect(pillZone(input(m, spot(m, DropDirection.Left), { blockId: "b" }))).toMatchObject({ kind: "place", side: "left" });
     });
 

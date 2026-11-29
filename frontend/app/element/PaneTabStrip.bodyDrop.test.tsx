@@ -360,7 +360,7 @@ describe("PaneTabStrip bodyDrop", () => {
         expect(place).not.toHaveBeenCalled();
     });
 
-    it("dropping where nothing takes the pill does nothing, and leaves it to the tear-off monitor", () => {
+    it("dropping over another pane's body where nothing takes the pill docks nothing and is no tear-off either", () => {
         const { config, place, onReceiveForeignTab } = renderPane();
         zone.current = { kind: "none" };
         config.onDragEnter(pill());
@@ -368,21 +368,32 @@ describe("PaneTabStrip bodyDrop", () => {
         config.onDrop(pill());
         vi.runAllTimers();
 
-        expect(payloadCalls).toEqual([]);
+        // The drag's payload is cleared: the monitor does not take the release for a tear-off.
+        expect(payloadCalls).toEqual([null]);
         expect(place).not.toHaveBeenCalled();
         expect(onReceiveForeignTab).not.toHaveBeenCalled();
     });
 
-    it("several tabs dragged together keep joining anywhere on the pane, with no ghost", () => {
+    it("several tabs dragged together join by the header, with no ghost, and nothing joins over the body", () => {
         const { config, header, onReceiveForeignTab } = renderPane();
         zone.current = { kind: "place", direction: 2, side: "left" };
         const many = pill({ blockIds: ["dragged", "other"] });
 
+        // Over the body (the pointer is at y 300, the header's box is elsewhere): no flash, and a release docks nothing.
         config.onDragEnter(many);
         later();
         config.onDrag(many);
-
         expect(ghostCalls).toHaveLength(0);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+        config.onDrop(many);
+        vi.runAllTimers();
+        expect(onReceiveForeignTab).not.toHaveBeenCalled();
+
+        // Over the header: the flash, and a release joins.
+        header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
+        config.onDragEnter(many);
+        later();
+        config.onDrag(many);
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
         config.onDrop(many);
         vi.runAllTimers();

@@ -96,10 +96,11 @@ export function pillZone(input: PillZoneInput): PillZone {
         draggedId: subject.draggedId,
         foreignNode: subject.lone ? undefined : subject.standIn,
         pill: true,
-        center: input.ownPane ? "none" : "join",
+        // The body docks only through its guides: no join from its middle. A tab joins by being over the header.
+        center: "none",
     });
     const side = sideOfDirection(direction);
-    if (direction === undefined || !side) return join;
+    if (direction === undefined || !side) return { kind: "none" };
     return { kind: "place", direction, side };
 }
 

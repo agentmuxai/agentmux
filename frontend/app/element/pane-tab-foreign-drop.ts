@@ -230,7 +230,17 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
         const input = zoneInput(args);
         return input.ownPane && tabTearOffOffered(input.blockId) && input.pointer.y > input.headerRect.bottom;
     };
-    return { singlePill, follow, end, zoneAtDrop, dropInLayout, tearsOff };
+    /**
+     * Whether the pointer is where a tab joins this pane: over its header, or anywhere on a pane that is only a header.
+     * A pane's body takes a tab only through its guides (a single pill: `zone`), so tabs dragged together, which have no
+     * guides, join by the header alone too.
+     */
+    const overHeader = (args: PillArgs): boolean => {
+        if (!body || !body.hasBody()) return true;
+        const { clientX, clientY } = args.location.current.input;
+        return pointerInRect({ x: clientX, y: clientY }, headerEl.getBoundingClientRect());
+    };
+    return { singlePill, follow, end, zoneAtDrop, dropInLayout, tearsOff, overHeader };
 }
 
 type Placement = ReturnType<typeof createPillPlacement>;
@@ -264,6 +274,12 @@ function canDropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, data:
 function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placement: Placement, endHover: () => void, args: any): void {
     const { source } = args;
     endHover();
+    // Tabs dragged together join by the header, as a single tab does: released over the body, nothing docks.
+    if (props.bodyDrop && multiIdsOf(source.data) && !placement.overHeader(args)) {
+        placement.end();
+        if (source.data.sourceNodeId !== paneKey) setCurrentDragPayload(null);
+        return;
+    }
     const dropZone = placement.dropInLayout(args) ? undefined : placement.zoneAtDrop(args);
     const tearsOff = !!dropZone && dropZone.kind === "none" && placement.tearsOff(args);
     placement.end();
@@ -279,6 +295,9 @@ function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placemen
                 setCurrentDragPayload({ ...payload, selfRelease: true });
                 // The pane shows the tab gone from here until the tear-off is done.
                 holdTabTearOff();
+            } else if (source.data.sourceNodeId !== paneKey) {
+                // Released over another pane's body off its guides: nothing docks, and it is not a tear-off either.
+                setCurrentDragPayload(null);
             }
             return;
         }
@@ -379,17 +398,25 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             };
             onCleanup(registerPillPane(body.model, paneKey, { headerEl: highlightEl, hasBody: body.hasBody, place: placeAndMark(body), release }));
         }
-        const { singlePill, follow } = placement;
+        const { singlePill, follow, overHeader } = placement;
+        // Tabs dragged together have no guides: over the header they join, over the body nothing does.
+        const followMany = (args: PillArgs) => {
+            if (!props.bodyDrop) return beginForeignHover(args?.source);
+            if (overHeader(args)) {
+                if (!hovering()) beginForeignHover(args?.source);
+            } else if (hovering()) endForeignHover();
+        };
         const cleanup = dropTargetForElements({
             element: el,
             canDrop: ({ source }) => canDropForeign(props, paneKey, source.data),
             // A drag that starts inside this pane (gathering tabs into the pane the grabbed one came
             // from) is over this drop zone from the first moment: pragmatic-dnd calls onDragStart for
             // that, not onDragEnter.
-            onDragStart: (args) => (singlePill(args) ? follow(args, true) : beginForeignHover(args?.source)),
-            onDragEnter: (args) => (singlePill(args) ? follow(args, true) : beginForeignHover(args?.source)),
+            onDragStart: (args) => (singlePill(args) ? follow(args, true) : followMany(args)),
+            onDragEnter: (args) => (singlePill(args) ? follow(args, true) : followMany(args)),
             onDrag: (args) => {
                 if (singlePill(args)) follow(args);
+                else followMany(args);
             },
             onDragLeave: () => {
                 endForeignHover();
