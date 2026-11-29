@@ -32,7 +32,7 @@ impl Env {
         let config = shared.join("providers").join("claude");
         std::fs::create_dir_all(&config).unwrap();
         let cwd = dir.path().join("work").to_string_lossy().into_owned();
-        let roots = Roots { shared: Some(shared), agentmux_home: Some(dir.path().to_path_buf()), attachments: Some(dir.path().join("attachments")) };
+        let roots = Roots { shared: Some(shared), agentmux_home: Some(dir.path().to_path_buf()), attachments: Some(dir.path().join("attachments")), definitions: Some(dir.path().join("definitions")) };
         let leases = Arc::new(LeaseStore::open(&dir.path().join("registry")).unwrap());
         let admit = Admission::with_store(Arc::clone(&leases), std::time::Duration::from_secs(2));
         Self { dir, fs: FileStore::open_in_memory().unwrap(), roots, admit, leases, config: config.to_string_lossy().into_owned(), cwd }
@@ -361,5 +361,59 @@ fn a_session_whose_segment_never_ended_is_swept_once_idle_and_not_while_the_agen
     e.leases.release(&running).unwrap();
     let r = sweep(&e.fs, &e.roots, &on(7), later(), &e.admit);
     assert_eq!((r.removed_files, r.failed), (1, 0));
+    assert!(!e.file(SID1).exists());
+}
+
+fn definitions(e: &Env) -> crate::registry::DefinitionStore {
+    crate::registry::DefinitionStore::open(e.dir.path().join("definitions")).unwrap()
+}
+
+fn definition(id: &str) -> crate::registry::DefinitionRecord {
+    crate::registry::DefinitionRecord {
+        schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA,
+        data: crate::registry::DefinitionRecordV1 { id: id.to_string(), name: "Prov".to_string(), ..Default::default() },
+    }
+}
+
+#[test]
+fn a_deleted_agents_newest_session_ends_at_once_and_a_live_agents_does_not() {
+    let e = Env::new();
+    let defs = definitions(&e);
+    defs.upsert(&definition(DEF)).unwrap();
+    e.start(1_000, SID1, &e.config);
+    e.put(SID1, "the agent's only session");
+    // Written two days ago by the clock below: far short of the idle limit.
+    let at = now() + 2 * DAY_MS;
+    assert!(e.ended(&on(7), at).is_empty(), "a live agent's newest session is not ended before the idle limit");
+    defs.retire(DEF).unwrap();
+    assert_eq!(e.ended(&on(7), at).iter().map(|x| x.reason).collect::<Vec<_>>(), [Reason::Deleted]);
+    // Brought back, it is live again.
+    defs.unretire(DEF).unwrap();
+    assert!(e.ended(&on(7), at).is_empty());
+}
+
+#[test]
+fn an_agent_with_no_record_in_the_definitions_is_not_taken_for_deleted() {
+    // "Not in the global definitions" is not enough: a definition can live only in a channel's own store.
+    let e = Env::new();
+    let _ = definitions(&e);
+    e.start(1_000, SID1, &e.config);
+    e.put(SID1, "newest");
+    assert!(e.ended(&on(7), now() + 2 * DAY_MS).is_empty());
+    let none = Roots { shared: None, agentmux_home: None, attachments: None, definitions: None };
+    assert!(!none.agent_deleted(DEF));
+}
+
+#[test]
+fn the_sweep_removes_a_deleted_agents_session_after_the_proof_and_still_imports_what_the_store_lacks() {
+    let e = Env::new();
+    let defs = definitions(&e);
+    defs.upsert(&definition(DEF)).unwrap();
+    e.start(1_000, SID1, &e.config);
+    e.put(SID1, "only in the provider file");
+    defs.retire(DEF).unwrap();
+    let r = sweep(&e.fs, &e.roots, &on(7), now() + 2 * DAY_MS, &e.admit);
+    assert_eq!((r.ended, r.removed_files, r.failed), (1, 1, 0));
+    assert!(r.imported_records > 0, "what the store lacked is kept in the agent's own zone");
     assert!(!e.file(SID1).exists());
 }

@@ -8,7 +8,9 @@
 //! - the agent has moved on to another session (a fresh start, or an id that could not be resumed): it is no longer
 //!   the newest session the agent's segments name; or
 //! - it is the agent's newest session, no process holds it, and nothing has written to it for the idle limit
-//!   (`agent:rawsessionidledays`, 7 days, at most 30).
+//!   (`agent:rawsessionidledays`, 7 days, at most 30); or
+//! - the agent was deleted (provably: its definition is retired and no longer active), which ends its newest session
+//!   at once.
 //!
 //! A stop, a restart and a quit do not end a session: the agent resumes it. Only sessions AgentMux started are ever
 //! looked at (the ids in its own segment log), only inside folders AgentMux owns (never a person's own CLI home), and
@@ -59,12 +61,21 @@ pub struct Roots {
     pub agentmux_home: Option<PathBuf>,
     /// The attachment store, whose extracted-text cache goes with the session that was told of it.
     pub attachments: Option<PathBuf>,
+    /// The shared definition folder, which says an agent was deleted (its record moved to `retired/`).
+    pub definitions: Option<PathBuf>,
 }
 
 impl Roots {
     pub fn from_env() -> Self {
         let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
-        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")) }
+        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")), definitions: crate::registry::resolve_shared_definitions_dir() }
+    }
+
+    /// Whether the agent's definition is provably deleted: gone from the active definitions and present among the
+    /// retired ones. A folder that cannot be read, or an agent that was never recorded there, is not deleted.
+    pub fn agent_deleted(&self, definition_id: &str) -> bool {
+        let Some(dir) = self.definitions.as_ref().filter(|d| d.is_dir()) else { return false };
+        crate::registry::DefinitionStore::open(dir.clone()).is_ok_and(|defs| !defs.exists(definition_id) && defs.exists_anywhere(definition_id))
     }
 
     /// Whether `config_dir` is a provider home AgentMux made: under the shared `providers` or `identities`, or a
@@ -174,6 +185,8 @@ pub enum Reason {
     Replaced,
     /// The newest session went unwritten for the idle limit.
     Idle,
+    /// The agent was deleted.
+    Deleted,
 }
 
 /// An ended session whose files are there.
@@ -204,6 +217,7 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
     // anything and looks at again under the removal. An unclosed segment counts from the time it started.
     let last_seen = segments.last().map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
+    let mut deleted: HashMap<String, bool> = HashMap::new();
     let mut out = Vec::new();
     for s in segments.iter().filter(|s| s.start.provider == "claude") {
         let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
@@ -219,6 +233,8 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
         }
         let reason = if sid != newest {
             Reason::Replaced
+        } else if *deleted.entry(def.clone()).or_insert_with(|| roots.agent_deleted(&def)) {
+            Reason::Deleted
         } else if now_ms - written.max(last_seen) >= i64::from(policy.idle_days) * DAY_MS {
             Reason::Idle
         } else {
