@@ -65,6 +65,9 @@ class FakeAudioContext {
     createGain() {
         return { gain: { value: 1 }, connect: vi.fn() };
     }
+    createWaveShaper() {
+        return { curve: null, oversample: "none", connect: vi.fn() };
+    }
 }
 
 let addSpy: ReturnType<typeof vi.spyOn>;
