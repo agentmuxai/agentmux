@@ -43,8 +43,8 @@ pub(crate) fn metadata(product: &str, platform: &Value) -> Option<Value> {
         "fullVersionList": list("8.0.0.0", full),
         "platform": text("platform", default_platform()),
         "platformVersion": text("platformVersion", ""),
-        "architecture": text("architecture", ""),
-        "bitness": text("bitness", ""),
+        "architecture": text("architecture", default_architecture()),
+        "bitness": text("bitness", default_bitness()),
         "model": "",
         "mobile": false,
         "wow64": platform.get("wow64").and_then(Value::as_bool).unwrap_or(false),
@@ -60,6 +60,32 @@ fn default_platform() -> &'static str {
         "Linux"
     }
 }
+
+fn default_architecture() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "arm"
+    } else {
+        "x86"
+    }
+}
+
+fn default_bitness() -> &'static str {
+    if cfg!(target_pointer_width = "64") {
+        "64"
+    } else {
+        "32"
+    }
+}
+
+/// Did the page tell the platform data? A page that is not a secure context (plain http) has no `navigator.userAgentData`.
+fn has_platform(platform: &Value) -> bool {
+    platform.get("platformVersion").and_then(Value::as_str).is_some()
+}
+
+/// How often the page is asked for the platform data before the override is set without its platform version, and how
+/// long between asks.
+const PLATFORM_TRIES: usize = 4;
+const PLATFORM_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A browser pane was created: give its page the Chrome brands.
 pub fn install(state: &Arc<AppState>, browser: &Browser) {
@@ -104,7 +130,17 @@ async fn set(cdp: &mut CdpSession) -> Result<(), String> {
     if user_agent.is_empty() {
         return Err("the engine reported no user agent".into());
     }
-    let Some(meta) = metadata(&product, &platform_of(cdp).await) else {
+    // The platform data comes from the page itself: ask again while it has none (a page still loading, or one that is
+    // not a secure context yet), and only then set the override with the build's own architecture and no version.
+    let mut platform = platform_of(cdp).await;
+    for _ in 1..PLATFORM_TRIES {
+        if has_platform(&platform) {
+            break;
+        }
+        tokio::time::sleep(PLATFORM_WAIT).await;
+        platform = platform_of(cdp).await;
+    }
+    let Some(meta) = metadata(&product, &platform) else {
         return Err(format!("not a Chrome version: {product:?}"));
     };
     cdp.call("Emulation.setUserAgentOverride", json!({ "userAgent": user_agent, "userAgentMetadata": meta })).await?;
@@ -154,6 +190,17 @@ mod tests {
     fn falls_back_to_the_build_platform_when_the_page_told_nothing() {
         let m = metadata("Chrome/156.0.8078.88", &Value::Null).unwrap();
         assert_eq!(m["platform"], default_platform());
+    }
+
+    #[test]
+    fn a_page_with_no_platform_data_gets_the_builds_architecture_and_no_version() {
+        assert!(!has_platform(&Value::Null));
+        assert!(!has_platform(&json!({})));
+        assert!(has_platform(&json!({ "platformVersion": "19.0.0" })));
+        let m = metadata("Chrome/156.0.8078.88", &json!({})).unwrap();
+        assert_eq!(m["architecture"], default_architecture());
+        assert_eq!(m["bitness"], default_bitness());
+        assert_eq!(m["platformVersion"], "");
     }
 
     #[test]

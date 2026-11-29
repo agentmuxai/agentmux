@@ -334,11 +334,7 @@ impl AgentMuxHandler {
         // and tell srv, which records which agent (if any) may drive it
         // (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §4).
         if is_popup {
-            if let Some((Some(opener), url)) = self.pending_popup_openers.pop_front() {
-                self.state.popup_openers.lock().insert(label.clone(), opener.clone());
-                report_popup_window(&self.state, "opened", &label, &opener, &url);
-            }
-            crate::browser_pane::client_hints::install_labelled(&self.state, browser.identifier(), label.clone());
+            super::popup_created::note_created(&self.state, &mut self.pending_popup_openers, &browser, &label);
         }
 
         // A user window that arrived after the instance already decided to
