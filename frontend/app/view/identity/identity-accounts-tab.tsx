@@ -338,7 +338,7 @@ export function AccountDetailPanel({ model, account }: { model: IdentityViewMode
             <CliSignInSection account={account} />
             <AccountUsageField accountId={account.id} />
             <Show when={failoverToggle(account)}>
-                <DetailField label="Failover on a usage limit" value={failoverText(account)} />
+                <DetailField label={t("accountsTab.field.failover")} value={failoverText(account)} />
             </Show>
             <UsedBy s={s} />
             <DetailField label={t("accountsTab.field.created")} value={new Date(account.created_at).toLocaleString()} />
