@@ -13,6 +13,7 @@
 import { For, Show, createSignal, type Accessor, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui/Button";
+import { tip } from "@/app/element/tip";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -50,7 +51,7 @@ const Row = (props: { pane: string }): JSX.Element => {
     };
     return (
         <div class="bg-sessions-row">
-            <span class="bg-sessions-site" title={url() as string | undefined}>
+            <span class="bg-sessions-site" {...tip(url() as string | undefined)}>
                 {siteOf(url() as string | undefined) || props.pane}
             </span>
             <Show when={title()}>
