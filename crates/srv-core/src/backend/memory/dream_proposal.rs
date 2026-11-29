@@ -145,12 +145,37 @@ fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds.
-fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<&'a str> {
-    new.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !before.iter().any(|b| b.lines().any(|x| x.trim() == *l)))
-        .collect()
+/// Info strings of a code fence whose lines are run by a shell (an unmarked fence counts too: it is not known to be anything else).
+const SHELL_FENCES: [&str; 13] =
+    ["", "sh", "bash", "shell", "zsh", "fish", "powershell", "pwsh", "ps1", "cmd", "bat", "console", "terminal"];
+
+/// A line the pass adds, and whether it sits inside a fenced block a shell would run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Added<'a> {
+    line: &'a str,
+    in_shell_fence: bool,
+}
+
+/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds. A line that
+/// was already in the file is not new even inside a fence; a new line inside a shell fence is marked.
+fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<Added<'a>> {
+    let mut fence: Option<bool> = None; // Some(is_shell) while inside a fence
+    let mut out = Vec::new();
+    for raw in new.lines() {
+        let line = raw.trim();
+        if let Some(info) = line.strip_prefix("```").or_else(|| line.strip_prefix("~~~")) {
+            fence = match fence {
+                Some(_) => None,
+                None => Some(SHELL_FENCES.contains(&info.trim().split_whitespace().next().unwrap_or("").to_lowercase().as_str())),
+            };
+            continue;
+        }
+        if line.is_empty() || before.iter().any(|b| b.lines().any(|x| x.trim() == line)) {
+            continue;
+        }
+        out.push(Added { line, in_shell_fence: fence == Some(true) });
+    }
+    out
 }
 
 const COMMAND_MARKS: [&str; 10] = [
@@ -162,12 +187,12 @@ const WIDENING_MARKS: [&str; 8] =
 const IDENTITY_NAMES: [&str; 4] = ["identity", "permission", "persona", "soul"];
 
 /// The `risky:*` flags the added lines earn.
-fn risks(added: &[&str]) -> Vec<&'static str> {
+fn risks(added: &[Added]) -> Vec<&'static str> {
     let mut out = Vec::new();
-    for line in added {
+    for Added { line, in_shell_fence } in added {
         let low = line.to_lowercase();
         let hits = [
-            (low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
+            (*in_shell_fence || low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
             (low.contains("http://") || low.contains("https://"), flag::RISKY_URL),
             (agentmux_common::redact::redact_secrets(line) != *line, flag::RISKY_CREDENTIAL),
             (MARKER_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_MARKER),
