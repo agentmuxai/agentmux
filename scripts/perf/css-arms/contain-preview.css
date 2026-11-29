@@ -1,0 +1,2 @@
+/* Experiment: a tool preview is its own layout, style and paint island, so a change inside it does not invalidate the rest of the page. */
+.agent-preview { contain: layout style paint; }

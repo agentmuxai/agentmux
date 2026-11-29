@@ -1,0 +1,3 @@
+/* Experiment: a tool preview's lines are not laid out or painted while off screen. Not a design: scroll heights of a preview
+   that is off screen come from the intrinsic size below, not its content. */
+.agent-preview-lines { content-visibility: auto; contain-intrinsic-size: auto 400px; }

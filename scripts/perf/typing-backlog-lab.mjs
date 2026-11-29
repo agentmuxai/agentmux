@@ -28,8 +28,8 @@
 // A lab: it takes the screen of the machine it runs on. The window it drives must be visible (a hidden page paints no
 // frames). Not for narko without the operator's yes.
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
 import { typeHeld } from "./type-into-pane.mjs";
@@ -349,6 +349,7 @@ function parseArgs(argv) {
     visibleSecs: Number(get("--visible-secs", 0)),
     heldSecs: Number(get("--held-secs", 0)),
     countNodes: argv.includes("--count-nodes"),
+    cssFiles: get("--css-files", "").split(",").filter(Boolean).map((p) => resolve(p)),
     trace: argv.includes("--trace") || argv.includes("--trace-deep"),
     traceDeep: argv.includes("--trace-deep"),
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
@@ -425,7 +426,7 @@ function reportScripts(label, scripts) {
  * once half the panes are busy, runs at five keys a second for the whole phase, and each keystroke records how many panes were busy.
  * Then a hidden tab is shown (the streamer still running) and a key is typed into it.
  */
-async function holdTrial(d, args) {
+async function holdTrial(d, args, css = null) {
   const tabs = [...new Set(d.agents.map((a) => a.tabId))];
   const visible = args.visibleSecs > 0 || args.heldSecs > 0;
   if (!visible && tabs.length < 2) throw new Error("the held-pane trial needs agents on at least two tabs");
@@ -443,6 +444,7 @@ async function holdTrial(d, args) {
   await sleep(2000);
   await d.eval(`window.__typeLab.watch(${JSON.stringify(all)})`);
   if (args.countNodes) await d.eval(`window.__typeLab.countNodes()`);
+  if (css) await d.eval(`(() => { const el = document.createElement("style"); el.id = "lab-css"; el.textContent = ${JSON.stringify(css)}; document.head.appendChild(el); })()`);
   const lastSent = {};
   let streaming = true;
   const streamer = (async () => {
@@ -582,7 +584,12 @@ async function main() {
   const port = findInstancePort(args.home);
   if (!port) throw new Error(`no running dev build is using ${args.home}`);
   if (args.patch && !existsSync(args.patch)) throw new Error("--patch must name the change as a patch of the tree (git diff base..change -- frontend)");
-  const variants = args.patch ? Array.from({ length: args.rounds }, () => ["before", "after"]).flat() : Array.from({ length: args.rounds }, () => "before");
+  const cssByName = Object.fromEntries(args.cssFiles.map((p) => [basename(p, ".css"), readFileSync(p, "utf8")]));
+  const variants = args.cssFiles.length
+    ? Array.from({ length: args.rounds }, () => Object.keys(cssByName).flatMap((n) => ["before", n])).flat()
+    : args.patch
+      ? Array.from({ length: args.rounds }, () => ["before", "after"]).flat()
+      : Array.from({ length: args.rounds }, () => "before");
   const script = join(args.home, "typing-lab-conversation.json");
   writeFileSync(script, JSON.stringify(generateConversation({ turns: 40, seed: 1, realistic: true })));
   installScript(args.home, script);
@@ -610,7 +617,7 @@ async function main() {
     for (const variant of variants) {
       await setVariant(variant);
       if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames");
-      const t = args.holdSecs > 0 || args.visibleSecs > 0 || args.heldSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
+      const t = args.holdSecs > 0 || args.visibleSecs > 0 || args.heldSecs > 0 ? await holdTrial(d, args, cssByName[variant] ?? null) : await trial(d, args, panes);
       (results[variant] ??= []).push(t);
       console.log(variant, JSON.stringify(args.visibleSecs > 0 || args.heldSecs > 0 ? { visible: t.visible, held: t.held } : args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
       writeFileSync(join(args.out, "typing-backlog-lab.json"), JSON.stringify({ args, port, results }, null, 1));
