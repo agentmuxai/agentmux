@@ -456,6 +456,31 @@ short of running the installer (used by its tests).
         if (-not (($env:Path -split ';') -contains $Dir)) { $env:Path = "$env:Path;$Dir" }
     }
 
+    # The Windows services of AgentMux Headless on this computer (`agentmux service install`): their names, one per channel.
+    # AGENTMUX_INSTALL_TEST_SERVICES (comma separated) stands in for the computer's own list in the script's tests.
+    function Get-HeadlessServiceNames {
+        if ($env:AGENTMUX_INSTALL_TEST_SERVICES) { return @($env:AGENTMUX_INSTALL_TEST_SERVICES -split ',' | Where-Object { $_ }) }
+        @(Get-Service -Name 'AgentMuxHeadless*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^AgentMuxHeadless(-[A-Za-z0-9_.-]+)?$' } | ForEach-Object { $_.Name })
+    }
+
+    # The command that puts the program at $Exe in the service $ServiceName (a channel other than the default is named).
+    function Get-ServiceUpdateCommand([string]$Exe, [string]$ServiceName) {
+        $channel = ""
+        if ($ServiceName -match '^AgentMuxHeadless-(.+)$') { $channel = " --channel $($Matches[1])" }
+        "& `"$Exe`"$channel service update"
+    }
+
+    # A service runs from %ProgramFiles%, which only an administrator can change, so this script (a person's own) does not touch it:
+    # it says the command that does. Nothing here runs a program from the person's profile as an administrator.
+    function Tell-ServiceUpdate([string]$Exe) {
+        $services = @(Get-HeadlessServiceNames)
+        if (-not $services.Count) { return $false }
+        Say "AgentMux Headless also runs as a Windows service here ($($services -join ', ')). This install does not change it: it keeps running the version it has."
+        Say "To put this version in it, run the next line in PowerShell (Windows asks you to allow an administrator step; your sign-ins in the browser stay):"
+        foreach ($name in $services) { Write-Host "  $(Get-ServiceUpdateCommand $Exe $name)" }
+        return $true
+    }
+
     function Install-Headless {
         if (-not $env:LOCALAPPDATA) { Die "LOCALAPPDATA is not set: there is no profile folder to install into" }
         $floor = Get-SshsigFloorVersion
@@ -477,12 +502,14 @@ short of running the installer (used by its tests).
             Show "junction $current -> $target"
             Show "add $binDir to your PATH (this user only)"
             Show "remove the folders of other versions under $root"
+            Show "if AgentMux Headless runs as a Windows service here, say the command that updates it (the service is not changed)"
             Say "next: open a new PowerShell window, then run  agentmux setup"
             return
         }
         if (-not $Force -and (Test-Path -LiteralPath (Join-Path $target "bin\agentmux.exe")) -and (Test-LinkTo $current $target)) {
             Say "AgentMux Headless $Version is already installed: $target"
             Say "Nothing changed. Use -Force to install it again."
+            [void](Tell-ServiceUpdate (Join-Path $binDir "agentmux.exe"))
             return
         }
         $work = Join-Path ([IO.Path]::GetTempPath()) ("agentmux-install-" + [Guid]::NewGuid().ToString("N"))
@@ -550,6 +577,7 @@ short of running the installer (used by its tests).
         }
         Say "installed AgentMux Headless ${Version}: $target"
         Say "this package is not code-signed: Windows may ask before it lets the programs run the first time"
+        if (Tell-ServiceUpdate (Join-Path $binDir "agentmux.exe")) { return }
         Say "next: open a new PowerShell window (so your PATH is read), then run  agentmux setup  to choose a port, start AgentMux Headless and sign in"
     }
 
