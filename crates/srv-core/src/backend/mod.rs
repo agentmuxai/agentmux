@@ -24,6 +24,7 @@ pub mod agent_runtime_state;
 pub mod install_events;
 pub mod signin_link_event;
 pub mod agent_config;
+pub mod git_exclude;
 pub mod agent_skill_files;
 pub mod agent_registry_lookup;
 pub mod agent_resolve;

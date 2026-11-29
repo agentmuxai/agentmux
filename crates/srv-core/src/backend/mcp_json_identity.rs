@@ -43,16 +43,16 @@ pub(crate) fn strip_signing_keys(content: &str) -> Option<String> {
 /// This also covers a user's project: keys an older launch wrote there must not ride the workspace
 /// mount into the container (a launch no longer writes any, #3680). Best-effort: a failure is
 /// logged and the start goes on.
-pub fn strip_workspace_signing_keys(work_dir: &str) {
+pub fn strip_workspace_signing_keys(work_dir: &str) -> bool {
     if work_dir.trim().is_empty() {
-        return;
+        return false;
     }
     let expanded = crate::backend::blockcontroller::core::expand_home_dir(work_dir);
-    let Ok(wd) = crate::backend::workdir_fs::Workdir::open(std::path::Path::new(&expanded)) else { return };
-    let Ok(path) = wd.resolve(".mcp.json") else { return };
-    let Ok(content) = std::fs::read_to_string(&path) else { return };
+    let Ok(wd) = crate::backend::workdir_fs::Workdir::open(std::path::Path::new(&expanded)) else { return false };
+    let Ok(path) = wd.resolve(".mcp.json") else { return false };
+    let Ok(content) = std::fs::read_to_string(&path) else { return false };
     if strip_signing_keys(&content).is_none() {
-        return;
+        return false;
     }
     let _lock = match wd
         .open_lock_file(crate::backend::agent_config::MCP_JSON_WRITE_LOCK)
@@ -61,16 +61,49 @@ pub fn strip_workspace_signing_keys(work_dir: &str) {
         Ok(lock) => lock,
         Err(e) => {
             tracing::warn!(work_dir, error = %e, "container start: .mcp.json lock unavailable; signing keys not removed this start");
-            return;
+            return false;
         }
     };
     // Read again under the lock: a launch may have rewritten it meanwhile.
-    let Ok(content) = std::fs::read_to_string(&path) else { return };
-    let Some(body) = strip_signing_keys(&content) else { return };
+    let Ok(content) = std::fs::read_to_string(&path) else { return false };
+    let Some(body) = strip_signing_keys(&content) else { return false };
     match wd.write(".mcp.json", body.as_bytes(), true) {
-        Ok(()) => tracing::info!(work_dir, "container start: removed signing keys from the workspace .mcp.json"),
-        Err(e) => tracing::warn!(work_dir, error = %e, "container start: could not remove signing keys from the workspace .mcp.json"),
+        Ok(()) => {
+            tracing::info!(work_dir, "removed signing keys from the workspace .mcp.json");
+            true
+        }
+        Err(e) => {
+            tracing::warn!(work_dir, error = %e, "could not remove signing keys from the workspace .mcp.json");
+            false
+        }
     }
+}
+
+/// [`strip_workspace_signing_keys`] for each of `folders`, each folder once: how many files lost keys. A blank folder
+/// is skipped, and so is one with no `.mcp.json` or none that holds a key, which are left exactly as they are.
+pub fn strip_signing_keys_in_folders<'a>(folders: impl IntoIterator<Item = &'a str>) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    folders
+        .into_iter()
+        .filter(|dir| !dir.trim().is_empty() && seen.insert(dir.to_string()))
+        .filter(|dir| strip_workspace_signing_keys(dir))
+        .count()
+}
+
+/// At srv start: the signing keys an older launch wrote are taken out of the `.mcp.json` of every agent's working folder
+/// that holds them, not only of the folders a container agent starts in. Launches no longer write them (the agent's MCP
+/// server asks srv for its keys), so a file that still has them belongs to an agent that has not launched since. Only the
+/// keys in the file go: nothing is re-keyed, and no trust pin changes. Best effort; returns how many files changed.
+pub fn strip_known_agents_signing_keys(store: &crate::backend::storage::store::Store) -> usize {
+    let Ok(defs) = store.agent_def_list() else { return 0 };
+    let dirs: Vec<String> = defs
+        .iter()
+        .map(|d| match d.working_directory.trim() {
+            "" => crate::backend::storage::agents::default_agent_working_dir(&d.name),
+            dir => dir.to_string(),
+        })
+        .collect();
+    strip_signing_keys_in_folders(dirs.iter().map(String::as_str))
 }
 
 /// `content` with its agentmux server's `AGENTMUX_AGENT_ID` set to `slug`,
@@ -303,6 +336,35 @@ pub fn finish_launch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn file_with_keys() -> String {
+        mcp("some-agent")
+    }
+
+    /// The start-up sweep: each folder once, only a file that holds keys changes, and a second pass finds nothing.
+    #[test]
+    fn the_sweep_takes_the_keys_out_of_every_folder_that_holds_them_once() {
+        let (a, b, clean, empty) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        for d in [&a, &b] {
+            std::fs::write(d.path().join(".mcp.json"), file_with_keys()).unwrap();
+        }
+        let theirs = r#"{"mcpServers":{"theirs":{"command":"x"}}}"#;
+        std::fs::write(clean.path().join(".mcp.json"), theirs).unwrap();
+        let s = |d: &tempfile::TempDir| d.path().to_string_lossy().into_owned();
+        let folders = [s(&a), s(&a), s(&b), s(&clean), s(&empty), String::new(), "  ".into()];
+        assert_eq!(strip_signing_keys_in_folders(folders.iter().map(String::as_str)), 2, "a listed twice counts once");
+        for d in [&a, &b] {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join(".mcp.json")).unwrap()).unwrap();
+            let env = v.pointer("/mcpServers/agentmux/env").unwrap();
+            assert!(env.get("AGENTMUX_JEKT_KEY").is_none() && env.get("AGENTMUX_LAN_KEY").is_none() && env.get("AGENTMUX_WAN_KEY").is_none());
+            assert_eq!(env["AGENTMUX_AGENT_ID"], "some-agent", "the rest of the file stays");
+            assert_eq!(v.pointer("/mcpServers/theirs/command").and_then(Value::as_str), Some("x"));
+        }
+        assert_eq!(std::fs::read_to_string(clean.path().join(".mcp.json")).unwrap(), theirs, "a file with no keys is left byte for byte");
+        assert!(!empty.path().join(".mcp.json").exists() && !empty.path().join(".claude").exists(), "a folder with no file gets nothing");
+        assert_eq!(strip_signing_keys_in_folders(folders.iter().map(String::as_str)), 0, "a second pass finds nothing");
+    }
+
 
     fn mcp(agent_id: &str) -> String {
         serde_json::json!({

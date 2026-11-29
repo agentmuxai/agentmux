@@ -85,6 +85,16 @@ pub fn install_state_hooks(state: &AppState) {
     // Retention/GC for native-memory version history — see
     // docs/specs/SPEC_MEMORY_VERSION_CONTROL_AND_ARMORY_AUDIT_2026_08_19.md §7.1.
     backend::memory::native_retention::spawn(state.id_store.clone());
+
+    // The signing keys an older launch wrote into agents' `.mcp.json` files: taken out of each agent's folder, once per start,
+    // off the startup path.
+    let sweep_store = state.mstore.clone();
+    let _ = std::thread::Builder::new().name("mcp-json-key-sweep".into()).spawn(move || {
+        let files = backend::mcp_json_identity::strip_known_agents_signing_keys(&sweep_store);
+        if files > 0 {
+            tracing::info!(files, "start: removed old signing keys from agents' .mcp.json files");
+        }
+    });
 }
 
 /// Opens the job run ledger, closes the runs a restart interrupted, then starts the

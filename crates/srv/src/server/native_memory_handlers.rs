@@ -478,7 +478,7 @@ fn record_write_history(
     // durability/review layer on top of the write, not the write
     // itself (mirrors the mirror-upsert failure handling below).
     let (version_source, version_detail) = match &cmd.provenance {
-        Some(p) => (p.source.as_str(), p.detail.to_string()),
+        Some(p) => (crate::backend::storage::agent_native_memory_versions::source_for_caller(p.source.as_str()), p.detail.to_string()),
         None => ("agent_inferred", "{}".to_string()),
     };
     if let Err(e) = id_store.agent_native_memory_version_insert(
