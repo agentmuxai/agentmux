@@ -4,7 +4,7 @@
 
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activeTabNeeds, createStripSteps, stripRoom } from "./pane-tab-strip-steps";
+import { activeTabNeeds, createStripSteps, stripRoom, tabMutationMatters } from "./pane-tab-strip-steps";
 
 /** A header range (`rangeWidth` wide) holding: a 45px item, the tab strip holder, a 0px spacer, a 45px item. */
 function header(rangeWidth: number, addWidth: number, labels: Array<{ scroll: number; client: number }>) {
@@ -243,6 +243,60 @@ describe("createStripSteps", () => {
         await vi.advanceTimersByTimeAsync(40);
         expect(m.steps.step()).toBe("full");
         m.dispose();
+    });
+
+    it("looks again for a change of the selected tab, not for a class flip the look does not read", async () => {
+        const m = mount(480, 3, []);
+        const a = document.createElement("div");
+        a.className = "pane-tab pane-tab--active";
+        const b = document.createElement("div");
+        b.className = "pane-tab";
+        m.strip.append(a, b);
+        await vi.advanceTimersByTimeAsync(40);
+        const looks = vi.spyOn(globalThis, "requestAnimationFrame");
+        // Attention, progress, dragging: what a busy pane flips all the time. Nothing the look reads changes.
+        b.classList.add("pane-tab--attention");
+        a.classList.toggle("pane-tab--dragging");
+        a.classList.remove("pane-tab--dragging");
+        await vi.advanceTimersByTimeAsync(40);
+        expect(looks).not.toHaveBeenCalled();
+        // Another tab selected: the look reads it.
+        a.classList.remove("pane-tab--active");
+        b.classList.add("pane-tab--active");
+        await vi.advanceTimersByTimeAsync(40);
+        expect(looks).toHaveBeenCalled();
+        m.dispose();
+    });
+
+    it("looks again when a tab comes or the selected tab's button comes", async () => {
+        const m = mount(480, 3, []);
+        await vi.advanceTimersByTimeAsync(40);
+        const looks = vi.spyOn(globalThis, "requestAnimationFrame");
+        m.strip.append(document.createElement("div"));
+        await vi.advanceTimersByTimeAsync(40);
+        expect(looks).toHaveBeenCalled();
+        m.dispose();
+    });
+});
+
+describe("tabMutationMatters", () => {
+    const rec = (target: Element, oldValue: string | null, type: MutationRecordType = "attributes") => ({ type, target, oldValue });
+    const el = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
+
+    it("counts children coming and going, whatever they are", () => {
+        expect(tabMutationMatters(rec(el("pane-tab"), null, "childList"))).toBe(true);
+    });
+
+    it("counts a class change only when it adds or removes a class the look reads", () => {
+        expect(tabMutationMatters(rec(el("pane-tab pane-tab--attention"), "pane-tab"))).toBe(false);
+        expect(tabMutationMatters(rec(el("pane-tab pane-tab--active"), "pane-tab"))).toBe(true);
+        expect(tabMutationMatters(rec(el("pane-tab"), "pane-tab pane-tab--active"))).toBe(true);
+        expect(tabMutationMatters(rec(el("pane-tab doc-tab--no-icon"), "pane-tab"))).toBe(true);
+        expect(tabMutationMatters(rec(el("pane-tab pane-tab--active pane-tab--attention"), "pane-tab pane-tab--active"))).toBe(false);
+    });
+
+    it("looks when the old value is unknown", () => {
+        expect(tabMutationMatters(rec(el("pane-tab"), null))).toBe(true);
     });
 });
 
