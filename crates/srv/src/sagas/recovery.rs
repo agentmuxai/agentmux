@@ -112,7 +112,7 @@ pub async fn compensate_unresolved(state: &AppState) -> Result<usize, String> {
 /// reverse, dispatches the inverse of each through the reducer, and
 /// marks the saga `compensated` on success.
 async fn recover_saga(state: &AppState, saga: &UnresolvedSaga) -> Result<(), String> {
-    // Step 1: mark the lifecycle row `compensating` so a second crash
+    // Mark the lifecycle row `compensating` first so a second crash
     // during recovery doesn't trip the next restart's recovery into
     // double-compensating.
     state
@@ -120,13 +120,14 @@ async fn recover_saga(state: &AppState, saga: &UnresolvedSaga) -> Result<(), Str
         .mark_compensating(saga.saga_id)
         .map_err(|e| format!("mark compensating: {}", e))?;
 
-    // Step 2 + 3: walk succeeded steps in reverse. Allocate fresh
-    // step indices ABOVE the saga's existing max so recovery rows
-    // don't overwrite original-step provenance.
+    // Allocate fresh step indices ABOVE the saga's existing max so
+    // recovery rows don't overwrite original-step provenance.
     let mut next_idx = state
         .saga_log
         .next_step_index(saga.saga_id)
         .map_err(|e| format!("next_step_index: {}", e))?;
+
+    reject_pending_steps(saga)?;
 
     let succeeded_steps: Vec<&UnresolvedStep> = saga
         .steps
@@ -134,179 +135,199 @@ async fn recover_saga(state: &AppState, saga: &UnresolvedSaga) -> Result<(), Str
         .rev()
         .filter(|s| s.state == "succeeded")
         .collect();
-
-    // (codex P1 PR #636 round 6.) Pending steps mean a step started
-    // but never reached succeeded/failed/compensated — usually a
-    // crash between dispatch and finish_step, AFTER the reducer +
-    // mstore-apply already committed. We CANNOT safely auto-mark
-    // such a saga as `compensated` because side effects may still
-    // be applied. Surface as `failed_compensation` for operator
-    // review; the saga's pending step + forward state remain in
-    // the log for manual reconciliation.
-    let pending_steps: Vec<&UnresolvedStep> = saga
-        .steps
-        .iter()
-        .filter(|s| s.state == "pending")
-        .collect();
-    if !pending_steps.is_empty() {
-        return Err(format!(
-            "saga has {} pending step(s) (crashed mid-dispatch); cannot auto-recover — operator review needed",
-            pending_steps.len()
-        ));
-    }
-
     if succeeded_steps.is_empty() {
-        // No forward state to undo AND no pending steps. Saga reached
-        // `start_saga` but either crashed before any step succeeded,
-        // or every step failed cleanly. Mark `compensated` to clear
-        // it from the unresolved set.
-        let reason = format!(
-            "no succeeded steps to compensate (saga state at restart: {})",
-            saga.state
-        );
-        return state
-            .saga_log
-            .terminate(saga.saga_id, SagaOutcome::Compensated { reason })
-            .map_err(|e| format!("terminate(Compensated, no-op): {}", e));
+        return terminate_with_nothing_to_undo(state, saga);
     }
 
     let mut errors: Vec<String> = Vec::new();
     for step in succeeded_steps {
-        let forward_cmd: Command = match serde_json::from_str(&step.cmd_json) {
-            Ok(c) => c,
-            Err(e) => {
-                let msg = format!(
-                    "step {} cmd_json deserialization failed: {} — skipping",
-                    step.step_index, e
-                );
-                tracing::warn!(saga_id = saga.saga_id, "[saga] {}", msg);
-                errors.push(msg);
-                continue;
-            }
-        };
-        let inverse = match derive_inverse_command(&forward_cmd, step) {
-            Some(inv) => inv,
-            None => {
-                // (codex P1 PR #636 round 2.) A succeeded forward
-                // step with no derivable inverse is a *failure to
-                // compensate*, not a no-op: the side effect remains
-                // on disk while the saga lifecycle would otherwise
-                // be marked `compensated`. That hides unresolved
-                // state from operators (and from `--diag sagas`,
-                // which keys on terminal state). Treat as a hard
-                // error: log a recovery step with state='failed' for
-                // operator visibility, push to errors so the outer
-                // loop ends in `failed_compensation`.
-                let msg = format!(
-                    "step {} ({}): no inverse derivable from saga log — operator review needed",
-                    step.step_index, step.name,
-                );
-                tracing::error!(
-                    saga_id = saga.saga_id,
-                    step_index = step.step_index,
-                    forward = %step.name,
-                    "[saga] {}",
-                    msg,
-                );
-                if let Err(log_err) = state.saga_log.append_recovery_step(
-                    saga.saga_id,
-                    next_idx,
-                    &format!("no_inverse_for_{}", step.name),
-                    &forward_cmd,
-                    &[],
-                    Some("no inverse derivable from saga log"),
-                ) {
-                    tracing::warn!(
-                        saga_id = saga.saga_id,
-                        step_index = next_idx,
-                        "[saga] append_recovery_step (no-inverse) log write failed: {}",
-                        log_err
-                    );
-                }
-                next_idx += 1;
-                errors.push(msg);
-                continue;
-            }
-        };
-        let inv_name = command_discriminant_name(&inverse);
-        match dispatch_inverse(state, inverse.clone()).await {
-            Ok(events) => {
-                if let Err(e) = state.saga_log.append_recovery_step(
-                    saga.saga_id,
-                    next_idx,
-                    &inv_name,
-                    &inverse,
-                    &events,
-                    None,
-                ) {
-                    tracing::warn!(
-                        saga_id = saga.saga_id,
-                        step_index = next_idx,
-                        "[saga] append_recovery_step (success) log write failed: {}",
-                        e
-                    );
-                }
-                // (codex P1 PR #636 round 2.) Mark the ORIGINAL
-                // forward step as compensated so a second crash-
-                // recovery startup doesn't re-replay its inverse.
-                // Idempotent — UPDATE only fires on rows currently
-                // in `succeeded` state.
-                if let Err(e) = state
-                    .saga_log
-                    .mark_step_compensated(saga.saga_id, step.step_index)
-                {
-                    tracing::warn!(
-                        saga_id = saga.saga_id,
-                        step_index = step.step_index,
-                        "[saga] mark_step_compensated log write failed: {} — second restart may re-replay this inverse",
-                        e
-                    );
-                }
-            }
-            Err(e) => {
-                tracing::warn!(
-                    saga_id = saga.saga_id,
-                    step_index = next_idx,
-                    "[saga] recovery dispatch of inverse '{}' failed: {}",
-                    inv_name,
-                    e
-                );
-                if let Err(log_err) = state.saga_log.append_recovery_step(
-                    saga.saga_id,
-                    next_idx,
-                    &inv_name,
-                    &inverse,
-                    &[],
-                    Some(&e),
-                ) {
-                    tracing::warn!(
-                        saga_id = saga.saga_id,
-                        step_index = next_idx,
-                        "[saga] append_recovery_step (failure) log write failed: {}",
-                        log_err
-                    );
-                }
-                errors.push(format!("step {}: {}", step.step_index, e));
-            }
+        if let Err(msg) = compensate_step(state, saga, step, &mut next_idx).await {
+            errors.push(msg);
         }
-        next_idx += 1;
     }
+    finish_recovery(state, saga, errors)
+}
 
-    if errors.is_empty() {
-        state
-            .saga_log
-            .terminate(
-                saga.saga_id,
-                SagaOutcome::Compensated {
-                    reason: format!(
-                        "resumed on srv restart (was {} at startup)",
-                        saga.state
-                    ),
-                },
-            )
-            .map_err(|e| format!("terminate(Compensated): {}", e))
-    } else {
-        Err(errors.join("; "))
+/// A pending step started but never reached succeeded, failed or
+/// compensated: usually a crash between dispatch and `finish_step`,
+/// after the reducer and the mstore apply already committed. Such a
+/// saga cannot safely be marked `compensated`, because side effects
+/// may still be applied; it goes to `failed_compensation` for operator
+/// review, with the pending step and forward state left in the log.
+fn reject_pending_steps(saga: &UnresolvedSaga) -> Result<(), String> {
+    let pending = saga.steps.iter().filter(|s| s.state == "pending").count();
+    if pending == 0 {
+        return Ok(());
+    }
+    Err(format!(
+        "saga has {} pending step(s) (crashed mid-dispatch); cannot auto-recover — operator review needed",
+        pending
+    ))
+}
+
+/// No forward state to undo and no pending steps: the saga reached
+/// `start_saga` but either crashed before any step succeeded, or every
+/// step failed cleanly. Mark it `compensated` to clear it from the
+/// unresolved set.
+fn terminate_with_nothing_to_undo(state: &AppState, saga: &UnresolvedSaga) -> Result<(), String> {
+    let reason = format!(
+        "no succeeded steps to compensate (saga state at restart: {})",
+        saga.state
+    );
+    state
+        .saga_log
+        .terminate(saga.saga_id, SagaOutcome::Compensated { reason })
+        .map_err(|e| format!("terminate(Compensated, no-op): {}", e))
+}
+
+/// The saga's last row: `compensated` when every inverse worked, an
+/// error (which the caller records as `failed_compensation`) otherwise.
+fn finish_recovery(state: &AppState, saga: &UnresolvedSaga, errors: Vec<String>) -> Result<(), String> {
+    if !errors.is_empty() {
+        return Err(errors.join("; "));
+    }
+    state
+        .saga_log
+        .terminate(
+            saga.saga_id,
+            SagaOutcome::Compensated {
+                reason: format!("resumed on srv restart (was {} at startup)", saga.state),
+            },
+        )
+        .map_err(|e| format!("terminate(Compensated): {}", e))
+}
+
+/// Undo one succeeded forward step. `next_idx` is the index for the
+/// recovery row this step writes; it moves on whenever a row was
+/// attempted, and stays put for a step whose command cannot be read.
+async fn compensate_step(
+    state: &AppState,
+    saga: &UnresolvedSaga,
+    step: &UnresolvedStep,
+    next_idx: &mut u32,
+) -> Result<(), String> {
+    let forward_cmd: Command = match serde_json::from_str(&step.cmd_json) {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!(
+                "step {} cmd_json deserialization failed: {} — skipping",
+                step.step_index, e
+            );
+            tracing::warn!(saga_id = saga.saga_id, "[saga] {}", msg);
+            return Err(msg);
+        }
+    };
+    let Some(inverse) = derive_inverse_command(&forward_cmd, step) else {
+        let result = record_no_inverse(state, saga, step, &forward_cmd, *next_idx);
+        *next_idx += 1;
+        return result;
+    };
+    let inv_name = command_discriminant_name(&inverse);
+    let result = match dispatch_inverse(state, inverse.clone()).await {
+        Ok(events) => {
+            record_inverse_applied(state, saga, step, *next_idx, &inv_name, &inverse, &events);
+            Ok(())
+        }
+        Err(e) => {
+            tracing::warn!(
+                saga_id = saga.saga_id,
+                step_index = *next_idx,
+                "[saga] recovery dispatch of inverse '{}' failed: {}",
+                inv_name,
+                e
+            );
+            append_recovery_row(state, saga.saga_id, *next_idx, "failure", &inv_name, &inverse, &[], Some(&e));
+            Err(format!("step {}: {}", step.step_index, e))
+        }
+    };
+    *next_idx += 1;
+    result
+}
+
+/// A succeeded forward step with no derivable inverse is a failure to
+/// compensate, not a no-op: the side effect remains on disk while the
+/// saga lifecycle would otherwise be marked `compensated`, hiding
+/// unresolved state from operators (and from `--diag sagas`, which
+/// keys on terminal state). Log a recovery row with state `failed`
+/// for visibility and return the error so the saga ends in
+/// `failed_compensation`.
+fn record_no_inverse(
+    state: &AppState,
+    saga: &UnresolvedSaga,
+    step: &UnresolvedStep,
+    forward_cmd: &Command,
+    next_idx: u32,
+) -> Result<(), String> {
+    let msg = format!(
+        "step {} ({}): no inverse derivable from saga log — operator review needed",
+        step.step_index, step.name,
+    );
+    tracing::error!(
+        saga_id = saga.saga_id,
+        step_index = step.step_index,
+        forward = %step.name,
+        "[saga] {}",
+        msg,
+    );
+    append_recovery_row(
+        state,
+        saga.saga_id,
+        next_idx,
+        "no-inverse",
+        &format!("no_inverse_for_{}", step.name),
+        forward_cmd,
+        &[],
+        Some("no inverse derivable from saga log"),
+    );
+    Err(msg)
+}
+
+/// The inverse ran: record it, then mark the ORIGINAL forward step
+/// compensated so a second crash-recovery startup doesn't re-replay
+/// its inverse. Idempotent: the UPDATE only fires on rows currently
+/// in `succeeded` state.
+fn record_inverse_applied(
+    state: &AppState,
+    saga: &UnresolvedSaga,
+    step: &UnresolvedStep,
+    next_idx: u32,
+    inv_name: &str,
+    inverse: &Command,
+    events: &[Event],
+) {
+    append_recovery_row(state, saga.saga_id, next_idx, "success", inv_name, inverse, events, None);
+    if let Err(e) = state.saga_log.mark_step_compensated(saga.saga_id, step.step_index) {
+        tracing::warn!(
+            saga_id = saga.saga_id,
+            step_index = step.step_index,
+            "[saga] mark_step_compensated log write failed: {} — second restart may re-replay this inverse",
+            e
+        );
+    }
+}
+
+/// Write one recovery row; a failed write is logged and recovery goes on.
+fn append_recovery_row(
+    state: &AppState,
+    saga_id: u64,
+    step_index: u32,
+    label: &str,
+    name: &str,
+    cmd: &Command,
+    events: &[Event],
+    error: Option<&str>,
+) {
+    if let Err(e) = state
+        .saga_log
+        .append_recovery_step(saga_id, step_index, name, cmd, events, error)
+    {
+        tracing::warn!(
+            saga_id,
+            step_index,
+            "[saga] append_recovery_step ({}) log write failed: {}",
+            label,
+            e
+        );
     }
 }
 
@@ -862,3 +883,7 @@ mod tests {
         assert!(saga.step_count >= 1);
     }
 }
+
+#[cfg(test)]
+#[path = "recovery_saga_tests.rs"]
+mod saga_tests;
