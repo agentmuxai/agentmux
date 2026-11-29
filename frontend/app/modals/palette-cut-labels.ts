@@ -7,17 +7,28 @@
 // they are built, which made every keystroke measure, write and measure again. After the frame is drawn, not in the
 // rendering step before it: that read forced the layout of the rows into the first frame.
 
-import { afterNextPaint } from "./palette-after-paint";
+import { afterPaint } from "@/perf/instant-path";
 
 const ITEM = ".command-palette-item";
 const LABEL = ".command-palette-item-label";
 
-/** Gives each row whose label is cut its label as a tooltip, and takes it off a row whose label is whole. */
-export function markCutLabels(list: HTMLElement): void {
-    const items = Array.from(list.querySelectorAll<HTMLElement>(ITEM));
-    const labels = items.map((item) => item.querySelector<HTMLElement>(LABEL));
+/** The text a row's label had when it was measured: a row whose text is the same and whose list is no wider or narrower is not measured again. */
+const measured = new WeakMap<HTMLElement, string>();
+
+/**
+ * Gives each row whose label is cut its label as a tooltip, and takes it off a row whose label is whole. Only the rows
+ * not measured yet, or whose text changed, are read (nothing is read when a keystroke leaves every row as it was);
+ * `all` reads every row, for a list whose width changed.
+ */
+export function markCutLabels(list: HTMLElement, all = true): void {
+    const rows = Array.from(list.querySelectorAll<HTMLElement>(ITEM));
+    const labelOf = new Map(rows.map((row) => [row, row.querySelector<HTMLElement>(LABEL)] as const));
+    const items = rows.filter((row) => all || measured.get(row) !== (labelOf.get(row)?.textContent ?? ""));
+    if (items.length === 0) return;
+    const labels = items.map((item) => labelOf.get(item) ?? null);
     const cut = labels.map((label) => !!label && label.scrollWidth > label.clientWidth);
     items.forEach((item, i) => {
+        measured.set(item, labels[i]?.textContent ?? "");
         const text = cut[i] ? (labels[i]?.textContent ?? "") : "";
         if (text) {
             if (item.getAttribute("data-hover-tip") !== text) {
@@ -38,16 +49,22 @@ export function markCutLabels(list: HTMLElement): void {
  */
 export function watchCutLabels(list: HTMLElement): { schedule: () => void; stop: () => void } {
     let cancel: (() => void) | undefined;
-    const schedule = (): void => {
+    let wholeList = false;
+    const ask = (all: boolean): void => {
+        wholeList ||= all;
         if (cancel) return;
-        cancel = afterNextPaint(() => {
+        cancel = afterPaint(() => {
             cancel = undefined;
-            if (list.isConnected) markCutLabels(list);
+            const all = wholeList;
+            wholeList = false;
+            if (list.isConnected) markCutLabels(list, all);
         });
     };
+    const schedule = (): void => ask(false);
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {
-        observer = new ResizeObserver(schedule);
+        // The list's width changed (or it was first seen): every label may be cut or whole that was not.
+        observer = new ResizeObserver(() => ask(true));
         observer.observe(list);
     }
     return {
