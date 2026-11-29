@@ -26,6 +26,10 @@ const COMMENT: &str = "# AgentMux: the startup files it writes for an agent, kep
 /// Adds each of `names`, files AgentMux writes in `work_dir` (a path relative to it, with `/`), to the exclude list of
 /// the git repository `work_dir` is in, if it is in one and the entry is not there yet.
 pub fn keep_out_of_git(work_dir: &Path, names: &[&str]) {
+    // The folder as the filesystem names it: a link to a folder in a repository is searched from where it leads, not from
+    // the link's own parents. Falls back to the path as given when it cannot be resolved.
+    let resolved = fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+    let work_dir = resolved.as_path();
     let Some((root, exclude)) = find_exclude(work_dir) else {
         return;
     };

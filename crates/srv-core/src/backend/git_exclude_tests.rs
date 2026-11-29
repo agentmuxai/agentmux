@@ -191,3 +191,16 @@ fn characters_git_reads_as_a_pattern_are_escaped() {
     );
     assert_eq!(pattern_for(Path::new(""), "a b "), "/a b\\ ");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_a_link_into_a_repository_is_searched_from_where_it_leads() {
+    let dir = repo();
+    let real = dir.path().join("sub");
+    fs::create_dir_all(&real).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let link = outside.path().join("agent");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    keep_out_of_git(&link, &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/sub/CLAUDE.md"]);
+}
