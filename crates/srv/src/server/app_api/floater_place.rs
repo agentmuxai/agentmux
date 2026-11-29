@@ -121,7 +121,7 @@ pub(crate) fn for_browser(
     cmd.floating = req.floating.filter(|f| *f);
     // A background session is a floating window no screen shows; `visible: false` wins over `floating: false`.
     if req.visible == Some(false) {
-        if let Some(why) = background_refusal(cfg!(windows)) {
+        if let Some(why) = background_refusal(cfg!(any(windows, target_os = "macos"))) {
             return Err(why);
         }
         (cmd.floating, cmd.background) = (Some(true), true);
@@ -208,11 +208,11 @@ pub(crate) async fn live_floaters(state: &crate::server::AppState, agent: &str) 
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
 }
 
-/// The refusal for a background session on a system that cannot keep its window off every screen, or none. Windows keeps a
-/// window placed above every display there; an X11 window manager or macOS may move it onto a screen, so a session is refused
-/// there until the window can be kept hidden by other means (the person would see a window the agent said was hidden).
+/// The refusal for a background session on a system that cannot keep its window off every screen, or none. Windows and macOS keep a
+/// window placed above every display there (checked live on each); an X11 window manager may move it onto a screen (one did),
+/// so a session is refused there until the window can be kept hidden by other means (the person would see a window the agent said was hidden).
 pub(crate) fn background_refusal(supported: bool) -> Option<String> {
-    (!supported).then(|| "BACKGROUND_UNAVAILABLE: a background session needs a window kept above every display, which this system may not allow; it works on Windows only for now. Open the page as a floating pane (floating: true) and Browser close it when you are done".to_string())
+    (!supported).then(|| "BACKGROUND_UNAVAILABLE: a background session needs a window kept above every display, which this system may not allow; it works on Windows and macOS only for now. Open the page as a floating pane (floating: true) and Browser close it when you are done".to_string())
 }
 
 /// The most background browser sessions one agent holds, and the most on the machine
