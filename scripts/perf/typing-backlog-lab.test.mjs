@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, summarizeBusy, summarizeReads, summarizeScripts, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
+import { median, summarizeBusy, summarizeReads, summarizeScripts, summarizeTrace, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -127,4 +127,30 @@ test("layout reads: a slow call is kept by its caller per phase, a fast one is n
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
     delete globalThis.__typeLab;
   }
+});
+
+
+test("trace summary: the renderer main thread's layout, style and paint, by count, time and tree size", () => {
+  const meta = (pid, tid, name) => ({ ph: "M", name: "thread_name", pid, tid, args: { name } });
+  const x = (pid, tid, name, durMs, args = {}) => ({ ph: "X", pid, tid, name, dur: durMs * 1000, args });
+  const events = [
+    meta(1, 10, "CrRendererMain"),
+    meta(1, 11, "Compositor"),
+    x(1, 10, "RunTask", 30),
+    x(1, 10, "Layout", 12, { beginData: { dirtyObjects: 40, totalObjects: 9000, partialLayout: true } }),
+    x(1, 10, "Layout", 2, { beginData: { dirtyObjects: 5, totalObjects: 9000, partialLayout: false } }),
+    x(1, 10, "UpdateLayoutTree", 6, { elementCount: 300 }),
+    x(1, 10, "Paint", 4),
+    x(1, 11, "Layout", 99, { beginData: { dirtyObjects: 1, totalObjects: 1 } }), // another thread: not counted
+  ];
+  const r = summarizeTrace(events);
+  assert.equal(r.threads, 1);
+  assert.deepEqual(r.by.Layout, { count: 2, ms: 14, max: 12 });
+  assert.equal(r.by.RunTask.ms, 30);
+  assert.equal(r.by.UpdateLayoutTree.count, 1);
+  assert.equal(r.styleElements, 300);
+  assert.equal(r.layout.dirty, 45);
+  assert.equal(r.layout.total, 18000);
+  assert.equal(r.layout.partial, 1);
+  assert.deepEqual(r.layout.over5ms, [{ ms: 12, dirty: 40, total: 9000, partial: 1 }]);
 });

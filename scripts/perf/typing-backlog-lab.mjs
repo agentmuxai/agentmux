@@ -224,6 +224,61 @@ export function summarizeReads(raw, phase, n = 8) {
   return { totalMs: rows.reduce((a, r) => a + r.ms, 0), calls: rows.reduce((a, r) => a + r.n, 0), top: rows.slice(0, n) };
 }
 
+/**
+ * The renderer main thread's rendering work in a DevTools trace: for each of Layout, UpdateLayoutTree, PrePaint, Paint, Layerize,
+ * UpdateLayer and Commit the count, total ms and longest ms; for Layout also how much of the tree it laid out (dirty objects
+ * against all objects, and how many were partial); for UpdateLayoutTree the elements it recalculated; and RunTask in all
+ * (the main thread's busy time). `events` is the trace's event list.
+ */
+export function summarizeTrace(events) {
+  const mainTids = new Set();
+  for (const e of events) if (e.ph === "M" && e.name === "thread_name" && e.args?.name === "CrRendererMain") mainTids.add(e.pid + ":" + e.tid);
+  const NAMES = ["RunTask", "Layout", "UpdateLayoutTree", "PrePaint", "Paint", "Layerize", "UpdateLayer", "Commit"];
+  const by = Object.fromEntries(NAMES.map((n) => [n, { count: 0, ms: 0, max: 0 }]));
+  const layout = { dirty: 0, total: 0, partial: 0, over5ms: [] };
+  let styleElements = 0;
+  for (const e of events) {
+    if (e.ph !== "X" || !by[e.name] || !mainTids.has(e.pid + ":" + e.tid)) continue;
+    const ms = (e.dur ?? 0) / 1000;
+    const row = by[e.name];
+    row.count++;
+    row.ms += ms;
+    row.max = Math.max(row.max, ms);
+    if (e.name === "Layout") {
+      const b = e.args?.beginData ?? {};
+      layout.dirty += b.dirtyObjects ?? 0;
+      layout.total += b.totalObjects ?? 0;
+      if (b.partialLayout) layout.partial++;
+      if (ms >= 5) layout.over5ms.push({ ms: Math.round(ms), dirty: b.dirtyObjects ?? 0, total: b.totalObjects ?? 0, partial: b.partialLayout ? 1 : 0 });
+    }
+    if (e.name === "UpdateLayoutTree") styleElements += e.args?.elementCount ?? 0;
+  }
+  for (const r of Object.values(by)) {
+    r.ms = Math.round(r.ms);
+    r.max = Math.round(r.max);
+  }
+  layout.over5ms.sort((a, b) => b.ms - a.ms);
+  return { threads: mainTids.size, by, layout: { ...layout, over5ms: layout.over5ms.slice(0, 10) }, styleElements };
+}
+
+/** Records a DevTools trace of the timeline while `work` runs and returns `summarizeTrace` of it (events are summed as they arrive, not kept). */
+async function traceWhile(d, work) {
+  const events = [];
+  const onData = (p) => { for (const e of p.value ?? []) if (e.ph === "M" || (e.ph === "X" && (e.dur ?? 0) >= 100)) events.push(e); };
+  d.session.on("Tracing.dataCollected", onData);
+  const complete = new Promise((resolve) => d.session.on("Tracing.tracingComplete", resolve));
+  await d.session.send("Tracing.start", { traceConfig: { recordMode: "recordContinuously", includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] }, transferMode: "ReportEvents" });
+  let result;
+  try {
+    result = await work();
+  } finally {
+    await d.session.send("Tracing.end");
+    await complete;
+    d.session.off("Tracing.dataCollected", onData);
+  }
+  return { result, trace: summarizeTrace(events) };
+}
+
 export function median(xs) {
   return pct(xs, 50);
 }
@@ -246,6 +301,7 @@ function parseArgs(argv) {
     holdSecs: Number(get("--hold-secs", 0)),
     visibleSecs: Number(get("--visible-secs", 0)),
     heldSecs: Number(get("--held-secs", 0)),
+    trace: argv.includes("--trace"),
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
   };
@@ -383,7 +439,13 @@ async function holdTrial(d, args) {
         const guard = async () => {
           if (await d.eval(`window.__typeLab.idleFor(5000)`)) throw new Error("the panes went idle for 5000 ms: typing stopped, this run is not valid");
         };
-        const held = await typeHeld(io, { sel, windowSecs: args.heldSecs, guard });
+        let held;
+        if (args.trace) {
+          const t = await traceWhile(d, () => typeHeld(io, { sel, windowSecs: args.heldSecs, guard }));
+          held = t.result;
+          out.trace = t.trace;
+          console.log(`  held trace: main thread ${JSON.stringify(t.trace.by)}; layout laid out ${t.trace.layout.dirty} of ${t.trace.layout.total} objects, ${t.trace.layout.partial} of ${t.trace.by.Layout.count} partial; style recalculated ${t.trace.styleElements} elements`);
+        } else held = await typeHeld(io, { sel, windowSecs: args.heldSecs, guard });
         const shot = join(args.out, `held-${Date.now()}.png`);
         const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });
         writeFileSync(shot, Buffer.from(data, "base64"));
