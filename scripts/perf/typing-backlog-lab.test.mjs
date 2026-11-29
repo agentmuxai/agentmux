@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, summarizeTyping } from "./typing-backlog-lab.mjs";
+import { median, summarizeBusy, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -50,4 +50,24 @@ test("keeps the phases apart, and an empty phase is zeros, not an error", () => 
 test("median of nothing is null, of some is a middle value", () => {
   assert.equal(median([]), null);
   assert.equal(median([5, 1, 9]), 5);
+});
+
+
+test("busy summary: valid only when nearly every key saw nearly every pane busy and no 5 s stretch was quiet", () => {
+  const keysBusy = Array.from({ length: 10 }, (_, i) => ({ phase: "visible", t: i * 200, busy: 6, total: 6 }));
+  const samples = Array.from({ length: 10 }, (_, i) => ({ phase: "visible", t: i * 500, busy: 6, total: 6 }));
+  assert.deepEqual(summarizeBusy({ keysBusy, samples }, "visible", 90), { busyMedian: 100, busyP10: 100, quietGapMax: 0, valid: 1 });
+  const half = keysBusy.map((k) => ({ ...k, busy: 3 }));
+  assert.equal(summarizeBusy({ keysBusy: half, samples }, "visible", 90).valid, 0); // half busy is not enough for the visible-tab bar
+  assert.equal(summarizeBusy({ keysBusy: half, samples }, "visible", 50).valid, 1); // but is for the lower bar
+  const quiet = Array.from({ length: 14 }, (_, i) => ({ phase: "visible", t: i * 500, busy: 0, total: 6 }));
+  assert.equal(summarizeBusy({ keysBusy, samples: quiet }, "visible", 90).valid, 0); // 6.5 s with no pane busy
+  assert.equal(summarizeBusy({ keysBusy: [], samples: [] }, "visible", 90).valid, 0); // no keystroke recorded
+});
+
+test("the table averages only the valid runs and says how many there were", () => {
+  const row = (delayP95, valid) => ({ visible: { delayP95, valid, busyMedian: valid ? 100 : 10 } });
+  const rows = tableOf({ before: [row(10, 1), row(30, 1), row(999, 0)], after: [row(5, 0)] });
+  assert.deepEqual(rows["before visible"], { runs: 3, valid: 2, delayP95: 10, busyMedian: 100 });
+  assert.deepEqual(rows["after visible"], { runs: 1, valid: 0, delayP95: null, busyMedian: null });
 });

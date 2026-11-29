@@ -38,6 +38,8 @@ import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-clic
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const KEY_EVERY_MS = 50;
+/** The held-pane trial types at a human pace: five keys a second. */
+const HUMAN_KEY_EVERY_MS = 200;
 
 /** Installed before the page's own scripts on every load: records what typing is judged by. */
 export const INIT = `(() => {
@@ -59,7 +61,35 @@ export const INIT = `(() => {
     return warn(...a);
   };
   lab.setPhase = (p) => { lab.phase = p; };
-  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 } });
+  // Busy sampler: a pane is busy when its DOM changed (outside the composer) in the last 500 ms.
+  lab.last = {}; lab.els = {}; lab.watched = []; lab.keysBusy = []; lab.samples = [];
+  const busyNow = () => { const t = performance.now(); return lab.watched.filter((id) => t - (lab.last[id] ?? -1e9) < 500).length; };
+  lab.quiet = (ms) => { const t = performance.now(); return lab.watched.filter((id) => t - (lab.last[id] ?? -1e9) >= ms); };
+  lab.busyNow = busyNow;
+  lab.idleFor = (ms) => { const t = performance.now(); const recent = lab.samples.filter((x) => t - x.t <= ms); return recent.length >= 2 && recent.every((x) => x.busy * 2 < x.total); };
+  lab.watch = (ids) => {
+    lab.watched = ids;
+    const attach = () => {
+      for (const id of ids) {
+        const el = document.querySelector('[data-role="pane"][data-blockid="' + id + '"]');
+        if (!el || lab.els[id] === el) continue;
+        lab.els[id] = el;
+        new MutationObserver((muts) => {
+          for (const m of muts) {
+            const node = m.target.nodeType === 1 ? m.target : m.target.parentElement;
+            if (node && node.closest && node.closest(".agent-input")) continue;
+            lab.last[id] = performance.now();
+            break;
+          }
+        }).observe(el, { childList: true, subtree: true, characterData: true });
+      }
+    };
+    attach();
+    setInterval(attach, 500);
+    setInterval(() => lab.samples.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), 500);
+    window.addEventListener("keydown", () => lab.keysBusy.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), true);
+  };
+  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 }, keysBusy: lab.keysBusy, samples: lab.samples });
   lab.keysTyped = { load: 0, steady: 0 };
 })()`;
 
@@ -89,6 +119,29 @@ export function summarizeTyping(raw, phase) {
   };
 }
 
+/** Busy panes' share of the watched ones, per keystroke (percent), and the longest stretch with no pane busy (ms). A phase is valid when the median keystroke saw at least half busy and no 5 s stretch was quiet. */
+export const MIN_BUSY_MEDIAN = 50;
+/** The visible-tab trial (all panes side by side on the typed pane's tab): nearly all busy at nearly every key. */
+export const MIN_BUSY_MEDIAN_VISIBLE = 90;
+export const MAX_QUIET_GAP_MS = 5000;
+export function summarizeBusy(raw, phase, minMedian = MIN_BUSY_MEDIAN) {
+  const keys = (raw.keysBusy ?? []).filter((k) => k.phase === phase);
+  const share = keys.map((k) => (k.total > 0 ? (100 * k.busy) / k.total : 0));
+  const samples = (raw.samples ?? []).filter((x) => x.phase === phase).sort((a, b) => a.t - b.t);
+  let gap = 0;
+  let from = null;
+  for (const x of samples) {
+    if (x.busy === 0) {
+      from ??= x.t;
+      gap = Math.max(gap, x.t - from);
+    } else from = null;
+  }
+  const busyMedian = pct(share, 50) ?? 0;
+  const busyP10 = pct(share, 10) ?? 0;
+  const valid = keys.length > 0 && busyMedian >= minMedian && gap < MAX_QUIET_GAP_MS ? 1 : 0;
+  return { busyMedian, busyP10, quietGapMax: Math.round(gap), valid };
+}
+
 export function median(xs) {
   return pct(xs, 50);
 }
@@ -109,11 +162,13 @@ function parseArgs(argv) {
     loadSecs: Number(get("--load-secs", 20)),
     steadySecs: Number(get("--steady-secs", 10)),
     holdSecs: Number(get("--hold-secs", 0)),
+    visibleSecs: Number(get("--visible-secs", 0)),
     revealSecs: Number(get("--reveal-secs", 15)),
   };
 }
 
-async function typeFor(d, blockId, secs) {
+/** `idleAbort` (ms): stop typing, with an error, when no more than half the watched panes were busy for that long. */
+async function typeFor(d, blockId, secs, keyEveryMs = KEY_EVERY_MS, idleAbort = 0) {
   const sel = `[data-role="pane"][data-blockid="${blockId}"] .agent-input`;
   for (let waited = 0; !(await d.eval(`!!document.querySelector(${JSON.stringify(sel)})`)); waited += 250) {
     if (waited > 60000) throw new Error("the first pane's composer never appeared");
@@ -128,7 +183,10 @@ async function typeFor(d, blockId, secs) {
     await d.session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base, text: key, unmodifiedText: key });
     await d.session.send("Input.dispatchKeyEvent", { type: "char", key, code: base.code, text: key, unmodifiedText: key });
     await d.session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
-    await sleep(KEY_EVERY_MS);
+    await sleep(keyEveryMs);
+    if (idleAbort > 0 && n % 5 === 0 && (await d.eval(`window.__typeLab.idleFor(${idleAbort})`))) {
+      throw new Error(`the panes went idle for ${idleAbort} ms: typing stopped, this run is not valid`);
+    }
   }
   await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
   return n;
@@ -152,13 +210,20 @@ async function trial(d, args, panes) {
   return { keys: { load: keysLoad, steady: keysSteady }, load: summarizeTyping(raw, "load"), steady: summarizeTyping(raw, "steady") };
 }
 
-/** The held-pane trial (see the header): hidden tabs stream while one pane is typed into, then a hidden tab is revealed. */
+/**
+ * The held-pane trial (see the header): every pane streams all the time, the shown tab's and the hidden tabs', the typed pane included.
+ * A pane whose turn went quiet is sent the next message at once (the streamer), so there is no burst and then quiet. Typing starts only
+ * once half the panes are busy, runs at five keys a second for the whole phase, and each keystroke records how many panes were busy.
+ * Then a hidden tab is shown (the streamer still running) and a key is typed into it.
+ */
 async function holdTrial(d, args) {
   const tabs = [...new Set(d.agents.map((a) => a.tabId))];
-  if (tabs.length < 2) throw new Error("the held-pane trial needs agents on at least two tabs");
+  const visible = args.visibleSecs > 0;
+  if (!visible && tabs.length < 2) throw new Error("the held-pane trial needs agents on at least two tabs");
   const shown = d.agents.find((a) => a.tabId === tabs[0]);
-  const hidden = d.agents.filter((a) => a.tabId !== tabs[0]);
-  const reveal = d.agents.find((a) => a.tabId === tabs[1]);
+  const reveal = visible ? undefined : d.agents.find((a) => a.tabId === tabs[1]);
+  const need = visible ? Math.ceil((MIN_BUSY_MEDIAN_VISIBLE / 100) * d.agents.length) : Math.ceil(d.agents.length / 2);
+  const all = d.agents.map((a) => a.blockId);
   await d.session.send("Page.enable");
   const { identifier } = await d.session.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT });
   await d.eval(`location.reload()`).catch(() => {});
@@ -166,36 +231,69 @@ async function holdTrial(d, args) {
   await d.reconnect();
   await pageReady(d);
   await d.eval(`document.querySelector('.tab[data-tab-id="${tabs[0]}"]').click()`);
-  await sleep(20000);
-  await d.eval(`window.__typeLab.setPhase("hold")`);
-  let typing = true;
+  await sleep(2000);
+  await d.eval(`window.__typeLab.watch(${JSON.stringify(all)})`);
+  const lastSent = {};
+  let streaming = true;
   const streamer = (async () => {
-    while (typing) {
-      await d.send(hidden.map((a) => a.blockId), { staggerMs: 200 }).catch(() => {});
-      await sleep(12000);
+    while (streaming) {
+      const quiet = await d.eval(`window.__typeLab.quiet(2500)`).catch(() => []);
+      const due = quiet.filter((id) => Date.now() - (lastSent[id] ?? 0) > 6000);
+      for (const id of due) lastSent[id] = Date.now();
+      if (due.length) await d.send(due, { staggerMs: 100 }).catch(() => {});
+      await sleep(500);
     }
   })();
-  const keysHold = await typeFor(d, shown.blockId, args.holdSecs);
-  typing = false;
-  await d.eval(`window.__typeLab.setPhase("reveal")`);
-  const pill = `.tab[data-tab-id="${tabs[1]}"]`;
-  const where = await d.eval(`(() => { const r = document.querySelector(${JSON.stringify(pill)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-  await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
-  await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1 });
-  await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1 });
-  const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs);
-  await streamer;
-  const raw = await d.eval(`window.__typeLab.read()`);
-  await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
-  return { keys: { hold: keysHold, reveal: keysReveal }, hold: summarizeTyping(raw, "hold"), reveal: summarizeTyping(raw, "reveal") };
+  try {
+    // The precondition: typing waits until at least half the panes are busy, and the run fails if they never are.
+    let steady = 0;
+    for (let waited = 0; steady < 3; waited += 500) {
+      if (waited > 60000) throw new Error("fewer than half the panes were busy after 60 s: the stream did not start, no typing was done");
+      const busy = await d.eval(`window.__typeLab.busyNow()`);
+      steady = busy >= need ? steady + 1 : 0;
+      await sleep(500);
+    }
+    if (visible) {
+      await d.eval(`window.__typeLab.setPhase("visible")`);
+      const keys = await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000);
+      const raw = await d.eval(`window.__typeLab.read()`);
+      return { keys: { visible: keys }, visible: { ...summarizeTyping(raw, "visible"), ...summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE) } };
+    }
+    await d.eval(`window.__typeLab.setPhase("hold")`);
+    const keysHold = await typeFor(d, shown.blockId, args.holdSecs, HUMAN_KEY_EVERY_MS, 5000);
+    await d.eval(`window.__typeLab.setPhase("reveal")`);
+    const pill = `.tab[data-tab-id="${tabs[1]}"]`;
+    const where = await d.eval(`(() => { const r = document.querySelector(${JSON.stringify(pill)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
+    await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1 });
+    await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1 });
+    const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs, HUMAN_KEY_EVERY_MS, 5000);
+    const raw = await d.eval(`window.__typeLab.read()`);
+    return {
+      keys: { hold: keysHold, reveal: keysReveal },
+      hold: { ...summarizeTyping(raw, "hold"), ...summarizeBusy(raw, "hold") },
+      reveal: { ...summarizeTyping(raw, "reveal"), ...summarizeBusy(raw, "reveal") },
+    };
+  } finally {
+    streaming = false;
+    await streamer;
+    await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
+  }
 }
 
-function tableOf(results) {
+/** One row per variant and phase: the median over the runs whose phase was valid (busy panes at the keystrokes); `runs` and `valid` count them. */
+export function tableOf(results) {
   const rows = {};
   for (const [variant, trials] of Object.entries(results)) {
-    for (const phase of ["load", "steady", "hold", "reveal"].filter((p) => trials[0][p])) {
-      const cols = Object.keys(trials[0][phase]);
-      rows[`${variant} ${phase}`] = Object.fromEntries(cols.map((c) => [c, median(trials.map((t) => t[phase][c]))]));
+    for (const phase of ["load", "steady", "visible", "hold", "reveal"].filter((p) => trials[0][p])) {
+      const cols = Object.keys(trials[0][phase]).filter((c) => c !== "valid");
+      const checked = "valid" in trials[0][phase];
+      const used = checked ? trials.filter((t) => t[phase].valid === 1) : trials;
+      rows[`${variant} ${phase}`] = {
+        runs: trials.length,
+        ...(checked ? { valid: used.length } : {}),
+        ...Object.fromEntries(cols.map((c) => [c, used.length ? median(used.map((t) => t[phase][c])) : null])),
+      };
     }
   }
   return rows;
@@ -215,7 +313,7 @@ async function main() {
   await pageReady(d);
   await d.setupAccount();
   await pageReady(d);
-  await d.build(args.holdSecs > 0 ? layoutFor(args.agents) : [args.agents]);
+  await d.build(args.holdSecs > 0 && !(args.visibleSecs > 0) ? layoutFor(args.agents) : [args.agents]);
   console.log(`dev build on port ${port}, ${d.agents.length} agents`);
   await fillTranscripts(d, args.lines);
   const panes = [...d.agents];
@@ -235,9 +333,9 @@ async function main() {
     for (const variant of variants) {
       await setVariant(variant);
       if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames");
-      const t = args.holdSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
+      const t = args.holdSecs > 0 || args.visibleSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
       (results[variant] ??= []).push(t);
-      console.log(variant, JSON.stringify(args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
+      console.log(variant, JSON.stringify(args.visibleSecs > 0 ? { visible: t.visible } : args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
       writeFileSync(join(args.out, "typing-backlog-lab.json"), JSON.stringify({ args, port, results }, null, 1));
     }
     const table = tableOf(results);
