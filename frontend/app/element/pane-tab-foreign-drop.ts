@@ -125,6 +125,10 @@ export function foreignDropHighlightFor(strip: HTMLElement): HTMLElement {
     return strip.closest<HTMLElement>(PANE_HEADER_SELECTOR) ?? strip;
 }
 
+/** Whether `p` is inside `r`, edges included. */
+const pointerInRect = (p: { x: number; y: number }, r: { left: number; top: number; right: number; bottom: number }): boolean =>
+    p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+
 type PillArgs = {
     source: { data: Record<string | symbol, unknown> };
     location: { current: { input: { clientX: number; clientY: number } } };
@@ -176,8 +180,9 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
         zone = zoneOf(input);
         // Another pane takes the tab, or a drop is shown for it: its own place no longer offers the tear-off.
         if (zone.kind !== "none") tabTearOffShown();
-        // The header glows where the pill would join, and nowhere else.
-        if (zone.kind === "join") {
+        // The header flashes only while the pointer is over the header (the tab's own place). Over the body the
+        // guides are the feedback, and a join there (the middle of the body) shows no flash.
+        if (zone.kind === "join" && (!input.hasBody || pointerInRect(input.pointer, input.headerRect))) {
             if (!hover.hovering()) hover.begin(args.source);
         } else if (hover.hovering()) {
             hover.end();

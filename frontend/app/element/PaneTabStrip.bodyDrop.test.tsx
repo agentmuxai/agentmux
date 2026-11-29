@@ -270,17 +270,32 @@ describe("PaneTabStrip bodyDrop", () => {
         expect(ghostCalls).toHaveLength(2);
     });
 
-    it("moving from the edge to the middle takes the ghost down and glows the header", () => {
+    it("moving from the edge to the middle of the body takes the ghost down and does not flash the header", () => {
         const { config, header } = renderPane();
         zone.current = { kind: "place", direction: 2, side: "left" };
         config.onDragEnter(pill());
 
         zone.current = { kind: "join" };
         later();
-        config.onDrag(pill());
+        config.onDrag(pill()); // the pointer is at y 300: over the body, the header's box is elsewhere
 
         expect(clearCalls).toHaveLength(1);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+    });
+
+    it("flashes the header only while the pointer is over the header", () => {
+        const { config, header } = renderPane();
+        // The header's box is where the pointer is (x 40, y 300): the tab's own place.
+        header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
+        zone.current = { kind: "join" };
+        config.onDragEnter(pill());
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+
+        // The pointer leaves the header for the body: the flash ends, and the join (the middle of the body) shows none.
+        header.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40, x: 0, y: 0, toJSON: () => ({}) });
+        later();
+        config.onDrag(pill());
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
     });
 
     it("leaving takes the ghost and the overlay down", () => {
