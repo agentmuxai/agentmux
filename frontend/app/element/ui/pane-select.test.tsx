@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushStaged } from "./outside";
 import { DRAG_SLOP_PX, installPaneSelectGuard, OFF_ATTR, OWNER_ATTR, paneOf } from "./pane-select";
 
 let uninstall: () => void;
@@ -52,6 +53,10 @@ function key(target: Element, init: KeyboardEventInit): KeyboardEvent {
 const settle = () => new Promise<void>((r) => setTimeout(r, 0));
 
 beforeEach(() => {
+    // The guard switches the roots outside the pane a few per frame, and stops a frame early once it has spent
+    // STAGE_BUDGET_MS (outside.ts). On a loaded machine that budget can trip after the first root, which left the others
+    // marked when a test looked: the clock is held, so every test sees the same frame, whatever the machine is doing.
+    vi.spyOn(performance, "now").mockReturnValue(0);
     mount();
     window.getSelection()?.removeAllRanges();
     uninstall = installPaneSelectGuard(window);
@@ -59,6 +64,9 @@ beforeEach(() => {
 
 afterEach(() => {
     uninstall();
+    // Nothing staged by this test may wait for the next one (the staging is module state).
+    flushStaged();
+    vi.mocked(performance.now).mockRestore();
     document.body.innerHTML = "";
 });
 
