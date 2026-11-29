@@ -323,11 +323,17 @@ impl FileStore {
     /// file back to nothing when it can; returns whether it ran to the end (a
     /// busy store lets it stop early, and the next call finishes). An in-memory
     /// store has no file: it uses its own connection.
+    ///
+    /// It waits for the background checkpoint's pass to end and keeps the next one
+    /// from starting: SQLite runs one checkpoint of a database at a time and refuses
+    /// a second at once, without waiting, so a truncate made during that pass
+    /// would copy nothing back and report busy.
     pub fn checkpoint_truncate_apart(&self) -> Result<bool, StoreError> {
         let Some(readers) = self.readers.as_ref() else {
             self.checkpoint()?;
             return Ok(true);
         };
+        let _turn = self.checkpointer.as_ref().map(|c| c.hold_pass());
         let conn = Connection::open(&readers.path)?;
         conn.execute_batch(&format!(
             "PRAGMA busy_timeout=5000; {} {}",
