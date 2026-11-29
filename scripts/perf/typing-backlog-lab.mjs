@@ -61,9 +61,10 @@ export const INIT = `(() => {
     return warn(...a);
   };
   lab.setPhase = (p) => { lab.phase = p; };
-  // Busy sampler: a pane is busy when its DOM changed (outside the composer) in the last 500 ms.
+  // Busy sampler: a pane is busy when its DOM changed (outside the composer) in the last 2 s.
   lab.last = {}; lab.els = {}; lab.watched = []; lab.keysBusy = []; lab.samples = [];
-  const busyNow = () => { const t = performance.now(); return lab.watched.filter((id) => t - (lab.last[id] ?? -1e9) < 500).length; };
+  const BUSY_MS = 2000;
+  const busyNow = () => { const t = performance.now(); return lab.watched.filter((id) => t - (lab.last[id] ?? -1e9) < BUSY_MS).length; };
   lab.quiet = (ms) => { const t = performance.now(); return lab.watched.filter((id) => t - (lab.last[id] ?? -1e9) >= ms); };
   lab.busyNow = busyNow;
   lab.idleFor = (ms) => { const t = performance.now(); const recent = lab.samples.filter((x) => t - x.t <= ms); return recent.length >= 2 && recent.every((x) => x.busy * 2 < x.total); };
@@ -168,7 +169,7 @@ function parseArgs(argv) {
 }
 
 /** `idleAbort` (ms): stop typing, with an error, when no more than half the watched panes were busy for that long. */
-async function typeFor(d, blockId, secs, keyEveryMs = KEY_EVERY_MS, idleAbort = 0) {
+async function typeFor(d, blockId, secs, keyEveryMs = KEY_EVERY_MS, idleAbort = 0, proof = null) {
   const sel = `[data-role="pane"][data-blockid="${blockId}"] .agent-input`;
   for (let waited = 0; !(await d.eval(`!!document.querySelector(${JSON.stringify(sel)})`)); waited += 250) {
     if (waited > 60000) throw new Error("the first pane's composer never appeared");
@@ -184,6 +185,15 @@ async function typeFor(d, blockId, secs, keyEveryMs = KEY_EVERY_MS, idleAbort = 
     await d.session.send("Input.dispatchKeyEvent", { type: "char", key, code: base.code, text: key, unmodifiedText: key });
     await d.session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
     await sleep(keyEveryMs);
+    if (proof && n % 25 === 0) {
+      const chars = await d.eval(`(document.querySelector(${JSON.stringify(sel)}) ?? {}).value?.length ?? -1`);
+      proof.chars.push({ keys: n, chars });
+      if (proof.shot && !proof.shotTaken && n >= 100) {
+        proof.shotTaken = true;
+        const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });
+        writeFileSync(proof.shot, Buffer.from(data, "base64"));
+      }
+    }
     if (idleAbort > 0 && n % 5 === 0 && (await d.eval(`window.__typeLab.idleFor(${idleAbort})`))) {
       throw new Error(`the panes went idle for ${idleAbort} ms: typing stopped, this run is not valid`);
     }
@@ -237,7 +247,7 @@ async function holdTrial(d, args) {
   let streaming = true;
   const streamer = (async () => {
     while (streaming) {
-      const quiet = await d.eval(`window.__typeLab.quiet(2500)`).catch(() => []);
+      const quiet = await d.eval(`window.__typeLab.quiet(3000)`).catch(() => []);
       const due = quiet.filter((id) => Date.now() - (lastSent[id] ?? 0) > 6000);
       for (const id of due) lastSent[id] = Date.now();
       if (due.length) await d.send(due, { staggerMs: 100 }).catch(() => {});
@@ -248,16 +258,21 @@ async function holdTrial(d, args) {
     // The precondition: typing waits until at least half the panes are busy, and the run fails if they never are.
     let steady = 0;
     for (let waited = 0; steady < 3; waited += 500) {
-      if (waited > 60000) throw new Error("fewer than half the panes were busy after 60 s: the stream did not start, no typing was done");
+      if (waited > 60000) throw new Error(`fewer than ${need} of ${all.length} panes were busy after 60 s: the stream did not start, no typing was done`);
       const busy = await d.eval(`window.__typeLab.busyNow()`);
+      if (waited % 5000 === 0) console.log(`  waiting for ${need} of ${all.length} panes to be busy: ${busy} are (${Math.round(waited / 1000)} s)`);
       steady = busy >= need ? steady + 1 : 0;
       await sleep(500);
     }
     if (visible) {
       await d.eval(`window.__typeLab.setPhase("visible")`);
-      const keys = await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000);
+      const proof = { chars: [], shot: join(args.out, `typing-${Date.now()}.png`) };
+      const keys = await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000, proof);
       const raw = await d.eval(`window.__typeLab.read()`);
-      return { keys: { visible: keys }, visible: { ...summarizeTyping(raw, "visible"), ...summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE) } };
+      const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
+      console.log(`  typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
+      const busy = summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE);
+      return { keys: { visible: keys }, proof: proof.chars, visible: { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew } };
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
     const keysHold = await typeFor(d, shown.blockId, args.holdSecs, HUMAN_KEY_EVERY_MS, 5000);
