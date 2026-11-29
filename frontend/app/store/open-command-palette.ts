@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { markStart } from "@/perf/marks";
+import { INSTANT_FIRST_PAINT_MS, INSTANT_WORST_FRAME_MS, startInstant } from "@/perf/instant-path";
+import { paletteStats } from "@/app/store/palette-stats";
 import { modalsModel, openModal } from "./modalmodel";
 
 // Opens the command palette. The palette reads the command registry and keymodel, which open it in turn; loading it
@@ -51,7 +52,15 @@ function toggle({ CommandPaletteModal, dismissAnchoredPopovers }: PaletteCode): 
 
 /** Returns nothing to wait for when the palette's code is loaded; the load's promise when it is not yet. */
 export function openCommandPalette(): void | Promise<void> {
-    markStart("palette-open");
-    if (code) return toggle(code);
-    return preloadCommandPalette().then(() => toggle(code!));
+    // From the key to the frame that shows the palette (or shows it gone): a line in the log for each, over its budget a warning.
+    const action = code && modalsModel.isModalOpen(code.CommandPaletteModal) ? "close" : "open";
+    const timing = startInstant("palette", action, { firstPaintMs: INSTANT_FIRST_PAINT_MS, worstFrameMs: INSTANT_WORST_FRAME_MS }, { extra: () => ({ items: paletteStats.items }) });
+    if (code) {
+        toggle(code);
+        return timing.handlerDone();
+    }
+    return preloadCommandPalette().then(() => {
+        toggle(code!);
+        timing.handlerDone();
+    });
 }

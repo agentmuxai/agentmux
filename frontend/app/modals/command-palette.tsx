@@ -13,13 +13,13 @@ import { isKeyFor } from "@/app/keybindings";
 import { SearchIcon } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { Modal } from "@/element/modal";
-import { searchCommands } from "./command-palette-search";
+import { createCommandSearch } from "./command-palette-search";
 import { usePaletteAgents } from "./palette-agents";
 import { arrangeRecent, paletteRows, paletteSegments, sortCommands, type PaletteRowModel } from "./palette-groups";
-import { afterNextPaint } from "./palette-after-paint";
 import { watchCutLabels } from "./palette-cut-labels";
 import { PaletteRow } from "./palette-row";
-import { markEnd, markStart } from "@/perf/marks";
+import { afterPaint, startInstant, INSTANT_FIRST_PAINT_MS, INSTANT_WORST_FRAME_MS } from "@/perf/instant-path";
+import { paletteStats } from "@/app/store/palette-stats";
 import { batch, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import "./command-palette.scss";
 
@@ -47,15 +47,17 @@ function selectionAfterKey(key: string, i: number, last: number, page: number): 
     }
 }
 
-/** How many rows the list shows at once, for PageUp and PageDown (at least 1). */
+/** How many rows the list shows at once, for PageUp and PageDown (at least 1). Read from the layout: only for those two keys. */
 function rowsPerPage(list: HTMLElement): number {
     const row = list.querySelector<HTMLElement>(".command-palette-item");
+    // instant-path: allow a page key needs the row height, and only PageUp and PageDown ask
     return row && row.offsetHeight > 0 ? Math.max(1, Math.floor(list.clientHeight / row.offsetHeight) - 1) : 8;
 }
 
 /** After a key move: the selected row in view (the first row: the list's top, padding included). */
 function keepRowInView(list: HTMLElement, idx: number) {
     if (idx === 0) list.scrollTop = 0;
+    // instant-path: allow the selected row must be shown: the one read an arrow key makes
     else list.querySelector(".command-palette-item.selected")?.scrollIntoView?.({ block: "nearest" });
 }
 
@@ -67,30 +69,19 @@ function keyIntent(e: KeyboardEvent, i: number, last: number, list: HTMLElement)
     if (e.isComposing || e.keyCode === 229) return null;
     // The key that opens the palette closes it (R20). The window's own keys are off while it is open.
     if (isKeyFor(e, "view:command-palette")) return { kind: "close" };
-    const to = selectionAfterKey(e.key, i, last, rowsPerPage(list));
+    const to = selectionAfterKey(e.key, i, last, e.key === "PageDown" || e.key === "PageUp" ? rowsPerPage(list) : 1);
     if (to != null) return { kind: "move", to };
     return e.key === "Enter" ? { kind: "run", forceNew: e.shiftKey } : null;
 }
 
-/** The palette's budgets: a press to the painted palette, and a typed character to its rows (script time). */
-const OPEN_BUDGET_MS = 50;
-const KEYSTROKE_BUDGET_MS = 16;
+/** A typed character's budget: its rows drawn within this of the key, and no frame over the worst-frame number after it. */
+const KEYSTROKE_BUDGET = { firstPaintMs: INSTANT_FIRST_PAINT_MS / 2, worstFrameMs: INSTANT_WORST_FRAME_MS };
 
-/** The measures are in the performance panel and the HUD; one over its budget is also a line in the log. */
-function reportOver(name: string, ms: number | null, budget: number): void {
-    if (ms != null && ms > budget) console.warn(`[perf] ${name} ${ms.toFixed(1)}ms, over its ${budget}ms budget`);
-}
-
-/** From the press that asked for the palette to the frame that shows it: the first frame after this task, which a timer queued from the frame callback follows. */
-function markOpenPainted(): void {
-    requestAnimationFrame(() => setTimeout(() => reportOver("palette-open", markEnd("palette-open", "painted"), OPEN_BUDGET_MS), 0));
-}
-
-/** The script time of `typed`, from the typed character to the rows it leaves (they are in the document when it returns). */
+/** A typed character, from the key to the frame that draws its rows: a line in the log only when over the budget. */
 function timeKeystroke(typed: () => void): void {
-    markStart("palette-keystroke");
+    const timing = startInstant("palette", "keystroke", KEYSTROKE_BUDGET, { quiet: true, extra: () => ({ items: paletteStats.items, matches: paletteStats.matches }) });
     typed();
-    reportOver("palette-keystroke", markEnd("palette-keystroke", "rows"), KEYSTROKE_BUDGET_MS);
+    timing.handlerDone();
 }
 
 /** A typed character: the new query, the first row selected and shown, and the rows built again from the first chunk. */
@@ -109,10 +100,14 @@ function applyQuery(
     });
 }
 
-/** Runs what the person picked: remembered as recently used (R29), and run after the palette has closed so it doesn't interfere. */
+/**
+ * Runs what the person picked: remembered as recently used (R29), and run after the frame that shows the palette gone.
+ * The palette's close releases the page and returns the caret after that frame too, and it asked for it first, so the
+ * command finds the page live and nothing has moved the caret under it.
+ */
 function runPicked(cmd: CommandEntry, forceNew: boolean): void {
     rememberCommand(cmd.id);
-    setTimeout(() => void Promise.resolve(cmd.execute({ forceNew })), 0);
+    afterPaint(() => void Promise.resolve(cmd.execute({ forceNew })));
 }
 
 /** What the palette lists for `query`, and which row is selected (held to the list when it shrinks). */
@@ -124,12 +119,17 @@ function usePaletteResults(query: () => string, selectedIdx: () => number) {
     const available = createMemo(() =>
         sortCommands([...commandRegistry.all(), ...agents()].filter((c) => !c.hidden && isCommandAvailable(c)))
     );
+    // The search of this list: its fuzzy index is built once, the first time a typo needs it, not on every keystroke.
+    const search = createMemo(() => createCommandSearch(available()));
     const arranged = createMemo(() => {
         const q = query().trim();
         // Browsing, unfiltered: category+label order. Ranked while actively searching: the exact command first, then
         // commands containing what was typed (category+label order among equals); fuzzy only for a typo. See
         // command-palette-search.ts. Either way the ones the person ran from here lead (R30).
-        return arrangeRecent(q ? searchCommands(available(), q) : available(), recentCommandIds(), q !== "");
+        const found = arrangeRecent(q ? search()(q) : available(), recentCommandIds(), q !== "");
+        paletteStats.items = available().length;
+        paletteStats.matches = found.cmds.length;
+        return found;
     });
     const filtered = () => arranged().cmds;
     const clampedIdx = createMemo(() => Math.min(selectedIdx(), Math.max(filtered().length - 1, 0)));
@@ -159,7 +159,7 @@ function useBuiltRows(rows: () => PaletteRowModel[]) {
     let cancel: (() => void) | undefined;
     const grow = (): void => {
         if (cancel || built() >= rows().length) return;
-        cancel = afterNextPaint(() => {
+        cancel = afterPaint(() => {
             cancel = undefined;
             setBuilt(built() + ROW_CHUNK);
             grow();
@@ -265,7 +265,6 @@ const CommandPaletteModal = (props: ModalCloseProps): JSX.Element => {
         // (the search input). Keep a defensive explicit focus() in case
         // the order of focusable elements ever changes.
         queueMicrotask(() => inputRef?.focus());
-        markOpenPainted();
     });
 
     onCleanup(() => {
@@ -306,6 +305,7 @@ const CommandPaletteModal = (props: ModalCloseProps): JSX.Element => {
             onClose={close}
             placement="dropdown"
             backdrop="none"
+            paintFirst
             panelClass="command-palette-panel"
             ariaLabel="Command palette"
         >
