@@ -4,6 +4,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::backend::history::record::AgentRecords;
 use crate::backend::continuity_segments::{record_end, record_session, record_start, EndReason, Rung, Start};
 
 const UID: &str = "uid-prov";
@@ -416,4 +417,99 @@ fn the_sweep_removes_a_deleted_agents_session_after_the_proof_and_still_imports_
     assert_eq!((r.ended, r.removed_files, r.failed), (1, 1, 0));
     assert!(r.imported_records > 0, "what the store lacked is kept in the agent's own zone");
     assert!(!e.file(SID1).exists());
+}
+
+fn orphan_sweep(e: &Env, days: u32, at: i64) -> Report {
+    let records = AgentRecords::new(None);
+    orphans::sweep_orphans(&e.fs, &e.roots, &on(days), at, &e.admit, &records)
+}
+
+#[test]
+fn a_session_file_no_segment_names_is_ended_when_the_store_says_whose_it_is() {
+    let e = Env::new();
+    e.put(SID1, "from before the segment log");
+    e.put(SID2, "the agent's newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "from before the segment log");
+    e.store(&zone, SID2, "the agent's newest");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.orphans, r.unattributed, r.ambiguous, r.ended, r.removed_files, r.failed), (2, 0, 0, 2, 2, 0));
+    assert!(!e.file(SID1).exists() && !e.file(SID2).exists(), "idle for the limit: both end");
+}
+
+#[test]
+fn the_newest_session_of_an_agent_waits_for_the_idle_limit_and_an_older_one_does_not() {
+    let e = Env::new();
+    e.put(SID1, "older");
+    e.put(SID2, "newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    let r = orphan_sweep(&e, 7, now() + 2 * DAY_MS);
+    assert_eq!((r.orphans, r.removed_files, r.failed), (2, 1, 0));
+    assert!(!e.file(SID1).exists(), "the older session ended");
+    assert!(e.file(SID2).exists(), "the newest is the one the agent may be in: it waits for the idle limit");
+}
+
+#[test]
+fn a_session_file_the_store_holds_no_line_of_is_left_alone_and_counted() {
+    let e = Env::new();
+    e.put(SID1, "nobody's");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.orphans, r.unattributed, r.ended, r.removed_files, r.imported_records), (1, 1, 0, 0, 0));
+    assert!(e.file(SID1).exists());
+}
+
+#[test]
+fn a_session_two_agents_hold_is_left_alone_and_counted() {
+    // A fork copies its parent's lines: whose file it is cannot be told from the store.
+    let e = Env::new();
+    e.put(SID1, "shared by a fork");
+    e.put(SID2, "newer");
+    e.store(&format!("agent:{DEF}:current"), SID1, "shared by a fork");
+    e.store(&format!("agent:{DEF}:current"), SID2, "newer");
+    e.store("agent:def-fork:current", SID1, "shared by a fork");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.ambiguous, r.removed_files), (1, 1), "only the session one agent holds ends");
+    assert!(e.file(SID1).exists() && !e.file(SID2).exists());
+}
+
+#[test]
+fn a_session_a_segment_names_is_not_an_orphan() {
+    let e = Env::new();
+    e.start(1_000, SID1, &e.config);
+    e.put(SID1, "named");
+    e.store(&format!("agent:{DEF}:current"), SID1, "named");
+    assert_eq!(orphan_sweep(&e, 7, later()).orphans, 0);
+}
+
+#[test]
+fn an_orphan_of_an_agent_that_runs_is_not_removed_and_a_switch_that_is_off_reads_nothing() {
+    let e = Env::new();
+    e.put(SID1, "older");
+    e.put(SID2, "newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    let running = e.leases.claim(DEF, &Arc::from("a-live-process"), "pane-1", None).unwrap();
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.removed_files, r.skipped, r.failed), (0, 2, 0));
+    assert!(e.file(SID1).exists());
+    e.leases.release(&running).unwrap();
+    let off = Policy { enabled: false, idle_days: 7 };
+    let records = AgentRecords::new(None);
+    assert_eq!(orphans::sweep_orphans(&e.fs, &e.roots, &off, later(), &e.admit, &records), Report::default());
+    assert!(e.file(SID1).exists());
+}
+
+#[test]
+fn a_file_in_a_home_agentmux_does_not_own_is_not_an_orphan() {
+    let e = Env::new();
+    let own = e.dir.path().join("person").join(".claude").join("projects").join("p");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join(format!("{SID1}.jsonl")), "{}\n").unwrap();
+    e.store(&format!("agent:{DEF}:current"), SID1, "held");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.orphans, r.removed_files), (0, 0));
+    assert!(own.join(format!("{SID1}.jsonl")).exists());
 }
