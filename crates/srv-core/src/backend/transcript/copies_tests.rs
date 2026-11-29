@@ -312,3 +312,54 @@ fn the_sidecars_of_a_copy_that_is_not_there_are_removed_under_the_lock() {
     run.remove_leftovers(BLOCK).unwrap();
     assert_eq!(text(&s.own, BLOCK), line(0));
 }
+
+/// A copy whose lines were received at `times`, one append each, as the write path stamps them.
+fn put_received(fs: &FileStore, zone: &str, bodies: &[String], times: &[i64]) {
+    fs.make_file(zone, OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    for (body, at) in bodies.iter().zip(times) {
+        fs.append_lines_stamped_at(zone, OUTPUT_FILE, body.as_bytes(), TSIDX_FILE, *at).unwrap();
+    }
+}
+
+fn tsidx(fs: &FileStore, zone: &str) -> String {
+    String::from_utf8(fs.read_file(zone, TSIDX_FILE).unwrap().unwrap_or_default()).unwrap()
+}
+
+const T: [i64; 3] = [1_700_000_000_000, 1_700_000_020_000, 1_700_000_040_000];
+
+#[test]
+fn a_line_recovered_into_an_archive_keeps_the_time_it_was_received_at() {
+    let s = stores();
+    put_received(&s.own, BLOCK, &[line(0), line(1), line(2)], &T);
+    put(&s.global, &agent_current_zone(DEF), &format!("{}{}", line(0), line(2)));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.outcome.clone(), report.missing, report.placed), (Outcome::Deleted, 1, Placed::Recovered), "{report:?}");
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    assert_eq!(text(&s.global, &archives[0]), line(1));
+    assert_eq!(tsidx(&s.global, &archives[0]), format!("{{\"off\":0,\"ms\":{}}}\n", T[1]));
+}
+
+#[test]
+fn lines_recovered_into_an_empty_store_keep_their_times_at_their_new_offsets() {
+    let s = stores();
+    put_received(&s.own, BLOCK, &[line(0), line(1), line(2)], &T);
+    let report = reconcile(&s, opts());
+    assert_eq!((report.outcome.clone(), report.placed), (Outcome::Deleted, Placed::Current), "{report:?}");
+    let each = line(0).len();
+    let expected: String = T.iter().enumerate().map(|(i, ms)| format!("{{\"off\":{},\"ms\":{ms}}}\n", i * each)).collect();
+    assert_eq!(tsidx(&s.global, &agent_current_zone(DEF)), expected);
+}
+
+#[test]
+fn a_reply_cut_off_in_the_copy_is_recovered_at_the_time_of_its_last_fragment() {
+    let s = stores();
+    let (fragments, _) = streamed("m3", "half of an answer");
+    let parts: Vec<String> = fragments.lines().map(|l| format!("{l}\n")).collect();
+    let times = [T[0], T[1], T[2]];
+    put_received(&s.own, BLOCK, &[parts[0].clone(), parts[1].clone(), parts[2].clone()], &times);
+    put(&s.global, &agent_current_zone(DEF), &line(0));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.missing, report.placed), (1, Placed::Recovered), "{report:?}");
+    let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
+    assert_eq!(tsidx(&s.global, &archives[0]), format!("{{\"off\":0,\"ms\":{}}}\n", T[2]));
+}

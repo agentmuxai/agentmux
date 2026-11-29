@@ -26,12 +26,23 @@ export interface PaneRect {
 }
 
 const paneRects = new Map<string, PaneRect>();
+const newPaneListeners = new Set<() => void>();
+
+/** Calls `cb` whenever a pane that had no rect registers one (a pane made, or made again after a close or a wake). The
+ *  overlay clip uses it: an overlay that mounted before its pane existed was skipped as touching no pane, and must be
+ *  looked at again once there is one. Returns the stop. */
+export function onPaneRectAdded(cb: () => void): () => void {
+    newPaneListeners.add(cb);
+    return () => newPaneListeners.delete(cb);
+}
 
 /** Register or update the CSS-pixel rect for a pane HWND. Called by
  *  the browser view after each successful `browser_pane_create` and on
  *  every `syncPosition` tick. Idempotent — overwrites the prior rect. */
 export function registerPaneRect(blockId: string, rect: PaneRect): void {
+    const isNew = !paneRects.has(blockId);
     paneRects.set(blockId, rect);
+    if (isNew) for (const cb of [...newPaneListeners]) cb();
 }
 
 /** Remove a pane from the registry. Called on pane close / dispose so

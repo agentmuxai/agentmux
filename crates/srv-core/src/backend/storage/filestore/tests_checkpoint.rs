@@ -276,3 +276,24 @@ fn a_wal_index_that_is_replaced_or_gone_is_read_afresh_or_not_at_all() {
     let backlog = wal_backlog(&shm).expect("the new index is read");
     assert!(backlog >= 1 && backlog < 50, "read from the old index: {backlog}");
 }
+
+#[test]
+fn a_truncate_made_apart_waits_for_the_background_pass_and_then_runs_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("filestore.db");
+    let store = Arc::new(FileStore::open(&path).unwrap());
+    store.make_file("z", "output", FileMeta::default(), FileOpts::default()).unwrap();
+    store.append_lines("z", "output", &vec![b'x'; 60_000]).unwrap();
+    // As if the background pass were running: a truncate now would be refused by SQLite and stop early.
+    let running = store.checkpointer.as_ref().unwrap().hold_pass();
+    let apart = {
+        let store = Arc::clone(&store);
+        std::thread::spawn(move || store.checkpoint_truncate_apart())
+    };
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!apart.is_finished(), "it waits its turn");
+    drop(running);
+    wait_for("the truncate", || apart.is_finished());
+    assert!(apart.join().unwrap().unwrap(), "ran to the end");
+    assert_eq!(std::fs::metadata(dir.path().join("filestore.db-wal")).map_or(0, |m| m.len()), 0, "the log is cut back");
+}

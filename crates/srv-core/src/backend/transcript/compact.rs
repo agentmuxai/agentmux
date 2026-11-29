@@ -113,6 +113,22 @@ impl Plan {
         }
         out
     }
+
+    /// For each line [`Self::apply`] makes, the index of the old line it stands at: itself for a kept
+    /// line, the last fragment it replaces for an interrupted line.
+    pub fn sources(&self) -> Vec<usize> {
+        let mut out = Vec::with_capacity(self.actions.len());
+        let mut synth = self.synth.iter().peekable();
+        for (i, action) in self.actions.iter().enumerate() {
+            if *action == Action::Keep {
+                out.push(i);
+            }
+            while synth.next_if(|s| s.after == i).is_some() {
+                out.push(i);
+            }
+        }
+        out
+    }
 }
 
 /// A block as the stream built it.
