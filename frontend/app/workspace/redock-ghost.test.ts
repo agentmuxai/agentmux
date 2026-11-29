@@ -14,6 +14,7 @@ type HoverPayload = { target_label: string | null; source_label?: string; cursor
 const host = vi.hoisted(() => ({
     onHover: null as null | ((p: HoverPayload) => void),
     stored: [] as unknown[][],
+    opacity: [] as [string, number][],
     // What the layout's pill drag is, for the test to set: undefined (no placing), or a drag with the drop it shows.
     pill: undefined as undefined | { armed?: { targetId: string; direction: number } },
     // Whether the layout takes the pointer as a place zone (it is placing after `begin`), or as a join.
@@ -25,6 +26,9 @@ vi.mock("@/store/global", () => ({
         listen: async (_event: string, cb: (p: HoverPayload) => void) => {
             host.onHover = cb;
             return () => {};
+        },
+        setWindowOpacity: async (label: string, opacity: number) => {
+            host.opacity.push([label, opacity]);
         },
         windows: {
             setFloatingRedockTarget: async (...args: unknown[]) => {
@@ -90,6 +94,7 @@ beforeEach(async () => {
     // Leave the window so every test starts with nothing shown.
     await hover(0, 0, null);
     host.stored = [];
+    host.opacity = [];
     host.calls = [];
     host.pill = undefined;
     host.placeZone = true;
@@ -143,6 +148,32 @@ describe("redock, shown by the layout's landing guides", () => {
         await hover(120, 210);
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
         expect(host.stored.at(-1)).toEqual(["main", "b1", 3]);
+    });
+
+    it("makes the floater see-through over a guide, and opaque again off it", async () => {
+        await hover();
+        expect(host.opacity).toEqual([["float-1", 0.45]]);
+        await hover(120, 210); // still over the guide: nothing more is sent
+        expect(host.opacity).toEqual([["float-1", 0.45]]);
+        host.pill = { armed: undefined }; // off every guide, over a body
+        await hover(140, 220);
+        expect(host.opacity).toEqual([["float-1", 0.45], ["float-1", 1]]);
+    });
+
+    it("makes the floater see-through over a header, so the flash shows, and opaque when it leaves", async () => {
+        host.placeZone = false;
+        header.getBoundingClientRect = () => rect(0, 190, 800, 30);
+        await hover();
+        expect(host.opacity).toEqual([["float-1", 0.45]]);
+        await hover(100, 200, null);
+        expect(host.opacity.at(-1)).toEqual(["float-1", 1]);
+    });
+
+    it("leaves the floater opaque over a body off the guides and the header", async () => {
+        host.placeZone = false;
+        header.getBoundingClientRect = () => rect(0, 50, 800, 30);
+        await hover();
+        expect(host.opacity).toEqual([]);
     });
 
     it("docks into a window with no pane whole", async () => {

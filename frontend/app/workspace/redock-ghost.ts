@@ -8,6 +8,9 @@ import { fireAndForget } from "@/util/util";
 /** DropDirection.Center: the floater joins the hovered pane's tabs (types.ts; the host's `dir` 8). */
 const CENTER = 8;
 
+/** How see-through the dragged floater is while a drop is shown under it, so the guide or the header's flash shows through. */
+const FLOATER_FADE = 0.45;
+
 /**
  * Subscribe to the host's `floating-redock:hover-state` event so this window shows where a floater would land
  * when it is dragged over it. The host computes the target window via the same Z-order walk
@@ -25,6 +28,8 @@ const CENTER = 8;
  *      the host holds no target and the floater stays floating. Where the pointer is on a pane's
  *      header the floater would join that pane's tabs, and the header takes the same flash a tab dragged onto it
  *      takes (`pane-header--foreign-hover`); over a body, off the guides, there is neither a drop nor a flash.
+ *   4. While a drop is shown (a guide or a header under the pointer) the floater's own window is made see-through, so
+ *      the guide shows through it; off the guides it is opaque again.
  */
 export function installFloatingRedockHoverListener(): void {
     const myLabel = new URLSearchParams(window.location.search).get("windowLabel") || "main";
@@ -47,6 +52,19 @@ export function installFloatingRedockHoverListener(): void {
             await getApi().windows.setFloatingRedockTarget(myLabel, blockId, dir);
         });
     };
+    // The floater whose window this window has faded, while it is: it stands over the drop it shows.
+    let fadedFloater: string | null = null;
+    const fade = (floater: string | null) => {
+        if (floater === fadedFloater) return;
+        const prev = fadedFloater;
+        fadedFloater = floater;
+        const set = (label: string, opacity: number) =>
+            fireAndForget(async () => {
+                await getApi().setWindowOpacity(label, opacity);
+            });
+        if (prev) set(prev, 1);
+        if (floater) set(floater, FLOATER_FADE);
+    };
     const unflashJoin = () => {
         joinHeader?.classList.remove("pane-header--foreign-hover");
         joinHeader = null;
@@ -59,6 +77,7 @@ export function installFloatingRedockHoverListener(): void {
 
         const takeDown = () => {
             unflashJoin();
+            fade(null);
             if (placing) {
                 endPillPlacement(placing);
                 placing = null;
@@ -120,8 +139,14 @@ export function installFloatingRedockHoverListener(): void {
                 const armedDrop = pill.armed;
                 const leaf = armedDrop && model.leafs().find((l) => l.id === armedDrop.targetId);
                 const blockId = leaf?.data?.blockId;
-                if (armedDrop && blockId) store(blockId, armedDrop.direction);
-                else store(null, null);
+                // Over a guide the floater turns see-through so the guide shows; anywhere else it stays as it is.
+                if (armedDrop && blockId) {
+                    store(blockId, armedDrop.direction);
+                    fade(payload.source_label ?? null);
+                } else {
+                    store(null, null);
+                    fade(null);
+                }
                 return;
             }
             // Not a place zone: the floater joins a pane's tabs only over that pane's header. Anywhere else on a body
@@ -148,6 +173,8 @@ export function installFloatingRedockHoverListener(): void {
                 joinHeader = header;
             }
             store(blockId, CENTER);
+            // The header's flash is under the floater's own header: let it show through.
+            fade(payload.source_label ?? null);
         });
     });
 }
