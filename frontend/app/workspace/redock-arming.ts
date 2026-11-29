@@ -32,7 +32,7 @@ export interface RedockArming {
     sample(s: RedockHoverSample): RedockArmingOutcome;
     /**
      * Whether the last sample was over a window. Deliberately only what a sample confirmed, never extrapolated:
-     * a release must not dock into a window the pointer has since left (codex P1 on #3124).
+     * a release must not dock into a window the pointer has since left (#3124).
      */
     isArmed(): boolean;
     /** Current resolved target, for pre-capturing the drop before teardown. */
