@@ -46,7 +46,24 @@ $sourceKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application\Agent
 # Run the program on the channel under test; returns the exit code and everything it printed.
 function Run([string[]]$ArgList) {
   $out = (& $agentmux --channel $Channel @ArgList 2>&1 | Out-String)
-  return @{ Code = $LASTEXITCODE; Out = $out }
+  $code = $LASTEXITCODE
+  Write-Host "> agentmux --channel $Channel $($ArgList -join ' ')  (exit $code)"
+  if ($out.Trim()) { Write-Host $out.TrimEnd() }
+  return @{ Code = $code; Out = $out }
+}
+
+# What the service and its server said, for a check that failed.
+function Show-Evidence {
+  Write-Host "== evidence =="
+  Get-Service -Name $name -ErrorAction SilentlyContinue | Format-List Name, Status | Out-String | Write-Host
+  try {
+    Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction Stop | Where-Object { $_.ProviderName -eq 'AgentMux Headless' -or $_.ProviderName -eq 'Service Control Manager' } |
+      Select-Object -First 15 | Format-List TimeCreated, ProviderName, Id, Message | Out-String | Write-Host
+  } catch { Write-Host "(the Application log could not be read: $_)" }
+  Get-ChildItem -LiteralPath $dataRoot -Recurse -Filter 'server.log' -ErrorAction SilentlyContinue | ForEach-Object {
+    Write-Host "--- $($_.FullName) (last 60 lines)"
+    Get-Content -LiteralPath $_.FullName -Tail 60 -ErrorAction SilentlyContinue | Write-Host
+  }
 }
 
 # Up: wait for /health to answer 200 on loopback. Down: wait for it to stop answering.
@@ -62,10 +79,19 @@ function Wait-Health([bool]$Up, [int]$Seconds = 90) {
 
 function Service-State { (Get-Service -Name $name -ErrorAction SilentlyContinue).Status }
 
+# Refuse a channel that is already there: this test installs, purges and removes, and must never touch what it did not make.
+$already = @()
+if (Get-Service -Name $name -ErrorAction SilentlyContinue) { $already += "the service $name" }
+foreach ($folder in @($programRoot, $dataRoot)) { if (Test-Path -LiteralPath $folder) { $already += $folder } }
+if ($already.Count -gt 0) { throw "the channel $Channel is already in use here ($($already -join ', ')): give -Channel another name, or remove those first" }
+# The Event Log source is shared by every AgentMux Headless service of the computer: it is removed with the last one.
+$otherServices = @(Get-Service -Name 'AgentMuxHeadless*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $name })
+$installed = $false
+
 try {
   Write-Host "== install =="
+  $installed = $true
   $r = Run @('service', 'install', '--port', "$Port")
-  Write-Host $r.Out
   Check ($r.Code -eq 0) "service install exits 0 (it exited $($r.Code))"
   Check ((Service-State) -eq 'Running') "the service is running"
   Check (Wait-Health $true) "/health answers on 127.0.0.1:$Port"
@@ -98,7 +124,6 @@ try {
 
   Write-Host "== update from the same package, uninstall refused =="
   $r = Run @('service', 'update')
-  Write-Host $r.Out
   Check ($r.Code -eq 0 -and $r.Out -match 'already runs') "service update from the same version changes nothing and says so"
   $r = Run @('uninstall')
   Check ($r.Code -ne 0 -and $r.Out -match 'agentmux service uninstall') "agentmux uninstall refuses and names agentmux service uninstall"
@@ -113,16 +138,22 @@ try {
   Check ($r.Code -eq 0) "service start exits 0 (it exited $($r.Code))"
   Check (Wait-Health $true) "/health answers again"
 } finally {
-  Write-Host "== uninstall --purge =="
-  $r = Run @('service', 'uninstall', '--purge', '--yes')
-  Write-Host $r.Out
-  Start-Sleep -Seconds 2
-  Check ($null -eq (Get-Service -Name $name -ErrorAction SilentlyContinue)) "the service is gone"
-  Check (-not (Test-Path -LiteralPath $dataRoot)) "its data folder is gone"
-  Check (-not (Test-Path -LiteralPath $sourceKey)) "the Event Log source is gone with the last service"
-  Check (Wait-Health $false 30) "/health no longer answers"
-  # The program folder is kept by uninstall (spec E): this test made it, so it removes it.
-  Remove-Item -LiteralPath $programRoot -Recurse -Force -ErrorAction SilentlyContinue
+  if ($failures.Count -gt 0) { Show-Evidence }
+  if ($installed) {
+    Write-Host "== uninstall --purge =="
+    $r = Run @('service', 'uninstall', '--purge', '--yes')
+    Start-Sleep -Seconds 2
+    Check ($null -eq (Get-Service -Name $name -ErrorAction SilentlyContinue)) "the service is gone"
+    Check (-not (Test-Path -LiteralPath $dataRoot)) "its data folder is gone"
+    if ($otherServices.Count -eq 0) {
+      Check (-not (Test-Path -LiteralPath $sourceKey)) "the Event Log source is gone with the last service"
+    } else {
+      Check (Test-Path -LiteralPath $sourceKey) "the Event Log source stays while another AgentMux Headless service is installed"
+    }
+    Check (Wait-Health $false 30) "/health no longer answers"
+    # The program folder is kept by uninstall (spec E): this test made it, so it removes it.
+    Remove-Item -LiteralPath $programRoot -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 
 if ($failures.Count -gt 0) {

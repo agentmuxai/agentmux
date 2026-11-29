@@ -65,10 +65,3 @@ jobs:
       - name: Install, use, update and remove the service
         shell: pwsh
         run: pwsh -NoProfile -File scripts/ci-windows-service-check.ps1 -Package $env:PACKAGE
-      # The service's own words, when a check above failed.
-      - name: What the service wrote (on a failure)
-        if: failure()
-        shell: pwsh
-        run: |
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'AgentMux Headless' } -MaxEvents 20 -ErrorAction SilentlyContinue | Format-List TimeCreated, Id, Message
-          Get-Content (Join-Path $env:ProgramFiles 'AgentMux\*.log') -ErrorAction SilentlyContinue
