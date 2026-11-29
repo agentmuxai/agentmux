@@ -142,6 +142,35 @@ function roomLimit(strip: HTMLElement, a: { total: number; count: number; zoom: 
     return Math.max(a.total, minTabsRoom(a.count, resting, Math.max(a.floor ?? activeLeast, activeLeast)) * a.zoom + a.addWidth);
 }
 
+/** The classes a look at the strip reads (`activeTabNeeds`, `roomLimit`): which pill is the selected one, and a pill with no icon. */
+const READ_CLASSES = ["pane-tab--active", "doc-tab--no-icon"];
+
+/**
+ * Whether a change inside the strip can change what a look at it finds. A look reads layout, and a strip in a busy pane
+ * sees class flips all the time (attention, progress, a tab being dragged): each one that scheduled a look was a layout read
+ * in an animation frame, forced by whatever else had just written. Children coming and going always count (tabs, the
+ * selected tab's buttons, the rename input, a title); a class change counts only when it adds or removes one of the classes
+ * the look reads.
+ */
+export function tabMutationMatters(rec: Pick<MutationRecord, "type" | "target" | "oldValue">): boolean {
+    if (rec.type !== "attributes") return true;
+    const el = rec.target as Element;
+    // A record without its old value (not asked for) cannot be compared: look.
+    if (rec.oldValue === null || rec.oldValue === undefined || !el.classList) return true;
+    const before = rec.oldValue.split(" ");
+    return READ_CLASSES.some((c) => before.includes(c) !== el.classList.contains(c));
+}
+
+/** Calls `onMatter` when something in the strip changes that a look at it reads (`tabMutationMatters`). */
+function observeTabs(strip: HTMLElement, onMatter: () => void): MutationObserver | undefined {
+    if (typeof MutationObserver === "undefined") return undefined;
+    const observer = new MutationObserver((records) => {
+        if (records.some(tabMutationMatters)) onMatter();
+    });
+    observer.observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
+    return observer;
+}
+
 /**
  * Keeps `strip`'s step and room current: called once, in the strip's own component. `tabCount` and `zoom` are what
  * the strip draws now; `revision` changes when a label does (the tab list, a rename), so a strip whose labels got longer
@@ -233,8 +262,7 @@ export function createStripSteps(opts: {
         const mutations = row && typeof MutationObserver !== "undefined" ? new MutationObserver(watch) : undefined;
         if (row) mutations?.observe(row, { childList: true });
         // Another tab selected, or the selected tab's own buttons come or go: what it needs has changed.
-        const tabs = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(schedule);
-        tabs?.observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+        const tabs = observeTabs(strip, schedule);
         onCleanup(() => {
             observer?.disconnect();
             mutations?.disconnect();
