@@ -363,13 +363,17 @@ pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)],
         // A defined agent's stream: the block's own live file holds only what the shared file lacks, the fragments the
         // shared write refused (the later part of the reply when the shared file has the earlier part, the whole of it
         // when it has none), so both are reassembled together. It counts only while the shared zone still holds its
-        // conversation (after an archive what it has left is the old conversation's).
+        // conversation (after an archive what it has left is the old conversation's). A kill between the catch-up (the held
+        // fragments were appended to the shared file) and the deletion of the block's own file leaves both holding them: the
+        // shared file then already ends with the block's, which is not added again.
         let own_live = if holds && targets.len() > 1 {
             targets[1..].iter().find_map(|(own_fs, own_zone)| own_fs.read_file(own_zone, LIVE_FILE).ok().flatten().filter(|b| !b.is_empty()))
         } else {
             None
         };
-        leftovers_of(fs, zone, &own_live.unwrap_or_default())
+        let shared_live = fs.read_file(zone, LIVE_FILE).ok().flatten().unwrap_or_default();
+        let extra = own_live.filter(|own| !shared_live.ends_with(own)).unwrap_or_default();
+        leftovers_of(fs, zone, &extra)
     } else {
         // Every target is written the same (a quick-launch pane's, or a writer with one copy): the shared file is the
         // whole reply, and a copy that lacks the end of it (its write was refused) is a prefix, not more fragments.
