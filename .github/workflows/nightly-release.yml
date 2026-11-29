@@ -126,8 +126,7 @@ jobs:
           # squash merges keep it in the subject. Without it v0.56.10-v0.56.12
           # were skipped. Must stay in sync with the release-commit pattern
           # of the release gate (scripts/release-gate.mjs) and scripts/guard-stable-build.sh,
-          # which accept the same two forms; the private release monitor's pattern may be
-          # narrower, which is harmless because this job also tags.
+          # which accept the same two forms.
           #
           # Two title forms count: "chore: release vX.Y.Z" and the bump form
           # "release vX.Y.Z (patch|minor|major)" (a release PR whose title
