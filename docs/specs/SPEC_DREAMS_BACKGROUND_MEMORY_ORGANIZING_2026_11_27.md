@@ -18,7 +18,7 @@ Words: a **dream** is one pass of the organizer over one memory (one agent's per
 
 | Need | What exists | Gap |
 |---|---|---|
-| Versioned memory with history, diff, revert | Personal: an append-only version table with content hash, `source`, `source_detail` (`storage/agent_native_memory_versions.rs`); every write inserts a version first; revert is a new version. Global: `db_bundle_versions` with `written_by`. A second, content-addressed record per agent (`memory/record.rs`). | Personal versions have no writer identity, and `source` is caller-supplied and **not sanitized** (Global's is). The daily prune keeps 50 versions per file and deletes older ones past 90 days (`memory/native_retention.rs`). |
+| Versioned memory with history, diff, revert | Personal: an append-only version table with content hash, `source`, `source_detail` (`storage/agent_native_memory_versions.rs`); every write inserts a version first; revert is a new version. Global: `db_bundle_versions` with `written_by`. A second, content-addressed record per agent (`memory/record.rs`). | Personal versions have no writer identity, and the personal path does not yet treat `source` the way Global's does (§2.7). The daily prune keeps 50 versions per file and deletes older ones past 90 days (`memory/native_retention.rs`). |
 | Memory UI with history and diff | `MemoryHistory.tsx` (a panel: revert in place, diff), `memory-history-model.ts` (flags jekt and external sources), sections registry `MEMORY_SECTIONS` (`store/section-panes.ts`) and `MEMORY_SPEC` (`view/memory/memory-instance.tsx`) | No "proposed" state: a version is always live. No apply or reject. |
 | A background model call with no pane | `ambient/` runs the CLI bare (`-p`, a Haiku model, `--tools ""`, `--max-turns 1`, `--no-session-persistence`), with admission, coalescing, 45 s background timeout, 3 concurrent (`ambient/cli.rs`, `limits.rs`, `call.rs`), and a spend event per call | No memory purpose. It takes the account from a running block's environment, so a stopped agent has none. The gateway's caps do not apply to it. |
 | Scheduling and a run ledger | Jobs and runs (`jobs/definition.rs`, `storage/job_runs.rs`: `cost_usd`, `cost_known`, `output_tokens`, `account_id`) | A fresh session with a chosen model is `spawn`, operator-made jobs only. A cron job sends text to an existing agent: not for this. |
@@ -34,7 +34,7 @@ Words: a **dream** is one pass of the organizer over one memory (one agent's per
 4. **Which account and model.** A cheap small model (the ambient default is Haiku). The account is a decision the build must make, because a stopped agent has no block to take it from: default to the machine's default login, with the API account or a cheaper route used when the main account is limited (§5). D5 asks.
 5. **The proposal.** For each file: an operation (`add`, `merge` of named files, `rewrite`, `remove`), the new text, a one-line reason, and the supporting evidence (§6). srv computes the diff itself from the base version and the new text; the model's own diff is never trusted or shown.
 6. **Optimistic concurrency.** The pass records, for every file it read, the version hash of the head it read (and the index's). Apply checks that each touched file's head is still that version. If not, the proposal is marked `stale` and the dream is queued once more to re-read; a second stale result ends it as `held: memory changed` without writing. The agent keeps writing memory freely while a pass runs; a pass never overwrites a newer version.
-7. **Apply is an ordinary versioned write by srv**, with `source = dream` and `source_detail = {dream id}` set by srv, so history, diff and revert work as they do now and a dream's change shows as one. The personal path must stop accepting `dream` (and the other reserved labels) from a caller, as the Global path already does (gap in §1).
+7. **Apply is an ordinary versioned write by srv**, with `source = dream` and `source_detail = {dream id}` set by srv, so history, diff and revert work as they do now and a dream's change shows as one. The personal path takes `dream` as a reserved label only from srv, as the Global path does.
 
 ## 3. When a pass runs ("opportune times")
 
@@ -151,7 +151,7 @@ Dream and Prune stay separate features. To the person the saved conversation is 
 0. **Measure (needs the operator's OK, since it is a measurement run).** One pass with the real model on this agent's own memory (about 5k tokens) and one on a copy of the largest memory (about 51k), reporting wall time, input and output tokens and cost. This replaces the arithmetic in §8 with numbers.
 1. **The record and the read-only UI**: tables, RPCs, the Dreams section, a "dry run" that builds the proposal without applying, and the conflict-copy merge as the first operation. No schedule yet.
 2. **The runner and triggers**: the ambient-style purpose, the queue, holds and pulls, T1 and T4, the caps.
-3. **Apply, reject, revert**: srv-side apply with `source = dream`, the personal `source` sanitizing, concurrency checks, retention for dream records.
+3. **Apply, reject, revert**: srv-side apply with `source = dream`, reserved labels on the personal path, concurrency checks, retention for dream records.
 4. **T2, T3, the quota-window pull-forward, the API-account route, Global Memory with the disclosure scan.**
 
 Each step ships alone behind the review-first default.
@@ -167,4 +167,4 @@ Each step ships alone behind the review-first default.
 
 ## 12. Not in scope, and not looked at
 
-Not in scope: a dream reading another agent's session, memory for providers other than Claude (the personal layout is Claude's only today; the others need their own paths), cross-machine memory sync (its own spec), and a dream that edits skills or bundles. Not looked at: the usage view's contents, the redactor's current call sites, whether `.gitignore` handling excludes the composed startup file from commits, how a stopped agent's account is stored for the model call, and the raw record's tool output.
+Not in scope: a dream reading another agent's session, memory for providers other than Claude (the personal layout is Claude's only today; the others need their own paths), cross-machine memory sync (its own spec), and a dream that edits skills or bundles. Not looked at: the usage view's contents, how a stopped agent's account is stored for the model call, and the raw record's tool output.
