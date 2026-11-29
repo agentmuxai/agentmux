@@ -20,6 +20,7 @@
  */
 
 import { createEffect, onCleanup, onMount } from "solid-js";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 
 /** Sub-pixel rounding at a fractional zoom is not an overflow. */
 const SLACK_PX = 1;
@@ -169,6 +170,37 @@ function unobserve(target: Element): void {
     }
 }
 
+/** Elements whose trigger changed, to be fitted together by the next frame. */
+const dueAtFrame = new Set<Fit>();
+let dueFrame: number | undefined;
+
+/**
+ * The elements of a window whose trigger changes together (every pane header and the status bar, at a chrome zoom
+ * step) are fitted by ONE frame callback: a callback each would write a tier and measure it one element at a time,
+ * a layout of the whole window per element and per tier, where `fitAll` costs one layout a step.
+ */
+function fitAtNextFrame(fit: Fit): void {
+    dueAtFrame.add(fit);
+    if (dueFrame !== undefined) return;
+    dueFrame = -1; // set before the call: a frame that runs at once must find it set
+    const id = requestAnimationFrame(() => {
+        dueFrame = undefined;
+        const work = new Map<Fit, boolean>();
+        for (const due of dueAtFrame) work.set(due, true);
+        dueAtFrame.clear();
+        fitAll(work);
+    });
+    if (dueFrame === -1) dueFrame = id;
+}
+
+function unfitAtNextFrame(fit: Fit): void {
+    dueAtFrame.delete(fit);
+    if (dueAtFrame.size === 0 && dueFrame !== undefined) {
+        if (dueFrame !== -1) cancelAnimationFrame(dueFrame);
+        dueFrame = undefined;
+    }
+}
+
 /**
  * Fits the element `getEl` returns once mounted, again when it or any of `watch(el)` changes size
  * (the parts whose own width follows what a view puts in them), and after `trigger()` changes (a
@@ -181,6 +213,9 @@ export function useWidthFit(
     trigger?: () => unknown,
     overrun?: Overrun,
 ): void {
+    // A window tab that is not shown skips layout while the chrome zoom steps (workspace.tsx), and measuring it
+    // would make the browser lay it out: it is fitted when the tab is shown.
+    const displayed = useWindowTabDisplayed();
     onMount(() => {
         const el = getEl();
         if (!el) return;
@@ -197,9 +232,11 @@ export function useWidthFit(
         if (!trigger) return;
         createEffect(() => {
             trigger();
-            // The new zoom is written to the page after the signal changes: measure once it is.
-            const frame = requestAnimationFrame(() => fitToWidth(el, tiers, overrun));
-            onCleanup(() => cancelAnimationFrame(frame));
+            if (!displayed()) return;
+            // The new zoom is written to the page after the signal changes: measure once it is. Every element
+            // whose trigger changed in this frame is fitted by the one frame callback, together (`fitAll`).
+            fitAtNextFrame(fit);
+            onCleanup(() => unfitAtNextFrame(fit));
         });
     });
 }
