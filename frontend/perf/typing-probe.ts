@@ -79,6 +79,20 @@ interface Bucket {
     worst: number;
 }
 
+/** The line for one surface's minute: its keys, how they were distributed, its stalls and what they were. */
+function describeWindow(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCause, number> | undefined, perKeyCostMs: number): string {
+    const sorted = [...b.samples].sort((x, y) => x - y);
+    const p99 = percentile(sorted, 99);
+    const why = [...(causes ?? [])].sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c}:${n}`).join(",");
+    const over = p99 > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
+    return (
+        `${PERF_LOG_PREFIX} typing key-to-paint window=${Math.round(WINDOW_MS / 1000)}s surface=${surface} keys=${b.keys} ` +
+        `median=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms p99=${Math.round(p99)}ms ` +
+        `worst=${Math.round(b.worst)}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
+        `probe=${perKeyCostMs.toFixed(3)}ms/key${over}`
+    );
+}
+
 export interface TypingProbe {
     /** A typing key was pressed on `surface` at `startTime` (the event's time stamp). */
     key(surface: Surface, startTime: number): void;
@@ -91,13 +105,16 @@ export interface TypingProbe {
 }
 
 /**
- * The probe without the page: `nextPaint(cb)` calls `cb` after the next frame's rendering, `now` is the clock the key
- * times come from, `log` receives each whole line, `[perf]` prefix included.
+ * The probe without the page: `nextPaint(atFrame, afterPaint)` calls `atFrame` inside the next frame's callback and
+ * `afterPaint` after that frame's rendering (a key pressed between the two belongs to the frame after), `now` is the clock
+ * the key times come from, `log` receives each whole line, `[perf]` prefix included.
  */
-export function createTypingProbe(opts: { log: (line: string) => void; now?: () => number; nextPaint: (cb: () => void) => void }): TypingProbe {
+export function createTypingProbe(opts: { log: (line: string) => void; now?: () => number; nextPaint: (atFrame: () => void, afterPaint: () => void) => void }): TypingProbe {
     const now = opts.now ?? (() => performance.now());
     let pending: { surface: Surface; startTime: number }[] = [];
     let scheduled = false;
+    // The keys each frame callback took, waiting for that frame's rendering to end.
+    const sealed: { surface: Surface; startTime: number }[][] = [];
     let buckets = new Map<Surface, Bucket>();
     let stalls: Stall[] = [];
     let cost = 0;
@@ -111,12 +128,15 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
     };
 
     // One frame callback and one message per frame serve every key pressed since the last: a held key is not one
-    // callback per repeat.
-    const drain = (): void => {
+    // callback per repeat. The frame callback takes the keys pressed so far; one pressed after it asks for the next frame.
+    const seal = (): void => {
         scheduled = false;
-        const end = now();
-        const batch = pending;
+        sealed.push(pending);
         pending = [];
+    };
+    const drain = (): void => {
+        const end = now();
+        const batch = sealed.shift() ?? [];
         for (const k of batch) {
             const ms = Math.max(0, end - k.startTime);
             const b = bucketOf(k.surface);
@@ -151,7 +171,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
             pending.push({ surface, startTime });
             if (!scheduled) {
                 scheduled = true;
-                opts.nextPaint(drain);
+                opts.nextPaint(seal, drain);
             }
         },
         frame(frame) {
@@ -172,18 +192,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
                 causes.set(s.surface, m);
             }
             const perKey = keys > 0 ? cost / keys : 0;
-            for (const [surface, b] of buckets) {
-                const sorted = [...b.samples].sort((x, y) => x - y);
-                const p99 = percentile(sorted, 99);
-                const why = [...(causes.get(surface) ?? [])].sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c}:${n}`).join(",");
-                const over = p99 > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
-                opts.log(
-                    `${PERF_LOG_PREFIX} typing key-to-paint window=${Math.round(WINDOW_MS / 1000)}s surface=${surface} keys=${b.keys} ` +
-                        `median=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms p99=${Math.round(p99)}ms ` +
-                        `worst=${Math.round(b.worst)}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
-                        `probe=${perKey.toFixed(3)}ms/key${over}`,
-                );
-            }
+            for (const [surface, b] of buckets) opts.log(describeWindow(surface, b, causes.get(surface), perKey));
             buckets = new Map();
             stalls = [];
             cost = 0;
@@ -204,9 +213,12 @@ export function startTypingProbe(): (() => void) | null {
     };
     const probe = createTypingProbe({
         log: (line) => console.warn(line),
-        nextPaint: (cb) => {
-            waiting.push(cb);
-            requestAnimationFrame(() => channel.port2.postMessage(0));
+        nextPaint: (atFrame, afterPaint) => {
+            requestAnimationFrame(() => {
+                atFrame();
+                waiting.push(afterPaint);
+                channel.port2.postMessage(0);
+            });
         },
     });
     const onKeyDown = (e: KeyboardEvent): void => {
