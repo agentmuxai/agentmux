@@ -119,15 +119,25 @@ describe("redock, shown by the layout's landing guides", () => {
         expect(host.stored).toEqual([["main", "b1", 3]]);
     });
 
-    it("joins the pane's tabs where the layout places nothing: its header flashes and the target is its middle", async () => {
+    it("joins the pane's tabs over its header, where the layout places nothing: the header flashes and the target is the pane's middle", async () => {
         host.placeZone = false;
+        header.getBoundingClientRect = () => rect(0, 190, 800, 30); // the pointer (100, 200) is on the header
         await hover();
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
         expect(host.stored.at(-1)).toEqual(["main", "b1", 8]);
     });
 
+    it("over a body, off the guides and off the header: no flash, no target, the floater stays floating", async () => {
+        host.placeZone = false;
+        header.getBoundingClientRect = () => rect(0, 50, 800, 30); // the header is elsewhere: the pointer is over the body
+        await hover();
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+        expect(host.stored.at(-1)).toBeUndefined();
+    });
+
     it("takes the join flash off when the pointer goes to a place zone", async () => {
         host.placeZone = false;
+        header.getBoundingClientRect = () => rect(0, 190, 800, 30);
         await hover();
         host.placeZone = true;
         await hover(120, 210);

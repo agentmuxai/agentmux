@@ -23,8 +23,8 @@ const CENTER = 8;
  *   3. Keep the drop that is shown as the host's target (`setFloatingRedockTarget`): the pane it is beside and
  *      the direction, which the floater passes to `RedockFloatingPane` on release. With no guide under the pointer
  *      the host holds no target and the floater stays floating. Where the pointer is on a pane's
- *      header or the middle of its body the floater would join that pane's tabs, and the pane's header takes the
- *      same flash a tab dragged onto it takes (`pane-header--foreign-hover`).
+ *      header the floater would join that pane's tabs, and the header takes the same flash a tab dragged onto it
+ *      takes (`pane-header--foreign-hover`); over a body, off the guides, there is neither a drop nor a flash.
  */
 export function installFloatingRedockHoverListener(): void {
     const myLabel = new URLSearchParams(window.location.search).get("windowLabel") || "main";
@@ -124,7 +124,8 @@ export function installFloatingRedockHoverListener(): void {
                 else store(null, null);
                 return;
             }
-            // Not a place zone: a pane's header, or the middle of its body, which the floater joins as a tab.
+            // Not a place zone: the floater joins a pane's tabs only over that pane's header. Anywhere else on a body
+            // there is no guide to dock by, so no target is held and no header flashes: the floater stays floating.
             placing = null;
             const hit = model.leafs().find((l) => {
                 const rect = model.getNodeRectById(l.id);
@@ -136,6 +137,11 @@ export function installFloatingRedockHoverListener(): void {
                 return;
             }
             const header = container.querySelector<HTMLElement>(`[data-blockid="${blockId}"] [data-role="block-header"]`);
+            const band = header?.getBoundingClientRect();
+            if (!header || !band || client.x < band.left || client.x > band.right || client.y < band.top || client.y > band.bottom) {
+                takeDown();
+                return;
+            }
             if (header !== joinHeader) {
                 unflashJoin();
                 header?.classList.add("pane-header--foreign-hover");
