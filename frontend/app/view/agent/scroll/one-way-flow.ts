@@ -174,11 +174,15 @@ export class OneWayFlow {
         const ch = el.clientHeight; // perf:allow-layout-read — user-initiated jump
         const sh = el.scrollHeight; // perf:allow-layout-read — user-initiated jump
         const target = Math.max(0, sh - ch);
-        if (target > el.scrollTop + MOVE_EPSILON_PX) { // perf:allow-layout-read — user-initiated jump
+        const moves = target > el.scrollTop + MOVE_EPSILON_PX; // perf:allow-layout-read — user-initiated jump
+        if (moves) {
             el.scrollTop = target;
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
-        this.baseline = this.readAllTops(el);
+        // A jump that moved nothing (typing in a pane already at the bottom, once per frame) leaves every row where
+        // the last observation recorded it, so the record is still the one to compare against; reading the rect of
+        // every mounted row again would only repeat it. A move, a commit point, or no record yet takes a new one.
+        if (moves || commit || !this.baseline) this.baseline = this.readAllTops(el);
     }
 
     /**

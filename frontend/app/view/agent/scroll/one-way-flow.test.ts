@@ -647,6 +647,57 @@ describe("OneWayFlow", () => {
         expectV1(before, m.visible());
     });
 
+    it("typing at the bottom reads no row again: nothing moved, so the last record still stands", () => {
+        const { m, flow, fire } = setup();
+        fire();
+        const reads = vi.fn();
+        for (const row of m.rows) {
+            const read = row.el.getBoundingClientRect.bind(row.el);
+            row.el.getBoundingClientRect = () => {
+                reads();
+                return read();
+            };
+        }
+        flow.jumpToBottom(false);
+        expect(reads).not.toHaveBeenCalled();
+        // The record it kept still compensates growth above the view.
+        const before = m.visible();
+        m.rows[2].h += 30;
+        fire();
+        expectV1(before, m.visible());
+    });
+
+    it("typing in a pane that is not at the bottom moves it and takes a new record", () => {
+        const { m, flow, fire } = setup();
+        m.top = 300;
+        const reads = vi.fn();
+        for (const row of m.rows) {
+            const read = row.el.getBoundingClientRect.bind(row.el);
+            row.el.getBoundingClientRect = () => {
+                reads();
+                return read();
+            };
+        }
+        flow.jumpToBottom(false);
+        expect(m.top).toBe(m.max());
+        expect(reads).toHaveBeenCalled();
+        fire();
+    });
+
+    it("a commit point takes a new record even when nothing moved", () => {
+        const { m, flow } = setup();
+        const reads = vi.fn();
+        for (const row of m.rows) {
+            const read = row.el.getBoundingClientRect.bind(row.el);
+            row.el.getBoundingClientRect = () => {
+                reads();
+                return read();
+            };
+        }
+        flow.jumpToBottom(true);
+        expect(reads).toHaveBeenCalled();
+    });
+
     it("reset forgets the rows it compared", () => {
         const { m, flow, fire } = setup();
         flow.reset();
