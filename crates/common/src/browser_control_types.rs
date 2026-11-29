@@ -117,6 +117,10 @@ pub struct UiBrowserListRequest {
     pub auth: UiAutomationAuth,
 }
 
+/// `POST /api/v1/ui/browser/hide` — backs Browser's `hide`: put a floating pane the caller opened and the person sees back
+/// in the background. It takes the same arguments as `show`.
+pub type UiBrowserHideRequest = UiBrowserShowRequest;
+
 /// `POST /api/v1/ui/browser/show` — backs Browser's `show`: turn the caller's background session `pane` into a floating
 /// pane the person sees.
 #[derive(Debug, Clone, Serialize, Deserialize)]

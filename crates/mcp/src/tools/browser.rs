@@ -27,6 +27,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserZoom" => super::browser_zoom::run_zoom(arguments, cx).await,
         "BrowserList" => super::browser_sessions::run_list(arguments, cx).await,
         "BrowserShow" => super::browser_sessions::run_show(arguments, cx).await,
+        "BrowserHide" => super::browser_sessions::run_hide(arguments, cx).await,
         "BrowserLocate" => super::browser_locate::run_locate(arguments, cx).await,
         "BrowserClickAt" => super::browser_locate::run_click_at(arguments, cx).await,
         "BrowserEval" => run_eval(arguments, cx).await,

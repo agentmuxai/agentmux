@@ -140,6 +140,14 @@ pub(crate) fn clear_background(block_id: &str) {
     crate::server::browser_owner::changed().notify_one();
 }
 
+/// A pane the person sees put back in the background: it is a background session again, from the pane that opened it.
+pub(crate) fn set_background(block_id: &str) {
+    if let Some(e) = lock().get_mut(block_id) {
+        e.background = true;
+    }
+    crate::server::browser_owner::changed().notify_one();
+}
+
 /// Drop `block_id`'s opener: the pane was deleted, or the person took it over.
 pub(crate) fn forget(block_id: &str) {
     if lock().remove(block_id).is_some() {

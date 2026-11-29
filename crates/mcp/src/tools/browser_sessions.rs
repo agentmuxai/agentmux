@@ -4,7 +4,7 @@
 //! `Browser` actions `list` and `show`: the browser panes an agent holds, and turning a background session into a
 //! pane the person sees (docs/specs/SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md §6).
 
-use agentmux_common::browser_control_types::{UiBrowserListRequest, UiBrowserShowRequest};
+use agentmux_common::browser_control_types::{UiBrowserHideRequest, UiBrowserListRequest, UiBrowserShowRequest};
 use agentmux_common::shown_url::shown_url;
 
 use super::*;
@@ -63,6 +63,21 @@ pub(super) async fn run_show(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         "{pane:?} is a floating pane the person sees now, on the right of their screen. It counts as one of your floating panes: \
          Pane move, resize, place and dock work on it."
     ))
+}
+
+pub(super) async fn run_hide(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let auth = sign_ui_automation_auth()?;
+    let pane = pane_arg(arguments).ok_or_else(|| anyhow::anyhow!("Browser hide needs pane: the id of a floating browser pane you opened (Browser list names them)"))?;
+    let url = format!("{}/api/v1/ui/browser/hide", local_url.trim_end_matches('/'));
+    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&UiBrowserHideRequest { auth, pane: pane.clone() }).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        anyhow::bail!("Browser hide failed: HTTP {status} — {text}");
+    }
+    Ok(format!("{pane:?} is a background session again: no screen shows it, and it counts against your two (and the machine's six). Browser show brings it back."))
 }
 
 #[cfg(test)]
