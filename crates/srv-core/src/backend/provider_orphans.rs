@@ -74,8 +74,9 @@ fn find(roots: &Roots, known: &HashSet<String>) -> Vec<Orphan> {
     out
 }
 
-/// Every agent whose zones hold lines of one of `want`.
-fn owners(fs: &FileStore, records: &AgentRecords, want: &HashSet<&str>) -> HashMap<String, Owner> {
+/// Every agent whose zones hold lines of one of `want`, and whether any zone could not be read: a zone left out might
+/// hold one too, so then no owner is proven.
+fn owners(fs: &FileStore, records: &AgentRecords, want: &HashSet<&str>) -> (HashMap<String, Owner>, bool) {
     let mut defs: Vec<String> = fs
         .zone_ids_with_prefix("agent:")
         .unwrap_or_default()
@@ -85,13 +86,30 @@ fn owners(fs: &FileStore, records: &AgentRecords, want: &HashSet<&str>) -> HashM
     defs.sort();
     defs.dedup();
     let mut out: HashMap<String, Owner> = HashMap::new();
+    let mut unreadable = false;
     for def in defs {
         // Newest last activity first; a session only the segment log knows has no lines in the store.
-        let (sessions, _) = records.sessions_in(fs, &def);
+        let (sessions, problems) = records.sessions_in(fs, &def);
+        unreadable |= !problems.is_empty();
         let held: Vec<_> = sessions.iter().filter(|s| !s.ranges.is_empty()).collect();
         for (i, s) in held.iter().enumerate().filter(|(_, s)| want.contains(s.session_id.as_str())) {
             let owner = if out.contains_key(&s.session_id) { Owner::Several } else { Owner::One { definition_id: def.clone(), newest: i == 0 } };
             out.insert(s.session_id.clone(), owner);
+        }
+    }
+    (out, unreadable)
+}
+
+/// The agent uids whose segment logs name each definition. A running agent holds its lease under its uid, which is
+/// not its definition's id for an agent launched from a template (`Start.agent_uid`).
+fn uids_by_definition(fs: &FileStore) -> HashMap<String, Vec<String>> {
+    let mut out: HashMap<String, Vec<String>> = HashMap::new();
+    for uid in agent_uids(fs) {
+        for def in segs::segments(fs, &uid).iter().filter_map(definition_of) {
+            let uids = out.entry(def).or_default();
+            if !uids.contains(&uid) {
+                uids.push(uid.clone());
+            }
         }
     }
     out
@@ -110,7 +128,14 @@ pub(super) fn sweep_orphans(fs: &FileStore, roots: &Roots, policy: &Policy, now_
     }
     report.orphans = orphans.len();
     let want: HashSet<&str> = orphans.iter().map(|o| o.sid.as_str()).collect();
-    let owners = owners(fs, records, &want);
+    let (owners, unreadable) = owners(fs, records, &want);
+    if unreadable {
+        // A zone left out of the read might hold a session too: nothing is proven to be one agent's.
+        tracing::warn!(orphans = report.orphans, "provider session sweep: an agent's record could not be read in full; orphan files left");
+        report.ambiguous = report.orphans;
+        return report;
+    }
+    let uids = uids_by_definition(fs);
     // The extracted text an orphan names is never removed: the references are read from the sessions the segment
     // logs name, so a kept file could still need it.
     let mut text_caches = Vec::new();
@@ -126,20 +151,31 @@ pub(super) fn sweep_orphans(fs: &FileStore, roots: &Roots, policy: &Policy, now_
                 continue;
             }
         };
+        // The lease and the provider zone are the agent's own, by uid. A definition no segment log names has never run
+        // since the log began, so no agent runs from it now and the uid is the definition's id; one that two agents
+        // ran from (a template) has no single owner.
+        let uid = match uids.get(&definition_id).map(Vec::as_slice) {
+            None => definition_id.clone(),
+            Some([uid]) => uid.clone(),
+            Some(_) => {
+                report.ambiguous += 1;
+                continue;
+            }
+        };
         let Some(written) = SessionFiles::at(&o.project_dir, &o.sid).as_ref().and_then(newest_modified_ms) else { continue };
         let idle = now_ms - written;
         if idle < GRACE_MS || (newest && idle < i64::from(policy.idle_days) * DAY_MS) {
             continue;
         }
-        let ended = Ended { agent_uid: definition_id.clone(), definition_id: definition_id.clone(), sid: o.sid.clone(), project_dir: o.project_dir.clone(), reason: Reason::Orphan };
+        let ended = Ended { agent_uid: uid.clone(), definition_id, sid: o.sid.clone(), project_dir: o.project_dir.clone(), reason: Reason::Orphan };
         report.ended += 1;
-        if admit.hold(&definition_id).is_none() {
+        if admit.hold(&uid).is_none() {
             report.skipped += 1;
             continue;
         }
         // Under the lease: the file must not have been written since it was read.
         let unchanged = || SessionFiles::at(&o.project_dir, &o.sid).as_ref().and_then(newest_modified_ms) == Some(written);
-        end_one(fs, &definition_id, &ended, roots, admit, &unchanged, &mut report, &mut text_caches);
+        end_one(fs, &uid, &ended, roots, admit, &unchanged, &mut report, &mut text_caches);
     }
     report
 }

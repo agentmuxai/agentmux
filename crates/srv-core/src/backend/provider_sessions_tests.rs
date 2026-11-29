@@ -513,3 +513,85 @@ fn a_file_in_a_home_agentmux_does_not_own_is_not_an_orphan() {
     assert_eq!((r.orphans, r.removed_files), (0, 0));
     assert!(own.join(format!("{SID1}.jsonl")).exists());
 }
+
+/// A segment of the agent `uid`, started from the definition `DEF`, in the session `sid`.
+fn start_as(e: &Env, uid: &str, at: i64, sid: &str) {
+    let s = Start {
+        segment_id: String::new(),
+        agent_uid: uid.to_string(),
+        definition_id: Some(DEF.to_string()),
+        provider: "claude".to_string(),
+        config_dir: Some(e.config.clone()),
+        provider_session_id: None,
+        cwd: e.cwd.clone(),
+        channel: "c".to_string(),
+        agentmux_version: "v".to_string(),
+        block_id: "b".to_string(),
+        zone: Some(format!("agent:{DEF}:current")),
+        byte_start: None,
+        started_at_ms: at,
+        continuity_rung: Rung::Native,
+        predecessor_segment_id: None,
+        lease_epoch: None,
+        identity_key: None,
+        forked_from: None,
+    };
+    let id = record_start(&e.fs, s).unwrap();
+    record_session(&e.fs, uid, &id, sid, at).unwrap();
+}
+
+fn zone_has_files(e: &Env, zone: &str) -> bool {
+    e.fs.zone_ids_with_prefix(zone).unwrap().iter().any(|z| z == zone)
+}
+
+#[test]
+fn an_orphan_is_ended_under_the_uid_of_the_agent_that_ran_the_definition_not_the_definitions_id() {
+    // An agent launched from a template has its own uid; its lease and its provider zone are keyed by it.
+    let e = Env::new();
+    start_as(&e, UID, 1_000, SID2);
+    e.put(SID1, "only in the file");
+    e.put(SID2, "newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "not what the file holds");
+    e.store(&zone, SID2, "newest");
+    let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None).unwrap();
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.removed_files, r.skipped), (0, 1), "the agent's own lease is looked at");
+    assert!(e.file(SID1).exists());
+    e.leases.release(&running).unwrap();
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.removed_files, r.failed), (1, 0));
+    assert!(r.imported_records > 0);
+    assert!(zone_has_files(&e, &format!("agent-uid:{UID}:provider")), "imported into the agent's own provider zone");
+    assert!(!zone_has_files(&e, &format!("agent-uid:{DEF}:provider")));
+}
+
+#[test]
+fn an_orphan_of_a_definition_two_agents_ran_has_no_single_owner_and_is_left_alone() {
+    let e = Env::new();
+    start_as(&e, UID, 1_000, SID2);
+    start_as(&e, "uid-other", 2_000, "cccccccc-1111-2222-3333-444444444444");
+    e.put(SID1, "older");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.ambiguous, r.removed_files), (1, 0));
+    assert!(e.file(SID1).exists());
+}
+
+#[test]
+fn when_a_zone_cannot_be_read_no_owner_is_proven_and_the_orphans_are_left() {
+    let e = Env::new();
+    e.put(SID1, "older");
+    e.put(SID2, "newest");
+    let zone = format!("agent:{DEF}:current");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    // Another agent's zone, found corrupt: it may hold a session of the first too.
+    e.store("agent:def-unreadable:current", SID2, "newest");
+    crate::backend::transcript::damage::note_corrupt_text("agent:def-unreadable:current", "test", "database disk image is malformed");
+    let r = orphan_sweep(&e, 7, later());
+    assert_eq!((r.orphans, r.ambiguous, r.removed_files), (2, 2, 0));
+    assert!(e.file(SID1).exists() && e.file(SID2).exists());
+}
