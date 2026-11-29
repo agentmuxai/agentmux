@@ -93,6 +93,12 @@ pub fn private_sddl_with_readers(user_sid: &str, folder: bool, readers: &[String
 /// `agentmux open` from their own terminal.
 pub const KEY_READERS_ENV: &str = "AGENTMUX_KEY_READER_SIDS";
 
+/// Is `trustee`, as an access list names it (a SID, or an SDDL alias such as `LA`), one of the key `readers` (SIDs)? SDDL writes
+/// the built-in administrator account (the SID ending in -500) as `LA`, so that alias is the reader whose SID ends that way.
+pub fn is_key_reader(trustee: &str, readers: &[String]) -> bool {
+    readers.iter().any(|r| r.eq_ignore_ascii_case(trustee) || (trustee.eq_ignore_ascii_case("LA") && r.ends_with("-500")))
+}
+
 /// [`KEY_READERS_ENV`], as SIDs.
 pub fn key_readers() -> Vec<String> {
     key_readers_of(std::env::var(KEY_READERS_ENV).ok().as_deref())
@@ -530,6 +536,17 @@ mod tests {
         assert!(others_with_access(&sddl, USER).is_empty(), "{:?}", others_with_access(&sddl, USER));
         assert!(others_with_access("D:", USER).is_empty(), "an empty list lets nobody in");
         assert!(others_with_access("D:P", USER).is_empty());
+    }
+
+    #[test]
+    fn a_key_reader_is_found_by_its_sid_or_by_the_alias_sddl_gives_the_built_in_administrator() {
+        let admin = vec!["S-1-5-21-1111-2222-3333-500".to_string()];
+        let person = vec!["S-1-5-21-1111-2222-3333-1001".to_string()];
+        assert!(is_key_reader("S-1-5-21-1111-2222-3333-500", &admin));
+        assert!(is_key_reader("s-1-5-21-1111-2222-3333-1001", &person), "case does not matter");
+        assert!(is_key_reader("LA", &admin), "SDDL's name for the RID 500 account");
+        assert!(!is_key_reader("LA", &person), "LA is not a person whose SID does not end in -500");
+        assert!(!is_key_reader("S-1-1-0", &admin) && !is_key_reader("LA", &[]));
     }
 
     /// SDDL writes the built-in administrator account (RID 500) as `LA`: for that user it is the user, for anyone else it is not.
