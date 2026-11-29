@@ -73,6 +73,11 @@ pub(crate) async fn show(state: &AppState, agent: &str, pane: &str) -> Result<Va
         return Err((StatusCode::TOO_MANY_REQUESTS, floater_place::limit_text(&open)));
     }
     crate::server::deeplink_guard::check_place_rate(agent).map_err(|text| (StatusCode::TOO_MANY_REQUESTS, text))?;
+    bring_into_view(state, pane).await
+}
+
+/// Move the window of background session `pane` into the work area, on the right, keeping the size it has.
+async fn bring_into_view(state: &AppState, pane: &str) -> Result<Value, (StatusCode, String)> {
     let Some(win) = crate::server::pane_place::window_of(state, pane).await else {
         return Err((StatusCode::CONFLICT, format!("NOT_FLOATING: the window of {pane} is not open (the person may have closed it)")));
     };
@@ -87,6 +92,86 @@ pub(crate) async fn show(state: &AppState, agent: &str, pane: &str) -> Result<Va
             Err((StatusCode::GATEWAY_TIMEOUT, "NO_ANSWER: the session's window did not answer (it may still be starting): try again".to_string()))
         }
     }
+}
+
+/// The agent pane's meta key that lists its background sessions (pane ids), which the strip in the pane shows.
+pub(crate) const META_SESSIONS: &str = "agent:bgsessions";
+
+type Lists = std::collections::BTreeMap<String, Value>;
+
+/// What `agent:bgsessions` was last set to on each agent pane, so a change is written once.
+fn written() -> std::sync::MutexGuard<'static, Lists> {
+    static WRITTEN: std::sync::OnceLock<std::sync::Mutex<Lists>> = std::sync::OnceLock::new();
+    WRITTEN.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// What each agent pane's `agent:bgsessions` should be: the sessions it opened that are still background ones and still
+/// there. A pane with none has no list.
+fn wanted(by_block: std::collections::BTreeMap<String, Vec<String>>, exists: impl Fn(&str) -> bool) -> Lists {
+    let lists = by_block.into_iter().map(|(from, panes)| (from, panes.into_iter().filter(|p| exists(p)).collect::<Vec<_>>()));
+    lists.filter(|(_, live)| !live.is_empty()).map(|(from, live)| (from, json!(live))).collect()
+}
+
+/// Make each agent pane's `agent:bgsessions` say which background sessions it holds, writing only what changed. The first
+/// call also clears a list a previous run left on a pane. Run whenever the sessions may have changed
+/// (`browser_owner::changed`).
+pub(crate) fn sync_strips(state: &AppState) {
+    let mut written = written();
+    if written.is_empty() {
+        for b in state.mstore.get_all::<Block>().unwrap_or_default() {
+            if let Some(v) = b.meta.get(META_SESSIONS).filter(|v| !v.is_null()) {
+                written.insert(b.oid.clone(), v.clone());
+            }
+        }
+    }
+    let exists = |pane: &str| state.mstore.get::<Block>(pane).ok().flatten().is_some();
+    let wanted = wanted(crate::server::pane_openers::background_by_block(), exists);
+    let panes: std::collections::BTreeSet<String> = wanted.keys().chain(written.keys()).cloned().collect();
+    for from in panes {
+        let value = wanted.get(&from).cloned().unwrap_or(Value::Null);
+        if written.get(&from).unwrap_or(&Value::Null) == &value {
+            continue;
+        }
+        crate::server::prep::set_block_meta(state, &[from.as_str()], &[(META_SESSIONS, value.clone())]);
+        match value.is_null() {
+            true => written.remove(&from),
+            false => written.insert(from, value),
+        };
+    }
+}
+
+/// `browser.session.show`: the person shows an agent's background session, from the strip in the agent's pane.
+pub const COMMAND_BROWSER_SESSION_SHOW: &str = "browser.session.show";
+
+/// Data for `browser.session.show`: the session's pane.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandBrowserSessionShowData {
+    pub pane: String,
+}
+
+/// The answer to `browser.session.show`.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct BrowserSessionShowResult {
+    pub shown: bool,
+}
+
+/// Register `browser.session.show`, accepted only from the proven AgentMux window: the person's own choice to see the
+/// page, never an agent's.
+pub fn register(engine: &std::sync::Arc<crate::backend::rpc::engine::WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    engine.register_typed(COMMAND_BROWSER_SESSION_SHOW, move |cmd: CommandBrowserSessionShowData, ctx| {
+        let state = state.clone();
+        async move {
+            ctx.operator_only("only the person can show an agent's background session")?;
+            if !crate::server::pane_openers::is_background(&cmd.pane) {
+                return Err(format!("NOT_BACKGROUND: {} is not a background session", cmd.pane));
+            }
+            bring_into_view(&state, &cmd.pane).await.map_err(|(_, why)| why)?;
+            Ok(BrowserSessionShowResult { shown: true })
+        }
+    });
 }
 
 /// What a hand-off does about where its pane is: a background session is shown first (the person is asked to work in a
@@ -142,5 +227,13 @@ mod tests {
         assert!(floater_place::background_limit(&two, 2).expect("two is the most").starts_with("BACKGROUND_LIMIT: you hold 2"));
         assert!(floater_place::background_limit(&two[..1], 6).expect("six is the most").contains("on this machine"));
         assert!(floater_place::background_limit(&two[..1], 5).is_none());
+    }
+
+    #[test]
+    fn a_pane_lists_the_sessions_it_opened_that_still_exist() {
+        let by_block = [("agent-1".to_string(), vec!["s1".to_string(), "gone".to_string()]), ("agent-2".to_string(), vec!["gone".to_string()])].into();
+        let wanted = wanted(by_block, |pane| pane != "gone");
+        assert_eq!(wanted.get("agent-1"), Some(&json!(["s1"])));
+        assert!(!wanted.contains_key("agent-2"), "a pane with no session left has no list");
     }
 }

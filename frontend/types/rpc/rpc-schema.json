@@ -1979,6 +1979,25 @@
     }
   },
   {
+    "command": "browser.session.show",
+    "request": "agentmux_srv::server::browser_sessions::CommandBrowserSessionShowData",
+    "requestName": "CommandBrowserSessionShowData",
+    "requestTs": {
+      "imports": [
+        "CommandBrowserSessionShowData"
+      ],
+      "name": "CommandBrowserSessionShowData"
+    },
+    "response": "agentmux_srv::server::browser_sessions::BrowserSessionShowResult",
+    "responseName": "BrowserSessionShowResult",
+    "responseTs": {
+      "imports": [
+        "BrowserSessionShowResult"
+      ],
+      "name": "BrowserSessionShowResult"
+    }
+  },
+  {
     "command": "browser.signin_fill",
     "request": "agentmux_srv_core::backend::rpc_types::misc::CommandBrowserSigninFillData",
     "requestName": "CommandBrowserSigninFillData",

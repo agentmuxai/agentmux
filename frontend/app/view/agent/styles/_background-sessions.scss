@@ -1,0 +1,51 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../../../element/ui/line";
+
+// The strip that tells the person which pages the agent has open in the background
+// (docs/specs/SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md §4.1): an info notice above the composer, one row each.
+.agent-view {
+    .bg-sessions {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-0-5);
+        margin: var(--space-1) 0 var(--space-0-5);
+        padding: var(--space-1) var(--space-2);
+        @include line.notice(accent, $text: var(--main-text-color));
+        border-radius: 0;
+        font-size: var(--text-sm);
+        flex-shrink: 0;
+    }
+
+    .bg-sessions-heading {
+        opacity: 0.85;
+    }
+
+    .bg-sessions-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--space-1-5);
+        min-width: 0;
+    }
+
+    .bg-sessions-site {
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .bg-sessions-title {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        opacity: 0.75;
+    }
+
+    .bg-sessions-failure {
+        flex-basis: 100%;
+        color: var(--error-text-color);
+    }
+}

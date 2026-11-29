@@ -1189,6 +1189,10 @@
             "method": "OperatorChallengeCommand"
         },
         {
+            "command": "browser.session.show",
+            "method": "BrowserSessionShowCommand"
+        },
+        {
             "command": "pane.confirm.decide",
             "method": "PaneConfirmDecideCommand"
         },
