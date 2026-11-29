@@ -32,6 +32,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
+import { typeHeld } from "./type-into-pane.mjs";
 import { generateConversation } from "./memory-lab/lib/conversation.mjs";
 import { connect, installScript, layoutFor } from "./memory-lab/lib/driver.mjs";
 import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-click-lab.mjs";
@@ -204,6 +205,8 @@ function parseArgs(argv) {
     steadySecs: Number(get("--steady-secs", 10)),
     holdSecs: Number(get("--hold-secs", 0)),
     visibleSecs: Number(get("--visible-secs", 0)),
+    heldSecs: Number(get("--held-secs", 0)),
+    probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
   };
 }
@@ -260,6 +263,12 @@ async function trial(d, args, panes) {
   return { keys: { load: keysLoad, steady: keysSteady }, load: summarizeTyping(raw, "load"), steady: summarizeTyping(raw, "steady") };
 }
 
+function reportScripts(label, scripts) {
+  console.log(`  ${label}: long frames over 100 ms: ${scripts.frames}, ${scripts.frameMs} ms in all: scripts ${scripts.scriptMs} ms (forced layout ${scripts.forcedMs}), render ${scripts.renderMs} ms`);
+  for (const x of scripts.top.slice(0, 3)) console.log(`    ${x.ms} ms (${x.share}%) x${x.calls}  ${x.key}`);
+}
+
+
 /**
  * The held-pane trial (see the header): every pane streams all the time, the shown tab's and the hidden tabs', the typed pane included.
  * A pane whose turn went quiet is sent the next message at once (the streamer), so there is no burst and then quiet. Typing starts only
@@ -268,7 +277,7 @@ async function trial(d, args, panes) {
  */
 async function holdTrial(d, args) {
   const tabs = [...new Set(d.agents.map((a) => a.tabId))];
-  const visible = args.visibleSecs > 0;
+  const visible = args.visibleSecs > 0 || args.heldSecs > 0;
   if (!visible && tabs.length < 2) throw new Error("the held-pane trial needs agents on at least two tabs");
   const shown = d.agents.find((a) => a.tabId === tabs[0]);
   const reveal = visible ? undefined : d.agents.find((a) => a.tabId === tabs[1]);
@@ -305,17 +314,56 @@ async function holdTrial(d, args) {
       await sleep(500);
     }
     if (visible) {
-      await d.eval(`window.__typeLab.setPhase("visible")`);
-      const proof = { chars: [], shot: join(args.out, `typing-${Date.now()}.png`) };
-      const keys = await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000, proof);
-      const raw = await d.eval(`window.__typeLab.read()`);
-      const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
-      console.log(`  typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
-      const busy = summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE);
-      const scripts = summarizeScripts(raw, "visible");
-      console.log(`  long frames over 100 ms: ${scripts.frames}, ${scripts.frameMs} ms in all: scripts ${scripts.scriptMs} ms (forced layout ${scripts.forcedMs}), render ${scripts.renderMs} ms`);
-      for (const x of scripts.top.slice(0, 3)) console.log(`    ${x.ms} ms (${x.share}%) x${x.calls}  ${x.key}`);
-      return { keys: { visible: keys }, proof: proof.chars, scripts, visible: { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew } };
+      const out = { keys: {}, proof: {}, scripts: {} };
+      const sel = `[data-role="pane"][data-blockid="${shown.blockId}"] .agent-input`;
+      if (args.visibleSecs > 0) {
+        await d.eval(`window.__typeLab.setPhase("visible")`);
+        const proof = { chars: [], shot: join(args.out, `typing-${Date.now()}.png`) };
+        const keys = await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000, proof);
+        const raw = await d.eval(`window.__typeLab.read()`);
+        const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
+        console.log(`  steady (5 keys a second): typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
+        const busy = summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE);
+        out.keys.visible = keys;
+        out.proof.visible = proof.chars;
+        out.scripts.visible = summarizeScripts(raw, "visible");
+        out.visible = { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew };
+        reportScripts("steady", out.scripts.visible);
+      }
+      if (args.heldSecs > 0) {
+        await d.eval(`window.__typeLab.setPhase("held")`);
+        const io = { send: (m, p) => d.session.send(m, p), evaluate: (e) => d.eval(e) };
+        const guard = async () => {
+          if (await d.eval(`window.__typeLab.idleFor(5000)`)) throw new Error("the panes went idle for 5000 ms: typing stopped, this run is not valid");
+        };
+        const held = await typeHeld(io, { sel, windowSecs: args.heldSecs, guard });
+        const shot = join(args.out, `held-${Date.now()}.png`);
+        const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });
+        writeFileSync(shot, Buffer.from(data, "base64"));
+        const raw = await d.eval(`window.__typeLab.read()`);
+        const busy = summarizeBusy(raw, "held", MIN_BUSY_MEDIAN_VISIBLE);
+        const grew = held.samples.length > 1 && held.samples.at(-1).chars > held.samples[0].chars ? 1 : 0;
+        console.log(`  held key: sent ${held.keys} keys in bursts ${held.bursts.map((x) => `${x.sent} (catch-up ${x.catchUpMs ?? "never"} ms)`).join(", ")}; composer lag at most ${held.lagMax} keys; screenshot ${shot}`);
+        out.keys.held = held.keys;
+        out.proof.held = { samples: held.samples, bursts: held.bursts };
+        out.scripts.held = summarizeScripts(raw, "held");
+        out.held = { ...summarizeTyping(raw, "held"), ...busy, lagMax: held.lagMax, catchUpMax: held.catchUpMax, valid: busy.valid && grew };
+        reportScripts("held", out.scripts.held);
+      }
+      if (args.probeRates.length > 0) {
+        // The MAX arm: 10 s at each rate, the panes still streaming; the break point is the highest rate whose every key reached the composer.
+        await d.eval(`window.__typeLab.setPhase("max")`);
+        const io = { send: (m, p) => d.session.send(m, p), evaluate: (e) => d.eval(e) };
+        const rows = [];
+        for (const hz of args.probeRates) {
+          const r = await typeHeld(io, { sel, windowSecs: 10, holdSecs: 10, restSecs: 0, hz, repeatDelayMs: 0 });
+          rows.push({ hz, sent: r.keys, catchUpMs: r.bursts[0]?.catchUpMs ?? null, all: r.bursts[0]?.catchUpMs != null ? 1 : 0, lagMax: r.lagMax });
+          console.log(`  max probe ${hz} keys/s: sent ${r.keys}, every key shown after ${r.bursts[0]?.catchUpMs ?? "never"} ms, composer lag at most ${r.lagMax}`);
+          await sleep(3000);
+        }
+        out.max = { rows, breakHz: rows.filter((x) => x.all).reduce((m, x) => Math.max(m, x.hz), 0) };
+      }
+      return out;
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
     const keysHold = await typeFor(d, shown.blockId, args.holdSecs, HUMAN_KEY_EVERY_MS, 5000);
@@ -343,7 +391,7 @@ async function holdTrial(d, args) {
 export function tableOf(results) {
   const rows = {};
   for (const [variant, trials] of Object.entries(results)) {
-    for (const phase of ["load", "steady", "visible", "hold", "reveal"].filter((p) => trials[0][p])) {
+    for (const phase of ["load", "steady", "visible", "held", "hold", "reveal"].filter((p) => trials[0][p])) {
       const cols = Object.keys(trials[0][phase]).filter((c) => c !== "valid");
       const checked = "valid" in trials[0][phase];
       const used = checked ? trials.filter((t) => t[phase].valid === 1) : trials;
@@ -371,7 +419,7 @@ async function main() {
   await pageReady(d);
   await d.setupAccount();
   await pageReady(d);
-  await d.build(args.holdSecs > 0 && !(args.visibleSecs > 0) ? layoutFor(args.agents) : [args.agents]);
+  await d.build(args.holdSecs > 0 && !(args.visibleSecs > 0 || args.heldSecs > 0) ? layoutFor(args.agents) : [args.agents]);
   console.log(`dev build on port ${port}, ${d.agents.length} agents`);
   await fillTranscripts(d, args.lines);
   const panes = [...d.agents];
@@ -391,9 +439,9 @@ async function main() {
     for (const variant of variants) {
       await setVariant(variant);
       if ((await d.eval("document.visibilityState")) !== "visible") throw new Error("the lab window is hidden (minimized or covered): it paints no frames");
-      const t = args.holdSecs > 0 || args.visibleSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
+      const t = args.holdSecs > 0 || args.visibleSecs > 0 || args.heldSecs > 0 ? await holdTrial(d, args) : await trial(d, args, panes);
       (results[variant] ??= []).push(t);
-      console.log(variant, JSON.stringify(args.visibleSecs > 0 ? { visible: t.visible } : args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
+      console.log(variant, JSON.stringify(args.visibleSecs > 0 || args.heldSecs > 0 ? { visible: t.visible, held: t.held } : args.holdSecs > 0 ? { hold: t.hold, reveal: t.reveal } : { load: t.load, steady: t.steady }));
       writeFileSync(join(args.out, "typing-backlog-lab.json"), JSON.stringify({ args, port, results }, null, 1));
     }
     const table = tableOf(results);
