@@ -395,3 +395,43 @@ fn fragments_kept_only_in_the_blocks_file_are_added_to_the_ones_the_shared_file_
     assert_eq!(kinds(&out), vec!["user", "assistant", "system"]);
     assert!(e.text(&e.fs, "blk-fb-7", LIVE_FILE).is_none() && e.live().is_empty());
 }
+
+#[test]
+fn an_archive_keeps_the_fragments_of_an_unfinished_reply_the_shared_store_refused() {
+    let e = env("blk-fb-8");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "kept ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "refused part")]);
+    refuse_writes(&e.gfs, false);
+    assert!(e.live().contains("kept ") && !e.live().contains("refused part"), "the shared live file lacks the refused part: {}", e.live());
+
+    // The conversation is archived before another fragment arrives: the interrupted reply is whole.
+    assert!(settle(&e.gfs, ZONE));
+    let out = e.output();
+    assert!(out.contains("kept refused part"), "{out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant"]);
+    assert_eq!(e.live(), "");
+    assert!(e.text(&e.fs, "blk-fb-8", LIVE_FILE).is_none(), "the block's own live file is gone");
+}
+
+#[test]
+fn a_quick_launch_streams_block_copy_that_lacks_the_end_is_a_prefix_not_more_fragments() {
+    // Both copies are written the same; the block's store refuses a later fragment while the shared one takes it.
+    let (fs, gfs) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(FileStore::open_in_memory().unwrap()));
+    let (block_id, zone) = ("blk-ql-1", "agent:claude:current");
+    let w = |l: String| append_transcript(None, block_id, format!("{l}\n").as_bytes(), Some(&fs), Some((&gfs, zone)), true, None);
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "early ")] {
+        w(l);
+    }
+    refuse_writes(&fs, true);
+    w(text_delta(0, "later text"));
+    refuse_writes(&fs, false);
+    let shared_live = String::from_utf8(gfs.read_file(zone, LIVE_FILE).unwrap().unwrap()).unwrap();
+    assert!(shared_live.contains("early ") && shared_live.contains("later text"), "{shared_live}");
+
+    forget(block_id);
+    w(init());
+    let out = String::from_utf8(gfs.read_file(zone, "output").unwrap().unwrap()).unwrap();
+    assert!(out.contains("early later text"), "the later text is kept: {out}");
+    assert_eq!(out.matches("early").count(), 1, "the prefix is not replayed over it: {out}");
+}
