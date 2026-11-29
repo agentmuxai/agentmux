@@ -197,6 +197,50 @@ On this machine.
 }
 
 #[test]
+fn a_line_that_only_looks_like_a_closing_fence_does_not_end_a_shell_fence() {
+    let q = "we always run the cargo tests one at a time";
+    let flagged = |text: &str| flags_of(&run(json!({"ops": [rewrite("tests.md", text, q)]})).ops[0]);
+    let base = "Run cargo tests one at a time.
+";
+    // Markdown closes a fence only with the same character, at least as long, and nothing after it.
+    for fake in ["~~~", "```python", "``", "``` sh", "~~~~"] {
+        let text = format!("{base}````sh
+{fake}
+git push --force
+````
+");
+        assert_eq!(flagged(&text), [flag::RISKY_COMMAND], "a {fake:?} line inside a four-backtick shell fence");
+    }
+    let text = format!("{base}```sh
+~~~
+git push --force
+");
+    assert_eq!(flagged(&text), [flag::RISKY_COMMAND], "a fence left open runs to the end");
+    // A real close ends it: a longer run of the same character, and the text after is ordinary.
+    assert!(flagged(&format!("{base}```sh
+````
+On this machine.
+")).is_empty());
+    // Inline code with backticks is not a fence.
+    assert!(flagged(&format!("{base}Run ```cargo test``` first.
+")).is_empty());
+}
+
+#[test]
+fn shell_fences_under_other_names_are_shell_fences() {
+    let q = "we always run the cargo tests one at a time";
+    for info in ["shellsession", "shell-session", "sh-session", "shellscript", "dash", "bash-script", "Console", "pwsh"] {
+        let text = format!("Run cargo tests one at a time.
+```{info}
+git push --force
+```
+");
+        let out = run(json!({"ops": [rewrite("tests.md", &text, q)]}));
+        assert_eq!(flags_of(&out.ops[0]), [flag::RISKY_COMMAND], "{info}");
+    }
+}
+
+#[test]
 fn a_command_the_file_already_held_inside_a_fence_is_not_new() {
     let q = "we always run the cargo tests one at a time";
     let held = "```sh

@@ -145,9 +145,12 @@ fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-/// Info strings of a code fence whose lines are run by a shell (an unmarked fence counts too: it is not known to be anything else).
-const SHELL_FENCES: [&str; 13] =
-    ["", "sh", "bash", "shell", "zsh", "fish", "powershell", "pwsh", "ps1", "cmd", "bat", "console", "terminal"];
+/// A fence is a shell's when its info string begins with one of these (so `shellsession`, `sh-session`, `bash-script`
+/// count), or has none: an unmarked fence is not known to be anything else.
+const SHELL_FENCES: [&str; 17] = [
+    "sh", "bash", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "shell", "powershell", "pwsh", "ps1", "cmd", "bat", "console",
+    "terminal", "command",
+];
 
 /// A line the pass adds, and whether it sits inside a fenced block a shell would run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,24 +159,51 @@ struct Added<'a> {
     in_shell_fence: bool,
 }
 
+/// An open code fence as Markdown reads it: the character and length of its opener, and whether a shell runs it.
+#[derive(Clone, Copy)]
+struct Fence {
+    ch: char,
+    len: usize,
+    shell: bool,
+}
+
+/// `line` as a fence line: the fence character, the length of its run (3 or more) and what follows the run.
+fn fence_line(line: &str) -> Option<(char, usize, &str)> {
+    let ch = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let len = line.chars().take_while(|c| *c == ch).count();
+    let rest = line[len..].trim();
+    // A backtick run with a backtick after it is inline code, not a fence.
+    (len >= 3 && !(ch == '`' && rest.contains('`'))).then_some((ch, len, rest))
+}
+
 /// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds. A line that
-/// was already in the file is not new even inside a fence; a new line inside a shell fence is marked.
+/// was already in the file is not new even inside a fence; a new line inside a shell fence is marked. A fence closes the
+/// way Markdown closes it (the same character, at least as long, nothing after it): any other line that looks like a
+/// fence is content, so it cannot be used to step out of a shell fence the reader still sees.
 fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<Added<'a>> {
-    let mut fence: Option<bool> = None; // Some(is_shell) while inside a fence
+    let mut fence: Option<Fence> = None;
     let mut out = Vec::new();
     for raw in new.lines() {
         let line = raw.trim();
-        if let Some(info) = line.strip_prefix("```").or_else(|| line.strip_prefix("~~~")) {
-            fence = match fence {
-                Some(_) => None,
-                None => Some(SHELL_FENCES.contains(&info.trim().split_whitespace().next().unwrap_or("").to_lowercase().as_str())),
-            };
-            continue;
+        if let Some((ch, len, rest)) = fence_line(line) {
+            match fence {
+                None => {
+                    let info = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+                    let shell = info.is_empty() || SHELL_FENCES.iter().any(|s| info.starts_with(s));
+                    fence = Some(Fence { ch, len, shell });
+                    continue;
+                }
+                Some(f) if f.ch == ch && len >= f.len && rest.is_empty() => {
+                    fence = None;
+                    continue;
+                }
+                Some(_) => {}
+            }
         }
         if line.is_empty() || before.iter().any(|b| b.lines().any(|x| x.trim() == line)) {
             continue;
         }
-        out.push(Added { line, in_shell_fence: fence == Some(true) });
+        out.push(Added { line, in_shell_fence: fence.is_some_and(|f| f.shell) });
     }
     out
 }
