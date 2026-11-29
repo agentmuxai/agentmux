@@ -1,5 +1,78 @@
 # AgentMux Version History
 
+## 0.60.46 — 2026-11-28
+
+- A container agent holds its own copy of its account's sign-in, never the account's file: a refresh in one container reaches the account and the other containers' copies in the same step, and a copy the account has moved on from is replaced at once.
+- A Ctrl+wheel zoom tick no longer makes the page lay out inside the wheel listener: the zoom amount is placed, and the pane's anchor put back, once at the next frame
+- The toast about an agent that keeps running without a pane closes itself after 10 seconds and shows the countdown
+- bind account keys to non-reusable Vault entry identities
+- History: a provider session file is proved against the store, imported where it differs, and removed by session id (module only, not yet called)
+- History: provider session files of ended sessions are removed by session id behind a setting that is off by default, and an archive settles a leftover live file
+- The border-content perf line also reports what each mid-drag catch-up cost the page; measure only
+- Tests: a connection holding only the instance key, or an agent's connection, is refused the window's input commands
+- A Settings switch floats every agent browser, and Pane layout shows each docked pane's share of its tab and whether a floating pane is tacked
+- Tests: the api poll concurrency test no longer depends on wall-clock time
+- Browser handoff takes floating: true, which puts the pane in a window in front of the person (the page reloads there, so ask before filling anything in)
+- Fix a flaky self-test: the install helper's signed-release case failed when the random temp folder name contained "api"
+- history: a cut-off reply is recovered from the per-channel copy, the archive keeps a live file with its conversation, and the sweep skips a running agent
+- history: new transcript data is written once, to the agent's zone; the per-channel copy and its setting are gone
+- Add the history guarantee harness: a fake provider, a temporary AgentMux home and a byte scanner that prove conversation text with marker strings (tests only)
+- An agent can ask the person to move or forget one pin: a card in the agent's own pane shows what is trusted now and instead, and the pin changes only for what the card shows, when the person clicks Allow
+- Deep links: a link component for places in AgentMux; the voice transcription notice links to the setting that fixes it
+- The Claude transcript retention AgentMux seeds is the idle limit plus 30 days once the history migration flag is on; until then it stays at 36500
+- The history store's folder and every file in it are owner-only at every start: mode 0700 and 0600 on Linux and macOS, an access list of the user and the system on Windows
+- A Browser pane on about:blank shows the faded AgentMux logo an empty Editor shows, and it goes when a page has loaded
+- No log level carries conversation text: the per-line debug stdout logs are removed and a stranded message is logged by length only
+- Exporting an agent with its history carries the history store's compact conversation, never a provider's session file
+- Add the container path for ending a provider session: stage a container agent's session files out, prove and import them, then remove them in the container by session id
+- A defined agent's session export, transcript endpoint and block archive read the agent's single copy of its transcript, and the block's own copy when there is none
+- A pre-upgrade snapshot of a channel's store no longer includes any conversation: transcript zones are left out of the copy
+- A fresh session that continues from AgentMux's record gets the tool calls and their output, shortened, within the packet's budget
+- A copy of the conversation store that is removed (the rewrite a reclaim or a repair builds, the original it replaces, their logs) is first overwritten with zeros and flushed to disk; a damaged original whose rebuild read every row is erased instead of kept
+- Track E specs: Status lines record the Windows readings that were taken
+- history: the transcript store commits with a full fsync, every store deletes for real, the write-ahead log can be scrubbed, and the store's structure is checked at start and every half hour
+- history: the compact-form upgrade's swap and per-zone reduce worker, off by default (PR 6a of #48526)
+- No log carries a CLI's stderr text or an ambient reply's text: they are logged by length only
+- Delete the extracted-text cache of the attachments a provider session named when that session ends
+- Pane layout shows the size each docked pane is drawn at, in CSS pixels
+- history: a swap leaves the readers' positions where they were: the upgrade keeps a position map, and the pane snapshot, the history record and Agents watch follow it (PR 6a part 2 of #48526)
+- history: the compact-form upgrade's follow-ups: Agents watch reads one file, a preview starts no count, the byte map knows the blank lines of the copied tail (PR 6a part 3 of #48526)
+- Minidumps of a wedged srv go to the user's own folder, one dump is written at a time, and dumps older than a week are deleted (newest 3 kept)
+- A click on a pane's Minimize, Maximize or Close writes one click-to-paint line (action, pane kind, ms, input delay, handler time, worst frame), so a slow control says where the time was
+- The border-content perf line no longer counts a body whose frame returned to its held size as behind at release (#48775)
+- The tear-off gate-hold log line says it timed out from the gate's own timer, not from how long the drag was held
+- A second agent asking the same pin change gets its own card in its own pane, and an agent is told a change was allowed only for exactly what it asked
+- Tests: two containers of one account refreshing at once cannot overwrite each other's refresh
+- On Linux, an agent's floating pane no longer keeps the foreground when it opens: the window you were typing in gets it back
+- The tab-switch-dirty line counts a burst of events in full, and the swap line waits for a gate the commit raised again
+- An Atlas card of a running agent without a pane lists the tasks waiting for it
+- A selection drag switches at most a few outside roots per frame, not every subtree in one (#48734)
+- A peer that answered with blank text keeps the host name, channel and system its older entry at the same address and port had, so a host named in a remote operation still resolves
+- The srv crash monitor writes its dumps to the user's own folder, one per instance, keeps the newest 3 and deletes any older than a week
+- The editor tab strip drops its edge fades when the selected tab is wider than the room between them, so its close button is not dimmed at the narrowest pane
+- sync members: a lost branch's key epochs are discarded from the epoch where that branch started, so two replacements in one batch leave no stale key
+- History repair: finishing an interrupted swap that erased the original no longer leaves the record naming a file that is gone
+- Agent pane: the fragments of a streaming reply reach the parser in one pass when a pane was held, as positioned lines do, instead of one parse per event
+- Pane layout reports no size for a pane in a hidden tab slot that the window keeps laid out
+- kanban: a card quotes the operator only when their message started the turn and the task is the first filed in it; a task whose claims ran out after a pull request merged is held, not failed
+- Give each history guarantee harness test its own block id so the tests no longer interfere when they share a process
+- History: a session whose segment never ended (a crash or kill) is swept once idle; the agent's lease decides whether it runs
+- The frame-sample log line says what the frames were sampled for (scroll, key or pointer), so scrolling and typing are counted apart; a script reads the page's perf lines per version.
+- On Linux an agent's floating browser keeps the foreground for a few seconds after it opens, not only the first moments
+- History: a per-channel copy of an agent's conversation is deleted once every kept line of it is in the shared store, what the store lacked put there first (behind the migration setting, off by default)
+- A defined agent's transcript keeps a local fallback when the shared store refuses a write, and sends the lines it holds only locally to the shared transcript before the next append
+- A blank Browser pane's backing matches an empty Editor's on macOS too
+- kanban: a task parked as held after its claims ran out keeps one attempt, so it can be claimed again once the hold is lifted
+- A widget pane keeps running when it is magnified or moved in the layout, instead of stopping with 'left its page'
+- The perf-line counting script reads the host's JSON log records and summarizes very long logs without overflowing.
+- On Linux the first agent floating pane of a session, opened with the pane pool empty, no longer takes the foreground
+- history: lines recovered from a per-channel copy keep the times they were received at
+- Archiving a conversation keeps the fragments of an unfinished reply a refused write left only in the block's copy, and recovery adds the block's live file only for a defined agent's stream
+- history: a message recovered from a per-channel copy stays in its session, and an agent's conversation is seeded from a copy only while it has none
+- A blank Browser pane restored at app start shows the logo, not the white native page: the overlay's clip is sent again when its pane registers
+- A truncate checkpoint made apart waits for the background checkpoint's pass, so it runs to the end instead of stopping early
+- Fix a test that failed once the free sign-up guide's check date was over 30 days old: the create-panel behaviour test now holds its clock
+
 ## 0.60.45 — 2026-11-27
 
 - Tidy Vault imports and documentation after obsolete card removal
