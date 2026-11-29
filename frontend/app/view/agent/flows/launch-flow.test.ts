@@ -599,14 +599,14 @@ describe("runLaunchFlow — a container agent has no host CLI", () => {
     });
 });
 
-const antigravity = {
-    id: "antigravity",
-    displayName: "Antigravity (AGY)",
-    cliCommand: "agy",
+const ownLogin = {
+    id: "owntool",
+    displayName: "Own Tool",
+    cliCommand: "owntool",
     authCheckCommand: ["models"],
     authLoginCommand: [],
     authType: "cli-managed",
-    authConfigDirEnvVar: "ANTIGRAVITY_CONFIG_DIR",
+    authConfigDirEnvVar: "OWNTOOL_CONFIG_DIR",
 } as any;
 
 describe("runLaunchFlow, a CLI that keeps its own login", () => {
@@ -618,7 +618,7 @@ describe("runLaunchFlow, a CLI that keeps its own login", () => {
             .mockReset()
             .mockResolvedValueOnce({ authenticated: false })
             .mockResolvedValue({ authenticated: true });
-        const running = runLaunchFlow({ blockId: "block-1", provider: antigravity, log: vi.fn() });
+        const running = runLaunchFlow({ blockId: "block-1", provider: ownLogin, log: vi.fn() });
         await vi.advanceTimersByTimeAsync(5000);
         expect(await running).toBe("success");
         expect(hub.checkCliAuth).toHaveBeenCalledTimes(2);
@@ -626,7 +626,7 @@ describe("runLaunchFlow, a CLI that keeps its own login", () => {
 
     it("sends the pane to sign-in only after the checks keep saying it is not signed in", async () => {
         hub.checkCliAuth.mockReset().mockResolvedValue({ authenticated: false });
-        const running = runLaunchFlow({ blockId: "block-1", provider: antigravity, log: vi.fn() });
+        const running = runLaunchFlow({ blockId: "block-1", provider: ownLogin, log: vi.fn() });
         await vi.advanceTimersByTimeAsync(5000);
         expect(await running).toBe("auth_failed");
         expect(hub.checkCliAuth).toHaveBeenCalledTimes(3);
@@ -640,7 +640,7 @@ describe("runLaunchFlow, a CLI that keeps its own login", () => {
         const results: boolean[] = [];
         const running = runLaunchFlow({
             blockId: "block-1",
-            provider: antigravity,
+            provider: ownLogin,
             log: vi.fn(),
             onAuthCheckResult: (confirmed) => results.push(confirmed),
         });

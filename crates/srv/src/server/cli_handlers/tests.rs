@@ -3,25 +3,6 @@
 
 use crate::data_env_tests::DataEnv;
 
-#[test]
-fn agy_probes_run_without_the_clis_own_update() {
-    assert!(super::is_agy("/home/x/.local/bin/agy"));
-    assert!(super::is_agy("/home/x/.local/bin/AGY"));
-}
-
-#[cfg(windows)]
-#[test]
-fn agy_exe_on_windows_is_found_by_its_name() {
-    assert!(super::is_agy("C:\\Users\\x\\AppData\\Local\\agy\\bin\\agy.exe"));
-}
-
-#[test]
-fn other_clis_are_left_alone() {
-    assert!(!super::is_agy("/usr/bin/claude"));
-    assert!(!super::is_agy("/opt/tools/agyx"));
-}
-
-
 /// The strict order: a copy on PATH is never "found" (a launch would not run
 /// it), for an npm provider (claude) or any other (goose), unless the person
 /// listed the provider in `cli:usepath`; then it is, as their own copy.
@@ -72,16 +53,16 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
 /// `.exe` after it, which the prompt-argument branch then picks.
 #[test]
 fn every_spawnable_match_is_kept_in_path_order() {
-    let out = [r"C:\Users\u\bin\agy", r"C:\Users\u\bin\agy.cmd", r"D:\tools\agy.exe", ""].join("\r\n");
+    let out = [r"C:\Users\u\bin\mytool", r"C:\Users\u\bin\mytool.cmd", r"D:\tools\mytool.exe", ""].join("\r\n");
     assert_eq!(
         super::spawnable_candidates(&out, true),
-        vec![r"C:\Users\u\bin\agy.cmd".to_string(), r"D:\tools\agy.exe".to_string()]
+        vec![r"C:\Users\u\bin\mytool.cmd".to_string(), r"D:\tools\mytool.exe".to_string()]
     );
     let first_real = super::spawnable_candidates(&out, true)
         .into_iter()
         .find(|p| !super::is_script_wrapper(p));
-    assert_eq!(first_real.as_deref(), Some(r"D:\tools\agy.exe"));
-    assert_eq!(super::spawnable_candidates("/usr/bin/agy\n", false), vec!["/usr/bin/agy".to_string()]);
+    assert_eq!(first_real.as_deref(), Some(r"D:\tools\mytool.exe"));
+    assert_eq!(super::spawnable_candidates("/usr/bin/mytool\n", false), vec!["/usr/bin/mytool".to_string()]);
 }
 
 #[test]
@@ -113,10 +94,10 @@ async fn an_empty_check_command_is_refused_not_read_as_signed_in() {
 /// A prompt passed through one of these is re-parsed by `cmd.exe`.
 #[test]
 fn batch_scripts_are_script_wrappers_and_executables_are_not() {
-    for p in [r"C:\Users\u\bin\agy.cmd", r"C:\x\AGY.CMD", r"C:\x\run.bat"] {
+    for p in [r"C:\Users\u\bin\mytool.cmd", r"C:\x\MYTOOL.CMD", r"C:\x\run.bat"] {
         assert!(super::is_script_wrapper(p), "{p}");
     }
-    for p in [r"C:\Users\u\AppData\Local\agy\bin\agy.exe", "/home/u/.local/bin/agy", r"C:\x\cmd\agy.exe"] {
+    for p in [r"C:\Users\u\AppData\Local\mytool\bin\mytool.exe", "/home/u/.local/bin/mytool", r"C:\x\cmd\mytool.exe"] {
         assert!(!super::is_script_wrapper(p), "{p}");
     }
 }

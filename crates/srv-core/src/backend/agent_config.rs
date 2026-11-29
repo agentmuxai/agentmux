@@ -1792,7 +1792,6 @@ mod tests {
             ("copilot", "AGENTS.md"),
             ("openclaw", "AGENTS.md"),
             ("pi", "AGENTS.md"),
-            ("antigravity", "GEMINI.md"),
             ("muxcode", "CLAUDE.md"),
         ];
         for (provider_id, expected_filename) in cases {

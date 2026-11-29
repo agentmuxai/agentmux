@@ -64,7 +64,6 @@ describe("PROVIDERS", () => {
             copilot: "AGENTS.md",
             openclaw: "AGENTS.md",
             pi: "AGENTS.md",
-            antigravity: "GEMINI.md",
             muxcode: "CLAUDE.md",
             kimi: undefined,
         };

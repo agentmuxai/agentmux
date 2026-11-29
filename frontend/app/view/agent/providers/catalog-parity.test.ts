@@ -60,7 +60,8 @@ function srvPromptArgFlags(): Map<string, string> {
     if (!fn) throw new Error("prompt_arg_flag not found in providers.rs");
     const out = new Map<string, string>();
     for (const m of fn[1].matchAll(/self\.id == "([^"]+)"\)\.then_some\("([^"]+)"\)/g)) out.set(m[1], m[2]);
-    if (out.size === 0) throw new Error("prompt_arg_flag names no provider: update this test with its new shape");
+    // No built-in provider passes its prompt as an argument now: the body is a bare `None`.
+    if (out.size === 0 && fn[1].trim() !== "None") throw new Error("prompt_arg_flag names no provider: update this test with its new shape");
     return out;
 }
 

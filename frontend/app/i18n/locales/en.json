@@ -91,6 +91,7 @@
     "agentCard.installing": "Installing…",
     "agentCard.preview": "Preview",
     "agentCard.previewTitle": "Installable and working, but not supported to the same depth as the first-class agents",
+    "agentCard.unavailable": "Unavailable",
     "agentCard.update": "Update available",
     "agentCard.updateTitle": "A newer CLI version is pinned by AgentMux — update it in the Toolchain pane",
     "pendingPanel.stopAndSend": "Stop it and send now",
