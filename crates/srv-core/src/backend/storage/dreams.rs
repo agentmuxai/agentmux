@@ -286,23 +286,25 @@ impl Store {
             .optional()?)
     }
 
-    /// Newest first. `memory_kind` and `agent_id` narrow the list (an agent's personal dreams, or Global's); `before_ms`
-    /// continues a page from the oldest `created_at_ms` already shown.
+    /// Newest first, by creation time and then id. `memory_kind` and `agent_id` narrow the list (an agent's personal dreams,
+    /// or Global's); `before` continues a page from the last dream shown, as its `(created_at_ms, id)`, so dreams made in
+    /// the same millisecond are neither repeated nor skipped across a page boundary.
     pub fn dream_list(
         &self,
         memory_kind: Option<&str>,
         agent_id: Option<&str>,
-        before_ms: Option<i64>,
+        before: Option<(i64, &str)>,
         limit: usize,
     ) -> Result<Vec<Dream>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {DREAM_COLS} FROM db_dreams
-             WHERE (?1 IS NULL OR memory_kind = ?1) AND (?2 IS NULL OR agent_id = ?2) AND (?3 IS NULL OR created_at_ms < ?3)
-             ORDER BY created_at_ms DESC, rowid DESC LIMIT ?4"
+             WHERE (?1 IS NULL OR memory_kind = ?1) AND (?2 IS NULL OR agent_id = ?2)
+               AND (?3 IS NULL OR created_at_ms < ?3 OR (created_at_ms = ?3 AND id < ?4))
+             ORDER BY created_at_ms DESC, id DESC LIMIT ?5"
         ))?;
         let rows = stmt.query_map(
-            params![memory_kind, agent_id, before_ms, limit.clamp(1, 500) as i64],
+            params![memory_kind, agent_id, before.map(|(ms, _)| ms), before.map(|(_, id)| id), limit.clamp(1, 500) as i64],
             dream_from,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
