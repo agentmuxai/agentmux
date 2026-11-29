@@ -7,7 +7,7 @@
 # write into it. Enforced mechanically here instead of by convention:
 #
 #   1. no tracked modifications in the working tree,
-#   2. HEAD is a `chore: release v*` commit,
+#   2. HEAD is a `chore: release v*` commit (or `release v* (patch|minor|major)`),
 #   3. HEAD is reachable from origin/main (best-effort fetch first).
 #
 # Escape hatch for emergencies: AGENTMUX_STABLE_OVERRIDE=1.
@@ -34,6 +34,7 @@ fi
 subject=$(git log -1 --format=%s)
 case "$subject" in
     "chore: release v"*) ;;
+    "release v"*" (patch)"*|"release v"*" (minor)"*|"release v"*" (major)"*) ;;
     *) refuse "HEAD is not a release commit (subject: '$subject')" ;;
 esac
 
