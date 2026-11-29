@@ -166,6 +166,7 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
     if !channel_is_valid(&paths.channel) {
         return crate::fail(&format!("channel {:?} cannot be the name of a Windows service (letters, digits, - _ . only)", paths.channel));
     }
+    log_own_words(paths);
     let name = service_name(&paths.channel);
     let (serve_paths, serve_args) = (paths.clone(), args.clone());
     let (stop_paths, up_paths) = (paths.clone(), paths.clone());
@@ -178,6 +179,20 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
         // and a server that dies on a busy port would be reported running. SCM is told running only when `/health` answers.
         move || crate::state::read(&up_paths.instance_dir).is_some_and(|s| crate::process::is_server(s.pid) && crate::process::health_ok(s.web_port)),
     )
+}
+
+/// A service has no console, so what this program says about why it could not start the server (a folder it cannot make, a port,
+/// a failed migration) would be lost: its stderr goes to the channel's `server.log`, where the server's own output already is.
+#[cfg(windows)]
+fn log_own_words(paths: &crate::DataPaths) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
+    let _ = crate::ensure_channel_dirs(paths);
+    if let Ok(log) = crate::state::open_log(&paths.instance_dir) {
+        // SAFETY: the handle is a file this process just opened and never closes (it is leaked on purpose: the process uses it until it ends).
+        unsafe { SetStdHandle(STD_ERROR_HANDLE, log.as_raw_handle()) };
+        std::mem::forget(log);
+    }
 }
 
 #[cfg(not(windows))]

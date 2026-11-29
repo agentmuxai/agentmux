@@ -156,6 +156,8 @@ windows-sys = { version = "0.59", features = [
     "Win32_NetworkManagement_NetManagement",
     # The service's Windows Event Log entries (agentmux_cli/winevent.rs).
     "Win32_System_EventLog",
+    # The service sends its own stderr to server.log (agentmux_cli/winservice.rs).
+    "Win32_System_Console",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]
