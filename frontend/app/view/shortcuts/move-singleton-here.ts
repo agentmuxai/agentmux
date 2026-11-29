@@ -7,8 +7,8 @@
  * here, so it is here, not where it was.
  *
  * How it gets here depends on where it is:
- *  - a lone pane of this tab: the two panes swap places (a layout swap), so it takes exactly this pane's slot;
- *  - a member of a stack of in-pane tabs in this tab, or this pane is itself in a stack: it joins this pane's tabs and
+ *  - a lone, shown pane of this tab: the two panes swap places (a layout swap), so it takes exactly this pane's slot;
+ *  - a member of a stack of in-pane tabs or a minimized pane in this tab, or this pane is itself in a stack: it joins this pane's tabs and
  *    this pane's own tab closes, so it is the pane's visible tab;
  *  - in another window tab (stacked, minimized or lone there): the one cross-tab move (the pane-tab drag's) takes it
  *    out of that tab and in as a tab of this pane, and once it has arrived this pane's own tab closes. A tab it leaves
@@ -34,7 +34,7 @@ const ARRIVAL_POLL_MS = 40;
 export interface MoveHereDeps {
     /** The block of a pane of `view` open in this window, or null. */
     findOpen(view: string): Promise<string | null>;
-    /** The layout leaf of a lone pane of this tab holding `blockId`; undefined for one in a stack, another tab or none. */
+    /** The layout leaf of a lone, shown pane of this tab holding `blockId`; undefined for one in a stack, minimized, in another tab or none. */
     loneNodeId(blockId: string): string | undefined;
     /** Whether a pane of this tab's layout holds `blockId` (alone or in a stack). */
     inThisTab(blockId: string): boolean;
@@ -61,6 +61,8 @@ const realDeps: MoveHereDeps = {
     loneNodeId(blockId) {
         const node = getLayoutModelForStaticTab().getNodeByBlockId(blockId);
         if (node?.id == null || node.data == null) return undefined;
+        // A minimized pane is a strip beside its neighbours, not a slot: swapped with a pane, it takes the layout apart.
+        if (node.minimized) return undefined;
         return effectiveStack(node.data).length > 1 ? undefined : node.id;
     },
     inThisTab: (blockId) => getLayoutModelForStaticTab().getNodeByBlockId(blockId)?.id != null,

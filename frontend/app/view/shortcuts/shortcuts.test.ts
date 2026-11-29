@@ -27,6 +27,8 @@ const h = vi.hoisted(() => {
         showBlockInPane: vi.fn((..._a: unknown[]) => undefined),
         moveBlockInStack: vi.fn((..._a: unknown[]) => true),
         redockFloaterPane: vi.fn(async (..._a: unknown[]) => undefined),
+        /** The blocks whose pane is minimized. */
+        minimized: new Set<string>(),
         /** The window tab holding a block that is not in this tab's layout (undefined: in none). */
         tabOf: new Map<string, string>(),
         globalMock: undefined as unknown as () => Promise<Record<string, unknown>>,
@@ -48,7 +50,7 @@ vi.mock("@/app/store/global", () => h.globalMock());
 vi.mock("@/store/global", () => h.globalMock());
 const layoutModel = {
     getNodeByBlockId: (blockId: string) =>
-        h.blocks[blockId] ? { id: `node-of-${blockId}`, data: h.lone.has(blockId) ? { blockId } : undefined } : undefined,
+        h.blocks[blockId] ? { id: `node-of-${blockId}`, data: h.lone.has(blockId) ? { blockId } : undefined, minimized: h.minimized.has(blockId) } : undefined,
     treeReducer: h.treeReducer,
     focusNode: h.focusNode,
     tabAtom: () => ({ oid: "tab-here" }),
@@ -90,6 +92,7 @@ beforeEach(() => {
     h.openViews.clear();
     h.lone.clear();
     h.tabOf.clear();
+    h.minimized.clear();
 });
 
 describe("Shortcuts pane: the manifest", () => {
@@ -224,6 +227,20 @@ describe("Shortcuts pane: a singleton tile", () => {
         expect(h.closeBlockInStack).toHaveBeenCalledWith(layoutModel, "node-of-sc", "sc");
         expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
         expect(h.replaceBlock).not.toHaveBeenCalled();
+    });
+
+    it("a minimized pane of this tab joins this pane's tabs instead of swapping, so the layout keeps its shape", async () => {
+        h.openViews.add("memory");
+        h.blocks["open-memory"] = { meta: { view: "memory" } };
+        h.lone.add("sc").add("open-memory");
+        h.minimized.add("open-memory");
+        const m = open();
+        await m.handleWidgetSelect(tile(m, "Memory"));
+        expect(h.treeReducer).not.toHaveBeenCalled();
+        expect(h.moveBlockInStack).toHaveBeenCalledWith(layoutModel, "open-memory", "sc", "end", true);
+        expect(h.closeBlockInStack).toHaveBeenCalledWith(layoutModel, "node-of-sc", "sc");
+        expect(h.showBlockInPane).toHaveBeenCalled();
+        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
     it("a pane in another tab of this window moves here, the same block, and this pane's tab closes once it is here", async () => {
