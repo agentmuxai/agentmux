@@ -731,6 +731,42 @@ async fn write_file_honors_caller_supplied_provenance() {
     assert!(history.versions[0].source_detail.contains("network-claimed"));
 }
 
+/// A write names its own source, but the labels only srv assigns (a revert, a change found on disk, a dream's) are not
+/// recorded for a caller: they are recorded as a write with no provenance.
+#[tokio::test]
+async fn write_file_does_not_record_a_label_only_srv_assigns() {
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let shared_id_store = Arc::new(Store::open_shared(tmp.path()).unwrap());
+    let config = tempfile::tempdir().unwrap();
+    let (engine, mut rx) = build_channel_state("agent-ver-3", "/work/channel-a", config.path(), shared_id_store.clone());
+    for (i, claimed) in ["dream", "Revert", "external_fs_write", "human"].into_iter().enumerate() {
+        call_rpc::<Option<serde_json::Value>>(
+            &engine,
+            &mut rx,
+            COMMAND_NATIVE_MEMORY_WRITE_FILE,
+            serde_json::json!({
+                "agent_id": "agent-ver-3",
+                "filename": format!("note-{i}.md"),
+                "content": "text",
+                "provenance": { "source": claimed },
+            }),
+        )
+        .await;
+    }
+    let mut recorded = Vec::new();
+    for i in 0..4 {
+        let history: NativeMemoryHistoryResult = call_rpc(
+            &engine,
+            &mut rx,
+            COMMAND_NATIVE_MEMORY_HISTORY,
+            serde_json::json!({ "agent_id": "agent-ver-3", "filename": format!("note-{i}.md") }),
+        )
+        .await;
+        recorded.push(history.versions[0].source.clone());
+    }
+    assert_eq!(recorded, ["agent_inferred", "agent_inferred", "agent_inferred", "human"]);
+}
+
 /// A blank working directory with no spawn on record resolves only to a
 /// guess — the name-derived default, which a same-named agent can share.
 /// Reads still find it (the list test below), but a write is refused with
