@@ -55,6 +55,8 @@ pub struct Summary {
     pub dropped_fragments: usize,
     pub interrupted_lines: usize,
     pub unproven_fragments: usize,
+    /// The same fragments by why their message could not be proven.
+    pub unproven_causes: std::collections::BTreeMap<&'static str, usize>,
 }
 
 /// The counts of a pass, from its reports.
@@ -76,6 +78,9 @@ pub fn summarize(reports: &[Report], dry_run: bool) -> Summary {
         s.dropped_fragments += r.stats.dropped_fragments;
         s.interrupted_lines += r.stats.interrupted_lines;
         s.unproven_fragments += r.stats.unproven_fragments;
+        for (why, n) in &r.stats.unproven_by_cause {
+            *s.unproven_causes.entry(why).or_default() += n;
+        }
     }
     s
 }
