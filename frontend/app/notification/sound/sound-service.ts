@@ -277,6 +277,7 @@ function handleBusEvent(ev: SoundEvent, windowFocused: () => boolean): void {
     let startAt: number | null = null;
     try {
         startAt = playEventSound(def, ev);
+        logPlayed(ev.id, startAt !== null);
     } catch (e) {
         console.warn(`[sound] play threw for ${ev.id}`, e);
     }
@@ -336,6 +337,25 @@ export function installSoundService(): () => void {
         document.removeEventListener("keydown", primeOnce, true);
         installed = false;
     };
+}
+
+/**
+ * One line per event sound that reached the player, so a report of a loud or doubled tone shows its time, its window
+ * and what was sounding with it: `[sound] id=agent.turn.complete window=main voices=2 peak=0.45 played=true`. `peak` is the
+ * sum of the sounding tones' levels before the limiter; `played=false` is a tone the cap held back.
+ */
+function logPlayed(id: SoundId, played: boolean): void {
+    if (!player.isPrimed()) return;
+    const { voices, peak } = player.lastTake;
+    console.info(`[sound] id=${id} window=${windowLabel()} voices=${voices} peak=${peak.toFixed(2)} played=${played}`);
+}
+
+function windowLabel(): string {
+    try {
+        return new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    } catch {
+        return "main";
+    }
 }
 
 /** Plays an event sound and notes it, for the Audit's "who was that", when it was heard (the player is primed). */

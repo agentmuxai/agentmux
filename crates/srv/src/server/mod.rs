@@ -160,6 +160,7 @@ mod task_flow_handler;
 mod task_flow_notes;
 pub(crate) mod memory_launch_cost;
 pub(crate) mod native_memory_diff;
+mod dreams_handlers;
 mod native_memory_adopt_handlers;
 pub(crate) mod native_memory_handlers;
 pub(crate) mod native_memory_versions;

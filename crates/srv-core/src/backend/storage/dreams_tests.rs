@@ -79,9 +79,9 @@ fn the_list_is_newest_first_and_narrowed_by_memory() {
         ["g1"]
     );
     assert_eq!(
-        ids(s.dream_list(None, None, Some(NOW + 2), 10).unwrap()),
+        ids(s.dream_list(None, None, Some((NOW + 2, "g1")), 10).unwrap()),
         ["b1", "a1"],
-        "a page continues from the oldest shown"
+        "a page continues from the last one shown"
     );
     assert_eq!(s.dream_list(None, None, None, 2).unwrap().len(), 2);
 }
@@ -331,4 +331,22 @@ fn the_record_is_kept_by_a_second_handle_on_the_same_file() {
         b.dream_get("d1").unwrap().is_some(),
         "every instance on the computer sees one record"
     );
+}
+
+#[test]
+fn dreams_made_in_one_millisecond_are_all_reachable_across_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for id in ["d1", "d2", "d3", "d4", "d5"] {
+        s.dream_insert(&dream(id, "agent-a", NOW)).unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut cursor: Option<(i64, String)> = None;
+    loop {
+        let page = s.dream_list(None, None, cursor.as_ref().map(|(ms, id)| (*ms, id.as_str())), 2).unwrap();
+        let Some(last) = page.last() else { break };
+        cursor = Some((last.created_at_ms, last.id.clone()));
+        seen.extend(page.into_iter().map(|d| d.id));
+    }
+    assert_eq!(seen, ["d5", "d4", "d3", "d2", "d1"], "every dream once, newest id first");
 }
