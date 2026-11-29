@@ -124,7 +124,11 @@ export function createPreviewFollow(opts: PreviewFollowOptions): PreviewFollow {
         scrolled() {
             const el = opts.el();
             if (!el || !follow || opts.hidden()) return;
-            follow.scrolled(geometry(el), follow.windowOpen() || follow.pointerHeld());
+            // A scroll nobody asked for (our own pin, a clamp, scroll anchoring) decides nothing: the reducer
+            // ignores it, and the geometry it would record is recorded by the next observation or pin. Reading it
+            // here would lay the page out for nothing, once per scroll event per tool preview.
+            if (!follow.windowOpen() && !follow.pointerHeld()) return;
+            follow.scrolled(geometry(el), true);
         },
         streamingStarted() {
             follow?.jumpToBottom("streaming-started");
