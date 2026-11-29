@@ -164,12 +164,20 @@ pub(crate) async fn handle_ui_browser_hide(
 /// The Audit row for something done to a background session: `what` (open, show, hide), by `agent`, naming the pane and the
 /// site it is on (the host and no more: never a path, a query or anything typed).
 pub(crate) fn audit(state: &AppState, agent: &str, what: &str, pane: &str) {
+    audit_by(state, Some(agent), what, pane);
+}
+
+/// The same row, by `agent`, or by the person when there is none (their own Show from the strip).
+fn audit_by(state: &AppState, agent: Option<&str>, what: &str, pane: &str) {
     let site = state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default();
     let store = state.mstore.clone();
-    let (agent, what, pane) = (agent.to_string(), what.to_string(), pane.to_string());
+    let (agent, what, pane) = (agent.map(str::to_string), what.to_string(), pane.to_string());
     // Off the caller's path: naming the agent reads the store.
     tokio::task::spawn_blocking(move || {
-        let actor = Actor::Agent(store.agent_names_by_id(&agent).ok().flatten().map(|row| row.slug).unwrap_or(agent));
+        let actor = match agent {
+            Some(agent) => Actor::Agent(store.agent_names_by_id(&agent).ok().flatten().map(|row| row.slug).unwrap_or(agent)),
+            None => Actor::Operator,
+        };
         let subject = Some(format!("pane={pane} site={site}"));
         let record = ActionRecord { actor, command: format!("browser session {what}"), target: Target { agent: None, block_id: Some(pane), subject }, request_id: String::new(), error: None };
         crate::backend::reactive::get_global_handler().audit_action(&record);
@@ -266,6 +274,7 @@ pub fn register(engine: &std::sync::Arc<crate::backend::rpc::engine::WshRpcEngin
                 return Err(format!("NOT_BACKGROUND: {} is not a background session", cmd.pane));
             }
             bring_into_view(&state, &cmd.pane).await.map_err(|(_, why)| why)?;
+            audit_by(&state, None, "show (by the person)", &cmd.pane);
             Ok(BrowserSessionShowResult { shown: true })
         }
     });
