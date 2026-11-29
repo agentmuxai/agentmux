@@ -89,6 +89,19 @@ pub(crate) async fn show(state: &AppState, agent: &str, pane: &str) -> Result<Va
     }
 }
 
+/// What a hand-off does about where its pane is: a background session is shown first (the person is asked to work in a
+/// page they can see), and the hand-off is refused when it cannot be, since its banner would wait on a window above every
+/// display. Any other pane is as `float_for_handoff` says.
+pub(crate) async fn handoff_float(state: &AppState, asked: Option<bool>, agent: Option<&str>, pane: &str, popup: bool) -> Result<Option<Value>, String> {
+    let (Some(agent), true) = (agent, crate::server::pane_openers::is_background(pane)) else {
+        return Ok(crate::server::pane_dock::float_for_handoff(state, asked, agent, pane, popup).await);
+    };
+    match show(state, agent, pane).await {
+        Ok(_) => Ok(Some(json!({ "floated": true, "shown": true }))),
+        Err((_, why)) => Err(format!("this pane is a background session no screen shows, and it could not be shown for the hand-off: {why}")),
+    }
+}
+
 /// `POST /api/v1/ui/browser/show` — show a background session.
 pub(crate) async fn handle_ui_browser_show(
     State(state): State<AppState>,

@@ -27,6 +27,16 @@ const MEASURE_WAIT: Duration = Duration::from_secs(2);
 pub(crate) const NOT_YOURS: &str =
     "NOT_YOURS: you can place only panes you opened; ask the person to move it, or open your own";
 
+/// Why `agent` may not resize, move, place, dock or float `block_id`: it did not open it, or it is still a background
+/// session (kept above every display until `Browser show` shows it, which holds the caps a shown pane is under).
+pub(crate) fn placement_refusal(agent: &str, block_id: &str) -> Option<(StatusCode, String)> {
+    if !super::pane_openers::opened_by(block_id, agent) {
+        return Some((StatusCode::FORBIDDEN, NOT_YOURS.to_string()));
+    }
+    super::pane_openers::is_background(block_id)
+        .then(|| (StatusCode::CONFLICT, format!("BACKGROUND_SESSION: {block_id} is a background browser session no screen shows: Browser show makes it a floating pane first")))
+}
+
 /// What a `Pane` placement action does to the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Op {
@@ -129,8 +139,8 @@ pub(crate) async fn ask(
 
 /// Where `agent` stands with `block_id`: refused with the status and text the agent gets, or the window to ask.
 async fn floater_of(state: &AppState, agent: &str, block_id: &str) -> Result<String, (StatusCode, String)> {
-    if !super::pane_openers::opened_by(block_id, agent) {
-        return Err((StatusCode::FORBIDDEN, NOT_YOURS.to_string()));
+    if let Some(refusal) = placement_refusal(agent, block_id) {
+        return Err(refusal);
     }
     if !super::pane_openers::is_floating(block_id) {
         return Err((

@@ -116,8 +116,9 @@ fn parse_args(args: &serde_json::Value) -> Result<OpenFloatingPaneArgs, String> 
 #[cfg(target_os = "windows")]
 fn at_the_picture(args: OpenFloatingPaneArgs) -> OpenFloatingPaneArgs {
     match super::live_follow::landing() {
-        Some((x, y)) => OpenFloatingPaneArgs { x, y, ..args },
-        None => args,
+        // A background session stays where it was asked to be: above every display.
+        Some((x, y)) if args.background != Some(true) => OpenFloatingPaneArgs { x, y, ..args },
+        _ => args,
     }
 }
 

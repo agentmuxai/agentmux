@@ -91,7 +91,7 @@ pub(super) async fn run_open(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
 fn background_note(data: Option<&Value>) -> &'static str {
     match data.and_then(|d| d.get("background")).and_then(Value::as_bool) {
         Some(true) => {
-            " It is a background session: no screen shows it, and it counts against your two (and the machine's six).              Browser list names your sessions; Browser show makes one a pane the person sees. A hand-off shows it first."
+            " It is a background session: no screen shows it, and it counts against your two (and the machine's six). Browser list names your sessions; Browser show makes one a pane the person sees, and a hand-off shows it first."
         }
         _ => "",
     }
