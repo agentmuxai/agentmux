@@ -7,6 +7,7 @@
 
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { BundleManager } from "@/app/view/bundle/bundle-manager";
+import { DreamsManager } from "@/app/view/dreams/dreams-manager";
 import { GlobalBundleManager } from "@/app/view/global-bundle/global-bundle-manager";
 import { NativeMemoryManager } from "@/app/view/native-memory/native-memory-manager";
 import { MEMORY_SECTIONS, MEMORY_VIEW, type MemorySection } from "@/app/store/section-panes";
@@ -16,6 +17,7 @@ import { SkillManager } from "@/app/view/skill/skill-manager";
 const MEMORY_SPEC = sectionPaneSpec<MemorySection>(MEMORY_VIEW, "Memory section", MEMORY_SECTIONS, {
     global: () => <GlobalBundleManager />,
     personal: (pane) => <NativeMemoryManager pane={pane} />,
+    dreams: () => <DreamsManager />,
     skills: () => <SkillManager />,
     bundles: () => <BundleManager />,
 });

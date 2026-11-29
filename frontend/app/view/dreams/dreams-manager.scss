@@ -1,0 +1,138 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// Memory → Dreams: a list of passes, newest first, each one opening to what it proposes per file. The diff lines
+// use the Personal memory history's classes (memory-editor/memory-history.scss).
+
+.dreams-manager {
+    min-height: 0;
+}
+
+.dreams-explainer {
+    margin: 0;
+    padding: var(--space-1-5) var(--space-2);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.dreams-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.dreams-row {
+    border-bottom: 1px solid var(--border-color);
+
+    &.is-open {
+        background: var(--panel-bg-color);
+    }
+}
+
+.dreams-row-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
+}
+
+.dreams-row-when {
+    font-variant-numeric: tabular-nums;
+    color: var(--secondary-text-color);
+}
+
+.dreams-row-whose {
+    font-weight: 600;
+}
+
+.dreams-row-trigger,
+.dreams-row-cost {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.dreams-row-cost {
+    display: inline-flex;
+    gap: var(--space-2);
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.dreams-row-hold {
+    padding: 0 var(--space-2) var(--space-1-5);
+    color: var(--warning-text-color);
+    font-size: var(--text-sm);
+}
+
+.dreams-detail {
+    padding: var(--space-1-5) var(--space-2) var(--space-2);
+}
+
+.dreams-detail-none,
+.dreams-detail-files {
+    margin: 0 0 var(--space-1-5);
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}
+
+.dreams-ops {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.dreams-op {
+    border: 1px solid var(--border-color);
+}
+
+.dreams-op-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1-5) var(--space-2);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--panel-bg-color);
+    font-size: var(--text-sm);
+}
+
+.dreams-op-kind {
+    font-weight: 600;
+}
+
+.dreams-op-file {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+
+.dreams-op-size {
+    margin-left: auto;
+    color: var(--secondary-text-color);
+    font-variant-numeric: tabular-nums;
+}
+
+.dreams-op-merged,
+.dreams-op-reason {
+    margin: 0;
+    padding: var(--space-1-5) var(--space-2) 0;
+    font-size: var(--text-sm);
+}
+
+.dreams-op-merged {
+    color: var(--secondary-text-color);
+}
+
+.dreams-op-diff {
+    margin: 0;
+    padding: var(--space-1-5) var(--space-2);
+    max-height: 320px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}

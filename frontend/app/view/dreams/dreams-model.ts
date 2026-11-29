@@ -1,0 +1,109 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// What the Dreams section (Memory → Dreams) shows of a dream, as plain functions of the record
+// the two window-only commands return (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9).
+// The tables hold the words as dictionary keys written out, so the key-usage test finds each one.
+
+import type { PillTone } from "@/app/element/ui";
+import type { DreamOpView } from "@/types/rpc/DreamOpView";
+import type { DreamView } from "@/types/rpc/DreamView";
+
+/** The most dreams one page of the list holds: what srv returns at most for one call. */
+export const DREAMS_PAGE = 50;
+
+interface Named {
+    id: string;
+    labelKey: string;
+}
+
+export interface StateName extends Named {
+    tone: PillTone;
+}
+
+/** A dream's states, as srv names them (storage/dreams.rs `state`). */
+export const STATES: readonly StateName[] = [
+    { id: "queued", labelKey: "memory.dreams.state.queued", tone: "neutral" },
+    { id: "running", labelKey: "memory.dreams.state.running", tone: "accent" },
+    { id: "ready", labelKey: "memory.dreams.state.ready", tone: "accent" },
+    { id: "applied", labelKey: "memory.dreams.state.applied", tone: "ok" },
+    { id: "rejected", labelKey: "memory.dreams.state.rejected", tone: "neutral" },
+    { id: "reverted", labelKey: "memory.dreams.state.reverted", tone: "neutral" },
+    { id: "held", labelKey: "memory.dreams.state.held", tone: "warn" },
+    { id: "failed", labelKey: "memory.dreams.state.failed", tone: "error" },
+];
+
+/** What started a dream (storage/dreams.rs `trigger`). */
+export const TRIGGERS: readonly Named[] = [
+    { id: "compaction", labelKey: "memory.dreams.trigger.compaction" },
+    { id: "idle", labelKey: "memory.dreams.trigger.idle" },
+    { id: "built_up", labelKey: "memory.dreams.trigger.builtUp" },
+    { id: "nightly", labelKey: "memory.dreams.trigger.nightly" },
+    { id: "person", labelKey: "memory.dreams.trigger.person" },
+];
+
+/** Why a held dream waits (spec §5). A reason not listed here is shown as it was recorded. */
+export const HOLD_REASONS: readonly Named[] = [
+    { id: "typing", labelKey: "memory.dreams.hold.typing" },
+    { id: "quota", labelKey: "memory.dreams.hold.quota" },
+    { id: "busy", labelKey: "memory.dreams.hold.busy" },
+    { id: "memory_changed", labelKey: "memory.dreams.hold.memoryChanged" },
+];
+
+/** What a proposed operation does to its file (storage/dreams.rs `op`). */
+export const OPS: readonly Named[] = [
+    { id: "add", labelKey: "memory.dreams.op.add" },
+    { id: "merge", labelKey: "memory.dreams.op.merge" },
+    { id: "rewrite", labelKey: "memory.dreams.op.rewrite" },
+    { id: "remove", labelKey: "memory.dreams.op.remove" },
+];
+
+export function find<T extends Named>(table: readonly T[], id: string): T | undefined {
+    return table.find((row) => row.id === id);
+}
+
+/** The strings a JSON list holds (`flags`, `merged_from`); anything else the runner wrote reads as an empty list. */
+export function listOf(json: string): string[] {
+    try {
+        const v: unknown = JSON.parse(json);
+        return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : [];
+    } catch {
+        return [];
+    }
+}
+
+/** How a dream's cost reads: nothing yet, tokens only (a login's plan quota), or dollars. */
+export type DreamCost = { kind: "none" } | { kind: "quota" } | { kind: "usd"; usd: number };
+
+export function costOf(d: Pick<DreamView, "input_tokens" | "output_tokens" | "cost_known" | "cost_usd">): DreamCost {
+    if (d.input_tokens === 0 && d.output_tokens === 0) return { kind: "none" };
+    return d.cost_known ? { kind: "usd", usd: d.cost_usd } : { kind: "quota" };
+}
+
+/** Dollars to the cent, or to the tenth of a cent under a cent: a pass costs a cent or less. */
+export function usdText(usd: number): string {
+    return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
+}
+
+/** The characters an operation adds to its file (negative when it shortens it). */
+export function sizeChange(op: Pick<DreamOpView, "base_text" | "new_text">): number {
+    return op.new_text.length - op.base_text.length;
+}
+
+/** The files a dream's operations touch, each once, in the order the operations run. */
+export function filesTouched(ops: readonly Pick<DreamOpView, "filename">[]): string[] {
+    return [...new Set(ops.map((o) => o.filename))];
+}
+
+/** Where the next page of the list continues: the last dream's time and id, or nothing for a page that was the last. */
+export function nextCursor(page: readonly Pick<DreamView, "id" | "created_at_ms">[]): { before_ms: number; before_id: string } | undefined {
+    if (page.length < DREAMS_PAGE) return undefined;
+    const last = page[page.length - 1];
+    return { before_ms: last.created_at_ms, before_id: last.id };
+}
+
+/** Appends a page to the list, leaving out a dream the list already holds (a page and a refresh can overlap). */
+export function appendPage(list: readonly DreamView[], page: readonly DreamView[]): DreamView[] {
+    const have = new Set(list.map((d) => d.id));
+    return [...list, ...page.filter((d) => !have.has(d.id))];
+}

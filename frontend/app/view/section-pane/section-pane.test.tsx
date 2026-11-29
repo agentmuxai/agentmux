@@ -21,6 +21,9 @@ vi.mock("@/app/view/global-bundle/global-bundle-manager", () => ({
 vi.mock("@/app/view/native-memory/native-memory-manager", () => ({
     NativeMemoryManager: () => <div data-testid="native-memory-manager" />,
 }));
+vi.mock("@/app/view/dreams/dreams-manager", () => ({
+    DreamsManager: () => <div data-testid="dreams-manager" />,
+}));
 vi.mock("@/app/view/bundle/bundle-manager", () => ({
     BundleManager: () => <div data-testid="bundle-manager" />,
 }));
@@ -169,15 +172,16 @@ describe("Connectors → Remotes", () => {
 });
 
 describe("Memory pane", () => {
-    it("has the sections Global, Personal, Skills and Bundles, on Global by default", () => {
+    it("has the sections Global, Personal, Dreams, Skills and Bundles, on Global by default", () => {
         const { container, title } = mount(memoryPaneTab);
-        expect(tabLabels(container)).toEqual(["Global", "Personal", "Skills", "Bundles"]);
+        expect(tabLabels(container)).toEqual(["Global", "Personal", "Dreams", "Skills", "Bundles"]);
         expect(visiblePane(container)).toBe("global-bundle-manager");
         expect(title()).toBe("Memory · Global");
     });
 
     it.each([
         ["personal", "native-memory-manager"],
+        ["dreams", "dreams-manager"],
         ["skills", "skill-manager"],
         ["bundles", "bundle-manager"],
     ])("opens on memory:section=%s", (section, testId) => {
@@ -187,8 +191,8 @@ describe("Memory pane", () => {
 
     it("keeps every section mounted, hiding all but the selected one", () => {
         const { container } = mount(memoryPaneTab);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(4);
-        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(3);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane")).toHaveLength(5);
+        expect(container.querySelectorAll(".bundle-manager-section > .bundle-manager-pane.is-hidden")).toHaveLength(4);
     });
 
     it("clicking a tab writes memory:section", () => {

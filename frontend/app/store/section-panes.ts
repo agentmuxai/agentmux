@@ -18,7 +18,7 @@ export const MEMORY_SECTION_KEY = sectionKeyOf(MEMORY_VIEW);
 export const MEMORY_AGENT_KEY = "memory:agent";
 
 export type ConnectorsSection = "accounts" | "mcp" | "remotes";
-export type MemorySection = "global" | "personal" | "skills" | "bundles";
+export type MemorySection = "global" | "personal" | "dreams" | "skills" | "bundles";
 
 /** Connectors' sections, as its manifest declares them; the instance adds each one's component. */
 export const CONNECTORS_SECTIONS: PaneSections<ConnectorsSection> = {
@@ -36,6 +36,7 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     items: [
         { id: "global", label: "Global", icon: "globe", tooltip: "Instructions composed into every agent's startup file" },
         { id: "personal", label: "Personal", icon: "brain", tooltip: "What each agent writes in its own memory, with history" },
+        { id: "dreams", label: "Dreams", icon: "moon", tooltip: "The record of the passes that tidy what agents remember" },
         { id: "skills", label: "Skills", icon: "wand-magic-sparkles" },
         {
             id: "bundles",
