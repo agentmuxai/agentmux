@@ -332,11 +332,71 @@ pub fn after_install(service: &str, program: &Path, data: &Path) -> Vec<String> 
     ]
 }
 
+/// The web port an installed service was given at install (`--port N` after `service run` in its command line), so an update keeps it
+/// when none is asked for. `None` when the service takes the saved settings.
+pub fn port_of_command(command: &str) -> Option<u16> {
+    let (_, after) = command.split_once(" service run")?;
+    let mut words = after.split_whitespace();
+    while let Some(word) = words.next() {
+        if word == "--port" {
+            return words.next()?.trim_matches('"').parse::<u16>().ok();
+        }
+    }
+    None
+}
+
+/// What `service update` does for a service that runs `installed`, from a program of version `this`: `Ok(None)` to go on,
+/// `Ok(Some(words))` when there is nothing to do (the same version), `Err(words)` when it would put an older version in.
+pub fn update_verdict(installed: Option<&str>, this: &str) -> Result<Option<String>, String> {
+    let Some(installed) = installed else { return Ok(None) };
+    if installed == this {
+        return Ok(Some(format!("The service already runs {this}. Nothing changed. `agentmux service install` installs it again.")));
+    }
+    let numbers = |v: &str| v.split(['.', '-']).take(3).map(|n| n.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    match (numbers(installed), numbers(this)) {
+        (Some(a), Some(b)) if a > b => Err(format!("the service runs {installed}, which is newer than this program ({this}). Run the update from the newer install, or `agentmux service install` to put this one in")),
+        _ => Ok(None),
+    }
+}
+
+/// What `agentmux uninstall` says when a Windows service of the channel is installed: it removes an install's own files, never a service.
+pub fn uninstall_refusal(service: &str) -> String {
+    format!("the Windows service {service} is installed. `agentmux uninstall` does not remove a service: run `agentmux service uninstall` first (add --purge to delete its data too), then this again")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SVC: &str = "S-1-5-80-111-222-333-444-555";
+
+    #[test]
+    fn the_port_an_installed_service_was_given_is_read_from_after_its_service_run() {
+        let line = "\"C:\\Program Files\\AgentMux\\Headless\\current\\bin\\agentmux.exe\" --channel lazoproof --home C:\\ProgramData\\AgentMux\\Headless-lazoproof service run --port 7480";
+        assert_eq!(port_of_command(line), Some(7480));
+        assert_eq!(port_of_command("\"C:\\p\\agentmux.exe\" --channel headless --home C:\\d service run"), None, "none given: the saved settings");
+        assert_eq!(port_of_command("\"C:\\p\\agentmux.exe\" --port 9999 --channel x service run"), None, "only what follows service run is the service's");
+        assert_eq!(port_of_command("agentmux service run --port nope"), None);
+        assert_eq!(port_of_command("agentmux service run --port"), None);
+    }
+
+    #[test]
+    fn an_update_goes_on_for_an_older_service_stops_for_the_same_version_and_refuses_to_go_back() {
+        assert_eq!(update_verdict(Some("0.60.41"), "0.60.47"), Ok(None));
+        assert_eq!(update_verdict(None, "0.60.47"), Ok(None), "a version that could not be read does not stop an update");
+        assert_eq!(update_verdict(Some("0.9.0"), "0.60.47"), Ok(None), "numbers, not text");
+        let same = update_verdict(Some("0.60.47"), "0.60.47").unwrap().expect("something to say");
+        assert!(same.contains("already runs 0.60.47") && same.contains("agentmux service install"), "{same}");
+        let back = update_verdict(Some("0.61.0"), "0.60.47").unwrap_err();
+        assert!(back.contains("0.61.0") && back.contains("newer"), "{back}");
+        assert_eq!(update_verdict(Some("0.60.47"), "0.60.47-rc.1"), Ok(None), "a different spelling is a different version");
+    }
+
+    #[test]
+    fn uninstall_names_the_service_and_the_command_that_removes_it() {
+        let said = uninstall_refusal("AgentMuxHeadless");
+        assert!(said.contains("AgentMuxHeadless") && said.contains("agentmux service uninstall") && said.contains("--purge"), "{said}");
+    }
 
     #[test]
     fn each_channel_has_its_own_program_folder_and_data_root() {

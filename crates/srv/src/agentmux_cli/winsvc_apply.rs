@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use agentmux_common::owner_only;
 use windows_service::service::{Service, ServiceAccess};
 
+use super::winevent;
 use super::winsvc_cli::{Action, ApplyArgs};
 use super::winsvc_files as files;
 use super::winsvc_plan::{self as plan, Layout, Reach};
@@ -88,19 +89,23 @@ fn run_inner(channel: &str, a: &ApplyArgs, report: &mut Report) -> Result<(), St
         other => {
             only_the_installed_copy(&layout)?;
             let service = win::open(&winservice::service_name(channel), ServiceAccess::ALL_ACCESS).map_err(|_| "the service is not installed".to_string())?;
-            manage(other, a, &service, &layout, report)
+            manage(channel, other, a, &service, &layout, report)
         }
     }
 }
 
 /// Stop, start or remove a service that is there.
-fn manage(action: Action, a: &ApplyArgs, service: &Service, layout: &Layout, report: &mut Report) -> Result<(), String> {
+fn manage(channel: &str, action: Action, a: &ApplyArgs, service: &Service, layout: &Layout, report: &mut Report) -> Result<(), String> {
     match action {
         Action::Start => win::start(service, WAIT_SECS).map(|_| report.say("The service is running.")),
         Action::Stop => win::stop(service, WAIT_SECS).map(|_| report.say("The service is stopped.")),
         Action::Uninstall => {
             win::stop(service, WAIT_SECS)?;
             service.delete().map_err(|e| format!("cannot remove the service: {e}"))?;
+            // The Event Log source is shared by every channel's service: it goes with the last one.
+            if !win::other_services_of_ours(&winservice::service_name(channel)) {
+                winevent::unregister_source();
+            }
             report.say("The service is removed. Its program folder and its data are kept.");
             if a.purge {
                 if std::fs::symlink_metadata(&layout.data_root).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
@@ -240,6 +245,10 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
         place_version(layout, stage)?;
     }
     agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.version_dir).map_err(|e| format!("cannot point {} at the new version: {e}", layout.current.display()))?;
+    // Not being able to register the Event Log source costs the entries their friendly text, never the service.
+    if let Err(e) = winevent::register_source() {
+        report.say(&format!("Note: {e}"));
+    }
     report.say("Starting the service.");
     win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()))?;
     for line in plan::after_install(&winservice::service_name(channel), &layout.exe, &layout.data_root) {
