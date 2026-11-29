@@ -483,11 +483,7 @@ impl SubprocessController {
                     Ok(None) => break,
                     Ok(Some(line)) => {
                         if !line.trim().is_empty() {
-                            tracing::info!(
-                                block_id = %block_id_err,
-                                stderr = %line,
-                                "subprocess stderr"
-                            );
+                            crate::backend::blockcontroller::stderr_log::log_stderr_line(&block_id_err, "subprocess", &line, false);
                             // Retain the last ~40 non-empty lines for classification.
                             let mut buf = stderr_tail_reader.lock().unwrap();
                             buf.push(line);

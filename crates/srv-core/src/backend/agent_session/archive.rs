@@ -281,6 +281,20 @@ fn claim_archive_zone(store: &FileStore, staging: &str, definition_id: &str) -> 
     Err(format!("no free archive zone for {definition_id}; the conversation stays in {staging}"))
 }
 
+/// Puts `output` (whole NDJSON lines) in a new archive zone of the agent, which the agent's record lists
+/// as a conversation of its own. Staged in a zone of this call's own and moved under a free archive
+/// name, as an archive is.
+pub(crate) fn archive_lines(store: &FileStore, definition_id: &str, output: &[u8], tsidx: &[u8]) -> Result<String, String> {
+    let staging = format!("agent:{definition_id}:archiving:{}", uuid::Uuid::new_v4());
+    write_zone_file(store, &staging, OUTPUT_FILE, output)?;
+    if !tsidx.is_empty() {
+        write_zone_file(store, &staging, TSIDX_FILE, tsidx)?;
+    }
+    let (zone, _) = claim_archive_zone(store, &staging, definition_id)?;
+    crate::backend::history_changed::mark();
+    Ok(zone)
+}
+
 /// An archive zone for now that holds nothing yet in `store`. Two archives in
 /// the same millisecond would otherwise share a name, and the second would
 /// overwrite the first.

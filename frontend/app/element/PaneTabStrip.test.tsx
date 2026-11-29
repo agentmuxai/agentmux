@@ -920,4 +920,27 @@ describe("PaneTabStrip — edge fades", () => {
         expect(el.classList.contains("has-more-left")).toBe(true);
         expect(el.classList.contains("has-more-right")).toBe(false);
     });
+
+    // The selected tab is wider than the room between the two fades (96 - 2 x 28 = 40 < 76): both fades give way to it.
+    it("drops both fades while the selected tab cannot fit between them", () => {
+        const rect = vi
+            .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+            .mockImplementation(function (this: HTMLElement) {
+                const w = this.dataset.tabId === "a" ? 76 : 0;
+                return { left: 0, right: w, width: w, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON() {} } as DOMRect;
+            });
+        try {
+            geom = { scrollLeft: 0, clientWidth: 96, scrollWidth: 300 };
+            const el = strip();
+            expect(el.classList.contains("has-more-right")).toBe(false);
+            expect(el.classList.contains("has-more-left")).toBe(false);
+            geom.clientWidth = 200; // room for the tab between the fades again
+            fireEvent.scroll(el);
+            return new Promise<void>((r) => requestAnimationFrame(() => r())).then(() => {
+                expect(el.classList.contains("has-more-right")).toBe(true);
+            });
+        } finally {
+            rect.mockRestore();
+        }
+    });
 });

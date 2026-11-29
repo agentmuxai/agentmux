@@ -1,0 +1,9 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The place a link opened (place-mark.ts): a static outline, held while the class is on and gone with it, so
+// nothing about it moves and the motion policy has nothing to remove.
+.deeplink-place-mark {
+    outline: 2px solid var(--accent-color);
+    outline-offset: -2px;
+}

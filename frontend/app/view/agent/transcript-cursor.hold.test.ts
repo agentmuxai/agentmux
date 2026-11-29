@@ -59,6 +59,31 @@ describe("TranscriptCursor while the pane is held", () => {
         expect(p.cursor.position()?.next).toBe(50);
     });
 
+    it("places the fragments of a reply, which carry no position, in one parse too", () => {
+        const p = pane({ held: true });
+        const fragment = (i: number): TranscriptFileEvent => ({ fileop: "append", data64: btoa(`frag${i}\n`), pos: [] });
+        for (let i = 0; i < 50; i++) p.cursor.push(fragment(i));
+        p.state.wakes[0]();
+        expect(p.parses).toHaveLength(1);
+        expect(lines(p.parses)).toEqual(Array.from({ length: 50 }, (_, i) => `frag${i}`));
+    });
+
+    it("keeps fragments and positioned lines apart, in the order they came", () => {
+        const p = pane({ held: true });
+        const fragment = (i: number): TranscriptFileEvent => ({ fileop: "append", data64: btoa(`frag${i}\n`), pos: [] });
+        p.cursor.push(fragment(0));
+        p.cursor.push(fragment(1));
+        p.cursor.push(append(["whole0"], 0));
+        p.cursor.push(fragment(2));
+        p.cursor.push(append(["whole1"], 1));
+        p.state.wakes[0]();
+        expect(lines(p.parses)).toEqual(["frag0", "frag1", "whole0", "frag2", "whole1"]);
+        // The positioned line is numbered where the stream put it, whatever came before it.
+        expect(p.parses.find((x) => x.text.includes("whole0"))?.line).toBe(0);
+        expect(p.parses.find((x) => x.text.includes("whole1"))?.line).toBe(1);
+        expect(p.parses).toHaveLength(4);
+    });
+
     it("a pane that is shown again catches up at once, and the pending slot does nothing more", () => {
         const p = pane({ held: true });
         p.cursor.push(append(["a", "b"], 0));

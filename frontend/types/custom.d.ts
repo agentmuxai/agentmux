@@ -1294,6 +1294,10 @@ declare global {
         icon: string;
         title: string;
         message: string;
+        /** The app's own string the message is drawn from, with its place links (`placeMessage`); `message` is then
+         *  the same words as plain text, for a copy and a screen reader. Never an agent's words. */
+        messageKey?: string;
+        messageParams?: Readonly<Record<string, string | number>>;
         timestamp: string;
         expiration?: number;
         hidden?: boolean;

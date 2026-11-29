@@ -180,14 +180,14 @@ pub struct FileStore {
 impl FileStore {
     /// Open a FileStore backed by a file on disk.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        Self::open_at(path, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION, false)
+        Self::open_at(path, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION, false, false)
     }
 
     /// Open the machine-wide transcript store (`shared/agents/transcripts/filestore.db`),
     /// which every srv shares. It is stamped [`GLOBAL_TRANSCRIPT_STORE_VERSION`], so
     /// builds that predate it (and bundle the SQLite with the WAL-reset bug) refuse it.
     pub fn open_global_transcripts(path: &Path) -> Result<Self, StoreError> {
-        Self::open_at(path, GLOBAL_TRANSCRIPT_STORE_API_DELTAS_VERSION, GLOBAL_TRANSCRIPT_STORE_VERSION, true)
+        Self::open_at(path, GLOBAL_TRANSCRIPT_STORE_API_DELTAS_VERSION, GLOBAL_TRANSCRIPT_STORE_VERSION, true, true)
     }
 
     /// Accept a `user_version` up to `accept`; stamp at least `stamp`, never
@@ -196,7 +196,12 @@ impl FileStore {
     /// page is written (it can't be changed afterwards without a rewrite), so the
     /// pages compression frees go back to the disk by themselves
     /// (`reclaim_free_pages`) and the one-time reclaim is never needed.
-    fn open_at(path: &Path, accept: i64, stamp: i64, incremental_if_new: bool) -> Result<Self, StoreError> {
+    ///
+    /// With `durable` (the transcript store) a commit waits for its fsync
+    /// (`synchronous=FULL`): a line the store acknowledged survives a crash of
+    /// the machine. Every file-backed connection also deletes for real
+    /// (`secure_delete=ON`), see [`super::checkpointer::SECURE_DELETE`].
+    fn open_at(path: &Path, accept: i64, stamp: i64, incremental_if_new: bool, durable: bool) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         if incremental_if_new {
             // Other srvs open this store at the same moment: wait for a lock instead
@@ -209,7 +214,7 @@ impl FileStore {
                 }
             }
         }
-        let mut store = Self::configure_and_migrate(conn, accept, stamp)?;
+        let mut store = Self::configure_and_migrate(conn, accept, stamp, durable)?;
         // Checkpoints off the write path: a thread with its own connection
         // runs them, and this connection stops running them inside whichever
         // write crosses the threshold (checkpointer.rs). Only if the thread
@@ -245,14 +250,14 @@ impl FileStore {
     #[allow(dead_code)]
     pub fn open_in_memory() -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
-        Self::configure_and_migrate(conn, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION)
+        Self::configure_and_migrate(conn, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION, false)
     }
 
     /// Open an in-memory FileStore with a custom LRU byte cap.  Used in tests.
     #[allow(dead_code)]
     pub fn open_in_memory_with_cap(max_bytes: usize) -> Result<Self, StoreError> {
         let conn = Connection::open_in_memory()?;
-        let mut store = Self::configure_and_migrate(conn, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION)?;
+        let mut store = Self::configure_and_migrate(conn, FILESTORE_SCHEMA_VERSION, FILESTORE_SCHEMA_VERSION, false)?;
         store.cache_max_bytes = max_bytes;
         Ok(store)
     }
@@ -318,22 +323,43 @@ impl FileStore {
     /// file back to nothing when it can; returns whether it ran to the end (a
     /// busy store lets it stop early, and the next call finishes). An in-memory
     /// store has no file: it uses its own connection.
+    ///
+    /// It waits for the background checkpoint's pass to end and keeps the next one
+    /// from starting: SQLite runs one checkpoint of a database at a time and refuses
+    /// a second at once, without waiting, so a truncate made during that pass
+    /// would copy nothing back and report busy.
     pub fn checkpoint_truncate_apart(&self) -> Result<bool, StoreError> {
         let Some(readers) = self.readers.as_ref() else {
             self.checkpoint()?;
             return Ok(true);
         };
+        let _turn = self.checkpointer.as_ref().map(|c| c.hold_pass());
         let conn = Connection::open(&readers.path)?;
-        conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {}", super::checkpointer::JOURNAL_SIZE_LIMIT))?;
+        conn.execute_batch(&format!(
+            "PRAGMA busy_timeout=5000; {} {}",
+            super::checkpointer::JOURNAL_SIZE_LIMIT,
+            super::checkpointer::SECURE_DELETE
+        ))?;
         let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE);", [], |r| r.get(0))?;
         Ok(busy == 0)
     }
 
-    fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64) -> Result<Self, StoreError> {
+    /// The last structural check (`PRAGMA quick_check`) of a file-backed store: made at
+    /// start, then every 30 minutes, on the checkpointer's thread. `None` for an
+    /// in-memory store and before the first check has finished.
+    pub fn integrity(&self) -> Option<super::checkpointer::Integrity> {
+        self.checkpointer.as_ref().and_then(|c| c.integrity())
+    }
+
+    fn configure_and_migrate(mut conn: Connection, accept: i64, stamp: i64, durable: bool) -> Result<Self, StoreError> {
         // The global transcript store is opened by every srv instance on the
         // machine, possibly at the same moment. busy_timeout comes first so
         // every lock below waits instead of failing.
-        conn.execute_batch(&format!("PRAGMA busy_timeout=5000; {}", super::checkpointer::JOURNAL_SIZE_LIMIT))?;
+        conn.execute_batch(&format!(
+            "PRAGMA busy_timeout=5000; {} {}",
+            super::checkpointer::JOURNAL_SIZE_LIMIT,
+            super::checkpointer::SECURE_DELETE
+        ))?;
         // Switching a rollback-journal database (new, or created by an old
         // build) to WAL upgrades a read lock to an exclusive one. Two
         // connections doing that at once deadlock, and SQLite fails one at
@@ -353,12 +379,15 @@ impl FileStore {
         }
         // WAL + NORMAL, as the object store and saga log already are: a commit
         // no longer waits for an fsync (the WAL is synced at checkpoints), so a
-        // transcript event — which waits for its writes since 5a-3 — isn't held
-        // ~2.5 ms per commit on Windows. It cannot corrupt the database; an OS
-        // crash or power cut (not an app crash) can lose the last commits.
-        // Chosen by the user over full fsync durability (2026-09-24, measured
-        // in SPEC_AGENT_PANE_BOUNDED_LIVE_WINDOW_MIGRATION_2026_09_23.md §6.3.7).
-        conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
+        // write isn't held ~2.5 ms per commit on Windows. It cannot corrupt the
+        // database; an OS crash or power cut (not an app crash) can lose the
+        // last commits. (Measured in
+        // SPEC_AGENT_PANE_BOUNDED_LIVE_WINDOW_MIGRATION_2026_09_23.md §6.3.7.)
+        //
+        // The transcript store is the one copy of a conversation now
+        // (SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md §7.4), so it runs
+        // FULL: a line it acknowledged survives a crash of the machine.
+        conn.execute_batch(if durable { "PRAGMA synchronous=FULL;" } else { "PRAGMA synchronous=NORMAL;" })?;
         // Safety lock BEFORE migrations — same discipline as mstore /
         // sagas: refuse to touch a newer-schema DB on disk before any
         // mutating step runs. See `check_schema_compat` doc. All three in

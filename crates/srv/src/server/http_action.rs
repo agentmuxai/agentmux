@@ -61,7 +61,7 @@ const META_WRITE: &str = "object.UpdateObjectMeta";
 /// shell's directory); a write of only these, with no agent token, is not recorded.
 const QUIET_META_KEYS: &[&str] = &[
     "term:ambient_summary", "term:ambient_summary_at", "term:ambient_summary_turn", "term:osc_title", "term:restored_summary",
-    "term:last_prompt", "term:human_turns", "term:next_prompt_suggestion", "term:next_prompt_suggestion_gen",
+    "term:last_prompt", "term:last_prompt_at", "term:human_turns", "term:next_prompt_suggestion", "term:next_prompt_suggestion_gen",
     "term:question_timer", "term:awaiting_user", "term:awaiting_confirm", "cmd:cwd",
 ];
 /// The services that are the host's own plumbing (the credential bridge, the host's registration): a call of

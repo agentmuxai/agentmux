@@ -250,6 +250,37 @@ fn a_removal_another_machine_made_and_gave_its_key_for_leaves_no_key_when_it_los
 }
 
 #[test]
+fn two_removals_that_lose_in_one_batch_each_leave_no_key_whichever_is_replaced_first() {
+    let (mut a, mut b, mut c, mut d) = (n(1), n(2), n(3), n(4));
+    a.found("kanban", Policy::AutoProven);
+    join(&mut a, &mut b, "kanban");
+    join(&mut a, &mut c, "kanban");
+    join(&mut a, &mut d, "kanban");
+    catch_up(&mut b, &mut a);
+    // B removes C and then D: two removals in a row, at the epochs 1 and 2.
+    let (cid, did, aid) = (c.id.clone(), d.id.clone(), a.id.clone());
+    let (with_d, without_d) = (ended(&[(&a, 0), (&b, 0), (&d, 0)]), ended(&[(&a, 0), (&b, 0)]));
+    b.with(|ctx| ops::change(ctx, C, Change::Remove { id: cid, ended: with_d })).unwrap();
+    b.with(|ctx| ops::change(ctx, C, Change::Remove { id: did, ended: without_d })).unwrap();
+    assert_eq!(b.epochs(), vec![0, 1, 2]);
+    // The earlier member's entries win at both places: one follows the first removal, one follows the chain they share.
+    let policy = Change::SetPolicy { policy: Policy::Approve };
+    let first_removal = b.chains[C].entries[4].clone();
+    let mut other = a.chains[C].clone();
+    let late = {
+        other.take(C, first_removal).unwrap();
+        other.next(&a.seed, C, &aid, policy.clone()).unwrap()
+    };
+    let early = a.chains[C].next(&a.seed, C, &aid, policy).unwrap();
+    // The one at the later place is offered first, so by the time the earlier one replaces the first removal the chain
+    // no longer holds the entries that lost with it.
+    let offer = MembersReq { collection: C.into(), have_n: 4, offered: vec![late, early] };
+    let ans = b.with(|ctx| ops::members(ctx, &aid, &offer)).unwrap();
+    assert!(ans.taken.iter().all(|t| matches!(t, Ok(super::members::Taken::Replaced(_)))), "{:?}", ans.taken);
+    assert_eq!(b.epochs(), vec![0], "the keys of both lost removals are forgotten, not the first one twice");
+}
+
+#[test]
 fn a_join_waiting_for_a_person_is_still_there_in_the_next_call() {
     let (mut a, b) = (n(1), n(2));
     a.found("kanban", Policy::Approve);

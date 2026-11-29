@@ -16,7 +16,7 @@
 // host hides a whole pane while any overlay intersects it (see flushClip).
 
 import { getApi } from "@/util/app-api";
-import { anyPaneIntersects, getPaneRect, paneCount } from "@/app/platform/pane-rect-registry";
+import { anyPaneIntersects, getPaneRect, onPaneRectAdded, paneCount } from "@/app/platform/pane-rect-registry";
 import { usePaneStackMemberActive } from "@/app/tab/pane-stack-member";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
@@ -219,6 +219,10 @@ function sendClip(): void {
         flushChain = flushChain.then(() => flushClipAndTell()).catch(() => {});
     });
 }
+
+// An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by
+// flushClip as touching no pane, and nothing else would send it: look again when a pane registers its rect.
+onPaneRectAdded(sendClip);
 
 /**
  * One flush, and then the word to the overlays that asked for it (`clipWaiters`) and whose rect the flush

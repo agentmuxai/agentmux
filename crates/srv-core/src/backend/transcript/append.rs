@@ -196,6 +196,21 @@ pub(crate) fn mirror_append_to_global(gfs: &Arc<FileStore>, zone: &str, data: &[
     landed
 }
 
+/// Lines moved into an agent's global zone from another copy of the conversation, with the receive times they
+/// had there (`(offset in `data`, ms)`), written in one transaction. Without times it is [`mirror_append_to_global`].
+pub(crate) fn mirror_append_with_stamps(gfs: &Arc<FileStore>, zone: &str, data: &[u8], stamps: &[(i64, i64)]) -> Option<AppendPos> {
+    use crate::backend::agent_session::{OUTPUT_FILE, TSIDX_FILE};
+    if stamps.is_empty() {
+        return mirror_append_to_global(gfs, zone, data);
+    }
+    let append = || gfs.append_lines_with_stamps(zone, OUTPUT_FILE, data, TSIDX_FILE, stamps);
+    let landed = append_transcript_with(gfs, zone, OUTPUT_FILE, "global transcripts", true, &append);
+    if landed.is_some() {
+        crate::backend::history_changed::mark();
+    }
+    landed
+}
+
 /// `append_lines` on a transcript file, creating it on first write (or if
 /// another instance deleted it since). Whole non-blank lines only: a torn
 /// last line is closed, not continued (`filestore/counter.rs`). With `stamp`,
@@ -208,11 +223,6 @@ pub(crate) fn mirror_append_to_global(gfs: &Arc<FileStore>, zone: &str, data: &[
 /// is an incident, not only a WARN line.
 fn append_transcript_lines(fs: &Arc<FileStore>, zone: &str, name: &str, data: &[u8], stamp: bool, what: &str, shared: bool) -> Option<AppendPos> {
     use crate::backend::agent_session::TSIDX_FILE;
-    use crate::backend::storage::error::StoreError;
-    use crate::backend::transcript::damage;
-    if shared && damage::is_damaged(zone) {
-        return None;
-    }
     let append = || {
         if stamp {
             fs.append_lines_stamped(zone, name, data, TSIDX_FILE)
@@ -220,6 +230,23 @@ fn append_transcript_lines(fs: &Arc<FileStore>, zone: &str, name: &str, data: &[
             fs.append_lines(zone, name, data)
         }
     };
+    append_transcript_with(fs, zone, name, what, shared, &append)
+}
+
+/// [`append_transcript_lines`] with the write itself given: it is made, and made again once the file exists.
+fn append_transcript_with(
+    fs: &Arc<FileStore>,
+    zone: &str,
+    name: &str,
+    what: &str,
+    shared: bool,
+    append: &dyn Fn() -> Result<AppendPos, crate::backend::storage::error::StoreError>,
+) -> Option<AppendPos> {
+    use crate::backend::storage::error::StoreError;
+    use crate::backend::transcript::damage;
+    if shared && damage::is_damaged(zone) {
+        return None;
+    }
     let failed = |e: &StoreError| {
         if shared && damage::note_corrupt(zone, "append", e) {
             return;
@@ -296,8 +323,8 @@ pub(crate) fn append_transcript(
     }
     // An agent stream: the fragments of a reply in progress are held in `output.live`, not in `output`.
     let global_only = global.is_some_and(|(_, zone)| is_defined_agent_zone(zone));
-    let targets = live::targets(block_id, filestore, global, global_only);
-    if let Some(left) = live::recover_once(block_id, &targets) {
+    let targets = live::targets(block_id, filestore, global);
+    if let Some(left) = live::recover_once(block_id, &targets, global_only) {
         if !left.is_empty() {
             append_lines_run(broker, block_id, &left, filestore, global, stamp_tsidx, None);
         }
@@ -306,10 +333,13 @@ pub(crate) fn append_transcript(
         match run {
             live::Run::Lines(lines) => append_lines_run(broker, block_id, &lines, filestore, global, stamp_tsidx, echo),
             live::Run::Fragments(lines) => {
-                live::append_fragments(&targets, &lines);
+                live::append_fragments(block_id, &targets, &lines, global_only);
                 publish_fragments(broker, block_id, &lines);
             }
-            live::Run::ClearLive => live::clear(&targets),
+            live::Run::ClearLive => {
+                live::clear(&targets);
+                live::clear_held_live(block_id);
+            }
         }
     }
 }
@@ -350,7 +380,22 @@ fn append_lines_run(
     let mut global_pos = None;
     if global_only {
         if let Some((gfs, zone)) = global {
-            global_pos = Some(mirror_append_to_global(gfs, zone, &records));
+            // Lines only the block's own copy holds (an earlier shared append failed) go to the shared transcript
+            // first, in order, so it is never missing a line the block's copy has once it takes appends again.
+            let mut held = live::take_unshared(block_id);
+            let mut caught_up = true;
+            if !held.is_empty() {
+                caught_up = mirror_append_to_global(gfs, zone, &held).is_some();
+                if caught_up {
+                    held.clear();
+                }
+            }
+            global_pos = Some(if caught_up { mirror_append_to_global(gfs, zone, &records) } else { None });
+            if global_pos.as_ref().is_some_and(Option::is_none) {
+                // The block's own copy takes this line below.
+                held.extend_from_slice(&records);
+            }
+            live::put_unshared(block_id, gfs, zone, held);
         }
     }
     let write_block_copy = !global_only || global_pos.as_ref().is_some_and(Option::is_none);

@@ -201,7 +201,7 @@ impl Slot {
         match result {
             Err(error) => {
                 let outcome = super::outcome::classify_error(&error, self.cancel.is_cancelled());
-                tracing::debug!(purpose = self.purpose.tag, entity = %self.entity_id, error = %error, "ambient call failed");
+                tracing::debug!(purpose = self.purpose.tag, entity = %self.entity_id, error_len = error.len(), "ambient call failed");
                 super::outcome::record_timed(self.purpose.tag, &self.entity_id, outcome, Some(error.as_str()), Some(timing));
                 Reply { text: String::new(), tokens: None, error: Some(error) }
             }

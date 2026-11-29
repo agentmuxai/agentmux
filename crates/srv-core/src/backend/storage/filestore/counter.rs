@@ -750,6 +750,45 @@ impl FileStore {
         Ok(pos)
     }
 
+    /// [`Self::append_lines`] with receive-time records the caller already knows, in the same
+    /// transaction: each `(off, ms)` is written to `stamp_file` as `{"off":<where the data landed + off>,
+    /// "ms":<ms>}`, so the lines of a conversation moved here keep the times they were received at.
+    /// `data` must be whole `\n`-terminated lines (as moved from another file), so the offsets hold.
+    #[track_caller]
+    pub fn append_lines_with_stamps(
+        &self,
+        zone_id: &str,
+        name: &str,
+        data: &[u8],
+        stamp_file: &str,
+        stamps: &[(i64, i64)],
+    ) -> Result<AppendPos, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let opts_json = serde_json::to_string(&super::FileOpts::default())?;
+        let (pos, new_size, stamp_size) = self.write_txn(|tx| {
+            let (pos, new_size) = Self::append_in_tx(tx, zone_id, name, data, AppendMode::Lines, now)?;
+            if new_size == pos.offset || stamps.is_empty() {
+                return Ok((pos, new_size, None));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO db_wave_file (zoneid, name, size, createdts, modts, opts, meta,
+                     gen, lines, lines_size, lines_tail, lines_modts, lines_rev)
+                 VALUES (?1, ?2, 0, ?3, ?3, ?4, '{}', ?5, 0, 0, 0, ?3, 0)",
+                params![zone_id, stamp_file, now, opts_json, new_gen()],
+            )?;
+            let records: String = stamps.iter().map(|(off, ms)| format!("{{\"off\":{},\"ms\":{ms}}}\n", pos.offset.max(0) + off)).collect();
+            let (_, stamp_size) = Self::append_in_tx(tx, zone_id, stamp_file, records.as_bytes(), AppendMode::Raw, now)?;
+            Ok((pos, new_size, Some(stamp_size)))
+        })?;
+        if new_size > pos.offset {
+            self.note_appended(zone_id, name, new_size, now);
+        }
+        if let Some(size) = stamp_size {
+            self.note_appended(zone_id, stamp_file, size, now);
+        }
+        Ok(pos)
+    }
+
     /// Append transcript lines. `data` is normalized to complete, non-blank,
     /// `\n`-terminated lines (the reader's rule), and if the file ends
     /// mid-line (a torn record) a `\n` closes it first: the torn line keeps

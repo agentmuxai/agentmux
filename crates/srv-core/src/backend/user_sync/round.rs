@@ -192,9 +192,14 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
             let chain = ctx.chains.get_mut(collection).ok_or(Ended::NotHere)?;
             let mut taken: Vec<Result<Taken, MemberError>> = Vec::new();
             let mut unsound = None;
+            let mut lost: Vec<u32> = Vec::new();
             for entry in ans.entries.iter().cloned() {
+                let epochs = ops::removals_before(chain);
                 match chain.take(collection, entry) {
-                    Ok(t) => taken.push(Ok(t)),
+                    Ok(t) => {
+                        lost.extend(ops::lost_epochs(&epochs, &Ok(t.clone())));
+                        taken.push(Ok(t));
+                    }
                     // An entry on a branch that loses is a result, as `ops::members` records it. So is one that follows no entry
                     // held, when only the end of a long chain was asked for: its start is not here to join to.
                     Err(MemberError::ForkLost) => taken.push(Err(MemberError::ForkLost)),
@@ -206,7 +211,7 @@ fn exchange_members<S: Session, P: PeerCalls>(s: &mut S, peer: &mut P, collectio
                 }
             }
             // What was taken before an entry that does not verify is stored as it is for any other.
-            ops::discard_lost_keys(ctx.keys, collection, chain, &taken);
+            ops::discard_lost_keys(ctx.keys, collection, &lost);
             ops::sync_epoch(ctx.conn, collection, chain).map_err(|e| Ended::Failed(format!("{e:?}")))?;
             chain_store::save(ctx.conn, collection, chain).map_err(db)?;
             let removed = if is_member(ctx, collection) { None } else { Some(removed_by(&ctx.chains[collection].entries, ctx.me.id).unwrap_or_default()) };

@@ -36,6 +36,106 @@ struct State {
     reply: LiveReply,
     /// The live file has been looked at since this process started.
     looked: bool,
+    /// The shared zone that `unshared` and `held_live` were kept for, and the store it is in.
+    held_zone: String,
+    held_shared: Option<Arc<FileStore>>,
+    /// Complete lines only the block's own copy of `output` holds, because the append to the shared transcript failed:
+    /// the next shared append sends them first (see `append.rs`).
+    unshared: Vec<u8>,
+    /// Fragment lines only the block's own live file holds, because the append to the shared live file failed: the next
+    /// fragment append sends them first, and the block's own live file is then emptied.
+    held_live: Vec<u8>,
+    /// The block's own live file those fragments were written to.
+    held_live_own: Option<(Arc<FileStore>, String)>,
+}
+
+/// The most lines (or fragments) held back this way for one block. Past it the shared transcript is not caught up from
+/// memory: the block's own copy has them all, and the copies pass reconciles it later.
+const UNSHARED_CAP: usize = 16 << 20;
+
+/// Take the lines the shared transcript lacks, in order; empty when it has everything.
+pub(crate) fn take_unshared(block_id: &str) -> Vec<u8> {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    states.get_mut(block_id).map(|st| std::mem::take(&mut st.unshared)).unwrap_or_default()
+}
+
+/// Remember the lines the shared transcript `zone` still lacks (empty: it lacks none).
+pub(crate) fn put_unshared(block_id: &str, shared: &Arc<FileStore>, zone: &str, lines: Vec<u8>) {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if lines.is_empty() {
+        if let Some(st) = states.get_mut(block_id) {
+            st.unshared = Vec::new();
+        }
+    } else if lines.len() > UNSHARED_CAP {
+        tracing::warn!(block = %block_id, bytes = lines.len(), "transcript: too much is held only in the block's own copy to send it from memory");
+    } else {
+        let st = states.entry(block_id.to_string()).or_default();
+        st.held_zone = zone.to_string();
+        st.held_shared = Some(shared.clone());
+        st.unshared = lines;
+    }
+}
+
+/// Take the fragments the shared live file lacks, and the block's own live file that holds them.
+fn take_held_live(block_id: &str) -> (Vec<u8>, Option<(Arc<FileStore>, String)>) {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    states.get_mut(block_id).map_or_else(Default::default, |st| (std::mem::take(&mut st.held_live), st.held_live_own.take()))
+}
+
+fn put_held_live(block_id: &str, shared: &Arc<FileStore>, zone: &str, held: Vec<u8>, own: Option<(Arc<FileStore>, String)>) {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_empty() {
+        if let Some(st) = states.get_mut(block_id) {
+            st.held_live = Vec::new();
+            st.held_live_own = None;
+        }
+    } else if held.len() > UNSHARED_CAP {
+        tracing::warn!(block = %block_id, bytes = held.len(), "transcript live file: too much is held only in the block's own copy to send it from memory");
+    } else {
+        let st = states.entry(block_id.to_string()).or_default();
+        st.held_zone = zone.to_string();
+        st.held_shared = Some(shared.clone());
+        st.held_live = held;
+        st.held_live_own = own.or(st.held_live_own.take());
+    }
+}
+
+/// The live files were just emptied: nothing is held for them any more.
+pub(crate) fn clear_held_live(block_id: &str) {
+    let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(st) = states.get_mut(block_id) {
+        st.held_live = Vec::new();
+        st.held_live_own = None;
+    }
+}
+
+/// A zone's conversation is about to leave it (an archive): what was held in memory for it belongs to that conversation.
+/// The lines the zone lacks are appended to it, so the archive has them. The fragments of a reply that did not finish
+/// are returned (the shared live file lacks them): `settle` reassembles them after the shared file's own, and the
+/// block's own live file that kept them is removed. Without this the next conversation's first append would receive
+/// the old one's lines.
+fn release_held(fs: &FileStore, zone: &str) -> Vec<u8> {
+    let drained: Vec<(Vec<u8>, Vec<u8>, Option<(Arc<FileStore>, String)>)> = {
+        let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
+        states
+            .values_mut()
+            .filter(|st| st.held_zone == zone && st.held_shared.as_ref().is_some_and(|held_in| std::ptr::eq(Arc::as_ptr(held_in), fs)))
+            .map(|st| (std::mem::take(&mut st.unshared), std::mem::take(&mut st.held_live), st.held_live_own.take()))
+            .collect()
+    };
+    let mut fragments = Vec::new();
+    for (lines, held, own) in drained {
+        if !lines.is_empty() {
+            if let Err(e) = fs.append_data(zone, OUTPUT_FILE, &lines) {
+                tracing::warn!(zone = %zone, error = %e, "transcript: lines held for the zone could not be added before its archive");
+            }
+        }
+        fragments.extend_from_slice(&held);
+        if let Some((own_fs, own_zone)) = own {
+            let _ = own_fs.delete_file(&own_zone, LIVE_FILE);
+        }
+    }
+    fragments
 }
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Default::default);
@@ -100,39 +200,82 @@ pub(crate) fn forget(block_id: &str) {
     STATES.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
 }
 
-/// The files a block's live fragments are written to and cleared from: the same zones its complete
-/// lines go to.
+/// The files a block's live fragments are read from and cleared from: the shared zone first, then the block's own
+/// copy. A fragment is written to the block's own only when the shared write failed ([`append_fragments`]), so it
+/// is empty in the ordinary case, and a restart still finds what a refused shared write would have lost.
 pub(crate) fn targets(
     block_id: &str,
     filestore: Option<&Arc<FileStore>>,
     global: Option<(&Arc<FileStore>, &str)>,
-    global_only: bool,
 ) -> Vec<(Arc<FileStore>, String)> {
     let mut out = Vec::new();
     if let Some((gfs, zone)) = global {
         out.push((gfs.clone(), zone.to_string()));
     }
-    if let Some(fs) = filestore.filter(|_| !global_only) {
+    if let Some(fs) = filestore {
         out.push((fs.clone(), block_id.to_string()));
     }
     out
 }
 
-/// Append fragment lines to the live file of every target, creating it on first write.
-pub(crate) fn append_fragments(targets: &[(Arc<FileStore>, String)], bytes: &[u8]) {
-    for (fs, zone) in targets {
-        let mut put = || fs.append_data(zone, LIVE_FILE, bytes);
-        let made = match put() {
-            Err(StoreError::NotFound) => match fs.make_file(zone, LIVE_FILE, HashMap::new(), FileOpts::default()) {
-                Ok(()) | Err(StoreError::AlreadyExists) => put(),
-                Err(e) => Err(e),
-            },
-            other => other,
-        };
-        if let Err(e) = made {
-            tracing::warn!(zone = %zone, error = %e, "transcript live file: append failed");
+/// Append fragment lines to one live file, creating it on first write.
+fn append_live(fs: &FileStore, zone: &str, bytes: &[u8]) -> Result<(), StoreError> {
+    let put = || fs.append_data(zone, LIVE_FILE, bytes);
+    match put() {
+        Err(StoreError::NotFound) => match fs.make_file(zone, LIVE_FILE, HashMap::new(), FileOpts::default()) {
+            Ok(()) | Err(StoreError::AlreadyExists) => put().map(|_| ()),
+            Err(e) => Err(e),
+        },
+        other => other.map(|_| ()),
+    }
+}
+
+/// Append fragment lines to the live file of the targets, creating it on first write. With `single_copy` (a defined
+/// agent's stream) the shared zone (the first target) keeps the only copy, and the block's own live file is written
+/// only when the shared one refused: a reply that streams while the shared store is failing is still on disk if the
+/// process dies. What only the block's own file holds is sent to the shared one ahead of the next fragments, in order,
+/// and the block's own file is then emptied, so the shared live file is whole again as soon as it takes writes.
+pub(crate) fn append_fragments(block_id: &str, targets: &[(Arc<FileStore>, String)], bytes: &[u8], single_copy: bool) {
+    if !single_copy {
+        for (fs, zone) in targets {
+            if let Err(e) = append_live(fs, zone, bytes) {
+                tracing::warn!(zone = %zone, error = %e, "transcript live file: append failed");
+            }
+        }
+        return;
+    }
+    let Some((shared_fs, shared_zone)) = targets.first() else { return };
+    let (mut held, held_own) = take_held_live(block_id);
+    let mut shared_took = true;
+    if !held.is_empty() {
+        shared_took = append_live(shared_fs, shared_zone, &held).is_ok();
+        if shared_took {
+            held.clear();
+            if let Some((own_fs, own_zone)) = held_own.as_ref() {
+                let _ = own_fs.delete_file(own_zone, LIVE_FILE);
+            }
         }
     }
+    if shared_took {
+        shared_took = match append_live(shared_fs, shared_zone, bytes) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!(zone = %shared_zone, error = %e, "transcript live file: append failed");
+                false
+            }
+        };
+    }
+    let mut own = held_own.filter(|_| !held.is_empty());
+    if !shared_took {
+        held.extend_from_slice(bytes);
+        if let Some((fs, zone)) = targets.get(1) {
+            if let Err(e) = append_live(fs, zone, bytes) {
+                tracing::warn!(zone = %zone, error = %e, "transcript live file: the fallback append failed");
+            }
+            own = Some((fs.clone(), zone.clone()));
+        }
+    }
+    put_held_live(block_id, shared_fs, shared_zone, held, own);
 }
 
 /// Empty the live file of every target.
@@ -155,10 +298,17 @@ fn lines_of(bytes: &[u8], cut_head: bool) -> Vec<String> {
     it.filter(|l| !l.is_empty()).map(str::to_string).collect()
 }
 
-/// What a leftover live file of `zone` leaves for `output`, as lines ending in newlines; `None` when
-/// there is no live file or nothing in it.
-fn leftovers_of(fs: &FileStore, zone: &str) -> Option<Vec<u8>> {
-    let live = fs.read_file(zone, LIVE_FILE).ok().flatten().filter(|b| !b.is_empty())?;
+/// What a leftover live file of `zone` (and `extra`, fragments that came after it and are kept elsewhere) leaves for
+/// `output`, as lines ending in newlines; `None` when there is no live file or nothing in it.
+fn leftovers_of(fs: &FileStore, zone: &str, extra: &[u8]) -> Option<Vec<u8>> {
+    let mut live = fs.read_file(zone, LIVE_FILE).ok().flatten().unwrap_or_default();
+    if !live.is_empty() && !live.ends_with(b"\n") && !extra.is_empty() {
+        live.push(b'\n');
+    }
+    live.extend_from_slice(extra);
+    if live.is_empty() {
+        return None;
+    }
     let size = fs.stat(zone, OUTPUT_FILE).ok().flatten().map_or(0, |f| f.size);
     let start = (size - RECOVERY_TAIL_BYTES).max(0);
     let tail = if size > start { fs.read_bytes_db(zone, OUTPUT_FILE, start, size - start).unwrap_or_default() } else { Vec::new() };
@@ -176,7 +326,8 @@ fn leftovers_of(fs: &FileStore, zone: &str) -> Option<Vec<u8>> {
 /// conversation's `output` as a cut-off reply it never had. `false` when the leftover could not be appended: the
 /// live file is then left as it is, and the archive takes it along with the conversation it belongs to.
 pub(crate) fn settle(fs: &FileStore, zone: &str) -> bool {
-    let Some(left) = leftovers_of(fs, zone) else { return true };
+    let held = release_held(fs, zone);
+    let Some(left) = leftovers_of(fs, zone, &held) else { return true };
     if !left.is_empty() {
         if let Err(e) = fs.append_data(zone, OUTPUT_FILE, &left) {
             tracing::warn!(zone = %zone, error = %e, "transcript live file: settling before archive failed");
@@ -198,7 +349,7 @@ pub(crate) fn settle(fs: &FileStore, zone: &str) -> bool {
 /// A copy in a later target counts only while the first still holds its conversation: after an archive the
 /// shared zone holds none, and what a later target has left is stale (the old conversation's), so it is only
 /// emptied. A cut-off reply the shared zone failed to keep is still recovered from the other copy.
-pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)]) -> Option<Vec<u8>> {
+pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)], single_copy: bool) -> Option<Vec<u8>> {
     {
         let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
         let st = states.entry(block_id.to_string()).or_default();
@@ -207,11 +358,27 @@ pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)])
         }
     }
     let (fs, zone) = targets.first()?;
-    let found = leftovers_of(fs, zone).or_else(|| {
-        let holds = fs.stat(zone, OUTPUT_FILE).ok().flatten().is_some_and(|f| f.size > 0);
-        if holds { targets[1..].iter().find_map(|(fs, zone)| leftovers_of(fs, zone)) } else { None }
-    });
+    let holds = fs.stat(zone, OUTPUT_FILE).ok().flatten().is_some_and(|f| f.size > 0);
+    let found = if single_copy {
+        // A defined agent's stream: the block's own live file holds only what the shared file lacks, the fragments the
+        // shared write refused (the later part of the reply when the shared file has the earlier part, the whole of it
+        // when it has none), so both are reassembled together. It counts only while the shared zone still holds its
+        // conversation (after an archive what it has left is the old conversation's).
+        let own_live = if holds && targets.len() > 1 {
+            targets[1..].iter().find_map(|(own_fs, own_zone)| own_fs.read_file(own_zone, LIVE_FILE).ok().flatten().filter(|b| !b.is_empty()))
+        } else {
+            None
+        };
+        leftovers_of(fs, zone, &own_live.unwrap_or_default())
+    } else {
+        // Every target is written the same (a quick-launch pane's, or a writer with one copy): the shared file is the
+        // whole reply, and a copy that lacks the end of it (its write was refused) is a prefix, not more fragments.
+        leftovers_of(fs, zone, &[]).or_else(|| {
+            if holds { targets[1..].iter().find_map(|(own_fs, own_zone)| leftovers_of(own_fs, own_zone, &[])) } else { None }
+        })
+    };
     clear(targets);
+    clear_held_live(block_id);
     found
 }
 

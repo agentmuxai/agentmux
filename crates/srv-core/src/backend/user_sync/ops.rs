@@ -378,20 +378,41 @@ fn epoch_to_chain(conn: &Connection, collection: &str, chain: &Chain) -> Result<
     Ok(())
 }
 
-/// A removal that lost a fork to another entry leaves no key behind for its epoch, whichever machine signed it or made
-/// the key: the winner's key is the one that counts, and is taken when it is offered. A branch that lost may hold several
-/// removals, each at the epoch the entries before it on that branch made.
-pub(super) fn discard_lost_keys(keys: &dyn KeyDelivery, collection: &str, chain: &Chain, taken: &[Result<Taken, MemberError>]) {
-    let removes = |e: &Entry| matches!(e.change, Change::Remove { .. });
-    for t in taken {
-        if let Ok(Taken::Replaced(lost)) = t {
-            // The entries before the first one lost are the chain's own, which the lost branch shared.
-            let mut epoch = chain.entries.iter().take(lost.first().map_or(0, |e| e.n.saturating_sub(1) as usize)).filter(|e| removes(e)).count() as u32;
-            for e in lost.iter().filter(|e| removes(e)) {
-                epoch += 1;
-                keys.discard(collection, epoch);
-            }
-        }
+/// How many removals each prefix of the chain holds: `[k]` is the epoch a branch that starts at entry `k + 1` begins at.
+/// Read before an entry is taken, because taking it can replace the very entries the epoch is counted from.
+pub(super) fn removals_before(chain: &Chain) -> Vec<u32> {
+    let mut counts = vec![0u32];
+    for e in &chain.entries {
+        let last = counts.last().copied().unwrap_or(0);
+        counts.push(last + u32::from(matches!(e.change, Change::Remove { .. })));
+    }
+    counts
+}
+
+/// The key epochs of the removals one taken entry displaced. A removal that lost a fork to another entry leaves no key
+/// behind for its epoch, whichever machine signed it or made the key: the winner's key is the one that counts, and is taken
+/// when it is offered. A branch that lost may hold several removals, each at the epoch the entries before it on that branch
+/// made. `before` is [`removals_before`] of the chain as it was just before this entry was taken, so the epoch the displaced
+/// branch started at is the one that chain had there, whatever later entries of the same batch replace.
+pub(super) fn lost_epochs(before: &[u32], taken: &Result<Taken, MemberError>) -> Vec<u32> {
+    let Ok(Taken::Replaced(lost)) = taken else {
+        return Vec::new();
+    };
+    // The entries before the first one lost are the chain's own, which the lost branch shared.
+    let shared = lost.first().map_or(0, |e| e.n.saturating_sub(1) as usize);
+    let mut epoch = before.get(shared).or(before.last()).copied().unwrap_or(0);
+    let mut out = Vec::new();
+    for e in lost.iter().filter(|e| matches!(e.change, Change::Remove { .. })) {
+        epoch += 1;
+        out.push(epoch);
+    }
+    out
+}
+
+/// Forgets the keys of the epochs `lost_epochs` named, once the chain they came from is stored.
+pub(super) fn discard_lost_keys(keys: &dyn KeyDelivery, collection: &str, epochs: &[u32]) {
+    for epoch in epochs {
+        keys.discard(collection, *epoch);
     }
 }
 
@@ -414,16 +435,26 @@ pub fn members(ctx: &mut Ctx, caller: &str, req: &MembersReq) -> Result<MembersA
         Standing::Stranger => return Err(OpError::NotMember),
     };
     let mut taken = Vec::new();
+    let mut lost: Vec<u32> = Vec::new();
     if was_current {
         let chain = ctx.chains.get_mut(&req.collection).ok_or(OpError::NotMember)?;
         let before = chain.clone();
-        taken = req.offered.iter().map(|e| chain.take(&req.collection, e.clone())).collect();
+        taken = req
+            .offered
+            .iter()
+            .map(|e| {
+                let epochs = removals_before(chain);
+                let t = chain.take(&req.collection, e.clone());
+                lost.extend(lost_epochs(&epochs, &t));
+                t
+            })
+            .collect();
         if let Err(e) = store_chain(ctx.conn, &req.collection, chain) {
             // Not stored: the chain held here stays what the store says, and no key is discarded for it.
             *chain = before;
             return Err(e);
         }
-        discard_lost_keys(ctx.keys, &req.collection, chain, &taken);
+        discard_lost_keys(ctx.keys, &req.collection, &lost);
     }
     // What the caller may read is decided after its offers are taken: one that removes the caller itself ends what it sees.
     let still_current = matches!(standing(ctx, &req.collection, caller), Standing::Current(_));

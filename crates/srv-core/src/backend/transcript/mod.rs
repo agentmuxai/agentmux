@@ -7,6 +7,7 @@ pub mod append;
 pub mod attribution;
 pub mod compact;
 pub mod consol;
+pub mod copies;
 pub mod counting;
 pub mod damage;
 pub mod framer;
@@ -28,3 +29,5 @@ pub mod withhold_sources;
 mod withhold_sources_tests;
 #[cfg(test)]
 mod history_guarantee_tests;
+#[cfg(test)]
+mod stream_cost_tests;

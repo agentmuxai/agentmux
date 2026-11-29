@@ -100,22 +100,6 @@ fn counts() -> &'static Mutex<Counts> {
     COUNTS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-/// Longest text logged with a rejected or kept outcome.
-const LOGGED_TEXT_MAX_CHARS: usize = 120;
-
-fn truncated(text: &str) -> String {
-    let mut out: String = text.chars().take(LOGGED_TEXT_MAX_CHARS).collect();
-    if text.chars().count() > LOGGED_TEXT_MAX_CHARS {
-        out.push('…');
-    }
-    out.replace('\n', " ⏎ ")
-}
-
-/// Whether an outcome's line carries the text it was given.
-fn keeps_text(outcome: Outcome) -> bool {
-    matches!(outcome, Outcome::Rejected(_) | Outcome::Accepted | Outcome::CliFailed | Outcome::Timeout)
-}
-
 /// How long a call waited and ran, for the outcome line. Both in milliseconds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Timing {
@@ -132,11 +116,10 @@ pub fn record(purpose: &'static str, entity: &str, outcome: Outcome, text: Optio
 }
 
 /// Record one outcome: count it, and log it at info with the purpose, the entity
-/// and, when the call ran, how long it queued and ran. `text` is logged
-/// (truncated) for a rejected reply, which is the corpus the validators are tuned
-/// with, for an accepted one, which is what the user is shown (without it, a
-/// bad answer that passed could not be found afterwards), and for a failed or
-/// timed-out call, where it is the reason.
+/// and, when the call ran, how long it queued and ran. `text` (the reply, or the
+/// reason a call failed) is logged by its length only: it is model output about a
+/// conversation, and no log level carries that
+/// (`docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` section 3 row 10).
 pub fn record_timed(purpose: &'static str, entity: &str, outcome: Outcome, text: Option<&str>, timing: Option<Timing>) {
     if let Ok(mut map) = counts().lock() {
         *map.entry(purpose)
@@ -144,14 +127,15 @@ pub fn record_timed(purpose: &'static str, entity: &str, outcome: Outcome, text:
             .entry(outcome.label())
             .or_default() += 1;
     }
-    let text = if keeps_text(outcome) { text.map(truncated) } else { None };
+    // The reply is model output about a conversation: its length is logged, never its text.
+    let text_chars = text.map(|t| t.chars().count());
     let queued_ms = timing.map(|t| t.queued_ms);
     let run_ms = timing.map(|t| t.run_ms);
     tracing::info!(
         purpose,
         entity,
         outcome = outcome.label(),
-        text = text.as_deref(),
+        text_chars,
         queued_ms,
         run_ms,
         "ambient outcome"
@@ -216,15 +200,15 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_call_is_logged_with_its_reason_and_a_skipped_one_without() {
-        assert!(keeps_text(Outcome::CliFailed) && keeps_text(Outcome::Timeout));
-        assert!(!keeps_text(Outcome::Skipped) && !keeps_text(Outcome::NotRun));
-    }
-
-    #[test]
-    fn logged_text_is_bounded_and_on_one_line() {
-        let long = "x".repeat(500);
-        assert_eq!(truncated(&long).chars().count(), LOGGED_TEXT_MAX_CHARS + 1);
-        assert!(!truncated("a\nb").contains('\n'));
+    fn an_outcome_is_logged_by_the_replys_length_never_by_its_text() {
+        const MARKER: &str = "OUTCOME-MARKER-the-reply-text";
+        for outcome in [Outcome::Accepted, Outcome::Rejected(RejectReason::Format), Outcome::CliFailed, Outcome::Timeout, Outcome::Skipped] {
+            let log = crate::test_support::captured_log(|| {
+                record_timed("test_purpose_outcome_log", "b9", outcome, Some(MARKER), Some(Timing { queued_ms: 1, run_ms: 2 }))
+            });
+            assert!(log.contains("ambient outcome") && log.contains("test_purpose_outcome_log"), "{log}");
+            assert!(log.contains(&format!("text_chars={}", MARKER.chars().count())), "{log}");
+            assert!(!log.contains(MARKER), "{log}");
+        }
     }
 }

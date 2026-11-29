@@ -40,6 +40,8 @@ const G: &str = "MARKER-G-provider-file-only";
 
 const DEF: &str = "def-guar";
 const ZONE: &str = "agent:def-guar:current";
+/// The start of each test's own block id (`Home::block`): the live file's in-process state is one map keyed by block
+/// id, so tests that run in threads of one process must not share an id.
 const BLOCK: &str = "blk-guar";
 const SID: &str = "cccccccc-1111-2222-3333-444444444444";
 const OTHER_SID: &str = "dddddddd-1111-2222-3333-444444444444";
@@ -49,6 +51,14 @@ struct Home {
     dir: tempfile::TempDir,
     gfs: Arc<FileStore>,
     fs: Arc<FileStore>,
+    /// This home's own block id.
+    block: String,
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        live::forget(&self.block);
+    }
 }
 
 impl Home {
@@ -62,7 +72,7 @@ impl Home {
         std::fs::create_dir_all(&channel).unwrap();
         let gfs = Arc::new(FileStore::open_global_transcripts(&shared.join("filestore.db")).unwrap());
         let fs = Arc::new(FileStore::open(&channel.join("filestore.db")).unwrap());
-        Self { dir, gfs, fs }
+        Self { dir, gfs, fs, block: format!("{BLOCK}-{}", uuid::Uuid::new_v4().simple()) }
     }
 
     fn path(&self, rel: &str) -> PathBuf {
@@ -72,7 +82,7 @@ impl Home {
     /// One line as the stdout reader appends it, (a defined agent's line is written once, to its zone).
     fn write(&self, line: &Value) {
         let data = format!("{line}\n");
-        append_transcript(None, BLOCK, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
+        append_transcript(None, &self.block, data.as_bytes(), Some(&self.fs), Some((&self.gfs, ZONE)), true, None);
     }
 
     /// The provider's session file and a spill file of its session folder, under the agent's provider home.
@@ -198,8 +208,8 @@ fn history_guarantee_one_reply_keeps_markers_a_to_e_once_and_f_nowhere_in_the_st
     assert_eq!(count(&output, F), 0, "no fragment reached the store's output");
     assert!(!output.contains("stream_event"));
     assert_eq!(h.text(LIVE_FILE), "", "the live file is empty once the reply is complete");
-    assert!(h.fs.read_file(BLOCK, "output").unwrap().is_none(), "single copy: no per-channel copy of the output");
-    assert!(h.fs.read_file(BLOCK, LIVE_FILE).unwrap().is_none());
+    assert!(h.fs.read_file(&h.block, "output").unwrap().is_none(), "single copy: no per-channel copy of the output");
+    assert!(h.fs.read_file(&h.block, LIVE_FILE).unwrap().is_none());
 }
 
 #[test]
@@ -231,7 +241,7 @@ fn history_guarantee_a_provider_file_of_a_live_session_is_not_ended_and_a_second
             cwd: cwd.clone(),
             channel: "c".to_string(),
             agentmux_version: "v".to_string(),
-            block_id: BLOCK.to_string(),
+            block_id: h.block.clone(),
             zone: Some(ZONE.to_string()),
             byte_start: None,
             started_at_ms: at,
@@ -256,7 +266,9 @@ fn history_guarantee_a_provider_file_of_a_live_session_is_not_ended_and_a_second
     }
     let roots = Roots { shared: Some(h.path("shared")), agentmux_home: Some(h.dir.path().to_path_buf()), attachments: None };
     let now = agentmux_common::time::now_ms() + 40 * 24 * 60 * 60 * 1000;
-    let ended = ended_sessions("uid-guar", &crate::backend::continuity_segments::segments(&h.gfs, "uid-guar"), &roots, &Policy { enabled: true, idle_days: 7 }, now);
+    let ended = ended_sessions("uid-guar", &crate::backend::continuity_segments::segments(&h.gfs, "uid-guar"), &roots, &Policy { enabled: true, idle_days: 60 }, now);
+    // The session the agent is in has not been idle for the limit: whether it runs is the lease's to say, and a
+    // session idle past the limit with no end event (a crash) does end (`provider_sessions`).
     assert_eq!(ended.iter().map(|e| e.sid.as_str()).collect::<Vec<_>>(), vec![SID], "only the session the agent left has ended");
     assert_eq!(h.total(G), 2, "both provider files are still there: a sweep that is not run removes nothing");
 }
@@ -272,7 +284,7 @@ fn history_guarantee_a_kill_leaves_the_live_file_and_the_next_start_makes_an_int
     h.write(&delta(0, json!({ "type": "text_delta", "text": "MARKER-I-received-before-the-kill" })));
     assert!(h.text(LIVE_FILE).contains("MARKER-I-received-before-the-kill"));
     assert!(!h.text("output").contains("MARKER-I"));
-    live::forget(BLOCK); // a new process: nothing in memory
+    live::forget(&h.block); // a new process: nothing in memory
     h.write(&json!({ "type": "system", "subtype": "init", "session_id": SID }));
     let output = h.text("output");
     assert_eq!(count(&output, "MARKER-I-received-before-the-kill"), 1);

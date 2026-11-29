@@ -31,6 +31,8 @@ export class VaultViewModel {
     focusAtom: Accessor<string>;
     /** An entry to show, by its opaque link id: set by a deep link (`agentmux://vault/entry/<link id>`). */
     entryLinkAtom: Accessor<string>;
+    /** The person's own click asked for the linked entry, so its row takes focus (G13). */
+    entryLinkFocusAtom: Accessor<boolean>;
     /** Whether the pane is on screen (its tab active, its window shown). */
     shown: Accessor<boolean>;
     /** The note on what may ask the person: open until they dismiss it. */
@@ -65,6 +67,7 @@ export class VaultViewModel {
             const f = meta()?.["vault:focus"];
             return typeof f === "string" ? f : "";
         });
+        this.entryLinkFocusAtom = createMemo<boolean>(() => meta()?.["deeplink:focus"] === true);
         this.entryLinkAtom = createMemo<string>(() => {
             const l = meta()?.["vault:entry-link"];
             return typeof l === "string" ? l : "";

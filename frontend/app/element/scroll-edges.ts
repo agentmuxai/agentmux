@@ -15,12 +15,19 @@
  * With `flushItem` (the selected tab), `flushLeft` says whether that item's left
  * edge sits at the box's left edge, or inside the left fade where a strip scrolled
  * to its end cannot bring it further, while content lies beyond it: the strip drops
- * its left fade there, so the item is not dimmed. `remeasure` asks for a measure
- * when the item changes without a scroll.
+ * its left fade there, so the item is not dimmed. `fadeless` says the item is too wide
+ * to sit between the two fades (a very narrow strip, a high chrome zoom): both fades
+ * give way to it, so its close button is not dimmed or cut. `remeasure` asks for a
+ * measure when the item changes without a scroll.
  */
 
 import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 import { STRIP_EDGE_FADE_PX } from "./strip-reveal";
+
+/** Whether an item `itemWidth` wide cannot sit between the two fades of a box `clientWidth` wide (both in the box's own px). */
+export function fadeGivesWay(clientWidth: number, itemWidth: number, fadePx: number = STRIP_EDGE_FADE_PX): boolean {
+    return clientWidth > 0 && itemWidth > 0 && itemWidth > clientWidth - 2 * fadePx;
+}
 
 export function createScrollEdges(
     el: () => HTMLElement | undefined,
@@ -29,11 +36,13 @@ export function createScrollEdges(
     moreLeft: Accessor<boolean>;
     moreRight: Accessor<boolean>;
     flushLeft: Accessor<boolean>;
+    fadeless: Accessor<boolean>;
     remeasure: () => void;
 } {
     const [moreLeft, setMoreLeft] = createSignal(false);
     const [moreRight, setMoreRight] = createSignal(false);
     const [flushLeft, setFlushLeft] = createSignal(false);
+    const [fadeless, setFadeless] = createSignal(false);
     let remeasure = () => {};
     onMount(() => {
         const box = el();
@@ -41,15 +50,19 @@ export function createScrollEdges(
         const measure = () => {
             setMoreLeft(box.scrollLeft > 1);
             setMoreRight(box.scrollLeft + box.clientWidth < box.scrollWidth - 1);
-            const item = box.scrollLeft > 1 ? flushItem?.() : undefined;
+            const item = flushItem?.();
             let atLeft = false;
+            let narrow = false;
             if (item) {
                 // Rects are in viewport pixels, scrollLeft and the fade in the box's own: divide by the zoom.
                 const boxRect = box.getBoundingClientRect();
                 const zoom = box.offsetWidth > 0 ? boxRect.width / box.offsetWidth : 1;
-                const offset = (item.getBoundingClientRect().left - boxRect.left) / zoom;
-                atLeft = offset >= -1.5 && offset < STRIP_EDGE_FADE_PX;
+                const itemRect = item.getBoundingClientRect();
+                const offset = (itemRect.left - boxRect.left) / zoom;
+                atLeft = box.scrollLeft > 1 && offset >= -1.5 && offset < STRIP_EDGE_FADE_PX;
+                narrow = fadeGivesWay(box.clientWidth, itemRect.width / zoom);
             }
+            setFadeless(narrow);
             setFlushLeft(atLeft);
         };
         let frame: number | undefined;
@@ -71,5 +84,5 @@ export function createScrollEdges(
             if (frame != null) cancelAnimationFrame(frame);
         });
     });
-    return { moreLeft, moreRight, flushLeft, remeasure: () => remeasure() };
+    return { moreLeft, moreRight, flushLeft, fadeless, remeasure: () => remeasure() };
 }

@@ -162,9 +162,9 @@ pub(crate) fn ask(state: &AppState, asker: &Asker, req: &AskRequest, now_ms: u64
     let reason = clean_reason(&req.reason)?;
     let shown = match describe(state, req, how, &agent, channel) {
         Ok(shown) => shown,
-        // The person allowed it a moment ago: the pin has moved, so there is nothing left to describe.
+        // This agent's own ask for exactly this was allowed a moment ago: the pin has moved, so there is nothing left to describe.
         Err(why) => {
-            return match asks().allowed_ago_ms(change, &req.kind, &agent, channel, now_ms) {
+            return match asks().allowed_ago_ms(change, &req.kind, &agent, channel, &asker.slug, req.expect.as_deref().unwrap_or_default(), now_ms) {
                 Some(ago) => Ok(json!({ "status": "allowed", "seconds_ago": ago / 1000, "note": "the person allowed this change; it is done" })),
                 None => Err(why),
             }
