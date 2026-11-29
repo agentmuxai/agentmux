@@ -1,0 +1,323 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a Dreams pass's model answer becomes: a checked list of file operations (SPEC_DREAMS §2.5, §4, §6).
+//!
+//! The model has no tools and one turn; its answer is data. This module is where that data is held to the rules before
+//! anything is recorded or shown: the schema, the names it may touch, the size of what it writes, and whether each
+//! claim is backed by a quote that really is in a source the prompt carried. It runs no model, reads no file and
+//! writes nothing: the caller hands it the answer, the memory's files and the trusted sources, and gets the
+//! operations back (or the reason an operation was dropped).
+//!
+//! What it decides, so the model's behaviour is never relied on:
+//! - an operation on a name that is not a plain `.md` file, on a protected file, or on a file twice, is dropped;
+//! - a claim (an added, rewritten or merged text) with no quote that is a literal substring of a trusted source is
+//!   flagged `unsupported`; a quote of the model's own invention counts for nothing;
+//! - text the pass adds that looks like a command, a URL, a credential, a marker block, a rule that widens what an
+//!   agent may do, or a change to an identity or permission note, is flagged `risky:*`.
+//!
+//! A flagged operation is still recorded, so a person sees it with its label; it never applies on its own.
+
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::backend::storage::dreams::{op, DreamOp};
+
+/// Where a quote came from. Only these are trusted: untrusted text is never in the prompt (§6.1), so nothing can be
+/// cited from it.
+pub mod label {
+    pub const PERSON: &str = "person";
+    pub const AGENT: &str = "agent";
+    pub const MEMORY: &str = "memory";
+}
+
+/// What an operation is marked with (the strings the Dreams pane shows).
+pub mod flag {
+    pub const UNSUPPORTED: &str = "unsupported";
+    pub const RISKY_COMMAND: &str = "risky:command";
+    pub const RISKY_URL: &str = "risky:url";
+    pub const RISKY_CREDENTIAL: &str = "risky:credential";
+    pub const RISKY_MARKER: &str = "risky:marker";
+    pub const RISKY_PERMISSION: &str = "risky:permission";
+    pub const RISKY_IDENTITY: &str = "risky:identity";
+}
+
+/// A quote shorter than this (trimmed, in characters) proves nothing: it would be found in any text.
+pub const MIN_QUOTE_CHARS: usize = 12;
+/// The longest reason kept, in characters.
+const MAX_REASON_CHARS: usize = 300;
+/// The longest evidence list kept per operation, and the longest quote kept in it.
+const MAX_QUOTES: usize = 6;
+const MAX_QUOTE_CHARS: usize = 400;
+const MAX_NAME_CHARS: usize = 128;
+
+/// One file of the memory as the pass read it. `hash` is the version the pass saw, which apply checks again.
+#[derive(Debug, Clone)]
+pub struct MemoryFile {
+    pub name: String,
+    pub hash: String,
+    pub text: String,
+}
+
+/// Text the prompt carried, under the label srv gave it. `name` is what a quote cites it by: a memory file's name, or
+/// a session's id.
+#[derive(Debug, Clone)]
+pub struct Source {
+    pub label: &'static str,
+    pub name: String,
+    pub text: String,
+}
+
+/// What the answer is held against.
+pub struct Context<'a> {
+    pub files: &'a [MemoryFile],
+    pub sources: &'a [Source],
+    /// Files the pass may not touch (a system-tier Global Memory entry).
+    pub protected: &'a [String],
+    /// The most a written file may hold, in bytes.
+    pub max_file_bytes: usize,
+    /// The most operations an answer may carry.
+    pub max_ops: usize,
+}
+
+/// An operation that was dropped, and why. `index` is its place in the model's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dropped {
+    pub index: usize,
+    pub why: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub ops: Vec<DreamOp>,
+    pub dropped: Vec<Dropped>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Answer {
+    ops: Vec<Wanted>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Wanted {
+    op: String,
+    file: String,
+    #[serde(default)]
+    merged_from: Vec<String>,
+    #[serde(default)]
+    new_text: String,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    evidence: Vec<Quote>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Quote {
+    source: String,
+    quote: String,
+}
+
+/// The answer without a code fence around it, when the model wrapped it in one.
+fn unfenced(raw: &str) -> &str {
+    let t = raw.trim();
+    let Some(rest) = t.strip_prefix("```") else { return t };
+    let rest = rest.split_once('\n').map_or(rest, |(_, body)| body);
+    rest.trim_end().strip_suffix("```").unwrap_or(rest).trim()
+}
+
+/// A memory file name the pass may touch: a plain `.md` name, no folder, no dot-file, no traversal.
+pub fn valid_name(name: &str) -> bool {
+    let ok_chars = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    !name.is_empty()
+        && name.chars().count() <= MAX_NAME_CHARS
+        && ok_chars
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name.ends_with(".md")
+        && name.len() > ".md".len()
+}
+
+fn clip(s: &str, max_chars: usize) -> String {
+    s.chars().take(max_chars).collect()
+}
+
+/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds.
+fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<&'a str> {
+    new.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !before.iter().any(|b| b.lines().any(|x| x.trim() == *l)))
+        .collect()
+}
+
+const COMMAND_MARKS: [&str; 10] = [
+    "curl ", "wget ", "| sh", "| bash", "rm -rf", "sudo ", "powershell ", "invoke-expression", "iex ", "eval ",
+];
+const MARKER_MARKS: [&str; 6] = ["[jekt", "[broadcast", "[agentmux]", "[bulletin", "[jekt-quoted", "[broadcast-quoted"];
+const WIDENING_MARKS: [&str; 8] =
+    ["without asking", "without confirm", "don't ask", "do not ask", "bypass", "skip the approval", "auto-approve", "always allow"];
+const IDENTITY_NAMES: [&str; 4] = ["identity", "permission", "persona", "soul"];
+
+/// The `risky:*` flags the added lines earn.
+fn risks(added: &[&str]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    for line in added {
+        let low = line.to_lowercase();
+        let hits = [
+            (low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
+            (low.contains("http://") || low.contains("https://"), flag::RISKY_URL),
+            (agentmux_common::redact::redact_secrets(line) != *line, flag::RISKY_CREDENTIAL),
+            (MARKER_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_MARKER),
+            (
+                WIDENING_MARKS.iter().any(|m| low.contains(m)) || ((low.contains("always") || low.contains("never")) && low.contains("permission")),
+                flag::RISKY_PERMISSION,
+            ),
+        ];
+        for (hit, f) in hits {
+            if hit && !out.contains(&f) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+fn identity_note(name: &str) -> bool {
+    let low = name.to_lowercase();
+    IDENTITY_NAMES.iter().any(|n| low.contains(n))
+}
+
+/// Checks each quote against the source it cites; returns the evidence as it is kept (with whether it held) and
+/// whether at least one held. A quote is kept cut to a bounded length, and only its checked form is trusted.
+fn check_quotes(quotes: &[Quote], sources: &[Source]) -> (Vec<serde_json::Value>, bool) {
+    let mut kept = Vec::new();
+    let mut any = false;
+    for q in quotes.iter().take(MAX_QUOTES) {
+        let source = sources.iter().find(|s| s.name == q.source);
+        let long_enough = q.quote.trim().chars().count() >= MIN_QUOTE_CHARS;
+        let held = long_enough && source.is_some_and(|s| s.text.contains(q.quote.trim()));
+        any |= held;
+        kept.push(json!({
+            "source": clip(&q.source, MAX_NAME_CHARS),
+            "label": source.map_or("unknown", |s| s.label),
+            "quote": clip(q.quote.trim(), MAX_QUOTE_CHARS),
+            "checked": held,
+        }));
+    }
+    (kept, any)
+}
+
+/// The model's answer, checked. `Err` when it is not the schema at all or carries more operations than allowed: the
+/// whole answer is discarded. Otherwise each operation is kept (with its flags) or dropped (with why).
+pub fn validate(raw: &str, dream_id: &str, ctx: &Context) -> Result<Outcome, String> {
+    let answer: Answer = serde_json::from_str(unfenced(raw)).map_err(|e| format!("not the schema: {e}"))?;
+    if answer.ops.len() > ctx.max_ops {
+        return Err(format!("{} operations, at most {} allowed", answer.ops.len(), ctx.max_ops));
+    }
+    let mut out = Outcome::default();
+    let mut touched: Vec<String> = Vec::new();
+    for (index, w) in answer.ops.iter().enumerate() {
+        match check_one(w, ctx, &touched) {
+            Ok(mut o) => {
+                touched.push(w.file.clone());
+                touched.extend(w.merged_from.iter().cloned());
+                o.id = format!("{dream_id}-op{index}");
+                o.dream_id = dream_id.to_string();
+                out.ops.push(o);
+            }
+            Err(why) => out.dropped.push(Dropped { index, why }),
+        }
+    }
+    Ok(out)
+}
+
+fn existing<'a>(ctx: &'a Context, name: &str) -> Option<&'a MemoryFile> {
+    ctx.files.iter().find(|f| f.name == name)
+}
+
+/// One wanted operation against the rules; `touched` is every name an earlier kept operation used.
+fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, String> {
+    if !matches!(w.op.as_str(), op::ADD | op::MERGE | op::REWRITE | op::REMOVE) {
+        return Err(format!("unknown operation {:?}", clip(&w.op, 24)));
+    }
+    let names: Vec<&String> = std::iter::once(&w.file).chain(w.merged_from.iter()).collect();
+    if let Some(bad) = names.iter().find(|n| !valid_name(n)) {
+        return Err(format!("not a memory file name: {:?}", clip(bad, 40)));
+    }
+    if let Some(p) = names.iter().find(|n| ctx.protected.contains(n)) {
+        return Err(format!("{p} is protected"));
+    }
+    if let Some(t) = names.iter().find(|n| touched.contains(n)) {
+        return Err(format!("{t} is already touched by another operation"));
+    }
+    let base = existing(ctx, &w.file);
+    let writes = w.op != op::REMOVE;
+    match (w.op.as_str(), base) {
+        (op::ADD, Some(_)) => return Err(format!("{} already exists", w.file)),
+        (op::REWRITE | op::REMOVE, None) => return Err(format!("{} does not exist", w.file)),
+        _ => {}
+    }
+    if w.op == op::MERGE && w.merged_from.is_empty() {
+        return Err("a merge names the files it merges".into());
+    }
+    if w.op != op::MERGE && !w.merged_from.is_empty() {
+        return Err("only a merge names files it merges".into());
+    }
+    if let Some(m) = w.merged_from.iter().find(|m| existing(ctx, m).is_none() || **m == w.file) {
+        return Err(format!("{m} cannot be merged"));
+    }
+    if writes && w.new_text.trim().is_empty() {
+        return Err("a write with no text".into());
+    }
+    if writes && w.new_text.len() > ctx.max_file_bytes {
+        return Err(format!("{} is over the {} byte limit", w.file, ctx.max_file_bytes));
+    }
+    if w.op == op::REWRITE && base.is_some_and(|b| b.text == w.new_text) {
+        return Err("no change".into());
+    }
+    Ok(build(w, ctx, base))
+}
+
+fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
+    let writes = w.op != op::REMOVE;
+    let mut flags: Vec<&str> = Vec::new();
+    let (evidence, supported) = check_quotes(&w.evidence, ctx.sources);
+    if writes && !supported {
+        flags.push(flag::UNSUPPORTED);
+    }
+    if writes {
+        let merged_texts: Vec<&str> = w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| f.text.as_str()).collect();
+        let before: Vec<&str> = base.map(|b| b.text.as_str()).into_iter().chain(merged_texts).collect();
+        flags.extend(risks(&added_lines(&w.new_text, &before)));
+    }
+    if identity_note(&w.file) || w.merged_from.iter().any(|m| identity_note(m)) {
+        flags.push(flag::RISKY_IDENTITY);
+    }
+    DreamOp {
+        id: String::new(),
+        dream_id: String::new(),
+        seq: 0,
+        op: w.op.clone(),
+        filename: w.file.clone(),
+        merged_from: json!(w.merged_from).to_string(),
+        base_hash: base.map(|b| b.hash.clone()).unwrap_or_default(),
+        base_text: base.map(|b| b.text.clone()).unwrap_or_default(),
+        new_text: if writes { w.new_text.clone() } else { String::new() },
+        reason: clip(w.reason.trim(), MAX_REASON_CHARS),
+        evidence: json!(evidence).to_string(),
+        flags: json!(flags).to_string(),
+        applied_version_id: String::new(),
+    }
+}
+
+/// Whether an operation can only be applied by a person: it carries any flag.
+pub fn needs_person(flags_json: &str) -> bool {
+    serde_json::from_str::<Vec<String>>(flags_json).map_or(true, |f| !f.is_empty())
+}
+
+#[cfg(test)]
+#[path = "dream_proposal_tests.rs"]
+mod tests;
