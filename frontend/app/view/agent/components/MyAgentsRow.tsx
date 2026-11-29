@@ -7,6 +7,7 @@
 
 import { Tooltip } from "@/app/element/tooltip";
 import { Button, IconButton, Tag } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { hasProcess } from "@/app/store/agent-runtime";
 import { DualProviderLogo } from "@/element/DualProviderLogo";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
@@ -17,6 +18,7 @@ import { Show, type Accessor, type JSX } from "solid-js";
 import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-format";
 import { SeatTag } from "../../../agent-model/seat-tag";
 import { resolveEffectiveVendor } from "../providers/catalog";
+import { retiredProviderReason } from "../providers/retired-providers";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
 import { noPreviewText } from "./my-agents-list-text";
 import type { MyAgentsListProps } from "./MyAgentsList";
@@ -128,6 +130,13 @@ function RowBadges({ s }: { s: RowState }) {
                     <AgentRuntimeChip state={runtime().state} detail={runtime().detail} blocked={runtime().blocked} />
                 )}
             </Show>
+            <Show when={retiredProviderReason(row.provider)}>
+                {(why) => (
+                    <Tag tone="warn" detail={why()}>
+                        {t("agentCard.unavailable")}
+                    </Tag>
+                )}
+            </Show>
             <Show when={s.noPane()}>
                 <Tag class="agent-no-pane-tag">no pane</Tag>
             </Show>
@@ -177,6 +186,16 @@ function RowDetails({ s }: { s: RowState }) {
                 {(seat) => (
                     <span class="agent-recent-sessions-seat" data-testid="agent-my-agents-seat-line">
                         {seatReportsLine(seat())}
+                    </span>
+                )}
+            </Show>
+            <Show when={retiredProviderReason(row.provider)}>
+                {(why) => (
+                    <span
+                        class="agent-recent-sessions-preview agent-recent-sessions-preview--unavailable"
+                        data-testid="agent-my-agents-unavailable-why"
+                    >
+                        {why()}
                     </span>
                 )}
             </Show>

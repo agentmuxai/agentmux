@@ -45,6 +45,9 @@ interface AgentCardProps {
     installing?: boolean;
     /** Its new-agent panel is open below its row. */
     expanded?: boolean;
+    /** Why this agent cannot start, in one sentence: its harness is no longer offered. The card says it in place of its caption,
+     *  carries an "Unavailable" tag, and the picker passes `disabled` with it. The agent and its history stay. */
+    unavailable?: string;
     /**
      * How the installed CLI relates to the version AgentMux pins. Only
      * `"behind-pin"` renders anything; every other state (including
@@ -105,7 +108,7 @@ interface CardState {
 function createCardState(props: AgentCardProps): CardState {
     const catalog = createMemo(() => getCliCatalogEntry(props.agent.provider));
     const title = () => catalog()?.displayName || props.agent.name;
-    const caption = () => cardCaption(catalog()) || props.agent.description || props.agent.name;
+    const caption = () => props.unavailable || cardCaption(catalog()) || props.agent.description || props.agent.name;
     const tags = createMemo<TagSpec[]>(() => cardTags(props));
     const chipCount = createMemo(() => tags().filter((t) => t.kind !== "ribbon").length);
     // A corner action (the ribbon, or "+ New") the card shows now.
@@ -122,6 +125,10 @@ function createCardState(props: AgentCardProps): CardState {
 // properties: Free and Local from the access data, and a newer pinned CLI.
 function cardTags(props: AgentCardProps): TagSpec[] {
     const out: TagSpec[] = [];
+    if (props.unavailable) {
+        out.push({ id: "unavailable", label: t("agentCard.unavailable"), tone: "warn", group: "fact", title: props.unavailable });
+        return out;
+    }
     if (props.installed === false) {
         out.push({
             id: "install",

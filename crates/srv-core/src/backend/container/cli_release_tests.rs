@@ -5,11 +5,10 @@ use super::*;
 use crate::backend::container::cli::CliInstall;
 use crate::backend::providers;
 
-const NON_NPM: [(&str, Source); 6] = [
+const NON_NPM: [(&str, Source); 5] = [
     ("goose", Source::Download),
     ("grok", Source::Download),
     ("muse", Source::Download),
-    ("antigravity", Source::Download),
     ("aider", Source::Uv),
     ("kimi", Source::Uv),
 ];

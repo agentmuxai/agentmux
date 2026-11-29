@@ -30,6 +30,7 @@ import { pushNotification, MOS } from "@/app/store/global";
 import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reveal";
 import { HISTORY_AT_META_KEY, type HistoryAt } from "./history/history-start-at";
 import { getProvider } from "./providers";
+import { retiredProviderFormat } from "./providers/retired-providers";
 
 /** Block-meta key marking a block as a read-only history reader for the
  *  named agent, rather than a live launch. Never set alongside a live
@@ -128,7 +129,7 @@ async function openOrFocusHistoryTabImpl(opts: HistoryTabTarget): Promise<void> 
         // that block only when it is one of this agent's own panes; otherwise
         // the history tab reads through itself, which carries `agentId`.
         const ownPane = liveMeta?.["agentId"] === agentId;
-        const format = ownPane ? liveMeta?.["agentOutputFormat"] : opts.provider ? getProvider(opts.provider)?.styledOutputFormat : undefined;
+        const format = ownPane ? liveMeta?.["agentOutputFormat"] : opts.provider ? (getProvider(opts.provider)?.styledOutputFormat ?? retiredProviderFormat(opts.provider)) : undefined;
 
         try {
             await openBlockInStack(layoutModel, { blockId: currentBlockId }, "agent", {

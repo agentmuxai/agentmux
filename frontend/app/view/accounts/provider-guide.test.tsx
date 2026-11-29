@@ -139,9 +139,10 @@ describe("ProviderGuideDetails", () => {
 
     it("says what Google's agents ask for inside the agent in plain view, with no disclosure", () => {
         const { container } = render(() => <ProviderGuideInside guide={guideFor("google")!} />);
-        expect(screen.getByText("Google's coding agents sign in inside the agent")).toBeTruthy();
+        expect(screen.getByText("Gemini CLI signs in inside the agent")).toBeTruthy();
         expect(container.querySelector("details")).toBeNull();
-        expect(screen.getByText(/Antigravity signs in with the Google account/)).toBeTruthy();
+        expect(screen.getByText(/Gemini CLI runs on a Gemini API key/)).toBeTruthy();
+        expect(container.textContent ?? "").not.toMatch(/antigravity/i);
     });
 
     it("shows nothing inside for a brand with a sign-in and a key to pick between", () => {

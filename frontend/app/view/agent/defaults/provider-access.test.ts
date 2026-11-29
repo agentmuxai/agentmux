@@ -91,8 +91,8 @@ describe("who gets which tag", () => {
     const tagged = (label: "Free" | "Local") =>
         PROVIDER_ACCESS.map((a) => a.provider).filter((p) => accessTagsFor(p, CHECKED).some((t) => t.label === label));
 
-    it("gives Free to seven providers", () => {
-        expect(tagged("Free").sort()).toEqual(["antigravity", "cline", "copilot", "gemini", "grok", "kilo", "opencode"]);
+    it("gives Free to six providers", () => {
+        expect(tagged("Free").sort()).toEqual(["cline", "copilot", "gemini", "grok", "kilo", "opencode"]);
     });
 
     it("gives Codex no Free tag until it is tested on a real Free account, and Claude Code none either", () => {
@@ -105,15 +105,15 @@ describe("who gets which tag", () => {
         expect(local).toHaveLength(14);
         expect(local).toContain("codex");
         expect(local).toContain("claude");
-        for (const none of ["gemini", "antigravity", "muse", "kimi"]) expect(local).not.toContain(none);
+        for (const none of ["gemini", "muse", "kimi"]) expect(local).not.toContain(none);
     });
 
     it("lists Free before Local on a card that has both", () => {
         expect(accessTagsFor("opencode", CHECKED).map((t) => t.label)).toEqual(["Free", "Local"]);
     });
 
-    it("points Gemini CLI's card at Antigravity", () => {
-        expect(getProviderAccess("gemini")?.successor?.provider).toBe("antigravity");
+    it("points Gemini CLI's card at no other provider", () => {
+        expect(getProviderAccess("gemini")?.successor).toBeUndefined();
     });
 });
 
@@ -152,13 +152,13 @@ describe("the Free and Local tags", () => {
         expect(tag.tone).toBe("accent");
         expect(tag.lines[0]).toBe("Free with an AI Studio key");
         expect(tag.lines.length).toBeLessThanOrEqual(4);
-        expect(tag.lines.some((l) => l.includes("Antigravity"))).toBe(true);
+        expect(tag.lines.some((l) => /antigravity/i.test(l))).toBe(false);
         expect(tag.checked.text).toBe("checked 2026-10-29");
     });
 
     it("turns Free neutral, not hidden, once its claims are stale, and says so", () => {
         const stale = daysAfter("2026-10-29", STALE_DAYS + 1);
-        const tag = freeTagFor(getProviderAccess("antigravity"), stale)!;
+        const tag = freeTagFor(getProviderAccess("kilo"), stale)!;
         expect(tag.tone).toBe("neutral");
         expect(tag.checked.text).toBe("Not re-checked since 2026-10-29");
     });
@@ -231,10 +231,10 @@ describe("the card filters", () => {
 
 describe("the free sign-up guide", () => {
     it("is the link, the steps, the limit and the catches for a sign-in provider", () => {
-        const g = freeGuideFor("antigravity", CHECKED)!;
-        expect(g.signupUrl).toBe("https://antigravity.google/docs/getting-started?tab=cli");
+        const g = freeGuideFor("opencode", CHECKED)!;
+        expect(g.signupUrl).toBe("https://opencode.ai/auth");
         expect(g.steps.length).toBeGreaterThanOrEqual(2);
-        expect(g.lead).toBe("Free with a Google sign-in");
+        expect(g.lead).toBe("Free models through OpenCode");
         expect(g.checked.text).toBe("checked 2026-10-29");
         expect(g.stale).toBe(false);
     });
@@ -252,8 +252,8 @@ describe("the free sign-up guide", () => {
         expect(freeGuideFor("not-a-provider", CHECKED)).toBeNull();
     });
 
-    it("is offered for exactly the six sign-in providers", () => {
+    it("is offered for exactly the five sign-in providers", () => {
         const offered = PROVIDER_ACCESS.map((a) => a.provider).filter((p) => freeGuideFor(p, CHECKED) !== null);
-        expect(offered.sort()).toEqual(["antigravity", "cline", "copilot", "grok", "kilo", "opencode"]);
+        expect(offered.sort()).toEqual(["cline", "copilot", "grok", "kilo", "opencode"]);
     });
 });

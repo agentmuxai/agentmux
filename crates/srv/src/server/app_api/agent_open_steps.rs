@@ -412,7 +412,7 @@ pub(super) fn add_launch_meta(meta: &mut MetaMapType, provider: &providers::Prov
     let LaunchMeta { controller_type, cli_path, seeded, pane_flags, work_dir, env_vars, resume_session_id, extra_meta } = launch;
     // The provider's own format, as the UI launch writes it
     // (`agent-model.ts`). A hard-coded map here stamped every
-    // provider it didn't list (Antigravity, the ACP ones) as Claude.
+    // provider it didn't list (the ACP ones) as Claude.
     meta.insert("agentOutputFormat".to_string(), json!(provider.styled_output_format));
     meta.insert("controller".to_string(), json!(controller_type));
     meta.insert("cmd".to_string(), json!(cli_path));

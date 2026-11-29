@@ -74,7 +74,7 @@ vi.mock("../defaults/cli-catalog", async (importOriginal) => ({
     getCliCatalogEntry: (id: string) =>
         ({
             codex: { displayName: "Codex", icon: "🤖", popoverMarkdown: "" },
-            antigravity: { displayName: "Antigravity", icon: "✦", popoverMarkdown: "" },
+            opencode: { displayName: "OpenCode", icon: "✦", popoverMarkdown: "" },
         })[id],
 }));
 
@@ -93,15 +93,15 @@ vi.mock("../providers", async (importOriginal) => ({
                 windowsInstallCommand: "npm install -g @openai/codex",
                 unixInstallCommand: "npm install -g @openai/codex",
             },
-            antigravity: {
-                id: "antigravity",
-                displayName: "Antigravity",
-                cliCommand: "agy",
+            opencode: {
+                id: "opencode",
+                displayName: "OpenCode",
+                cliCommand: "opencode",
                 authType: "cli-managed",
                 authCheckCommand: ["models"],
                 npmPackage: "",
                 pinnedVersion: "",
-                docsUrl: "https://example.test/agy-docs",
+                docsUrl: "https://example.test/opencode-docs",
                 windowsInstallCommand: "irm https://example.test/install.ps1 | iex",
                 unixInstallCommand: "curl -fsSL https://example.test/install.sh | bash",
             },
@@ -564,17 +564,17 @@ describe("AgentCreatePanel — Install step, a CLI AgentMux installs (npm)", () 
 });
 
 describe("AgentCreatePanel — Install step, a CLI AgentMux doesn't install", () => {
-    const vendorTemplate = baseTemplate({ name: "Antigravity", provider: "antigravity" });
+    const vendorTemplate = baseTemplate({ name: "OpenCode", provider: "opencode" });
 
     it("shows the vendor's install command for this platform and its instructions link", async () => {
         renderPanel({ template: vendorTemplate, installed: false });
         await screen.findByTestId("agent-create-vendor-install");
         expect(screen.queryByTestId("agent-create-npm-install")).toBeNull();
         expect(screen.getByTestId("agent-create-vendor-command").textContent).toBe("curl -fsSL https://example.test/install.sh | bash");
-        const link = screen.getByText(/Antigravity's install instructions/).closest("a")!;
-        expect(link.getAttribute("href")).toBe("https://example.test/agy-docs");
+        const link = screen.getByText(/OpenCode's install instructions/).closest("a")!;
+        expect(link.getAttribute("href")).toBe("https://example.test/opencode-docs");
         fireEvent.click(link);
-        expect(openExternal).toHaveBeenCalledWith("https://example.test/agy-docs");
+        expect(openExternal).toHaveBeenCalledWith("https://example.test/opencode-docs");
         expect(trail()).toEqual(["Install", "Create"]);
     });
 
@@ -610,7 +610,7 @@ describe("the free sign-up guide in the Create step", () => {
         accountsForTest.gate = null;
         accountsForTest.fail = false;
         accountsForTest.cliSignedIn = false;
-        vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null, path: "/bin/agy", source: "system_path" } as any);
+        vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null, path: "/bin/opencode", source: "system_path" } as any);
         vi.mocked(RpcApi.CheckCliAuthCommand).mockImplementation((async () => {
             if (accountsForTest.cliSignedIn === "throws") throw new Error("check failed");
             return { authenticated: accountsForTest.cliSignedIn };
@@ -622,19 +622,19 @@ describe("the free sign-up guide in the Create step", () => {
         }) as any);
     });
 
-    const agyTemplate = () => baseTemplate({ provider: "antigravity", name: "Antigravity" });
+    const opencodeTemplate = () => baseTemplate({ provider: "opencode", name: "OpenCode" });
 
     it("shows for a provider with a free sign-in route when the person has no account for it", async () => {
-        renderPanel({ template: agyTemplate() });
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await waitFor(() => expect(screen.getByTestId("agent-free-guide")).toBeTruthy());
         fireEvent.click(screen.getByTestId("agent-free-guide-open"));
-        expect(openExternal).toHaveBeenCalledWith("https://antigravity.google/docs/getting-started?tab=cli");
+        expect(openExternal).toHaveBeenCalledWith("https://opencode.ai/auth");
     });
 
     it("is hidden once an account for the provider exists", async () => {
-        accountsForTest.list = [{ provider: "antigravity" }];
-        renderPanel({ template: agyTemplate() });
+        accountsForTest.list = [{ provider: "opencode" }];
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await new Promise((r) => setTimeout(r, 0));
         expect(screen.queryByTestId("agent-free-guide")).toBeNull();
@@ -643,8 +643,8 @@ describe("the free sign-up guide in the Create step", () => {
     it("does not flash in for someone who has an account while the account list is still loading", async () => {
         let release!: () => void;
         accountsForTest.gate = new Promise<void>((r) => (release = r));
-        accountsForTest.list = [{ provider: "antigravity" }];
-        renderPanel({ template: agyTemplate() });
+        accountsForTest.list = [{ provider: "opencode" }];
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await new Promise((r) => setTimeout(r, 0));
         expect(screen.queryByTestId("agent-free-guide")).toBeNull();
@@ -656,7 +656,7 @@ describe("the free sign-up guide in the Create step", () => {
     it("waits for the list, then shows for someone with no account", async () => {
         let release!: () => void;
         accountsForTest.gate = new Promise<void>((r) => (release = r));
-        renderPanel({ template: agyTemplate() });
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         expect(screen.queryByTestId("agent-free-guide")).toBeNull();
         release();
@@ -665,7 +665,7 @@ describe("the free sign-up guide in the Create step", () => {
 
     it("stays away when the account list can't be read", async () => {
         accountsForTest.fail = true;
-        renderPanel({ template: agyTemplate() });
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await new Promise((r) => setTimeout(r, 0));
         expect(screen.queryByTestId("agent-free-guide")).toBeNull();
@@ -673,17 +673,17 @@ describe("the free sign-up guide in the Create step", () => {
 
     it("is hidden for someone already signed in to a CLI that keeps its own login (no account exists)", async () => {
         accountsForTest.cliSignedIn = true;
-        renderPanel({ template: agyTemplate() });
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await waitFor(() => expect(RpcApi.CheckCliAuthCommand).toHaveBeenCalled());
         await new Promise((r) => setTimeout(r, 0));
         expect(screen.queryByTestId("agent-free-guide")).toBeNull();
-        expect(vi.mocked(RpcApi.CheckCliAuthCommand).mock.calls[0][1]).toMatchObject({ cli_path: "/bin/agy", auth_check_args: ["models"] });
+        expect(vi.mocked(RpcApi.CheckCliAuthCommand).mock.calls[0][1]).toMatchObject({ cli_path: "/bin/opencode", auth_check_args: ["models"] });
     });
 
     it("stays away when the CLI's sign-in check can't be answered", async () => {
         accountsForTest.cliSignedIn = "throws";
-        renderPanel({ template: agyTemplate() });
+        renderPanel({ template: opencodeTemplate() });
         await waitFor(() => expect(screen.getByTestId("agent-create-form")).toBeTruthy());
         await waitFor(() => expect(RpcApi.CheckCliAuthCommand).toHaveBeenCalled());
         await new Promise((r) => setTimeout(r, 0));

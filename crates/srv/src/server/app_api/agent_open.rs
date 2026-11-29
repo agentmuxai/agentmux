@@ -405,8 +405,11 @@ pub(super) async fn open_agent_inner(
     steps::admit_open(state, &agent).await?;
 
     // 2. Resolve provider
-    let provider = providers::get_provider(&agent.provider)
-        .ok_or_else(|| format!("INVALID_PROVIDER: unknown provider '{}'", agent.provider))?;
+    // A harness AgentMux no longer offers: the agent stays, with its history, and says why it does not start.
+    let provider = providers::get_provider(&agent.provider).ok_or_else(|| match providers::retired_reason(&agent.provider) {
+        Some(why) => format!("INVALID_PROVIDER: {why}"),
+        None => format!("INVALID_PROVIDER: unknown provider '{}'", agent.provider),
+    })?;
 
     // 3-4. The tab, and the agent's own block when it has one: its pane in this tab, a
     //      parked block attached here, or the pane that shows it elsewhere (`agent_attach`).

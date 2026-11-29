@@ -20,7 +20,7 @@ pub fn install_state_hooks(state: &AppState) {
     crate::ambient::cli_locator::set_locator(crate::server::cli_handlers::locate_for_ambient);
     // Upgrade reactive message delivery now that AppState exists, so agents on a
     // SubprocessController (every container agent, plus codex/gemini/qwen/kimi/
-    // muxcode/antigravity on the host) can actually receive inter-agent
+    // muxcode on the host) can actually receive inter-agent
     // messages instead of having them dropped on a PTY fallback they reject.
     install_agent_turn_delivery(state);
     // What is held for an agent waits while its pane has no controller yet (every resumed pane, at start).

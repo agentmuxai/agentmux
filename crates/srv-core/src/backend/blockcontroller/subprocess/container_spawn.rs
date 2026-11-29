@@ -38,7 +38,7 @@ mod container_turn_tests;
 /// The CLI argv is passed through as `"$@"` rather than interpolated into the
 /// script, so there is no shell quoting to get wrong, and it is passed
 /// UNCHANGED — including a trailing `-` (codex) or a `-p ""` placeholder
-/// (gemini/qwen/kimi/antigravity), both of which mean "read the prompt from
+/// (gemini/qwen/kimi), both of which mean "read the prompt from
 /// stdin" and are correct again now that stdin genuinely works (codex P1,
 /// PR #2883).
 ///
@@ -164,7 +164,7 @@ mod turn_exec_tests {
         assert_eq!(argv.last().unwrap(), "-");
     }
 
-    /// Same for the `-p ""` placeholder gemini/qwen/kimi/antigravity use to
+    /// Same for the `-p ""` placeholder gemini/qwen/kimi use to
     /// mean "prompt comes from stdin" (codex P1, PR #2883).
     #[test]
     fn keeps_an_empty_prompt_placeholder() {

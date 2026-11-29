@@ -70,7 +70,7 @@ fn turn_in_flight(block_id: &str) -> bool {
 /// rejects raw input outright ("subprocess controller does not accept raw input;
 /// use AgentInputCommand"). The result was that EVERY inter-agent message to
 /// such an agent was dropped: 6 of 10 providers as host agents (codex, gemini,
-/// qwen, kimi, muxcode, antigravity) and every container agent of any provider,
+/// qwen, kimi, muxcode) and every container agent of any provider,
 /// since `agent_open.rs` forces `controller_type = "subprocess"` for container
 /// mode. The swarm pane still listed them as present, because registration and
 /// delivery are separate paths. See

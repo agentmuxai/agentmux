@@ -4,6 +4,7 @@
 // The parts of the agent picker (AgentPicker.tsx lays them out): the empty state, the My Agents tier, the New Agent
 // templates tier, the launch notices, the template menu, and the loading cover shared by both branches.
 
+import { retiredProviderReason } from "@/app/view/agent/providers/retired-providers";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { CardGrid } from "@/app/element/ui/CardGrid";
 import { CopyErrorButton } from "@/app/errors/CopyErrorButton";
@@ -149,8 +150,9 @@ function TemplateGrid(part: {
                 <AgentCard
                     agent={agent}
                     launching={launch.launching() === agent.id}
-                    disabled={launch.busy()}
-                    installed={install.installState()[agent.id]}
+                    disabled={launch.busy() || !!retiredProviderReason(agent.provider)}
+                    unavailable={retiredProviderReason(agent.provider)}
+                    installed={retiredProviderReason(agent.provider) ? undefined : install.installState()[agent.id]}
                     installing={
                         install.installState()[agent.id] === false &&
                         isAgentInstalling(install.providerOfAgent.get(agent.id) ?? "")

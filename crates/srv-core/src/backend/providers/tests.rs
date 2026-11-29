@@ -27,7 +27,6 @@ fn canonical_ids_resolve() {
     assert!(get_provider("openclaw").is_some());
     assert!(get_provider("qwen").is_some());
     assert!(get_provider("muxcode").is_some());
-    assert!(get_provider("antigravity").is_some());
 }
 
 /// The first-class harnesses are the lab doors the curation names, and never more than ten; every other provider is
@@ -38,34 +37,49 @@ fn the_first_class_harnesses_are_the_eight_lab_doors_and_at_most_ten() {
     first_class.sort_unstable();
     assert!(first_class.len() <= 10, "more than ten first-class harnesses: {first_class:?}");
     assert_eq!(first_class, ["claude", "codex", "copilot", "gemini", "grok", "kimi", "muse", "qwen"]);
-    for id in ["antigravity", "aider", "cline", "crush", "opencode", "kilo", "openclaw", "dsh", "muxcode", "goose", "pi"] {
+    for id in ["aider", "cline", "crush", "opencode", "kilo", "openclaw", "dsh", "muxcode", "goose", "pi"] {
         assert_eq!(get_provider(id).map(|p| p.tier), Some(Tier::Preview), "{id} is preview");
     }
     assert_eq!((Tier::FirstClass.as_str(), Tier::Preview.as_str()), ("first_class", "preview"));
 }
 
+/// No built-in provider passes its prompt as an argument; every one reads it from stdin.
 #[test]
-fn antigravity_drives_the_real_agy_cli() {
-    let p = get_provider("antigravity").unwrap();
-    assert_eq!(p.controller_type, ControllerType::Subprocess);
-    assert_eq!(p.controller_type_str(), "subprocess");
-    assert_eq!(p.styled_output_format, "agy-stream-json");
-    assert_eq!(p.cli_command, "agy");
-    // Flags as agy 1.1.11 names them: no --yolo, no -r, no stdin prompt.
-    assert_eq!(p.launch_args, &["--output-format", "stream-json", "--dangerously-skip-permissions"]);
-    assert_eq!(p.session_id_field, "conversation_id");
-    assert_eq!(p.resume_flag, Some("--conversation"));
-    assert_eq!(p.resume_strategy_str(), "flag");
-    assert_eq!(p.prompt_arg_flag(), Some("-p"));
-    // Every other provider still reads its prompt from stdin.
-    for id in ["claude", "codex", "gemini", "qwen", "kimi", "openclaw", "pi", "muxcode", "copilot"] {
-        assert_eq!(get_provider(id).unwrap().prompt_arg_flag(), None, "{id}");
+fn every_provider_reads_its_prompt_from_stdin() {
+    for p in all_providers() {
+        assert_eq!(p.prompt_arg_flag(), None, "{}", p.id);
     }
-    // Downloaded by AgentMux (cli_download::SPECS), not npm.
-    assert!(p.npm_package.is_empty());
-    assert_eq!(p.pinned_version, "1.5.2");
-    assert_eq!(p.supported_vendors, &["google"]);
-    assert!(p.base_url_env_var.is_none());
+}
+
+/// A harness AgentMux no longer offers is not a provider under any name; an agent that used it is told why, and a pane
+/// that was opened with it is recognised by its output format.
+#[test]
+fn antigravity_is_not_a_provider_and_is_refused_with_why() {
+    let old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
+    for id in old {
+        assert!(get_provider(id).is_none(), "{id}");
+        let why = retired_reason(id).unwrap_or_else(|| panic!("{id} has no reason"));
+        assert!(why.contains("Google's terms") && why.contains("API key") && why.contains("another harness"), "{why}");
+        assert!(known_install_paths(id).is_empty(), "{id}");
+        assert!(crate::backend::cli_download::download_spec(id).is_none(), "{id}");
+    }
+    for p in all_providers() {
+        assert!(retired_reason(p.id).is_none(), "{} is offered", p.id);
+        assert_ne!(p.cli_command, "agy");
+        assert_ne!(p.styled_output_format, "agy-stream-json");
+    }
+    assert!(retired_reason_for_output_format("agy-stream-json").is_some());
+    assert!(retired_reason_for_output_format("claude-stream-json").is_none());
+    // Gemini keeps its own per-agent credential store; it never reads one that belonged to the retired harness.
+    let g = get_provider("gemini").unwrap();
+    assert_eq!((g.auth_config_dir_env_var, g.auth_dir_name), ("GEMINI_CLI_HOME", "gemini"));
+    for p in all_providers() {
+        let (a, b) = (p.auth_config_dir_env_var.to_ascii_lowercase(), p.auth_dir_name.to_ascii_lowercase());
+        assert!(!a.contains("antigravity") && !b.contains("antigravity") && !b.contains("agy"), "{} reads its store", p.id);
+    }
+    // The seed lists no such agent either, so a new install never offers it.
+    let seed = include_str!("../../../agent-seed.json").to_ascii_lowercase();
+    assert!(!seed.contains("antigravity") && !seed.contains("\"agy\""), "agent-seed.json still names it");
 }
 
 #[test]
@@ -103,21 +117,9 @@ fn mux_code_is_subprocess_with_claude_stream_json() {
     assert!(p.persistent_launch_args.is_none());
 }
 
-/// The installer's default folder, so a fresh `agy` install is found
-/// before AgentMux restarts and picks up the new PATH.
+/// A provider's own installer folder is found before AgentMux restarts and picks up the new PATH.
 #[test]
-fn antigravity_is_found_where_its_installer_puts_it() {
-    let paths = super::antigravity_install_paths(
-        Some(std::path::PathBuf::from("LAD")),
-        Some(std::path::PathBuf::from("HOME")),
-    );
-    let expected = if cfg!(windows) {
-        std::path::Path::new("LAD").join("agy").join("bin").join("agy.exe")
-    } else {
-        std::path::Path::new("HOME").join(".local").join("bin").join("agy")
-    };
-    assert_eq!(paths, vec![expected]);
-    assert!(super::antigravity_install_paths(None, None).is_empty());
+fn installer_folders_are_found_before_a_restart() {
     // Every other provider either installs through npm or relies on PATH.
     assert!(known_install_paths("kimi").is_empty());
     let home = std::path::PathBuf::from("/h");
@@ -148,7 +150,7 @@ fn pi_acp_is_pointed_at_the_pi_installed_beside_it() {
 
 #[test]
 fn every_provider_declares_at_least_one_supported_vendor() {
-    for id in ["claude", "codex", "gemini", "qwen", "kimi", "openclaw", "pi", "muxcode", "copilot", "antigravity"] {
+    for id in ["claude", "codex", "gemini", "qwen", "kimi", "openclaw", "pi", "muxcode", "copilot"] {
         let p = get_provider(id).unwrap_or_else(|| panic!("provider '{id}' not registered"));
         assert!(
             !p.supported_vendors.is_empty(),
@@ -172,9 +174,6 @@ fn aliases_resolve() {
     assert_eq!(get_provider("qwen3-coder").unwrap().id, "qwen");
     assert_eq!(get_provider("kimi-cli").unwrap().id, "kimi");
     assert_eq!(get_provider("openclaw-cli").unwrap().id, "openclaw");
-    assert_eq!(get_provider("agy").unwrap().id, "antigravity");
-    assert_eq!(get_provider("antigravity-cli").unwrap().id, "antigravity");
-    assert_eq!(get_provider("antigravity_cli").unwrap().id, "antigravity");
 }
 
 #[test]
@@ -195,7 +194,6 @@ fn all_providers_covers_every_registered_id_exactly_once() {
         "pi",
         "copilot",
         "muxcode",
-        "antigravity",
         "kilo",
         "cline",
         "opencode",
@@ -212,7 +210,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
             "expected exactly one entry for {expected}, got {ids:?}"
         );
     }
-    assert_eq!(ids.len(), 19, "must not silently gain/lose a provider: {ids:?}");
+    assert_eq!(ids.len(), 18, "must not silently gain/lose a provider: {ids:?}");
 }
 
 #[test]
@@ -328,7 +326,7 @@ fn claude_declares_base_url_env_var() {
 
 #[test]
 fn non_claude_providers_have_no_base_url_env_var() {
-    for id in ["codex", "gemini", "qwen", "kimi", "openclaw", "pi", "copilot", "muxcode", "antigravity"] {
+    for id in ["codex", "gemini", "qwen", "kimi", "openclaw", "pi", "copilot", "muxcode"] {
         let p = get_provider(id).unwrap();
         assert!(
             p.base_url_env_var.is_none(),
@@ -350,7 +348,6 @@ fn startup_instructions_filename_matches_researched_table() {
         ("copilot", Some("AGENTS.md")),
         ("openclaw", Some("AGENTS.md")),
         ("pi", Some("AGENTS.md")),
-        ("antigravity", Some("GEMINI.md")),
         ("muxcode", Some("CLAUDE.md")),
         ("kimi", None),
     ];

@@ -70,15 +70,6 @@ const CLI_DEFS = [
         containerSupported: false,
     },
     {
-        id: "antigravity",
-        name: "Antigravity",
-        provider: "antigravity",
-        icon: "\u269B",                  // ⚛
-        description: "Google's agentic coding CLI harness (AGY)",
-        bus: "antigravity",
-        containerSupported: false,
-    },
-    {
         id: "kimi",
         name: "Kimi",
         provider: "kimi",

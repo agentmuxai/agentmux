@@ -47,12 +47,12 @@ export function useFreeGuide(s: PanelState) {
             setAccounts(null);
         }
     })();
-    // A provider whose CLI keeps its own login (Antigravity) never gets an account, so
+    // A provider whose CLI keeps its own login (Grok, OpenCode) never gets an account, so
     // the list can't tell a newcomer from someone signed in: ask the CLI's own check.
     // `undefined` while it runs, `null` when it can't be answered (no guess, no guide).
     // Providers with no check command (Grok, OpenCode, Kilo, Cline) can't be told apart: the guide stays.
     // A signal, not a resource: a resource read under the pane's Suspense hides the whole pane behind the
-    // spinner for the length of the check (a second for `agy models`), and that remounts the panel, which
+    // spinner for the length of the check (a second for the CLI's own check), and that remounts the panel, which
     // asks again, without end.
     const [cliSignedIn, setCliSignedIn] = createSignal<boolean | null | undefined>(undefined);
     createEffect(() => {
