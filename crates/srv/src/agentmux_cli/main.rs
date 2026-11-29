@@ -369,7 +369,7 @@ fn ensure_channel_dirs(paths: &DataPaths) -> Result<(), String> {
             // A service's key is also readable by the person who installed it (`service install`): not a stranger.
             let readers = owner_only::key_readers();
             let mut others = owner_only::others_who_can_open(&path)?;
-            others.retain(|o| !readers.iter().any(|r| r.eq_ignore_ascii_case(&o.sid)));
+            others.retain(|o| !owner_only::is_key_reader(&o.sid, &readers));
             if !others.is_empty() {
                 let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
                     (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => format!("{domain}\\{name}"),
