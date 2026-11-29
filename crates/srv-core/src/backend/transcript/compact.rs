@@ -83,6 +83,8 @@ pub struct Stats {
     pub interrupted_lines: usize,
     /// Fragments kept because their message cannot be proven (an unknown kind, or they differ from the complete line).
     pub unproven_fragments: usize,
+    /// The same fragments, by why their message could not be proven.
+    pub unproven_by_cause: BTreeMap<&'static str, usize>,
     /// Fragments kept because their message may still get a complete line (an open window).
     pub pending_fragments: usize,
     /// Fragments kept because no message start was seen for them.
@@ -225,6 +227,8 @@ struct Msg {
     has_complete: bool,
     /// A fragment this module cannot reassemble, or a message of another role.
     unproven: bool,
+    /// The first reason it became unproven.
+    why: Option<&'static str>,
     closed: bool,
     /// Its `message_stop` fragment was seen.
     stopped: bool,
@@ -249,6 +253,38 @@ fn is_boundary(v: &Value) -> bool {
     }
 }
 
+/// The last line after which no reply is in flight: every message that has a fragment by then has its complete
+/// line and its closing fragments, was taken over by a newer message on its stream, or a turn boundary closed it. A window cut there splits no message between two windows. It is the cut for
+/// a stretch so long that no turn boundary comes within the window limit. `None` when no line qualifies.
+pub fn last_quiet_line<S: AsRef<str>>(lines: &[S]) -> Option<usize> {
+    let mut scan = Scan::default();
+    let mut open: HashSet<String> = HashSet::new();
+    let mut last = None;
+    for (i, raw) in lines.iter().enumerate() {
+        if scan.line(i, raw.as_ref()) == Seen::Boundary {
+            open.clear();
+        } else {
+            if let Some(id) = scan.superseded.take() {
+                open.remove(&id);
+            }
+            if let Some(id) = scan.touched.take() {
+                // Its complete line comes before its closing fragments (`message_delta`, `message_stop`), so a
+                // reply is in flight until both are seen.
+                let m = &scan.msgs[&id];
+                if !m.fragment_lines.is_empty() && !(m.has_complete && m.stopped) {
+                    open.insert(id);
+                } else {
+                    open.remove(&id);
+                }
+            }
+        }
+        if open.is_empty() {
+            last = Some(i);
+        }
+    }
+    last
+}
+
 /// Whether a stored line is a turn boundary (a `result`, or a session `init`), as the planner reads it.
 pub fn is_turn_boundary(line: &str) -> bool {
     if !line.starts_with('{') {
@@ -266,22 +302,27 @@ impl Msg {
                 (Some(ix), Some(b)) => {
                     self.blocks.insert(ix, StreamBlock::new(b));
                 }
-                _ => self.unproven = true,
+                _ => self.mark_unproven("block_start_without_index_or_block"),
             },
             "content_block_delta" => self.take_delta(index, event.get("delta")),
             "message_stop" => self.stopped = true,
             "content_block_stop" | "message_delta" => {}
-            _ => self.unproven = true,
+            _ => self.mark_unproven("unknown_event_kind"),
         }
+    }
+
+    fn mark_unproven(&mut self, why: &'static str) {
+        self.unproven = true;
+        self.why.get_or_insert(why);
     }
 
     fn take_delta(&mut self, index: Option<u64>, delta: Option<&Value>) {
         let (Some(ix), Some(delta)) = (index, delta) else {
-            self.unproven = true;
+            self.mark_unproven("delta_without_index_or_body");
             return;
         };
         let Some(b) = self.blocks.get_mut(&ix) else {
-            self.unproven = true;
+            self.mark_unproven("delta_for_a_block_never_started");
             return;
         };
         let s = |k: &str| delta.get(k).and_then(Value::as_str).unwrap_or("");
@@ -292,7 +333,7 @@ impl Msg {
             (Some("input_json_delta"), "tool_use") => b.partial_json.push_str(s("partial_json")),
             _ => {
                 b.unknown = true;
-                self.unproven = true;
+                self.mark_unproven("unknown_delta_kind");
             }
         }
     }
@@ -318,6 +359,10 @@ struct Scan {
     current: HashMap<String, Option<String>>,
     /// Fragments that belong to no message seen to start.
     orphan: Vec<usize>,
+    /// The message the last line named, for [`last_quiet_line`].
+    touched: Option<String>,
+    /// The message the last line took the stream away from (a new message started on the same stream).
+    superseded: Option<String>,
 }
 
 impl Scan {
@@ -379,22 +424,25 @@ impl Scan {
         };
         m.fragment_lines.push(i);
         m.take_event(ev, event);
+        self.touched = Some(id);
     }
 
     fn message_start(&mut self, i: usize, v: &Value, event: &Value, key: String) {
         let id = field(event, &["message", "id"]).and_then(Value::as_str).map(str::to_string);
-        self.current.insert(key, id.clone());
+        let previous = self.current.insert(key, id.clone()).flatten();
+        self.superseded = previous.filter(|p| Some(p) != id.as_ref());
         let Some(id) = id else {
             self.orphan.push(i);
             return;
         };
+        self.touched = Some(id.clone());
         let m = self.msg(&id);
         m.fragment_lines.push(i);
         m.session_id = m.session_id.take().or_else(|| v.get("session_id").cloned());
         m.parent = m.parent.take().or_else(|| v.get("parent_tool_use_id").cloned());
         // A message of another role (a user turn carrying tool results) is not an assistant reply.
         if field(event, &["message", "role"]).and_then(Value::as_str) != Some("assistant") {
-            m.unproven = true;
+            m.mark_unproven("message_of_another_role");
         }
     }
 
@@ -403,6 +451,7 @@ impl Scan {
             return;
         }
         let Some(id) = field(v, &["message", "id"]).and_then(Value::as_str) else { return };
+        self.touched = Some(id.to_string());
         let m = self.msg(id);
         m.has_complete = true;
         if let Some(Value::Array(blocks)) = field(v, &["message", "content"]) {
@@ -414,7 +463,7 @@ impl Scan {
 /// What becomes of one message's fragments.
 enum Fate {
     /// Kept whole: a block or delta kind this module cannot reassemble, or nothing to prove.
-    Unproven,
+    Unproven(&'static str),
     /// Kept for now: the message may still get a complete line.
     Pending,
     /// Dropped, with the interrupted line that replaces them when some block has no complete counterpart.
@@ -422,8 +471,11 @@ enum Fate {
 }
 
 fn fate(id: &str, m: &Msg, end: WindowEnd) -> Fate {
-    if m.unproven || m.blocks.is_empty() {
-        return Fate::Unproven;
+    if m.unproven {
+        return Fate::Unproven(m.why.unwrap_or("unproven"));
+    }
+    if m.blocks.is_empty() {
+        return Fate::Unproven("no_blocks");
     }
     // Match every stream block to a block of a complete line, each complete block once.
     let mut used = vec![false; m.complete.len()];
@@ -436,13 +488,13 @@ fn fate(id: &str, m: &Msg, end: WindowEnd) -> Fate {
     }
     if unmatched.is_empty() {
         // Blocks with nothing to match and no complete line cannot happen; keep what we do not understand.
-        return if m.has_complete { Fate::Drop(None) } else { Fate::Unproven };
+        return if m.has_complete { Fate::Drop(None) } else { Fate::Unproven("no_complete_line") };
     }
     if !m.closed && end == WindowEnd::Open {
         return Fate::Pending;
     }
     if unmatched.iter().any(|b| b.unknown) {
-        return Fate::Unproven;
+        return Fate::Unproven("cut_off_block_of_unknown_kind");
     }
     Fate::Drop(Some(interrupted_line(id, m, &unmatched)))
 }
@@ -480,7 +532,10 @@ pub fn plan_window<S: AsRef<str>>(lines: &[S], end: WindowEnd) -> Plan {
             continue;
         }
         match fate(id, m, end) {
-            Fate::Unproven => stats.unproven_fragments += n,
+            Fate::Unproven(why) => {
+                stats.unproven_fragments += n;
+                *stats.unproven_by_cause.entry(why).or_default() += n;
+            }
             Fate::Pending => stats.pending_fragments += n,
             Fate::Drop(interrupted) => {
                 for &i in &m.fragment_lines {
@@ -532,7 +587,7 @@ fn leftovers(scan: &Scan, raw: &[String]) -> Vec<Emit> {
         match fate(id, m, WindowEnd::Final) {
             Fate::Drop(None) => {}
             Fate::Drop(Some(line)) => out.push((last, Emit::Interrupted(line))),
-            Fate::Unproven | Fate::Pending => out.extend(m.fragment_lines.iter().map(|&i| (i, Emit::Fragment(raw[i].clone())))),
+            Fate::Unproven(_) | Fate::Pending => out.extend(m.fragment_lines.iter().map(|&i| (i, Emit::Fragment(raw[i].clone())))),
         }
     }
     out.sort_by_key(|(i, _)| *i);

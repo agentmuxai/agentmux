@@ -23,7 +23,8 @@ export interface ModalCaret {
     remember: () => void;
     /** The modal is mounted in `region` with the resolved `scope`. */
     opened: (scope: string, region: HTMLElement) => void;
-    closed: () => void;
+    /** `onlyIfFree`: give the caret back only if nothing has taken it since (the modal's close ran after a frame). */
+    closed: (opts?: { onlyIfFree?: boolean }) => void;
     /** The modal is on screen and has not taken the caret: its pane is not the selected one yet. */
     waiting: () => boolean;
 }
@@ -100,11 +101,16 @@ export function createModalCaret(panel: () => HTMLElement | undefined, initialFo
             previousFocus = null;
             setAwaitedPane(pane);
         },
-        closed: () => {
+        closed: (opts) => {
             setAwaitedPane(null);
             if (!tookFocus) return;
             // On the next tick, so Solid's cleanup has finished and the element isn't moved by an unrelated update.
             queueMicrotask(() => {
+                const active = document.activeElement;
+                if (opts?.onlyIfFree && active && active !== document.body) {
+                    previousFocus = null;
+                    return;
+                }
                 if (canTakeCaretBack(previousFocus)) {
                     previousFocus.focus();
                 } else {

@@ -68,7 +68,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 153 crates/cef/src/floating_pane.rs::create_popup
 142 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-1006 crates/cef/src/ipc.rs::route_command
+1007 crates/cef/src/ipc.rs::route_command
 130 crates/cef/src/launcher_ipc/mod.rs::apply_event_to_shadow
 259 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher
 209 crates/cef/src/launcher_ipc/mod.rs::connect_to_launcher#2
@@ -233,7 +233,6 @@
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
 113 crates/srv/src/bootstrap/watchers.rs::start_parent_watcher
 111 crates/srv/src/messaging/discord/gateway.rs::handle_dispatch
-207 crates/srv/src/messaging/discord/gateway.rs::run_session
 130 crates/srv/src/messaging/slack/socket.rs::run_session
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 123 crates/srv/src/sagas/close_pane.rs::run_inner
@@ -404,7 +403,7 @@
 107 frontend/app/window/pane-media-capture-indicator.tsx::PaneMediaCaptureIndicator
 102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
-170 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
+117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
 467 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor

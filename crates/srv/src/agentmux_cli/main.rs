@@ -23,6 +23,7 @@ mod service;
 mod settings;
 mod setup;
 mod state;
+mod winevent;
 // The service entry's parts that need no Windows (the names, the command line, what is told to the service manager) are also
 // for the installer (`winsvc_*`); where the installer is not built, only the tests use some of them.
 #[allow(dead_code)]
@@ -32,6 +33,8 @@ mod winsvc_apply;
 mod winsvc_cli;
 mod winsvc_files;
 mod winsvc_plan;
+#[cfg(windows)]
+mod winsvc_report;
 #[cfg(windows)]
 mod winsvc_win;
 
@@ -885,6 +888,7 @@ fn facts(paths: &DataPaths, port: u16, srv_flag: Option<&Path>, web_dir_flag: Op
         blocked: state::read_blocked(&paths.instance_dir),
         service_installed: service_text.is_some(),
         service_names_exe: service_text.zip(exe).map(|(text, exe)| service::file_names_exe(&text, &exe)),
+        windows_service: winsvc_cli::doctor_facts(&paths.channel),
     }
 }
 
@@ -1017,6 +1021,9 @@ fn run_client(paths: &DataPaths, name: &str, extra: &[String], capture: bool) ->
 /// Remove what the install command put in place: stop it, take away its login service, its links and its program
 /// folder, and (only with `--remove-data`, asked first) this channel's own folder.
 fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {
+    if let Some(refusal) = winsvc_cli::uninstall_refusal(&paths.channel) {
+        return fail(&refusal);
+    }
     let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
         Ok(p) => p,
         Err(e) => return fail(&format!("cannot find this command: {e}")),

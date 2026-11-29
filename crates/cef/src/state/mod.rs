@@ -20,7 +20,7 @@ mod ui_thread_gate;
 #[cfg(target_os = "windows")]
 mod window_hwnds;
 
-pub use drag::{DragType, DragPayload, DragSession, FloatingRedockGhostState};
+pub use drag::{DragType, DragPayload, DragSession, FloatingRedockGhostState, FloaterFades, FLOATER_FADE};
 pub use window_meta::{WindowKind, WindowMeta, PendingWindowCreation};
 pub use browser_pane::{
     BrowserPaneLifecycle, BrowserPaneEntry, PaneRect, WindowPlacement, PaneWindowState,
@@ -612,6 +612,9 @@ pub struct AppState {
     /// Cleared by `clear_floating_redock_hover` (drag cancel/end).
     pub floating_redock_ghost: Mutex<HashMap<String, FloatingRedockGhostState>>,
 
+    /// The floaters made see-through for a drop shown under them (see `FloaterFades`).
+    pub floater_fades: Mutex<FloaterFades>,
+
     /// `window:transparent` setting read synchronously from settings.json before
     /// CefInitialize. Set once in `on_before_command_line_processing`; read in
     /// `on_context_initialized` to gate the transparent CEF command-line flags
@@ -770,6 +773,7 @@ impl Default for AppState {
             debug_port: Mutex::new(0),
             cef_cache_dir: Mutex::new(None),
             floating_redock_ghost: Mutex::new(HashMap::new()),
+            floater_fades: Mutex::new(FloaterFades::default()),
             window_transparent: std::sync::atomic::AtomicBool::new(false),
             ui_thread_gate: Mutex::new(UiThreadGate::default()),
             pending_reproject_closures: Mutex::new(PendingReprojectClosures::default()),

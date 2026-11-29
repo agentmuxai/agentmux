@@ -254,6 +254,9 @@ export const cefWindows: WindowHostApi = {
     setFloatingRedockTarget: async (windowLabel, blockId, dir) => {
         await invokeCommand("set_floating_redock_target", { window_label: windowLabel, block_id: blockId, dir });
     },
+    setFloaterFade: async (floaterLabel, windowLabel, faded) => {
+        await invokeCommand("set_floater_fade", { floater_label: floaterLabel, window_label: windowLabel, faded });
+    },
     poolWindowReady: async (windowLabel) => {
         await invokeCommand("pool_window_ready", { label: windowLabel });
     },

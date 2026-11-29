@@ -1936,7 +1936,7 @@ $tool-name-colors: (
 
     .agent-context-compacted-detail {
         font-size: var(--text-xs);
-        color: rgba(255, 255, 255, 0.3);
+        color: var(--secondary-text-color);
     }
 }
 
@@ -1966,7 +1966,7 @@ $tool-name-colors: (
 
     .agent-compaction-started-detail {
         font-size: var(--text-xs);
-        color: rgba(255, 255, 255, 0.3);
+        color: var(--secondary-text-color);
     }
 }
 
@@ -2238,7 +2238,7 @@ $tool-name-colors: (
         min-width: 0;
         @include mixins.truncate;
         font-size: var(--text-xs);
-        color: rgba(255, 255, 255, 0.3);
+        color: var(--secondary-text-color);
     }
 
     .agent-history-link-cta {

@@ -134,6 +134,39 @@ pub fn set_service_environment(name: &str, vars: &[String]) -> Result<(), String
     Ok(())
 }
 
+/// Is there a service of AgentMux Headless (of any channel) besides `name`? Read from the service manager's keys in the registry,
+/// where a service that was just deleted still is until the last handle to it closes, so `name` is left out by name.
+pub fn other_services_of_ours(name: &str) -> bool {
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegEnumKeyExW, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS};
+    let services = wide(OsStr::new("SYSTEM\\CurrentControlSet\\Services"));
+    // SAFETY: a NUL-terminated name and a buffer that outlive the calls, whose length is passed; the key is closed on every path.
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, services.as_ptr(), 0, KEY_ENUMERATE_SUB_KEYS, &mut hkey) != 0 {
+            // Cannot tell: keep the source, which is harmless, rather than take it from a service that needs it.
+            return true;
+        }
+        let mut found = false;
+        let mut index = 0u32;
+        loop {
+            let mut buf = [0u16; 256];
+            let mut len = buf.len() as u32;
+            let code = RegEnumKeyExW(hkey, index, buf.as_mut_ptr(), &mut len, std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+            if code != 0 {
+                break;
+            }
+            let key = String::from_utf16_lossy(&buf[..len as usize]);
+            if winservice::is_ours(&key) && !key.eq_ignore_ascii_case(name) {
+                found = true;
+                break;
+            }
+            index += 1;
+        }
+        RegCloseKey(hkey);
+        found
+    }
+}
+
 fn manager(access: ServiceManagerAccess) -> Result<ServiceManager, String> {
     ServiceManager::local_computer(None::<&str>, access).map_err(|e| format!("cannot reach the Windows service manager: {e}"))
 }

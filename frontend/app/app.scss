@@ -53,39 +53,6 @@ body {
     background-color: transparent;
 }
 
-// Drop-slot preview rendered when a floating pane is being dragged
-// over a specific block in this window. `app-init.ts` runs
-// `determineDropDirection` on the cursor + leaf rect (same helper as
-// within-window pane drag) and positions this singleton overlay
-// over the half/quarter/full-leaf that corresponds to the resolved
-// direction. Same accent visual as the within-window `.placeholder`
-// drop indicator so users see the same affordance whether they're
-// dragging a docked pane or a floater.
-.floating-redock-drop-placeholder {
-    position: fixed;
-    pointer-events: none;
-    z-index: var(--z-transient);
-    background-color: var(--drop-target-bg);
-    border: 2px solid var(--drop-target-border);
-    border-radius: var(--radius-md);
-    transition:
-        top var(--duration-quick) var(--ease-out),
-        left var(--duration-quick) var(--ease-out),
-        width var(--duration-quick) var(--ease-out),
-        height var(--duration-quick) var(--ease-out),
-        background-color var(--duration-fast) var(--ease-out),
-        border-color var(--duration-fast) var(--ease-out);
-
-    // Stage one, before the dwell arms the drop: where the pane would land,
-    // without committing to it (redock-ghost.ts). Releasing here leaves the
-    // pane floating.
-    &--preview {
-        background-color: transparent;
-        border-style: dashed;
-        border-color: var(--drop-zone-armed-border);
-    }
-}
-
 // A `::-webkit-scrollbar*` pseudo-element INHERITS the `cursor` of its
 // scroll-host element (cursor is an inherited property). So the arrow must be
 // PINNED here explicitly — deleting the declaration does NOT fall back to the
