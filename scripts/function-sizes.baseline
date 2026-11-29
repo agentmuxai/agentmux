@@ -33,7 +33,7 @@
 567 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse
 598 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_close
-167 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
+165 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_popup
 200 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_end
 104 crates/cef/src/client/navigation.rs::AgentMuxHandler::on_load_error
 113 crates/cef/src/client/navigation.rs::render_load_error_html

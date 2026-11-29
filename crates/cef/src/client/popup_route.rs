@@ -55,6 +55,9 @@ pub(crate) struct Request<'a> {
     /// A known sign-in provider's authorization URL (`is_known_idp_host` and
     /// `is_oauth_authorization_url`): the native popup it always got.
     pub sign_in: bool,
+    /// A known sign-in provider's host, whatever the path (`is_known_idp_host`): a page there that a person
+    /// opened from a click may be waiting on its opener.
+    pub idp_host: bool,
     /// An http(s) URL off this machine (`is_external_http_url`).
     pub external: bool,
     /// AgentMux's own origins (its frontend, srv), never opened in-app.
@@ -72,6 +75,13 @@ pub(crate) fn route(r: &Request) -> Route {
         // had, whatever else holds. Only a popup: a sign-in link opened as a
         // new window (shift-click) asked for a full browsing context.
         Asked::Popup if r.sign_in => return Route::NativeWindow,
+        // A sign-in provider's page a click opened as a tab (`window.open(url)` with no features, a `_blank`
+        // link) is as often a sign-in step that talks to its opener (`window.opener`, `postMessage`) as a plain
+        // link: a separate pane has no opener and the step never finishes. It gets the child window too, and
+        // only for a click, with the pane known and under the popup cap, like any window.
+        Asked::Tab if r.idp_host && r.user_gesture && r.opener.is_some() && r.windows_open < popup_rules::MAX_POPUPS_PER_PANE => {
+            return Route::NativeWindow
+        }
         _ => {}
     }
     let loopback_ok = popup_rules::loopback_allowed(r.url, r.opener_url, r.own_origins);
@@ -112,6 +122,7 @@ mod tests {
             opener_owned: false,
             windows_open: 0,
             sign_in: false,
+            idp_host: false,
             external: !popup_rules::is_loopback(url),
             own_origins: &[],
         }
@@ -169,6 +180,33 @@ mod tests {
         r.user_gesture = false;
         r.opener = None;
         assert_eq!(route(&r), Route::NativeWindow);
+    }
+
+    #[test]
+    fn a_sign_in_providers_tab_from_a_click_gets_a_window_with_its_opener() {
+        // The sign-in step a page opens with `window.open(url)`: not OAuth-shaped, still the provider's own host.
+        let mut r = req(Asked::Tab, "https://accounts.google.com/ServiceLogin?service=youtube");
+        r.idp_host = true;
+        r.opener_url = "https://studio.youtube.com/";
+        assert_eq!(route(&r), Route::NativeWindow);
+        // Not for a script's own call, an unknown pane, or past the cap.
+        r.user_gesture = false;
+        assert_ne!(route(&r), Route::NativeWindow);
+        r.user_gesture = true;
+        r.opener = None;
+        assert_ne!(route(&r), Route::NativeWindow);
+        r.opener = Some("pane-1");
+        r.windows_open = popup_rules::MAX_POPUPS_PER_PANE;
+        assert_ne!(route(&r), Route::NativeWindow);
+    }
+
+    #[test]
+    fn only_a_known_providers_host_gets_that_window_for_a_tab() {
+        let mut r = req(Asked::Tab, "https://accounts.example.net/ServiceLogin");
+        r.opener_url = "https://studio.example.net/";
+        assert_eq!(route(&r), Route::Pane);
+        r.opener_url = OPENER_URL;
+        assert_eq!(route(&r), Route::LoadInFrame);
     }
 
     #[test]

@@ -306,6 +306,7 @@ pub fn on_after_created_browser_pane(state: &Arc<AppState>, browser: &Browser) {
     // The pane's isolated world: the sign-in listener, and off Windows the mouse
     // side buttons (no window procedure to take them in).
     crate::browser_pane::side_button_cdp::install(state, browser);
+    crate::browser_pane::client_hints::install(state, browser);
     crate::browser_pane::signin_notice::password_manager_off(browser);
     if views {
         // CEF's on_after_created fires from inside add_overlay_view

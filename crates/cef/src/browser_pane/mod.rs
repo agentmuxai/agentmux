@@ -24,6 +24,7 @@ pub mod hwnd;
 #[cfg(target_os = "windows")]
 pub mod wrapper;
 pub mod creation_views;
+pub mod client_hints;
 pub mod side_button_cdp;
 pub mod signin_list;
 pub mod signin_notice;
