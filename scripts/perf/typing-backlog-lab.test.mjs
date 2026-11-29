@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, summarizeBusy, summarizeScripts, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
+import { median, summarizeBusy, summarizeReads, summarizeScripts, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -90,4 +90,41 @@ test("long-frame scripts: totals and the top scripts by time, only for frames th
   assert.equal(r.renderMs, 50);
   assert.deepEqual(r.top[0], { key: "event-listener:WebSocket.onmessage onmessage@src/ws.ts", ms: 250, forcedMs: 0, calls: 2, share: 63 });
   assert.equal(r.top[1].ms, 30);
+});
+
+
+test("layout reads: a slow call is kept by its caller per phase, a fast one is not", async () => {
+  const { INIT } = await import("./typing-backlog-lab.mjs");
+  const spin = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+  let slow = true;
+  class Element {
+    get clientHeight() { if (slow) spin(2); return 5; }
+    getBoundingClientRect() { if (slow) spin(2); return {}; }
+  }
+  class HTMLElement extends Element {}
+  class Range {}
+  const saved = { window: globalThis.window, Element: globalThis.Element, HTMLElement: globalThis.HTMLElement, Range: globalThis.Range };
+  Object.assign(globalThis, { window: globalThis, Element, HTMLElement, Range });
+  try {
+    new Function(INIT)();
+    const lab = globalThis.__typeLab;
+    lab.setPhase("held");
+    const el = new HTMLElement();
+    function renderRow() { return el.clientHeight; }
+    renderRow();
+    renderRow();
+    el.getBoundingClientRect();
+    slow = false;
+    renderRow(); // fast: not kept
+    const r = summarizeReads(lab.read(), "held");
+    assert.equal(r.calls, 3);
+    assert.ok(r.totalMs >= 5);
+    const heights = r.top.filter((x) => x.key.startsWith("clientHeight <- "));
+    assert.equal(heights.reduce((a, x) => a + x.n, 0), 2, JSON.stringify(r.top));
+    assert.ok(heights.every((x) => x.key.includes("renderRow@")), heights[0]?.key); // the caller's frame names the function that asked
+    assert.deepEqual(summarizeReads(lab.read(), "other"), { totalMs: 0, calls: 0, top: [] });
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete globalThis[k]; else globalThis[k] = v;
+    delete globalThis.__typeLab;
+  }
 });

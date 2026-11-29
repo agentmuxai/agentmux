@@ -70,6 +70,39 @@ export const INIT = `(() => {
     return warn(...a);
   };
   lab.setPhase = (p) => { lab.phase = p; };
+  // Layout reads: every call that can force a layout is timed, and one that took 1 ms or more is kept by its caller (the two
+  // frames above the wrapper), per phase. A call that finds the layout current is cheap and not kept.
+  lab.reads = {};
+  const note = (name, d) => {
+    const frames = (new Error().stack || "").split(String.fromCharCode(10)).slice(1).filter((l) => !/__probe|at note/.test(l)).slice(0, 2).map((l) => { const t = l.trim().replace(/^at /, ""); const i = t.indexOf(" ("); const fn = i > 0 ? t.slice(0, i) : ""; const loc = (i > 0 ? t.slice(i + 2) : t).replace(/[)]$/, "").replace(/https?:[/][/][^/]*/, ""); return (fn ? fn + "@" : "") + loc.slice(-70); });
+    const key = name + " <- " + frames.join(" | ");
+    const ph = (lab.reads[lab.phase] = lab.reads[lab.phase] || {});
+    const c = (ph[key] = ph[key] || { ms: 0, n: 0, worst: 0 });
+    c.ms += d; c.n++; c.worst = Math.max(c.worst, d);
+  };
+  const wrapMethod = (proto, name) => {
+    const orig = proto[name];
+    if (typeof orig !== "function") return;
+    proto[name] = function __probe() { const t = performance.now(); try { return orig.apply(this, arguments); } finally { const d = performance.now() - t; if (d >= 1) note(name + "()", d); } };
+  };
+  const wrapGetter = (proto, name, alsoSet) => {
+    const desc = Object.getOwnPropertyDescriptor(proto, name);
+    if (!desc || !desc.get) return;
+    const get = desc.get, set = desc.set;
+    Object.defineProperty(proto, name, {
+      configurable: true, enumerable: desc.enumerable,
+      get: function __probe() { const t = performance.now(); try { return get.call(this); } finally { const d = performance.now() - t; if (d >= 1) note(name, d); } },
+      set: set && alsoSet ? function __probe(v) { const t = performance.now(); try { set.call(this, v); } finally { const d = performance.now() - t; if (d >= 1) note(name + "=", d); } } : set,
+    });
+  };
+  if (!window.__noReadProbe) {
+    for (const n of ["clientHeight", "clientWidth", "clientTop", "clientLeft", "scrollHeight", "scrollWidth", "scrollLeft"]) wrapGetter(Element.prototype, n);
+    wrapGetter(Element.prototype, "scrollTop", true);
+    for (const n of ["offsetHeight", "offsetWidth", "offsetTop", "offsetLeft", "innerText"]) wrapGetter(HTMLElement.prototype, n);
+    for (const n of ["getBoundingClientRect", "getClientRects", "scrollIntoView"]) wrapMethod(Element.prototype, n);
+    wrapMethod(HTMLElement.prototype, "focus");
+    wrapMethod(Range.prototype, "getBoundingClientRect");
+  }
   // Busy sampler: a pane is busy when its DOM changed (outside the composer) in the last 2 s.
   lab.last = {}; lab.els = {}; lab.watched = []; lab.keysBusy = []; lab.samples = [];
   const BUSY_MS = 2000;
@@ -99,7 +132,7 @@ export const INIT = `(() => {
     setInterval(() => lab.samples.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), 500);
     window.addEventListener("keydown", () => lab.keysBusy.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), true);
   };
-  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 }, keysBusy: lab.keysBusy, samples: lab.samples });
+  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 }, keysBusy: lab.keysBusy, samples: lab.samples, reads: lab.reads });
   lab.keysTyped = { load: 0, steady: 0 };
 })()`;
 
@@ -184,6 +217,13 @@ export function summarizeScripts(raw, phase, n = 5) {
   return { frames: frames.length, frameMs: Math.round(frameMs), scriptMs, forcedMs, renderMs: Math.round(renderMs), top };
 }
 
+/** The slow layout reads of a phase, by caller: the top `n` by total ms, each { key, ms, n, worst }, with the phase's total. */
+export function summarizeReads(raw, phase, n = 8) {
+  const rows = Object.entries(raw.reads?.[phase] ?? {}).map(([key, v]) => ({ key, ms: Math.round(v.ms), n: v.n, worst: Math.round(v.worst) }));
+  rows.sort((a, b) => b.ms - a.ms);
+  return { totalMs: rows.reduce((a, r) => a + r.ms, 0), calls: rows.reduce((a, r) => a + r.n, 0), top: rows.slice(0, n) };
+}
+
 export function median(xs) {
   return pct(xs, 50);
 }
@@ -263,6 +303,11 @@ async function trial(d, args, panes) {
   return { keys: { load: keysLoad, steady: keysSteady }, load: summarizeTyping(raw, "load"), steady: summarizeTyping(raw, "steady") };
 }
 
+function reportReads(label, reads) {
+  console.log(`  ${label}: slow layout reads (1 ms or more): ${reads.calls} calls, ${reads.totalMs} ms; by caller:`);
+  for (const x of reads.top.slice(0, 5)) console.log(`    ${x.ms} ms x${x.n} (worst ${x.worst})  ${x.key}`);
+}
+
 function reportScripts(label, scripts) {
   console.log(`  ${label}: long frames over 100 ms: ${scripts.frames}, ${scripts.frameMs} ms in all: scripts ${scripts.scriptMs} ms (forced layout ${scripts.forcedMs}), render ${scripts.renderMs} ms`);
   for (const x of scripts.top.slice(0, 3)) console.log(`    ${x.ms} ms (${x.share}%) x${x.calls}  ${x.key}`);
@@ -327,6 +372,8 @@ async function holdTrial(d, args) {
         out.keys.visible = keys;
         out.proof.visible = proof.chars;
         out.scripts.visible = summarizeScripts(raw, "visible");
+        out.reads = { ...out.reads, visible: summarizeReads(raw, "visible") };
+        reportReads("steady", out.reads.visible);
         out.visible = { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew };
         reportScripts("steady", out.scripts.visible);
       }
@@ -347,6 +394,8 @@ async function holdTrial(d, args) {
         out.keys.held = held.keys;
         out.proof.held = { samples: held.samples, bursts: held.bursts };
         out.scripts.held = summarizeScripts(raw, "held");
+        out.reads = { ...out.reads, held: summarizeReads(raw, "held") };
+        reportReads("held", out.reads.held);
         out.held = { ...summarizeTyping(raw, "held"), ...busy, lagMax: held.lagMax, catchUpMax: held.catchUpMax, valid: busy.valid && grew };
         reportScripts("held", out.scripts.held);
       }
