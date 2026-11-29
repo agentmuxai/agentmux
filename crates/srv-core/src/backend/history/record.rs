@@ -111,7 +111,12 @@ impl AgentRecords {
         let Some(store) = self.store() else {
             return (Vec::new(), Vec::new());
         };
-        let store = &*store;
+        self.sessions_in(&store, uid)
+    }
+
+    /// [`Self::sessions_of`] over a store the caller names (the scans are kept by zone, so a caller keeps one
+    /// `AgentRecords` for one store).
+    pub(crate) fn sessions_in(&self, store: &FileStore, uid: &str) -> (Vec<RecordSession>, Vec<String>) {
         if !crate::backend::agent_session::is_valid_definition_id(uid) {
             return (Vec::new(), Vec::new());
         }
