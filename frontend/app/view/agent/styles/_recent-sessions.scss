@@ -350,6 +350,12 @@
         font-style: normal;
     }
 
+    .agent-recent-sessions-preview--unavailable {
+        // The one sentence that says why must be readable to its end, so it gets room for five lines.
+        -webkit-line-clamp: 5;
+        line-clamp: 5;
+    }
+
     .agent-recent-sessions-preview--empty {
         // The empty-state note stays one line.
         -webkit-line-clamp: 1;

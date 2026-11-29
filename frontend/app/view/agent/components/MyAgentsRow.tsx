@@ -191,7 +191,10 @@ function RowDetails({ s }: { s: RowState }) {
             </Show>
             <Show when={retiredProviderReason(row.provider)}>
                 {(why) => (
-                    <span class="agent-recent-sessions-preview" data-testid="agent-my-agents-unavailable-why">
+                    <span
+                        class="agent-recent-sessions-preview agent-recent-sessions-preview--unavailable"
+                        data-testid="agent-my-agents-unavailable-why"
+                    >
                         {why()}
                     </span>
                 )}
