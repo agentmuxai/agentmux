@@ -414,9 +414,16 @@ describe("AgentCard tags", () => {
     });
 
     it("puts the limits, a catch and the day checked in the Free tooltip text", () => {
-        const { container } = renderTags("kilo");
-        const detail = container.querySelector('[data-testid="agent-access-tag-detail-free"]');
-        expect(detail?.textContent).toContain("200 requests an hour");
-        expect(detail?.textContent).toContain("checked 2026-10-29");
+        // The note shows the day while the check is under 30 days old, and "N days ago" after: hold the clock there.
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-10-29T12:00:00Z"));
+        try {
+            const { container } = renderTags("kilo");
+            const detail = container.querySelector('[data-testid="agent-access-tag-detail-free"]');
+            expect(detail?.textContent).toContain("200 requests an hour");
+            expect(detail?.textContent).toContain("checked 2026-10-29");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
