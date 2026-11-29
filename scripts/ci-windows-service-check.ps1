@@ -60,7 +60,12 @@ function Show-Evidence {
     Get-WinEvent -LogName Application -MaxEvents 200 -ErrorAction Stop | Where-Object { $_.ProviderName -eq 'AgentMux Headless' -or $_.ProviderName -eq 'Service Control Manager' } |
       Select-Object -First 15 | Format-List TimeCreated, ProviderName, Id, Message | Out-String | Write-Host
   } catch { Write-Host "(the Application log could not be read: $_)" }
-  Get-ChildItem -LiteralPath $dataRoot -Recurse -Filter 'server.log' -ErrorAction SilentlyContinue | ForEach-Object {
+  # The folders the service made for its own account have no entry for administrators (spec H): this run's throwaway folder is
+  # taken over so its log can be read. Only a test computer's own folder, made by this run, is ever touched this way.
+  takeown /F $dataRoot /R /D Y 2>&1 | Out-Null
+  icacls $dataRoot /grant '*S-1-5-32-544:(OI)(CI)F' /T /C 2>&1 | Out-Null
+  Get-ChildItem -LiteralPath $dataRoot -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 80 | ForEach-Object { Write-Host "  $($_.FullName)" }
+  Get-ChildItem -LiteralPath $dataRoot -Recurse -Force -Include '*.log' -ErrorAction SilentlyContinue | ForEach-Object {
     Write-Host "--- $($_.FullName) (last 60 lines)"
     Get-Content -LiteralPath $_.FullName -Tail 60 -ErrorAction SilentlyContinue | Write-Host
   }
