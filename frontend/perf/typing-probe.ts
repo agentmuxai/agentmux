@@ -79,6 +79,20 @@ interface Bucket {
     worst: number;
 }
 
+/** The line for one surface's minute: its keys, how they were distributed, its stalls and what they were. */
+function describeWindow(surface: Surface, b: Bucket, causes: ReadonlyMap<StallCause, number> | undefined, perKeyCostMs: number): string {
+    const sorted = [...b.samples].sort((x, y) => x - y);
+    const p99 = percentile(sorted, 99);
+    const why = [...(causes ?? [])].sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c}:${n}`).join(",");
+    const over = p99 > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
+    return (
+        `${PERF_LOG_PREFIX} typing key-to-paint window=${Math.round(WINDOW_MS / 1000)}s surface=${surface} keys=${b.keys} ` +
+        `median=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms p99=${Math.round(p99)}ms ` +
+        `worst=${Math.round(b.worst)}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
+        `probe=${perKeyCostMs.toFixed(3)}ms/key${over}`
+    );
+}
+
 export interface TypingProbe {
     /** A typing key was pressed on `surface` at `startTime` (the event's time stamp). */
     key(surface: Surface, startTime: number): void;
@@ -178,18 +192,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
                 causes.set(s.surface, m);
             }
             const perKey = keys > 0 ? cost / keys : 0;
-            for (const [surface, b] of buckets) {
-                const sorted = [...b.samples].sort((x, y) => x - y);
-                const p99 = percentile(sorted, 99);
-                const why = [...(causes.get(surface) ?? [])].sort((x, y) => y[1] - x[1]).map(([c, n]) => `${c}:${n}`).join(",");
-                const over = p99 > BUDGET_P99_MS || b.freezes > 0 ? " OVER-BUDGET" : "";
-                opts.log(
-                    `${PERF_LOG_PREFIX} typing key-to-paint window=${Math.round(WINDOW_MS / 1000)}s surface=${surface} keys=${b.keys} ` +
-                        `median=${Math.round(percentile(sorted, 50))}ms p95=${Math.round(percentile(sorted, 95))}ms p99=${Math.round(p99)}ms ` +
-                        `worst=${Math.round(b.worst)}ms stalls100=${b.stalls} stalls250=${b.freezes}${why ? ` causes=${why}` : ""} ` +
-                        `probe=${perKey.toFixed(3)}ms/key${over}`,
-                );
-            }
+            for (const [surface, b] of buckets) opts.log(describeWindow(surface, b, causes.get(surface), perKey));
             buckets = new Map();
             stalls = [];
             cost = 0;
