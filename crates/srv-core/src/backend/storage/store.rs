@@ -204,6 +204,7 @@ impl Store {
         conn.execute_batch(super::bulletins::SCHEMA)?;
         super::work_boards::apply_schema(&conn)?;
         super::job_runs::apply_schema(&conn)?;
+        conn.execute_batch(super::dreams::SCHEMA)?;
         conn.execute_batch(super::work_deps::SCHEMA)?;
         conn.execute_batch(super::work_prs::SCHEMA)?;
         conn.execute_batch(super::work_card_prs::SCHEMA)?;
@@ -286,6 +287,7 @@ impl Store {
         conn.execute_batch(super::work_pr_match::SCHEMA)?;
         conn.execute_batch(super::work_media::SCHEMA)?;
         super::job_runs::apply_schema(&conn)?;
+        conn.execute_batch(super::dreams::SCHEMA)?;
         conn.execute_batch(super::google_grants::SCHEMA)?;
         stamp_version(&conn, IDENTITY_STORE_SCHEMA_VERSION)?;
         Ok(Self {
