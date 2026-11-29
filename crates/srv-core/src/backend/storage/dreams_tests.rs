@@ -333,6 +333,25 @@ fn the_record_is_kept_by_a_second_handle_on_the_same_file() {
     );
 }
 
+// The record is read through `id_store`, which is the shared store, or the channel's own store when there is none:
+// every store that can be one must have the tables, not only the identity store.
+#[test]
+fn the_record_is_there_in_every_store_the_server_can_read_it_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let stores = [
+        ("channel store", Store::open(&dir.path().join("objects.db")).unwrap()),
+        ("shared store", Store::open_shared(&dir.path().join("store.db")).unwrap()),
+        ("identity store", Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()),
+        ("in memory", Store::open_in_memory().unwrap()),
+    ];
+    for (name, s) in stores {
+        s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        s.dream_ops_insert("d1", &[op_on("o1", "a.md")]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(s.dream_get("d1").unwrap().map(|d| d.id), Some("d1".into()), "{name}");
+        assert_eq!(s.dream_ops("d1").unwrap().len(), 1, "{name}");
+    }
+}
+
 #[test]
 fn dreams_made_in_one_millisecond_are_all_reachable_across_pages() {
     let dir = tempfile::tempdir().unwrap();
