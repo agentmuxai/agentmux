@@ -91,13 +91,16 @@ export interface TypingProbe {
 }
 
 /**
- * The probe without the page: `nextPaint(cb)` calls `cb` after the next frame's rendering, `now` is the clock the key
- * times come from, `log` receives each whole line, `[perf]` prefix included.
+ * The probe without the page: `nextPaint(atFrame, afterPaint)` calls `atFrame` inside the next frame's callback and
+ * `afterPaint` after that frame's rendering (a key pressed between the two belongs to the frame after), `now` is the clock
+ * the key times come from, `log` receives each whole line, `[perf]` prefix included.
  */
-export function createTypingProbe(opts: { log: (line: string) => void; now?: () => number; nextPaint: (cb: () => void) => void }): TypingProbe {
+export function createTypingProbe(opts: { log: (line: string) => void; now?: () => number; nextPaint: (atFrame: () => void, afterPaint: () => void) => void }): TypingProbe {
     const now = opts.now ?? (() => performance.now());
     let pending: { surface: Surface; startTime: number }[] = [];
     let scheduled = false;
+    // The keys each frame callback took, waiting for that frame's rendering to end.
+    const sealed: { surface: Surface; startTime: number }[][] = [];
     let buckets = new Map<Surface, Bucket>();
     let stalls: Stall[] = [];
     let cost = 0;
@@ -111,12 +114,15 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
     };
 
     // One frame callback and one message per frame serve every key pressed since the last: a held key is not one
-    // callback per repeat.
-    const drain = (): void => {
+    // callback per repeat. The frame callback takes the keys pressed so far; one pressed after it asks for the next frame.
+    const seal = (): void => {
         scheduled = false;
-        const end = now();
-        const batch = pending;
+        sealed.push(pending);
         pending = [];
+    };
+    const drain = (): void => {
+        const end = now();
+        const batch = sealed.shift() ?? [];
         for (const k of batch) {
             const ms = Math.max(0, end - k.startTime);
             const b = bucketOf(k.surface);
@@ -151,7 +157,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
             pending.push({ surface, startTime });
             if (!scheduled) {
                 scheduled = true;
-                opts.nextPaint(drain);
+                opts.nextPaint(seal, drain);
             }
         },
         frame(frame) {
@@ -204,9 +210,12 @@ export function startTypingProbe(): (() => void) | null {
     };
     const probe = createTypingProbe({
         log: (line) => console.warn(line),
-        nextPaint: (cb) => {
-            waiting.push(cb);
-            requestAnimationFrame(() => channel.port2.postMessage(0));
+        nextPaint: (atFrame, afterPaint) => {
+            requestAnimationFrame(() => {
+                atFrame();
+                waiting.push(afterPaint);
+                channel.port2.postMessage(0);
+            });
         },
     });
     const onKeyDown = (e: KeyboardEvent): void => {

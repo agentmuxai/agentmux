@@ -78,18 +78,33 @@ describe("percentiles", () => {
 function rig() {
     let t = 1000;
     const lines: string[] = [];
-    const callbacks: (() => void)[] = [];
+    const scheduled: { atFrame: () => void; afterPaint: () => void; called: boolean }[] = [];
     const probe = createTypingProbe({
         log: (l) => lines.push(l),
         now: () => t,
-        nextPaint: (cb) => callbacks.push(cb),
+        nextPaint: (atFrame, afterPaint) => scheduled.push({ atFrame, afterPaint, called: false }),
     });
     return {
         probe,
         lines,
         at: (ms: number) => void (t = ms),
-        frame: () => callbacks.splice(0).forEach((cb) => cb()),
-        pendingFrames: () => callbacks.length,
+        /** The frame callback and the message after the rendering, for every frame asked for so far. */
+        frame: () => {
+            for (const e of scheduled.splice(0)) {
+                e.atFrame();
+                e.afterPaint();
+            }
+        },
+        /** Only the oldest frame's callback: the rendering has not ended yet. */
+        frameCallback: () => {
+            const e = scheduled.find((x) => !x.called);
+            if (!e) throw new Error("no frame asked for");
+            e.called = true;
+            e.atFrame();
+        },
+        /** The message after the oldest frame's rendering. */
+        paint: () => scheduled.shift()?.afterPaint(),
+        pendingFrames: () => scheduled.length,
     };
 }
 
@@ -120,6 +135,26 @@ describe("the key-to-paint line", () => {
         r.frame();
         r.probe.key("composer", 1031);
         expect(r.pendingFrames()).toBe(1);
+    });
+
+    it("times a key pressed after the frame callback against the next frame, not the one before it", () => {
+        const r = rig();
+        r.probe.key("composer", 1000);
+        r.at(1010);
+        r.frameCallback();
+        // Between the frame callback and the end of its rendering.
+        r.probe.key("composer", 1012);
+        expect(r.pendingFrames()).toBe(2);
+        r.at(1020);
+        r.paint();
+        r.at(1050);
+        r.frameCallback();
+        r.paint();
+        r.probe.flush();
+        const line = r.lines[0];
+        expect(line).toContain("keys=2");
+        // 20 ms for the first key; the second waited for the following frame: 1050 - 1012.
+        expect(line).toContain("worst=38ms");
     });
 
     it("counts stalls and freezes, and marks a minute over the budget", () => {
