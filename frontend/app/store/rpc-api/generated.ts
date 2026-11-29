@@ -181,6 +181,8 @@ import type { CommandDeleteBundleData } from "@/types/rpc/CommandDeleteBundleDat
 import type { CommandDeleteIdentityAccountData } from "@/types/rpc/CommandDeleteIdentityAccountData";
 import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBlockData";
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
+import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
+import type { CommandDreamsListData } from "@/types/rpc/CommandDreamsListData";
 import type { CommandEventReadHistoryData } from "@/types/rpc/CommandEventReadHistoryData";
 import type { CommandFleetBroadcastData } from "@/types/rpc/CommandFleetBroadcastData";
 import type { CommandFleetBulkStopData } from "@/types/rpc/CommandFleetBulkStopData";
@@ -335,6 +337,8 @@ import type { DeleteDroneResp } from "@/types/rpc/DeleteDroneResp";
 import type { DeleteEditorFileReq } from "@/types/rpc/DeleteEditorFileReq";
 import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAccountResult";
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
+import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
+import type { DreamsListResult } from "@/types/rpc/DreamsListResult";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
 import type { DroneApproval } from "@/types/rpc/DroneApproval";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
@@ -2230,6 +2234,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<NativeMemoryReleaseResult> {
     return client.rpcCall("agent:memory:release", data, opts);
+  },
+  // command "agent:memory:dreams_list"
+  DreamsListCommand(client: RpcClient, data: CommandDreamsListData, opts?: RpcOpts): Promise<DreamsListResult> {
+    return client.rpcCall("agent:memory:dreams_list", data, opts);
+  },
+  // command "agent:memory:dream_get"
+  DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {
+    return client.rpcCall("agent:memory:dream_get", data, opts);
   },
   // command "agent:memory:diff"
   NativeMemoryDiffCommand(
