@@ -70,6 +70,17 @@ export const INIT = `(() => {
     return warn(...a);
   };
   lab.setPhase = (p) => { lab.phase = p; };
+  lab.nodes = {};
+  lab.countNodes = () => {
+    const kind = (n) => (n.nodeType === 3 ? "text" : n.nodeType === 1 ? (n.classList && n.classList.contains("sh-tok") ? "sh-tok" : "element") : "other");
+    new MutationObserver((records) => {
+      const ph = (lab.nodes[lab.phase] = lab.nodes[lab.phase] || {});
+      for (const r of records) {
+        for (const n of r.addedNodes) { const k = "added " + kind(n); ph[k] = (ph[k] || 0) + 1; }
+        for (const n of r.removedNodes) { const k = "removed " + kind(n); ph[k] = (ph[k] || 0) + 1; }
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  };
   // Layout reads: every call that can force a layout is timed, and one that took 1 ms or more is kept by its caller (the two
   // frames above the wrapper), per phase. A call that finds the layout current is cheap and not kept.
   lab.reads = {};
@@ -132,7 +143,7 @@ export const INIT = `(() => {
     setInterval(() => lab.samples.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), 500);
     window.addEventListener("keydown", () => lab.keysBusy.push({ phase: lab.phase, t: performance.now(), busy: busyNow(), total: ids.length }), true);
   };
-  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 }, keysBusy: lab.keysBusy, samples: lab.samples, reads: lab.reads });
+  lab.read = () => ({ events: lab.events, loaf: lab.loaf, slow: lab.slow, keys: lab.keys ?? { load: 0, steady: 0 }, keysBusy: lab.keysBusy, samples: lab.samples, reads: lab.reads, nodes: lab.nodes });
   lab.keysTyped = { load: 0, steady: 0 };
 })()`;
 
@@ -337,6 +348,7 @@ function parseArgs(argv) {
     holdSecs: Number(get("--hold-secs", 0)),
     visibleSecs: Number(get("--visible-secs", 0)),
     heldSecs: Number(get("--held-secs", 0)),
+    countNodes: argv.includes("--count-nodes"),
     trace: argv.includes("--trace") || argv.includes("--trace-deep"),
     traceDeep: argv.includes("--trace-deep"),
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
@@ -430,6 +442,7 @@ async function holdTrial(d, args) {
   await d.eval(`document.querySelector('.tab[data-tab-id="${tabs[0]}"]').click()`);
   await sleep(2000);
   await d.eval(`window.__typeLab.watch(${JSON.stringify(all)})`);
+  if (args.countNodes) await d.eval(`window.__typeLab.countNodes()`);
   const lastSent = {};
   let streaming = true;
   const streamer = (async () => {
@@ -501,6 +514,10 @@ async function holdTrial(d, args) {
         out.scripts.held = summarizeScripts(raw, "held");
         out.reads = { ...out.reads, held: summarizeReads(raw, "held") };
         reportReads("held", out.reads.held);
+        if (args.countNodes) {
+          out.nodes = raw.nodes?.held ?? {};
+          console.log(`  held DOM nodes: ${JSON.stringify(out.nodes)}`);
+        }
         out.held = { ...summarizeTyping(raw, "held"), ...busy, lagMax: held.lagMax, catchUpMax: held.catchUpMax, valid: busy.valid && grew };
         reportScripts("held", out.scripts.held);
       }
