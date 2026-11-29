@@ -14,7 +14,7 @@ import { getCliCatalogEntry } from "@/app/view/agent/defaults/cli-catalog";
 import { getProviderAccess, PROVIDER_ACCESS } from "@/app/view/agent/defaults/provider-access";
 import { PROVIDERS } from "./catalog";
 import { getProvider } from "./index";
-import { retiredProviderReason } from "./retired-providers";
+import { retiredProviderFormat, retiredProviderReason } from "./retired-providers";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
@@ -48,6 +48,11 @@ describe("a harness AgentMux no longer offers", () => {
         for (const id of old) expect(retiredProviderReason(id), id).toMatch(/Google's terms.*API key.*another harness/);
         for (const id of Object.keys(PROVIDERS)) expect(retiredProviderReason(id), id).toBeUndefined();
         expect(retiredProviderReason(undefined)).toBeUndefined();
+    });
+
+    it("still reads its history with the translator it was written for", () => {
+        for (const id of old) expect(retiredProviderFormat(id), id).toBe("agy-stream-json");
+        for (const id of Object.keys(PROVIDERS)) expect(retiredProviderFormat(id), id).toBeUndefined();
     });
 
     it("is told the sentence srv refuses with", () => {

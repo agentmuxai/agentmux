@@ -20,3 +20,11 @@ const RETIRED: Record<string, string> = {
 export function retiredProviderReason(provider: string | undefined): string | undefined {
     return RETIRED[(provider ?? "").trim().toLowerCase()];
 }
+
+/**
+ * The transcript format an agent on a retired harness wrote, so its history still reads with the right translator.
+ * Undefined for a harness that is offered (its own catalog entry says).
+ */
+export function retiredProviderFormat(provider: string | undefined): string | undefined {
+    return retiredProviderReason(provider) ? "agy-stream-json" : undefined;
+}
