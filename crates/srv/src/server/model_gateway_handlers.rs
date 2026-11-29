@@ -107,8 +107,9 @@ fn check_bound_peer(state: &AppState, grant: &token::Grant, parts: &axum::http::
 
 pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((route_id, tail)): Path<(String, String)>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
-    let Some(grant) = gw::bearer_token(&parts.headers).and_then(|t| token::grant_for(&t)) else {
-        return denied(None, &route_id, StatusCode::UNAUTHORIZED, "authentication_error", "the model gateway needs the agent's gateway token");
+    let presented = gw::bearer_token(&parts.headers);
+    let Some(grant) = presented.as_deref().and_then(token::grant_for) else {
+        return denied(None, &route_id, StatusCode::UNAUTHORIZED, "authentication_error", token::unknown_token_reason(presented.as_deref()));
     };
     if let Err(refused) = check_bound_peer(&state, &grant, &parts) {
         return refused;
