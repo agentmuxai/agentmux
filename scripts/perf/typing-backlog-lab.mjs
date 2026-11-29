@@ -51,7 +51,15 @@ export const INIT = `(() => {
   } catch {}
   try {
     new PerformanceObserver((list) => {
-      for (const e of list.getEntries()) lab.loaf.push({ phase: lab.phase, start: e.startTime, ms: e.duration });
+      for (const e of list.getEntries()) {
+        const row = { phase: lab.phase, start: e.startTime, ms: e.duration };
+        if (e.duration > 100) {
+          row.renderMs = e.renderStart ? Math.max(0, e.startTime + e.duration - e.renderStart) : 0;
+          row.styleMs = e.styleAndLayoutStart ? Math.max(0, e.startTime + e.duration - e.styleAndLayoutStart) : 0;
+          row.scripts = (e.scripts ?? []).map((x) => ({ t: x.invokerType, i: x.invoker, f: x.sourceFunctionName, u: String(x.sourceURL ?? "").split("/").slice(-2).join("/").slice(0, 80), d: Math.round(x.duration), fl: Math.round(x.forcedStyleAndLayoutDuration ?? 0) }));
+        }
+        lab.loaf.push(row);
+      }
     }).observe({ type: "long-animation-frame", buffered: true });
   } catch {}
   const warn = console.warn.bind(console);
@@ -141,6 +149,38 @@ export function summarizeBusy(raw, phase, minMedian = MIN_BUSY_MEDIAN) {
   const busyP10 = pct(share, 10) ?? 0;
   const valid = keys.length > 0 && busyMedian >= minMedian && gap < MAX_QUIET_GAP_MS ? 1 : 0;
   return { busyMedian, busyP10, quietGapMax: Math.round(gap), valid };
+}
+
+/**
+ * What ran inside a phase's long frames (over 100 ms): the totals (frame, script, forced style and layout, render) and the
+ * scripts by total ms ("type:invoker function@file"), the top `n` with their share of the frames' time.
+ */
+export function summarizeScripts(raw, phase, n = 5) {
+  const frames = raw.loaf.filter((x) => x.phase === phase && x.scripts);
+  const byKey = new Map();
+  let frameMs = 0;
+  let scriptMs = 0;
+  let forcedMs = 0;
+  let renderMs = 0;
+  for (const fr of frames) {
+    frameMs += fr.ms;
+    renderMs += fr.renderMs ?? 0;
+    for (const x of fr.scripts) {
+      scriptMs += x.d;
+      forcedMs += x.fl;
+      const key = `${x.t}:${x.i || "-"} ${x.f || "-"}@${x.u || "-"}`;
+      const cur = byKey.get(key) ?? { key, ms: 0, forcedMs: 0, calls: 0 };
+      cur.ms += x.d;
+      cur.forcedMs += x.fl;
+      cur.calls++;
+      byKey.set(key, cur);
+    }
+  }
+  const top = [...byKey.values()]
+    .sort((a, b) => b.ms - a.ms)
+    .slice(0, n)
+    .map((x) => ({ ...x, share: frameMs > 0 ? Math.round((100 * x.ms) / frameMs) : 0 }));
+  return { frames: frames.length, frameMs: Math.round(frameMs), scriptMs, forcedMs, renderMs: Math.round(renderMs), top };
 }
 
 export function median(xs) {
@@ -272,7 +312,10 @@ async function holdTrial(d, args) {
       const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
       console.log(`  typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
       const busy = summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE);
-      return { keys: { visible: keys }, proof: proof.chars, visible: { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew } };
+      const scripts = summarizeScripts(raw, "visible");
+      console.log(`  long frames over 100 ms: ${scripts.frames}, ${scripts.frameMs} ms in all: scripts ${scripts.scriptMs} ms (forced layout ${scripts.forcedMs}), render ${scripts.renderMs} ms`);
+      for (const x of scripts.top.slice(0, 3)) console.log(`    ${x.ms} ms (${x.share}%) x${x.calls}  ${x.key}`);
+      return { keys: { visible: keys }, proof: proof.chars, scripts, visible: { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew } };
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
     const keysHold = await typeFor(d, shown.blockId, args.holdSecs, HUMAN_KEY_EVERY_MS, 5000);

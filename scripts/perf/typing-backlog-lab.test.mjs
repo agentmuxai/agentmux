@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, summarizeBusy, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
+import { median, summarizeBusy, summarizeScripts, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -70,4 +70,24 @@ test("the table averages only the valid runs and says how many there were", () =
   const rows = tableOf({ before: [row(10, 1), row(30, 1), row(999, 0)], after: [row(5, 0)] });
   assert.deepEqual(rows["before visible"], { runs: 3, valid: 2, delayP95: 10, busyMedian: 100 });
   assert.deepEqual(rows["after visible"], { runs: 1, valid: 0, delayP95: null, busyMedian: null });
+});
+
+
+test("long-frame scripts: totals and the top scripts by time, only for frames that carry scripts", () => {
+  const raw = {
+    loaf: [
+      { phase: "visible", start: 0, ms: 300, renderMs: 40, scripts: [{ t: "event-listener", i: "WebSocket.onmessage", f: "onmessage", u: "src/ws.ts", d: 200, fl: 0 }, { t: "resize-observer", i: "ResizeObserver", f: "", u: "src/flow.ts", d: 30, fl: 25 }] },
+      { phase: "visible", start: 500, ms: 100, renderMs: 10, scripts: [{ t: "event-listener", i: "WebSocket.onmessage", f: "onmessage", u: "src/ws.ts", d: 50, fl: 0 }] },
+      { phase: "visible", start: 900, ms: 20 }, // under 100 ms: carries no scripts, not counted
+      { phase: "other", start: 0, ms: 400, scripts: [{ t: "x", i: "", f: "", u: "", d: 400, fl: 0 }] },
+    ],
+  };
+  const r = summarizeScripts(raw, "visible", 2);
+  assert.equal(r.frames, 2);
+  assert.equal(r.frameMs, 400);
+  assert.equal(r.scriptMs, 280);
+  assert.equal(r.forcedMs, 25);
+  assert.equal(r.renderMs, 50);
+  assert.deepEqual(r.top[0], { key: "event-listener:WebSocket.onmessage onmessage@src/ws.ts", ms: 250, forcedMs: 0, calls: 2, share: 63 });
+  assert.equal(r.top[1].ms, 30);
 });
