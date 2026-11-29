@@ -435,3 +435,20 @@ fn a_quick_launch_streams_block_copy_that_lacks_the_end_is_a_prefix_not_more_fra
     assert!(out.contains("early later text"), "the later text is kept: {out}");
     assert_eq!(out.matches("early").count(), 1, "the prefix is not replayed over it: {out}");
 }
+
+#[test]
+fn a_kill_between_the_catch_up_and_the_deletion_does_not_replay_the_held_fragments() {
+    let e = env("blk-fb-9");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "early ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "held part")]);
+    refuse_writes(&e.gfs, false);
+    // The catch-up appended the held fragments to the shared live file, and the process died before the block's own file was deleted.
+    let own = e.fs.read_file("blk-fb-9", LIVE_FILE).unwrap().expect("the block's own live file holds the refused fragment");
+    e.gfs.append_data(ZONE, LIVE_FILE, &own).unwrap();
+    forget("blk-fb-9");
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("early held part"), "{out}");
+    assert_eq!(out.matches("held part").count(), 1, "each fragment once: {out}");
+}
