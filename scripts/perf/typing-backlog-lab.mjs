@@ -261,13 +261,47 @@ export function summarizeTrace(events) {
   return { threads: mainTids.size, by, layout: { ...layout, over5ms: layout.over5ms.slice(0, 10) }, styleElements };
 }
 
+/** What made the browser recalculate style, from the trace's invalidation events: counted by event, reason, what changed (class, attribute, id, pseudo) and element name. */
+export function noteInvalidation(map, e) {
+  if (map.size > 5000 && !map.has("")) return;
+  const d = e.args?.data ?? {};
+  const what = d.changedClass ? "class:" + d.changedClass : d.changedAttribute ? "attr:" + d.changedAttribute : d.changedId ? "id:" + d.changedId : d.changedPseudo ? "pseudo:" + d.changedPseudo : d.extraData ? String(d.extraData).slice(0, 60) : "";
+  const key = `${String(e.name).replace("InvalidationTracking", "")} ${d.reason ?? "-"} ${what} <${d.nodeName ?? ""}>`;
+  map.set(key, (map.get(key) ?? 0) + 1);
+}
+
+/** Per selector: the time spent matching it and the attempts (the trace's selector stats, elapsed in ns). */
+export function noteSelectors(map, timings) {
+  for (const t of timings) {
+    const key = String(t.selector ?? "?").slice(0, 140);
+    const cur = map.get(key) ?? { ms: 0, attempts: 0, matches: 0 };
+    cur.ms += (t.elapsed ?? 0) / 1e6;
+    cur.attempts += t.match_attempts ?? 0;
+    cur.matches += t.match_count ?? 0;
+    map.set(key, cur);
+  }
+}
+
+export function topOf(map, n, by) {
+  return [...map.entries()].map(([key, v]) => (typeof v === "number" ? { key, count: v } : { key, ...v, ms: Math.round(v.ms) })).sort((a, b) => (by(b) - by(a))).slice(0, n);
+}
+
 /** Records a DevTools trace of the timeline while `work` runs and returns `summarizeTrace` of it (events are summed as they arrive, not kept). */
-async function traceWhile(d, work) {
+async function traceWhile(d, work, deep = false) {
   const events = [];
-  const onData = (p) => { for (const e of p.value ?? []) if (e.ph === "M" || (e.ph === "X" && (e.dur ?? 0) >= 100)) events.push(e); };
+  const inval = new Map();
+  const selectors = new Map();
+  const onData = (p) => {
+    for (const e of p.value ?? []) {
+      if (e.ph === "M" || (e.ph === "X" && (e.dur ?? 0) >= 100)) events.push(e);
+      if (deep && /InvalidationTracking$/.test(e.name ?? "")) noteInvalidation(inval, e);
+      const st = e.args?.selector_stats?.selector_timings;
+      if (deep && Array.isArray(st)) noteSelectors(selectors, st);
+    }
+  };
   d.session.on("Tracing.dataCollected", onData);
   const complete = new Promise((resolve) => d.session.on("Tracing.tracingComplete", resolve));
-  await d.session.send("Tracing.start", { traceConfig: { recordMode: "recordContinuously", includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] }, transferMode: "ReportEvents" });
+  await d.session.send("Tracing.start", { traceConfig: { recordMode: "recordContinuously", includedCategories: ["devtools.timeline", "disabled-by-default-devtools.timeline", ...(deep ? ["disabled-by-default-devtools.timeline.invalidationTracking", "disabled-by-default-blink.debug"] : [])] }, transferMode: "ReportEvents" });
   let result;
   try {
     result = await work();
@@ -276,7 +310,9 @@ async function traceWhile(d, work) {
     await complete;
     d.session.off("Tracing.dataCollected", onData);
   }
-  return { result, trace: summarizeTrace(events) };
+  const trace = summarizeTrace(events);
+  if (deep) trace.deep = { invalidations: topOf(inval, 25, (x) => x.count), invalidationKinds: inval.size, selectors: topOf(selectors, 20, (x) => x.ms), selectorsSeen: selectors.size };
+  return { result, trace };
 }
 
 export function median(xs) {
@@ -301,7 +337,8 @@ function parseArgs(argv) {
     holdSecs: Number(get("--hold-secs", 0)),
     visibleSecs: Number(get("--visible-secs", 0)),
     heldSecs: Number(get("--held-secs", 0)),
-    trace: argv.includes("--trace"),
+    trace: argv.includes("--trace") || argv.includes("--trace-deep"),
+    traceDeep: argv.includes("--trace-deep"),
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
   };
@@ -441,10 +478,16 @@ async function holdTrial(d, args) {
         };
         let held;
         if (args.trace) {
-          const t = await traceWhile(d, () => typeHeld(io, { sel, windowSecs: args.heldSecs, guard }));
+          const t = await traceWhile(d, () => typeHeld(io, { sel, windowSecs: args.heldSecs, guard }), args.traceDeep);
           held = t.result;
           out.trace = t.trace;
           console.log(`  held trace: main thread ${JSON.stringify(t.trace.by)}; layout laid out ${t.trace.layout.dirty} of ${t.trace.layout.total} objects, ${t.trace.layout.partial} of ${t.trace.by.Layout.count} partial; style recalculated ${t.trace.styleElements} elements`);
+          if (t.trace.deep) {
+            console.log(`  style invalidations by cause (${t.trace.deep.invalidationKinds} kinds):`);
+            for (const x of t.trace.deep.invalidations.slice(0, 8)) console.log(`    x${x.count}  ${x.key}`);
+            console.log(`  selectors by match time (${t.trace.deep.selectorsSeen} seen):`);
+            for (const x of t.trace.deep.selectors.slice(0, 8)) console.log(`    ${x.ms} ms  ${x.attempts} attempts  ${x.key}`);
+          }
         } else held = await typeHeld(io, { sel, windowSecs: args.heldSecs, guard });
         const shot = join(args.out, `held-${Date.now()}.png`);
         const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });

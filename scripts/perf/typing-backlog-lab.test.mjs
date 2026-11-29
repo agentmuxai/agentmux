@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { median, summarizeBusy, summarizeReads, summarizeScripts, summarizeTrace, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
+import { median, noteInvalidation, noteSelectors, topOf, summarizeBusy, summarizeReads, summarizeScripts, summarizeTrace, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -153,4 +153,20 @@ test("trace summary: the renderer main thread's layout, style and paint, by coun
   assert.equal(r.layout.total, 18000);
   assert.equal(r.layout.partial, 1);
   assert.deepEqual(r.layout.over5ms, [{ ms: 12, dirty: 40, total: 9000, partial: 1 }]);
+});
+
+
+test("trace deep: invalidations are counted by cause, selectors by match time", () => {
+  const inval = new Map();
+  const ev = (name, data) => ({ name, args: { data } });
+  noteInvalidation(inval, ev("StyleRecalcInvalidationTracking", { reason: "Class changed", changedClass: "streaming", nodeName: "DIV" }));
+  noteInvalidation(inval, ev("StyleRecalcInvalidationTracking", { reason: "Class changed", changedClass: "streaming", nodeName: "DIV" }));
+  noteInvalidation(inval, ev("StyleInvalidatorInvalidationTracking", { reason: "Attribute", changedAttribute: "style", nodeName: "SPAN" }));
+  const top = topOf(inval, 5, (x) => x.count);
+  assert.deepEqual(top[0], { key: "StyleRecalc Class changed class:streaming <DIV>", count: 2 });
+  assert.equal(top.length, 2);
+  const sel = new Map();
+  noteSelectors(sel, [{ selector: ".a .b", elapsed: 3_000_000, match_attempts: 10, match_count: 2 }, { selector: ".a .b", elapsed: 1_000_000, match_attempts: 5, match_count: 1 }, { selector: "x", elapsed: 100, match_attempts: 1, match_count: 0 }]);
+  const tops = topOf(sel, 5, (x) => x.ms);
+  assert.deepEqual(tops[0], { key: ".a .b", ms: 4, attempts: 15, matches: 3 });
 });
