@@ -41,10 +41,18 @@
  *    HIDDEN_DRAIN_MS instead of letting everything pile up for the frame that
  *    shows the window again.
  *
+ *  - Typing holds the other panes: a typing key (a character, Backspace or Delete in a text field) within
+ *    TYPING_HOLD_MS holds every pane's flush but the pane it was typed in, which goes first. A held pane keeps
+ *    accumulating in memory (nothing is dropped or reordered) and lands once the typing pauses, except that one held
+ *    pane flushes every HELD_FLUSH_EVERY_MS so none looks frozen. Slicing a flush that still mutates the same DOM in the
+ *    same frames only moves its cost; a hold removes the frames.
+ *
  * Each flush is isolated: one pane's exception is reported (rethrown on a
  * microtask, so window.onerror and the render trail still see it) without
  * stopping the other panes' flushes in the same frame.
  */
+
+import { isTypingKey, surfaceOf } from "@/perf/typing-probe";
 
 /** How often a pane flushes: see the policy above. */
 export type FlushRate = "full" | "background" | "hidden";
@@ -68,6 +76,10 @@ export const HIDDEN_DELAY_MS = 250;
 export const MAX_WAIT_MS = 300;
 /** With no animation frames (`document.hidden`), one pane flushes this often. */
 export const HIDDEN_DRAIN_MS = 1000;
+/** A typing key within this long means the person is typing: the panes they are not typing in hold their flushes. */
+export const TYPING_HOLD_MS = 300;
+/** While holding, one held pane may flush this often (about four a second in all), so none looks frozen. */
+export const HELD_FLUSH_EVERY_MS = 250;
 /** A frame at 60 Hz: a pane due within it is armed on the frame, not a timer. */
 const FRAME_MS = 16;
 
@@ -86,6 +98,10 @@ let timerId: ReturnType<typeof setTimeout> | null = null;
 let timerDueAt = 0;
 let drainId: ReturnType<typeof setTimeout> | null = null;
 let lastInputAt = Number.NEGATIVE_INFINITY;
+let lastTypingAt = Number.NEGATIVE_INFINITY;
+/** The block the last typing key went to, or null when it went to a field outside any pane. */
+let typingBlock: string | null = null;
+let lastHeldFlushAt = Number.NEGATIVE_INFINITY;
 let inputListening = false;
 
 const now = (): number => performance.now();
@@ -100,8 +116,26 @@ function listenForInput(): void {
     for (const type of ["keydown", "pointerdown", "wheel", "input", "compositionstart", "compositionupdate"]) {
         document.addEventListener(type, mark, opts);
     }
+    document.addEventListener("keydown", markTyping, opts);
     document.addEventListener("visibilitychange", onVisibilityChange);
 }
+
+/** A typing key in a text field: remembers when, and which pane it went to. Reads no layout. */
+function markTyping(e: KeyboardEvent): void {
+    if (!isTypingKey(e) || surfaceOf(e.target) === null) return;
+    noteTyping(e.target instanceof Element ? (e.target.closest("[data-blockid]")?.getAttribute("data-blockid") ?? null) : null);
+}
+
+/** The person typed in `block` just now. A held pane is not let through in the first HELD_FLUSH_EVERY_MS of typing. */
+function noteTyping(block: string | null): void {
+    const t = now();
+    if (t - lastTypingAt >= TYPING_HOLD_MS) lastHeldFlushAt = t;
+    lastTypingAt = t;
+    typingBlock = block;
+}
+
+/** Whether a flush request is for a pane the person is not typing in. A request id is `<blockId>#<n>`. */
+const isHeld = (id: string): boolean => typingBlock === null || !id.startsWith(`${typingBlock}#`);
 
 /**
  * A frame already requested when the page is hidden never fires, and no new request may come to reach `armDrain` from
@@ -254,6 +288,8 @@ export interface StreamSchedulerStats {
     longestFrameMs: number;
     /** Flushes made by the timer of a page that draws no frames. */
     drained: number;
+    /** Panes that were due in a frame in which the person was typing and held for the pane they type in. */
+    held: number;
 }
 
 const stats: StreamSchedulerStats = {
@@ -263,6 +299,7 @@ const stats: StreamSchedulerStats = {
     deferred: 0,
     longestFrameMs: 0,
     drained: 0,
+    held: 0,
 };
 
 /** A read-only copy of the counters, for the always-on frame sample (#47731) and the lab. */
@@ -284,6 +321,9 @@ function runFrame(): void {
     }
     // Class first, then oldest request (Map order, and Array.sort is stable).
     due.sort((a, b) => a.rank - b.rank);
+    // While the person types, the pane they type in goes first and the others hold (see HELD_FLUSH_EVERY_MS).
+    const typing = t - lastTypingAt < TYPING_HOLD_MS;
+    if (typing) due.sort((a, b) => Number(isHeld(a.id)) - Number(isHeld(b.id)));
     const oldestWait = due.length > 0 ? t - Math.min(...due.map((d) => d.req.requestedAt)) : 0;
     const cap = interacting
         ? oldestWait >= STARVATION_MS
@@ -292,20 +332,29 @@ function runFrame(): void {
         : MAX_PANES_PER_FRAME_IDLE;
     let ran = 0;
     let hiddenRan = 0;
+    let heldRan = 0;
     for (const d of due) {
-        if (ran >= cap) break;
+        const held = typing && isHeld(d.id);
+        // A held pane lands at most one a HELD_FLUSH_EVERY_MS, outside the cap, and not after a slow flush.
+        if (held && (heldRan >= 1 || t - lastHeldFlushAt < HELD_FLUSH_EVERY_MS || (ran > 0 && now() - t >= FRAME_BUDGET_MS))) continue;
+        if (!held && ran >= cap) break;
         // The budget is checked before each pane after the first, so a slow flush cannot be followed by more.
-        if (ran > 0 && now() - t >= FRAME_BUDGET_MS) break;
+        if (!held && ran > 0 && now() - t >= FRAME_BUDGET_MS) break;
         if (d.rate === "hidden" && hiddenRan >= 1) continue;
         runOne(d.id, d.req);
         ran++;
         if (d.rate === "hidden") hiddenRan++;
+        if (held) {
+            heldRan++;
+            lastHeldFlushAt = t;
+        }
     }
     if (ran > 0) {
         stats.frames++;
         stats.panes += ran;
         stats.maxPanesInFrame = Math.max(stats.maxPanesInFrame, ran);
         stats.deferred += due.length - ran;
+        if (typing) stats.held += due.filter((d) => isHeld(d.id)).length - heldRan;
         stats.longestFrameMs = Math.max(stats.longestFrameMs, now() - t);
     }
     noteFlushedPanes(ran);
@@ -362,10 +411,18 @@ export function __resetStreamSchedulerForTests(): void {
     clearTimer();
     clearDrain();
     lastInputAt = Number.NEGATIVE_INFINITY;
+    lastTypingAt = Number.NEGATIVE_INFINITY;
+    typingBlock = null;
+    lastHeldFlushAt = Number.NEGATIVE_INFINITY;
     slowWindowStart = Number.NEGATIVE_INFINITY;
     slowInWindow = 0;
     slowSkipped = 0;
-    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0 });
+    Object.assign(stats, { frames: 0, panes: 0, maxPanesInFrame: 0, deferred: 0, longestFrameMs: 0, drained: 0, held: 0 });
+}
+
+/** Tests only: record a typing key in `blockId`'s pane (null: a field outside any pane) at the current time. */
+export function __markTypingForTests(blockId: string | null): void {
+    noteTyping(blockId);
 }
 
 /** Tests only: record an input at the current time without dispatching an event. */

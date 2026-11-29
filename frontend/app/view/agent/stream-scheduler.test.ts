@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     BACKGROUND_DELAY_MS,
     FRAME_BUDGET_MS,
+    HELD_FLUSH_EVERY_MS,
     HIDDEN_DELAY_MS,
     HIDDEN_DRAIN_MS,
     INPUT_WINDOW_MS,
@@ -13,8 +14,10 @@ import {
     MAX_WAIT_MS,
     SLOW_FLUSH_MS,
     STARVATION_MS,
+    TYPING_HOLD_MS,
     type FlushRate,
     __markInputForTests,
+    __markTypingForTests,
     __resetStreamSchedulerForTests,
     cancelStreamFlush,
     hasPendingStreamFlush,
@@ -476,5 +479,95 @@ describe("flush rates", () => {
         expect(s.panes).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.maxPanesInFrame).toBe(MAX_PANES_PER_FRAME_IDLE);
         expect(s.deferred).toBe(1);
+    });
+});
+
+describe("typing holds the other panes", () => {
+    /** Panes b1..bN stream; the person types in pane "t". Each flush records its pane. */
+    function setup(held = 4) {
+        const ran: string[] = [];
+        const ask = (id: string) => requestStreamFlush(id, () => void ran.push(id.split("#")[0]));
+        ask("t#1");
+        for (let i = 1; i <= held; i++) ask(`b${i}#1`);
+        return { ran, ask };
+    }
+    const frameAt = (ms: number) => {
+        clock = ms;
+        frame();
+    };
+
+    it("flushes only the pane being typed in, and keeps the others waiting", () => {
+        const { ran } = setup();
+        __markTypingForTests("t");
+        frameAt(1010);
+        expect(ran).toEqual(["t"]);
+        expect(streamSchedulerStats().held).toBe(4);
+        for (const id of ["b1#1", "b2#1", "b3#1", "b4#1"]) expect(hasPendingStreamFlush(id)).toBe(true);
+    });
+
+    it("lets one held pane through every HELD_FLUSH_EVERY_MS, oldest first, and no more", () => {
+        const { ran, ask } = setup();
+        __markTypingForTests("t");
+        for (let ms = 1010; ms <= 1000 + 3 * HELD_FLUSH_EVERY_MS + 40; ms += 20) {
+            __markTypingForTests("t"); // keys keep coming
+            ask("t#1");
+            frameAt(ms);
+        }
+        const held = ran.filter((id) => id !== "t");
+        expect(held).toEqual(["b1", "b2", "b3"]);
+    });
+
+    it("lands everything it kept, in order, once the typing pauses", () => {
+        const { ran } = setup(3);
+        __markTypingForTests("t");
+        frameAt(1010);
+        expect(ran).toEqual(["t"]);
+        frameAt(1000 + TYPING_HOLD_MS + 20);
+        expect(ran).toEqual(["t", "b1", "b2", "b3"]);
+        expect(hasPendingStreamFlush("b1#1")).toBe(false);
+    });
+
+    it("holds every pane when the key went to a field outside any pane", () => {
+        const { ran } = setup(2);
+        __markTypingForTests(null);
+        frameAt(1010);
+        expect(ran).toEqual([]);
+        frameAt(1000 + TYPING_HOLD_MS + 20);
+        expect(ran).toHaveLength(3);
+    });
+
+    it("a held pane's request keeps its place and its time, so what waited longest goes first afterwards", () => {
+        const { ran, ask } = setup(2);
+        __markTypingForTests("t");
+        frameAt(1010);
+        ask("b2#1"); // asks again while held: still one request
+        frameAt(1020);
+        frameAt(1000 + TYPING_HOLD_MS + 20);
+        expect(ran).toEqual(["t", "b1", "b2"]);
+    });
+
+    it("does nothing different when nobody types, and a pointer or wheel alone does not hold", () => {
+        const { ran } = setup(2);
+        frameAt(1010);
+        expect(ran).toEqual(["t", "b1", "b2"]);
+        const again = setup(2);
+        __markInputForTests();
+        frameAt(1020);
+        expect(again.ran.length).toBeGreaterThan(0);
+        expect(streamSchedulerStats().held).toBe(0);
+    });
+
+    it("counts a key in a text field of a pane, and ignores one in a button or a shortcut", () => {
+        document.body.innerHTML = '<div data-blockid="t"><textarea class="agent-input"></textarea><button id="b">x</button></div>';
+        setup(2); // registers the listeners
+        document.querySelector("#b")!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        document.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true }));
+        frameAt(1010);
+        expect(streamSchedulerStats().held, "neither key holds a pane").toBe(0);
+        const again = setup(2);
+        document.querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+        frameAt(1020);
+        expect(streamSchedulerStats().held).toBe(2);
+        expect(again.ran.filter((id) => id !== "t")).toEqual([]);
     });
 });
