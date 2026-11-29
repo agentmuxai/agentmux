@@ -119,6 +119,10 @@ pub(crate) fn for_browser(
     (cmd.width, cmd.height, cmd.spot, cmd.x, cmd.y) = (place.width.clone(), place.height.clone(), place.spot.clone(), place.x, place.y);
     cmd.opener = Some(caller.and_then(|c| c.uid()).map_or_else(|| req.auth.agent_id.clone(), str::to_string));
     cmd.floating = req.floating.filter(|f| *f);
+    // A background session is a floating window no screen shows; `visible: false` wins over `floating: false`.
+    if req.visible == Some(false) {
+        (cmd.floating, cmd.background) = (Some(true), true);
+    }
     check(cmd)?;
     // A floating browser with no size is 1040 x 760 flush right, held to 90% of the work area.
     if cmd.floating == Some(true) {
@@ -139,20 +143,26 @@ pub(crate) fn float_default(on: bool, asked: Option<bool>, split: bool, open: us
 }
 
 /// Make a browser open float when `agent:floatbrowsers` says so ([`float_default`], and under the shared rate limit
-/// of an agent's floating opens), with a floating browser's defaults.
-pub(crate) async fn float_by_setting(state: &crate::server::AppState, cmd: &mut CommandPaneOpenData, asked: Option<bool>) {
-    let Some(agent) = cmd.opener.clone() else { return };
+/// of an agent's floating opens), with a floating browser's defaults. A background session is refused here when it
+/// would pass a cap ([`background_limit`]) or the shared rate limit.
+pub(crate) async fn float_by_setting(state: &crate::server::AppState, cmd: &mut CommandPaneOpenData, asked: Option<bool>) -> Result<(), String> {
+    let Some(agent) = cmd.opener.clone() else { return Ok(()) };
+    if cmd.background {
+        let (mine, all) = (live_background(state, Some(&agent)).await, live_background(state, None).await.len());
+        return background_limit(&mine, all).map_or_else(|| crate::server::deeplink_guard::check_place_rate(&agent), Err);
+    }
     let on = state.config_watcher.get_settings().extra.get(SETTING_FLOAT_BROWSERS).and_then(serde_json::Value::as_bool).unwrap_or(false);
     let split = cmd.split_direction.as_deref().is_some_and(|d| !d.is_empty());
     // The cheap checks first: the rate limit counts only an open that goes on to float.
     if !on || asked.is_some() || split {
-        return;
+        return Ok(());
     }
     let open = live_floaters(state, &agent).await.len();
     if float_default(on, asked, split, open) && crate::server::deeplink_guard::check_place_rate(&agent).is_ok() {
         cmd.floating = Some(true);
         cmd.floater_max_share = browser_defaults(cmd);
     }
+    Ok(())
 }
 
 /// The `data` of a browser open's answer: the pane, what it browses as, and for a floating open where its window went.
@@ -163,6 +173,9 @@ pub(crate) fn open_answer(result: &crate::backend::rpc_types::PaneOpenResult, br
     }
     if result.queued {
         data["queued"] = serde_json::json!(true);
+    }
+    if crate::server::pane_openers::is_background(&result.block_id) {
+        data["background"] = serde_json::json!(true);
     }
     data
 }
@@ -181,6 +194,7 @@ pub(crate) fn place_for(cmd: &CommandPaneOpenData, request_id: String, cascade: 
         // A place the agent named is where it goes: only a window with no say in its place steps over.
         cascade: if (cmd.spot.is_some() || cmd.x.is_some()) && !cmd.floater_default_place { 0 } else { cascade.min(MAX_FLOATERS) as u32 },
         activate: false,
+        background: cmd.background,
     }
 }
 
@@ -189,6 +203,33 @@ pub(crate) async fn live_floaters(state: &crate::server::AppState, agent: &str) 
     let named = crate::server::pane_openers::floaters_of(agent);
     let s = state.srv_state.lock().await;
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
+}
+
+/// The most background browser sessions one agent holds, and the most on the machine
+/// (docs/specs/SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md §3).
+pub(crate) const MAX_BACKGROUND_PER_AGENT: usize = 2;
+pub(crate) const MAX_BACKGROUND_PER_MACHINE: usize = 6;
+
+/// The background sessions whose block is still there, of `agent` or (with none) of every agent.
+pub(crate) async fn live_background(state: &crate::server::AppState, agent: Option<&str>) -> Vec<String> {
+    let named = match agent {
+        Some(a) => crate::server::pane_openers::background_of(a),
+        None => crate::server::pane_openers::all_background(),
+    };
+    let s = state.srv_state.lock().await;
+    named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
+}
+
+/// The refusal for a background session that would pass a cap (`mine` and `all` are the live counts), or none.
+pub(crate) fn background_limit(mine: &[String], all: usize) -> Option<String> {
+    if mine.len() >= MAX_BACKGROUND_PER_AGENT {
+        return Some(format!(
+            "BACKGROUND_LIMIT: you hold {} background browser sessions ({}): Browser close one first, or Browser show it",
+            mine.len(),
+            mine.join(", ")
+        ));
+    }
+    (all >= MAX_BACKGROUND_PER_MACHINE).then(|| format!("BACKGROUND_LIMIT: {all} background browser sessions are open on this machine, the most there can be: try again when one closes"))
 }
 
 /// The refusal for an agent that has [`MAX_FLOATERS`] floating panes open.

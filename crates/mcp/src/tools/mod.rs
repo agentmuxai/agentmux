@@ -22,6 +22,7 @@ mod browser_locate;
 mod browser_open;
 mod browser_tool;
 mod browser_waiting;
+mod browser_sessions;
 mod browser_zoom;
 mod cron;
 mod desktop;

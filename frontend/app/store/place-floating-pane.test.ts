@@ -26,7 +26,7 @@ const deps = (rect = { x: 300, y: 200, width: 900, height: 600 }) => ({
     answer: vi.fn().mockResolvedValue(undefined),
 });
 
-const place = (over: Record<string, unknown> = {}) => ({ request_id: "req-1", cascade: 0, activate: false, ...over });
+const place = (over: Record<string, unknown> = {}) => ({ request_id: "req-1", cascade: 0, activate: false, background: false, ...over });
 const event = (over: Partial<PlaceFloatingPaneEvent> = {}): PlaceFloatingPaneEvent => ({ request_id: "req-1", block_id: "b1", ...over });
 
 describe("where a floating window is, with nothing to change", () => {

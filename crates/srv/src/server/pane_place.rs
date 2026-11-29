@@ -92,14 +92,14 @@ pub(crate) enum Asked {
 }
 
 /// The window of the floating pane `block_id`: the srv window row of the workspace it is alone in.
-async fn window_of(state: &AppState, block_id: &str) -> Option<String> {
+pub(crate) async fn window_of(state: &AppState, block_id: &str) -> Option<String> {
     let s = state.srv_state.lock().await;
     let ws = &s.tabs.get(&s.blocks.get(block_id)?.tab_id)?.workspace_id;
     s.windows.iter().find(|(_, w)| &w.workspace_id == ws).map(|(id, _)| id.clone())
 }
 
 /// Ask the floating window `win` to apply `place` (or, with none, to say where it is) and wait for its answer.
-async fn ask(
+pub(crate) async fn ask(
     state: &AppState,
     win: String,
     block_id: &str,

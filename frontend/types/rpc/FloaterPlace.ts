@@ -25,4 +25,8 @@ cascade: number,
 /**
  * Whether the window may take the foreground. Always false for an agent's open.
  */
-activate: boolean, };
+activate: boolean, 
+/**
+ * A background session's window: kept off every screen, not placed in the work area.
+ */
+background: boolean, };

@@ -735,6 +735,8 @@ pub struct FloaterPlace {
     pub cascade: u32,
     /// Whether the window may take the foreground. Always false for an agent's open.
     pub activate: bool,
+    /// A background session's window: kept off every screen, not placed in the work area.
+    pub background: bool,
 }
 
 /// `agent:process-added`: a process joined an agent pane's tree.
