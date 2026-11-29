@@ -1,6 +1,6 @@
 # Command palette: what stands between the press and the picture (task #48805)
 
-**Status:** approved; built in the PR that adds this file (#48806): the overlay's first rectangle after layout, the close after the paint, no entry animation, the per-key and per-open fixes of §3 items 1 to 7, and the guard of §4 (`frontend/perf/instant-path.ts`, `command-palette.instant.test.tsx`, `scripts/check-instant-path.mjs`). Not built: the profile run on a testbed host (§5 question 6) and the runtime lines' first reading on an installed build.
+**Status:** implemented in the PR that adds this file (#48806): the overlay's first rectangle after layout, the close after the paint, no entry animation, the per-key and per-open fixes of §3 items 1 to 7, and the guard of §4 (`frontend/perf/instant-path.ts`, `command-palette.instant.test.tsx`, `scripts/check-instant-path.mjs`). Not built: the profile run on a testbed host (§5 question 6) and the runtime lines' first reading on an installed build.
 **Date:** 2026-11-28. Read against origin/main `d8c685ef52`.
 **Ask:** an audit of the command palette so that it is instant (open, typing, arrows, Enter, Escape), with a guard, built like the one for minimize, maximize and close, that keeps it so.
 **Model:** the tear-off audit (`docs/reports/REPORT_TEAR_OFF_LATENCY_AUDIT_2026_11_24.md`) and the control-path spec for minimize, maximize and close (task #48769).
