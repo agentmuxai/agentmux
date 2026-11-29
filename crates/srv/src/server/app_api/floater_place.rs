@@ -121,7 +121,7 @@ pub(crate) fn for_browser(
     cmd.floating = req.floating.filter(|f| *f);
     // A background session is a floating window no screen shows; `visible: false` wins over `floating: false`.
     if req.visible == Some(false) {
-        if let Some(why) = background_refusal(cfg!(any(windows, target_os = "macos"))) {
+        if let Some(why) = background_refusal(BACKGROUND_PLATFORM) {
             return Err(why);
         }
         (cmd.floating, cmd.background) = (Some(true), true);
@@ -207,6 +207,9 @@ pub(crate) async fn live_floaters(state: &crate::server::AppState, agent: &str) 
     let s = state.srv_state.lock().await;
     named.into_iter().filter(|b| s.blocks.contains_key(b)).collect()
 }
+
+/// Whether this system keeps a window placed above every display off every screen (checked on Windows and macOS).
+pub(crate) const BACKGROUND_PLATFORM: bool = cfg!(any(windows, target_os = "macos"));
 
 /// The refusal for a background session on a system that cannot keep its window off every screen, or none. Windows and macOS keep a
 /// window placed above every display there (checked live on each); an X11 window manager may move it onto a screen (one did),

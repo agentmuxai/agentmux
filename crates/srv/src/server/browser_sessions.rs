@@ -116,6 +116,9 @@ fn not_hideable(agent: &str, pane: &str, is_browser: bool) -> Option<(StatusCode
 /// Put the caller's floating browser pane `pane` back in the background: its window goes above every display, at the
 /// size it has, and it counts against the background caps again.
 pub(crate) async fn hide(state: &AppState, agent: &str, from: &str, pane: &str) -> Result<Value, (StatusCode, String)> {
+    if let Some(why) = floater_place::background_refusal(floater_place::BACKGROUND_PLATFORM) {
+        return Err((StatusCode::CONFLICT, why));
+    }
     let is_browser = state.mstore.get::<Block>(pane).ok().flatten().is_some_and(|b| b.meta.get("view").and_then(Value::as_str) == Some("browser"));
     if let Some(refusal) = not_hideable(agent, pane, is_browser) {
         return Err(refusal);
