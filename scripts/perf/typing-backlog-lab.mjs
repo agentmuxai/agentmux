@@ -178,6 +178,8 @@ export const MIN_BUSY_MEDIAN = 50;
 /** The visible-tab trial (all panes side by side on the typed pane's tab): nearly all busy at nearly every key. */
 export const MIN_BUSY_MEDIAN_VISIBLE = 90;
 export const MAX_QUIET_GAP_MS = 5000;
+/** An arm whose held phase had a busy median under this percent saw an idle page: the run stops (the streamer has died). */
+export const IDLE_STOP_BUSY = 50;
 export function summarizeBusy(raw, phase, minMedian = MIN_BUSY_MEDIAN) {
   const keys = (raw.keysBusy ?? []).filter((k) => k.phase === phase);
   const share = keys.map((k) => (k.total > 0 ? (100 * k.busy) / k.total : 0));
@@ -521,6 +523,8 @@ async function holdTrial(d, args, css = null) {
           console.log(`  held DOM nodes: ${JSON.stringify(out.nodes)}`);
         }
         out.held = { ...summarizeTyping(raw, "held"), ...busy, lagMax: held.lagMax, catchUpMax: held.catchUpMax, valid: busy.valid && grew };
+        // The streamer has stopped feeding the panes (a few kept moving, so the 5 s guard did not fire): the arms after this one would measure an idle page, so the run stops here with what it has.
+        if (busy.busyMedian < IDLE_STOP_BUSY) throw new Error(`the panes were mostly idle in this arm (busy median ${busy.busyMedian}%): the streamer has stopped, so the run stops here and the arms after it would not be valid`);
         reportScripts("held", out.scripts.held);
       }
       if (args.probeRates.length > 0) {
