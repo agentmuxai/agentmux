@@ -1201,6 +1201,7 @@ pub fn write_startup_instructions_respecting_existing(
 
     if agentmux_owns_it || existing.is_none() {
         let marked_content = format!("{STARTUP_INSTRUCTIONS_MANAGED_MARKER}\n\n{content}");
+        crate::backend::git_exclude::keep_out_of_git(base_path, &[filename]);
         // Through the workdir: never written through a symlink (dangling or
         // not), nor under a folder that links out of it (`.pi/` for pi).
         // A refusal leaves the file alone, like a foreign one.
@@ -1487,12 +1488,14 @@ pub fn write_claude_md_respecting_ownership(
     // read-decide-write, which no sibling write here has either.
     if agentmux_owns_it || existing.is_none() {
         let content = format!("{CLAUDE_MD_MANAGED_MARKER}\n\n{generated_content}");
+        crate::backend::git_exclude::keep_out_of_git(base_path, &["CLAUDE.md"]);
         return wd.write("CLAUDE.md", content.as_bytes(), false);
     }
 
     // Foreign (or unreadable) file — CLAUDE.md's own content is never
     // written to from here on. Everything from here down is best-effort
     // (see doc comment): a failure must not fail the whole agent launch.
+    crate::backend::git_exclude::keep_out_of_git(base_path, &[AGENTMUX_MEMORY_FILENAME]);
     if let Err(e) = wd.write(AGENTMUX_MEMORY_FILENAME, generated_content.as_bytes(), false) {
         tracing::warn!(work_dir = %base_path.display(), error = %e, "write_claude_md_respecting_ownership: failed to write AGENTMUX_MEMORY.md this launch");
         return Ok(());
