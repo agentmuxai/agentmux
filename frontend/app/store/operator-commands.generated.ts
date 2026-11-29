@@ -110,6 +110,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "blockstats.detail",
     "bookmarks.list",
     "bookmarks.set",
+    "browser.session.show",
     "browser.signin_fill",
     "browser.signin_list_close",
     "browser.signin_offer_answer",
