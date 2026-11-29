@@ -110,31 +110,32 @@ pub(crate) fn clear_held_live(block_id: &str) {
 }
 
 /// A zone's conversation is about to leave it (an archive): what was held in memory for it belongs to that conversation.
-/// The lines the zone lacks are appended to it, so the archive has them, and the fragments (a reply that did not finish)
-/// and the block's own live file that kept them are dropped. Without this the next conversation's first append would
-/// receive the old one's lines.
-fn release_held(fs: &FileStore, zone: &str) {
-    let drained: Vec<(Vec<u8>, Option<(Arc<FileStore>, String)>)> = {
+/// The lines the zone lacks are appended to it, so the archive has them. The fragments of a reply that did not finish
+/// are returned (the shared live file lacks them): `settle` reassembles them after the shared file's own, and the
+/// block's own live file that kept them is removed. Without this the next conversation's first append would receive
+/// the old one's lines.
+fn release_held(fs: &FileStore, zone: &str) -> Vec<u8> {
+    let drained: Vec<(Vec<u8>, Vec<u8>, Option<(Arc<FileStore>, String)>)> = {
         let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
         states
             .values_mut()
             .filter(|st| st.held_zone == zone && st.held_shared.as_ref().is_some_and(|held_in| std::ptr::eq(Arc::as_ptr(held_in), fs)))
-            .map(|st| {
-                st.held_live = Vec::new();
-                (std::mem::take(&mut st.unshared), st.held_live_own.take())
-            })
+            .map(|st| (std::mem::take(&mut st.unshared), std::mem::take(&mut st.held_live), st.held_live_own.take()))
             .collect()
     };
-    for (lines, own) in drained {
+    let mut fragments = Vec::new();
+    for (lines, held, own) in drained {
         if !lines.is_empty() {
             if let Err(e) = fs.append_data(zone, OUTPUT_FILE, &lines) {
                 tracing::warn!(zone = %zone, error = %e, "transcript: lines held for the zone could not be added before its archive");
             }
         }
+        fragments.extend_from_slice(&held);
         if let Some((own_fs, own_zone)) = own {
             let _ = own_fs.delete_file(&own_zone, LIVE_FILE);
         }
     }
+    fragments
 }
 
 static STATES: LazyLock<Mutex<HashMap<String, State>>> = LazyLock::new(Default::default);
@@ -325,8 +326,8 @@ fn leftovers_of(fs: &FileStore, zone: &str, extra: &[u8]) -> Option<Vec<u8>> {
 /// conversation's `output` as a cut-off reply it never had. `false` when the leftover could not be appended: the
 /// live file is then left as it is, and the archive takes it along with the conversation it belongs to.
 pub(crate) fn settle(fs: &FileStore, zone: &str) -> bool {
-    release_held(fs, zone);
-    let Some(left) = leftovers_of(fs, zone, &[]) else { return true };
+    let held = release_held(fs, zone);
+    let Some(left) = leftovers_of(fs, zone, &held) else { return true };
     if !left.is_empty() {
         if let Err(e) = fs.append_data(zone, OUTPUT_FILE, &left) {
             tracing::warn!(zone = %zone, error = %e, "transcript live file: settling before archive failed");
@@ -348,7 +349,7 @@ pub(crate) fn settle(fs: &FileStore, zone: &str) -> bool {
 /// A copy in a later target counts only while the first still holds its conversation: after an archive the
 /// shared zone holds none, and what a later target has left is stale (the old conversation's), so it is only
 /// emptied. A cut-off reply the shared zone failed to keep is still recovered from the other copy.
-pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)]) -> Option<Vec<u8>> {
+pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)], single_copy: bool) -> Option<Vec<u8>> {
     {
         let mut states = STATES.lock().unwrap_or_else(|e| e.into_inner());
         let st = states.entry(block_id.to_string()).or_default();
@@ -357,20 +358,25 @@ pub(crate) fn recover_once(block_id: &str, targets: &[(Arc<FileStore>, String)])
         }
     }
     let (fs, zone) = targets.first()?;
-    // The block's own live file counts only while the shared zone still holds its conversation (after an archive what it
-    // has left is the old conversation's). It holds what the shared file lacks, the fragments the shared write
-    // refused: the later part of the reply when the shared file has the earlier part, the whole of it when the shared
-    // file has none. When both were written the same (every target is, outside a defined agent's stream) the
-    // shared file's is the whole reply and the own is a copy of it.
     let holds = fs.stat(zone, OUTPUT_FILE).ok().flatten().is_some_and(|f| f.size > 0);
-    let shared_live = fs.read_file(zone, LIVE_FILE).ok().flatten().unwrap_or_default();
-    let own_live = if holds && targets.len() > 1 {
-        targets[1..].iter().find_map(|(own_fs, own_zone)| own_fs.read_file(own_zone, LIVE_FILE).ok().flatten().filter(|b| !b.is_empty()))
+    let found = if single_copy {
+        // A defined agent's stream: the block's own live file holds only what the shared file lacks, the fragments the
+        // shared write refused (the later part of the reply when the shared file has the earlier part, the whole of it
+        // when it has none), so both are reassembled together. It counts only while the shared zone still holds its
+        // conversation (after an archive what it has left is the old conversation's).
+        let own_live = if holds && targets.len() > 1 {
+            targets[1..].iter().find_map(|(own_fs, own_zone)| own_fs.read_file(own_zone, LIVE_FILE).ok().flatten().filter(|b| !b.is_empty()))
+        } else {
+            None
+        };
+        leftovers_of(fs, zone, &own_live.unwrap_or_default())
     } else {
-        None
+        // Every target is written the same (a quick-launch pane's, or a writer with one copy): the shared file is the
+        // whole reply, and a copy that lacks the end of it (its write was refused) is a prefix, not more fragments.
+        leftovers_of(fs, zone, &[]).or_else(|| {
+            if holds { targets[1..].iter().find_map(|(own_fs, own_zone)| leftovers_of(own_fs, own_zone, &[])) } else { None }
+        })
     };
-    let extra = own_live.filter(|own| !shared_live.ends_with(own)).unwrap_or_default();
-    let found = leftovers_of(fs, zone, &extra);
     clear(targets);
     clear_held_live(block_id);
     found
