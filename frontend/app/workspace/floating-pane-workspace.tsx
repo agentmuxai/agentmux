@@ -752,11 +752,9 @@ function listenDragEnded(s: FloaterDragState, env: FloaterEnv): () => void {
 }
 
 // On Windows, Win32BeginMoveTask emits `floating-redock:hover-state` at
-// 50 ms with cursor_x/cursor_y (physical px). Both gates apply:
-// 1. Velocity: compute CSS-px/s from successive event positions; if
-//    > REDOCK_VELOCITY_PX_PER_S reset dwell clock and disarm.
-// 2. Dwell: arm only after the same target has been seen continuously for
-//    REDOCK_DWELL_MS ms (checked after the velocity gate passes).
+// 50 ms with cursor_x/cursor_y (physical px). A window the floater is over is
+// the target at once, with no dwell and no speed gate; it docks only where
+// the pointer is on one of that window's landing guides (see the release).
 function listenHoverState(s: FloaterDragState): () => void {
     if (!isWindows()) return () => {};
     return safeListenEvent<{
@@ -1043,13 +1041,16 @@ async function tryRedockAtCursorInner(s: FloaterDragState, env: FloaterEnv, scre
             : {};
     s.capturedGhostForDrop = null;
     s.capturedGhostForWindow = null;
-
+    // The pointer was on none of the window's landing guides, so the window holds no drop: the pane floats on
+    // where it was released.
+    if (ghost.block_id === undefined) return;
     try {
         await redockFloaterPane(
             pane,
             { tabId: sourceTabId, workspaceId: sourceWsId },
             { tabId: targetTabId, workspaceId: targetWsId },
-            { blockId: ghost.block_id, dir: ghost.dir },
+            // The middle of a pane (Center) joins its tabs; any other direction places the pane beside it.
+            { blockId: ghost.block_id, dir: ghost.dir, asTab: ghost.dir === 8 && !!ghost.block_id },
         );
         // After successful redock, source tab.blockids empties
         // → the auto-close watcher dismisses the floater.

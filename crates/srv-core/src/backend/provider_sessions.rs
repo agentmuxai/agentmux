@@ -26,6 +26,7 @@ use std::sync::Arc;
 
 use crate::backend::attachments::store::{text_cache_ids, Store};
 use crate::backend::continuity_segments::{self as segs, Segment};
+use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
 use crate::backend::transcript::provider_end::{end_session, newest_modified_ms, FsZone, Hold, SessionFiles, Zone};
@@ -187,6 +188,8 @@ pub enum Reason {
     Idle,
     /// The agent was deleted.
     Deleted,
+    /// No segment log names the session; the store says whose it is ([`orphans`]).
+    Orphan,
 }
 
 /// An ended session whose files are there.
@@ -261,6 +264,26 @@ pub struct Report {
     /// Left for later: the agent is running or starting.
     pub skipped: usize,
     pub failed: usize,
+    /// Session files no segment log names.
+    pub orphans: usize,
+    /// Of those, the ones the store holds no line of: left as they are.
+    pub unattributed: usize,
+    /// Of those, the ones several agents' zones hold: left as they are.
+    pub ambiguous: usize,
+}
+
+impl Report {
+    fn absorb(&mut self, other: Report) {
+        self.ended += other.ended;
+        self.removed_files += other.removed_files;
+        self.imported_records += other.imported_records;
+        self.imported_files += other.imported_files;
+        self.skipped += other.skipped;
+        self.failed += other.failed;
+        self.orphans += other.orphans;
+        self.unattributed += other.unattributed;
+        self.ambiguous += other.ambiguous;
+    }
 }
 
 /// The zones that may hold an agent's conversation, oldest first: its archives, then its current one.
@@ -284,7 +307,9 @@ fn provider_zone(uid: &str) -> Option<String> {
 
 /// End the sessions of one agent. Every failure is counted and logged and removes nothing.
 fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report, text_caches: &mut Vec<String>) {
-    let Some(write_zone) = provider_zone(uid) else { return };
+    if provider_zone(uid).is_none() {
+        return;
+    }
     let ended = ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms);
     report.ended += ended.len();
     // An agent that is running holds its lease: look before the proof, which is the long part.
@@ -294,37 +319,44 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
         return;
     }
     for e in ended {
-        let Some(files) = SessionFiles::at(&e.project_dir, &e.sid) else { continue };
-        let zone_names = conversation_zones(fs, &e.definition_id);
-        let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
-        let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
-        // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
-        // resume this session now, and look again under it that the session is still ended.
-        let mut admit_removal = || -> Result<Box<dyn Hold>, String> {
-            let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
-            if !ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms).iter().any(|x| x.sid == e.sid) {
-                return Err("the session is in use again".to_string());
-            }
-            Ok(Box::new(held))
-        };
-        // The session's own file says which text versions its agent was told of; read before it is removed.
-        let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
-        match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
-            Ok(o) => {
-                text_caches.extend(told);
-                report.removed_files += o.removed_files;
-                report.imported_records += o.imported_records;
-                report.imported_files += o.imported_files;
-                tracing::info!(agent = %uid, session = %e.sid, reason = ?e.reason, files = o.files, records = o.records, matched = o.matched, imported_records = o.imported_records, imported_files = o.imported_files, "provider session ended");
-            }
-            Err(err) if err == RUNNING => {
-                report.skipped += 1;
-                tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
-            }
-            Err(err) => {
-                report.failed += 1;
-                tracing::warn!(agent = %uid, session = %e.sid, error = %err, "provider session not removed");
-            }
+        let still_ended = || ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms).iter().any(|x| x.sid == e.sid);
+        end_one(fs, uid, &e, roots, admit, &still_ended, report, text_caches);
+    }
+}
+
+/// Prove, import and remove one ended session. `still_ended` is asked again under the agent's lease, just before
+/// any file is touched.
+fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admission, still_ended: &dyn Fn() -> bool, report: &mut Report, text_caches: &mut Vec<String>) {
+    let (Some(write_zone), Some(files)) = (provider_zone(uid), SessionFiles::at(&e.project_dir, &e.sid)) else { return };
+    let zone_names = conversation_zones(fs, &e.definition_id);
+    let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
+    let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
+    // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
+    // resume this session now, and look again under it that the session is still ended.
+    let mut admit_removal = || -> Result<Box<dyn Hold>, String> {
+        let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
+        if !still_ended() {
+            return Err("the session is in use again".to_string());
+        }
+        Ok(Box::new(held))
+    };
+    // The session's own file says which text versions its agent was told of; read before it is removed.
+    let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
+    match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
+        Ok(o) => {
+            text_caches.extend(told);
+            report.removed_files += o.removed_files;
+            report.imported_records += o.imported_records;
+            report.imported_files += o.imported_files;
+            tracing::info!(agent = %uid, session = %e.sid, reason = ?e.reason, files = o.files, records = o.records, matched = o.matched, imported_records = o.imported_records, imported_files = o.imported_files, "provider session ended");
+        }
+        Err(err) if err == RUNNING => {
+            report.skipped += 1;
+            tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
+        }
+        Err(err) => {
+            report.failed += 1;
+            tracing::warn!(agent = %uid, session = %e.sid, error = %err, "provider session not removed");
         }
     }
 }
@@ -405,8 +437,16 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
 /// zone live (the per-channel store holds none of them). `None` when there is no global store: nothing is swept then.
 pub fn sweep_global(roots: &Roots, policy: &Policy, now_ms: i64, registry: Option<Arc<crate::registry::Registry>>) -> Option<Report> {
     let global = crate::backend::agent_session::global_transcript_store()?;
-    Some(sweep(global, roots, policy, now_ms, &Admission::new(registry)?))
+    let admit = Admission::new(registry)?;
+    let mut report = sweep(global, roots, policy, now_ms, &admit);
+    // Read incrementally, so the hourly pass reads only what was appended.
+    static RECORDS: std::sync::OnceLock<AgentRecords> = std::sync::OnceLock::new();
+    report.absorb(orphans::sweep_orphans(global, roots, policy, now_ms, &admit, RECORDS.get_or_init(AgentRecords::global)));
+    Some(report)
 }
+
+#[path = "provider_orphans.rs"]
+mod orphans;
 
 #[cfg(test)]
 #[path = "provider_sessions_tests.rs"]

@@ -30,69 +30,13 @@
 $drop-blink-cycle: 200ms;
 $drop-blink-count: 2;
 
-// The pane header's edge glow (SPEC_PANE_TAB_DRAG_BODY_PLACEMENT_AND_EDGE_GLOW_2026_10_29.md §3.4,
-// option B): two gradient strips at the header's ends in the pane's identity colour. Only the
-// strips blink on entry, so the flashing area is `2 * strip * header height` and, at a strip of
-// `min(25% of the width, $drop-edge-strip-px)`, is at or under the exempt area of
-// element/drop-blink-clock.ts for any header at any chrome zoom up to 2.03 (the header's own
-// `zoom` scales these px with it). A test pins `$drop-edge-strip-px` to the clock's constant.
-$drop-edge-strip-px: 40px;
-$drop-edge-strip-share: 25%;
-$drop-edge-breath: 2.4s;
-$drop-edge-dip: 0.55;
-
 // The animations the mixins below combine, each written once.
 $drop-strobe: tab-drop-invert-strobe 400ms steps(1, end) 2;
 $drop-hold: tab-drop-invert-hold $drop-blink-cycle steps(1, end) $drop-blink-count forwards;
 $drop-pulse: tab-drop-pulse 0.4s var(--ease-in-out) infinite alternate;
 $drop-pulse-reduced: tab-drop-pulse 0.4s ease-in-out infinite alternate;
-// One blink is lit, dark, lit (`am-blink`); the burst's blinks end lit, which then holds. The
-// breath (`am-pulse`: a full cycle of a dip and back, 2.4 s, so a change every 1.2 s) starts when
-// the burst ends. Both move opacity only, on the two edge strips, never the header itself.
-$drop-edge-blink: am-blink $drop-blink-cycle steps(1, end) $drop-blink-count forwards;
-$drop-edge-breathe: am-pulse $drop-edge-breath ease-in-out ($drop-blink-cycle * $drop-blink-count) infinite;
 
 // --- Mixins ---
-
-// One edge strip of the pane header's glow, `$side` left or right. Positioned inside the header's
-// own box, so a pane's rounded corners cannot clip it and it cannot reach the next pane. The colour
-// is the pane's identity colour (blockframe.tsx), the accent when it has none. `$motion`:
-//   blink   the burst, then lit with the slow breath
-//   steady  lit with the breath, no blink (the flash budget is short)
-// and under reduced motion (feedback) it is simply lit.
-@mixin drop-edge-strip($side, $motion: blink) {
-    // The strip fades towards the header's middle.
-    $towards: right;
-
-    @if $side == right {
-        $towards: left;
-    }
-
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    #{$side}: 0;
-    width: #{"min(#{$drop-edge-strip-share}, #{$drop-edge-strip-px})"};
-    z-index: var(--z-pane-overlay);
-    pointer-events: none;
-    --pulse-min: #{$drop-edge-dip};
-    background: linear-gradient(
-        to $towards,
-        var(--block-identity-color, var(--drop-target-border)),
-        transparent
-    );
-
-    @if $motion == blink {
-        animation: $drop-edge-blink, $drop-edge-breathe;
-    } @else {
-        animation: $drop-edge-breathe;
-    }
-
-    @include mixins.when-motion-reduced(feedback) {
-        animation: none;
-    }
-}
 
 // The `$hold` look without its blink: the target is simply negative (with the
 // pulsing outline) for as long as the hover lasts. It is the reduced treatment,
@@ -147,6 +91,26 @@ $drop-edge-breathe: am-pulse $drop-edge-breath ease-in-out ($drop-blink-cycle * 
         // Reduced treatment (feedback), dormant under the motion policy.
         @include mixins.when-motion-reduced(feedback) {
             animation: $drop-pulse-reduced;
+        }
+    }
+}
+
+// `drop-target-hover` with what the window's flash budget can take away from it (element/drop-blink-clock.ts), for a
+// target that is drawn on an element carrying the budget's classes: the burst of blinks, or with `$no-blink` the held
+// negative alone, or with `$no-invert` the outline pulse alone. `$no-blink` and `$no-invert` are the class selectors
+// that mean each, so the Pane Tab strip and the pane header, which share one look with the Window Tab, share one rule.
+@mixin drop-target-hover-budgeted($no-blink, $no-invert) {
+    @include drop-target-hover;
+
+    &#{$no-blink} {
+        @include drop-target-steady;
+    }
+
+    &#{$no-invert} {
+        @include drop-target-plain;
+
+        @include mixins.when-motion-reduced(feedback) {
+            @include drop-target-plain;
         }
     }
 }

@@ -449,6 +449,12 @@ declare global {
         clearFloatingRedockHover(): Promise<void>;
         /** Record (or clear, with nulls) where this window's re-dock ghost would drop a floating pane. */
         setFloatingRedockTarget(windowLabel: string, blockId: string | null, dir: number | null): Promise<void>;
+        /**
+         * The window under a dragged floater makes the floater see-through while it shows a drop, and gives it back
+         * after (the host keeps what the floater had). `windowLabel` is the window showing the drop: a window that
+         * asks for it back after another took the drop is ignored.
+         */
+        setFloaterFade(floaterLabel: string, windowLabel: string, faded: boolean): Promise<void>;
         /** A pre-warmed pool window is listening and ready to be promoted. */
         poolWindowReady(windowLabel: string): Promise<void>;
         /** A pre-warmed pane-pool window is listening and ready to be promoted. */

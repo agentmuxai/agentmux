@@ -60,12 +60,8 @@ export const [hoveredDropTabId, setHoveredDropTabId] = createSignal<string | nul
 // to it (the blink plays during this window). Modeled on browser/VS Code
 // spring-loading.
 //
-// This used to note that it was "deliberately longer than REDOCK_DWELL_MS's
-// 180ms" on the grounds that a tab switch is the bigger action. That framing
-// was wrong — a redock is the *less* reversible of the two — so do not read
-// the current ordering as endorsing it. REDOCK_DWELL_MS has since moved
-// independently (180 -> 500 -> 300, the last on how it felt in use); the two
-// gate different subsystems and are deliberately separate constants.
+// A floater's redock has no such dwell: the window it is over shows its landing
+// guides at once (workspace/redock-arming.ts).
 // SPEC_FLOATING_PANE_REDOCK_DWELL_2026_09_09.md §3.1.
 export const SPRING_SWITCH_MS = 500;
 
