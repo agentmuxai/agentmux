@@ -1260,10 +1260,10 @@ pub const MCP_JSON_WRITE_LOCK: &str = ".claude/.agentmux-mcp-json.lock";
 ///   overwritten — the same "never overwrite a stranger's file" rule
 ///   [`write_claude_md_respecting_ownership`] follows. Claude Code couldn't
 ///   parse such a file either.
-/// - **Owner-only.** The file carries the agent's jekt signing material
-///   (`inject_jekt_signing_keys_into_mcp_json`), so it is written `0600` on
-///   Unix, via a temp file renamed into place so it is never briefly visible
-///   with the default mode.
+/// - **Owner-only.** The file holds the agent's id and channel and no signing
+///   value (`inject_jekt_signing_keys_into_mcp_json`), and is still written
+///   `0600` on Unix, via a temp file renamed into place so it is never briefly
+///   visible with the default mode.
 /// - **One launch at a time per directory.** `.mcp.json` and its manifest
 ///   must describe the same launch, or a server AgentMux wrote gets mistaken
 ///   for the user's and is never removed. Neither call site serializes by
@@ -1273,10 +1273,10 @@ pub const MCP_JSON_WRITE_LOCK: &str = ".claude/.agentmux-mcp-json.lock";
 ///   two AgentMux instances pointed at one project are serialized too; it is
 ///   released when the handle drops, including on error or panic.
 ///
-/// Not addressed here: the signing material being in this file at all
-/// (the identity plan's M4d/M5 move it out — see
-/// `SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md` §6.5), and a
-/// user's project not git-ignoring `.mcp.json`.
+/// No signing value is written here: the agent's MCP server asks srv for its
+/// keys, and a start removes any an older launch left (`mcp_json_identity`).
+/// Not addressed here: a user's project not git-ignoring `.mcp.json`.
+///
 pub fn write_mcp_json_respecting_user_servers(
     base_path: &std::path::Path,
     generated_content: &str,

@@ -215,7 +215,7 @@ pub(crate) fn memory_write_impl<'o>(
     let version_agent_id = owner.owner_id(&state.mstore)
         .map_err(|e| format!("memory.write: {e}"))?;
     let (source, detail) = match &provenance {
-        Some(p) => (p.source, p.detail),
+        Some(p) => (crate::backend::storage::agent_native_memory_versions::source_for_caller(p.source), p.detail),
         None => ("agent_inferred", "{}"),
     };
     if let Err(e) = state.id_store.agent_native_memory_version_insert(&version_agent_id, filename, content, source, detail, "") {

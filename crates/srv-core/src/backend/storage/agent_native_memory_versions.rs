@@ -66,6 +66,22 @@ pub struct NativeMemoryVersionSummary {
 
 use agentmux_common::time::now_ms;
 
+/// The `source` labels only srv assigns to a version: a revert, a change found on disk that no AgentMux write made, and
+/// a dream's. A caller of a write (an agent's tool, the HTTP route, a window) cannot name one of them for its own write.
+pub const SRV_ONLY_SOURCES: [&str; 3] = ["dream", "revert", "external_fs_write"];
+
+/// The `source` a write is recorded under when its caller named `claimed`: the label as given, except that one only srv
+/// assigns (`SRV_ONLY_SOURCES`, compared without case or surrounding space) is recorded as `agent_inferred`, the label of
+/// a write with no provenance.
+pub fn source_for_caller(claimed: &str) -> &str {
+    let key = claimed.trim();
+    if SRV_ONLY_SOURCES.iter().any(|reserved| key.eq_ignore_ascii_case(reserved)) {
+        "agent_inferred"
+    } else {
+        claimed
+    }
+}
+
 /// SHA-256 hex digest of a memory file's content — used both to populate
 /// `content_hash` on insert and, later, by §4.5 drift detection to compare
 /// a live file's current hash against the last recorded version without
@@ -534,6 +550,16 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_only_srv_assigns_is_not_recorded_for_a_caller() {
+        for claimed in ["dream", "Dream", " DREAM ", "revert", "REVERT", "external_fs_write", "External_FS_Write	"] {
+            assert_eq!(source_for_caller(claimed), "agent_inferred", "{claimed:?}");
+        }
+        for claimed in ["human", "jekt", "agent_inferred", "dreamy", "revert_x", "", "a person"] {
+            assert_eq!(source_for_caller(claimed), claimed, "{claimed:?}");
+        }
+    }
 
     fn shared_store() -> Store {
         Store::open_shared(std::path::Path::new(":memory:")).unwrap()
