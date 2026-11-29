@@ -347,7 +347,7 @@ pub fn open_floating_pane_window(
                 },
             },
         );
-
+        crate::ui_tasks::floater_focus::note_cold_inactive(&window_label, parsed.activate);
         crate::ui_tasks::post_create_window(
             state,
             &url,
