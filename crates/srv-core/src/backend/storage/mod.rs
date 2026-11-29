@@ -21,6 +21,7 @@ pub mod wan_identity;
 pub mod agent_native_memory;
 pub mod agent_native_memory_versions;
 pub mod jekt_held;
+pub mod dreams;
 pub mod job_cloud;
 pub mod job_events;
 pub mod job_incidents;
