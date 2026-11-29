@@ -1,5 +1,25 @@
 # AgentMux Version History
 
+## 0.60.47 — 2026-11-29
+
+- The "Earlier conversations preserved" row label follows the theme colour, so it reads in the light theme
+- The command palette opens, closes and runs a command after the frame that shows it: no forced layout in the key's task, no entry animation, and a guard with a timing line for each open
+- model gateway: a refused request says whether it carried no credential, another credential, or a gateway token this srv does not hold
+- Recovery after a kill between the catch-up and the deletion of a block's fallback live file does not replay the fragments already copied to the shared one
+- On Linux an agent's floating pane gives the foreground back after the window manager re-asserts it, and never hands it to another watched floater
+- history: the provider session files of a deleted agent are removed within the hour, not after the idle limit (behind history:sessionfilesweep, off by default)
+- Windows service: agentmux service update, doctor lines, Windows Event Log entries, agentmux uninstall refusal, and install.ps1 says the update command
+- history: provider session files that no segment log names are proved against the store and ended when exactly one agent's zones hold their lines (behind history:sessionfilesweep, off by default)
+- The Discord bridge sends the WebSocket handshake headers, so it can connect to the Gateway; run_session is split into small handlers
+- An agent can open a background browser session (Browser open with visible: false), list its browser panes, and show a session to the person
+- Chrome zoom is faster with many window tabs open: the pane headers and the status bar are fitted by one frame callback after a step, and window tabs that are not shown skip layout while it steps
+- Dragging a tab or a floating pane over a window: the pane tab bar flashes only when the pointer is on it, a pane body docks only through its four side guides, a floater shows the landing guides at once and turns see-through over a drop
+- Windows service: a Windows-runner check that installs the service, uses it, updates it and removes it
+- history: the compact-form upgrade keeps a line that is not UTF-8 as it is, cuts a very long stretch with no turn boundary where no reply is in flight, plans legacy zones in a dry run, and reports kept fragments by cause (behind history:compactmigrate, off by default)
+- Windows service: it restarts when it was installed by the built-in Administrator account, and its own errors go to server.log
+- The page's websocket cost lines name the 40 to 200 ms messages too: a one-minute window is written from 100 ms of handling and a slow message from 40 ms.
+- A singleton tile in a fresh pane now moves the open pane here from any tab of the window, stacked or minimized too, with its state kept
+
 ## 0.60.46 — 2026-11-28
 
 - A container agent holds its own copy of its account's sign-in, never the account's file: a refresh in one container reaches the account and the other containers' copies in the same step, and a copy the account has moved on from is replaced at once.
