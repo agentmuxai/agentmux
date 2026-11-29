@@ -4,12 +4,10 @@
 import { getApi } from "@/store/global";
 import { isWindows } from "@/util/platformutil";
 import { fireAndForget } from "@/util/util";
+import { createFloaterFade, createHeaderFlash, createHeldTarget } from "./redock-ghost-state";
 
 /** DropDirection.Center: the floater joins the hovered pane's tabs (types.ts; the host's `dir` 8). */
 const CENTER = 8;
-
-/** How see-through the dragged floater is while a drop is shown under it, so the guide or the header's flash shows through. */
-const FLOATER_FADE = 0.45;
 
 /**
  * Subscribe to the host's `floating-redock:hover-state` event so this window shows where a floater would land
@@ -36,52 +34,26 @@ export function installFloatingRedockHoverListener(): void {
 
     // The layout this window is showing the drop in, while it is.
     let placing: import("@/layout/lib/layoutModel").LayoutModel | null = null;
-    // The header of the pane the floater would join, flashing.
-    let joinHeader: HTMLElement | null = null;
-    // The target the host holds for this window: only while a guide is under the pointer.
-    let storedKey: string | null = null;
-
-    const store = (blockId: string | null, dir: number | null) => {
-        const key = blockId == null ? null : `${blockId}:${dir}`;
-        // This runs on every preview sample: an IPC per heartbeat for a target already held, or to clear one
-        // that was never set, would be pure waste.
-        if (key === storedKey) return;
-        storedKey = key;
-        // Clear the stored ghost state for this window so a stale direction cannot bleed into the next drop.
-        fireAndForget(async () => {
-            await getApi().windows.setFloatingRedockTarget(myLabel, blockId, dir);
-        });
-    };
-    // The floater whose window this window has faded, while it is: it stands over the drop it shows.
-    let fadedFloater: string | null = null;
-    const fade = (floater: string | null) => {
-        if (floater === fadedFloater) return;
-        const prev = fadedFloater;
-        fadedFloater = floater;
-        const set = (label: string, opacity: number) =>
-            fireAndForget(async () => {
-                await getApi().setWindowOpacity(label, opacity);
-            });
-        if (prev) set(prev, 1);
-        if (floater) set(floater, FLOATER_FADE);
-    };
-    const unflashJoin = () => {
-        joinHeader?.classList.remove("pane-header--foreign-hover");
-        joinHeader = null;
-    };
+    const store = createHeldTarget(myLabel);
+    const fade = createFloaterFade(myLabel);
+    const flash = createHeaderFlash();
 
     fireAndForget(async () => {
         const { getLayoutModelForStaticTab } = await import("@/layout/index");
         const { beginPillPlacement, endPillPlacement, followPill } = await import("@/layout/lib/pillPlacement");
         const { pillDragIn } = await import("@/layout/lib/pillDragState");
 
-        const takeDown = () => {
-            unflashJoin();
+        // Nothing of the layout's is shown any more; the target the host holds is left as it is.
+        const leave = () => {
+            flash.off();
             fade(null);
             if (placing) {
                 endPillPlacement(placing);
                 placing = null;
             }
+        };
+        const takeDown = () => {
+            leave();
             store(null, null);
         };
 
@@ -110,7 +82,7 @@ export function installFloatingRedockHoverListener(): void {
             }
             // A window with no pane has no guide to show: the floater docks into it whole.
             if (!model.treeState.rootNode) {
-                takeDown();
+                leave();
                 store("", CENTER);
                 return;
             }
@@ -134,7 +106,7 @@ export function installFloatingRedockHoverListener(): void {
             const pill = pillDragIn(model);
             if (pill) {
                 // A place zone: the drop shown is the one a release makes.
-                unflashJoin();
+                flash.off();
                 placing = model;
                 const armedDrop = pill.armed;
                 const leaf = armedDrop && model.leafs().find((l) => l.id === armedDrop.targetId);
@@ -167,11 +139,7 @@ export function installFloatingRedockHoverListener(): void {
                 takeDown();
                 return;
             }
-            if (header !== joinHeader) {
-                unflashJoin();
-                header?.classList.add("pane-header--foreign-hover");
-                joinHeader = header;
-            }
+            flash.on(header, band.width * band.height);
             store(blockId, CENTER);
             // The header's flash is under the floater's own header: let it show through.
             fade(payload.source_label ?? null);

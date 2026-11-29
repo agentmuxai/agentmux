@@ -158,6 +158,7 @@ function desktopOnlyApi() {
                 "updateFloatingRedockHover",
                 "clearFloatingRedockHover",
                 "setFloatingRedockTarget",
+                "setFloaterFade",
                 "poolWindowReady",
                 "panePoolWindowReady",
                 "resolveWindowAtCursor"

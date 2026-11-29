@@ -477,6 +477,8 @@ pub fn clear_floating_redock_hover(
     state: &Arc<AppState>,
     _args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    // The drag is over: no floater stays see-through for a drop that is gone.
+    apply_floater_opacities(state, |fades| fades.restore_all());
     // Always emit, even if no prior hover was active. The frontend
     // listener uses target_label=null as a teardown sentinel and
     // removing a non-existent placeholder is a cheap no-op; emitting
@@ -488,6 +490,40 @@ pub fn clear_floating_redock_hover(
         "floating-redock:hover-state",
         &serde_json::json!({ "target_label": serde_json::Value::Null }),
     );
+    Ok(serde_json::Value::Null)
+}
+
+/// Apply what `step` asks of the floaters' fades, one at a time with the fades held, so two windows' requests for
+/// the same floater are applied in the order the host took them.
+fn apply_floater_opacities(
+    state: &Arc<AppState>,
+    step: impl FnOnce(&mut crate::state::FloaterFades) -> Vec<(String, f32)>,
+) {
+    let mut fades = state.floater_fades.lock();
+    for (label, opacity) in step(&mut fades) {
+        if let Err(e) = super::set_window_opacity(state, &serde_json::json!({ "label": label, "opacity": opacity })) {
+            tracing::warn!("[floating-redock] could not set the floater's opacity to {opacity}: {e}");
+        }
+    }
+}
+
+/// A window shows (or no longer shows) a drop under a dragged floater: the floater is made see-through for it, and
+/// given back what it had after. Args: `{ "floater_label": string, "window_label": string, "faded": bool }`.
+pub fn set_floater_fade(
+    state: &Arc<AppState>,
+    args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let text = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let (floater, owner) = (text("floater_label"), text("window_label"));
+    if floater.is_empty() || owner.is_empty() {
+        return Err("set_floater_fade: floater_label and window_label are required".into());
+    }
+    let faded = args.get("faded").and_then(|v| v.as_bool()).unwrap_or(false);
+    let current = state.host_state.lock().window_opacities.get(&floater).copied();
+    apply_floater_opacities(state, |fades| {
+        let step = if faded { fades.fade(&floater, &owner, current) } else { fades.restore(&floater, &owner) };
+        step.map(|opacity| (floater.clone(), opacity)).into_iter().collect()
+    });
     Ok(serde_json::Value::Null)
 }
 
