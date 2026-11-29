@@ -297,21 +297,24 @@ fn collect_garbage(state: &Arc<AppState>, label: &str) {
     });
 }
 
+/// The window to collect in now, marked as collected. It is marked before the collection, so a window that can't be
+/// reached is not retried every minute, but only when the governor is on and no native dialog is open: a skipped
+/// attempt must not use up the one collection a window that can be seen gets until it is used again.
+fn claim_tidy(governor: &Mutex<Governor>, limits: &Limits, samples: &[Sample], now: Instant, enabled: impl Fn() -> bool) -> Option<String> {
+    let label = pick_tidy(now, samples, &governor.lock().unwrap().tracks, limits)?;
+    if !enabled() {
+        return None;
+    }
+    if let Some(t) = governor.lock().unwrap().tracks.get_mut(&label) {
+        t.last_tidy = Some(now);
+    }
+    Some(label)
+}
+
 /// Collect garbage in the quiet window `pick_tidy` names, once per `tidy_every`. No reload: the page keeps
 /// everything, and the collection frees what closed previews left detached.
 fn tidy(state: &Arc<AppState>, limits: &Limits, samples: &[Sample], now: Instant, enabled: impl Fn() -> bool) {
-    let label = {
-        let mut g = GOVERNOR.lock().unwrap();
-        let Some(label) = pick_tidy(now, samples, &g.tracks, limits) else { return };
-        // Marked before the collection, so a window that can't be reached is not retried every minute.
-        if let Some(t) = g.tracks.get_mut(&label) {
-            t.last_tidy = Some(now);
-        }
-        label
-    };
-    if !enabled() {
-        return;
-    }
+    let Some(label) = claim_tidy(&GOVERNOR, limits, samples, now, enabled) else { return };
     let sample = samples.iter().find(|s| s.label == label);
     let before = sample.and_then(|s| s.mb);
     let minimized = sample.is_some_and(|s| s.minimized);
@@ -514,6 +517,17 @@ mod tests {
         assert_eq!(pick_tidy(later, &[sample("main", 900)], &done, &Limits::SPEC), None, "still the same stretch, 30 min on");
         let used_since = one("main", Track { last_tidy: Some(n - 15 * MIN), ..track(n, 11 * MIN) });
         assert_eq!(pick_tidy(n, &[sample("main", 900)], &used_since, &Limits::SPEC).as_deref(), Some("main"), "used after the last one, quiet again");
+    }
+
+    #[test]
+    fn a_skipped_collection_does_not_use_up_the_one_a_window_in_view_gets() {
+        let n = now();
+        let gov = Mutex::new(Governor { tracks: one("main", track(n, 11 * MIN)), last_any_request: None });
+        let samples = [sample("main", 900)];
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n, || false), None, "recycling off or a dialog open");
+        assert_eq!(gov.lock().unwrap().tracks["main"].last_tidy, None, "nothing marked");
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n + MIN, || true).as_deref(), Some("main"), "on again: collected");
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n + 2 * MIN, || true), None, "and then not again");
     }
 
     #[test]
