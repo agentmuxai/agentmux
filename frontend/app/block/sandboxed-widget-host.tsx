@@ -14,7 +14,7 @@
  * granted permissions (and again by srv for what reaches srv).
  */
 
-import { createEffect, createSignal, on, Show } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, Show } from "solid-js";
 import { getPaneScope } from "@/app/backdrop/scope";
 import { Button } from "@/app/element/ui";
 import { createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
@@ -67,6 +67,47 @@ function followTheme(blockId: string, send: () => void): MutationObserver {
     return observer;
 }
 
+/** Frames that were taken out of the document and put back (a magnify or a move re-parents the pane): a browser reloads such a frame. */
+const movedFrames = new WeakSet<HTMLIFrameElement>();
+const watchedFrames = new Set<HTMLIFrameElement>();
+let frameWatcher: MutationObserver | null = null;
+
+/** Marks each watched frame that leaves the document (itself, or inside what was removed) until its next load. Returns the stop. */
+function watchFrame(el: HTMLIFrameElement): () => void {
+    watchedFrames.add(el);
+    frameWatcher ??= new MutationObserver((records) => {
+        for (const r of records)
+            for (const n of r.removedNodes) for (const f of watchedFrames) if (n === f || (n instanceof Element && n.contains(f))) movedFrames.add(f);
+    });
+    frameWatcher.observe(document.documentElement, { childList: true, subtree: true });
+    return () => {
+        watchedFrames.delete(el);
+        movedFrames.delete(el);
+        if (watchedFrames.size === 0) {
+            frameWatcher?.disconnect();
+            frameWatcher = null;
+        }
+    };
+}
+
+/**
+ * Calls `first` on a frame's first load, and again after a load that follows the frame being taken out of the document and
+ * put back (a magnify or a move re-parents the pane, and the browser reloads the frame from the pane's own address: a quiet
+ * restart on a new session). Any other later load is `again`: the widget has gone somewhere else, which stops it, so the port
+ * is not handed to a page that is not its own. The pane's view mounting again builds a new frame, whose first load is `first`.
+ */
+function onFrameLoads(el: HTMLIFrameElement, first: () => void, again: () => void): void {
+    let loads = 0;
+    onCleanup(watchFrame(el));
+    el.addEventListener("load", () => {
+        loads++;
+        // The marker is consumed on every load, the first included, so a move before the first load cannot excuse a later one.
+        const moved = movedFrames.delete(el);
+        if (loads === 1 || moved) first();
+        else again();
+    });
+}
+
 function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, ctx: PaneTabHostContext): PaneTabInstance {
     const [title, setTitle] = createSignal<{ text: string; icon?: string } | null>(null);
     const [actions, setActions] = createSignal<{ id: string; icon: string; title: string }[]>([]);
@@ -77,7 +118,6 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
 
     let port: MessagePort | null = null;
     let iframe: HTMLIFrameElement | null = null;
-    let loads = 0;
     let disposed = false;
     // One per session: a request still running when the widget restarts
     // finishes against its own session's state and port, never the new one's.
@@ -168,12 +208,13 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
 
     const restart = () => {
         closePort();
-        loads = 0;
         setFailure(null);
         setGeneration((g) => g + 1);
     };
 
+    // A new session on the frame that just loaded: a previous frame's port and state are closed first.
     const connect = () => {
+        closePort();
         const started = generation();
         const channel = new MessageChannel();
         const own = channel.port1;
@@ -204,7 +245,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
         own.start();
         iframe!.contentWindow?.postMessage({ type: "agentmux:connect", protocols: [PROTOCOL] }, "*", [channel.port2]);
         setTimeout(() => {
-            if (!state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
+            if (state === session && !state.ready && port && !disposed && generation() === started) stop(`${pkg.name} didn't start (no hello within ${HELLO_TIMEOUT_MS / 1000} s).`);
         }, HELLO_TIMEOUT_MS);
     };
 
@@ -262,11 +303,7 @@ function createSandboxedInstance(pkg: WidgetPackageInfo, pane: WidgetPaneInfo, c
                         src={src()}
                     />
                 ) as HTMLIFrameElement;
-                el.addEventListener("load", () => {
-                    loads++;
-                    if (loads === 1) connect();
-                    else stop(`${pkg.name} left its page and was stopped.`);
-                });
+                onFrameLoads(el, connect, () => stop(`${pkg.name} left its page and was stopped.`));
                 iframe = el;
                 return el;
             };

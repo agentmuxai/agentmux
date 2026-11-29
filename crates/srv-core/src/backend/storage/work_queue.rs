@@ -596,12 +596,13 @@ impl Store {
         // row that has already exhausted its attempts back into the pool for
         // one more doomed round-trip.
         // A task that ran out of claims because its holder was not running, but whose work merged, is not a failure:
-        // held, with the reason on the card.
+        // held, with the reason on the card. One attempt is added, never taken back (the attempt number fences a claim's own calls), so lifting the hold lets someone claim it again.
         conn.execute(
             &format!(
                 "UPDATE db_work_queue
                     SET state = '{held}', claimed_by = '', claimed_by_uid = '', claim_expires = NULL,
                         result = CASE WHEN result = '' THEN '{why}' ELSE result END,
+                        max_attempts = MAX(max_attempts, attempts + 1),
                         updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
                     AND claim_expires <= ?1 AND attempts >= max_attempts

@@ -342,7 +342,13 @@ const gitResolved = {
     resolvedVersion: "2.47.1",
 };
 
+// The free sign-up guide shows how long ago it was checked, and says so in days once it is over 30 days old. The
+// snapshots were recorded on the day it was checked, so the clock is held there (only Date: timers stay real).
+const SNAPSHOT_DAY = new Date("2026-10-29T12:00:00Z");
+
 beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SNAPSHOT_DAY);
     T.length = 0;
     seen.clear();
     formCalls.log.length = 0;
@@ -371,6 +377,7 @@ beforeEach(() => {
     }) as any);
 });
 afterEach(() => {
+    vi.useRealTimers();
     cleanup();
     vi.clearAllMocks();
     resetInstallDetailsPrefs();
