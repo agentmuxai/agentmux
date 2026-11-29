@@ -85,6 +85,10 @@ pub struct OpenFloatingPaneArgs {
     /// SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md §2.4.
     #[serde(default)]
     pub activate: Option<bool>,
+    /// A background browser session's window: kept where it is asked to be, above every display, so it is not
+    /// pulled into a monitor's work area (SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md).
+    #[serde(default)]
+    pub background: Option<bool>,
 }
 
 /// Keep a floater on the monitor its release point is on: its rect (physical pixels) is pulled inside that
@@ -92,6 +96,9 @@ pub struct OpenFloatingPaneArgs {
 /// Torn-off window tabs get the same clamp in `promote_pool_window`.
 #[cfg(target_os = "windows")]
 fn clamp_to_work_area(args: OpenFloatingPaneArgs) -> OpenFloatingPaneArgs {
+    if args.background == Some(true) {
+        return args;
+    }
     let Some((wa_x, wa_y, wa_w, wa_h)) = crate::app::get_monitor_work_area_physical(args.x, args.y) else {
         return args;
     };
@@ -109,8 +116,9 @@ fn parse_args(args: &serde_json::Value) -> Result<OpenFloatingPaneArgs, String> 
 #[cfg(target_os = "windows")]
 fn at_the_picture(args: OpenFloatingPaneArgs) -> OpenFloatingPaneArgs {
     match super::live_follow::landing() {
-        Some((x, y)) => OpenFloatingPaneArgs { x, y, ..args },
-        None => args,
+        // A background session stays where it was asked to be: above every display.
+        Some((x, y)) if args.background != Some(true) => OpenFloatingPaneArgs { x, y, ..args },
+        _ => args,
     }
 }
 

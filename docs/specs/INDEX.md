@@ -209,6 +209,12 @@ partial list.
 |---|---|---|---|---|
 | [`SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20`](SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20.md) | Spec: a message carries the runtime of the agent that wrote it | active | 2026-11-20 |  |
 
+### browser panes
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28`](SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md) | Spec: Background browser sessions: an agent drives a browser with no visible pane, with full-page and canvas access and the same approvals | active | 2026-11-28 |  |
+
 ### compaction
 
 | Spec | Title | Status | Date | Replaces / replaced by |

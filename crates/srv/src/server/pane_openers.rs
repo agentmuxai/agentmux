@@ -37,6 +37,13 @@ struct Entry {
     /// When it was opened, in Unix milliseconds (0 for a record from before this was kept).
     #[serde(default)]
     at_ms: u64,
+    /// A background browser session: a floating window kept off every screen
+    /// (docs/specs/SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md).
+    #[serde(default)]
+    background: bool,
+    /// The agent's own pane that opened a background session: where the strip that tells the person of it is shown.
+    #[serde(default)]
+    from_block: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +78,65 @@ fn stamp() -> u64 {
 
 /// Record `agent` as the opener of `block_id`; `floating` says it opened as a floating window.
 pub(crate) fn record(block_id: &str, agent: &str, floating: bool) {
-    lock().insert(block_id.to_string(), Entry { agent: agent.to_string(), floating, at_ms: stamp() });
+    lock().insert(block_id.to_string(), Entry { agent: agent.to_string(), floating, at_ms: stamp(), background: false, from_block: None });
+    crate::server::browser_owner::changed().notify_one();
+}
+
+/// Record `agent` as the opener of `block_id`, a floating window: a background session when `background`, opened from
+/// the agent's pane `from` (where the person is told of it).
+pub(crate) fn record_floating(block_id: &str, agent: &str, background: bool, from: Option<&str>) {
+    match background {
+        true => record_background(block_id, agent),
+        false => record(block_id, agent, true),
+    }
+    if let Some(e) = lock().get_mut(block_id).filter(|e| e.background) {
+        e.from_block = from.map(str::to_string);
+        crate::server::browser_owner::changed().notify_one();
+    }
+}
+
+/// The background sessions of each agent pane that opened one: the pane, and its sessions sorted.
+pub(crate) fn background_by_block() -> BTreeMap<String, Vec<String>> {
+    let mut by_block: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (pane, e) in lock().iter().filter(|(_, e)| e.background) {
+        if let Some(from) = &e.from_block {
+            by_block.entry(from.clone()).or_default().push(pane.clone());
+        }
+    }
+    by_block
+}
+
+/// Record `agent` as the opener of `block_id`, a background browser session.
+pub(crate) fn record_background(block_id: &str, agent: &str) {
+    lock().insert(block_id.to_string(), Entry { agent: agent.to_string(), floating: true, at_ms: stamp(), background: true, from_block: None });
+    crate::server::browser_owner::changed().notify_one();
+}
+
+/// The background sessions `agent` has open, sorted.
+pub(crate) fn background_of(agent: &str) -> Vec<String> {
+    lock().iter().filter(|(_, e)| e.background && e.agent.eq_ignore_ascii_case(agent)).map(|(b, _)| b.clone()).collect()
+}
+
+/// Every pane `agent` opened, sorted: the block, whether it is a floating window, whether it is a background session.
+pub(crate) fn opened_by_agent(agent: &str) -> Vec<(String, bool, bool)> {
+    lock().iter().filter(|(_, e)| e.agent.eq_ignore_ascii_case(agent)).map(|(b, e)| (b.clone(), e.floating, e.background)).collect()
+}
+
+/// Every background session, whoever opened it.
+pub(crate) fn all_background() -> Vec<String> {
+    lock().iter().filter(|(_, e)| e.background).map(|(b, _)| b.clone()).collect()
+}
+
+/// Whether `block_id` is a background session.
+pub(crate) fn is_background(block_id: &str) -> bool {
+    lock().get(block_id).is_some_and(|e| e.background)
+}
+
+/// A background session shown: it is a floating pane like any other from now on.
+pub(crate) fn clear_background(block_id: &str) {
+    if let Some(e) = lock().get_mut(block_id) {
+        e.background = false;
+    }
     crate::server::browser_owner::changed().notify_one();
 }
 
@@ -110,7 +175,7 @@ pub(crate) fn docked_of(agent: &str) -> Vec<String> {
 
 /// The panes `agent` opened that are floating windows now, sorted.
 pub(crate) fn floaters_of(agent: &str) -> Vec<String> {
-    lock().iter().filter(|(_, e)| e.floating && e.agent.eq_ignore_ascii_case(agent)).map(|(b, _)| b.clone()).collect()
+    lock().iter().filter(|(_, e)| e.floating && !e.background && e.agent.eq_ignore_ascii_case(agent)).map(|(b, _)| b.clone()).collect()
 }
 
 /// Whether `block_id` is a floating window an agent opened (a pane docked later is not).
@@ -176,7 +241,7 @@ mod tests {
     use super::*;
 
     fn entry(agent: &str, floating: bool) -> Entry {
-        Entry { agent: agent.to_string(), floating, at_ms: 0 }
+        Entry { agent: agent.to_string(), floating, at_ms: 0, background: false, from_block: None }
     }
 
     #[test]

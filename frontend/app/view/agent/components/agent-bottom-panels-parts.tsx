@@ -30,6 +30,7 @@ import { ApiRetryRow } from "./ApiRetryRow";
 import { AgentQuestionPanel } from "./AgentQuestionPanel";
 import { AgentSessionNotices } from "./AgentSessionNotices";
 import { AgentStoppedBanner } from "./AgentStoppedBanner";
+import { BackgroundSessionsStrip } from "./BackgroundSessionsStrip";
 import { ForkProviderFallbackBanner } from "./ForkProviderFallbackBanner";
 import { HistoryLoadFailedBanner } from "./HistoryLoadFailedBanner";
 import { PaneRow } from "./PaneRow";
@@ -203,6 +204,8 @@ export function ActivityDockRow(part: Part): JSX.Element {
     const { p } = part;
     return (
         <>
+            {/* The pages the agent has open with no window: said before anything else here. */}
+            <BackgroundSessionsStrip meta={() => p.block()?.meta} />
             {/* Pinned activity dock — long-running shells (and later crons /
                 subagents) sit just above the composer so task status is adjacent
                 to where the user's attention already is. Moved from the top per

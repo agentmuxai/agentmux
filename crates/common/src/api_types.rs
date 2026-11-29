@@ -1179,6 +1179,9 @@ pub struct UiBrowserOpenRequest {
     /// Open as a floating window instead of below the caller's pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floating: Option<bool>,
+    /// `false`: a background session, a window kept off every screen (SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
     /// With `floating`: its size and place. A floating browser with none is 1040 x 760, flush right.
     #[serde(flatten)]
     pub place: PlaceArgs,

@@ -22,6 +22,7 @@ mod browser_locate;
 mod browser_open;
 mod browser_tool;
 mod browser_waiting;
+mod browser_sessions;
 mod browser_zoom;
 mod cron;
 mod desktop;
@@ -154,6 +155,8 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestBypass", "Browser with action \"request_auto_approve\""),
     ("BrowserEndBypass", "Browser with action \"stop_auto_approve\""),
     ("BrowserLog", "Browser with action \"log\""),
+    ("BrowserList", "Browser with action \"list\""),
+    ("BrowserShow", "Browser with action \"show\""),
     ("BrowserClose", "Browser with action \"close\""),
     ("BrowserNavigate", "Browser with action \"navigate\""),
     ("BrowserBack", "Browser with action \"back\""),

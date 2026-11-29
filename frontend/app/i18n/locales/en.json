@@ -3550,5 +3550,9 @@
     "browserNav.homePageError": "Home page: {{error}}",
     "browserNav.bookmarks": "Bookmarks",
     "browserNav.address": "Address",
-    "browserNav.addressPlaceholder": "Enter URL or search..."
+    "browserNav.addressPlaceholder": "Enter URL or search...",
+    "bgSessions.heading": "Browsing in the background, with no window on your screen:",
+    "bgSessions.show": "Show",
+    "bgSessions.showTitle": "Bring this page into view on the right of your screen",
+    "bgSessions.failed": "Could not show the page: {{why}}"
 }

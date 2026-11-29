@@ -88,6 +88,7 @@ import type { BookmarksResult } from "@/types/rpc/BookmarksResult";
 import type { BrowserGrantsResult } from "@/types/rpc/BrowserGrantsResult";
 import type { BrowserPauseAll } from "@/types/rpc/BrowserPauseAll";
 import type { BrowserProfilesResult } from "@/types/rpc/BrowserProfilesResult";
+import type { BrowserSessionShowResult } from "@/types/rpc/BrowserSessionShowResult";
 import type { BuildSlotView } from "@/types/rpc/BuildSlotView";
 import type { Bundle } from "@/types/rpc/Bundle";
 import type { BundleImportCommitResponse } from "@/types/rpc/BundleImportCommitResponse";
@@ -156,6 +157,7 @@ import type { CommandBrowserProfileCreateData } from "@/types/rpc/CommandBrowser
 import type { CommandBrowserProfileDeleteData } from "@/types/rpc/CommandBrowserProfileDeleteData";
 import type { CommandBrowserProfileUpdateData } from "@/types/rpc/CommandBrowserProfileUpdateData";
 import type { CommandBrowserProfilesListData } from "@/types/rpc/CommandBrowserProfilesListData";
+import type { CommandBrowserSessionShowData } from "@/types/rpc/CommandBrowserSessionShowData";
 import type { CommandBrowserSigninFillData } from "@/types/rpc/CommandBrowserSigninFillData";
 import type { CommandBrowserSigninListCloseData } from "@/types/rpc/CommandBrowserSigninListCloseData";
 import type { CommandBrowserSigninOfferAnswerData } from "@/types/rpc/CommandBrowserSigninOfferAnswerData";
@@ -2320,6 +2322,14 @@ export const GeneratedApi = {
   // command "operator.challenge"
   OperatorChallengeCommand(client: RpcClient, opts?: RpcOpts): Promise<OperatorChallengeResult> {
     return client.rpcCall("operator.challenge", {}, opts);
+  },
+  // command "browser.session.show"
+  BrowserSessionShowCommand(
+    client: RpcClient,
+    data: CommandBrowserSessionShowData,
+    opts?: RpcOpts
+  ): Promise<BrowserSessionShowResult> {
+    return client.rpcCall("browser.session.show", data, opts);
   },
   // command "pane.confirm.decide"
   PaneConfirmDecideCommand(
