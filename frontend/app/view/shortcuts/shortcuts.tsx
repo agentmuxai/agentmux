@@ -228,11 +228,11 @@ export class ShortcutsViewModel {
     }
 
     /**
-     * A tile for a singleton view (Memory, Connectors...) whose pane is already open in this tab moves that pane here
-     * (move-singleton-here.ts) and this pane closes. A pane that cannot move (in another tab, or sharing a stack of
-     * in-pane tabs) is brought back where it is, as the widget bar does, and this pane closes: it was a question and has
-     * been answered. `forceNew` (Shift) opens a new pane in this one's place instead, and so does a singleton that is
-     * not open.
+     * A tile for a singleton view (Memory, Connectors...) whose pane is already open in this window moves that pane
+     * here, from any of its tabs, stacked or minimized too (move-singleton-here.ts), and this pane closes. A pane that
+     * could not be moved is brought back where it is, as the widget bar does, and this pane closes: it was a question
+     * and has been answered. `forceNew` (Shift) opens a new pane in this one's place instead, and so does a singleton
+     * that is not open.
      */
     async handleWidgetSelect(widget: WidgetConfigType, opts: { forceNew?: boolean } = {}) {
         if (this.isParentWidget(widget)) {
