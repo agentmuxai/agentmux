@@ -363,3 +363,80 @@ fn a_reply_cut_off_in_the_copy_is_recovered_at_the_time_of_its_last_fragment() {
     let archives = s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap();
     assert_eq!(tsidx(&s.global, &archives[0]), format!("{{\"off\":0,\"ms\":{}}}\n", T[2]));
 }
+
+fn typed(text: &str) -> String {
+    format!("{}\n", serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }))
+}
+
+fn answered(session: &str, text: &str) -> String {
+    format!(
+        "{}\n",
+        serde_json::json!({ "type": "assistant", "session_id": session, "message": { "role": "assistant", "content": [{ "type": "text", "text": text }] } })
+    )
+}
+
+fn archive_zones(s: &Stores) -> Vec<String> {
+    s.global.zone_ids_with_prefix(&format!("agent:{DEF}:archive:")).unwrap()
+}
+
+#[test]
+fn a_recovered_message_with_no_session_id_stays_in_the_session_that_answered_it() {
+    use crate::backend::history::record::AgentRecords;
+    let s = stores();
+    let (q1, a1, q2, a2) = (typed("first question"), answered("s1", "first answer"), typed("second question"), answered("s1", "second answer"));
+    put(&s.own, BLOCK, &format!("{q1}{a1}{q2}{a2}"));
+    put(&s.global, &agent_current_zone(DEF), &format!("{a1}{a2}"));
+    let report = reconcile(&s, opts());
+    assert_eq!((report.outcome.clone(), report.missing, report.placed), (Outcome::Deleted, 2, Placed::Recovered), "{report:?}");
+    let archives = archive_zones(&s);
+    assert_eq!(text(&s.global, &archives[0]), format!("{q1}{q2}"), "the answers are in the store already: not repeated");
+    let (sessions, problems) = AgentRecords::new(Some(s.global.clone())).sessions_of(DEF);
+    assert!(problems.is_empty(), "{problems:?}");
+    let session = sessions.iter().find(|x| x.session_id == "s1").expect("the session");
+    let size = s.global.stat(&archives[0], OUTPUT_FILE).unwrap().unwrap().size;
+    assert!(session.ranges.contains(&(archives[0].clone(), 0, size)), "{:?}", session.ranges);
+}
+
+#[test]
+fn lines_the_record_reader_can_place_are_one_archive_with_no_owner_file() {
+    let s = stores();
+    let (q, a) = (typed("a question"), answered("s1", "its answer"));
+    put(&s.own, BLOCK, &format!("{q}{a}"));
+    put(&s.global, &agent_current_zone(DEF), &line(0));
+    reconcile(&s, opts());
+    let archives = archive_zones(&s);
+    assert_eq!((archives.len(), text(&s.global, &archives[0])), (1, format!("{q}{a}")));
+    assert!(s.global.stat(&archives[0], crate::backend::agent_session::OWNER_FILE).unwrap().is_none());
+}
+
+#[test]
+fn messages_of_two_sessions_are_recovered_into_one_archive_each() {
+    let s = stores();
+    let (q1, a1, q2, a2) = (typed("one"), answered("s1", "uno"), typed("two"), answered("s2", "dos"));
+    put(&s.own, BLOCK, &format!("{q1}{a1}{q2}{a2}"));
+    put(&s.global, &agent_current_zone(DEF), &format!("{a1}{a2}"));
+    reconcile(&s, opts());
+    let mut held: Vec<String> = archive_zones(&s).iter().map(|z| text(&s.global, z)).collect();
+    held.sort();
+    let mut want = vec![q1, q2];
+    want.sort();
+    assert_eq!(held, want);
+}
+
+#[test]
+fn an_agent_gaining_a_conversation_before_the_copy_is_placed_is_not_seeded() {
+    let s = stores();
+    put(&s.global, &crate::backend::agent_session::zone_naming::agent_archive_zone(DEF, 5), &line(0));
+    let landed = crate::backend::transcript::append::mirror_seed_with_stamps(&s.global, DEF, line(1).as_bytes(), &[]).unwrap();
+    assert!(landed.is_none());
+    assert_eq!(text(&s.global, &agent_current_zone(DEF)), "");
+    // With no conversation in the store it seeds, with the times it is given.
+    let empty = stores();
+    let landed = crate::backend::transcript::append::mirror_seed_with_stamps(&empty.global, DEF, line(1).as_bytes(), &[(0, 77)]).unwrap();
+    assert!(landed.is_some());
+    assert_eq!(tsidx(&empty.global, &agent_current_zone(DEF)), "{\"off\":0,\"ms\":77}\n");
+    // And a second seeding finds the first.
+    let again = crate::backend::transcript::append::mirror_seed_with_stamps(&empty.global, DEF, line(2).as_bytes(), &[]).unwrap();
+    assert!(again.is_none());
+    assert_eq!(text(&empty.global, &agent_current_zone(DEF)), line(1));
+}

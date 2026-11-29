@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::adapter::{HistoryError, HistoryMessage};
-use crate::backend::agent_session::{OUTPUT_FILE, TSIDX_FILE};
+use crate::backend::agent_session::{OUTPUT_FILE, OWNER_FILE, TSIDX_FILE};
 use crate::backend::storage::filestore::FileStore;
 
 /// How much of a zone is read per step.
@@ -68,6 +68,8 @@ struct ZoneScan {
     /// answer hasn't arrived).
     unowned_from: Option<i64>,
     cwd: HashMap<String, String>,
+    /// The session the zone names as the owner of its lines that carry none ([`OWNER_FILE`]).
+    owner: Option<String>,
 }
 
 /// Reads agents' records from the global transcript store. No store (a
@@ -268,7 +270,7 @@ fn is_stream_event(line: &[u8]) -> bool {
 /// The session a line belongs to, if it names one. A streaming delta's shape
 /// is fixed and its payload holds only escaped strings, so its last
 /// `"session_id":"` key is the line's own; anything else is parsed.
-fn line_session_id(line: &[u8]) -> Option<String> {
+pub(crate) fn line_session_id(line: &[u8]) -> Option<String> {
     if is_stream_event(line) {
         const KEY: &[u8] = b"\"session_id\":\"";
         let at = memchr::memmem::rfind(line, KEY)? + KEY.len();
@@ -300,7 +302,7 @@ fn scan_line(scan: &mut ZoneScan, line: &[u8], start: i64, end: i64) {
     if line.iter().all(u8::is_ascii_whitespace) {
         return;
     }
-    let Some(sid) = line_session_id(line) else {
+    let Some(sid) = line_session_id(line).or_else(|| scan.owner.clone()) else {
         scan.unowned_from.get_or_insert(start);
         return;
     };
@@ -312,6 +314,12 @@ fn scan_line(scan: &mut ZoneScan, line: &[u8], start: i64, end: i64) {
     if let Some(cwd) = init_cwd(line) {
         scan.cwd.entry(sid).or_insert(cwd);
     }
+}
+
+/// The session an archive of recovered lines says its lines without a session id belong to.
+fn owner_of(store: &FileStore, zone: &str) -> Option<String> {
+    let bytes = store.read_file(zone, OWNER_FILE).ok()??;
+    String::from_utf8(bytes).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
 /// Read what was appended to `zone` since the last scan. A zone smaller than
@@ -335,6 +343,9 @@ fn scan_zone(store: &FileStore, zone: &str, scan: &mut ZoneScan) -> Result<(), S
         scan.gen = gen;
     }
     let from = scan.read_to;
+    if from == 0 {
+        scan.owner = owner_of(store, zone);
+    }
     let mut last_complete = from;
     for_each_line(store, zone, from, size, |line, offset| {
         let end = offset + line.len() as i64 + 1;

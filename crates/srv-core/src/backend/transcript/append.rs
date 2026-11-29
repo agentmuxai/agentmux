@@ -196,19 +196,31 @@ pub(crate) fn mirror_append_to_global(gfs: &Arc<FileStore>, zone: &str, data: &[
     landed
 }
 
-/// Lines moved into an agent's global zone from another copy of the conversation, with the receive times they
-/// had there (`(offset in `data`, ms)`), written in one transaction. Without times it is [`mirror_append_to_global`].
-pub(crate) fn mirror_append_with_stamps(gfs: &Arc<FileStore>, zone: &str, data: &[u8], stamps: &[(i64, i64)]) -> Option<AppendPos> {
-    use crate::backend::agent_session::{OUTPUT_FILE, TSIDX_FILE};
-    if stamps.is_empty() {
-        return mirror_append_to_global(gfs, zone, data);
+/// Lines moved into an agent's global zone from another copy of the conversation, with the receive times they had
+/// there (`(offset in `data`, ms)`), for an agent that has no conversation in the store: decided in the transaction
+/// that writes, `Ok(None)` when its current zone or an archive holds a line by then, and nothing is written.
+pub(crate) fn mirror_seed_with_stamps(gfs: &Arc<FileStore>, def: &str, data: &[u8], stamps: &[(i64, i64)]) -> Result<Option<AppendPos>, String> {
+    use crate::backend::agent_session::{agent_current_zone, OUTPUT_FILE, TSIDX_FILE};
+    use crate::backend::storage::error::StoreError;
+    use crate::backend::storage::filestore::{FileMeta, FileOpts};
+    let zone = agent_current_zone(def);
+    let archives = format!("agent:{def}:archive:");
+    let seed = || gfs.append_lines_with_stamps_if_unused(&zone, OUTPUT_FILE, data, TSIDX_FILE, stamps, &archives);
+    let landed = match seed() {
+        Err(StoreError::NotFound) => {
+            match gfs.make_file(&zone, OUTPUT_FILE, FileMeta::default(), FileOpts::default()) {
+                Ok(()) | Err(StoreError::AlreadyExists) => {}
+                Err(e) => return Err(format!("make_file: {e}")),
+            }
+            seed()
+        }
+        other => other,
     }
-    let append = || gfs.append_lines_with_stamps(zone, OUTPUT_FILE, data, TSIDX_FILE, stamps);
-    let landed = append_transcript_with(gfs, zone, OUTPUT_FILE, "global transcripts", true, &append);
+    .map_err(|e| format!("seed: {e}"))?;
     if landed.is_some() {
         crate::backend::history_changed::mark();
     }
-    landed
+    Ok(landed)
 }
 
 /// `append_lines` on a transcript file, creating it on first write (or if
