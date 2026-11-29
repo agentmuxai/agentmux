@@ -268,7 +268,7 @@ class WSControl {
                 layoutReadProbe.leave();
             }
         }
-        // A message handled in 200 ms or more is named in the log (ws-slow-handler.ts).
+        // A message handled in 40 ms or more is named in the log (ws-slow-handler.ts).
         watchSlowHandler(handlingStart, eventData, typeof event.data === "string" ? event.data.length : 0);
         // Every message's time, by kind, one log line a minute when the page spent real time here (ws-handler-cost.ts).
         noteHandlerCost(handlingStart, eventData);
