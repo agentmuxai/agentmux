@@ -234,7 +234,7 @@ pub(super) async fn open_pane_floating(
     // one window acts. The frontend handler calls the host
     // `open_floating_pane_window` command.
     if let Some(agent) = cmd.opener.as_deref() {
-        crate::server::pane_openers::record_floating(&block_id, agent, cmd.background, cmd.split_reference_block_id.as_deref());
+        crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
     announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
