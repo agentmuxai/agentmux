@@ -25,12 +25,16 @@ const h = vi.hoisted(() => {
         treeReducer: vi.fn((..._a: unknown[]) => undefined),
         focusNode: vi.fn((..._a: unknown[]) => undefined),
         showBlockInPane: vi.fn((..._a: unknown[]) => undefined),
+        moveBlockInStack: vi.fn((..._a: unknown[]) => true),
+        redockFloaterPane: vi.fn(async (..._a: unknown[]) => undefined),
+        /** The window tab holding a block that is not in this tab's layout (undefined: in none). */
+        tabOf: new Map<string, string>(),
         globalMock: undefined as unknown as () => Promise<Record<string, unknown>>,
     };
     state.globalMock = async () => {
         const signals = await import("@/app/store/config-signals");
         return {
-            atoms: { fullConfigAtom: signals.fullConfigAtom },
+            atoms: { fullConfigAtom: signals.fullConfigAtom, workspace: () => ({ oid: "ws" }) },
             MOS: { makeORef: (_t: string, id: string) => id, getMuxObjectAtom: (id: string) => () => state.blocks[id] },
         };
     };
@@ -47,6 +51,7 @@ const layoutModel = {
         h.blocks[blockId] ? { id: `node-of-${blockId}`, data: h.lone.has(blockId) ? { blockId } : undefined } : undefined,
     treeReducer: h.treeReducer,
     focusNode: h.focusNode,
+    tabAtom: () => ({ oid: "tab-here" }),
 };
 vi.mock("@/app/util/reveal-block", () => ({
     findOpenBlockByView: async (view: string) => (h.openViews.has(view) ? `open-${view}` : null),
@@ -55,7 +60,10 @@ vi.mock("@/app/util/reveal-block", () => ({
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => layoutModel,
     closeBlockInStack: h.closeBlockInStack,
+    moveBlockInStack: h.moveBlockInStack,
+    tabOfBlock: (blockId: string) => h.tabOf.get(blockId),
 }));
+vi.mock("@/app/workspace/floater-panes", () => ({ redockFloaterPane: h.redockFloaterPane }));
 
 import { setFullConfigAtom } from "@/app/store/config-signals";
 import { adaptFromReactOrNativeKeyEvent } from "@/util/keyutil";
@@ -81,6 +89,7 @@ beforeEach(() => {
     h.blocks = {};
     h.openViews.clear();
     h.lone.clear();
+    h.tabOf.clear();
 });
 
 describe("Shortcuts pane: the manifest", () => {
@@ -205,7 +214,42 @@ describe("Shortcuts pane: a singleton tile", () => {
         expect(h.replaceBlock).not.toHaveBeenCalled();
     });
 
-    it("brings back the open pane and closes this one, this one first so the focus is not handed on after", async () => {
+    it("a pane stacked in this tab joins this pane's tabs, then this pane's own tab closes", async () => {
+        h.openViews.add("memory");
+        h.blocks["open-memory"] = { meta: { view: "memory" } };
+        h.lone.add("sc");
+        const m = open();
+        await m.handleWidgetSelect(tile(m, "Memory"));
+        expect(h.moveBlockInStack).toHaveBeenCalledWith(layoutModel, "open-memory", "sc", "end", true);
+        expect(h.closeBlockInStack).toHaveBeenCalledWith(layoutModel, "node-of-sc", "sc");
+        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
+        expect(h.replaceBlock).not.toHaveBeenCalled();
+    });
+
+    it("a pane in another tab of this window moves here, the same block, and this pane's tab closes once it is here", async () => {
+        h.openViews.add("memory");
+        h.tabOf.set("open-memory", "tab-elsewhere");
+        h.lone.add("sc");
+        h.redockFloaterPane.mockImplementation(async () => {
+            h.order.push("redock");
+            h.blocks["open-memory"] = { meta: { view: "memory" } }; // the layout update that brings the pane
+        });
+        const m = open();
+        h.order.length = 0;
+        await m.handleWidgetSelect(tile(m, "Memory"));
+        expect(h.redockFloaterPane).toHaveBeenCalledWith(
+            { blockId: "open-memory", members: ["open-memory"], activeBlockId: "open-memory" },
+            { tabId: "tab-elsewhere", workspaceId: "ws" },
+            { tabId: "tab-here", workspaceId: "ws" },
+            { blockId: "sc", dir: null, asTab: true }
+        );
+        expect(h.order).toEqual(["redock", "close"]);
+        expect(h.closeBlockInStack).toHaveBeenCalledWith(layoutModel, "node-of-sc", "sc");
+        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
+        expect(h.replaceBlock).not.toHaveBeenCalled();
+    });
+
+    it("a pane that cannot be moved here is brought back where it is, and this one closes first so the focus is not handed on after", async () => {
         h.openViews.add("memory");
         const m = open();
         await m.handleWidgetSelect(tile(m, "Memory"));
