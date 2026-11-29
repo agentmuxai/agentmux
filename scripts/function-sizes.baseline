@@ -233,7 +233,6 @@
 102 crates/srv/src/bootstrap/stores.rs::prepare_in_process
 113 crates/srv/src/bootstrap/watchers.rs::start_parent_watcher
 111 crates/srv/src/messaging/discord/gateway.rs::handle_dispatch
-207 crates/srv/src/messaging/discord/gateway.rs::run_session
 130 crates/srv/src/messaging/slack/socket.rs::run_session
 104 crates/srv/src/sagas/agent_teardown.rs::close_cli
 123 crates/srv/src/sagas/close_pane.rs::run_inner
