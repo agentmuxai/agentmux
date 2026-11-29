@@ -245,6 +245,13 @@ mod tests {
     }
 
     #[test]
+    fn a_background_session_is_refused_where_its_window_cannot_be_kept_off_every_screen() {
+        assert!(floater_place::background_refusal(true).is_none());
+        let why = floater_place::background_refusal(false).expect("refused");
+        assert!(why.starts_with("BACKGROUND_UNAVAILABLE") && why.contains("floating: true"), "{why}");
+    }
+
+    #[test]
     fn a_pane_lists_the_sessions_it_opened_that_still_exist() {
         let by_block = [("agent-1".to_string(), vec!["s1".to_string(), "gone".to_string()]), ("agent-2".to_string(), vec!["gone".to_string()])].into();
         let wanted = wanted(by_block, |pane| pane != "gone");
