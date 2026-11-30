@@ -85,6 +85,17 @@ pub struct SpendAdd {
     pub at: i64,
 }
 
+/// Counts taken from one row and given to another: a call first counted as overhead that a later line of it shows
+/// belongs to a task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpendMove {
+    pub from: SpendKey,
+    pub to: SpendKey,
+    pub calls: u64,
+    pub buckets: Buckets,
+    pub at: i64,
+}
+
 /// A call counted from a zone: its id, where it was counted and what has been counted for it, so later lines of it
 /// add only what grew.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,30 +180,24 @@ fn counter_values(b: &Buckets) -> [i64; 6] {
 }
 
 impl Store {
-    /// Add `adds` to the ledger and write `calls` (the calls counted or grown, with what has been counted for each) in
-    /// one transaction, so the two never disagree after a crash.
-    pub fn work_spend_apply(&self, adds: &[SpendAdd], calls: &[CountedCall]) -> Result<(), StoreError> {
+    /// Add `adds` to the ledger, then carry out `moves`, and write `calls` (the calls counted or grown, with what has
+    /// been counted for each) in one transaction, so they never disagree after a crash.
+    pub fn work_spend_apply(&self, adds: &[SpendAdd], moves: &[SpendMove], calls: &[CountedCall]) -> Result<(), StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
-        let sql = format!(
-            "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, calls, {cols}, first_at, last_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
-             ON CONFLICT (work_id, stage, agent, host, provider, model, cause, basis) DO UPDATE SET
-                 calls = calls + excluded.calls, {sums}, first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)",
-            cols = COUNTERS.join(", "),
-            sums = COUNTERS.iter().map(|c| format!("{c} = {c} + excluded.{c}")).collect::<Vec<_>>().join(", "),
-        );
         for add in adds {
-            let k = &add.key;
-            let [a, b, c, d, e, f] = counter_values(&add.buckets);
-            tx.execute(&sql, params![k.work_id, k.stage, k.agent, k.host, k.provider, k.model, k.cause, k.basis, add.calls as i64, a, b, c, d, e, f, add.at])?;
+            upsert(&tx, add)?;
+        }
+        for m in moves {
+            take_from(&tx, &m.from, m.calls, &m.buckets)?;
+            upsert(&tx, &SpendAdd { key: m.to.clone(), calls: m.calls, buckets: m.buckets, at: m.at })?;
         }
         for c in calls {
             let key = serde_json::to_string(&c.key).unwrap_or_default();
             let counted = serde_json::to_string(&c.counted).unwrap_or_default();
             tx.execute(
                 "INSERT INTO db_work_spend_calls (zone, id, at, key, counted) VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (zone, id) DO UPDATE SET counted = excluded.counted",
+                 ON CONFLICT (zone, id) DO UPDATE SET counted = excluded.counted, key = excluded.key",
                 params![c.zone, c.id, c.at, key, counted],
             )?;
         }
@@ -220,6 +225,37 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         sums_in(&conn, work_ids)
     }
+}
+
+fn upsert(tx: &rusqlite::Transaction, add: &SpendAdd) -> Result<(), StoreError> {
+    let sql = format!(
+        "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, calls, {cols}, first_at, last_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+         ON CONFLICT (work_id, stage, agent, host, provider, model, cause, basis) DO UPDATE SET
+             calls = calls + excluded.calls, {sums}, first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)",
+        cols = COUNTERS.join(", "),
+        sums = COUNTERS.iter().map(|c| format!("{c} = {c} + excluded.{c}")).collect::<Vec<_>>().join(", "),
+    );
+    let k = &add.key;
+    let [a, b, c, d, e, f] = counter_values(&add.buckets);
+    tx.execute(&sql, params![k.work_id, k.stage, k.agent, k.host, k.provider, k.model, k.cause, k.basis, add.calls as i64, a, b, c, d, e, f, add.at])?;
+    Ok(())
+}
+
+/// Take `calls` and `buckets` off the row of `key`, and drop the row when nothing is left in it.
+fn take_from(tx: &rusqlite::Transaction, key: &SpendKey, calls: u64, buckets: &Buckets) -> Result<(), StoreError> {
+    let sets = COUNTERS.iter().enumerate().map(|(i, c)| format!("{c} = MAX({c} - ?{}, 0)", i + 10)).collect::<Vec<_>>().join(", ");
+    let sql = format!(
+        "UPDATE db_work_spend SET calls = MAX(calls - ?9, 0), {sets}
+          WHERE work_id = ?1 AND stage = ?2 AND agent = ?3 AND host = ?4 AND provider = ?5 AND model = ?6 AND cause = ?7 AND basis = ?8"
+    );
+    let [a, b, c, d, e, f] = counter_values(buckets);
+    tx.execute(&sql, params![key.work_id, key.stage, key.agent, key.host, key.provider, key.model, key.cause, key.basis, calls as i64, a, b, c, d, e, f])?;
+    tx.execute(
+        "DELETE FROM db_work_spend WHERE calls = 0 AND uncached_input = 0 AND cache_read = 0 AND cache_write_5m = 0 AND cache_write_1h = 0 AND output = 0 AND reasoning = 0",
+        [],
+    )?;
+    Ok(())
 }
 
 /// [`Store::work_spend_sums`] on a connection already held.

@@ -280,3 +280,32 @@ fn a_replay_of_more_calls_than_the_zone_remembers_still_adds_nothing() {
     assert_eq!(Ledger::default().note(&s, "h", &same(), ZONE, lines.as_bytes(), 3300), 0);
     assert_eq!((tokens(&s).calls, tokens(&s).output), (40, 400));
 }
+
+/// One content-block line of a call: a text block, or the `Tasks` call, with the same message id and usage.
+fn block_line(id: &str, block: serde_json::Value) -> String {
+    json!({ "type": "assistant", "parent_tool_use_id": null,
+        "message": { "id": id, "model": "claude-sonnet-5-5", "content": [block],
+            "usage": { "input_tokens": 3, "output_tokens": 7 } } })
+    .to_string()
+        + "\n"
+}
+
+#[test]
+fn a_call_whose_task_call_comes_on_a_later_line_moves_from_overhead_to_the_task() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let leader = "agent:agenty:current";
+    let text = block_line("msg_1", json!({ "type": "text", "text": "words that are never kept" }));
+    let call = block_line("msg_1", json!({ "type": "tool_use", "id": "toolu_1", "name": "mcp__agentmux__Tasks", "input": { "action": "complete", "id": "1" } }));
+    ledger.note(&s, "h", &same(), leader, text.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(rows(&s).iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), vec!["unattributed"]);
+    // Its Tasks block arrives in a later batch, with no growth in usage.
+    ledger.note(&s, "h", &same(), leader, call.as_bytes(), 3100);
+    ledger.flush(&s);
+    assert_eq!(rows(&s).iter().map(|r| (r.0.as_str(), r.1.as_str(), r.3)).collect::<Vec<_>>(), vec![("progress", "named", 1)], "the overhead row is gone");
+    assert_eq!((tokens(&s).calls, tokens(&s).total), (1, 10));
+    // A replay of either line, after a restart, changes nothing.
+    Ledger::default().note(&s, "h", &same(), leader, format!("{text}{call}").as_bytes(), 3200);
+    assert_eq!((tokens(&s).calls, tokens(&s).total), (1, 10));
+}

@@ -27,7 +27,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::backend::storage::store::Store;
-use crate::backend::storage::work_spend::{stage_of, CallKnown, CountedCall, SpendAdd, SpendKey};
+use crate::backend::storage::work_spend::{stage_of, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
 /// How many calls of a zone are kept in memory: the lines of one call are close together.
@@ -72,6 +72,7 @@ struct Inner {
     /// The calls of each zone seen lately, with what was counted.
     zones: HashMap<String, Vec<CountedCall>>,
     pending: Vec<SpendAdd>,
+    moves: Vec<SpendMove>,
     /// Calls counted or grown and not yet written, and those being written now: a call in either is known.
     dirty: HashMap<(String, String), CountedCall>,
     inflight: HashMap<(String, String), CountedCall>,
@@ -197,13 +198,18 @@ impl Ledger {
             let known = recall(&mut inner, store, zone, &id);
             let add = match known {
                 CallKnown::Counted(mut c) => {
+                    // A later line of a call that was overhead may show the task it names: the call moves there.
+                    let moved = c.key.basis == "unattributed" && rename(&mut inner, store, &mut c, text, at_ms);
                     let grown = growth(&call.buckets, &c.counted);
-                    if grown == Buckets::default() {
+                    if grown == Buckets::default() && !moved {
                         continue;
                     }
                     c.counted = highest(&c.counted, &call.buckets);
                     let add = SpendAdd { key: c.key.clone(), calls: 0, buckets: grown, at: at_ms };
                     remember(&mut inner, c);
+                    if grown == Buckets::default() {
+                        continue;
+                    }
                     add
                 }
                 CallKnown::Unreadable => continue,
@@ -231,27 +237,38 @@ impl Ledger {
 
     /// Write what has been counted. A write that fails is kept for the next one.
     pub fn flush(&self, store: &Store) {
-        let (adds, calls) = {
+        let (adds, moves, calls) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.pending.is_empty() && inner.dirty.is_empty() {
+            if inner.pending.is_empty() && inner.dirty.is_empty() && inner.moves.is_empty() {
                 return;
             }
             let calls = std::mem::take(&mut inner.dirty);
             inner.inflight = calls.clone();
-            (std::mem::take(&mut inner.pending), calls)
+            (std::mem::take(&mut inner.pending), std::mem::take(&mut inner.moves), calls)
         };
         let list: Vec<CountedCall> = calls.values().cloned().collect();
-        let result = store.work_spend_apply(&adds, &list);
+        let result = store.work_spend_apply(&adds, &moves, &list);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.inflight.clear();
         if let Err(e) = result {
             tracing::warn!(error = %e, "token ledger: a batch was not written, kept for the next");
             inner.pending.splice(0..0, adds);
+            inner.moves.splice(0..0, moves);
             for (k, c) in calls {
                 inner.dirty.entry(k).or_insert(c);
             }
         }
     }
+}
+
+/// Move `call`, counted as overhead, to the task its line names, when it names one: its counts go from the overhead
+/// row to the task's, and what is kept for it says so. Whether it moved.
+fn rename(inner: &mut Inner, store: &Store, call: &mut CountedCall, line: &str, at_ms: i64) -> bool {
+    let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named")) else { return false };
+    let to = SpendKey { work_id: p.work_id, stage: p.stage, basis: p.basis.to_string(), ..call.key.clone() };
+    inner.moves.push(SpendMove { from: call.key.clone(), to: to.clone(), calls: 1, buckets: call.counted, at: at_ms });
+    call.key = to;
+    true
 }
 
 /// What is known of the call `id`: in memory (this zone's lately seen calls, or what waits to be written), else in the
