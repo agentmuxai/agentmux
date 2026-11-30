@@ -3,7 +3,15 @@
 /**
  * What an entry cost, in tokens. Estimated from the message's length unless `basis` says measured.
  */
-export type AuditCost = { input: number, cache_read: number, output: number, 
+export type AuditCost = { 
+/**
+ * Fresh input and cache writes together (`cache_write` is the part of it that was written to the cache).
+ */
+input: number, cache_read: number, output: number, 
+/**
+ * Cache writes, the part of `input` that went to the cache. Absent on an estimate and on older rows.
+ */
+cache_write?: number, 
 /**
  * Absent when there is no price to estimate it by.
  */
