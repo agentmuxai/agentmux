@@ -10,6 +10,10 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+// The patterns are shell, run in bash with grep. A Windows runner's `bash` may be the WSL launcher, not Git's, so the
+// checks run on the Linux and macOS runners of the same job.
+const suite = process.platform === "win32" ? describe.skip : describe;
+
 const here = (file) => fileURLToPath(new URL(file, import.meta.url));
 const WORKFLOW = readFileSync(here("../.github/workflows/nightly-release.yml"), "utf8").replace(/\r\n/g, "\n");
 const GUARD = readFileSync(here("./guard-stable-build.sh"), "utf8").replace(/\r\n/g, "\n");
@@ -44,14 +48,14 @@ const ACCEPTED = [
     "Manoz@Area54: release v1.2.3 (patch) (#12)",
 ];
 
-describe("the patterns are found in their files", () => {
+suite("the patterns are found in their files", () => {
     it("has both", () => {
         expect(DETECTOR).toBeTruthy();
         expect(GUARD_CHECK).toBeTruthy();
     });
 });
 
-describe("the tag detector", () => {
+suite("the tag detector", () => {
     it.each(ACCEPTED)("takes %s", (subject) => {
         expect(detected(subject)).toBe(true);
     });
@@ -69,7 +73,7 @@ describe("the tag detector", () => {
     });
 });
 
-describe("the stable-build guard", () => {
+suite("the stable-build guard", () => {
     it.each(ACCEPTED)("takes %s", (subject) => {
         expect(guarded(subject)).toBe(true);
     });
