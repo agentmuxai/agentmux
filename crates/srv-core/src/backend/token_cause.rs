@@ -53,6 +53,8 @@ pub struct CauseState {
     seen: HashSet<(u64, u64)>,
     repeats: u64,
     compactions: u64,
+    /// A compaction's boundary line came and its summary line, which is the same compaction, has not.
+    summary_due: bool,
 }
 
 impl CauseState {
@@ -80,10 +82,14 @@ impl CauseState {
         if v.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) || v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
             return;
         }
+        let compaction_line = v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") || v.get("isCompactSummary").and_then(Value::as_bool) == Some(true);
+        if !compaction_line {
+            self.summary_due = false;
+        }
         match v.get("type").and_then(Value::as_str) {
             Some("assistant") => self.note_uses(&v),
             Some("user") => self.user(&v),
-            Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => self.compacted(),
+            Some("system") if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => self.compacted(true),
             _ => {}
         }
     }
@@ -103,10 +109,13 @@ impl CauseState {
     }
 
     /// A compaction: the calls after it rebuild the context, and what was read before is read again for good reason.
-    fn compacted(&mut self) {
-        if !self.rebuilt {
+    fn compacted(&mut self, boundary: bool) {
+        // The boundary and the summary that follows it are one compaction; a summary alone (a harness that writes no
+        // boundary) is one too.
+        if boundary || !self.summary_due {
             self.compactions += 1;
         }
+        self.summary_due = boundary;
         self.rebuilt = true;
         self.cause = "rebuilt".to_string();
         self.seen.clear();
@@ -120,8 +129,7 @@ impl CauseState {
             return;
         }
         let Some(input) = input.and_then(Value::as_object) else { return };
-        let target = ["file_path", "path", "notebook_path", "url", "pattern"].iter().find_map(|k| input.get(*k)).and_then(Value::as_str);
-        let Some(target) = target else { return };
+        let Some((target_key, target)) = ["file_path", "path", "notebook_path", "url", "pattern"].iter().find_map(|k| Some((*k, input.get(*k)?.as_str()?))) else { return };
         let hash = |parts: &[&str]| {
             let mut h = DefaultHasher::new();
             parts.iter().for_each(|p| p.hash(&mut h));
@@ -132,8 +140,8 @@ impl CauseState {
             self.seen.retain(|(t, _)| *t != whole);
             return;
         }
-        // The range and the search's other terms are part of the call: reading another part of a file is not a repeat.
-        let rest = input.iter().filter(|(k, _)| !matches!(k.as_str(), "file_path" | "path" | "notebook_path" | "url" | "pattern")).map(|(k, v)| format!("{k}={v}")).collect::<std::collections::BTreeSet<_>>();
+        // Everything but the target (the range, a search's pattern) is part of the call: reading another part of a file is not a repeat.
+        let rest = input.iter().filter(|(k, _)| k.as_str() != target_key).map(|(k, v)| format!("{k}={v}")).collect::<std::collections::BTreeSet<_>>();
         let call = hash(&[tool, target, &rest.into_iter().collect::<Vec<_>>().join("&")]);
         if !self.seen.insert((whole, call)) {
             self.repeats += 1;
@@ -153,7 +161,7 @@ impl CauseState {
         }
         // The summary a compaction leaves is the context being rebuilt, not a fresh message.
         if v.get("isCompactSummary").and_then(Value::as_bool) == Some(true) {
-            self.compacted();
+            self.compacted(false);
             return;
         }
         let origin = v.pointer("/amx/origin/kind").and_then(Value::as_str).filter(|k| ORIGINS.contains(k));

@@ -507,3 +507,38 @@ fn the_prompt_srv_wrote_is_the_cause_of_the_call_that_answers_it() {
     ledger.flush(&s);
     assert_eq!(causes(&s), vec![("user".to_string(), 1)]);
 }
+
+#[test]
+fn two_searches_of_one_folder_for_different_patterns_are_not_a_repeat_and_the_same_one_is() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let grep = |id: &str, pattern: &str| json!({ "type": "tool_use", "id": id, "name": "Grep", "input": { "pattern": pattern, "path": "/src" } });
+    let batch = [sized("m1", 100, 1, vec![grep("g1", "foo")]), sized("m2", 100, 1, vec![grep("g2", "bar")]), sized("m3", 100, 1, vec![grep("g3", "foo")])].concat();
+    ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().repeated_reads, 1);
+}
+
+#[test]
+fn a_second_compaction_with_only_tools_between_is_counted_and_a_boundary_with_its_summary_is_one() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let boundary = || json!({ "type": "system", "subtype": "compact_boundary" }).to_string() + "\n";
+    let summary = || json!({ "type": "user", "isCompactSummary": true, "message": { "role": "user", "content": "a summary" } }).to_string() + "\n";
+    let batch = [
+        boundary(),
+        summary(),
+        sized("m1", 50, 1, vec![read_of("r1", "/a")]),
+        answer("r1"),
+        // No fresh message since the first: the context is compacted again.
+        boundary(),
+        summary(),
+        sized("m2", 50, 1, vec![]),
+        // A summary with no boundary before it is one compaction too.
+        summary(),
+    ]
+    .concat();
+    ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().compactions, 3);
+}
