@@ -91,12 +91,29 @@
             flex-wrap: wrap;
         }
 
+        // The right group is always the second row, whether or not it would fit beside the left one: that a value
+        // changes length does not decide the row count again (the latch holds the tier; this holds the layout).
         .status-bar-right {
+            flex-basis: 100%;
             justify-content: flex-end;
         }
 
         .status-bar-center {
             display: none;
+        }
+
+        // The system readouts are one item of many readouts: they flow with the other items and wrap between readouts
+        // (each stays on one line). The box is gone (`contents`), so its dimmed look is on the readouts themselves.
+        .system-stats {
+            display: contents;
+
+            > * {
+                opacity: 0.6;
+            }
+
+            &:hover > * {
+                opacity: 1;
+            }
         }
     }
 
