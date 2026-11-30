@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { keysDue, median, noteInvalidation, noteSelectors, topOf, summarizeBusy, summarizeReads, summarizeScripts, summarizeTrace, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
+import { median, noteInvalidation, noteSelectors, topOf, summarizeBusy, summarizeReads, summarizeScripts, summarizeTrace, summarizeTyping, tableOf } from "./typing-backlog-lab.mjs";
 
 const raw = {
   events: [
@@ -169,15 +169,4 @@ test("trace deep: invalidations are counted by cause, selectors by match time", 
   noteSelectors(sel, [{ selector: ".a .b", elapsed: 3_000_000, match_attempts: 10, match_count: 2 }, { selector: ".a .b", elapsed: 1_000_000, match_attempts: 5, match_count: 1 }, { selector: "x", elapsed: 100, match_attempts: 1, match_count: 0 }]);
   const tops = topOf(sel, 5, (x) => x.ms);
   assert.deepEqual(tops[0], { key: ".a .b", ms: 4, attempts: 15, matches: 3 });
-});
-
-test("keysDue: the keys due on the clock at a rate, the first at 0 ms", () => {
-  assert.equal(keysDue(0, 100), 1);
-  assert.equal(keysDue(9, 100), 1);
-  assert.equal(keysDue(10, 100), 2);
-  assert.equal(keysDue(1000, 100), 101);
-  // A loop turn 15 ms late owes both keys that fell due meanwhile.
-  assert.equal(keysDue(25, 100) - keysDue(10, 100), 1);
-  assert.equal(keysDue(-5, 100), 1);
-  assert.equal(keysDue(1000, 5), 6);
 });

@@ -26,6 +26,64 @@ import { CdpSession, findMainTarget } from "../ui-screenshots/lib/session.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The default typing pace for every run: 100 keys a second, a key every 10 ms. A fast rate is used because it exposes the bottleneck:
+ * at five keys a second the page has time to finish each key's work before the next, so a slow path hides; at 100 it cannot, and what
+ * is slow shows. A slower pace is for a run that asks for it by name (--keys-per-sec).
+ */
+export const DEFAULT_KEYS_PER_SEC = 100;
+
+/** Keys due by `elapsedMs` at `hz` keys a second, the first at 0 ms. */
+export const keysDue = (elapsedMs, hz) => Math.floor((Math.max(0, elapsedMs) * hz) / 1000) + 1;
+
+/**
+ * Types `hz` keys a second into a composer (a textarea picked by `sel`) for `secs`, on the clock: each key goes out as soon as it is
+ * due, without waiting for the page to answer the last, and a turn of the loop that is late sends every key that came due meanwhile (a
+ * timer tick is coarser than 10 ms on Windows), as a keyboard's queue would. `io` is { send(method, params), evaluate(expr) }, a CDP
+ * session's own. `guard` (async, given { sent, chars }) is called once a second and may throw to stop the typing. Returns { keys, acked,
+ * samples: [{ t, sent, chars }], finalChars, catchUpMs }: `chars` is the composer's text length, which equals `sent` when the page keeps
+ * up; `catchUpMs` is how long after the last key the composer showed every key (null: not within 15 s).
+ */
+export async function typeAtRate(io, { sel, secs, hz, guard }) {
+    const q = JSON.stringify(sel);
+    const readChars = () => io.evaluate(`(document.querySelector(${q}) ?? {}).value?.length ?? -1`).catch(() => -1);
+    await io.evaluate(`(() => { const el = document.querySelector(${q}); el.focus(); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
+    const t0 = Date.now();
+    const end = t0 + secs * 1000;
+    let sent = 0;
+    let acked = 0;
+    let nextSample = t0 + 1000;
+    const samples = [];
+    while (Date.now() < end) {
+        const now = Date.now();
+        for (let burst = 0; sent < keysDue(now - t0, hz) && burst < 100; burst++) {
+            const key = "abcdefghij"[sent++ % 10];
+            const base = { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
+            io.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, text: key, unmodifiedText: key }).then(() => void acked++, () => {});
+            io.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }).catch(() => {});
+        }
+        if (now >= nextSample) {
+            nextSample += 1000;
+            const sample = { t: now - t0, sent, chars: await readChars() };
+            samples.push(sample);
+            await guard?.(sample);
+        }
+        await sleep(1);
+    }
+    const lastKeyAt = Date.now();
+    let catchUpMs = null;
+    for (let waited = 0; waited <= 15000; waited += 50) {
+        if ((await readChars()) >= sent) {
+            catchUpMs = Date.now() - lastKeyAt;
+            break;
+        }
+        await sleep(50);
+    }
+    const finalChars = await readChars();
+    await io.evaluate(`(() => { const el = document.querySelector(${q}); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`).catch(() => {});
+    return { keys: sent, acked, samples, finalChars, catchUpMs };
+}
+
 export function parseArgs(argv) {
     const get = (k, d) => {
         const i = argv.indexOf(k);
@@ -35,7 +93,7 @@ export function parseArgs(argv) {
         home: get("--home", ""),
         block: get("--block", ""),
         secs: Number(get("--secs", 150)),
-        keysPerSec: Number(get("--keys-per-sec", 5)),
+        keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
         list: argv.includes("--list"),
         hold: argv.includes("--hold"),
         probe: get("--probe", "").split(",").map(Number).filter((n) => n > 0),
@@ -165,18 +223,9 @@ async function main() {
             return;
         }
         const startedAt = Date.now();
-        const end = startedAt + args.secs * 1000;
-        let n = 0;
-        while (Date.now() < end) {
-            const key = "abcdefghij"[n++ % 10];
-            const base = { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
-            await session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base, text: key, unmodifiedText: key });
-            await session.send("Input.dispatchKeyEvent", { type: "char", key, code: base.code, text: key, unmodifiedText: key });
-            await session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
-            await sleep(gapMs(args.keysPerSec));
-        }
-        await session.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
-        console.log(JSON.stringify({ block: args.block, keys: n, startedAt, endedAt: Date.now() }));
+        const r = await typeAtRate(session, { sel, secs: args.secs, hz: args.keysPerSec });
+        const n = r.keys;
+        console.log(JSON.stringify({ block: args.block, mode: "steady", asked: args.keysPerSec, keys: n, composerChars: r.finalChars, catchUpMs: r.catchUpMs, startedAt, endedAt: Date.now() }));
     } finally {
         session.close();
     }

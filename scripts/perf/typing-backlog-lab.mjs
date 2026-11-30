@@ -32,15 +32,13 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
-import { typeHeld } from "./type-into-pane.mjs";
+import { DEFAULT_KEYS_PER_SEC, typeAtRate, typeHeld } from "./type-into-pane.mjs";
 import { generateConversation } from "./memory-lab/lib/conversation.mjs";
 import { connect, installScript, layoutFor } from "./memory-lab/lib/driver.mjs";
 import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-click-lab.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const KEY_EVERY_MS = 50;
-/** The held-pane trial types at a human pace: five keys a second. */
-const HUMAN_KEY_EVERY_MS = 200;
+// The typing pace of every phase is --keys-per-sec, 100 by default (type-into-pane.mjs says why: a fast rate exposes the bottleneck, a slow one hides it).
 
 /** Installed before the page's own scripts on every load: records what typing is judged by. */
 export const INIT = `(() => {
@@ -356,97 +354,42 @@ function parseArgs(argv) {
     traceDeep: argv.includes("--trace-deep"),
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
-    keysPerSec: Number(get("--keys-per-sec", 0)),
+    keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
   };
 }
 
-/** `idleAbort` (ms): stop typing, with an error, when no more than half the watched panes were busy for that long. */
-async function typeFor(d, blockId, secs, keyEveryMs = KEY_EVERY_MS, idleAbort = 0, proof = null) {
-  const sel = `[data-role="pane"][data-blockid="${blockId}"] .agent-input`;
-  for (let waited = 0; !(await d.eval(`!!document.querySelector(${JSON.stringify(sel)})`)); waited += 250) {
-    if (waited > 60000) throw new Error("the first pane's composer never appeared");
-    await sleep(250);
-  }
-  await d.eval(`document.querySelector(${JSON.stringify(sel)}).focus()`);
-  const end = Date.now() + secs * 1000;
-  let n = 0;
-  while (Date.now() < end) {
-    const key = "abcdefghij"[n++ % 10];
-    const base = { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
-    await d.session.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base, text: key, unmodifiedText: key });
-    await d.session.send("Input.dispatchKeyEvent", { type: "char", key, code: base.code, text: key, unmodifiedText: key });
-    await d.session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
-    await sleep(keyEveryMs);
-    if (proof && n % 25 === 0) {
-      const chars = await d.eval(`(document.querySelector(${JSON.stringify(sel)}) ?? {}).value?.length ?? -1`);
-      proof.chars.push({ keys: n, chars });
-      if (proof.shot && !proof.shotTaken && n >= 100) {
-        proof.shotTaken = true;
-        const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });
-        writeFileSync(proof.shot, Buffer.from(data, "base64"));
-      }
-    }
-    if (idleAbort > 0 && n % 5 === 0 && (await d.eval(`window.__typeLab.idleFor(${idleAbort})`))) {
-      throw new Error(`the panes went idle for ${idleAbort} ms: typing stopped, this run is not valid`);
-    }
-  }
-  await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
-  return n;
-}
-
-/** Keys due by `elapsedMs` at `hz` keys a second, the first at 0 ms. */
-export const keysDue = (elapsedMs, hz) => Math.floor((Math.max(0, elapsedMs) * hz) / 1000) + 1;
-
 /**
- * Fast typing, on the clock: `hz` keys a second (100 is a key every 10 ms). Each key is sent as soon as it is due without waiting for the
- * page to answer the last (typeFor awaits three round trips a key and sleeps after, so it cannot go much past 30 a second), and a turn of
- * the loop that is late sends every key that came due meanwhile, as a keyboard's queue would. `proof` gets what was sent, what the page
- * received (keydown events, counted by the probe), what the composer shows once the typing ends, and how long it took to show every key.
- * Returns the number of keys sent.
+ * Types at `hz` keys a second for `secs` on the clock (type-into-pane.mjs's typeAtRate) and returns the keys sent. `idleAbort` (ms): stop
+ * typing, with an error, when no more than half the watched panes were busy for that long. `proof`, when given, gets the composer's length
+ * once a second and what the driver did: { asked, sent, acked, secs, catchUpMs }, to be set against what the page received.
  */
-async function typeRate(d, blockId, secs, hz, idleAbort, proof) {
+async function typeFor(d, blockId, secs, hz, idleAbort = 0, proof = null) {
   const sel = `[data-role="pane"][data-blockid="${blockId}"] .agent-input`;
   for (let waited = 0; !(await d.eval(`!!document.querySelector(${JSON.stringify(sel)})`)); waited += 250) {
     if (waited > 60000) throw new Error("the first pane's composer never appeared");
     await sleep(250);
   }
-  await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.focus(); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
-  const chars = () => d.eval(`(document.querySelector(${JSON.stringify(sel)}) ?? {}).value?.length ?? -1`).catch(() => -1);
-  const t0 = Date.now();
-  const end = t0 + secs * 1000;
-  let sent = 0;
-  let acked = 0;
-  let nextProbe = t0 + 1000;
-  while (Date.now() < end) {
-    const now = Date.now();
-    for (let burst = 0; sent < keysDue(now - t0, hz) && burst < 100; burst++) {
-      const key = "abcdefghij"[sent++ % 10];
-      const base = { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), nativeVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
-      d.session.send("Input.dispatchKeyEvent", { type: "keyDown", ...base, text: key, unmodifiedText: key }).then(() => void acked++, () => {});
-      d.session.send("Input.dispatchKeyEvent", { type: "keyUp", ...base }).catch(() => {});
-    }
-    if (now >= nextProbe) {
-      nextProbe += 1000;
-      proof.chars.push({ keys: sent, chars: await chars() });
+  const p = proof ?? { chars: [] };
+  const io = { send: (m, params) => d.session.send(m, params), evaluate: (e) => d.eval(e) };
+  const r = await typeAtRate(io, {
+    sel,
+    secs,
+    hz,
+    guard: async (sample) => {
+      p.chars.push({ keys: sample.sent, chars: sample.chars });
+      if (p.shot && !p.shotTaken && sample.sent >= 100) {
+        p.shotTaken = true;
+        const { data } = await d.session.send("Page.captureScreenshot", { format: "png" });
+        writeFileSync(p.shot, Buffer.from(data, "base64"));
+      }
       if (idleAbort > 0 && (await d.eval(`window.__typeLab.idleFor(${idleAbort})`))) {
         throw new Error(`the panes went idle for ${idleAbort} ms: typing stopped, this run is not valid`);
       }
-    }
-    await sleep(1);
-  }
-  const lastKeyAt = Date.now();
-  let catchUpMs = null;
-  for (let waited = 0; waited <= 15000; waited += 50) {
-    if ((await chars()) >= sent) {
-      catchUpMs = Date.now() - lastKeyAt;
-      break;
-    }
-    await sleep(50);
-  }
-  proof.chars.push({ keys: sent, chars: await chars() });
-  proof.rate = { asked: hz, sent, acked, secs, catchUpMs };
-  await d.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); el.value = ""; el.dispatchEvent(new InputEvent("input", { bubbles: true })); })()`);
-  return sent;
+    },
+  });
+  p.chars.push({ keys: r.keys, chars: r.finalChars });
+  p.rate = { asked: hz, sent: r.keys, acked: r.acked, secs, catchUpMs: r.catchUpMs };
+  return r.keys;
 }
 
 async function trial(d, args, panes) {
@@ -457,11 +400,11 @@ async function trial(d, args, panes) {
   await d.reconnect();
   await pageReady(d);
   const first = panes[0].blockId;
-  const keysLoad = await typeFor(d, first, args.loadSecs);
+  const keysLoad = await typeFor(d, first, args.loadSecs, args.keysPerSec);
   await sleep(20000);
   await d.eval(`window.__typeLab.setPhase("steady")`);
   await startStreaming(d, panes, args.streaming);
-  const keysSteady = await typeFor(d, first, args.steadySecs);
+  const keysSteady = await typeFor(d, first, args.steadySecs, args.keysPerSec);
   const raw = await d.eval(`window.__typeLab.read()`);
   await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
   return { keys: { load: keysLoad, steady: keysSteady }, load: summarizeTyping(raw, "load"), steady: summarizeTyping(raw, "steady") };
@@ -530,7 +473,7 @@ async function holdTrial(d, args, css = null) {
       if (args.visibleSecs > 0) {
         await d.eval(`window.__typeLab.setPhase("visible")`);
         const proof = { chars: [], shot: join(args.out, `typing-${Date.now()}.png`) };
-        const keys = args.keysPerSec > 0 ? await typeRate(d, shown.blockId, args.visibleSecs, args.keysPerSec, 5000, proof) : await typeFor(d, shown.blockId, args.visibleSecs, HUMAN_KEY_EVERY_MS, 5000, proof);
+        const keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, 5000, proof);
         const raw = await d.eval(`window.__typeLab.read()`);
         const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
         const received = (raw.keysBusy ?? []).filter((k) => k.phase === "visible").length;
@@ -540,7 +483,7 @@ async function holdTrial(d, args, css = null) {
           console.log(`  driver: asked ${r.asked} keys a second; sent ${r.sent} (${per(r.sent)} a second), the page received ${received} keydown events (${per(received)} a second), ${r.acked} acknowledged, composer showed all of them ${r.catchUpMs ?? "never"} ms after the last key${received < 0.9 * r.sent ? "; THE PAGE RECEIVED UNDER 90% OF WHAT WAS SENT: the rate is not valid" : ""}`);
           proof.received = received;
         }
-        console.log(`  steady (${args.keysPerSec > 0 ? args.keysPerSec : 5} keys a second): typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
+        console.log(`  steady (${args.keysPerSec} keys a second): typed ${keys} keys; the composer held ${proof.chars.at(-1)?.chars ?? "?"} characters at the last probe; screenshot ${proof.shot}`);
         const busy = summarizeBusy(raw, "visible", MIN_BUSY_MEDIAN_VISIBLE);
         out.keys.visible = keys;
         out.proof.visible = proof.chars;
@@ -606,14 +549,14 @@ async function holdTrial(d, args, css = null) {
       return out;
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
-    const keysHold = await typeFor(d, shown.blockId, args.holdSecs, HUMAN_KEY_EVERY_MS, 5000);
+    const keysHold = await typeFor(d, shown.blockId, args.holdSecs, args.keysPerSec, 5000);
     await d.eval(`window.__typeLab.setPhase("reveal")`);
     const pill = `.tab[data-tab-id="${tabs[1]}"]`;
     const where = await d.eval(`(() => { const r = document.querySelector(${JSON.stringify(pill)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
     await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1 });
     await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1 });
-    const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs, HUMAN_KEY_EVERY_MS, 5000);
+    const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs, args.keysPerSec, 5000);
     const raw = await d.eval(`window.__typeLab.read()`);
     return {
       keys: { hold: keysHold, reveal: keysReveal },

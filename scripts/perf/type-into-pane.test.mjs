@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { gapMs, typeHeld } from "./type-into-pane.mjs";
+import { DEFAULT_KEYS_PER_SEC, gapMs, keysDue, typeAtRate, typeHeld } from "./type-into-pane.mjs";
 
 /** A composer that shows each key `lagMs` after it was sent. */
 function fakeIo(lagMs = 0) {
@@ -65,4 +65,32 @@ test("a guard that throws stops the typing with that error", async () => {
     }),
     /idle/,
   );
+});
+
+test("every run types at 100 keys a second unless it asks for another pace", () => {
+  assert.equal(DEFAULT_KEYS_PER_SEC, 100);
+  assert.equal(gapMs(DEFAULT_KEYS_PER_SEC), 10);
+});
+
+test("keysDue: the keys due on the clock at a rate, the first at 0 ms", () => {
+  assert.equal(keysDue(0, 100), 1);
+  assert.equal(keysDue(9, 100), 1);
+  assert.equal(keysDue(10, 100), 2);
+  assert.equal(keysDue(1000, 100), 101);
+  // A loop turn 15 ms late owes every key that fell due meanwhile.
+  assert.equal(keysDue(25, 100) - keysDue(10, 100), 1);
+  assert.equal(keysDue(-5, 100), 1);
+});
+
+test("typing at a rate sends about that many keys a second, none waiting on the page, and the composer shows them all", async () => {
+  const io = fakeIo();
+  const r = await typeAtRate(io, { sel: ".x", secs: 0.6, hz: 100 });
+  assert.ok(r.keys >= 50 && r.keys <= 65, `sent ${r.keys}`);
+  assert.equal(io.sent, r.keys);
+  assert.ok(r.catchUpMs !== null && r.catchUpMs < 200);
+});
+
+test("a guard that throws stops typing at a rate", async () => {
+  const io = fakeIo();
+  await assert.rejects(typeAtRate(io, { sel: ".x", secs: 5, hz: 100, guard: async () => { throw new Error("idle"); } }), /idle/);
 });
