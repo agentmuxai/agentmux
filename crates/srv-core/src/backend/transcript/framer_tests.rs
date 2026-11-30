@@ -574,3 +574,36 @@ fn ab_on_a_copy_of_a_real_store() {
     println!("AB passes={passes} frames={frames} raw_in={raw} stored_out={stored} secs={}", started.elapsed().as_secs());
     assert_eq!(before, digest(&fs), "a sampled file reads differently after framing");
 }
+
+/// A history read, a tail read and an append that cross the line between the frames and the live tail return what was
+/// written, and an append after framing lands behind what was there (a pane open and a resume read the same bytes).
+#[test]
+fn reads_and_appends_across_the_boundary_see_the_same_bytes_after_framing() {
+    let (_dir, fs) = open();
+    let zone = "agent:a:current";
+    let mut data = transcript(&fs, zone, 60 * P);
+    let mut skip = HashSet::new();
+    let now = agentmux_common::time::now_ms();
+    assert_eq!(pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap().frames, 2, "44 parts behind the tail: two groups");
+    let boundary = 32 * P;
+    for (off, len) in [(0, 100), (boundary - 50, 100), (boundary - 1, 2), (data.len() as i64 - 5000, 5000), (10 * P, 20 * P)] {
+        let (at, got) = fs.read_at(zone, "output", off, len).unwrap();
+        assert_eq!(at, off);
+        assert_eq!(got, data[off as usize..(off + len) as usize], "{off}+{len}");
+    }
+    let more = transcript_more(7);
+    fs.append_lines(zone, "output", &more).unwrap();
+    data.extend_from_slice(&more);
+    assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
+    // The next pass takes the group the append pushed behind the tail, and nothing reads differently.
+    let _ = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
+    assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
+}
+
+fn transcript_more(n: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..(3 * P as u64 / 100) {
+        out.extend_from_slice(format!("{{\"type\":\"assistant\",\"n\":{},\"pad\":\"{}\"}}\n", n * 1000 + i, "x".repeat(40)).as_bytes());
+    }
+    out
+}
