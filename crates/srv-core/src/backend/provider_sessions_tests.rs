@@ -726,6 +726,22 @@ fn the_report_is_a_table_beside_the_store_and_totals_by_why() {
 }
 
 #[test]
+fn a_session_whose_files_cannot_be_measured_stays_in_the_report_as_a_proof_that_failed() {
+    let e = Env::new();
+    e.put(SID1, "has a companion that is not a folder");
+    e.put(SID2, "fine");
+    e.store(&format!("agent:{DEF}:current"), SID1, "has a companion that is not a folder");
+    e.store(&format!("agent:{DEF}:current"), SID2, "fine");
+    // `<id>` beside `<id>.jsonl` must be a folder; a plain file there makes the session unsafe to read.
+    std::fs::write(e.file(SID1).with_extension(""), "not a folder").unwrap();
+    let lines = report(&e, 7, later());
+    assert_eq!(lines.len(), 2, "no session is dropped");
+    assert_eq!(why(&lines, SID1), orphans::WHY_PROOF_FAILED);
+    assert!(lines.iter().find(|l| l.sid == SID1).unwrap().bytes > 0, "sized by its session file");
+    assert_eq!(why(&lines, SID2), orphans::WHY_MATCHED);
+}
+
+#[test]
 fn the_report_runs_only_when_asked_for() {
     let mut extra = HashMap::new();
     assert!(!report_enabled(&extra));

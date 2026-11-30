@@ -196,9 +196,14 @@ pub(super) fn report_orphans(fs: &FileStore, roots: &Roots, idle_days: u32, now_
     let mut out = Vec::new();
     for o in orphans {
         let Some(files) = SessionFiles::at(&o.project_dir, &o.sid) else { continue };
-        let Ok((count, bytes)) = measure(&files) else { continue };
         let written = newest_modified_ms(&files).unwrap_or(now_ms);
         let idle = now_ms - written;
+        // A session whose folder holds a link or a special file, or cannot be walked, is kept in the report as a
+        // proof that could not be made, sized by its session file alone: the files that stay are not hidden.
+        let (count, bytes, measured) = match measure(&files) {
+            Ok((count, bytes)) => (count, bytes, true),
+            Err(_) => (1, std::fs::metadata(&files.jsonl).map(|m| m.len()).unwrap_or(0), false),
+        };
         let mut line = Line {
             sid: o.sid.clone(),
             project: o.project_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -210,6 +215,10 @@ pub(super) fn report_orphans(fs: &FileStore, roots: &Roots, idle_days: u32, now_
             matched: 0,
             unmatched: 0,
         };
+        if !measured {
+            out.push(line);
+            continue;
+        }
         let (definition_id, newest) = match owners.get(&o.sid) {
             _ if unreadable => {
                 line.why = WHY_UNREADABLE;
