@@ -118,12 +118,17 @@ pub struct AuditEnd {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct AuditCost {
+    /// Fresh input and cache writes together (`cache_write` is the part of it that was written to the cache).
     #[ts(type = "number")]
     pub input: u64,
     #[ts(type = "number")]
     pub cache_read: u64,
     #[ts(type = "number")]
     pub output: u64,
+    /// Cache writes, the part of `input` that went to the cache. Absent on an estimate and on older rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(type = "number", optional)]
+    pub cache_write: Option<u64>,
     /// Absent when there is no price to estimate it by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

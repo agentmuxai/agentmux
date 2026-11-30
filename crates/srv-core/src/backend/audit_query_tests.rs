@@ -787,7 +787,7 @@ fn old_lines_read_as_before_and_say_their_tier_only_where_they_prove_it() {
 #[test]
 fn totals_count_the_activity_rows_the_kinds_ask_for_and_carry_on_as_a_day_file_grows() {
     use crate::backend::rpc_types::AuditCost;
-    let measured = |input, output| Some(AuditCost { input, cache_read: 0, output, usd: None, basis: "measured".into() });
+    let measured = |input, output| Some(AuditCost { input, cache_read: 0, output, cache_write: None, usd: None, basis: "measured".into() });
     let mut turn = activity_row(T0 + 1_000, "turn", "turn ended (success)");
     turn.cost = measured(100, 50);
     let a = Activity::new(&[activity_row(T0, "tool", "Bash cargo test"), turn], None);
