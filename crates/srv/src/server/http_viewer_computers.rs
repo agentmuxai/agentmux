@@ -40,11 +40,14 @@ pub(crate) fn kind_admitted(state: &AppState, kind: DeviceKind) -> bool {
     kind == DeviceKind::Phone || computers_allowed(state)
 }
 
-/// Whether the paired device `device_id` is let in now. A device that can't be read is not.
+/// Whether an open feed of the paired device `device_id` goes on: false only for a computer once its host's person
+/// stopped allowing computers. A device whose row is gone was revoked, and revoking closes its feeds itself, silently
+/// (`revoke_impl`); a read that fails now is not a reason to end a feed (the device's next request is refused by
+/// [`admit`] if the store still can't be read).
 pub(crate) fn device_admitted(state: &AppState, device_id: &str) -> bool {
     match state.mstore.viewer_device_get(device_id) {
         Ok(Some(device)) => kind_admitted(state, device.kind),
-        _ => false,
+        Ok(None) | Err(_) => true,
     }
 }
 

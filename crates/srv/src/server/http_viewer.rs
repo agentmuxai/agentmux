@@ -740,7 +740,8 @@ fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Byt
 /// transcript is rewritten or the feed loses its place, and a heartbeat on a
 /// quiet stream. A `status` follows each `snapshot` and every change of the
 /// agent's state ([`feed::status_step`]). Ends with `reset` when the device falls more than 1 MB
-/// behind or the agent is hidden, and silently when the device is revoked
+/// behind, or the agent is hidden or, for a computer, its host's person stops allowing computers
+/// (`hidden` both: [`AgentProbe::for_device`]), and silently when the device is revoked
 /// (its lease's token) or goes away. The lease is held until the stream is
 /// dropped.
 ///
