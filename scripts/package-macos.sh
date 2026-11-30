@@ -503,6 +503,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
          icons. LSUIElement=true prevents the OS from ever registering the launcher
          as Foreground, eliminating the duplicate. See BUG_MACOS26_DUAL_DOCK_ICON. -->
     <key>LSUIElement</key><true/>
+    <!-- agentmux:// links open in AgentMux (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18). macOS hands
+         a link to the launcher (CFBundleExecutable) by an Apple Event, which its delegate takes
+         (crates/launcher/src/splash_mac.rs, application:openURLs). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>${BUNDLE_ID}.link</string>
+            <key>CFBundleURLSchemes</key><array><string>agentmux</string></array>
+        </dict>
+    </array>
     <!-- Opt-in capability prompts. These usage strings are shown ONLY if/when
          the user turns the feature on — neither resource is touched at launch:
          the microphone (a pane-header mic button, Web Speech API) and local
