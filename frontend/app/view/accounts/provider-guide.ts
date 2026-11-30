@@ -226,8 +226,9 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
             {
                 kind: "inside",
                 title: "Kimi Code signs in inside the agent",
-                what: read2("Kimi Code has its own sign-in: open a Kimi agent and run /login. A Kimi Code login is for interactive use; use an API key for unattended work.", KIMI_CODE_PROVIDERS),
+                what: read2("Kimi Code has its own sign-in: open a Kimi agent and run /login.", KIMI_CODE_PROVIDERS),
                 drives: ["Kimi Code CLI"],
+                pickWhen: "You work in the pane yourself: a Kimi Code login is for interactive use. For unattended work, use an API key.",
             },
         ],
         pointers: [{ label: "Kimi API Platform docs", url: read2(KIMI_PLATFORM, KIMI_PLATFORM) }],
