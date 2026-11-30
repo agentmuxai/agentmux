@@ -710,6 +710,7 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
             }
         };
         if wrote > 0 {
+            note_round(tx, &work_id, note)?;
             touch(tx, &work_id, now_ms)?;
             changed += 1;
         }
@@ -725,6 +726,20 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
         }
     }
     Ok(changed)
+}
+
+/// A notice that is a round of waste: checks failing on a commit, or a review by a reviewer outside AgentMux (the
+/// review bot and Codex report no usage, so the card names their rounds). Keyed by the commit, so a notice that comes
+/// twice is one round.
+fn note_round(tx: &Transaction, work_id: &str, note: &FlowNote) -> Result<(), StoreError> {
+    use super::work_waste::{round, round_in};
+    let key = |head: &Option<String>, by: &str| format!("{by}|{}|{}", note.number, head.as_deref().filter(|h| !h.is_empty()).map_or_else(|| note.at_ms.to_string(), |h| h.chars().take(12).collect()));
+    match &note.fact {
+        FlowFact::Checks { state, head } if state == "failing" => round_in(tx, work_id, round::CI, &key(head, "ci"), note.at_ms)?,
+        FlowFact::Review { by, head, .. } if by == "bot" || by == "codex" => round_in(tx, work_id, round::OUTSIDE_REVIEW, &key(head, by), note.at_ms)?,
+        _ => false,
+    };
+    Ok(())
 }
 
 /// Put what the recent notices said of a pull request on its card row, when the row is new on the card: a notice that

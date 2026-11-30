@@ -302,10 +302,13 @@ fn add(a: &Buckets, b: &Buckets) -> Buckets {
 pub(crate) fn attach_tokens(conn: &rusqlite::Connection, tasks: &mut [super::work_board::BoardTask]) -> Result<(), StoreError> {
     let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
     let mut sums = sums_in(conn, &ids)?;
+    let outside = super::work_waste::outside_rounds_in(conn, &ids)?;
     for t in tasks {
         let (calls, counted, late) = sums.remove(&t.item.id).unwrap_or_default();
         let released = t.item.state == super::work_queue::work_state::DONE && t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty());
-        t.card.tokens = Some(CardTokens::from_counts(calls, &counted, &late, released));
+        let mut tokens = CardTokens::from_counts(calls, &counted, &late, released);
+        tokens.outside_review_rounds = outside.get(&t.item.id).copied().filter(|n| *n > 0);
+        t.card.tokens = Some(tokens);
     }
     Ok(())
 }
