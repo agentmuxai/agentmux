@@ -683,9 +683,10 @@ mod tests {
 
     #[test]
     fn a_folder_is_only_worth_fixing_when_the_task_program_is_in_the_profile() {
-        let home = Path::new(r"C:\Users\sam");
-        assert!(task_program_in_profile(Path::new(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin\agentmux.exe"), home));
-        assert!(!task_program_in_profile(Path::new(r"C:\Tools\shared\agentmux.exe"), home), "a shared tools folder is not theirs to change");
+        // Forward slashes: the file name is swapped for the task's program on every platform, and a backslash is part of a name on Linux.
+        let home = Path::new("C:/Users/sam");
+        assert!(task_program_in_profile(Path::new("C:/Users/sam/AppData/Local/AgentMux/Headless/current/bin/agentmux.exe"), home));
+        assert!(!task_program_in_profile(Path::new("C:/Tools/shared/agentmux.exe"), home), "a shared tools folder is not theirs to change");
     }
 
     #[test]
