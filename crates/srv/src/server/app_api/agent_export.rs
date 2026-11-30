@@ -201,7 +201,8 @@ pub(crate) fn resolve_output(base: &Path, to: Option<&str>, default_name: &str) 
     let Some(parent) = wanted.parent() else { return Err(bad("no folder to write in".to_string())) };
     // The folder is made under the root only after the lexical check that it is under it.
     let lexical_parent: PathBuf = parent.components().collect();
-    if !lexical_parent.starts_with(&root) && !lexical_parent.starts_with(base) {
+    // The folder is named in any of its spellings: canonical (`\?\` on Windows), plain, or as it was given.
+    if !lexical_parent.starts_with(&root) && !lexical_parent.starts_with(plain(root.clone())) && !lexical_parent.starts_with(base) {
         return Err(bad(format!("the file goes under your working folder, {}", root.display())));
     }
     // Nothing is made before the deepest folder that exists is known to be inside the root: a link in the working
@@ -250,6 +251,9 @@ mod tests {
         let ok = resolve_output(&base, None, "a-1.abf").map_err(|r| r.message).unwrap();
         assert!(ok.ends_with("exports/a-1.abf") || ok.ends_with("exports\\a-1.abf"), "{ok:?}");
         assert!(resolve_output(&base, Some("keep/me.abf"), "x.abf").is_ok());
+        // The path a first export answered with (the plain spelling of the canonical folder) names a file in it too.
+        let named = plain(base.canonicalize().unwrap()).join("again.abf");
+        assert!(resolve_output(&base, Some(named.to_str().unwrap()), "x.abf").is_ok(), "{named:?}");
         for bad in ["../out.abf", "a/../../out.abf", "notes.txt", "x.abf.exe", ""] {
             let r = resolve_output(&base, Some(bad), "d.abf");
             assert!(bad.is_empty() && r.is_ok() || r.is_err(), "{bad}");
