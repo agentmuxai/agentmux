@@ -483,8 +483,8 @@ async function holdTrial(d, args, css = null) {
           const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
           return { styleRecalcs: m.RecalcStyleCount ?? 0, layouts: m.LayoutCount ?? 0 };
         };
-        if (args.census) await d.session.send("Performance.enable");
-        const before = args.census ? await counters() : null;
+        await d.session.send("Performance.enable");
+        const before = await counters();
         let keys;
         if (args.traceVisible) {
           // A DevTools trace of the typing itself (keep --visible-secs short: the trace of a busy window is large).
@@ -499,7 +499,11 @@ async function holdTrial(d, args, css = null) {
             for (const x of t.trace.deep.selectors.slice(0, 15)) console.log(`    ${x.ms} ms  ${x.attempts} attempts  ${x.matches} matches  ${x.key}`);
           }
         } else keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof);
-        const after = args.census ? await counters() : null;
+        const after = await counters();
+        const perKey = (n) => (keys > 0 ? Math.round((n / keys) * 100) / 100 : 0);
+        const recalcsPerKey = perKey(after.styleRecalcs - before.styleRecalcs);
+        const layoutsPerKey = perKey(after.layouts - before.layouts);
+        console.log(`  browser counters over the typing: ${after.styleRecalcs - before.styleRecalcs} style recalculations (${recalcsPerKey} a key), ${after.layouts - before.layouts} layouts (${layoutsPerKey} a key)`);
         const raw = await d.eval(`window.__typeLab.read()`);
         if (args.census) {
           const census = await d.eval(`JSON.stringify(window.__census ?? null)`).then((j) => JSON.parse(j));
@@ -524,7 +528,7 @@ async function holdTrial(d, args, css = null) {
         out.scripts.visible = summarizeScripts(raw, "visible");
         out.reads = { ...out.reads, visible: summarizeReads(raw, "visible") };
         reportReads("steady", out.reads.visible);
-        out.visible = { ...summarizeTyping(raw, "visible"), ...busy, valid: busy.valid && grew };
+        out.visible = { ...summarizeTyping(raw, "visible"), ...busy, recalcsPerKey, layoutsPerKey, valid: busy.valid && grew };
         reportScripts("steady", out.scripts.visible);
       }
       if (args.heldSecs > 0) {
