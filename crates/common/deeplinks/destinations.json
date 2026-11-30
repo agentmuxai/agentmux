@@ -258,12 +258,17 @@
                 {
                     "id": "sound",
                     "label": "deeplinks.places.audit.sound",
-                    "segments": ["sound", { "var": "sound", "kind": "id" }]
+                    "segments": ["sound", { "var": "sound", "kind": "id" }],
+                    "params": [
+                        { "name": "event", "kind": "id", "label": "deeplinks.params.event" },
+                        { "name": "at", "kind": "id", "label": "deeplinks.params.at" }
+                    ]
                 },
                 {
                     "id": "message",
                     "label": "deeplinks.places.audit.message",
-                    "segments": ["message", { "var": "message", "kind": "id" }]
+                    "segments": ["message", { "var": "message", "kind": "id" }],
+                    "params": [{ "name": "at", "kind": "id", "label": "deeplinks.params.at" }]
                 },
                 {
                     "id": "section",

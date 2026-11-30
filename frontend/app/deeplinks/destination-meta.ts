@@ -10,7 +10,7 @@
 
 import { movedMeta, sectionMetaOf } from "@/app/store/pane-sections";
 import { LINK_CLAIM_META } from "@/util/link-focus";
-import type { ParsedDeepLink } from "./parse";
+import type { DeepLinkValue, ParsedDeepLink } from "./parse";
 import { deepLinkPlace, deepLinkView, paneViewOf } from "./registry";
 
 /** Meta keys the panes read. Each is the one the pane's own opener writes today. */
@@ -75,7 +75,28 @@ function str(v: unknown): string {
 /** F1: `link` names a place inside its pane (a row, an entry, a card, a task), so it claims the pane's default focus from
  *  the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md). `found` are the places the plan read off it. */
 function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): boolean {
-    return found.some((p) => p !== undefined) || (link.view === "kanban" && (link.place === "task" || link.place === "board-task"));
+    if (found.some((p) => p !== undefined)) return true;
+    // A Kanban task, and an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4).
+    if (link.view === "kanban") return link.place === "task" || link.place === "board-task";
+    return link.view === "audit" && (link.place === "sound" || link.place === "message");
+}
+
+/** A time a link carries as digits (ms), or now: a link without one asks for a row from about now. */
+function timeOf(v: DeepLinkValue | undefined): number {
+    return typeof v === "string" && /^[0-9]{1,16}$/.test(v) ? Number(v) : Date.now();
+}
+
+/**
+ * An Audit row a link names, as the Audit pane reads it: the sound's ref "block|event|at|ask" (audit-sound.ts) or the
+ * message's "at|ask|msgid" (audit-message.ts). `ask` is the wall clock now, so the same row asked for again is a new
+ * ask, which the pane reads as fresh for a few seconds.
+ */
+function auditRowMeta(link: ParsedDeepLink): Record<string, string> {
+    const v = link.values;
+    const p = link.params;
+    const asked = Date.now();
+    if (link.place === "sound") return { [DEST_META.auditSound]: [str(v.sound), p.event === undefined ? "" : str(p.event), timeOf(p.at), asked].join("|") };
+    return { [DEST_META.auditMessage]: [timeOf(p.at), asked, str(v.message)].join("|") };
 }
 
 /** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
@@ -174,8 +195,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             break;
         case "audit":
             if (link.place === "agent") focus[DEST_META.auditAgent] = str(v.agent);
-            if (link.place === "sound") focus[DEST_META.auditSound] = str(v.sound);
-            if (link.place === "message") focus[DEST_META.auditMessage] = str(v.message);
+            if (link.place === "sound" || link.place === "message") Object.assign(focus, auditRowMeta(link));
             // Each of these places is a row of the Events list: a pane left on another section shows Events (as open-audit.ts does).
             if (link.place === "agent" || link.place === "sound" || link.place === "message") Object.assign(focus, sectionMetaOf(paneView, "events"));
             break;

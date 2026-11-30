@@ -482,6 +482,18 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             var: "sound",
                             kind: "id"
                         }
+                    ],
+                    params: [
+                        {
+                            name: "event",
+                            kind: "id",
+                            labelKey: "deeplinks.params.event"
+                        },
+                        {
+                            name: "at",
+                            kind: "id",
+                            labelKey: "deeplinks.params.at"
+                        }
                     ]
                 },
                 {
@@ -492,6 +504,13 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                         {
                             var: "message",
                             kind: "id"
+                        }
+                    ],
+                    params: [
+                        {
+                            name: "at",
+                            kind: "id",
+                            labelKey: "deeplinks.params.at"
                         }
                     ]
                 },

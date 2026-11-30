@@ -84,8 +84,8 @@ Agents: its own place only. Surfaces: desktop.
 |---|---|
 | `agentmux://audit` | Audit |
 | `agentmux://audit/agent/<agent: id>` | Agent. An agent may name only itself |
-| `agentmux://audit/sound/<sound: id>` | Sound |
-| `agentmux://audit/message/<message: id>` | Message |
+| `agentmux://audit/sound/<sound: id>?event=<id>&at=<id>` | Sound |
+| `agentmux://audit/message/<message: id>?at=<id>` | Message |
 | `agentmux://audit/<section>` | `events` (Events), `conversations` (Conversations), `typed` (Typed), `storage` (Storage) |
 
 ## Atlas (`atlas`)
