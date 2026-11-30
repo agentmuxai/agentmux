@@ -8,7 +8,10 @@
 use super::*;
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
-    let current = match settings::read(&paths.instance_dir) {
+    // No server has run here yet when there is no key file: only then is the first run's store taken, so a server that has been
+    // using the default keeps its store, and the secrets it holds are still found.
+    let never_ran = !paths.data_dir.join(KEY_FILE_NAME).exists();
+    let current = match settings::read_for_setup(&paths.instance_dir, never_ran) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
@@ -56,35 +59,10 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         Ok(h) => h,
         Err(e) => return fail(&e),
     };
-    // What did not go as asked, which the server's start does not stop: the exit code says so after everything else is done.
-    let mut left_undone = false;
-    if plan.service {
-        match set_up_service(paths, &home, asking) {
-            Ok(Some(file)) => {
-                println!("  The service is installed ({}): AgentMux starts at every login.", file.display());
-                if cfg!(target_os = "linux") {
-                    println!("  To keep it running with no one logged in: loginctl enable-linger $USER");
-                }
-                // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with
-                // --no-start the agent is unloaded again (its file stays, so the next login loads it).
-                if !plan.start && cfg!(target_os = "macos") {
-                    let _ = service::control(&home, &paths.channel, "stop");
-                }
-            }
-            Ok(None) => left_undone = args.service,
-            Err(e) => return fail(&e),
-        }
-    } else {
-        match service::remove(&home, &paths.channel) {
-            Ok(Some(file)) => println!("  The service is removed ({}): AgentMux no longer starts at login.", file.display()),
-            Ok(None) => {}
-            Err(e) => {
-                // The server still starts: a service that could not be removed is said, and the exit code says it.
-                println!("\n  The start-at-login service could not be removed: {e}\n");
-                left_undone = true;
-            }
-        }
-    }
+    let left_undone = match apply_service(paths, &home, args, &plan, asking) {
+        Ok(left) => left,
+        Err(code) => return code,
+    };
     let mut open_code = 0;
     if plan.start {
         println!();
@@ -98,6 +76,53 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             open_code = cmd_client(paths, "open", &[]);
         }
     }
+    say_what_happens_next(paths, &plan, open_code);
+    if open_code != 0 {
+        open_code
+    } else if left_undone {
+        1
+    } else {
+        0
+    }
+}
+
+/// The service step: install it, or remove it. `Ok(true)` when something asked for was left undone (the person has been told, and
+/// the server still starts); `Err(code)` when setup cannot go on.
+fn apply_service(paths: &DataPaths, home: &Path, args: &setup::SetupArgs, plan: &setup::Plan, asking: bool) -> Result<bool, i32> {
+    // What did not go as asked, which the server's start does not stop: the exit code says so after everything else is done.
+    let mut left_undone = false;
+    if plan.service {
+        match set_up_service(paths, home, asking) {
+            Ok(Some(file)) => {
+                println!("  The service is installed ({}): AgentMux starts at every login.", file.display());
+                if cfg!(target_os = "linux") {
+                    println!("  To keep it running with no one logged in: loginctl enable-linger $USER");
+                }
+                // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with
+                // --no-start the agent is unloaded again (its file stays, so the next login loads it).
+                if !plan.start && cfg!(target_os = "macos") {
+                    let _ = service::control(home, &paths.channel, "stop");
+                }
+            }
+            Ok(None) => left_undone = args.service,
+            Err(e) => return Err(fail(&e)),
+        }
+    } else {
+        match service::remove(home, &paths.channel) {
+            Ok(Some(file)) => println!("  The service is removed ({}): AgentMux no longer starts at login.", file.display()),
+            Ok(None) => {}
+            Err(e) => {
+                // The server still starts: a service that could not be removed is said, and the exit code says it.
+                println!("\n  The start-at-login service could not be removed: {e}\n");
+                left_undone = true;
+            }
+        }
+    }
+    Ok(left_undone)
+}
+
+/// The closing block: how to open AgentMux, and where things are.
+fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32) {
     println!("\nWhat happens next");
     if plan.open && open_code != 0 {
         tell!("  The browser step did not finish. Run `agentmux open` to try again, or `agentmux open --print` to get a line to open in your own browser (a server you reached over ssh has no screen to open one on).");
@@ -114,13 +139,6 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         "  Your agents, their memory, tasks, accounts and history are in the shared folder:\n    {}\n  It is common to every AgentMux on this machine. To keep this server apart from them, run it with `agentmux --home <folder> setup`.",
         paths.home_dir.display()
     );
-    if open_code != 0 {
-        open_code
-    } else if left_undone {
-        1
-    } else {
-        0
-    }
 }
 
 /// Install the start-at-login service. `Ok(Some(file))`: it is installed. `Ok(None)`: it was not, the person has been told why and

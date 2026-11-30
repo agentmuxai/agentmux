@@ -76,7 +76,7 @@ pub fn settings_path(channel_dir: &Path) -> PathBuf {
     channel_dir.join(SETTINGS_FILE)
 }
 
-/// The kept settings: the first run's choices when there is no file, an error when the file is there and does not read.
+/// The kept settings: the defaults when there is no file (a server started with none keeps doing what it did), an error when the file is there and does not read.
 pub fn read(channel_dir: &Path) -> Result<Settings, String> {
     let path = settings_path(channel_dir);
     match std::fs::read_to_string(&path) {
@@ -85,9 +85,18 @@ pub fn read(channel_dir: &Path) -> Result<Settings, String> {
             check_port(settings.port).map_err(|e| format!("{}: {e}; fix it or run `agentmux setup`", path.display()))?;
             Ok(settings)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::first_run()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
+}
+
+/// The settings `setup` starts from: as [`read`], except that a channel whose server has never run (`never_ran`) and that has no
+/// file starts from [`Settings::first_run`]. A server that has run with no file has been using the defaults, so its choice stays.
+pub fn read_for_setup(channel_dir: &Path, never_ran: bool) -> Result<Settings, String> {
+    if never_ran && !settings_path(channel_dir).exists() {
+        return Ok(Settings::first_run());
+    }
+    read(channel_dir)
 }
 
 /// Write the settings, by a temporary file and a rename.
@@ -120,7 +129,7 @@ mod tests {
     #[test]
     fn no_file_is_the_defaults_and_a_written_file_is_read_back() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read(dir.path()).unwrap(), Settings::first_run());
+        assert_eq!(read(dir.path()).unwrap(), Settings::default(), "a server started with no file keeps the store it has been using");
         assert_eq!(Settings::default().port, 7380);
         let chosen = Settings { port: 7500, secret_store: SecretStore::Keychain, public_origin: Some("http://127.0.0.1:8080".into()) };
         write(dir.path(), &chosen).unwrap();
@@ -161,9 +170,13 @@ mod tests {
         assert!(!linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS"])), "a bus with no screen is a server");
         assert!(!linux_desktop_keyring(has(&["DISPLAY"])), "a screen with no session bus has no keyring");
         assert!(!linux_desktop_keyring(has(&[])));
-        // A choice an earlier run kept is read back as it is, whatever the machine has.
+        // Setup starts from the first run's choices only for a channel whose server never ran and that kept no file.
         let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_for_setup(dir.path(), true).unwrap(), Settings::first_run());
+        assert_eq!(read_for_setup(dir.path(), false).unwrap(), Settings::default(), "a server that has run keeps what it used");
+        // A choice an earlier run kept is read back as it is, whatever the machine has.
         std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "file" }"#).unwrap();
+        assert_eq!(read_for_setup(dir.path(), true).unwrap().secret_store, SecretStore::File);
         assert_eq!(read(dir.path()).unwrap().secret_store, SecretStore::File);
     }
 
