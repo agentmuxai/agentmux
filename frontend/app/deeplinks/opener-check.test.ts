@@ -26,7 +26,6 @@ const TODAY: Record<string, [number, number]> = {
     "app/store/keyboard-focus-request.ts": [1, 2],
     "app/store/keymodel.ts": [2, 0],
     "app/store/palette-open-pane.ts": [1, 0],
-    "app/store/section-panes.ts": [2, 0],
     "app/util/open-kanban-task.ts": [1, 0],
     "app/view/audit/open-audit.ts": [3, 0],
     "app/view/browser/browser-view.tsx": [1, 0],
