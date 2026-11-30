@@ -29,6 +29,8 @@ describe("openKanbanTask", () => {
         opened.mockImplementationOnce(async () => void log.push("opened"));
         await openKanbanTask("12");
         expect(log).toEqual(["gesture:start", "opened", "gesture:end"]);
-        expect(opened).toHaveBeenCalledWith("kanban", { meta: { view: "kanban", "kanban:open": "12" } }, { "kanban:open": "12" });
+        // A person's click: the task's drawer claims the pane's focus from its first moment (SPEC_DEEP_LINK_FOCUS step 3).
+        const place = { "kanban:open": "12", "deeplink:claim": expect.any(Number), "deeplink:focus": true };
+        expect(opened).toHaveBeenCalledWith("kanban", { meta: { view: "kanban", ...place } }, place);
     });
 });

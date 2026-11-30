@@ -338,7 +338,7 @@ describe("AuditManager", () => {
         expect(revealBlock).toHaveBeenCalledWith("blk-korp", { source: "audit" });
     });
 
-    it("opens at the row a sound came from: shows its kind, scrolls to the row and lights it", async () => {
+    it("opens at the row a sound came from: shows its kind, scrolls to the row and marks it as a link's place", async () => {
         const tool = entry({ id: "t", kind: "tool", summary: "Bash ls", agent_id: "korp", links: { pane: { block_id: "blk-korp" } } });
         query.mockImplementation((req) => Promise.resolve(page(req.kinds?.includes("tool") ? [tool, entry({ id: "a", kind: "action", summary: "operator setconfig" })] : [entry({ id: "a", kind: "action", summary: "operator setconfig" })])));
         const scrolled = vi.fn();
@@ -348,13 +348,32 @@ describe("AuditManager", () => {
         try {
             const sound = parseSoundRef(encodeSoundRef({ blockId: "blk-korp", event: "tool", tool: "Bash", at: Date.now() }));
             render(() => <AuditManager paneBlockId="pane-1" sound={sound} />);
-            await waitFor(() => expect(document.querySelector('[data-lit="true"]')?.textContent).toContain("Bash ls"));
+            await waitFor(() => expect(document.querySelector(".deeplink-place-mark")?.textContent).toContain("Bash ls"));
             expect(query.mock.calls.some(([req]) => req.kinds?.includes("tool"))).toBe(true);
             expect(screen.getByRole("button", { name: "Tool calls" })).toHaveAttribute("aria-pressed", "true");
             expect(scrolled).toHaveBeenCalledWith({ block: "center" });
         } finally {
             proto.scrollIntoView = before;
         }
+    });
+
+    it("gives the row a person's own ask names the focus, never the agent filter (SPEC_DEEP_LINK_FOCUS step 4)", async () => {
+        const tool = entry({ id: "t", kind: "tool", summary: "Bash ls", agent_id: "korp", links: { pane: { block_id: "blk-korp" } } });
+        query.mockImplementation((req) => Promise.resolve(page(req.kinds?.includes("tool") ? [tool] : [])));
+        const sound = parseSoundRef(encodeSoundRef({ blockId: "blk-korp", event: "tool", tool: "Bash", at: Date.now() }));
+        render(() => (
+            <div data-blockid="pane-1">
+                <AuditManager paneBlockId="pane-1" sound={sound} placeFocus />
+            </div>
+        ));
+        const row = await waitFor(() => {
+            const el = document.querySelector<HTMLElement>(".deeplink-place-mark");
+            expect(el?.textContent).toContain("Bash ls");
+            return el!;
+        });
+        expect(document.activeElement).toBe(row);
+        expect(document.activeElement).not.toBe(screen.getByRole("textbox", { name: "Only entries of this agent" }));
+        fireEvent.keyDown(document.body, { key: "a" });
     });
 
     it("pages back to the row of a sound when a page or more of entries came after it", async () => {
@@ -376,7 +395,7 @@ describe("AuditManager", () => {
         try {
             const sound = parseSoundRef(encodeSoundRef({ blockId: "blk-korp", event: "tool", tool: "Bash", at: soundAt }));
             render(() => <AuditManager paneBlockId="pane-1" sound={sound} />);
-            await waitFor(() => expect(document.querySelector('[data-lit="true"]')?.textContent).toContain("Bash ls"));
+            await waitFor(() => expect(document.querySelector(".deeplink-place-mark")?.textContent).toContain("Bash ls"));
             expect(query.mock.calls.filter(([req]) => req.cursor).map(([req]) => req.cursor)).toEqual(["c1", "c2"]);
             expect(scrolled).toHaveBeenCalledWith({ block: "center" });
         } finally {
@@ -409,7 +428,7 @@ describe("AuditManager", () => {
         fireEvent.click(screen.getByRole("button", { name: "Pause" }));
 
         setSound(parseSoundRef(encodeSoundRef({ blockId: "blk-korp", event: "tool", tool: "Bash", at: Date.now() })));
-        await waitFor(() => expect(document.querySelector('[data-lit="true"]')?.textContent).toContain("Bash ls"));
+        await waitFor(() => expect(document.querySelector(".deeplink-place-mark")?.textContent).toContain("Bash ls"));
         expect(screen.getByRole("textbox", { name: "Only entries of this agent" })).toHaveValue("");
         expect(query.mock.calls.at(-1)![0].agent_id).toBeUndefined();
         expect(screen.getByRole("button", { name: "Pause" })).toBeInTheDocument();
