@@ -6,7 +6,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const openPane = vi.hoisted(() => vi.fn());
-vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: openPane }));
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: openPane }));
+const openSettingsAt = vi.hoisted(() => vi.fn());
+vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt }));
 const pinsList = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { PinsListCommand: pinsList } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -99,7 +101,7 @@ describe("LanPeerList", () => {
         render(() => <LanPeerList peers={[inst()]} />);
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
         fireEvent.click(screen.getByText("Show in Swarm"));
-        expect(openPane).toHaveBeenCalledWith("swarm");
+        expect(openPane).toHaveBeenCalledWith("swarm", { source: { kind: "person", via: "click" } });
     });
 
     it("has no Show in Swarm for a peer with no agents", () => {
@@ -151,11 +153,7 @@ describe("LanPeerList", () => {
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
         expect(screen.getByTestId("lan-peer-key-warning").textContent).toContain("3 times");
         fireEvent.click(screen.getByText(/Pinned senders/));
-        expect(openPane).toHaveBeenCalledWith(
-            "settings",
-            { meta: { view: "settings", "settings:section": "devices" } },
-            { "settings:section": "devices" }
-        );
+        expect(openSettingsAt).toHaveBeenCalledWith("devices");
     });
 
     it("shows the rows without a warning when the pins cannot be read", async () => {

@@ -11,7 +11,8 @@ import { useTick } from "@/app/hook/useTick";
 import { Tooltip } from "@/app/element/tooltip";
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openDestination } from "@/app/deeplinks/open";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { LanInstance } from "@/types/rpc/LanInstance";
@@ -28,14 +29,9 @@ import {
 } from "./lan-peer";
 import { tip } from "@/app/element/tip";
 
-const openPinnedSenders = () =>
-    void openOrFocusPaneByView(
-        "settings",
-        { meta: { view: "settings", "settings:section": "devices" } },
-        { "settings:section": "devices" }
-    );
+const openPinnedSenders = () => void openSettingsAt("devices");
 
-const openSwarm = () => void openOrFocusPaneByView("swarm");
+const openSwarm = () => void openDestination("swarm", { source: { kind: "person", via: "click" } });
 
 /** Longest channel shown on the line; a longer one (the channel a local build made for its data) is cut in the middle. */
 const CHANNEL_MAX_CHARS = 18;
