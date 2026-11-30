@@ -17,6 +17,8 @@ pub(crate) fn spawn(state: AppState) {
     // The owners and site limits the last run kept, before anything can change them.
     super::browser_pane_records::restore(&state);
     super::pane_openers::restore(&state);
+    // A session is not restored: the ones the last run left close.
+    super::browser_session_close::close_left_by_the_last_run(&state);
     tokio::spawn(async move {
         loop {
             let _ = tokio::time::timeout(
@@ -26,6 +28,7 @@ pub(crate) fn spawn(state: AppState) {
             .await;
             super::browser_pane_records::save();
             super::pane_openers::save();
+            super::browser_session_close::close_idle(&state).await;
             super::browser_sessions::sync_strips(&state);
             push(&state).await;
         }
