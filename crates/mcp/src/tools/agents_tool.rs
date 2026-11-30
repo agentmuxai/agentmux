@@ -54,6 +54,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "migrate_ids", tool: "AgentMigrateIds", rename: &[] },
     Act { action: "rotate_token", tool: "AgentRotateToken", rename: &[] },
     Act { action: "mute_quiet", tool: "AgentMuteQuiet", rename: &[] },
+    Act { action: "export", tool: "AgentExport", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -115,6 +116,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentContainerCaches" => container_caches(cx, &args).await,
                 "AgentMigrateIds" => migrate_ids(cx, &args).await,
                 "AgentMuteQuiet" => mute_quiet(cx, &args).await,
+                "AgentExport" => export_agent(cx, &args).await,
                 _ => history::call(act.tool, &args, cx).await,
             };
             let result = result.map_err(|e| anyhow::anyhow!(public_params(&format!("{e:#}"), act.rename)));
@@ -688,6 +690,33 @@ async fn rename_agent(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents rename: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `export`: one agent saved as a portable archive file under the caller's own working folder
+/// (`POST /api/v1/agent/export`). srv writes the file; nothing of it passes through here.
+async fn export_agent(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let mut body = serde_json::Map::new();
+    for key in ["agent", "include", "scrub", "to"] {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    let url = format!("{}/api/v1/agent/export", cx.local_url.trim_end_matches('/'));
+    let resp = cx
+        .client
+        .post(&url)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents export: srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }
