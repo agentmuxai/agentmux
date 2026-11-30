@@ -169,6 +169,9 @@ pub(super) async fn handle_pane_place(
     match req.op.as_str() {
         "dock" => return super::pane_dock::dock(&state, &agent, &req).await,
         "float" => return super::pane_dock::float(&state, &agent, &req).await,
+        // Pinning a pane to the window (`pane_pin`): the same shelf the person's thumbtack uses.
+        "pin" => return super::pane_pin::pin(&state, &agent, &req).await,
+        "unpin" => return super::pane_pin::unpin(&state, &agent, &req).await,
         _ => {}
     }
     let (op, cmd) = match check(&req.op, &req.place) {
