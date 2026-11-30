@@ -1,6 +1,6 @@
 # Spec: a token analysis on every Kanban task
 
-Status: draft for approval, 2026-11-22; revised 2026-11-30 to tokens only (no dollar figure, no price table). Author: Tansy@narko. Task #48384 (build: #48385).
+**Status:** active. Approved; build in progress (task #48385): PR 1, the shared `usage_of` parser. Drafted 2026-11-22; revised 2026-11-30 to tokens only (no dollar figure, no price table). Author: Tansy@narko. Task #48384 (build: #48385).
 Code read from origin/main; Rust and frontend facts are read, not run. Outside facts are cited in section 3 and were fetched on 2026-11-22.
 
 ## 1. The ask, as a requirement
