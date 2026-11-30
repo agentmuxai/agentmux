@@ -91,11 +91,25 @@ function defaultToken(): string {
     return `zoom-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** What Undo does with `changes` given each target's value now: put back those the person has not touched since. */
-export function planUndo(changes: ZoomChange[], current: (c: ZoomChange) => number | undefined): { restore: ZoomChange[]; left: { target: ZoomTarget; block?: string; reason: string }[] } {
+/** Whether a notice or token made at `at` can still be undone at `now`. */
+export const undoable = (at: number, now: number): boolean => now - at <= UNDO_MS;
+
+/**
+ * What Undo does with `changes` given each target's value now: put back those the person has not touched since. An agent's
+ * undo passes `inScope`, so a pane that has left the caller's tab since is left where it is; the person's own Undo does not.
+ */
+export function planUndo(
+    changes: ZoomChange[],
+    current: (c: ZoomChange) => number | undefined,
+    inScope: (c: ZoomChange) => boolean = () => true
+): { restore: ZoomChange[]; left: { target: ZoomTarget; block?: string; reason: string }[] } {
     const restore: ZoomChange[] = [];
     const left: { target: ZoomTarget; block?: string; reason: string }[] = [];
     for (const c of changes) {
+        if (!inScope(c)) {
+            left.push({ target: c.target, ...(c.block ? { block: c.block } : {}), reason: "not_in_your_tab" });
+            continue;
+        }
         const now = current(c);
         if (now !== undefined && Math.abs(now - c.after) < 0.005) restore.push(c);
         else left.push({ target: c.target, ...(c.block ? { block: c.block } : {}), reason: "changed_since" });

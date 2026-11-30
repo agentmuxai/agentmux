@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { checkValue, noticeOf, planUndo, rangeOf, UNDO_MS, UndoLedger, type ZoomChange } from "./zoom-agent-core";
+import { checkValue, noticeOf, planUndo, rangeOf, undoable, UNDO_MS, UndoLedger, type ZoomChange } from "./zoom-agent-core";
 
 const pane = (before: number, after: number, block = "b1"): ZoomChange => ({ target: "pane", block, before, after });
 
@@ -93,8 +93,25 @@ describe("planUndo", () => {
         expect(plan.left).toEqual([{ target: "pane", block: "b2", reason: "changed_since" }]);
     });
 
+    it("leaves a pane that has left the caller's tab, naming why, and still restores the chrome", () => {
+        const plan = planUndo(
+            [pane(1, 0.8, "b1"), pane(1, 0.8, "moved"), { target: "chrome", before: 1, after: 0.8 }],
+            () => 0.8,
+            (c) => c.target === "chrome" || c.block === "b1"
+        );
+        expect(plan.restore.map((c) => c.block ?? "chrome")).toEqual(["b1", "chrome"]);
+        expect(plan.left).toEqual([{ target: "pane", block: "moved", reason: "not_in_your_tab" }]);
+    });
+
     it("leaves a pane that is gone", () => {
         expect(planUndo([pane(1, 0.8)], () => undefined).left).toHaveLength(1);
+    });
+});
+
+describe("undoable", () => {
+    it("is true for the notice's 60 seconds and false after", () => {
+        expect(undoable(1000, 1000 + UNDO_MS)).toBe(true);
+        expect(undoable(1000, 1000 + UNDO_MS + 1)).toBe(false);
     });
 });
 

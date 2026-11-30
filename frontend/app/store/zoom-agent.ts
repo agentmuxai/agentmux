@@ -19,6 +19,7 @@ import {
     planUndo,
     rangeOf,
     refusal,
+    undoable,
     UNDO_MS,
     UndoLedger,
     type ZoomChange,
@@ -27,10 +28,12 @@ import {
     type ZoomTarget,
 } from "./zoom-agent-core";
 import { DEFAULT_ZOOM, zoomMaxOf } from "./zoom-factor";
+import { splitSubject, zoomSubjectsOf } from "./zoom-parts";
 
 const ledger = new UndoLedger();
 
-const viewOf = (block: string): string | undefined => getBlockComponentModel(block)?.viewModel?.viewType;
+/** `block` is a pane's id, or a subject (a part of a pane, zoom-parts.ts). */
+const viewOf = (block: string): string | undefined => getBlockComponentModel(splitSubject(block).blockId)?.viewModel?.viewType;
 const supported = (block: string): boolean => !!paneTabCapability(viewOf(block), "paneZoom");
 const nameOf = (block: string): string => paneTabLabelFor(viewOf(block));
 
@@ -70,7 +73,10 @@ function paneProblem(block: string): ZoomRefusal | null {
 function announce(agent: string, changes: ZoomChange[]): void {
     const id = `zoom-agent:${agent}`;
     const { title, message } = noticeOf(agent, changes, nameOf);
-    setNotificationAction(`${id}:undo`, () => void undoNow(agent, changes));
+    const at = Date.now();
+    setNotificationAction(`${id}:undo`, () => {
+        if (undoable(at, Date.now())) undoNow(agent, changes);
+    });
     pushNotification({
         id,
         icon: "fa-magnifying-glass",
@@ -78,14 +84,15 @@ function announce(agent: string, changes: ZoomChange[]): void {
         message,
         timestamp: new Date().toISOString(),
         type: "info",
-        expiration: Date.now() + UNDO_MS,
+        expiration: at + UNDO_MS,
+        expiresWithActions: true,
         actions: [{ label: "Undo", actionKey: `${id}:undo` }],
     });
 }
 
 /** Puts back every change the person has not touched since; the rest are named. */
-function undoNow(agent: string, changes: ZoomChange[]): { restored: ZoomChange[]; left: { target: ZoomTarget; block?: string; reason: string }[] } {
-    const { restore, left } = planUndo(changes, currentOf);
+function undoNow(agent: string, changes: ZoomChange[], inScope?: (c: ZoomChange) => boolean): { restored: ZoomChange[]; left: { target: ZoomTarget; block?: string; reason: string }[] } {
+    const { restore, left } = planUndo(changes, currentOf, inScope);
     for (const c of restore) writeValue(c.target, c.block, c.before);
     if (left.length > 0 && restore.length === 0) {
         pushNotification({
@@ -112,7 +119,7 @@ function made(agent: string, changes: ZoomChange[]): Record<string, unknown> {
 export type GetReq = { blocks: string[] };
 export type SetReq = { agent: string; target: ZoomTarget; block?: string; value: unknown };
 export type ResetReq = { agent: string; target: ZoomTarget | "all"; block?: string; blocks?: string[]; chrome?: boolean };
-export type UndoReq = { agent: string; token: unknown };
+export type UndoReq = { agent: string; token: unknown; panes?: string[] };
 
 /** `get`: the chrome's zoom and each named pane's, with their ranges. */
 export function zoomGet(req: GetReq): Record<string, unknown> {
@@ -148,8 +155,10 @@ export function zoomSet(req: SetReq): Record<string, unknown> {
 
 /** `reset`: back to 100%. `all` is every zoomable pane in the tab (`blocks`), and the chrome too with `chrome`. */
 export function zoomReset(req: ResetReq): Record<string, unknown> {
-    const panes = req.target === "all" ? (req.blocks ?? []).filter(supported) : req.target === "pane" && req.block ? [req.block] : [];
-    for (const b of panes) {
+    // A pane's independent parts (the Editor's file tree, the Files places) are levels of their own: reset with it.
+    const named = req.target === "all" ? (req.blocks ?? []).filter(supported) : req.target === "pane" && req.block ? [req.block] : [];
+    const panes = named.flatMap(zoomSubjectsOf);
+    for (const b of named) {
         const problem = req.target === "pane" ? paneProblem(b) : null;
         if (problem) return problem;
     }
@@ -167,7 +176,8 @@ export function zoomReset(req: ResetReq): Record<string, unknown> {
 export function zoomUndo(req: UndoReq): Record<string, unknown> {
     const changes = ledger.take(req.agent, req.token);
     if (!Array.isArray(changes)) return changes;
-    return { ok: true, ...undoNow(req.agent, changes) };
+    const scope = req.panes ? new Set(req.panes) : null;
+    return { ok: true, ...undoNow(req.agent, changes, scope ? (c) => c.target === "chrome" || scope.has(splitSubject(c.block ?? "").blockId) : undefined) };
 }
 
 /** Publishes the API to the host as `window.__agentmux_zoom` (crates/cef `browser_api/zoom_bridge.rs` calls it). */
