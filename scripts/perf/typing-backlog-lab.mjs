@@ -359,6 +359,7 @@ function parseArgs(argv) {
     census: argv.includes("--census"),
     idleAbortMs: Number(get("--idle-abort-ms", 5000)),
     traceVisible: argv.includes("--trace-visible"),
+    noStream: argv.includes("--no-stream"),
   };
 }
 
@@ -452,7 +453,8 @@ async function holdTrial(d, args, css = null) {
   if (args.countNodes) await d.eval(`window.__typeLab.countNodes()`);
   if (css) await d.eval(`(() => { const el = document.createElement("style"); el.id = "lab-css"; el.textContent = ${JSON.stringify(css)}; document.head.appendChild(el); })()`);
   const lastSent = {};
-  let streaming = true;
+  // --no-stream: the control run. Every pane is loaded and idle; typing starts at once and nothing stops it for idleness.
+  let streaming = !args.noStream;
   const streamer = (async () => {
     while (streaming) {
       const quiet = await d.eval(`window.__typeLab.quiet(3000)`).catch(() => []);
@@ -464,7 +466,7 @@ async function holdTrial(d, args, css = null) {
   })();
   try {
     // The precondition: typing waits until at least half the panes are busy, and the run fails if they never are.
-    let steady = 0;
+    let steady = args.noStream ? 3 : 0;
     for (let waited = 0; steady < 3; waited += 500) {
       if (waited > 60000) throw new Error(`fewer than ${need} of ${all.length} panes were busy after 60 s: the stream did not start, no typing was done`);
       const busy = await d.eval(`window.__typeLab.busyNow()`);
@@ -488,7 +490,7 @@ async function holdTrial(d, args, css = null) {
         let keys;
         if (args.traceVisible) {
           // A DevTools trace of the typing itself (keep --visible-secs short: the trace of a busy window is large).
-          const t = await traceWhile(d, () => typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof), args.traceDeep);
+          const t = await traceWhile(d, () => typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.noStream ? 0 : args.idleAbortMs, proof), args.traceDeep);
           keys = t.result;
           out.trace = t.trace;
           console.log(`  steady trace: main thread ${JSON.stringify(t.trace.by)}; layout laid out ${t.trace.layout.dirty} of ${t.trace.layout.total} objects; style recalculated ${t.trace.styleElements} elements`);
@@ -498,7 +500,7 @@ async function holdTrial(d, args, css = null) {
             console.log(`  selectors by match time (${t.trace.deep.selectorsSeen} seen):`);
             for (const x of t.trace.deep.selectors.slice(0, 15)) console.log(`    ${x.ms} ms  ${x.attempts} attempts  ${x.matches} matches  ${x.key}`);
           }
-        } else keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof);
+        } else keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.noStream ? 0 : args.idleAbortMs, proof);
         const after = await counters();
         const perKey = (n) => (keys > 0 ? Math.round((n / keys) * 100) / 100 : 0);
         const recalcsPerKey = perKey(after.styleRecalcs - before.styleRecalcs);
