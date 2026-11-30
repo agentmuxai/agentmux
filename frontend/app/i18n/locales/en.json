@@ -890,6 +890,7 @@
     "zoom.part.files": "Files",
     "historyUsage.reclaimable": "Reclaimable free space",
     "historyUsage.notInTotal": "Not in the total",
+    "historyUsage.compressionWaiting": "Compression is waiting: {{who}}",
     "historyUsage.indicatorAria": "Compacted conversation history on this machine, click for details",
     "historyUsage.indicatorTip": "Compacted conversation history on this machine",
     "historyUsage.largest": "Largest pane histories",

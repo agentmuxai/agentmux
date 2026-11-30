@@ -78,6 +78,13 @@
         flex: 1 1 auto;
     }
 
+    // Compression held off by a running build: it names the build, so the person can end it.
+    .history-usage-warning {
+        padding: var(--space-2) var(--space-3) 0;
+        color: var(--warning-text-color);
+        overflow-wrap: anywhere;
+    }
+
     .history-usage-bar {
         @include popoverFrame.readout-bar;
         background: color-mix(in srgb, var(--border-color) 60%, transparent);

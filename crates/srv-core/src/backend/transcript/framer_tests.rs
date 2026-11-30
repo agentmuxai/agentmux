@@ -478,3 +478,90 @@ fn a_pass_that_finds_the_store_corrupt_marks_the_frames_damaged() {
     note_pass_failed_in(zone, &damage::test_support::corrupt_error());
     assert!(damage::is_damaged(zone));
 }
+
+
+fn env(pairs: &[(&str, &str)]) -> Vec<std::ffi::OsString> {
+    pairs.iter().map(|(k, v)| std::ffi::OsString::from(format!("{k}={v}"))).collect()
+}
+
+#[test]
+fn a_srv_with_its_own_home_names_its_own_store_and_one_without_names_none() {
+    let home = env(&[("PATH", "x"), ("AGENTMUX_HOME_OVERRIDE", "/tmp/lab-home")]);
+    assert_eq!(store_dir_named_by(&home), Some(std::path::PathBuf::from("/tmp/lab-home/shared/agents/transcripts")));
+    let shared = env(&[("AGENTMUX_SHARED_DIR", "/tmp/lab-shared")]);
+    assert_eq!(store_dir_named_by(&shared), Some(std::path::PathBuf::from("/tmp/lab-shared/agents/transcripts")));
+    let both = env(&[("AGENTMUX_SHARED_DIR", "/tmp/lab-shared"), ("AGENTMUX_HOME_OVERRIDE", "/tmp/lab-home")]);
+    assert_eq!(store_dir_named_by(&both), store_dir_named_by(&home), "the home override wins, as the srv itself resolves it");
+    assert_eq!(store_dir_named_by(&env(&[("PATH", "x")])), None, "no override: the machine's own store");
+    assert_eq!(store_dir_named_by(&env(&[("AGENTMUX_HOME_OVERRIDE", "")])), None, "an empty override is no override");
+    assert_eq!(store_dir_named_by(&[]), None, "an environment that couldn't be read names nothing");
+}
+
+#[test]
+fn two_names_for_one_folder_are_one_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("agents").join("transcripts");
+    std::fs::create_dir_all(&a).unwrap();
+    assert!(same_folder(&a, &a));
+    assert!(same_folder(&a, &dir.path().join("agents").join("..").join("agents").join("transcripts")));
+    assert!(!same_folder(&a, &dir.path().join("agents")));
+    assert!(!same_folder(&a, &dir.path().join("other").join("agents").join("transcripts")));
+}
+
+#[test]
+fn the_blocker_is_named_with_its_pid_its_start_and_where_it_runs_from() {
+    let when = 1_795_000_000;
+    let said = blocker_sentence("agentmux-srv.exe", 41372, when, Some(Path::new("/opt/headless/bin/agentmux-srv")));
+    assert!(said.contains("pid 41372"), "{said}");
+    assert!(said.contains("running since 2026-"), "{said}");
+    assert!(said.contains("/opt/headless/bin/agentmux-srv"), "{said}");
+    assert!(said.ends_with("can't read compressed history; compression waits until it exits"), "{said}");
+    let bare = blocker_sentence("agentmux-srv", 7, 0, None);
+    assert_eq!(bare, "agentmux-srv (pid 7) can't read compressed history; compression waits until it exits", "no start and no path when unknown");
+}
+
+/// A process that runs for a few seconds with `home` as its home override (or none), for the check that reads another
+/// process's environment.
+fn lingering_process(home: Option<&Path>) -> std::process::Child {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("ping");
+        c.args(["-n", "30", "127.0.0.1"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sleep");
+        c.arg("30");
+        c
+    };
+    cmd.env_remove("AGENTMUX_HOME_OVERRIDE").env_remove("AGENTMUX_SHARED_DIR").stdout(std::process::Stdio::null());
+    if let Some(home) = home {
+        cmd.env("AGENTMUX_HOME_OVERRIDE", home);
+    }
+    cmd.spawn().expect("start a process that lingers")
+}
+
+#[test]
+fn a_srv_on_a_home_of_its_own_does_not_block_this_store_but_one_on_it_or_on_no_home_does() {
+    let ours = tempfile::tempdir().unwrap();
+    let store_dir = ours.path().join("shared").join("agents").join("transcripts");
+    std::fs::create_dir_all(&store_dir).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+
+    let mut lab = lingering_process(Some(elsewhere.path()));
+    let mut same = lingering_process(Some(ours.path()));
+    let mut plain = lingering_process(None);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let (lab_id, same_id, plain_id) = (lab.id(), same.id(), plain.id());
+    let (lab_own, same_own, plain_own) = (
+        keeps_its_own_store(lab_id, &store_dir),
+        keeps_its_own_store(same_id, &store_dir),
+        keeps_its_own_store(plain_id, &store_dir),
+    );
+    for c in [&mut lab, &mut same, &mut plain] {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    assert!(lab_own, "a srv on another home never opens this store, so it cannot block it");
+    assert!(!same_own, "a srv on this very home does use it");
+    assert!(!plain_own, "a srv with no override is taken to use the machine's own store, as before");
+    assert!(!keeps_its_own_store(u32::MAX - 1, &store_dir), "a process that is gone is not excused");
+}
