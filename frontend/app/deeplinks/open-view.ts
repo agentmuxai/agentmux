@@ -9,3 +9,9 @@ import type { PersonVia } from "./open-types";
 export async function openViewForPerson(view: string, via: PersonVia = "click"): Promise<void> {
     await openDestination({ view }, { source: { kind: "person", via } });
 }
+
+/** A person's open of `view` on one of its sections (`agentmux://audit/conversations`): its pane brought forward and
+ *  switched to the section, or a new one on it. */
+export async function openSectionForPerson(view: string, section: string, via: PersonVia = "click"): Promise<void> {
+    await openDestination({ view, place: "section", values: { section } }, { source: { kind: "person", via } });
+}
