@@ -6,7 +6,8 @@
 //! tally depends on no transcript and no history that is trimmed later. Counts only: no money column, no text.
 //!
 //! `db_work_spend_seen` keeps, per transcript zone, the last calls counted from it (their ids and what was counted),
-//! so a replay, a restart or an upgrade adds nothing, and a call that grows across its lines adds only the growth.
+//! so a call that grows across its lines adds only the growth; `db_work_spend_calls` keeps the id of every call
+//! counted for 90 days, so a replay or a restart, however long, adds nothing.
 
 use std::collections::HashMap;
 
@@ -42,7 +43,17 @@ pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS db_work_spend_seen (
         zone  TEXT PRIMARY KEY,
         calls TEXT NOT NULL
-    );";
+    );
+    CREATE TABLE IF NOT EXISTS db_work_spend_calls (
+        zone TEXT NOT NULL,
+        id   TEXT NOT NULL,
+        at   INTEGER NOT NULL,
+        PRIMARY KEY (zone, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_ids_work_spend_calls_at ON db_work_spend_calls(at);";
+
+/// How long a counted call's id is kept, so a transcript replayed from far back still adds nothing.
+const CALLS_KEPT_MS: i64 = 90 * 24 * 3600 * 1000;
 
 /// The stage a call after the task was released is counted under: the tally at release does not move.
 pub const AFTER_RELEASE: &str = "after_release";
@@ -145,7 +156,7 @@ fn counter_values(b: &Buckets) -> [i64; 6] {
 impl Store {
     /// Add `adds` to the ledger and write `seen` (the last calls counted, per zone) in one transaction, so the two
     /// never disagree after a crash.
-    pub fn work_spend_apply(&self, adds: &[SpendAdd], seen: &[(String, Vec<SeenCall>)]) -> Result<(), StoreError> {
+    pub fn work_spend_apply(&self, adds: &[SpendAdd], seen: &[(String, Vec<SeenCall>)], ids: &[(String, String, i64)]) -> Result<(), StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let sql = format!(
@@ -165,7 +176,19 @@ impl Store {
             let text = serde_json::to_string(calls).unwrap_or_else(|_| "[]".to_string());
             tx.execute("INSERT OR REPLACE INTO db_work_spend_seen (zone, calls) VALUES (?1, ?2)", params![zone, text])?;
         }
+        for (zone, id, at) in ids {
+            tx.execute("INSERT OR IGNORE INTO db_work_spend_calls (zone, id, at) VALUES (?1, ?2, ?3)", params![zone, id, at])?;
+        }
+        if let Some(newest) = ids.iter().map(|i| i.2).max() {
+            tx.execute("DELETE FROM db_work_spend_calls WHERE at < ?1", params![newest - CALLS_KEPT_MS])?;
+        }
         Ok(tx.commit()?)
+    }
+
+    /// Whether the call `id` of `zone` has been counted.
+    pub fn work_spend_call_counted(&self, zone: &str, id: &str) -> bool {
+        let conn = self.conn().lock().unwrap();
+        conn.query_row("SELECT 1 FROM db_work_spend_calls WHERE zone = ?1 AND id = ?2", params![zone, id], |_| Ok(())).is_ok()
     }
 
     /// The last calls counted from `zone`; empty when none.

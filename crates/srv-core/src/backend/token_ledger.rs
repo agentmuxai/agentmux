@@ -34,6 +34,9 @@ struct Inner {
     loaded: HashSet<String>,
     pending: Vec<SpendAdd>,
     dirty: HashSet<String>,
+    /// The calls counted and not yet written (`(zone, id)` and when), so a replay inside one batch adds nothing.
+    new_ids: Vec<(String, String, i64)>,
+    unflushed: HashSet<(String, String)>,
 }
 
 #[derive(Default)]
@@ -50,7 +53,7 @@ pub fn note_records(zone: &str, records: &[u8]) {
     let Some(store) = crate::backend::work_store_handle::get() else { return };
     static HOST: OnceLock<String> = OnceLock::new();
     let host = HOST.get_or_init(crate::backend::reactive::registry::local_host_label);
-    LEDGER.note(&store, host, zone, records, agentmux_common::time::now_ms());
+    LEDGER.note(&store, host, &names_of_uid, zone, records, agentmux_common::time::now_ms());
     FLUSHER.call_once(|| {
         let _ = std::thread::Builder::new().name("token-ledger".into()).spawn(|| loop {
             std::thread::sleep(FLUSH_EVERY);
@@ -59,6 +62,17 @@ pub fn note_records(zone: &str, records: &[u8]) {
             }
         });
     });
+}
+
+/// The names the Kanban's history may know an agent by: the transcript zone has its definition uid, and the history
+/// records the name it held a task under (its slug, or one it had before a rename). The uid itself when the registry
+/// does not know it.
+fn names_of_uid(uid: &str) -> Vec<String> {
+    let entry = crate::backend::identity_spawn::row_store()
+        .and_then(|s| s.shared_def_registry())
+        .and_then(|r| r.slug_index().ok())
+        .and_then(|index| index.get(uid).map(|e| std::iter::once(e.slug.clone()).chain(e.former.iter().cloned()).collect::<Vec<_>>()));
+    entry.filter(|names| !names.is_empty()).unwrap_or_else(|| vec![uid.to_string()])
 }
 
 fn id_of(call: &CallUsage) -> Option<String> {
@@ -89,17 +103,18 @@ fn highest(a: &Buckets, b: &Buckets) -> Buckets {
     }
 }
 
-/// The task `agent` held at `at_ms` and the stage it is in, with whether the agent held several.
-fn attribute(store: &Store, agent: &str, at_ms: i64) -> Option<(String, &'static str, bool)> {
-    let holds = store.work_holds_at(agent, at_ms).ok()?;
+/// The task the agent held at `at_ms` (under any of its `names`) and the stage it is in, with whether it held several.
+fn attribute(store: &Store, names: &[String], at_ms: i64) -> Option<(String, &'static str, bool)> {
+    let holds = names.iter().find_map(|name| store.work_holds_at(name, at_ms).ok().filter(|h| !h.is_empty()))?;
     let id = holds.first()?;
     let task = store.work_board_get(id).ok()??;
     Some((id.clone(), stage_of(&task), holds.len() > 1))
 }
 
 impl Ledger {
-    /// Count the calls in `records`; returns how many were new.
-    pub fn note(&self, store: &Store, host: &str, zone: &str, records: &[u8], at_ms: i64) -> usize {
+    /// Count the calls in `records`; returns how many were new. `names_of` gives the names an agent's uid goes by in
+    /// the Kanban's history.
+    pub fn note(&self, store: &Store, host: &str, names_of: &dyn Fn(&str) -> Vec<String>, zone: &str, records: &[u8], at_ms: i64) -> usize {
         let Some(agent) = crate::backend::audit_activity::agent_of_zone(zone) else { return 0 };
         let mut new_calls = 0;
         for raw in records.split(|b| *b == b'\n') {
@@ -126,7 +141,11 @@ impl Ledger {
                     SpendAdd { key: ring[i].key.clone(), calls: 0, buckets: grown, at: at_ms }
                 }
                 None => {
-                    let Some((work_id, stage, shared)) = attribute(store, agent, at_ms) else { continue };
+                    // Not among the last calls: counted before (a replay from far back) or really new.
+                    if inner.unflushed.contains(&(zone.to_string(), id.clone())) || store.work_spend_call_counted(zone, &id) {
+                        continue;
+                    }
+                    let Some((work_id, stage, shared)) = attribute(store, &names_of(agent), at_ms) else { continue };
                     let key = SpendKey {
                         work_id,
                         stage: stage.to_string(),
@@ -138,11 +157,13 @@ impl Ledger {
                         basis: if shared { "shared" } else { "held" }.to_string(),
                     };
                     let ring = inner.zones.get_mut(zone).expect("loaded");
-                    ring.push(SeenCall { id, key: key.clone(), counted: call.buckets });
+                    ring.push(SeenCall { id: id.clone(), key: key.clone(), counted: call.buckets });
                     if ring.len() > RING {
                         ring.remove(0);
                     }
                     new_calls += 1;
+                    inner.unflushed.insert((zone.to_string(), id.clone()));
+                    inner.new_ids.push((zone.to_string(), id, at_ms));
                     SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms }
                 }
             };
@@ -154,7 +175,7 @@ impl Ledger {
 
     /// Write what has been counted. A write that fails is kept for the next one.
     pub fn flush(&self, store: &Store) {
-        let (adds, seen) = {
+        let (adds, seen, ids) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.pending.is_empty() && inner.dirty.is_empty() {
                 return;
@@ -162,13 +183,19 @@ impl Ledger {
             let adds = std::mem::take(&mut inner.pending);
             let dirty: Vec<String> = inner.dirty.drain().collect();
             let seen: Vec<(String, Vec<SeenCall>)> = dirty.into_iter().filter_map(|z| inner.zones.get(&z).cloned().map(|r| (z, r))).collect();
-            (adds, seen)
+            (adds, seen, std::mem::take(&mut inner.new_ids))
         };
-        if let Err(e) = store.work_spend_apply(&adds, &seen) {
+        if let Err(e) = store.work_spend_apply(&adds, &seen, &ids) {
             tracing::warn!(error = %e, "token ledger: a batch was not written, kept for the next");
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.dirty.extend(seen.into_iter().map(|(z, _)| z));
             inner.pending.splice(0..0, adds);
+            inner.new_ids.splice(0..0, ids);
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for (zone, id, _) in ids {
+            inner.unflushed.remove(&(zone, id));
         }
     }
 }
