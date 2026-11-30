@@ -36,6 +36,10 @@ let stampOf: (blockId: string) => number | undefined = () => undefined;
 const settled = new Map<string, number>();
 /** Every claim asked for before this was ended by the person. */
 let endedAt = Number.NEGATIVE_INFINITY;
+/** Panes whose hidden input a pending claim gave the pane's focus to, and when. */
+const parkedAt = new Map<string, number>();
+/** How the window gives a pane its own default focus (the focus manager's; this file does not know it). */
+let giveDefaultFocus: (blockId: string) => void = () => {};
 
 /** Any key ends every claim, and so does a press on a control (a field, a button, a link, anything focusable). A press
  *  on a pane's header or empty space only selects the pane, so the claim stays. */
@@ -109,6 +113,7 @@ export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
     const blockId = paneOf(el);
     if (!blockId) return;
     settle(blockId);
+    parkedAt.delete(blockId);
     claims.set(blockId, { el, until: Date.now() + ms });
     listen();
 }
@@ -118,6 +123,25 @@ export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
 export function releasePaneFocus(blockId: string): void {
     settle(blockId);
     claims.delete(blockId);
+    restoreDefaultFocus(blockId);
+}
+
+/** F2, F5: how the window gives a pane its own default focus, once a claim that held it ends without a place. */
+export function onClaimEnded(give: (blockId: string) => void): void {
+    giveDefaultFocus = give;
+}
+
+/**
+ * F2, F5: a claim that parked the pane's focus on its hidden input ended without a place (released, or 2 s passed):
+ * the pane's default focus is as before, its filter or first field. Not when the person ended it with a key or a press:
+ * the focus is where they left it.
+ */
+function restoreDefaultFocus(blockId: string): void {
+    const at = parkedAt.get(blockId);
+    if (at === undefined || claimOf(blockId)) return;
+    parkedAt.delete(blockId);
+    if (at <= endedAt || typeof document === "undefined") return;
+    if (document.activeElement?.id === `${blockId}-dummy-focus`) giveDefaultFocus(blockId);
 }
 
 /** The place holding `blockId`'s default focus now, if one is shown. */
@@ -133,6 +157,10 @@ export function focusHeldPlace(blockId: string): boolean {
     const el = claim.el ?? (typeof document === "undefined" ? null : document.getElementById(`${blockId}-dummy-focus`));
     if (el && claim.el && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
     el?.focus({ preventScroll: true });
+    if (!claim.el && el) {
+        parkedAt.set(blockId, Date.now());
+        setTimeout(() => restoreDefaultFocus(blockId), Math.max(0, claim.until - Date.now()) + 1);
+    }
     return true;
 }
 

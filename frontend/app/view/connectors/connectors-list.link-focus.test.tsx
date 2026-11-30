@@ -82,7 +82,7 @@ afterEach(() => {
     vi.clearAllMocks();
 });
 
-import { focusClaimedAway, focusHeldPlace } from "@/util/link-focus";
+import { claimPaneFocus, focusClaimedAway, focusHeldPlace, onClaimEnded } from "@/util/link-focus";
 
 /** A Connectors pane in a block, its meta holding the card a link asked for. */
 function mountLinked(meta: Record<string, unknown>) {
@@ -132,5 +132,21 @@ describe("a link's Connectors card (step 6)", () => {
         await waitFor(() => expect(meta()["connectors:card"]).toBeNull());
         expect(document.querySelector(".deeplink-place-mark")).toBeNull();
         expect(focusHeldPlace("conn")).toBe(false);
+    });
+
+    it("on a person's open of a key no card has, the filter takes the caret once the list has looked (F5)", async () => {
+        onClaimEnded((id) => document.querySelector<HTMLInputElement>(`[data-blockid="${id}"] [data-pane-focus]`)?.focus());
+        try {
+            // The pane a person's click opens is selected: while the claim waits, its focus is on the pane itself.
+            claimPaneFocus("conn");
+            const { meta, filter } = mountLinked({ "connectors:card": "nowhere", "deeplink:focus": true });
+            focusHeldPlace("conn");
+            expect(document.activeElement?.id).toBe("conn-dummy-focus");
+            await waitFor(() => expect(meta()["connectors:card"]).toBeNull());
+            await waitFor(() => expect(document.activeElement).toBe(filter()));
+            expect(document.querySelector(".deeplink-place-mark")).toBeNull();
+        } finally {
+            onClaimEnded(() => {});
+        }
     });
 });
