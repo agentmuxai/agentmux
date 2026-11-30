@@ -11,7 +11,7 @@ import { getLayoutModelForStaticTab } from "@/layout/index";
 import { cleanupBlockAtomCache } from "./block-atom-cache";
 import { createBlock } from "./block-layout-actions";
 import { blockComponentModelMap } from "./block-component-models";
-import { setBlockMeta } from "./block-meta";
+import { setBlockMeta, setBlockMetaClaiming } from "./block-meta";
 import { giveBlockFocus } from "./focusManager";
 
 
@@ -283,7 +283,8 @@ export async function openOrFocusPaneIdByView(
             findInWindow: findOpenBlockByView,
             findInShownTab: (view, identity) => findOpenBlockByView(view, identity, { shownTabOnly: true }),
             isUnplaced: isUnplacedInShownTab,
-            setMeta: setBlockMeta,
+            // The pane is focused right after: a link's claim in the meta claims it first.
+            setMeta: setBlockMetaClaiming,
             // This window only: the pane is in one of its tabs.
             // Quiet: a block in no pane is replaced, and `tell` speaks only when the click ends in a failure.
             revealInWindow: (blockId) => revealBlock(blockId, { source: "widget", localOnly: true, quiet: true }),

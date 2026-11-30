@@ -50,7 +50,6 @@ const TODAY: Record<string, number> = {
     "app/view/files/files-rows.tsx": 1,
     "app/view/files/files-view-state.ts": 2,
     "app/view/settings/sections/keyboard-capture-field.ts": 1,
-    "app/view/settings/sections/keyboard-section.tsx": 2,
     "app/view/settings/sections/keyboard-transfer.tsx": 1,
     "app/view/ssh-approval/SshApprovalWindow.tsx": 1,
     "app/view/swarm/swarm-instance.tsx": 1,

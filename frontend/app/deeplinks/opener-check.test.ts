@@ -23,7 +23,7 @@ const TODAY: Record<string, [number, number]> = {
     "app/statusbar/summary-go.ts": [3, 0],
     "app/statusbar/SummaryStatus.tsx": [1, 0],
     "app/store/command-registry.ts": [3, 2],
-    "app/store/keyboard-focus-request.ts": [1, 2],
+    "app/store/keyboard-focus-request.ts": [1, 1],
     "app/store/keymodel.ts": [2, 0],
     "app/store/palette-open-pane.ts": [1, 0],
     "app/util/open-kanban-task.ts": [1, 0],

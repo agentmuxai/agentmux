@@ -12,11 +12,29 @@ vi.mock("./mos", () => ({
     getObjectValue: () => store.block,
 }));
 
-import { blockEnv, mergeBlockEnv, setBlockMeta } from "./block-meta";
+import { focusClaimedAway, releasePaneFocus } from "@/util/link-focus";
+import { blockEnv, mergeBlockEnv, setBlockMeta, setBlockMetaClaiming } from "./block-meta";
 
 beforeEach(() => {
     setMeta.mockClear();
     store.block = undefined;
+});
+
+describe("setBlockMetaClaiming", () => {
+    // A field of pane b1 (this file runs without a DOM).
+    const field = { closest: () => ({ dataset: { blockid: "b1" } }) } as unknown as Element;
+
+    it("claims the pane at once when the meta carries a link's claim, before the pane is focused (SPEC_DEEP_LINK_FOCUS F1)", async () => {
+        await setBlockMetaClaiming("b1", { "settings:section": "keyboard", "deeplink:claim": Date.now() } as MetaType);
+        expect(focusClaimedAway(field)).toBe(true);
+        expect(setMeta).toHaveBeenCalledTimes(1);
+        releasePaneFocus("b1");
+    });
+
+    it("claims nothing for meta without one", async () => {
+        await setBlockMetaClaiming("b1", { "settings:section": "keyboard" } as MetaType);
+        expect(focusClaimedAway(field)).toBe(false);
+    });
 });
 
 describe("setBlockMeta", () => {

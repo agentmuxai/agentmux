@@ -14,6 +14,9 @@
  * ends every claim: what the person does next is theirs.
  */
 
+/** The pane meta key a link writes its claim under, with the place (the time of the ask). */
+export const LINK_CLAIM_META = "deeplink:claim";
+
 /** As long as the mark is shown (place-mark.ts). */
 export const LINK_FOCUS_HOLD_MS = 3000;
 /** A pending claim no view resolves ends after this (D2). */

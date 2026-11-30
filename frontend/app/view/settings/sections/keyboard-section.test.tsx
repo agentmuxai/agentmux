@@ -26,6 +26,7 @@ vi.mock("../settings-controls", async (orig) => {
 import { setUserKeybindings } from "@/app/keybindings/registry";
 import * as global from "@/app/store/global";
 import { requestKeyboardRow } from "@/app/store/keyboard-focus-request";
+import { focusClaimedAway, focusHeldPlace } from "@/util/link-focus";
 import { KeyboardSection } from "./keyboard-section";
 
 const setSettings = (global as unknown as { __setSettings: (v: unknown) => void }).__setSettings;
@@ -248,14 +249,22 @@ describe("Help's links", () => {
         expect((screen.getByLabelText("Search shortcuts by action or key") as HTMLInputElement).value).toBe("");
     });
 
-    it("keep the caret on the row when the pane then gives it to the search box", async () => {
+    it("keep the caret on the row when the pane then gives its focus out: the row is a link's place (SPEC_DEEP_LINK_FOCUS step 5)", async () => {
         Element.prototype.scrollIntoView = vi.fn();
-        render(() => <KeyboardSection />);
+        render(() => (
+            <div data-blockid="kb-pane">
+                <KeyboardSection />
+            </div>
+        ));
         const search = screen.getByLabelText("Search shortcuts by action or key") as HTMLInputElement;
         requestKeyboardRow("tab:new");
-        await Promise.resolve();
-        search.focus();
         await waitFor(() => expect(document.activeElement).toBe(line("tab:new")));
+        expect(line("tab:new")?.classList.contains("deeplink-place-mark")).toBe(true);
+        // The pane focusing its first field (the focus manager, a search's autofocus) asks the claim first.
+        expect(focusClaimedAway(search)).toBe(true);
+        expect(focusHeldPlace("kb-pane")).toBe(true);
+        expect(document.activeElement).toBe(line("tab:new"));
+        fireEvent.keyDown(document.body, { key: "a" });
     });
 
     it("leave the caret where the person put it, when it is not the search box", async () => {

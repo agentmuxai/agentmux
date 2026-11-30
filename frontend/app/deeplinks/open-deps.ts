@@ -89,8 +89,14 @@ export function readPaneClaims(): void {
  * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
  */
 export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+    return { ...claimedPlace(meta), [DEST_META.placeFocus]: true } as MetaType;
+}
+
+/** `meta` with only the claim, for a view that focuses the place itself and so reads no person's ask (Settings'
+ *  Keyboard rows: only a person's click asks for one). */
+export function claimedPlace(meta: Record<string, unknown>): MetaType {
     readPaneClaims();
-    return { ...meta, [DEST_META.placeClaim]: Date.now(), [DEST_META.placeFocus]: true } as MetaType;
+    return { ...meta, [DEST_META.placeClaim]: Date.now() } as MetaType;
 }
 
 export function windowDeps(): ExecutorDeps {

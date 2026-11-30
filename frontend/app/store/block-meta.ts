@@ -3,11 +3,21 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { claimPaneFocus, LINK_CLAIM_META } from "@/util/link-focus";
 import { getObjectValue, makeORef } from "./mos";
 
 /** Merge `meta` into a block's meta; a `null` value clears that key. */
 export function setBlockMeta(blockId: string, meta: MetaType): Promise<void> {
     return RpcApi.SetMetaCommand(TabRpcClient, { oref: makeORef("block", blockId), meta });
+}
+
+/**
+ * `setBlockMeta` for a pane about to be focused: a place written with a link's claim (util/link-focus.ts F1) claims the
+ * pane at once, since the focus comes before the new meta is read back (an opener that finds the pane already open).
+ */
+export function setBlockMetaClaiming(blockId: string, meta: MetaType): Promise<void> {
+    if ((meta as Record<string, unknown>)[LINK_CLAIM_META] !== undefined) claimPaneFocus(blockId);
+    return setBlockMeta(blockId, meta);
 }
 
 /** A block's `cmd:env`, string values only. */

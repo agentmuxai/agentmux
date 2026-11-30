@@ -256,6 +256,8 @@ export class Executor {
     }
 
     private async openForAgent(link: ParsedDeepLink, plan: PanePlan, label: string, options: OpenOptions): Promise<OpenOutcome> {
+        // G13: an agent's open never moves focus, so a person's ask left in a pane it reuses is cleared with its place.
+        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null } };
         const source = options.source as Extract<OpenSource, { kind: "agent" }>;
         const target: OpenTarget = options.target ?? { kind: "beside" };
         if (target.kind === "window") return refused("another_window", label);

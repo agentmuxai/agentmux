@@ -34,7 +34,7 @@ const revealBlock = vi.hoisted(() => vi.fn(async (_id: string, _opts?: unknown) 
 vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => layout.model }));
 vi.mock("./block-layout-actions", () => ({ createBlock }));
 vi.mock("./shortcuts-recent", () => ({ recordBlockOpened: vi.fn() }));
-vi.mock("./block-meta", () => ({ setBlockMeta: vi.fn(async () => {}) }));
+vi.mock("./block-meta", () => ({ setBlockMeta: vi.fn(async () => {}), setBlockMetaClaiming: vi.fn(async () => {}) }));
 vi.mock("./focusManager", () => ({ giveBlockFocus: (id: string) => void calls.push(`give:${id}`) }));
 vi.mock("@/app/util/pane-locate", () => ({ emitPaneLocate: (id: string, opts?: unknown) => void calls.push(`flash:${id}${opts ? ":" + JSON.stringify(opts) : ""}`) }));
 vi.mock("./block-atom-cache", () => ({ cleanupBlockAtomCache: vi.fn() }));
