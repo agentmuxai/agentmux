@@ -50,7 +50,8 @@ async fn an_agent_saves_itself_under_its_own_folder_and_the_file_reads_back() {
     let (status, body) = call(&state, Some(&me), json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
-    assert!(path.starts_with(work.path().canonicalize().unwrap()) || path.starts_with(work.path()), "{path:?}");
+    let root = plain(work.path().canonicalize().unwrap());
+    assert!(path.starts_with(&root), "{path:?} is not under {root:?}");
     assert_eq!(path.extension().and_then(|e| e.to_str()), Some("abf"));
     assert_eq!(body["memory_files"], json!(1));
     assert!(body["not_in_it"].as_str().unwrap().contains("history is carried as it is"));
