@@ -44,6 +44,8 @@ import { floaterPaneBlockId } from "@/app/workspace/floater-panes";
 import { FloatingMaximizeButton } from "./floating-maximize";
 import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
+import { PinToWindowButton } from "./pin-to-window";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
 import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
@@ -247,8 +249,9 @@ function handleHeaderContextMenu(
             onMagnifyToggle,
             onClose,
             onMinimizeToHeader,
+            pinItems: pinMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
-            omit: new Set<PaneMenuSection>(["copy"]),
+            omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },
         viewModel
     ));
@@ -452,7 +455,13 @@ function EndIcons(props: {
                 fallback={
                     <Show
                         when={floatingLabel()}
-                        fallback={<OptMagnifyButton magnified={magnified()} toggleMagnify={props.nodeModel.toggleMagnify} disabled={magnifyDisabled()} alone={numLeafs() <= 1} />}
+                        fallback={
+                            <>
+                                {/* The pin tack: the same thumbtack, in the same place, as a floater's "Always on top". */}
+                                <PinToWindowButton blockId={props.blockId} />
+                                <OptMagnifyButton magnified={magnified()} toggleMagnify={props.nodeModel.toggleMagnify} disabled={magnifyDisabled()} alone={numLeafs() <= 1} />
+                            </>
+                        }
                     >
                         {/* "Always on top" tack, outermost of the window controls
                         (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §4). */}
