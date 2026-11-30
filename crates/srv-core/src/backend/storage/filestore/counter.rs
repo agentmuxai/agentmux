@@ -452,7 +452,10 @@ impl FileStore {
         mode: AppendMode,
         now: i64,
     ) -> Result<(AppendPos, i64), StoreError> {
-        self.write_txn(|tx| Self::append_in_tx(tx, zone_id, name, data, mode, now))
+        let (pos, new_size) = self.write_txn(|tx| Self::append_in_tx(tx, zone_id, name, data, mode, now))?;
+        // After the commit: a group that is now behind the live tail is the framer's to take (transcript/framer.rs).
+        crate::backend::transcript::framer::appended(zone_id, name, pos.offset, new_size);
+        Ok((pos, new_size))
     }
 
     /// One append inside a caller's transaction: parts, size and counter.

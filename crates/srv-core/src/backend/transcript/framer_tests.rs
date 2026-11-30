@@ -559,7 +559,8 @@ fn ab_on_a_copy_of_a_real_store() {
     let before = digest(&fs);
     let started = std::time::Instant::now();
     let (mut skip, mut frames, mut raw, mut stored, mut passes) = (HashSet::new(), 0usize, 0u64, 0u64, 0usize);
-    // One day later than any line: nothing is "live" except by its byte tail.
+    // The real time, as the store is in use: a conversation with a recent line is live and keeps its byte tail, a quiet one
+    // keeps only its last part.
     let now = agentmux_common::time::now_ms();
     loop {
         let r = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
@@ -591,18 +592,19 @@ fn reads_and_appends_across_the_boundary_see_the_same_bytes_after_framing() {
         assert_eq!(at, off);
         assert_eq!(got, data[off as usize..(off + len) as usize], "{off}+{len}");
     }
+    // Enough to push a second whole group behind the tail (about five more parts).
     let more = transcript_more(7);
     fs.append_lines(zone, "output", &more).unwrap();
     data.extend_from_slice(&more);
     assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
     // The next pass takes the group the append pushed behind the tail, and nothing reads differently.
-    let _ = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
+    assert_eq!(pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap().frames, 1, "the second whole group is framed");
     assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
 }
 
 fn transcript_more(n: u64) -> Vec<u8> {
     let mut out = Vec::new();
-    for i in 0..(3 * P as u64 / 100) {
+    for i in 0..(5 * P as u64 / 80) {
         out.extend_from_slice(format!("{{\"type\":\"assistant\",\"n\":{},\"pad\":\"{}\"}}\n", n * 1000 + i, "x".repeat(40)).as_bytes());
     }
     out
@@ -700,4 +702,32 @@ fn a_srv_on_a_home_of_its_own_does_not_block_this_store_but_one_on_it_or_on_no_h
     assert!(!same_own, "a srv on this very home does use it");
     assert!(!plain_own, "a srv with no override is taken to use the machine's own store, as before");
     assert!(!keeps_its_own_store(u32::MAX - 1, &store_dir), "a process that is gone is not excused");
+}
+
+#[test]
+fn an_append_crosses_the_boundary_when_a_whole_group_lies_behind_the_tail() {
+    let z = "agent:a:current";
+    // 16 parts of tail plus 16 parts of group: the first group is behind the tail at 32 parts.
+    assert!(!crosses_the_boundary(z, "output", 0, 31 * P));
+    assert!(crosses_the_boundary(z, "output", 31 * P, 32 * P));
+    assert!(!crosses_the_boundary(z, "output", 32 * P, 33 * P), "inside the same group");
+    assert!(crosses_the_boundary(z, "output", 40 * P, 48 * P), "the next group");
+    assert!(crosses_the_boundary(z, "output", 0, 100 * P), "an append that spans several");
+    assert!(crosses_the_boundary("agent-uid:u:provider", "import/s/f.jsonl", 0, 40 * P));
+    assert!(!crosses_the_boundary("blk-1", "output", 0, 100 * P), "not an agent zone");
+    assert!(!crosses_the_boundary(z, "log.jsonl", 0, 100 * P), "not a stream the framer takes");
+}
+
+#[tokio::test]
+async fn an_append_that_puts_a_group_behind_the_tail_wakes_the_framer() {
+    let (_dir, fs) = open();
+    let zone = "agent:wake:current";
+    fs.make_file(zone, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    let line = format!("{{\"type\":\"assistant\",\"pad\":\"{}\"}}\n", "x".repeat(900));
+    let data = line.repeat((33 * P as usize) / line.len() + 1);
+    fs.append_lines(zone, "output", data.as_bytes()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), woken()).await.expect("the append woke the framer");
+    // And the pass that follows takes the group at once.
+    let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut HashSet::new(), agentmux_common::time::now_ms()).unwrap();
+    assert_eq!(report.frames, 1);
 }
