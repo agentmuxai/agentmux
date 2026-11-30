@@ -20,6 +20,7 @@ import { refOf } from "./kanban-boards";
 import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
 import { Linkified } from "@/app/links/linkified";
+import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
 import { surfaceOf } from "./kanban-links";
 import { agentLabel, columnOf, isFinishedColumn, isResearchKind, needsReason, ownerLabel, requestedBy } from "./kanban-columns";
@@ -102,6 +103,22 @@ interface DrawerProps {
     onClose: () => void;
     onOpenAgent: (blockId: string) => void;
     onOpenTask: (id: string) => void;
+    /** A link opened this task (kanban-section-state.ts `linked`): its place is shown once, then `onPlaced`. */
+    place?: { focus: boolean } | null;
+    onPlaced?: () => void;
+}
+
+/**
+ * A link's task is shown (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 3): its card scrolled to and marked where the board
+ * shows it, and the drawer's heading holding the pane's default focus for the mark's time, focused on a person's own
+ * open. A filter or column that hides the card leaves the heading alone to show it.
+ */
+function showLinkedTask(panel: HTMLElement, taskId: string, focus: boolean): void {
+    const pane = panel.closest<HTMLElement>("[data-blockid]") ?? panel.parentElement;
+    const card = pane?.querySelector<HTMLElement>(`.kanban-card[data-task="${CSS.escape(taskId)}"]`);
+    if (card) markPlace(card);
+    const heading = panel.querySelector<HTMLElement>(".ui-side-panel__title");
+    if (heading) holdPlace(heading, { focus });
 }
 
 /** What the drawer's parts share: its signals, what it reads off the task, and the two moves it makes. */
@@ -634,8 +651,21 @@ function DrawerHistory(props: { m: DrawerState }): JSX.Element {
 
 export function KanbanDrawer(props: DrawerProps): JSX.Element {
     const m = createDrawerState(props);
+    let panel: HTMLElement | undefined;
+    createEffect(
+        on(
+            () => props.place,
+            (place) => {
+                if (!place) return;
+                const id = props.task.id;
+                props.onPlaced?.();
+                requestAnimationFrame(() => panel?.isConnected && showLinkedTask(panel, id, place.focus));
+            }
+        )
+    );
     return (
         <SidePanel
+            ref={(el) => (panel = el)}
             class="kanban-drawer"
             label={tr("kanban.drawer.taskLabel", { ref: refOf(m.t()).replace(/^#/, "") })}
             lead={
