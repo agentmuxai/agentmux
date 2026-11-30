@@ -151,3 +151,24 @@ async fn an_agent_cannot_hand_itself_over_and_a_failed_hand_over_leaves_no_mark(
     assert_eq!(code, StatusCode::BAD_REQUEST);
     assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), Some(earlier));
 }
+
+#[tokio::test]
+async fn an_agent_that_moved_is_not_handed_over_again_until_it_is_brought_back() {
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let moved = Handover { state: "moved".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&worker.id, Some(&moved)).unwrap();
+
+    // Re-marking it would turn `moved` into `handed_over` and let a plain bring_back skip the force rule.
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), Some(moved.clone()));
+
+    // A plain export (no hand-over) of a moved agent is still a file and changes nothing.
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), Some(moved));
+}

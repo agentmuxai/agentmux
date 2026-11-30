@@ -216,6 +216,12 @@ async fn write_archive(
 /// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
 async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
     let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
+    if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{} already moved to another computer and may be running there. Bring it back first (Agents bring_back with force: true, only if it is not running there), then hand it over again.", target.name),
+        ));
+    }
     super::agent_handover::mark_handed_over(state, target, "a file", "").map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: the agent could not be marked as handed over: {e}")))?;
     if let Err(r) = quiesce(state, actor, target).await {
         let _ = state.mstore.agent_handover_set(&target.id, prior.as_ref());
