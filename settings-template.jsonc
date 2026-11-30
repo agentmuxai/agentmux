@@ -1163,7 +1163,7 @@
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
     // messaging:discord:target: Agent ID that receives Discord messages. Unset: they are
-    // logged, not forwarded.
+    // logged, not forwarded. Use a plan or API key whose provider does not train on inputs.
     // messaging:discord:guild: Guild ID for guild-scoped slash commands.
     // messaging:telegram:default_chat: Chat ID that outbound sends go to when a request names
     // none.
