@@ -35,6 +35,13 @@ pub(crate) struct LifecycleRequest {
     pub(super) agent: String,
 }
 
+impl LifecycleRequest {
+    /// A request naming the agent `agent` (an id, slug or name).
+    pub(super) fn of(agent: &str) -> Self {
+        Self { agent: agent.to_string() }
+    }
+}
+
 pub(super) struct Refusal {
     pub(super) status: StatusCode,
     pub(super) message: String,

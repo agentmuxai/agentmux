@@ -46,6 +46,11 @@ pub(crate) struct ExportRequest {
     /// Where to write it, under the caller's working folder (default: `exports/<slug>-<time>.abf` there).
     #[serde(default)]
     to: Option<String>,
+    /// A move by file: mark the agent handed over, stop it here and write the file, so it starts nowhere here until
+    /// `Agents bring_back` (the file is then imported on the other computer, as a move). Not for an agent's own export:
+    /// it would keep running; its leader or a person does it. A failed export puts the mark back as it was.
+    #[serde(default)]
+    hand_over: bool,
 }
 
 pub(crate) async fn handle_agent_export(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<ExportRequest>) -> Response {
@@ -112,18 +117,72 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
         ));
     }
 
+    if req.hand_over && target.id == actor.uid() {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
+        ));
+    }
+    // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
+    let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
+    let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
+    let written = write_archive(state, &target, &caller_def, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let (file, report, bytes) = match written {
+        Ok(w) => w,
+        Err(r) => {
+            if let Some(prior) = prior {
+                let _ = state.mstore.agent_handover_set(&target.id, prior.as_ref());
+            }
+            return Err(r);
+        }
+    };
+
+    let signed = report.manifest.signature.is_some();
+    let handed_over = if req.hand_over {
+        let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
+        super::agent_handover::mark_handed_over(state, &target, "a file", &hash).map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
+        true
+    } else {
+        false
+    };
+    Ok(json!({
+        "handed_over": handed_over,
+        "path": file.to_string_lossy().replace('\\', "/"),
+        "bytes": bytes,
+        "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
+        "parts": report.manifest.parts.iter().map(|p| json!({ "path": p.path, "bytes": p.size })).collect::<Vec<_>>(),
+        "memory_files": report.memory_files,
+        "sessions": report.sessions,
+        "signed": signed,
+        "key_shapes_withheld": scrub_shape,
+        "warnings": report.warnings,
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+    }))
+}
+
+/// Builds and writes the file: under the caller's working folder, from a frozen read of the agent's stores.
+async fn write_archive(
+    state: &AppState,
+    target: &crate::backend::storage::AgentDefinition,
+    caller_def: &crate::backend::storage::AgentDefinition,
+    to: Option<&str>,
+    (memory, history, scrub_shape): (bool, bool, bool),
+) -> Result<(PathBuf, build::Report, u64), Refusal> {
+    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
-    let file = resolve_output(&base, req.to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let file = resolve_output(&base, to, &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
 
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };
     let opts = Options { memory, history, scrub_shape, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
+    let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
     let out_path = file.clone();
+    let build_target = target.clone();
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
         let inputs = Inputs { mstore: &mstore, id_store: &id_store, transcripts: transcripts.as_deref() };
@@ -133,7 +192,7 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
             Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()))
         };
         let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);
-        let built = build::build(BufWriter::new(handle), &target, &inputs, &opts, Limits::default(), signer);
+        let built = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer);
         match built {
             Ok((report, out)) => {
                 let file = out.into_inner().map_err(|e| e.to_string())?;
@@ -150,20 +209,109 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
+    Ok((file, report, bytes))
+}
 
-    let signed = report.manifest.signature.is_some();
-    Ok(json!({
-        "path": file.to_string_lossy().replace('\\', "/"),
-        "bytes": bytes,
-        "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
-        "parts": report.manifest.parts.iter().map(|p| json!({ "path": p.path, "bytes": p.size })).collect::<Vec<_>>(),
-        "memory_files": report.memory_files,
-        "sessions": report.sessions,
-        "signed": signed,
-        "key_shapes_withheld": scrub_shape,
-        "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
-    }))
+/// A move by file marks the agent handed over first, then stops it through the normal stop path, so nothing can start it or
+/// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
+/// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
+async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+    refuse_if_shutdown_unconfirmable(state, target)?;
+    let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
+    if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{} already moved to another computer and may be running there. Bring it back first (Agents bring_back with force: true, only if it is not running there), then hand it over again.", target.name),
+        ));
+    }
+    super::agent_handover::mark_handed_over(state, target, "a file", "").map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: the agent could not be marked as handed over: {e}")))?;
+    if let Err(r) = quiesce(state, actor, target).await {
+        let _ = state.mstore.agent_handover_set(&target.id, prior.as_ref());
+        return Err(r);
+    }
+    Ok(prior)
+}
+
+/// The agents a hand-over is under way for in this srv: a second one for the same agent would put back a mark the first
+/// had already settled, so it is refused while the first runs.
+static HAND_OVERS_IN_FLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Held for the length of one hand-over; dropping it lets the next begin.
+pub(super) struct HandOverClaim(String);
+
+impl Drop for HandOverClaim {
+    fn drop(&mut self) {
+        HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Whether a hand-over of agent `uid` is under way in this srv: `bring_back` waits for it rather than clear the mark under it.
+pub(super) fn hand_over_in_flight(uid: &str) -> bool {
+    HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).contains(uid)
+}
+
+pub(super) fn claim_hand_over(target: &crate::backend::storage::AgentDefinition) -> Result<HandOverClaim, Refusal> {
+    if !HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).insert(target.id.clone()) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is already being handed over: wait for that to finish.", target.name)));
+    }
+    Ok(HandOverClaim(target.id.clone()))
+}
+
+/// This build can confirm that a stopped agent has finished shutting down only for the controller most agents run on. An
+/// agent in a pane with another kind of controller (ACP, App Server, a plain subprocess) stops asynchronously with nothing
+/// to wait on, so a file made right after could lack its last output: refused until those controllers report it.
+fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+    let Some(ctrl) = state.reactive_handler.block_for_uid(&target.id).and_then(|b| crate::backend::blockcontroller::get_controller(&b)) else {
+        return Ok(()); // no pane: nothing of it is running here
+    };
+    if ctrl.as_any().downcast_ref::<crate::backend::blockcontroller::persistent::PersistentSubprocessController>().is_some() {
+        return Ok(());
+    }
+    Err(refuse(
+        StatusCode::CONFLICT,
+        format!("{} runs on a provider whose shutdown this build cannot yet confirm, so a file made right after stopping it could miss its last output. Nothing was changed. Moving it arrives with the transfer step of the move build.", target.name),
+    ))
+}
+
+/// How long a stopped agent is given to finish shutting down before the export is refused.
+const TEARDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Waits until no pane of this process holds agent `uid`'s lease, which its process releases as the last step of its teardown.
+pub(super) async fn wait_for_teardown(uid: &str, limit: std::time::Duration) -> Result<(), ()> {
+    let deadline = std::time::Instant::now() + limit;
+    while crate::backend::blockcontroller::persistent::lifecycle::local_holder_of(uid, "").is_some() {
+        if std::time::Instant::now() >= deadline {
+            return Err(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
+async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+    let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
+    if stopped.get("pending").is_some_and(|p| !p.is_null()) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+        ));
+    }
+    // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output
+    // read to the end and the conversation's last segment closed, so the file is not built before then.
+    wait_for_teardown(&target.id, TEARDOWN_WAIT).await.map_err(|_| {
+        refuse(StatusCode::CONFLICT, format!("{} is still shutting down. Nothing was written; try again in a few seconds.", target.name))
+    })?;
+    // The stop above reaches this AgentMux's own panes only. An agent that runs in another AgentMux on this computer holds
+    // the host-wide lease; a file made now would leave it running there, so the export waits until it has stopped there.
+    crate::backend::agent_admission::check_before_spawn(
+        crate::backend::agent_admission::lease_store_for(state.mstore.shared_agent_registry()),
+        &target.id,
+        &target.name,
+        &state.boot_id,
+    )
+    .await
+    .map_err(|why| refuse(StatusCode::CONFLICT, format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name)))?;
+    Ok(())
 }
 
 fn parse_include(include: Option<&[String]>) -> Result<(bool, bool), Refusal> {

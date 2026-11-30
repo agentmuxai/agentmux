@@ -286,6 +286,7 @@ mod tests {
                     use_ambient_login: 0,
                     former_slugs: Vec::new(),
                     seat: None,
+                    handover: None,
                     content: Vec::new(),
                     skills: Vec::new(),
                 },

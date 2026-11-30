@@ -30,6 +30,10 @@ pub(super) fn take_start_marker(extra_meta: &mut MetaMapType) -> bool {
 /// The checks before anything is written for the agent: no live instance elsewhere on this host, and a local row.
 pub(super) async fn admit_open(state: &AppState, agent: &AgentDefinition) -> Result<(), String> {
     let mstore = &state.mstore;
+    // An agent handed to another computer is not opened here, whatever its provider's controller is.
+    if let Some(refusal) = crate::backend::agent_admission::handed_over_check(mstore, &agent.id, &agent.name) {
+        return Err(refusal);
+    }
     // One live instance per agent across every AgentMux instance
     // on this host (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24
     // Phase 1, I9) — checked before this handler writes anything

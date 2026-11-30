@@ -101,7 +101,17 @@ pub(super) async fn gated_spawn_env(
             let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
             p.check_admission(&uid, &name).await
         }
-        _ => Ok(()),
+        // Another provider's controller (ACP, App Server, a plain subprocess) has no lease path of its own, so the
+        // hand-over mark is checked here, for every turn it would start.
+        Some(_) => Ok(()),
+        None => {
+            let uid = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+            let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
+            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name) {
+                Some(refusal) => Err(refusal),
+                None => Ok(()),
+            }
+        }
     };
     let env_result = match admission {
         Err(refusal) => Err(TurnGate::Admission(refusal)),
