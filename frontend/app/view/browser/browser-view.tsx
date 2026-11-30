@@ -29,7 +29,7 @@ import { BrowserPopupNotes } from "./browser-popups";
 import { DownloadStrip } from "./download-strip";
 import { DrivenByStrip } from "./driven-by-strip";
 import { NoDriverStrips } from "./give-back-strip";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { etaLabel, isOverdue, NOT_KEPT_TEXT, sleepName, sleepReasonText, type BrowserSleep } from "./hibernation";
 import { estimatedLoadMs } from "./load-history";
 import "./browser-view.scss";
@@ -176,7 +176,7 @@ function BrowserSleepCard(props: { sleep: BrowserSleep; startedAt: () => number;
                     <Button density="compact" onClick={props.onKeepAwake}>
                         Keep this pane awake
                     </Button>
-                    <Button density="compact" onClick={() => void openOrFocusPaneByView("settings")}>
+                    <Button density="compact" onClick={() => void openViewForPerson("settings")}>
                         Settings
                     </Button>
                 </div>

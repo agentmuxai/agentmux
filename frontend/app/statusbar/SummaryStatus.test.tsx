@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const open = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: open }));
+// A bare view is opened through the resolver (deeplinks/open-view.ts).
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => open(view) }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rows: () => [] }) }));
 // The live Kanban count would start the board's feed; a test that wants tasks passes `tasks`.
 vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0 }));

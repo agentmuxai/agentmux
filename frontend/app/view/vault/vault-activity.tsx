@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import { groupBatches, type ActivityGroup } from "./vault-activity-batches";
 import { formatWhen, outcomeOf } from "./vault-format";
@@ -134,7 +134,7 @@ export function VaultActivityLog(props: VaultListSectionProps): JSX.Element {
                 <VaultSectionBox id="activity" count={count()} open={props.open} onToggle={props.onToggle}>
                     <p class="warden-manager-summary">
                         {t("vault.activity.about")}{" "}
-                        <Button density="compact" onClick={() => void openOrFocusPaneByView("audit")}>
+                        <Button density="compact" onClick={() => void openViewForPerson("audit")}>
                             {t("vault.activity.audit")}
                         </Button>
                     </p>
