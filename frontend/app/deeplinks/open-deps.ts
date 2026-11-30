@@ -184,6 +184,11 @@ export function windowDeps(): ExecutorDeps {
             await refreshVault();
             return (vaultEntries() ?? []).some((e) => e.link_id === linkId);
         },
+        async connectorExists(key) {
+            // The cards are the connectors themselves, not the person's accounts: every key is there with none.
+            const { connectorEntries } = await import("@/app/view/connectors/connector-entries");
+            return connectorEntries([], null).some((e) => e.key === key);
+        },
         locate: (blockId) => emitPaneLocate(blockId, { focus: false }),
         announce: announcePolite,
         personInput: () => ({ ...input }),

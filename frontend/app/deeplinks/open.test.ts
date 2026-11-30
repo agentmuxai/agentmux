@@ -76,6 +76,7 @@ function fakeWindow(start: Record<string, { view: string; tab?: string; facts?: 
         tabExists: (tabId) => tabId === "t1" || tabId === "t2",
         settingExists: async (id) => id === "recording.engine",
         vaultEntryExists: async (id) => id === "e_ab12cd34",
+        connectorExists: async (key) => key === "github",
         locate: (blockId) => calls.located.push(blockId),
         announce: (text) => calls.announced.push(text),
         personInput: () => input,
@@ -145,6 +146,14 @@ describe("openDestination: outcomes", () => {
         expect(there.place).toBeUndefined();
         expect((await ex.open("agentmux://vault/entry/e_ab12cd34", { source: PERSON })).place).toBeUndefined();
         expect((await ex.open("agentmux://vault/entry/e_ffff0000", { source: PERSON })).place).toBe("missing");
+    });
+
+    it("opens Connectors with place missing for a card no connector has (SPEC_DEEP_LINK_FOCUS step 6)", async () => {
+        const w = fakeWindow();
+        const ex = new Executor(w.deps);
+        expect((await ex.open("agentmux://connectors/accounts#github", { source: PERSON })).place).toBeUndefined();
+        w.tick(1000);
+        expect((await ex.open("agentmux://connectors/accounts#nowhere", { source: PERSON })).place).toBe("missing");
     });
 
     it("asks the place a person's click reveals to take focus, and never for an agent's open (G13)", async () => {
