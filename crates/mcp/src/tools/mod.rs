@@ -250,6 +250,8 @@ const REPLACED: &[(&str, &str)] = &[
     ("PlacePane", "Pane with action \"place\""),
     ("DockPane", "Pane with action \"dock\""),
     ("FloatPane", "Pane with action \"float\""),
+    ("PinPane", "Pane with action \"pin\""),
+    ("UnpinPane", "Pane with action \"unpin\""),
     ("QuitSelf", "Stop with action \"self\""),
     ("FleetBulkStop", "Stop with action \"agents\""),
     ("ClosePane", "Stop with action \"pane\" (and block_id; to end your own session, action \"self\")"),

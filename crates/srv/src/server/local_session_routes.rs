@@ -593,16 +593,16 @@ const ENTER_HTML: &str = r#"<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>AgentMux sign-in</title>
+<title>Open AgentMux</title>
 <link rel="stylesheet" href="/auth/enter.css">
 </head>
 <body>
 <main>
 <h1>AgentMux</h1>
-<p id="msg">Signing in&hellip;</p>
+<p id="msg">Opening&hellip;</p>
 <p id="phrase" hidden></p>
-<p id="hint" hidden>Compare this with the terminal where you ran <code>agentmux open</code>. Answer <code>y</code> there only if the two match.</p>
-<form id="paste" hidden><label>Code from the terminal <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label> <button type="submit">Sign in</button></form>
+<p id="hint" hidden>Compare this with the terminal where you ran <code>agentmux open</code>. Answer <code>y</code> there only if the two match: that keeps another user of this computer from opening your AgentMux.</p>
+<form id="paste" hidden><label>Code from the terminal <input id="code" autocomplete="off" autocapitalize="off" spellcheck="false"></label> <button type="submit">Open</button></form>
 </main>
 <script src="/auth/enter.js"></script>
 </body>
@@ -617,15 +617,15 @@ main{max-width:34rem;padding:0 1rem;text-align:center}\
 
 /// The code is in the fragment. The history entry loses it before anything is sent; the page then
 /// waits for the person's answer in the terminal and keeps the token in `sessionStorage` only. A page
-/// opened with no code (a visitor with no session, or a browser that signed itself out) says how to
-/// sign in and is no refusal: it is the same words for everyone and tells nothing about the server.
+/// opened with no code (a visitor with no session, or a browser that was disconnected) says how to
+/// open AgentMux and is no refusal: it is the same words for everyone and tells nothing about the server.
 const ENTER_JS: &str = r#"(() => {
   const msg = document.getElementById("msg");
   const phrase = document.getElementById("phrase");
   const hint = document.getElementById("hint");
   const paste = document.getElementById("paste");
   const field = document.getElementById("code");
-  // Each sign-in attempt is a run; a new code in the fragment (a hash-only navigation in this tab) starts a new one and ends the last.
+  // Each attempt to open is a run; a new code in the fragment (a hash-only navigation in this tab) starts a new one and ends the last.
   let run = 0;
   const begin = async () => {
     const mine = ++run;
@@ -634,18 +634,20 @@ const ENTER_JS: &str = r#"(() => {
       if (!current()) return;
       msg.textContent = "not accepted";
       phrase.hidden = true;
-      hint.hidden = true;
+      // The same words for everyone, whatever went wrong: how to try again.
+      hint.textContent = "Run agentmux open in the terminal again for a new link.";
+      hint.hidden = false;
     };
-    msg.textContent = "Signing in...";
+    msg.textContent = "Opening...";
     phrase.hidden = true;
     hint.hidden = true;
     paste.hidden = true;
     const code = location.hash.slice(1);
     history.replaceState(null, "", location.pathname);
     if (!code) {
-      // Nobody tried to sign in: a visitor with no session, or a browser that has just signed out.
-      msg.textContent = "This browser is not signed in.";
-      hint.textContent = "To sign in, run agentmux open (or agentmux-srv open) in a terminal on the machine where AgentMux runs, as the user that started it, and paste the code it prints below if its link will not copy.";
+      // Nobody tried to open it: a visitor with no session, or a browser that has just been disconnected.
+      msg.textContent = "This browser is not open to AgentMux.";
+      hint.textContent = "To open AgentMux here, run agentmux open (or agentmux-srv open) in a terminal on the machine where AgentMux runs, as the user that started it, and paste the code it prints below if its link will not copy.";
       hint.hidden = false;
       paste.hidden = false;
       return;
@@ -671,7 +673,7 @@ const ENTER_JS: &str = r#"(() => {
     msg.textContent = "Waiting for you to confirm in the terminal.";
     phrase.textContent = entered.phrase;
     phrase.hidden = false;
-    hint.textContent = "Compare this with the terminal where you ran agentmux open. Answer y there only if the two match.";
+    hint.textContent = "Compare this with the terminal where you ran agentmux open. Answer y there only if the two match: that keeps another user of this computer from opening your AgentMux.";
     hint.hidden = false;
     for (;;) {
       let w;

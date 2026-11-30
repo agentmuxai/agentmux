@@ -192,7 +192,7 @@
         "tools/",
         "secrets/"
       ],
-      "why": "A provider CLI is installed once per machine, and the pinned uv that installs the Python ones sits beside them; a headless srv keeps its secrets file beside the shared folder, and so does an isolated test instance in its own home (never the person's keychain).",
+      "why": "A provider CLI is installed once per machine, and the pinned uv that installs the Python ones sits beside them; a headless srv keeps its secrets file beside the shared folder, and so does an isolated test instance in its own home (never the person's keychain); `agentmux setup` only looks inside it, to tell whether a server has run on the channel.",
       "gate": "Each CLI install is a versioned folder; the uv is too.",
       "lock": "A per-provider version.lock for installs, and one beside the uv folder.",
       "users": [
@@ -201,7 +201,8 @@
         "crates/srv-core/src/backend/cli_prune.rs",
         "crates/srv/src/server/install_task.rs",
         "crates/srv/src/headless.rs",
-        "crates/srv-core/src/identity/secret_store.rs"
+        "crates/srv-core/src/identity/secret_store.rs",
+        "crates/srv/src/agentmux_cli/setup_run.rs"
       ]
     },
     {

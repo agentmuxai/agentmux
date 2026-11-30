@@ -414,7 +414,7 @@ short of running the installer (used by its tests).
     # ---- AgentMux Headless (-Headless) ----
     # %LOCALAPPDATA%\AgentMux\Headless\<version>\ holds the zip's contents (bin\, web\); "current" is a directory junction to it (a
     # junction needs no administrator rights, a symlink would); the one PATH entry is ...\Headless\current\bin. Everything stays in
-    # the profile: nothing runs as administrator and nothing is written outside it. `agentmux setup` registers the sign-in task.
+    # the profile: nothing runs as administrator and nothing is written outside it. `agentmux setup` registers the start-at-login task.
 
     # True when $Path is a junction (or link) to $Target.
     function Test-LinkTo([string]$Path, [string]$Target) {
@@ -435,6 +435,18 @@ short of running the installer (used by its tests).
         New-Item -ItemType Junction -Path $Path -Target $Target | Out-Null
         # Read it back: a link that was not made must not be reported as installed.
         if (-not (Test-LinkTo $Path $Target)) { Die "could not make the link $Path to $Target" }
+    }
+
+    # The folder holds programs that a login task runs as the person, so only the person, the system and the administrators may use
+    # it, and nothing is inherited from above: a profile can carry an entry for an account that no longer exists, which every new
+    # folder in it inherits and which `agentmux setup` then refuses. Accounts are given by SID, so a Windows in another language
+    # works. Best effort: a failure is said, and `agentmux setup` offers the same fix.
+    function Set-PrivateFolder([string]$Path) {
+        try {
+            $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            & icacls.exe $Path /inheritance:r /grant:r "*${me}:(OI)(CI)F" /grant:r "*S-1-5-18:(OI)(CI)F" /grant:r "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+            if ($LASTEXITCODE -ne 0) { Say "could not limit who can use ${Path}: agentmux setup offers to do it" }
+        } catch { Say "could not limit who can use ${Path}: agentmux setup offers to do it" }
     }
 
     # Add $Dir to the user's PATH once (any entry that expands to it counts), keeping the entries as they were written.
@@ -476,7 +488,7 @@ short of running the installer (used by its tests).
         $services = @(Get-HeadlessServiceNames)
         if (-not $services.Count) { return $false }
         Say "AgentMux Headless also runs as a Windows service here ($($services -join ', ')). This install does not change it: it keeps running the version it has."
-        Say "To put this version in it, run the next line in PowerShell (Windows asks you to allow an administrator step; your sign-ins in the browser stay):"
+        Say "To put this version in it, run the next line in PowerShell (Windows asks you to allow an administrator step; the browsers you have open stay connected):"
         foreach ($name in $services) { Write-Host "  $(Get-ServiceUpdateCommand $Exe $name)" }
         return $true
     }
@@ -515,6 +527,7 @@ short of running the installer (used by its tests).
         $work = Join-Path ([IO.Path]::GetTempPath()) ("agentmux-install-" + [Guid]::NewGuid().ToString("N"))
         New-Item -ItemType Directory -Path $work | Out-Null
         New-Item -ItemType Directory -Path $root -Force | Out-Null
+        Set-PrivateFolder $root
         # Unpacked beside its final place (the same drive), then moved: a download or unpack that fails leaves nothing half-installed.
         $stage = Join-Path $root (".stage-" + [Guid]::NewGuid().ToString("N"))
         try {
@@ -578,7 +591,7 @@ short of running the installer (used by its tests).
         Say "installed AgentMux Headless ${Version}: $target"
         Say "this package is not code-signed: Windows may ask before it lets the programs run the first time"
         if (Tell-ServiceUpdate (Join-Path $binDir "agentmux.exe")) { return }
-        Say "next: open a new PowerShell window (so your PATH is read), then run  agentmux setup  to choose a port, start AgentMux Headless and sign in"
+        Say "next: open a new PowerShell window (so your PATH is read), then run  agentmux setup  to choose a port, start AgentMux Headless and open it in your browser"
     }
 
     function Start-AgentMux([string]$Kind) {
