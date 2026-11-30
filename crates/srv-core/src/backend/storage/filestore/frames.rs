@@ -608,6 +608,12 @@ impl FileStore {
         })
     }
 
+    /// What every file in the store holds, in bytes: the whole of the history as the readers see it,
+    /// whether a part is raw or inside a frame (`history_usage.rs` apportions the stored total by it).
+    pub(crate) fn logical_bytes(&self) -> Result<i64, StoreError> {
+        self.read_conn(|conn| Ok(conn.query_row("SELECT COALESCE(SUM(size), 0) FROM db_wave_file", [], |r| r.get(0))?))
+    }
+
     /// The bytes the store's frames hold and take: `(logical, stored, frames)`,
     /// for the Storage numbers (`history_usage.rs`).
     pub(crate) fn frame_totals(&self) -> Result<(i64, i64, i64), StoreError> {

@@ -29,6 +29,31 @@ pub struct HistoryUsageStore {
     pub files: u64,
 }
 
+/// One part of the total: what kind of conversation the bytes are.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUsageKind {
+    /// `messages`, `jekts`, `thinking`, `tool_calls`, `tool_results` or `other`.
+    pub key: String,
+    /// About this many stored bytes: the kind's share of the history, applied to the stored
+    /// total (kinds compress differently, so it is proportional, not exact). The kinds add up to
+    /// `total_bytes`.
+    #[ts(type = "number")]
+    pub bytes: u64,
+}
+
+/// Something a person can act on, shown beside the total. One at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUsageProblem {
+    /// `compression_waiting` (a running build cannot read compressed history yet; `detail` names
+    /// it), `store_unreadable` (the store's size could not be read) or `breakdown_unreadable`.
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
+}
+
 /// An agent and the size of its pane history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
@@ -123,6 +148,14 @@ pub struct HistoryUsage {
     #[ts(type = "number")]
     pub total_bytes: u64,
     pub stores: Vec<HistoryUsageStore>,
+    /// What the total is made of, in the order the panel lists it. Empty when the store is not
+    /// open or its size cannot be read.
+    #[serde(default)]
+    pub kinds: Vec<HistoryUsageKind>,
+    /// The one thing a person could act on, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<HistoryUsageProblem>,
     /// The agents with the most pane history, largest first.
     pub agents: Vec<HistoryUsageAgent>,
     /// When this was measured, in Unix milliseconds.
