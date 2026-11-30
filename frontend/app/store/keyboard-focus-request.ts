@@ -27,6 +27,11 @@ export const clearKeyboardRowRequest = (): void => void setRequest(() => null);
 
 /** Open Settings at Keyboard shortcuts, scrolled to `command`'s line when one is given. A Settings pane in another tab is gone to, not copied. */
 export async function openKeyboardSettings(command?: string): Promise<void> {
-    const blockId = await openOrFocusPaneIdByView("settings", { meta: { view: "settings", "settings:section": "keyboard" } }, { "settings:section": "keyboard" }, { switchTabs: true });
+    // A command's line is a link's place, asked by the person's own click: it claims the pane's default focus from the
+    // pane's first moment, so neither search box takes the caret (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 5). Loaded
+    // here: the deep links' window code reaches back into the store.
+    const section = { "settings:section": "keyboard" };
+    const meta = command ? (await import("@/app/deeplinks/open-deps")).claimedForPerson(section) : section;
+    const blockId = await openOrFocusPaneIdByView("settings", { meta: { view: "settings", ...meta } }, meta, { switchTabs: true });
     requestKeyboardRow(command ?? null, blockId);
 }
