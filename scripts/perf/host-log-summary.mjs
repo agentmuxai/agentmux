@@ -8,6 +8,10 @@
  *
  *   node scripts/perf/host-log-summary.mjs [--json] [--no-days] <host-log-file>...
  *
+ * With --dist <dir> (or --dist <version>=<dir>, repeatable) the build's bundles and source maps name each script by its
+ * source file, line and function instead of the minified index-<hash>.js:<offset> (resolve-names.mjs); use the build
+ * the log was written by.
+ *
  * Read only: it streams each file once and prints numbers. It never prints a line's content, only block ids (the first
  * 8 characters, as the page logs them). The version comes from `v0.60.45` or `0.60.45` in the file's path; the day
  * from a leading `YYYY-MM-DD` on the line, else the file's date suffix (`.2026-11-28`).
@@ -24,6 +28,7 @@ import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createResolver } from "./resolve-names.mjs";
 
 const SLOW_FLUSH = /\[perf\] slow-flush block=(\S+) (\d+)ms(.*)$/;
 const SLOW_FLUSH_SKIPPED = /\(\+(\d+) slow flushes not logged\)/;
@@ -72,7 +77,7 @@ export function slowestScript(rest) {
     return seg
         .replace(/^\d+ms /, "")
         .replace(/ \(forced layout \d+ms\)/, "")
-        .replace(/:\d+$/, "")
+        .replace(/(\.js):\d+$/, "$1")
         .trim();
 }
 
@@ -205,16 +210,26 @@ export function stat(bucket, metric) {
 }
 
 /** Read the files and return Map<version, {total, days: Map<day, bucket>, blocks: Map<id8, {n, worst, totalMs}>}>. */
-export async function summarize(paths) {
+export async function summarize(paths, { dists = new Map() } = {}) {
+    const resolvers = new Map();
+    const resolverFor = (version) => {
+        const dir = dists.get(version) ?? dists.get("*");
+        if (!dir) return null;
+        if (!resolvers.has(dir)) resolvers.set(dir, createResolver(dir));
+        return resolvers.get(dir);
+    };
     const versions = new Map();
     for (const path of paths) {
         const version = versionOf(path);
         const entry = versions.get(version) ?? { total: newBucket(), days: new Map(), blocks: new Map(), scripts: new Map() };
         versions.set(version, entry);
+        const resolver = resolverFor(version);
         const rl = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
         for await (const raw of rl) {
             if (!raw.includes("[perf]")) continue;
-            const { text, day: recordDay } = decodeLine(raw);
+            const decoded = decodeLine(raw);
+            const text = resolver ? resolver.rewrite(decoded.text) : decoded.text;
+            const recordDay = decoded.day;
             const day = dayOf(path, text, recordDay);
             const dayBucket = entry.days.get(day) ?? newBucket();
             entry.days.set(day, dayBucket);
@@ -305,12 +320,21 @@ export function toJson(versions) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     const args = process.argv.slice(2);
-    const files = args.filter((a) => !a.startsWith("--"));
+    const dists = new Map();
+    const files = [];
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === "--dist") {
+            const v = String(args[++i] ?? "");
+            const eq = v.indexOf("=");
+            if (eq > 0) dists.set(v.slice(0, eq), v.slice(eq + 1));
+            else dists.set("*", v);
+        } else if (!args[i].startsWith("--")) files.push(args[i]);
+    }
     if (files.length === 0) {
-        console.error("usage: node scripts/perf/host-log-summary.mjs [--json] [--no-days] <host-log-file>...");
+        console.error("usage: node scripts/perf/host-log-summary.mjs [--json] [--no-days] [--dist [version=]<dir>] <host-log-file>...");
         process.exit(2);
     }
-    summarize(files).then((versions) => {
+    summarize(files, { dists }).then((versions) => {
         console.log(
             args.includes("--json")
                 ? JSON.stringify(toJson(versions), null, 2)
