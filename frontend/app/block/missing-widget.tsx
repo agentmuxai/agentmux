@@ -12,7 +12,7 @@
 import { Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
-import { createBlockSplitHorizontally } from "@/app/store/block-layout-actions";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { widgetPackages } from "@/app/store/widget-packages-store";
 import { widgetLoadErrors } from "./widget-loader";
 
@@ -43,8 +43,7 @@ export function MissingWidget(props: { blockId: string; view: string }): JSX.Ele
             }
         }
     };
-    const openSettings = () =>
-        void createBlockSplitHorizontally({ meta: { view: "settings", "settings:section": "widgets" } as MetaType }, props.blockId, "after");
+    const openSettings = () => void openSettingsAt("widgets");
     return (
         <div class="missing-widget" role="status">
             <i class={`fa-solid fa-${pkg()?.icon ?? "puzzle-piece"}`} aria-hidden="true" />
