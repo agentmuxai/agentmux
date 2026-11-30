@@ -472,7 +472,6 @@ pub fn on_pane_pool_window_destroyed(state: &Arc<AppState>, label: &str) {
     }
 }
 
-/// Orphan cleanup for failed pane pool promotes.
 /// Rename a promoted pool window `floating-pool-<uuid>` → `floating-<uuid>` so it is counted as a real user floater
 /// (it gets its status bar icon and Instance row) rather than filtered out as a warm pool window
 /// (SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30). Re-keys every per-label store: the reducer's (`browsers`, and
@@ -514,6 +513,7 @@ fn relabel_promoted(state: &Arc<AppState>, label: &str) -> Option<String> {
     Some(new_label)
 }
 
+/// Orphan cleanup for failed pane pool promotes.
 fn cleanup_failed_pane_promote_orphan(state: &Arc<AppState>, label: &str) {
     state.host_dispatch(
         crate::reducer::HostCommand::UnregisterBrowser {
