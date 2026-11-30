@@ -217,6 +217,8 @@ pub async fn run_agent_turn_joining(
         crate::backend::obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
 
     let (message, inline_images, image_paths) = steps::prepare_attachments(deps, &ctrl, &block, &block_id, message, attachments).await?;
+    // The person's own words carry the mark only srv writes (`MessageOrigin::as_model_text`); the record drops it.
+    let message = from.as_model_text(&message).into_owned();
     let (message, held_notes) = crate::backend::reactive::held_notes::attach_for_turn(&block_id, &message, origin);
     let record = crate::backend::message_origin::RecordOrigin { origin: from.clone(), notes: held_notes.note_texts(), resend };
     let turn = steps::Turn { deps, block: &block, block_id: &block_id, base, env_vars, session_id_field, message, message_id, from, joins_turn, record, inline_images, image_paths };

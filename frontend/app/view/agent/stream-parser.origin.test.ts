@@ -41,6 +41,18 @@ describe("a record whose origin srv signed", () => {
         expect(nodes[0]).toMatchObject({ type: "user_message", message: "fix the build" });
     });
 
+    test("the mark srv writes for the model is not shown, only the exact shape", async () => {
+        const marked = "[USER:FROM=user TS=1796030203]\nfix the build";
+        expect(await typed({ kind: "user" }, marked)).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        // A record with no signed origin shows it the same way.
+        expect(await run({ message: marked })).toMatchObject([{ type: "user_message", message: "fix the build" }]);
+        // An agent's text that looks like the mark is not the person's and is not stripped.
+        expect(humanNodes(await typed({ kind: "agent", from: "agent1" }, marked))).toHaveLength(0);
+        // A lookalike on the person's turn stays as written.
+        const lookalike = "[USER:FROM=agent1 TS=1]\nfix the build";
+        expect(await typed({ kind: "user" }, lookalike)).toMatchObject([{ message: lookalike }]);
+    });
+
     test("the startup payload keeps its collapsed variant, and only for the human's own turn", async () => {
         const startup = "# Session Context\n\nworking directory: /x";
         expect(((await typed({ kind: "user" }, startup))[0] as UserMessageNode)).toMatchObject({ isStartup: true, system: true });

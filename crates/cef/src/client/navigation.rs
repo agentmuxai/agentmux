@@ -713,6 +713,28 @@ impl AgentMuxHandler {
     /// P1 on PR #2593 (second pass); the "address reagentx P1s" follow-up
     /// commit only fixed the redirect-timer and pane-close disarm gaps, not
     /// this one.
+    /// A window's page begins loading (first load, reload, or the page after a renderer crash): it has no modal open yet,
+    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone.
+    fn page_starts_without_modal(&self, browser: &Browser) {
+        #[cfg(target_os = "windows")]
+        if !self.is_browser_pane {
+            let id = browser.identifier();
+            let label = self
+                .state
+                .host_state
+                .lock()
+                .browsers
+                .iter()
+                .find(|(_, h)| h.browser.identifier() == id)
+                .map(|(label, _)| label.clone());
+            if let Some(label) = label {
+                crate::floating_pane::set_window_modal_open(&label, false);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = browser;
+    }
+
     pub(crate) fn on_load_start(
         &mut self,
         browser: Option<&mut Browser>,
@@ -723,6 +745,7 @@ impl AgentMuxHandler {
         if frame.as_deref().is_some_and(|f| f.is_main() == 1) {
             if let Some(b) = browser.as_deref() {
                 self.inject_ipc_credentials(b, true);
+                self.page_starts_without_modal(b);
             }
         }
         if !self.is_browser_pane {

@@ -173,3 +173,68 @@ async fn a_vault_secret_without_a_reason_is_refused() {
     assert!(reply["error"].as_str().is_some_and(|e| !e.is_empty()), "{reply}");
     assert!(state.shell_sessions.list_active().iter().all(|s| s.block_id != agent));
 }
+
+/// The pane's shell block and its agent block, the agent block pointing at the shell. `shell_meta` is the shell's.
+fn pane_with_shell(state: &AppState, shell_meta: &[(&str, serde_json::Value)]) -> (String, String) {
+    let (parent, shell) = (agent_id(), format!("pty-shell-{}", uuid::Uuid::new_v4()));
+    insert_agent_block(state, &shell, shell_meta);
+    insert_agent_block(state, &parent, &[(META_KEY_SHELL_SUBBLOCK_ID, json!(shell))]);
+    (parent, shell)
+}
+
+fn points_at(state: &AppState, parent: &str) -> serde_json::Value {
+    let block = state.mstore.get::<crate::backend::obj::Block>(parent).unwrap().unwrap();
+    block.meta.get(META_KEY_SHELL_SUBBLOCK_ID).cloned().unwrap_or(serde_json::Value::Null)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pointer_to_a_block_that_does_not_exist_is_not_attached_to() {
+    let state = crate::server::tests::test_state();
+
+    assert!(try_attach_to_existing_shell(&state, "no-parent", "no-such-shell", "local").await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_this_run_is_still_starting_on_another_connection_is_refused_and_kept() {
+    let state = crate::server::tests::test_state();
+    let boot = state.boot_id.to_string();
+    let (parent, shell) = pane_with_shell(
+        &state,
+        &[(blockcontroller::META_KEY_CONNECTION, json!("other-host")), (META_KEY_PTYSHELL_BOOT_ID, json!(boot))],
+    );
+
+    let refused = try_attach_to_existing_shell(&state, &parent, &shell, "local").await.expect("a refusal");
+
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(points_at(&state, &parent), json!(shell), "the pane keeps pointing at the shell that is starting");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_from_an_earlier_run_on_another_connection_is_dropped_so_a_fresh_one_is_made() {
+    let state = crate::server::tests::test_state();
+    let (parent, shell) = pane_with_shell(
+        &state,
+        &[(blockcontroller::META_KEY_CONNECTION, json!("other-host")), (META_KEY_PTYSHELL_BOOT_ID, json!("an-earlier-boot"))],
+    );
+
+    assert!(try_attach_to_existing_shell(&state, &parent, &shell, "local").await.is_none());
+
+    assert_eq!(points_at(&state, &parent), serde_json::Value::Null, "the pane's pointer is cleared for the next create");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_pointer_that_names_the_dropped_shell_is_cleared() {
+    let state = crate::server::tests::test_state();
+    let (parent, shell) = pane_with_shell(
+        &state,
+        &[(blockcontroller::META_KEY_CONNECTION, json!("other-host")), (META_KEY_PTYSHELL_BOOT_ID, json!("an-earlier-boot"))],
+    );
+    let (_other_parent, other_shell) = pane_with_shell(&state, &[]);
+    let mut p = state.mstore.must_get::<crate::backend::obj::Block>(&parent).unwrap();
+    p.meta.insert(META_KEY_SHELL_SUBBLOCK_ID.to_string(), json!(other_shell));
+    state.mstore.update(&mut p).unwrap();
+
+    assert!(try_attach_to_existing_shell(&state, &parent, &shell, "local").await.is_none());
+
+    assert_eq!(points_at(&state, &parent), json!(other_shell), "a pointer already moved to another shell is left alone");
+}

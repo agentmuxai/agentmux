@@ -13,7 +13,13 @@ let open = 0;
 let label: Promise<string> | undefined;
 
 function windowLabel(): Promise<string> {
-    label ??= getApi().getWindowLabel();
+    // A lookup that failed is not kept: the next report asks again.
+    label ??= getApi()
+        .getWindowLabel()
+        .catch((e) => {
+            label = undefined;
+            throw e;
+        });
     return label;
 }
 

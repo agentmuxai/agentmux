@@ -571,32 +571,9 @@ pub(super) async fn try_attach_to_existing_shell(
 ) -> Option<axum::response::Response> {
     let block = state.mstore.get::<crate::backend::obj::Block>(id).ok().flatten()?;
 
-    // Settled before the resync, which would otherwise start a shell on the
-    // block's own connection: a running shell on another connection is refused
-    // and left as it is, and so is one this srv run created and is still
-    // starting (a concurrent create won the claim). One with no controller from
-    // an earlier run (before a srv restart) is replaced, like an exited one,
-    // rather than revived on the old connection. An exited one is replaced
-    // below whatever its connection was.
     if let Some(conflict) = connection_conflict(&block, connection) {
-        let created_this_run = crate::backend::obj::meta_get_string(
-            &block.meta,
-            META_KEY_PTYSHELL_BOOT_ID,
-            "",
-        ) == *state.boot_id;
-        match blockcontroller::get_block_controller_status(id) {
-            Some(s) if s.shellprocstatus == blockcontroller::STATUS_RUNNING => return Some(conflict),
-            None if created_this_run => return Some(conflict),
-            None => {
-                clear_shell_pointer_if(state, agent_block_id, id);
-                tracing::info!(
-                    block_id = %id,
-                    parent_id = %agent_block_id,
-                    "ptyshell.create: pane's shell is not running and was on another connection — falling through to a fresh shell"
-                );
-                return None;
-            }
-            Some(_) => {}
+        if let std::ops::ControlFlow::Break(answer) = settle_connection_conflict(state, agent_block_id, id, &block, conflict) {
+            return answer;
         }
     }
 
@@ -613,9 +590,67 @@ pub(super) async fn try_attach_to_existing_shell(
         .map(|info| info.size as usize)
         .unwrap_or(0);
 
+    if let Err(e) = resync_existing_shell(state, &block) {
+        if e == blockcontroller::RESYNC_ERR_ALREADY_EXITED {
+            drop_exited_shell(state, agent_block_id, id);
+            return None;
+        }
+        return Some(
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("ptyshell.create: resync existing shell: {e}") })),
+            )
+                .into_response(),
+        );
+    }
+    // A shell that started or changed connection between the check above and
+    // the resync (a concurrent caller) is still not handed out on the wrong one.
+    if let Some(conflict) = connection_conflict(&block, connection) {
+        return Some(conflict);
+    }
+    answer_conpty_handshake_if_seen(state, id, baseline_len).await;
+    tracing::info!(block_id = %id, parent_id = %agent_block_id, "ptyshell.create: reused");
+    Some((StatusCode::OK, Json(PtyShellCreateResponse { shell_id: id.to_string() })).into_response())
+}
+
+/// Settled before the resync, which would otherwise start a shell on the
+/// block's own connection: a running shell on another connection is refused
+/// and left as it is, and so is one this srv run created and is still
+/// starting (a concurrent create won the claim). One with no controller from
+/// an earlier run (before a srv restart) is replaced, like an exited one,
+/// rather than revived on the old connection. An exited one is replaced
+/// whatever its connection was.
+///
+/// `Break(Some(conflict))` refuses, `Break(None)` falls through to a fresh shell, `Continue` goes on to the resync.
+fn settle_connection_conflict(
+    state: &AppState,
+    agent_block_id: &str,
+    id: &str,
+    block: &crate::backend::obj::Block,
+    conflict: axum::response::Response,
+) -> std::ops::ControlFlow<Option<axum::response::Response>> {
+    use std::ops::ControlFlow;
+    let created_this_run = crate::backend::obj::meta_get_string(&block.meta, META_KEY_PTYSHELL_BOOT_ID, "") == *state.boot_id;
+    match blockcontroller::get_block_controller_status(id) {
+        Some(s) if s.shellprocstatus == blockcontroller::STATUS_RUNNING => ControlFlow::Break(Some(conflict)),
+        None if created_this_run => ControlFlow::Break(Some(conflict)),
+        None => {
+            clear_shell_pointer_if(state, agent_block_id, id);
+            tracing::info!(
+                block_id = %id,
+                parent_id = %agent_block_id,
+                "ptyshell.create: pane's shell is not running and was on another connection — falling through to a fresh shell"
+            );
+            ControlFlow::Break(None)
+        }
+        Some(_) => ControlFlow::Continue(()),
+    }
+}
+
+fn resync_existing_shell(state: &AppState, block: &crate::backend::obj::Block) -> Result<(), String> {
     let registry = state.mstore.shared_agent_registry();
-    if let Err(e) = blockcontroller::resync_controller(
-        &block,
+    blockcontroller::resync_controller(
+        block,
         "ptyshell",
         None,
         false,
@@ -644,71 +679,57 @@ pub(super) async fn try_attach_to_existing_shell(
         state.boot_id.clone(),
         &state.auth_key,
         Some(Arc::clone(&state.config_watcher)),
-    ) {
-        if e == blockcontroller::RESYNC_ERR_ALREADY_EXITED {
-            // Treating an exited shell like a stale pointer (return
-            // `None`) reuses the existing "create a fresh one" fallback in
-            // both callers instead of inventing a new response shape.
-            //
-            // Also clear the now-stale pointer on the agent's own block:
-            // without this, two concurrent `PtyShellCreate` calls against
-            // the same exited pane would both fall through to
-            // `handle_pty_shell_create`'s atomic-claim transaction, both
-            // read the SAME still-set dead pointer, both take the "lost
-            // the race, reuse THEIRS" branch pointing at that same dead
-            // id, both find it exited too, and both independently execute
-            // the non-transactional "vanished, create for real" fallback —
-            // leaving one orphaned live controller and two callers holding
-            // different shell_ids for what's supposed to be one pane's one
-            // shell (Codex P2 on PR #3225). Clearing the pointer first
-            // makes the already-correct atomic claim transaction see
-            // "unclaimed" instead of "claimed by a dead id," so its
-            // existing single-writer serialization (documented on that
-            // transaction) resolves concurrent callers to one winner the
-            // normal way.
-            //
-            // GUARDED, not unconditional (ReAgent P1 on this PR, round 2):
-            // `resync_controller`'s STATUS_DONE read above happens outside
-            // any lock — a concurrent resync with `respawn_if_done=true`
-            // (e.g. the WS `ControllerResyncCommand`/`TermResyncHandler`
-            // path, which always revives a `STATUS_DONE` controller in
-            // place) can respawn THIS SAME shell in the gap between that
-            // read and this clear. Nulling the pointer unconditionally
-            // would then wipe a pointer that's valid again, orphaning a
-            // live, correctly-pointed shell — exactly the one-shell-per-
-            // pane invariant this PR exists to protect. Re-read the parent
-            // fresh and only clear if its pointer still names `id`, the
-            // same compare-before-clear pattern this file already uses a
-            // few hundred lines down for the identical class of race (see
-            // the `parent.meta.get(META_KEY_SHELL_SUBBLOCK_ID) ==
-            // Some(child_id.as_str())` guard in the spawn-failure rollback
-            // path). Not fully transactional (same as that existing
-            // pattern) — a failed/skipped clear just costs one more round
-            // trip through the fallback chain, not correctness.
-            clear_shell_pointer_if(state, agent_block_id, id);
-            tracing::info!(
-                block_id = %id,
-                parent_id = %agent_block_id,
-                "ptyshell.create: pane's shell already exited, not respawning — falling through to a fresh shell"
-            );
-            return None;
-        }
-        return Some(
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("ptyshell.create: resync existing shell: {e}") })),
-            )
-                .into_response(),
-        );
-    }
-    // A shell that started or changed connection between the check above and
-    // the resync (a concurrent caller) is still not handed out on the wrong one.
-    if let Some(conflict) = connection_conflict(&block, connection) {
-        return Some(conflict);
-    }
-    answer_conpty_handshake_if_seen(state, id, baseline_len).await;
-    tracing::info!(block_id = %id, parent_id = %agent_block_id, "ptyshell.create: reused");
-    Some((StatusCode::OK, Json(PtyShellCreateResponse { shell_id: id.to_string() })).into_response())
+    )
+    .map(|_| ())
+    .map_err(|e| e.to_string())
+}
+
+/// Treating an exited shell like a stale pointer (the caller returns
+/// `None`) reuses the existing "create a fresh one" fallback in
+/// both callers instead of inventing a new response shape.
+///
+/// Also clear the now-stale pointer on the agent's own block:
+/// without this, two concurrent `PtyShellCreate` calls against
+/// the same exited pane would both fall through to
+/// `handle_pty_shell_create`'s atomic-claim transaction, both
+/// read the SAME still-set dead pointer, both take the "lost
+/// the race, reuse THEIRS" branch pointing at that same dead
+/// id, both find it exited too, and both independently execute
+/// the non-transactional "vanished, create for real" fallback —
+/// leaving one orphaned live controller and two callers holding
+/// different shell_ids for what's supposed to be one pane's one
+/// shell (Codex P2 on PR #3225). Clearing the pointer first
+/// makes the already-correct atomic claim transaction see
+/// "unclaimed" instead of "claimed by a dead id," so its
+/// existing single-writer serialization (documented on that
+/// transaction) resolves concurrent callers to one winner the
+/// normal way.
+///
+/// GUARDED, not unconditional (ReAgent P1 on this PR, round 2):
+/// `resync_controller`'s STATUS_DONE read happens outside
+/// any lock — a concurrent resync with `respawn_if_done=true`
+/// (e.g. the WS `ControllerResyncCommand`/`TermResyncHandler`
+/// path, which always revives a `STATUS_DONE` controller in
+/// place) can respawn THIS SAME shell in the gap between that
+/// read and this clear. Nulling the pointer unconditionally
+/// would then wipe a pointer that's valid again, orphaning a
+/// live, correctly-pointed shell — exactly the one-shell-per-
+/// pane invariant this PR exists to protect. Re-read the parent
+/// fresh and only clear if its pointer still names `id`, the
+/// same compare-before-clear pattern this file already uses a
+/// few hundred lines down for the identical class of race (see
+/// the `parent.meta.get(META_KEY_SHELL_SUBBLOCK_ID) ==
+/// Some(child_id.as_str())` guard in the spawn-failure rollback
+/// path). Not fully transactional (same as that existing
+/// pattern) — a failed/skipped clear just costs one more round
+/// trip through the fallback chain, not correctness.
+fn drop_exited_shell(state: &AppState, agent_block_id: &str, id: &str) {
+    clear_shell_pointer_if(state, agent_block_id, id);
+    tracing::info!(
+        block_id = %id,
+        parent_id = %agent_block_id,
+        "ptyshell.create: pane's shell already exited, not respawning — falling through to a fresh shell"
+    );
 }
 
 /// Block meta on a `PtyShell` block: the srv boot id of the run that created it.
