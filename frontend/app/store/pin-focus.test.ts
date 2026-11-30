@@ -15,7 +15,7 @@ vi.mock("@/layout/lib/layoutModelHooks", () => ({
     peekLayoutModelForTab: (id: string) => (id === "shelf" ? h.shelfModel : undefined),
 }));
 
-import { focusedPaneBlockId } from "./pin-focus";
+import { bandLayoutModelInFocus, focusedLayoutModel, focusedPaneBlockId } from "./pin-focus";
 
 /** A page with a pin band and a tab area, each holding a focusable element; focus goes to `which`. */
 function focusIn(which: "band" | "tab"): void {
@@ -46,5 +46,19 @@ describe("focusedPaneBlockId", () => {
         h.shelfModel = { focusedNode: () => ({ data: { blockId: "in-band" } }) };
         h.workspace = null;
         expect(focusedPaneBlockId()).toBe("in-tab");
+    });
+});
+
+describe("the layout a pane command acts on", () => {
+    it("is the shelf's when focus is in the band, so close and magnify reach the pinned pane", () => {
+        focusIn("band");
+        expect(bandLayoutModelInFocus()).toBe(h.shelfModel);
+        expect(focusedLayoutModel()).toBe(h.shelfModel);
+    });
+
+    it("is the showing tab's when focus is in the tab", () => {
+        focusIn("tab");
+        expect(bandLayoutModelInFocus()).toBeUndefined();
+        expect(focusedLayoutModel()).toBe(h.tabModel);
     });
 });

@@ -6,7 +6,7 @@
 
 import { atoms, getApi } from "@/app/store/global";
 import { togglePin } from "@/app/store/pin-actions";
-import { focusedPaneBlockId } from "@/app/store/pin-focus";
+import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
@@ -449,7 +449,7 @@ function registerPaneCommands(): void {
         category: "Pane",
         icon: "up-right-and-down-left-from-center",
         execute: () => {
-            const layoutModel = getLayoutModelForStaticTab();
+            const layoutModel = focusedLayoutModel();
             const focusedNode = layoutModel.focusedNode?.();
             if (focusedNode != null) {
                 layoutModel.magnifyNodeToggle(focusedNode.id);
