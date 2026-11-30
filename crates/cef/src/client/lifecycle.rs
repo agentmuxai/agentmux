@@ -524,6 +524,8 @@ impl AgentMuxHandler {
                     if self.state.is_approval_window(&label) {
                         crate::floating_pane::register_keep_above_floaters(label.clone(), hwnd as isize);
                     }
+                    // A tab- or window-level modal in this window puts tacked floaters under it (`set_modal_open`).
+                    crate::floating_pane::register_window_hwnd(label.clone(), hwnd as isize);
                 }
             }
         }
@@ -1513,7 +1515,10 @@ impl AgentMuxHandler {
             self.state.window_meta.lock().remove(lbl);
             self.state.approval_windows.lock().remove(lbl);
             #[cfg(target_os = "windows")]
-            crate::floating_pane::unregister_keep_above_floaters(lbl);
+            {
+                crate::floating_pane::unregister_keep_above_floaters(lbl);
+                crate::floating_pane::forget_window(lbl);
+            }
         }
         if let Some(meta) = &closing_meta {
             if meta.kind == WindowKind::FullInstance {

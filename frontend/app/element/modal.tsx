@@ -78,6 +78,7 @@ import { Portal } from "solid-js/web";
 
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
 import { afterPaint } from "@/perf/instant-path";
+import { holdFloatersBelowModal } from "@/app/platform/modal-floaters";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
 
 import { nudgeDismissControl } from "./modal-dismiss-nudge";
@@ -151,8 +152,11 @@ const ModalRootBindings: Component<{
     getClipEl: Accessor<HTMLElement | null | undefined>;
     mount: HTMLElement;
     paintFirst?: boolean;
+    scope: ModalScope;
 }> = (p) => {
     usePaneOverlay(p.getClipEl, p.paintFirst ? { firstReadAfterLayout: true } : undefined);
+    // A floater set to stay on top would cover a tab or window modal (it is its own OS window): it steps under for now.
+    if (p.scope !== "pane") onCleanup(holdFloatersBelowModal());
     onMount(() => {
         const el = p.getEl();
         const stop = el ? carryPaneScope(el, p.mount) : undefined;
@@ -454,7 +458,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             tabIndex={-1}
                             onKeyDown={handleKeyDown}
                         >
-                            <ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} />
+                            <ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} />
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
                             <span
                                 class="modal-focus-sentinel"
