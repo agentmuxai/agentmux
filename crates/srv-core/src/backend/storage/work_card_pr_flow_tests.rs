@@ -348,7 +348,8 @@ fn a_kept_notice_is_not_applied_twice_when_it_is_the_notice_that_teaches_the_id(
     let (s, _d) = store();
     card(&s, "a", "pell", "o/r", 7);
     let recent = PrFlowSnapshot { review: vec![kept_review("pell", 42, 7, 100)], ..Default::default() };
-    let first = note("pell", 42, 7, 100, review("bot", "approved", "0123456789ab"));
+    // The same notice as the kept one, so it has the kept one's id.
+    let first = FlowNote { id: "pell7".into(), ..note("pell", 42, 7, 100, review("bot", "approved", "0123456789ab")) };
     assert_eq!(applied_against(&s, &first, &recent), 1, "one row changed, once");
 }
 
