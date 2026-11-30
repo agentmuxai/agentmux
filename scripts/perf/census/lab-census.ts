@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // LAB ONLY, never shipped: the reactive half of the re-run census (scripts/perf/rerun-census.mjs). census/install.mjs copies this file to
-// frontend/lab-census.ts and imports it first in frontend/bootstrap.ts, so it runs before any computation exists; install.mjs --remove
+// frontend/lab-census.ts and imports it first in frontend/bootstrap.ts, so it runs before any computation exists; install.mjs --remove  comment-hygiene: allow
 // takes both out. It counts, per lab phase, how often each Solid computation re-executes (a component, a memo, an effect) and how often
 // each signal is written, keyed by what it is and the nearest component that owns it. Counting slows the page: a census run is a count,
 // never a timing. It does nothing unless the lab's page script made `window.__census`.

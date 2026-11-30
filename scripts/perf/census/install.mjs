@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // LAB ONLY. Puts the census's reactive hook into a checkout, or takes it out again:
-//   node scripts/perf/census/install.mjs            copy census/lab-census.ts to frontend/lab-census.ts and import it first in frontend/bootstrap.ts
+//   node scripts/perf/census/install.mjs            copy census/lab-census.ts to frontend/lab-census.ts and import it first in frontend/bootstrap.ts  // comment-hygiene: allow
 //   node scripts/perf/census/install.mjs --remove   the reverse
 // Run from the repo root. Idempotent. A tree with it installed must never be committed.
 
