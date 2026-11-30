@@ -211,7 +211,10 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
     debug_assert!(matches!(Policy::stop_cli_only(graceful).cli, CliStop::StopOnly { .. }));
     let ctrl = blockcontroller::get_controller(block_id)
         .ok_or_else(|| format!("NOT_RUNNING: no controller for block {block_id}"))?;
-    ctrl.stop(graceful, blockcontroller::STATUS_DONE)
+    ctrl.stop(graceful, blockcontroller::STATUS_DONE)?;
+    // Its background browser sessions close with it, as for a full stop.
+    crate::server::browser_session_close::close_for_stop(block_id);
+    Ok(())
 }
 
 /// Stop (`agent.stop`, `FleetBulkStop`, a deferred `Stop` action):

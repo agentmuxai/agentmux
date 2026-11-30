@@ -30,6 +30,10 @@ fn held_by(sessions: Vec<Session>, agent_block: &str) -> Vec<Session> {
 /// window; a session has no window to ask in, and one that was kept would be asked about again every minute). The Audit
 /// row is written once the pane is closed, with the site read before it goes.
 async fn close_one(state: &AppState, s: &Session, why: &str) {
+    // The person may have Showed it since the sweep listed it: it is a pane then, and stays.
+    if !crate::server::pane_openers::is_background(&s.pane) {
+        return;
+    }
     let site = crate::server::browser_sessions::site_of(state, &s.pane);
     let opts = crate::sagas::close_pane::CloseOpts { frontend_waits: true, ..Default::default() };
     match crate::sagas::close_pane::run_with(state, vec![s.pane.clone()], opts).await {
@@ -95,9 +99,7 @@ pub(crate) fn close_left_by_the_last_run(state: &AppState) {
     tokio::spawn(async move {
         tokio::time::sleep(RESTART_CLOSE_DELAY).await;
         for s in left {
-            if crate::server::pane_openers::is_background(&s.pane) {
-                close_one(&state, &s, "the app restarted").await;
-            }
+            close_one(&state, &s, "the app restarted").await;
         }
     });
 }
