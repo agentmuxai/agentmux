@@ -245,6 +245,11 @@ impl Drop for HandOverClaim {
     }
 }
 
+/// Whether a hand-over of agent `uid` is under way in this srv: `bring_back` waits for it rather than clear the mark under it.
+pub(super) fn hand_over_in_flight(uid: &str) -> bool {
+    HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).contains(uid)
+}
+
 pub(super) fn claim_hand_over(target: &crate::backend::storage::AgentDefinition) -> Result<HandOverClaim, Refusal> {
     if !HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).insert(target.id.clone()) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is already being handed over: wait for that to finish.", target.name)));

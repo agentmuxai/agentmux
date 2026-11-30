@@ -315,6 +315,9 @@ impl ResyncCtx<'_> {
     }
 
     fn start_acp(self) -> Result<(), String> {
+        if let Some(refusal) = handed_over_start_refusal(&self.mstore, &self.block.meta) {
+            return Err(refusal);
+        }
         let ctrl = acp::AcpController::new(
             self.tab_id.to_string(),
             self.block.oid.clone(),
@@ -332,6 +335,9 @@ impl ResyncCtx<'_> {
     }
 
     fn start_msp(self) -> Result<(), String> {
+        if let Some(refusal) = handed_over_start_refusal(&self.mstore, &self.block.meta) {
+            return Err(refusal);
+        }
         let ctrl = msp::MspController::new(
             self.block.oid.clone(),
             self.broker,
@@ -348,6 +354,9 @@ impl ResyncCtx<'_> {
     }
 
     fn start_app_server(self) -> Result<(), String> {
+        if let Some(refusal) = handed_over_start_refusal(&self.mstore, &self.block.meta) {
+            return Err(refusal);
+        }
         let ctrl = app_server_controller::AppServerController::new(
             self.block.oid.clone(),
             self.broker,
@@ -360,6 +369,14 @@ impl ResyncCtx<'_> {
         register_controller(&self.block.oid, ctrl.clone());
         ctrl.start(self.block.meta.clone(), self.rt_opts, self.force)
     }
+}
+
+/// The refusal to start a pane's agent here while its shared record says it was handed to another computer: the controllers
+/// below have no lease path of their own, and a resync reaches them without a turn.
+fn handed_over_start_refusal(mstore: &Option<Arc<Store>>, meta: &crate::backend::obj::MetaMapType) -> Option<String> {
+    let uid = crate::backend::obj::meta_get_string(meta, "agentId", "");
+    let name = crate::backend::obj::meta_get_string(meta, "agentName", "");
+    crate::backend::agent_admission::handed_over_check(mstore.as_ref()?, &uid, &name)
 }
 
 /// Why a controller of `controller_type` is not created for the agent on a pane with `meta`: its CLI starts

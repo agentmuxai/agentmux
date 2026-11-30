@@ -75,6 +75,11 @@ fn mark_of(state: &AppState, target: &AgentDefinition) -> Result<Option<Handover
 
 fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
     let target = target_for(state, actor, req.agent.as_deref(), "bring_back")?;
+    // Clearing the mark under an export that is still stopping the agent and building its file would let the agent start
+    // again and the export report a success: wait for it to finish (or fail), then bring back.
+    if super::agent_export::hand_over_in_flight(&target.id) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
+    }
     let Some(mark) = mark_of(state, &target)? else {
         return Ok(json!({ "agent": target.name, "agent_id": target.id, "brought_back": false, "note": "it is not handed over: nothing to bring back" }));
     };

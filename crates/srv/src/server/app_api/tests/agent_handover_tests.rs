@@ -245,3 +245,20 @@ async fn a_second_hand_over_of_the_same_agent_waits_and_an_agent_on_another_cont
     assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "nothing was marked");
     crate::backend::blockcontroller::delete_controller(&block);
 }
+
+#[tokio::test]
+async fn bring_back_waits_for_a_hand_over_that_is_still_running() {
+    let (state, _keep) = seated_state();
+    let w = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Busy", w.path());
+    let mark = Handover { state: "handed_over".into(), to: "a file".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
+
+    let claim = crate::server::app_api::agent_export::claim_hand_over(&me).map_err(|r| r.message).unwrap();
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&me.id).unwrap(), Some(mark), "the mark is not cleared under the export");
+    drop(claim);
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
