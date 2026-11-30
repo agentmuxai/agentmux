@@ -303,6 +303,18 @@ describe("MessageImageLightbox: videos", () => {
         retire();
     });
 
+    it("keeps the player at the video's size from the first layout, when the inline surface knew it, and until its frame is drawn", async () => {
+        const url = "blob:inline-file-4";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container } = mount(1, media, { path: "D:/p/clip.mp4", time: 0, muted: true, paused: true, size: { w: 1280, h: 720 } });
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        // The file is set but not yet read: the size is still what it will be.
+        expect(video(container).style.width).toBe("1280px");
+        video(container).dispatchEvent(new Event("loadeddata"));
+        await waitFor(() => expect(video(container).style.width).toBe(""));
+        retire();
+    });
+
     it("shows a video sent to a time only at the frame of that time, not the one at 0", async () => {
         const url = "blob:inline-file-3";
         const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);

@@ -209,7 +209,7 @@ function createVideoPlayer(item: () => MediaGalleryItem | undefined, start: Vide
     let handoff = start;
     // The file the player has a frame for (the `src` it showed it from), and the poster's shape, for the box.
     const [shownSrc, setShownSrc] = createSignal<string>();
-    const [shape, setShape] = createSignal<{ path?: string; w: number; h: number }>();
+    const [shape, setShape] = createSignal<{ path?: string; w: number; h: number }>(start?.size && { path: start.path, ...start.size });
     return {
         /** The poster frame of a video that is still loading just mounted: its shape is the box the player will fill. */
         setPoster: (video: HTMLVideoElement) => {

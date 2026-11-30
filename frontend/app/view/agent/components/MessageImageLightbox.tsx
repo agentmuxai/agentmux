@@ -31,11 +31,11 @@ function VideoPicture(props: { s: MessageLightboxState }): JSX.Element {
         return e?.kind === "loading" || e?.kind === "ready" ? e.poster : undefined;
     };
     const gone = () => s.entry()?.kind === "missing" || s.entry()?.kind === "too-large";
-    // Before it has its file the player is as big as the file will make it (a video's width is what a shrink-to-fit
-    // panel is sized from), so the panel and the picture stay as they are when the file arrives.
+    // Until it has drawn its frame the player is as big as the file will make it (a video's width is what a shrink-to-fit
+    // panel is sized from), so the panel and the picture stay as they are when the file arrives and its size is read.
     const pendingBox = (): JSX.CSSProperties | undefined => {
         const b = s.videoBox();
-        return url() || !b ? undefined : { width: `${b.w}px`, height: "auto", "aspect-ratio": `${b.w} / ${b.h}` };
+        return s.videoShown(url()) || !b ? undefined : { width: `${b.w}px`, height: "auto", "aspect-ratio": `${b.w} / ${b.h}` };
     };
     return (
         <Show when={!gone()} fallback={<span class={`${BLOCK}__missing`}>{t("mediaPreview.videoGone")}</span>}>

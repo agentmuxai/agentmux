@@ -54,7 +54,8 @@ export type MarkdownMediaOpts = {
 /** One image or video of a message, for the preview that steps through them. */
 export type MediaGalleryItem = { path: string; name: string; alt: string; kind?: "image" | "video" };
 /** Where the inline player was when it was enlarged, so the enlarged one carries on from there. */
-export type VideoHandoff = { path: string; time: number; muted: boolean; paused: boolean };
+/** `size` is the video's own size when the inline surface knows it: the enlarged player's box is right from its first layout. */
+export type VideoHandoff = { path: string; time: number; muted: boolean; paused: boolean; size?: { w: number; h: number } };
 export type MediaGallery = { items: MediaGalleryItem[]; index: number; start?: VideoHandoff };
 
 /** The block's text is one message: its images and videos, in reading order, and the position of `figure` among them. */
@@ -378,8 +379,10 @@ function enlargeVideo(stage: HTMLElement | undefined, path: string, openGallery:
     const inline = inlineVideos.get(path);
     // Not played yet: the enlarged player starts at the beginning, muted like the inline one, waiting for a press.
     let start: VideoHandoff = { path, time: 0, muted: true, paused: true };
+    const known = (inline?.isConnected ? inline : stage?.querySelector<HTMLVideoElement>("video.am-media-poster")) ?? undefined;
+    if (known?.videoWidth) start.size = { w: known.videoWidth, h: known.videoHeight };
     if (inline?.isConnected) {
-        start = { path, time: inline.currentTime, muted: inline.muted, paused: inline.paused };
+        start = { ...start, time: inline.currentTime, muted: inline.muted, paused: inline.paused };
         // Two players never make sound at once.
         inline.pause();
     }
