@@ -1,42 +1,80 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Counts what an agent's calls used against the Kanban task it held, as they pass through `transcript::append`
+//! Counts what an agent's calls used against the Kanban task they belong to, as they pass through `transcript::append`
 //! (`docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md` sections 4.1 to 4.4). srv counts: no agent
 //! reports or adds up its own tokens.
 //!
 //! One call is one deduplicated message id. Claude writes a call's usage again on each of its content-block lines,
-//! and only the output grows: the first sight of a call counts it, a later line of it adds what grew. The calls
-//! last counted from a zone are kept with the counters in one write, so a replay, a restart or an upgrade adds nothing
-//! twice. The task and its stage are decided when the call is counted (the task the agent held then, by
-//! `Store::work_holds_at`, and the stage the board puts it in), never rebuilt later. Counts, ids, model names and times
-//! only: nothing of a line is kept.
+//! and only the output grows: the first sight of a call counts it, a later line of it adds what grew. Each counted
+//! call is kept (id, where it was counted, what was counted) with the counters in one write, so a replay, a restart
+//! or an upgrade adds nothing twice, however far back it goes. The task and its stage are decided when the call is
+//! counted, never rebuilt later. Counts, ids, model names and times only: nothing of a line is kept.
+//!
+//! Which task a call belongs to, in this order (`basis` of its row):
+//! 1. `held`, or `shared` when the agent held several: the task it held at that time;
+//! 2. `named`: the agent holds none, and the call issued a `Tasks` action naming one (only its number is read);
+//! 3. `spawned`: a worker of a leader that holds one, until the worker takes one of its own;
+//! 4. `unattributed`: none of these. Kept per agent and day with an empty task, never spread over tasks.
 //!
 //! The counters are written in batches, about once a second, by one thread; a crash loses at most the batch not yet
-//! written, together with its dedup state.
+//! written, together with the ids of its calls.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, Once, OnceLock};
 use std::time::Duration;
 
+use serde_json::Value;
+
 use crate::backend::storage::store::Store;
-use crate::backend::storage::work_spend::{stage_of, SeenCall, SpendAdd, SpendKey};
+use crate::backend::storage::work_spend::{stage_of, CallKnown, CountedCall, SpendAdd, SpendKey};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
-/// How many calls of a zone are remembered: the lines of one call are close together.
+/// How many calls of a zone are kept in memory: the lines of one call are close together.
 const RING: usize = 32;
 /// Written to the ledger this often.
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
+/// The `Tasks` actions that act on a task by number: a call issuing one is working on that task. Not `claim` (it
+/// makes the agent a holder), `get` or `list` (they read), or `enqueue` (it names no task yet).
+const TASK_ACTIONS: [&str; 18] = [
+    "update", "complete", "submit", "ask", "release", "hold", "unhold", "accept", "send_back", "edit", "move", "start", "answer", "cancel", "reopen", "retry",
+    "take_back", "reassign",
+];
+
+/// What the ledger needs to know of the world besides the task store.
+pub trait Directory {
+    /// The names the Kanban's history may know an agent by: the transcript zone has its definition uid, and the history
+    /// records the name a task was held under (its slug, or one it had before a rename).
+    fn names_of(&self, uid: &str) -> Vec<String>;
+    /// The definition uid of the leader whose worker `uid` is.
+    fn leader_of(&self, uid: &str) -> Option<String>;
+}
+
+/// The registries of this srv.
+struct Live;
+
+impl Directory for Live {
+    fn names_of(&self, uid: &str) -> Vec<String> {
+        let entry = crate::backend::identity_spawn::row_store()
+            .and_then(|s| s.shared_def_registry())
+            .and_then(|r| r.slug_index().ok())
+            .and_then(|index| index.get(uid).map(|e| std::iter::once(e.slug.clone()).chain(e.former.iter().cloned()).collect::<Vec<_>>()));
+        entry.filter(|names| !names.is_empty()).unwrap_or_else(|| vec![uid.to_string()])
+    }
+
+    fn leader_of(&self, uid: &str) -> Option<String> {
+        crate::backend::agent_seat::worker_of(crate::backend::identity_spawn::row_store()?, uid)
+    }
+}
 
 #[derive(Default)]
 struct Inner {
-    zones: std::collections::HashMap<String, Vec<SeenCall>>,
-    loaded: HashSet<String>,
+    /// The calls of each zone seen lately, with what was counted.
+    zones: HashMap<String, Vec<CountedCall>>,
     pending: Vec<SpendAdd>,
-    dirty: HashSet<String>,
-    /// The calls counted and not yet written (`(zone, id)` and when), so a replay inside one batch adds nothing.
-    new_ids: Vec<(String, String, i64)>,
-    unflushed: HashSet<(String, String)>,
+    /// Calls counted or grown and not yet written, and those being written now: a call in either is known.
+    dirty: HashMap<(String, String), CountedCall>,
+    inflight: HashMap<(String, String), CountedCall>,
 }
 
 #[derive(Default)]
@@ -53,7 +91,7 @@ pub fn note_records(zone: &str, records: &[u8]) {
     let Some(store) = crate::backend::work_store_handle::get() else { return };
     static HOST: OnceLock<String> = OnceLock::new();
     let host = HOST.get_or_init(crate::backend::reactive::registry::local_host_label);
-    LEDGER.note(&store, host, &names_of_uid, zone, records, agentmux_common::time::now_ms());
+    LEDGER.note(&store, host, &Live, zone, records, agentmux_common::time::now_ms());
     FLUSHER.call_once(|| {
         let _ = std::thread::Builder::new().name("token-ledger".into()).spawn(|| loop {
             std::thread::sleep(FLUSH_EVERY);
@@ -62,17 +100,6 @@ pub fn note_records(zone: &str, records: &[u8]) {
             }
         });
     });
-}
-
-/// The names the Kanban's history may know an agent by: the transcript zone has its definition uid, and the history
-/// records the name it held a task under (its slug, or one it had before a rename). The uid itself when the registry
-/// does not know it.
-fn names_of_uid(uid: &str) -> Vec<String> {
-    let entry = crate::backend::identity_spawn::row_store()
-        .and_then(|s| s.shared_def_registry())
-        .and_then(|r| r.slug_index().ok())
-        .and_then(|index| index.get(uid).map(|e| std::iter::once(e.slug.clone()).chain(e.former.iter().cloned()).collect::<Vec<_>>()));
-    entry.filter(|names| !names.is_empty()).unwrap_or_else(|| vec![uid.to_string()])
 }
 
 fn id_of(call: &CallUsage) -> Option<String> {
@@ -103,101 +130,152 @@ fn highest(a: &Buckets, b: &Buckets) -> Buckets {
     }
 }
 
+/// The task a call was counted against, how, and the stage it is in.
+struct Placed {
+    work_id: String,
+    stage: String,
+    basis: &'static str,
+}
+
 /// The task the agent held at `at_ms` (under any of its `names`) and the stage it is in, with whether it held several.
-fn attribute(store: &Store, names: &[String], at_ms: i64) -> Option<(String, &'static str, bool)> {
+fn held(store: &Store, names: &[String], at_ms: i64) -> Option<Placed> {
     let holds = names.iter().find_map(|name| store.work_holds_at(name, at_ms).ok().filter(|h| !h.is_empty()))?;
-    let id = holds.first()?;
-    let task = store.work_board_get(id).ok()??;
-    Some((id.clone(), stage_of(&task), holds.len() > 1))
+    placed(store, holds.first()?, if holds.len() > 1 { "shared" } else { "held" })
+}
+
+fn placed(store: &Store, work_id: &str, basis: &'static str) -> Option<Placed> {
+    let task = store.work_board_get(work_id).ok()??;
+    Some(Placed { work_id: work_id.to_string(), stage: stage_of(&task).to_string(), basis })
+}
+
+/// The task a line's `Tasks` call names, as the board numbers it: only the number is read, never the call's text.
+fn named_task(line: &str) -> Option<String> {
+    if !line.contains("Tasks") {
+        return None;
+    }
+    let v: Value = serde_json::from_str(line).ok()?;
+    v.pointer("/message/content")?.as_array()?.iter().find_map(|block| {
+        let is_tasks = block.get("type").and_then(Value::as_str) == Some("tool_use") && block.get("name").and_then(Value::as_str).is_some_and(|n| n == "Tasks" || n.ends_with("__Tasks"));
+        let input = block.get("input").filter(|_| is_tasks)?;
+        TASK_ACTIONS.contains(&input.get("action").and_then(Value::as_str)?).then_some(())?;
+        match input.get("id")? {
+            Value::Number(n) => Some(n.to_string()),
+            Value::String(s) if s.len() <= 40 && !s.is_empty() => Some(s.clone()),
+            _ => None,
+        }
+    })
+}
+
+/// The day `at_ms` falls on (UTC), the stage an unattributed row carries.
+fn day_of(at_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at_ms).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default()
+}
+
+fn place(store: &Store, dir: &dyn Directory, agent: &str, line: &str, at_ms: i64) -> Placed {
+    if let Some(p) = held(store, &dir.names_of(agent), at_ms) {
+        return p;
+    }
+    if let Some(p) = named_task(line).and_then(|r| store.work_board_get(&r).ok().flatten()).and_then(|t| placed(store, &t.item.id, "named")) {
+        return p;
+    }
+    if let Some(p) = dir.leader_of(agent).and_then(|leader| held(store, &dir.names_of(&leader), at_ms)) {
+        return Placed { basis: "spawned", ..p };
+    }
+    Placed { work_id: String::new(), stage: day_of(at_ms), basis: "unattributed" }
 }
 
 impl Ledger {
-    /// Count the calls in `records`; returns how many were new. `names_of` gives the names an agent's uid goes by in
-    /// the Kanban's history.
-    pub fn note(&self, store: &Store, host: &str, names_of: &dyn Fn(&str) -> Vec<String>, zone: &str, records: &[u8], at_ms: i64) -> usize {
+    /// Count the calls in `records`; returns how many were new.
+    pub fn note(&self, store: &Store, host: &str, dir: &dyn Directory, zone: &str, records: &[u8], at_ms: i64) -> usize {
         let Some(agent) = crate::backend::audit_activity::agent_of_zone(zone) else { return 0 };
         let mut new_calls = 0;
         for raw in records.split(|b| *b == b'\n') {
-            let Some(call) = std::str::from_utf8(raw).ok().and_then(usage_of) else { continue };
+            let Some((text, call)) = std::str::from_utf8(raw).ok().and_then(|t| Some((t, usage_of(t)?))) else { continue };
             // Only Claude's lines carry an id that repeats; the other sources join in with their own readers.
-            if call.source != Source::Claude {
-                continue;
-            }
-            let Some(id) = id_of(&call) else { continue };
+            let Some(id) = id_of(&call).filter(|_| call.source == Source::Claude) else { continue };
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.loaded.insert(zone.to_string()) {
-                let seen = store.work_spend_seen(zone);
-                inner.zones.insert(zone.to_string(), seen);
-            }
-            let seen_at = inner.zones.get(zone).and_then(|ring| ring.iter().position(|s| s.id == id));
-            let add = match seen_at {
-                Some(i) => {
-                    let ring = inner.zones.get_mut(zone).expect("loaded");
-                    let grown = growth(&call.buckets, &ring[i].counted);
+            let known = recall(&mut inner, store, zone, &id);
+            let add = match known {
+                CallKnown::Counted(mut c) => {
+                    let grown = growth(&call.buckets, &c.counted);
                     if grown == Buckets::default() {
                         continue;
                     }
-                    ring[i].counted = highest(&ring[i].counted, &call.buckets);
-                    SpendAdd { key: ring[i].key.clone(), calls: 0, buckets: grown, at: at_ms }
+                    c.counted = highest(&c.counted, &call.buckets);
+                    let add = SpendAdd { key: c.key.clone(), calls: 0, buckets: grown, at: at_ms };
+                    remember(&mut inner, c);
+                    add
                 }
-                None => {
-                    // Not among the last calls: counted before (a replay from far back) or really new.
-                    if inner.unflushed.contains(&(zone.to_string(), id.clone())) || store.work_spend_call_counted(zone, &id) {
-                        continue;
-                    }
-                    let Some((work_id, stage, shared)) = attribute(store, &names_of(agent), at_ms) else { continue };
+                CallKnown::Unreadable => continue,
+                CallKnown::No => {
+                    let p = place(store, dir, agent, text, at_ms);
                     let key = SpendKey {
-                        work_id,
-                        stage: stage.to_string(),
+                        work_id: p.work_id,
+                        stage: p.stage,
                         agent: agent.to_string(),
                         host: host.to_string(),
                         provider: "claude".to_string(),
                         model: call.model.clone().unwrap_or_default(),
                         cause: if call.kind == CallKind::Subagent { "subagent" } else { "" }.to_string(),
-                        basis: if shared { "shared" } else { "held" }.to_string(),
+                        basis: p.basis.to_string(),
                     };
-                    let ring = inner.zones.get_mut(zone).expect("loaded");
-                    ring.push(SeenCall { id: id.clone(), key: key.clone(), counted: call.buckets });
-                    if ring.len() > RING {
-                        ring.remove(0);
-                    }
                     new_calls += 1;
-                    inner.unflushed.insert((zone.to_string(), id.clone()));
-                    inner.new_ids.push((zone.to_string(), id, at_ms));
+                    remember(&mut inner, CountedCall { zone: zone.to_string(), id, at: at_ms, key: key.clone(), counted: call.buckets });
                     SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms }
                 }
             };
             inner.pending.push(add);
-            inner.dirty.insert(zone.to_string());
         }
         new_calls
     }
 
     /// Write what has been counted. A write that fails is kept for the next one.
     pub fn flush(&self, store: &Store) {
-        let (adds, seen, ids) = {
+        let (adds, calls) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.pending.is_empty() && inner.dirty.is_empty() {
                 return;
             }
-            let adds = std::mem::take(&mut inner.pending);
-            let dirty: Vec<String> = inner.dirty.drain().collect();
-            let seen: Vec<(String, Vec<SeenCall>)> = dirty.into_iter().filter_map(|z| inner.zones.get(&z).cloned().map(|r| (z, r))).collect();
-            (adds, seen, std::mem::take(&mut inner.new_ids))
+            let calls = std::mem::take(&mut inner.dirty);
+            inner.inflight = calls.clone();
+            (std::mem::take(&mut inner.pending), calls)
         };
-        if let Err(e) = store.work_spend_apply(&adds, &seen, &ids) {
-            tracing::warn!(error = %e, "token ledger: a batch was not written, kept for the next");
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.dirty.extend(seen.into_iter().map(|(z, _)| z));
-            inner.pending.splice(0..0, adds);
-            inner.new_ids.splice(0..0, ids);
-            return;
-        }
+        let list: Vec<CountedCall> = calls.values().cloned().collect();
+        let result = store.work_spend_apply(&adds, &list);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        for (zone, id, _) in ids {
-            inner.unflushed.remove(&(zone, id));
+        inner.inflight.clear();
+        if let Err(e) = result {
+            tracing::warn!(error = %e, "token ledger: a batch was not written, kept for the next");
+            inner.pending.splice(0..0, adds);
+            for (k, c) in calls {
+                inner.dirty.entry(k).or_insert(c);
+            }
         }
     }
+}
+
+/// What is known of the call `id`: in memory (this zone's lately seen calls, or what waits to be written), else in the
+/// ledger. A call found is brought into the zone's recent calls.
+fn recall(inner: &mut Inner, store: &Store, zone: &str, id: &str) -> CallKnown {
+    if let Some(c) = inner.zones.get(zone).and_then(|ring| ring.iter().find(|c| c.id == id)) {
+        return CallKnown::Counted(c.clone());
+    }
+    let key = (zone.to_string(), id.to_string());
+    if let Some(c) = inner.dirty.get(&key).or_else(|| inner.inflight.get(&key)) {
+        return CallKnown::Counted(c.clone());
+    }
+    store.work_spend_call(zone, id)
+}
+
+/// Keep `call` as the latest of its id: in its zone's recent calls, and to be written.
+fn remember(inner: &mut Inner, call: CountedCall) {
+    let ring = inner.zones.entry(call.zone.clone()).or_default();
+    ring.retain(|c| c.id != call.id);
+    ring.push(call.clone());
+    if ring.len() > RING {
+        ring.remove(0);
+    }
+    inner.dirty.insert((call.zone.clone(), call.id.clone()), call);
 }
 
 #[cfg(test)]

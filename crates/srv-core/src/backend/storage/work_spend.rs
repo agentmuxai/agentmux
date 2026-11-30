@@ -5,9 +5,8 @@
 //! counters per `(task, stage, agent, host, provider, model, cause, basis)`, added to when a call is counted, so the
 //! tally depends on no transcript and no history that is trimmed later. Counts only: no money column, no text.
 //!
-//! `db_work_spend_seen` keeps, per transcript zone, the last calls counted from it (their ids and what was counted),
-//! so a call that grows across its lines adds only the growth; `db_work_spend_calls` keeps the id of every call
-//! counted for 90 days, so a replay or a restart, however long, adds nothing.
+//! `db_work_spend_calls` keeps every call counted for 90 days with where it was counted and what was counted for it,
+//! so a replay or a restart, however long, adds nothing, and a call that grows across its lines adds only the growth.
 
 use std::collections::HashMap;
 
@@ -40,10 +39,6 @@ pub(crate) const SCHEMA: &str = "
         last_at        INTEGER NOT NULL,
         PRIMARY KEY (work_id, stage, agent, host, provider, model, cause, basis)
     );
-    CREATE TABLE IF NOT EXISTS db_work_spend_seen (
-        zone  TEXT PRIMARY KEY,
-        calls TEXT NOT NULL
-    );
     CREATE TABLE IF NOT EXISTS db_work_spend_calls (
         zone TEXT NOT NULL,
         id   TEXT NOT NULL,
@@ -52,7 +47,14 @@ pub(crate) const SCHEMA: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_ids_work_spend_calls_at ON db_work_spend_calls(at);";
 
-/// How long a counted call's id is kept, so a transcript replayed from far back still adds nothing.
+/// Columns of the calls table that its first build did not have: where a call was counted (a [`SpendKey`]) and what
+/// has been counted for it, so a call that grows after many others arrived still adds its growth to the same row.
+pub(crate) const CALL_COLUMNS: [&str; 2] = [
+    "ALTER TABLE db_work_spend_calls ADD COLUMN key TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE db_work_spend_calls ADD COLUMN counted TEXT NOT NULL DEFAULT ''",
+];
+
+/// How long a counted call is remembered, so a transcript replayed from far back still adds nothing.
 const CALLS_KEPT_MS: i64 = 90 * 24 * 3600 * 1000;
 
 /// The stage a call after the task was released is counted under: the tally at release does not move.
@@ -83,12 +85,25 @@ pub struct SpendAdd {
     pub at: i64,
 }
 
-/// A call counted from a zone: its id and what has been counted for it, so later lines of it add only what grew.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SeenCall {
+/// A call counted from a zone: its id, where it was counted and what has been counted for it, so later lines of it
+/// add only what grew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CountedCall {
+    pub zone: String,
     pub id: String,
+    pub at: i64,
     pub key: SpendKey,
     pub counted: Buckets,
+}
+
+/// What the ledger knows of a call id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CallKnown {
+    No,
+    /// Counted, and where and how much.
+    Counted(CountedCall),
+    /// Counted by a build that did not keep where: nothing more can be added to it.
+    Unreadable,
 }
 
 /// A task's tally as the card receives it (`tokens` next to `prs` and `pr_rollup`): counts only.
@@ -154,9 +169,9 @@ fn counter_values(b: &Buckets) -> [i64; 6] {
 }
 
 impl Store {
-    /// Add `adds` to the ledger and write `seen` (the last calls counted, per zone) in one transaction, so the two
-    /// never disagree after a crash.
-    pub fn work_spend_apply(&self, adds: &[SpendAdd], seen: &[(String, Vec<SeenCall>)], ids: &[(String, String, i64)]) -> Result<(), StoreError> {
+    /// Add `adds` to the ledger and write `calls` (the calls counted or grown, with what has been counted for each) in
+    /// one transaction, so the two never disagree after a crash.
+    pub fn work_spend_apply(&self, adds: &[SpendAdd], calls: &[CountedCall]) -> Result<(), StoreError> {
         let mut conn = self.conn().lock().unwrap();
         let tx = conn.transaction()?;
         let sql = format!(
@@ -172,30 +187,32 @@ impl Store {
             let [a, b, c, d, e, f] = counter_values(&add.buckets);
             tx.execute(&sql, params![k.work_id, k.stage, k.agent, k.host, k.provider, k.model, k.cause, k.basis, add.calls as i64, a, b, c, d, e, f, add.at])?;
         }
-        for (zone, calls) in seen {
-            let text = serde_json::to_string(calls).unwrap_or_else(|_| "[]".to_string());
-            tx.execute("INSERT OR REPLACE INTO db_work_spend_seen (zone, calls) VALUES (?1, ?2)", params![zone, text])?;
+        for c in calls {
+            let key = serde_json::to_string(&c.key).unwrap_or_default();
+            let counted = serde_json::to_string(&c.counted).unwrap_or_default();
+            tx.execute(
+                "INSERT INTO db_work_spend_calls (zone, id, at, key, counted) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (zone, id) DO UPDATE SET counted = excluded.counted",
+                params![c.zone, c.id, c.at, key, counted],
+            )?;
         }
-        for (zone, id, at) in ids {
-            tx.execute("INSERT OR IGNORE INTO db_work_spend_calls (zone, id, at) VALUES (?1, ?2, ?3)", params![zone, id, at])?;
-        }
-        if let Some(newest) = ids.iter().map(|i| i.2).max() {
+        if let Some(newest) = calls.iter().map(|c| c.at).max() {
             tx.execute("DELETE FROM db_work_spend_calls WHERE at < ?1", params![newest - CALLS_KEPT_MS])?;
         }
         Ok(tx.commit()?)
     }
 
-    /// Whether the call `id` of `zone` has been counted.
-    pub fn work_spend_call_counted(&self, zone: &str, id: &str) -> bool {
+    /// What the ledger knows of the call `id` of `zone`.
+    pub fn work_spend_call(&self, zone: &str, id: &str) -> CallKnown {
         let conn = self.conn().lock().unwrap();
-        conn.query_row("SELECT 1 FROM db_work_spend_calls WHERE zone = ?1 AND id = ?2", params![zone, id], |_| Ok(())).is_ok()
-    }
-
-    /// The last calls counted from `zone`; empty when none.
-    pub fn work_spend_seen(&self, zone: &str) -> Vec<SeenCall> {
-        let conn = self.conn().lock().unwrap();
-        let text: Option<String> = conn.query_row("SELECT calls FROM db_work_spend_seen WHERE zone = ?1", params![zone], |r| r.get(0)).ok();
-        text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let row = conn.query_row("SELECT at, key, counted FROM db_work_spend_calls WHERE zone = ?1 AND id = ?2", params![zone, id], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        });
+        let Ok((at, key, counted)) = row else { return CallKnown::No };
+        match (serde_json::from_str(&key), serde_json::from_str(&counted)) {
+            (Ok(key), Ok(counted)) => CallKnown::Counted(CountedCall { zone: zone.to_string(), id: id.to_string(), at, key, counted }),
+            _ => CallKnown::Unreadable,
+        }
     }
 
     /// Each task's counts: those up to release and those after it.
