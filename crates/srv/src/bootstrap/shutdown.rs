@@ -154,6 +154,14 @@ pub fn spawn_global_transcripts_truncate_loop(token: tokio_util::sync::Cancellat
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
+                // An append put a group behind a live tail: frame it now, after a short wait so the appends that
+                // follow it share the pass.
+                _ = framer::woken() => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                        _ = token.cancelled() => break,
+                    }
+                }
                 _ = token.cancelled() => break,
             }
             wait = std::time::Duration::from_secs(60);
