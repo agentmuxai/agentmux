@@ -650,10 +650,8 @@ mod always_on_top_tests {
     fn a_page_that_reloads_clears_the_modal_its_old_page_left() {
         let mut windows = HashSet::new();
         assert_eq!(modal_change(&mut windows, "main", true), ModalChange::Opened);
-        // The old page is gone without saying so; the new page starts with no modal.
-        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::AllClosed);
-        // A first load, where nothing was open, changes nothing.
-        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::None);
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::AllClosed); // the new page: no modal
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::None); // a first load: nothing to clear
     }
 
     #[test]
