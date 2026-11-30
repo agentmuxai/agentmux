@@ -67,6 +67,11 @@
     white-space: nowrap;
 }
 
+// The table chrome left-aligns every header; a numbers column's header sits over its numbers.
+.warden-manager-table th.warden-history-num {
+    text-align: right;
+}
+
 .warden-history-agent {
     display: inline-flex;
     align-items: center;

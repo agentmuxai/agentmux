@@ -95,6 +95,9 @@
     .history-usage-bytes {
         @include popoverFrame.readout-value;
         margin-left: auto;
+        // One width for every size, so the bars end in line whatever the number's length ("97 KB", "8.7 KB", "452 MB").
+        min-width: 8ch;
+        text-align: right;
     }
 
     .history-usage-footer {
