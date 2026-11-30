@@ -2,23 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HistoryUsageIndicator: the running total of agent history on this machine,
- * in the status bar just left of the token count. Clicking opens the
- * HistoryUsagePopover with where it is kept. History is kept forever, so the
- * total only grows; this is how the user sees that.
+ * HistoryUsageIndicator: the compacted conversation history on this machine (the shared
+ * pane-history store; the CLI's own session files, archives and the audit trail are not in it),
+ * in the status bar just left of the token count. Clicking opens the HistoryUsagePopover with
+ * the stores that are and are not in the number.
  */
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import { formatBytes } from "@/util/format-bytes";
 import { HistoryUsagePopover } from "./HistoryUsagePopover";
 
-/** How often the total is asked for again. The server measures at most every
- *  five minutes, so this costs a lookup. */
-const REFRESH_MS = 5 * 60 * 1000;
+/** How often the total is asked for again. The server measures at most every five minutes (`FRESH_FOR`), so
+ *  this costs a lookup, and a change shows within about that long, not twice it. */
+export const REFRESH_MS = 60 * 1000;
 
 export const HistoryUsageIndicator = (): JSX.Element => {
     const [usage, setUsage] = createSignal<HistoryUsage | null>(null);
@@ -48,10 +49,10 @@ export const HistoryUsageIndicator = (): JSX.Element => {
                 density="compact"
                 class="history-usage-indicator"
                 onClick={() => setOpen(!open())}
-                aria-label="History kept on this machine, click for details"
+                aria-label={t("historyUsage.indicatorAria")}
                 aria-haspopup="dialog"
                 aria-expanded={open()}
-                data-tip="Agent history kept on this machine"
+                data-tip={t("historyUsage.indicatorTip")}
             >
                 <i class="fa-regular fa-clock-rotate-left" aria-hidden="true" />{" "}
                 {usage() ? formatBytes(usage()!.total_bytes) : "…"}

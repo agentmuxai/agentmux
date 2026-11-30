@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HistoryUsagePopover: where the agent history on this machine is kept, from
- * the status-bar total. Read-only. Nothing here deletes history, because
+ * HistoryUsagePopover: the compacted conversation history on this machine (the status-bar total), and, in a group
+ * of their own that is not in that total, the other stores of history. Read-only. Nothing here deletes history, because
  * AgentMux keeps it forever. "Open Storage" goes to the Audit pane's Storage section. The sibling of DiskVolumesPopover.
  */
 
@@ -16,6 +16,7 @@ import type { HistoryUsage } from "@/types/rpc/HistoryUsage";
 import { formatLocale } from "@/app/i18n/i18n";
 import { formatBytes } from "@/util/format-bytes";
 import { formatRelativeTime } from "@/util/format-time";
+import { groupStores } from "./history-usage-groups";
 
 interface HistoryUsagePopoverProps {
     anchor: PopoverAnchor;
@@ -25,13 +26,52 @@ interface HistoryUsagePopoverProps {
     onClose: () => void;
 }
 
-/** The per-version copies: listed, but not in the total, so no share of it. */
-const OLD_COPIES = "channel-copies";
-
 /** "5 min. ago", "now": when the numbers were measured. */
 export function measuredAgo(computedAtMs: number, nowMs: number, locale?: string): string {
     return formatRelativeTime(computedAtMs, nowMs, { locale, nowBelowSecs: 60 });
 }
+
+/** The store that is the total, with its share, then the stores listed outside it (and the free space), under "Not in the total". */
+const StoreLists = (props: { usage: HistoryUsage }): JSX.Element => {
+    const groups = () => groupStores(props.usage.stores);
+    const share = (bytes: number): number => (props.usage.total_bytes > 0 ? Math.min(100, (bytes / props.usage.total_bytes) * 100) : 0);
+    return (
+        <>
+            <div class="history-usage-list">
+                <For each={groups().counted}>
+                    {(s) => (
+                        <div class="history-usage-row" data-store={s.key}>
+                            <span class="history-usage-label">{s.label}</span>
+                            <span class="history-usage-bar" aria-hidden="true">
+                                <span class="history-usage-bar-fill" style={{ width: `${share(s.bytes)}%` }} />
+                            </span>
+                            <span class="history-usage-bytes">{formatBytes(s.bytes)}</span>
+                        </div>
+                    )}
+                </For>
+            </div>
+            <Show when={groups().outside.length > 0 || (props.usage.reclaimable_bytes ?? 0) > 0}>
+                <div class="history-usage-subtitle" data-group="not-in-total">{t("historyUsage.notInTotal")}</div>
+                <div class="history-usage-list" role="group" aria-label={t("historyUsage.notInTotal")}>
+                    <For each={groups().outside}>
+                        {(s) => (
+                            <div class="history-usage-row history-usage-row-outside" data-store={s.key}>
+                                <span class="history-usage-label">{s.label}</span>
+                                <span class="history-usage-bytes">{formatBytes(s.bytes)}</span>
+                            </div>
+                        )}
+                    </For>
+                    <Show when={(props.usage.reclaimable_bytes ?? 0) > 0}>
+                        <div class="history-usage-row history-usage-row-outside" data-store="reclaimable">
+                            <span class="history-usage-label">{t("historyUsage.reclaimable")}</span>
+                            <span class="history-usage-bytes">{formatBytes(props.usage.reclaimable_bytes)}</span>
+                        </div>
+                    </Show>
+                </div>
+            </Show>
+        </>
+    );
+};
 
 export const HistoryUsagePopover = (props: HistoryUsagePopoverProps): JSX.Element => {
     const [refreshing, setRefreshing] = createSignal(false);
@@ -42,10 +82,6 @@ export const HistoryUsagePopover = (props: HistoryUsagePopoverProps): JSX.Elemen
         } finally {
             setRefreshing(false);
         }
-    };
-    const share = (bytes: number): number => {
-        const total = props.usage?.total_bytes ?? 0;
-        return total > 0 ? Math.min(100, (bytes / total) * 100) : 0;
     };
 
     return (
@@ -67,27 +103,7 @@ export const HistoryUsagePopover = (props: HistoryUsagePopoverProps): JSX.Elemen
                 {(usage) => (
                     <>
                         <div class="history-usage-total">{formatBytes(usage().total_bytes)}</div>
-                        <div class="history-usage-list">
-                            <For each={usage().stores}>
-                                {(s) => (
-                                    <div class="history-usage-row" data-store={s.key}>
-                                        <span class="history-usage-label">{s.label}</span>
-                                        <Show when={s.key !== OLD_COPIES} fallback={<span class="history-usage-bar" aria-hidden="true" />}>
-                                            <span class="history-usage-bar" aria-hidden="true">
-                                                <span class="history-usage-bar-fill" style={{ width: `${share(s.bytes)}%` }} />
-                                            </span>
-                                        </Show>
-                                        <span class="history-usage-bytes">{formatBytes(s.bytes)}</span>
-                                    </div>
-                                )}
-                            </For>
-                        </div>
-                        <Show when={(usage().reclaimable_bytes ?? 0) > 0}>
-                            <div class="history-usage-row" data-store="reclaimable">
-                                <span class="history-usage-label">{t("historyUsage.reclaimable")}</span>
-                                <span class="history-usage-bytes">{formatBytes(usage().reclaimable_bytes)}</span>
-                            </div>
-                        </Show>
+                        <StoreLists usage={usage()} />
                         <Show when={usage().agents.length > 0}>
                             <div class="history-usage-subtitle">{t("historyUsage.largest")}</div>
                             <div class="history-usage-list">

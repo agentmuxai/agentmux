@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The history total in the status bar and its panel: the total reads in bytes
- * once measured, a click opens the breakdown, and the panel's refresh asks the
- * server to measure again.
+ * The history number in the status bar and its panel: it is the compacted conversation history alone (the server's
+ * total), a click opens the breakdown with the other stores under "Not in the total", the panel's refresh asks the
+ * server to measure again, and the bar asks again often enough that a change shows within the server's cache.
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -23,12 +23,12 @@ vi.mock("@/app/store/rpc-api", () => ({
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { HistoryUsageIndicator } from "./HistoryUsageIndicator";
+import { HistoryUsageIndicator, REFRESH_MS } from "./HistoryUsageIndicator";
 import { measuredAgo } from "./HistoryUsagePopover";
 
 const GB = 1024 ** 3;
 const usage = {
-    total_bytes: 3 * GB,
+    total_bytes: 1 * GB,
     stores: [
         { key: "provider-files", label: "Session files (the CLI's own)", bytes: 2 * GB, files: 100 },
         { key: "pane-history", label: "Pane history (shared)", bytes: 1 * GB, files: 1 },
@@ -56,19 +56,20 @@ describe("HistoryUsageIndicator", () => {
     it("shows the total once it is measured", async () => {
         render(() => <HistoryUsageIndicator />);
         expect(screen.getByRole("button")).toHaveTextContent("…");
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
         expect(historyUsageCommand).toHaveBeenCalledWith(expect.anything(), { refresh: false });
     });
 
     it("opens the breakdown on a click: each store, the largest agents, and no way to delete", async () => {
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
 
         const dialog = await screen.findByRole("dialog");
         expect(dialog).toHaveTextContent("kept forever");
         expect(dialog.querySelector('[data-store="provider-files"]')).toHaveTextContent("2.0 GB");
         expect(dialog.querySelector('[data-store="pane-history"]')).toHaveTextContent("1.0 GB");
+        expect(dialog.querySelector(".history-usage-total")).toHaveTextContent("1.0 GB");
         expect(dialog.querySelector('[data-agent="d1"]')).toHaveTextContent("Lark");
         expect(dialog).toHaveTextContent(/Measured 3 min. ago/);
         expect(screen.queryByText(/delete|clear|remove/i)).toBeNull();
@@ -76,44 +77,60 @@ describe("HistoryUsageIndicator", () => {
 
     it("asks the server to measure again from the panel", async () => {
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
-        historyUsageCommand.mockResolvedValue({ ...usage, total_bytes: 4 * GB });
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        historyUsageCommand.mockResolvedValue({ ...usage, total_bytes: 2 * GB });
 
         fireEvent.click(await screen.findByRole("button", { name: "Measure again" }));
 
         await waitFor(() => expect(historyUsageCommand).toHaveBeenLastCalledWith(expect.anything(), { refresh: true }));
-        await waitFor(() => expect(screen.getAllByText("4.0 GB").length).toBeGreaterThan(0));
+        await waitFor(() => expect(screen.getAllByText("2.0 GB").length).toBeGreaterThan(0));
     });
 
     it("keeps the last total when a measurement fails", async () => {
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
         historyUsageCommand.mockRejectedValue(new Error("busy"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
         fireEvent.click(await screen.findByRole("button", { name: "Measure again" }));
         await waitFor(() => expect(historyUsageCommand).toHaveBeenCalledTimes(2));
-        expect(screen.getAllByText("3.0 GB").length).toBeGreaterThan(0);
+        expect(screen.getAllByText("1.0 GB").length).toBeGreaterThan(0);
+    });
+
+    it("lists the stores that are not the conversation history under Not in the total, with no share of it", async () => {
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        expect(screen.getByRole("button")).toHaveAttribute("data-tip", "Compacted conversation history on this machine");
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        const dialog = await screen.findByRole("dialog");
+        const outside = dialog.querySelector('[role="group"]')!;
+        expect(dialog.querySelector('[data-group="not-in-total"]')).toHaveTextContent("Not in the total");
+        expect(outside.querySelector('[data-store="provider-files"]')).toHaveTextContent("2.0 GB");
+        expect(outside.querySelector('[data-store="provider-files"] .history-usage-bar-fill')).toBeNull();
+        expect(outside.querySelector(".history-usage-bar"), "no bar track at all outside the total").toBeNull();
+        expect(outside.querySelector('[data-store="pane-history"]'), "the counted store is not in that group").toBeNull();
+        expect(dialog.querySelector('[data-store="pane-history"] .history-usage-bar-fill')).not.toBeNull();
     });
 
     it("shows the pane store's free space apart, outside the total", async () => {
         historyUsageCommand.mockResolvedValue({ ...usage, reclaimable_bytes: 11 * GB });
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
         expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("11.0 GB");
-        expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("not in the total");
+        expect(dialog.querySelector('[role="group"] [data-store="reclaimable"]'), "listed under Not in the total").not.toBeNull();
+        expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("Reclaimable free space");
     });
 
     it("draws no share bar for the old copies, which are not in the total", async () => {
         historyUsageCommand.mockResolvedValue({
             ...usage,
-            stores: [...usage.stores, { key: "channel-copies", label: "Old copies, per version (not in the total)", bytes: 20 * GB, files: 3 }],
+            stores: [...usage.stores, { key: "channel-copies", label: "Old copies, per version", bytes: 20 * GB, files: 3 }],
         });
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
         const old = dialog.querySelector('[data-store="channel-copies"]')!;
         expect(old).toHaveTextContent("20.0 GB");
@@ -121,10 +138,35 @@ describe("HistoryUsageIndicator", () => {
         expect(dialog.querySelector('[data-store="pane-history"] .history-usage-bar-fill')).not.toBeNull();
     });
 
+    it("asks again every minute without forcing a measurement, so a change shows within the server's cache", async () => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        try {
+            render(() => <HistoryUsageIndicator />);
+            await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+            historyUsageCommand.mockResolvedValue({ ...usage, total_bytes: 512 * 1024 * 1024 });
+            await vi.advanceTimersByTimeAsync(REFRESH_MS + 10);
+            await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("512.0 MB"));
+            expect(historyUsageCommand).toHaveBeenLastCalledWith(expect.anything(), { refresh: false });
+            expect(REFRESH_MS).toBeLessThanOrEqual(60_000);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("shows no Not in the total heading when nothing is outside the total and there is no free space", async () => {
+        historyUsageCommand.mockResolvedValue({ ...usage, stores: [usage.stores[1]] });
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog.querySelector('[data-group="not-in-total"]')).toBeNull();
+        expect(dialog.querySelector('[data-store="pane-history"]')).not.toBeNull();
+    });
+
     it("leaves the reclaimable row out when there is nothing to give back", async () => {
         render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("3.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /History kept on this machine/ }));
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
         expect(dialog.querySelector('[data-store="reclaimable"]')).toBeNull();
     });

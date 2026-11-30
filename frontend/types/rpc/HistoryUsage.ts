@@ -6,7 +6,12 @@ import type { HistoryUsageStore } from "./HistoryUsageStore";
 /**
  * What `history.usage` answers.
  */
-export type HistoryUsage = { total_bytes: number, stores: Array<HistoryUsageStore>, 
+export type HistoryUsage = { 
+/**
+ * The compacted conversation history only: the `pane-history` store's data in
+ * use. No other store's `bytes` is in it.
+ */
+total_bytes: number, stores: Array<HistoryUsageStore>, 
 /**
  * The agents with the most pane history, largest first.
  */

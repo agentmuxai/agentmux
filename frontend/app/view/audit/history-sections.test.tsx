@@ -207,6 +207,28 @@ describe("the Conversations and Storage sections", () => {
         expect(screen.queryByTestId("history-compression")).toBeNull();
     });
 
+    it("Storage's total is the conversation history alone, and the other stores are listed under Not in the total", async () => {
+        HistoryUsageCommand.mockResolvedValue({
+            total_bytes: 4096,
+            stores: [
+                { key: "provider-files", label: "Session files (the CLI's own)", bytes: 9000, files: 12 },
+                { key: "pane-history", label: "Pane history", bytes: 4096, files: 3 },
+                { key: "archives", label: "Archived sessions", bytes: 800, files: 2 },
+            ],
+            agents: [],
+            computed_at_ms: Date.now(),
+        });
+        const { container } = render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
+        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
+        await waitFor(() => expect(screen.getByText("Pane history")).toBeInTheDocument());
+        expect(container.querySelector(".warden-history-total")).toHaveTextContent(/4.0 KB.*of compacted conversation history/);
+        const rows = Array.from(container.querySelectorAll(".warden-history-stores tbody tr")).map((r) => r.getAttribute("data-store") ?? r.getAttribute("data-group"));
+        expect(rows, "the counted store first, then the group heading, then the stores outside the total").toEqual(["pane-history", "not-in-total", "provider-files", "archives"]);
+        expect(container.querySelector('[data-group="not-in-total"]')).toHaveTextContent("Not in the total");
+        expect(container.querySelector('[data-store="provider-files"] .warden-history-share-fill')).toBeNull();
+        expect(container.querySelector('[data-store="pane-history"] .warden-history-share-fill')).not.toBeNull();
+    });
+
     it("Storage says how compressed the shared pane history is, and what compression waits for", async () => {
         HistoryUsageCommand.mockResolvedValue({
             total_bytes: 4096,
