@@ -4,12 +4,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn() }));
+vi.mock("@/app/store/mps-history", () => ({ readMuxEventHistory: vi.fn(async () => []) }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ atoms: { muxWindow: () => undefined }, workspace: () => undefined }));
 
 import type { DeepLinkOpenEvent } from "@/types/rpc/DeepLinkOpenEvent";
-import { carryOut, isMine, targetOf, wireOutcome, type BridgeDeps } from "./agent-open-bridge";
+import { carryOut, isMine, startDeepLinkOpens, storedHandled, targetOf, wireOutcome, type BridgeDeps } from "./agent-open-bridge";
 
 const NOW = 1_000_000;
 
@@ -41,6 +42,72 @@ function deps(over: Partial<BridgeDeps> = {}): BridgeDeps & { answered: [string,
         ...over,
     };
 }
+
+describe("opens sent before the window listened", () => {
+    it("carries out the held ones still this window's, once each", async () => {
+        const os = { agent_id: "", source: "os" as const, caller_block_id: undefined, tab_id: undefined, window_id: undefined };
+        const d = deps({
+            lastUsed: () => true,
+            held: async () => [
+                ev({ ...os, request_id: "started-it", link: "agentmux://kanban" }),
+                ev({ request_id: "expired", expires_at_ms: BigInt(NOW - 1) }),
+                ev({ request_id: "elsewhere", window_id: "w2" }),
+                ev({ request_id: "agent-at-start" }),
+                ev({ request_id: "agent-at-start" }),
+            ],
+        });
+        startDeepLinkOpens(d);
+        await vi.waitFor(() => expect(d.answered.map(([id]) => id)).toEqual(["started-it", "agent-at-start"]));
+        expect(d.openForOs).toHaveBeenCalledWith("agentmux://kanban");
+        expect(d.open).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("the requests a window carried out", () => {
+    function storage(): Pick<Storage, "getItem" | "setItem"> & { data: Map<string, string> } {
+        const data = new Map<string, string>();
+        return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+    }
+
+    it("are kept across a reload, so a held open is not carried out twice", async () => {
+        const store = storage();
+        const first = deps();
+        await carryOut(ev(), first, storedHandled(store));
+        const reloaded = deps();
+        await carryOut(ev(), reloaded, storedHandled(store));
+        expect(first.answered).toHaveLength(1);
+        expect(reloaded.answered).toHaveLength(0);
+    });
+
+    it("keep only the newest, and start empty from what isn't a list of ids", () => {
+        const store = storage();
+        const handled = storedHandled(store);
+        for (let i = 0; i < 60; i++) handled.add(`r${i}`);
+        const kept = storedHandled(store);
+        expect(kept.has("r59") && kept.has("r10")).toBe(true);
+        expect(kept.has("r9")).toBe(false);
+        store.setItem("deeplink:handled", "{not json");
+        expect(storedHandled(store).has("r59")).toBe(false);
+        store.setItem("deeplink:handled", JSON.stringify([1, "r1"]));
+        expect(storedHandled(store).has("r1")).toBe(true);
+    });
+
+    it("are still kept in memory when storage refuses them", async () => {
+        const refusing = {
+            getItem: (): string | null => {
+                throw new Error("blocked");
+            },
+            setItem: () => {
+                throw new Error("full");
+            },
+        };
+        const handled = storedHandled(refusing);
+        const d = deps();
+        await carryOut(ev(), d, handled);
+        await carryOut(ev(), d, handled);
+        expect(d.answered).toHaveLength(1);
+    });
+});
 
 describe("the window's side of an agent's open", () => {
     it("carries out an open for this window and answers srv with the outcome", async () => {

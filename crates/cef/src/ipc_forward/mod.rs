@@ -22,7 +22,12 @@ use agentmux_common::secret_eq::secret_eq;
 
 /// The commands the forwarding token opens. Nothing else, ever: adding one
 /// here gives it to every process that can read the port file.
-pub(crate) const FORWARD_COMMANDS: &[&str] = &["open_new_window", "focus_window"];
+///
+/// `open_link` is a deep link the operating system started a second launcher
+/// with (`commands::deeplink_open`). It gives no more than any program on the
+/// machine already has by opening an `agentmux://` link: srv's guard for a
+/// link from another program decides what it may show, five a minute.
+pub(crate) const FORWARD_COMMANDS: &[&str] = &["open_new_window", "focus_window", "open_link"];
 
 /// Set by a launcher that quits the app over its own pipe (`Command::QuitApp`),
 /// in the environment it starts the host with.
@@ -105,7 +110,7 @@ mod tests {
 
     #[test]
     fn the_forwarding_token_opens_and_raises_windows_and_nothing_more() {
-        for cmd in ["open_new_window", "focus_window"] {
+        for cmd in ["open_new_window", "focus_window", "open_link"] {
             assert!(allows(IpcAccess::Forward, cmd), "{cmd}");
         }
         for cmd in [

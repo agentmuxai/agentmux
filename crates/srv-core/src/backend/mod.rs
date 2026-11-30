@@ -172,6 +172,7 @@ pub mod claude_layout;
 pub mod container_task_probe;
 pub mod context_reading;
 pub mod usage_of;
+pub mod token_ledger;
 pub mod continuity;
 pub mod continuity_facts;
 pub mod continuity_handoff;

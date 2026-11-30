@@ -231,3 +231,33 @@ async fn resync_writes_the_tree_layout_intents_computed() {
     assert_eq!(row.rootnode, computed);
     assert_eq!((row.focusednodeid.as_str(), row.magnifiednodeid.as_str()), ("n2", "n2"));
 }
+
+
+/// A pin whose events are all lost: the resync writes the pin list and the shelf row, and the shelf stays out of
+/// `tabids` (a shelf linked into the strip would show as a tab; one with no `pinshelftabid` is dropped at boot).
+#[tokio::test]
+async fn resync_writes_the_pins_and_keeps_the_shelf_out_of_tabids() {
+    let mstore = store();
+    let mut s = State::default();
+    for e in build(&mut s) {
+        apply_event_to_mstore(&e, &mstore).unwrap();
+    }
+    dispatch(
+        &mut s,
+        Command::PinBlock {
+            workspace_id: "ws-a".into(),
+            block_id: "blk-1".into(),
+            src_tab_id: "t2".into(),
+            edge: agentmux_common::PinEdge::Left,
+            size: 0.3,
+        },
+        "shelf-1",
+    );
+    resync_from_reducer(&Arc::new(Mutex::new(s)), &mstore).await.unwrap();
+
+    let a = ws(&mstore, "ws-a");
+    assert_eq!((a.pinshelftabid.as_str(), a.pins.len()), ("shelf-1", 1));
+    assert_eq!(a.tabids, vec!["t1", "t2"], "the shelf is not a tab of the strip");
+    assert_eq!(tab(&mstore, "shelf-1").blockids, vec!["blk-1"]);
+    assert!(tab(&mstore, "t2").blockids.is_empty());
+}

@@ -32,8 +32,9 @@ pub fn create_workspace(store: &Store, name: &str) -> Result<Workspace, StoreErr
 pub fn delete_workspace(store: &Store, ws_id: &str) -> Result<(), StoreError> {
     let ws = store.must_get::<Workspace>(ws_id)?;
 
-    // Delete all tabs in the workspace (regular + pinned).
-    for tab_id in ws.tabids.iter().chain(ws.pinnedtabids.iter()) {
+    // Delete all tabs in the workspace (regular + pinned), and the pin shelf with the panes pinned to the window.
+    let shelf = Some(&ws.pinshelftabid).filter(|id| !id.is_empty());
+    for tab_id in ws.tabids.iter().chain(ws.pinnedtabids.iter()).chain(shelf) {
         super::tab::delete_tab_inner(store, tab_id)?;
     }
 

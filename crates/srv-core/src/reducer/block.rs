@@ -47,6 +47,16 @@ pub(super) fn create_block_with_id(
 /// Phase E.3 — delete a block from a tab. Idempotent: deleting a
 /// missing tab or missing block is a silent no-op.
 pub(super) fn handle_delete_block(state: &mut State, tab_id: String, block_id: String) -> Vec<Event> {
+    let pinned = (tab_id.clone(), block_id.clone());
+    let mut events = delete_block(state, tab_id, block_id);
+    // A pinned pane that is closed is no longer pinned.
+    if !events.is_empty() {
+        events.extend(super::pin::forget_pin(state, &pinned.0, &pinned.1));
+    }
+    events
+}
+
+fn delete_block(state: &mut State, tab_id: String, block_id: String) -> Vec<Event> {
     // A parked block is in no tab, so it is deleted with an empty `tab_id` (an agent's delete).
     // Any other block with no tab, or a tab-less delete of a block that has one, is not this.
     if tab_id.is_empty() {
@@ -106,6 +116,9 @@ pub(super) fn handle_move_block(
     if let Some(message) = validation_error {
         return invalid_command(state, message);
     }
+    if super::pin::is_shelf(state, &src_tab_id) || super::pin::is_shelf(state, &dst_tab_id) {
+        return invalid_command(state, "MoveBlock: a pinned pane moves with PinBlock and UnpinBlock");
+    }
 
     // Special-case intra-tab move: remove and re-insert in the same
     // tab. The clamp is computed AFTER the removal so dst_index
@@ -148,6 +161,15 @@ pub(super) fn handle_move_block(
 /// `state.blocks` with an empty `tab_id` (parked), and nothing is deleted. Idempotent: a
 /// missing tab, or a block that is not in that tab, is a silent no-op.
 pub(super) fn handle_park_block(state: &mut State, tab_id: String, block_id: String) -> Vec<Event> {
+    let mut events = park_block(state, tab_id.clone(), block_id.clone());
+    // A pinned pane that is parked is no longer pinned.
+    if !events.is_empty() {
+        events.extend(super::pin::forget_pin(state, &tab_id, &block_id));
+    }
+    events
+}
+
+fn park_block(state: &mut State, tab_id: String, block_id: String) -> Vec<Event> {
     let Some(tab) = state.tabs.get_mut(&tab_id) else {
         return Vec::new();
     };

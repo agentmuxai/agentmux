@@ -429,6 +429,8 @@ fn append_lines_run(
         if echo.is_none() {
             let at = landed.as_ref().map(|p| p.records_offset.max(0) as u64);
             crate::backend::audit_activity::note_records(block_id, zone, &records, at);
+            // What its calls used, against the task it held (the per-task token ledger).
+            crate::backend::token_ledger::note_records(zone, &records);
         }
         if let Some(c) = landed.and_then(|p| p.counted) {
             pos.push(mps::StreamPos { stream: format!("g:{zone}"), gen: c.gen, line: c.first_line, lines: c.lines });
