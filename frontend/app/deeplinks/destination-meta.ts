@@ -152,7 +152,9 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     }
 
     // F1: a place inside the pane claims its default focus from the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
-    if (revealSetting !== undefined || vaultEntry !== undefined) focus[DEST_META.placeClaim] = now;
+    // The claim's clock is the wall clock whatever `now` is (the executor's is performance.now()): util/link-focus.ts
+    // ends it by Date.now().
+    if (revealSetting !== undefined || vaultEntry !== undefined) focus[DEST_META.placeClaim] = Date.now();
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });
