@@ -1211,15 +1211,19 @@ mod tests {
         let job = with_write_in(&lock, |r| r.begin_build(0)).expect("a build is due");
         with_write_in(&lock, |r| r.release("acct:released"));
 
+        // The build is still open here, whatever the scheduler does: nothing finishes it until the worker below runs.
+        let meanwhile = read_from(&lock, false).expect("a matcher");
+        assert!(holds_in(&meanwhile, "canary-wait-0001-released"), "a reader that does not wait uses the matcher it had");
+
         let lock = &lock;
         std::thread::scope(|s| {
+            // The pause only makes it likely that the reader below finds the build running; the outcome is the same if
+            // the build has finished by then.
             s.spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(80));
                 let built = job.run();
                 with_write_in(lock, |r| r.finish_and_read(built));
             });
-            let meanwhile = read_from(lock, false).expect("a matcher");
-            assert!(holds_in(&meanwhile, "canary-wait-0001-released"), "a reader that does not wait uses the matcher it had");
             let waited = read_from(lock, true).expect("a matcher");
             assert!(!holds_in(&waited, "canary-wait-0001-released"), "a reader that waits finds it released");
             assert!(holds_in(&waited, "canary-wait-0002-kept") && holds_in(&waited, "canary-wait-0003-other"));
