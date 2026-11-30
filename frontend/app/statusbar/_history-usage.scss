@@ -73,11 +73,6 @@
         @include mixins.truncate;
     }
 
-    // A store outside the total has no bar (a bar is a share of the total), so its label takes the room the bar would.
-    .history-usage-row-outside .history-usage-label {
-        flex: 1 1 auto;
-    }
-
     // Compression held off by a running build: it names the build, so the person can end it.
     .history-usage-warning {
         padding: var(--space-2) var(--space-3) 0;
@@ -93,11 +88,16 @@
     .history-usage-bar-fill {
         @include popoverFrame.readout-bar-fill;
         background: var(--accent-color);
+        // A small kind (a few jekts in a large store) still shows as a bar, not as nothing.
+        min-width: 2px;
     }
 
     .history-usage-bytes {
         @include popoverFrame.readout-value;
         margin-left: auto;
+        // One width for every size, so the bars end in line whatever the number's length ("97 KB", "8.7 KB", "452 MB").
+        min-width: 8ch;
+        text-align: right;
     }
 
     .history-usage-footer {
