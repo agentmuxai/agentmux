@@ -3,6 +3,7 @@
 
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { getApi, openFloatingPaneEntriesAtom, type FloatingPaneEntry } from "@/store/global";
+import { t } from "@/app/i18n/i18n";
 import { Button } from "@/element/ui";
 import { makeIconClass } from "@/util/util";
 import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
@@ -36,7 +37,7 @@ const FloaterButton = (props: { entry: FloatingPaneEntry; index: Accessor<number
 /** The floating panes of this instance, whichever window opened them: an icon each, beside the network indicators. */
 const FloaterStatus = (): JSX.Element => (
     <Show when={openFloatingPaneEntriesAtom().length > 0}>
-        <div class="floater-chips" role="group" aria-label="Floating panes">
+        <div class="floater-chips" role="group" aria-label={t("statusBar.floatingPanes")}>
             <For each={openFloatingPaneEntriesAtom()}>{(entry, index) => <FloaterButton entry={entry} index={index} />}</For>
         </div>
     </Show>
