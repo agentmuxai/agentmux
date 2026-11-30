@@ -13,12 +13,13 @@ const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     createBlock: vi.fn(() => Promise.resolve("new-block")),
     openSection: vi.fn((_view: string, _section: string, _via?: string) => Promise.resolve()),
+    openView: vi.fn((_view: string, _via?: string) => Promise.resolve()),
     singleton: true,
 }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
 vi.mock("@/app/store/widget-singleton", () => ({ isSingletonView: () => h.singleton }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
-vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: vi.fn() }));
+vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: h.openView }));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 
@@ -28,6 +29,7 @@ afterEach(() => {
     h.openOrFocusPaneByView.mockClear();
     h.createBlock.mockClear();
     h.openSection.mockClear();
+    h.openView.mockClear();
     h.singleton = true;
 });
 
@@ -35,13 +37,23 @@ describe("the palette's open entries", () => {
     it.each([
         ["open:tower", "tower"],
         ["open:help", "help"],
-        ["open:swarm", "swarm"],
-        ["open:kanban", "kanban"],
-        ["open:vault", "vault"],
         ["open:audit", "audit"],
     ])("%s brings back the open %s pane", async (id, view) => {
         await commandRegistry.get(id)!.execute();
         expect(h.openOrFocusPaneByView).toHaveBeenCalledWith(view, { meta: { view } });
+        expect(h.createBlock).not.toHaveBeenCalled();
+    });
+
+    // The entries the deep-link registry names (palette-destination-commands.ts) go through the resolver.
+    it.each([
+        ["open:swarm", "swarm"],
+        ["open:kanban", "kanban"],
+        ["open:vault", "vault"],
+        ["app:settings", "settings"],
+    ])("%s brings back the open %s pane through the resolver", async (id, view) => {
+        await commandRegistry.get(id)!.execute();
+        await Promise.resolve();
+        expect(h.openView).toHaveBeenCalledWith(view, "palette");
         expect(h.createBlock).not.toHaveBeenCalled();
     });
 

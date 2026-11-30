@@ -29,6 +29,7 @@ describe("the macOS menu bar's commands", () => {
     it("opens the Settings pane from Settings…, as the palette's Settings does", () => {
         expect(ids).toContain("app:settings");
         expect(ids).not.toContain("dev:open_settings");
-        expect(commandRegistry.get("app:settings")?.label).toBe("Settings");
+        // The menu says "Settings…" itself; the palette's entry is the registry's (palette-destination-commands.ts).
+        expect(commandRegistry.get("app:settings")?.label).toBe("Open Settings");
     });
 });

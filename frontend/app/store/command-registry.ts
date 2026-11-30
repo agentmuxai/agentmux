@@ -25,7 +25,7 @@ import { keyCommandEntries } from "@/app/store/palette-key-commands";
 import { clearRecentEntry } from "@/app/store/palette-recent";
 import { openNewWindowFromHere } from "@/app/store/window-appearance";
 import { userInThisWindow } from "@/app/store/input-owner";
-import { openConnectors, openMemory } from "@/app/store/section-panes";
+import { destinationCommands } from "@/app/store/palette-destination-commands";
 import { runViewAction } from "@/app/store/view-actions";
 import { openSectionForPerson, openViewForPerson } from "@/app/deeplinks/open-view";
 import { openKeyboardSettings } from "@/app/store/keyboard-focus-request";
@@ -141,7 +141,7 @@ export const commandRegistry = new CommandRegistry();
 // Registration
 // ---------------------------------------------------------------------------
 
-/** The "Open" commands for a terminal, an agent, system info, Tower and Kanban. */
+/** The "Open" commands for a terminal, an agent, the places the deep-link registry names, and Tower. */
 function registerOpenCommands(): void {
     commandRegistry.register({
         id: "open:terminal",
@@ -159,13 +159,8 @@ function registerOpenCommands(): void {
         execute: () =>
             createBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
     });
-    commandRegistry.register({
-        id: "open:sysinfo",
-        label: "Open System Info",
-        category: "Open",
-        icon: "chart-line",
-        execute: () => createBlock({ meta: { view: "sysinfo" } }),
-    });
+    // Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files: from the deep-link registry.
+    for (const entry of destinationCommands()) commandRegistry.register(entry);
     commandRegistry.register({
         id: "open:tower",
         label: "Open Tower (Task Manager)",
@@ -181,13 +176,6 @@ function registerOpenCommands(): void {
         execute: () => openPane({ meta: { view: "tower" } }, true),
     });
     commandRegistry.register({
-        id: "open:kanban",
-        label: "Open Kanban",
-        category: "Open",
-        icon: "table-columns",
-        execute: (opts) => openPane({ meta: { view: "kanban" } }, opts?.forceNew),
-    });
-    commandRegistry.register({
         id: "new:kanban",
         label: "New Kanban",
         category: "Open",
@@ -196,15 +184,8 @@ function registerOpenCommands(): void {
     });
 }
 
-/** The "Open" commands for the other views: Vault, Audit, Jobs, Help, Swarm, Files and Remotes. */
+/** The "Open" commands for the other views: Audit, Jobs, Help, Atlas and Remotes. */
 function registerOpenViewCommands(): void {
-    commandRegistry.register({
-        id: "open:vault",
-        label: "Open Vault",
-        category: "Open",
-        icon: "lock",
-        execute: (opts) => openPane({ meta: { view: "vault" } }, opts?.forceNew),
-    });
     // The History pane is the Audit pane's Conversations section. The command stays for a key binding saved
     // against it (Ctrl+Shift+O then H), and is not listed in the palette: "Open Audit" is.
     commandRegistry.register({
@@ -253,27 +234,12 @@ function registerOpenViewCommands(): void {
         execute: (opts) => openPane({ meta: { view: "atlas" } }, opts?.forceNew),
     });
     commandRegistry.register({
-        id: "open:swarm",
-        label: "Open Swarm",
-        category: "Open",
-        icon: "people-group",
-        iconColor: "#f59e0b",
-        execute: (opts) => openPane({ meta: { view: "swarm" } }, opts?.forceNew),
-    });
-    commandRegistry.register({
         id: "new:swarm",
         label: "New Swarm",
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",
         execute: () => openPane({ meta: { view: "swarm" } }, true),
-    });
-    commandRegistry.register({
-        id: "open:files",
-        label: "Open Files",
-        category: "Open",
-        icon: "folder-open",
-        execute: () => createBlock({ meta: { view: "files" } }),
     });
     commandRegistry.register({
         id: "open:remotes",
@@ -657,22 +623,6 @@ function registerViewCommands(): void {
 
 /** The app-level commands the native macOS menu bar also runs (Phase 1). */
 function registerAppCommands(): void {
-    commandRegistry.register({
-        id: "app:connectors",
-        label: "Connectors",
-        category: "App",
-        icon: "plug",
-        keywords: "accounts sign in login mcp servers remotes ssh",
-        execute: () => openConnectors(),
-    });
-    commandRegistry.register({
-        id: "app:memory",
-        label: "Memory",
-        category: "App",
-        icon: "brain",
-        keywords: "global personal memory skills bundles abf",
-        execute: () => openMemory(),
-    });
     // The person's emergency stop on every pane an agent drives. srv refuses both ids to an agent
     // (`UI run_command`, ui_shortcuts.rs), so only this window's own user runs them.
     // The status bar item reads the switch from srv and keeps `browserPauseAll` current.
@@ -694,17 +644,7 @@ function registerAppCommands(): void {
         when: () => browserPauseAll().paused,
         execute: () => setAgentBrowsingPaused(false),
     });
-    // Settings and Toolchain left the ☰ menu (SPEC_WORKSPACES_2026_10_23.md
-    // §3); the palette is one of their ways in. The key binding's own handler
-    // (keymodel.ts) runs first for Ctrl+, / Cmd+,.
-    commandRegistry.register({
-        id: "app:settings",
-        label: "Settings",
-        category: "App",
-        icon: "cog",
-        keywords: "preferences options configure",
-        execute: () => fireAndForget(() => openViewForPerson("settings", "palette")),
-    });
+    // Toolchain left the ☰ menu (SPEC_WORKSPACES_2026_10_23.md §3); the palette is one of its ways in.
     commandRegistry.register({
         id: "settings:keyboard",
         label: "Customize keyboard shortcuts",

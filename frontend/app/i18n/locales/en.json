@@ -2560,6 +2560,7 @@
     "deeplinks.places.ext.pane": "Widget pane",
     "deeplinks.anchors.setting": "Setting",
     "deeplinks.anchors.card": "Card",
+    "deeplinks.palette.open": "Open {{name}}",
     "deeplinks.params.board": "Board",
     "deeplinks.params.agent": "Agent",
     "deeplinks.params.line": "Line",
