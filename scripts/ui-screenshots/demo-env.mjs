@@ -13,13 +13,13 @@
 //    must say nothing about the machine: no user name, nothing under the home
 //    folder (e.g. D:/demo/acme-web or /opt/demo/acme-web). It's required, and
 //    a path that contains the user name or the home folder is refused.
-// 2. Writes a user widgets.json into every channel config folder under --home
-//    that starts Files (files:path), Terminal (cmd:cwd) and Editor (file) in
+// 2. Writes a user widgets.json beside the instance's settings.json (srv reads it there: <home>/channels for the
+//    stable channel, the channel's own config folder for a local or dev build) that starts Files (files:path), Terminal (cmd:cwd) and Editor (file) in
 //    the demo project, and shows Sysinfo's CPU, memory and network graphs
 //    rather than CPU alone. User entries replace built-in ones, so the rest of
 //    each entry is copied from the built-in config.
 //
-// The instance creates its channel config folder on first launch, so run this
+// The instance creates its folders on first launch, so run this
 // after starting it once; it picks the change up without a restart.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -138,10 +138,10 @@ function main() {
     console.log(`demo project: ${demo} (${Object.keys(DEMO_FILES).length} files)`);
 
     const channels = join(home, "channels");
+    // `channels` itself is the stable channel's settings folder; each channel's own config folder is the one an
+    // isolated (local or dev) build uses.
     const configs = existsSync(channels)
-        ? readdirSync(channels)
-              .map((c) => join(channels, c, "config"))
-              .filter((c) => existsSync(c))
+        ? [channels, ...readdirSync(channels).map((c) => join(channels, c, "config")).filter((c) => existsSync(c))]
         : [];
     if (configs.length === 0) {
         console.error(`no channel config folder under ${channels}: start the instance once first`);
