@@ -29,9 +29,12 @@ export function phasesOf(result) {
     return { visible: trial.visible ?? null, held: trial.held ?? null };
 }
 
-/** Frames over 250 ms across the typing phases: the headline number. */
+/** A phase counts when the panes were busy enough while it ran (the lab marks it `valid: 0` when they were not). */
+const counts = (p) => p != null && p.valid !== 0;
+
+/** Frames over 250 ms across the typing phases that count: the headline number. A void phase adds nothing. */
 export function framesOver250(phases) {
-    return (phases.visible?.loafOver250 ?? 0) + (phases.held?.loafOver250 ?? 0);
+    return [phases.visible, phases.held].filter(counts).reduce((n, p) => n + (p.loafOver250 ?? 0), 0);
 }
 
 const cell = (v) => (v == null ? "-" : String(v));
@@ -42,7 +45,8 @@ export function summaryMarkdown({ phases, problem, build }) {
     if (!phases) return `${head}\n\nThe run could not be made: ${problem ?? "the lab left no result"}. Nothing is judged from it.\n`;
     const v = phases.visible;
     const h = phases.held;
-    const void_ = (v && v.valid === 0) || (h && h.valid === 0);
+    // Void only when no phase counts; one void phase (the held key runs after the streams have mostly ended) is left out.
+    const void_ = !counts(v) && !counts(h);
     const rows = [
         "| phase | keys that waited 16 ms+ | delay p95 ms | presentation p95 ms | frames over 100 ms | frames over 250 ms | longest frame ms | slow flushes | busy median % | counts |",
         "|---|---|---|---|---|---|---|---|---|---|",
@@ -50,7 +54,7 @@ export function summaryMarkdown({ phases, problem, build }) {
     for (const [name, p] of [["typing 100 keys/s", v], ["held key", h]]) {
         if (!p) continue;
         rows.push(
-            `| ${name} | ${cell(p.slowKeys)} | ${cell(p.delayP95)} | ${cell(p.presentP95)} | ${cell(p.loafOver100)} | ${cell(p.loafOver250)} | ${cell(p.loafMax)} | ${cell(p.slowFlushes)} | ${cell(p.busyMedian)} | ${p.valid === 0 ? "void" : "yes"} |`
+            `| ${name} | ${cell(p.slowKeys)} | ${cell(p.delayP95)} | ${cell(p.presentP95)} | ${cell(p.loafOver100)} | ${cell(p.loafOver250)} | ${cell(p.loafMax)} | ${cell(p.slowFlushes)} | ${cell(p.busyMedian)} | ${p.valid === 0 ? "void, not counted" : "yes"} |`
         );
     }
     const lines = [
@@ -58,7 +62,7 @@ export function summaryMarkdown({ phases, problem, build }) {
         "",
         void_
             ? `**Void: the panes were not busy enough (a busy median under 90). The figures below are not a result.**`
-            : `**Frames over 250 ms: ${framesOver250(phases)}**`,
+            : `**Frames over 250 ms: ${framesOver250(phases)}**${counts(v) && counts(h) ? "" : " (the phase marked void is not counted)"}`,
         "",
         ...rows,
     ];
