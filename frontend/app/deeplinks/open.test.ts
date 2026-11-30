@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { PanePlan } from "./destination-meta";
+import { focusClaimedAway, focusHeldPlace, readClaimStamps, releasePaneFocus } from "@/util/link-focus";
 import { DEEPLINKS, deepLinkView } from "./registry";
 import {
     AGENT_PANES_PER_TAB,
@@ -155,6 +156,54 @@ describe("openDestination: outcomes", () => {
         expect(w.panes.get(plain.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
         const theirs = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
         expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+    });
+
+    it("claims the pane's default focus for a place inside it, a person's open and an agent's alike (SPEC_DEEP_LINK_FOCUS F1)", async () => {
+        const w = fakeWindow();
+        const ex = new Executor(w.deps);
+        const row = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(focusHeldPlace(row.blockId!)).toBe(true);
+        releasePaneFocus(row.blockId!);
+        w.tick(1000);
+        const entry = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
+        expect(focusHeldPlace(entry.blockId!)).toBe(true);
+        releasePaneFocus(entry.blockId!);
+        w.tick(1000);
+        const section = await ex.open("agentmux://settings/sounds", { source: PERSON });
+        expect(focusHeldPlace(section.blockId!)).toBe(false);
+    });
+
+    it("claims before the open can focus the pane: a new pane's meta carries the claim, a found pane is claimed first", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const open = w.deps.openForPerson;
+        let claimedAtOpen: boolean | undefined;
+        w.deps.openForPerson = async (plan, how) => {
+            claimedAtOpen = focusHeldPlace("s1");
+            return open(plan, how);
+        };
+        const ex = new Executor(w.deps);
+        const found = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(found.blockId).toBe("s1");
+        expect(claimedAtOpen).toBe(true);
+        releasePaneFocus("s1");
+        w.tick(1000);
+        const fresh = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: PERSON });
+        // On the wall clock the claim ends by, not the executor's own (performance.now() in a window).
+        const at = w.panes.get(fresh.blockId!)?.meta["deeplink:claim"] as number;
+        expect(Math.abs(Date.now() - at)).toBeLessThan(1000);
+        // Read by the claim as the window reads it: the new pane's filter waits for the place.
+        readClaimStamps((id) => w.panes.get(id)?.meta["deeplink:claim"] as number | undefined);
+        try {
+            // A field of that pane (this file runs without a DOM).
+            const filter = { closest: () => ({ dataset: { blockid: fresh.blockId } }) } as unknown as Element;
+            expect(focusClaimedAway(filter)).toBe(true);
+        } finally {
+            readClaimStamps(() => undefined);
+        }
+        releasePaneFocus(fresh.blockId!);
+        w.tick(1000);
+        await ex.open("agentmux://settings/sounds", { source: PERSON });
+        expect(w.calls.setMeta.at(-1)?.[1]["deeplink:claim"]).toBeUndefined();
     });
 });
 
