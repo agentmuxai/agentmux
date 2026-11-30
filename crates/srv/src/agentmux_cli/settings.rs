@@ -99,6 +99,20 @@ pub fn read_for_setup(channel_dir: &Path, never_ran: bool) -> Result<Settings, S
     read(channel_dir)
 }
 
+/// Has no server ever run on this channel? Judged by what outlives an upgrade: no data folder of any version (this one's, or one
+/// under `versions/`) holds the server's key file, and the shared file store of secrets is absent or empty. A server that has run
+/// before may have kept secrets in that store, and a first run's choice must not move them out of reach.
+pub fn channel_never_ran(instance_dir: &Path, data_dir: &Path, shared_secrets: &Path, key_file_name: &str) -> bool {
+    if data_dir.join(key_file_name).exists() {
+        return false;
+    }
+    let versions = std::fs::read_dir(instance_dir.join("versions")).into_iter().flatten().flatten();
+    if versions.into_iter().any(|v| v.path().join("data").join(key_file_name).exists()) {
+        return false;
+    }
+    std::fs::read_dir(shared_secrets).map_or(true, |mut entries| entries.next().is_none())
+}
+
 /// Write the settings, by a temporary file and a rename.
 pub fn write(channel_dir: &Path, settings: &Settings) -> std::io::Result<()> {
     let path = settings_path(channel_dir);
@@ -178,6 +192,30 @@ mod tests {
         std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "file" }"#).unwrap();
         assert_eq!(read_for_setup(dir.path(), true).unwrap().secret_store, SecretStore::File);
         assert_eq!(read(dir.path()).unwrap().secret_store, SecretStore::File);
+    }
+
+    #[test]
+    fn a_channel_never_ran_only_when_nothing_that_outlives_an_upgrade_says_otherwise() {
+        let root = tempfile::tempdir().unwrap();
+        let (instance, secrets) = (root.path().join("channels").join("headless"), root.path().join("shared").join("secrets"));
+        let data = instance.join("versions").join("0.60.50").join("data");
+        assert!(channel_never_ran(&instance, &data, &secrets, "srv-auth-key"), "nothing is there");
+        // A file store with something in it: a server kept secrets there, whichever version it was.
+        std::fs::create_dir_all(&secrets).unwrap();
+        assert!(channel_never_ran(&instance, &data, &secrets, "srv-auth-key"), "an empty store is nothing");
+        std::fs::write(secrets.join("a-secret"), b"x").unwrap();
+        assert!(!channel_never_ran(&instance, &data, &secrets, "srv-auth-key"));
+        std::fs::remove_file(secrets.join("a-secret")).unwrap();
+        // A key file in this version's data folder, or in the folder of an earlier version.
+        let earlier = instance.join("versions").join("0.60.48").join("data");
+        std::fs::create_dir_all(&earlier).unwrap();
+        assert!(channel_never_ran(&instance, &data, &secrets, "srv-auth-key"));
+        std::fs::write(earlier.join("srv-auth-key"), b"k").unwrap();
+        assert!(!channel_never_ran(&instance, &data, &secrets, "srv-auth-key"), "an earlier version ran here");
+        std::fs::remove_file(earlier.join("srv-auth-key")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("srv-auth-key"), b"k").unwrap();
+        assert!(!channel_never_ran(&instance, &data, &secrets, "srv-auth-key"), "this version ran here");
     }
 
     #[test]

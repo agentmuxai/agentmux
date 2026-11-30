@@ -8,9 +8,9 @@
 use super::*;
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
-    // No server has run here yet when there is no key file: only then is the first run's store taken, so a server that has been
-    // using the default keeps its store, and the secrets it holds are still found.
-    let never_ran = !paths.data_dir.join(KEY_FILE_NAME).exists();
+    // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
+    // (through an upgrade too), and the secrets it holds are still found.
+    let never_ran = settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME);
     let current = match settings::read_for_setup(&paths.instance_dir, never_ran) {
         Ok(s) => s,
         Err(e) => return fail(&e),
