@@ -90,6 +90,7 @@ pub(crate) use agent_define::{check_provider_unchanged, check_volumes, validate_
 pub(crate) mod pane;
 pub(crate) mod floater_place;
 pub(crate) mod agent_tab_default;
+pub(crate) mod agent_own_tab;
 #[cfg(test)]
 #[path = "tests/agent_tab_default_tests.rs"]
 mod agent_tab_default_tests;

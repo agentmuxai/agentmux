@@ -608,3 +608,65 @@ async fn a_card_pick_must_be_one_of_the_questions_cards_and_never_always_for_an_
     assert_eq!(s, StatusCode::OK, "denying needs no card");
     assert_eq!(rx.await.unwrap().choice, None);
 }
+
+// What the pane's route says to an operation it does not know, and to the small reads and refusals
+// that no other test reaches.
+#[tokio::test]
+async fn an_operation_that_does_not_exist_is_refused_by_name() {
+    let app = app().await;
+    let host = |body: Value| post("/api/v1/host/vault", &[HOST], body);
+    let (s, body) = send(&app, host(json!({ "op": "frobnicate" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains(r#"unknown Vault operation \"frobnicate\""#), "{body}");
+    let (s, body) = send(&app, host(json!({}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains(r#"unknown Vault operation \"\""#), "{body}");
+}
+
+#[tokio::test]
+async fn the_waiting_requests_and_the_kept_keys_are_plain_lists() {
+    let app = app().await;
+    let host = |body: Value| post("/api/v1/host/vault", &[HOST], body);
+    let (s, body) = send(&app, host(json!({ "op": "requests" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["requests"].is_array() && body["data"]["uses"].is_array(), "{body}");
+    let (s, body) = send(&app, host(json!({ "op": "kept" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["kept"].is_array(), "{body}");
+}
+
+#[tokio::test]
+async fn cancelling_an_import_that_is_not_there_is_not_an_error() {
+    let app = app().await;
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "import_cancel", "token": "nope" }))).await;
+    assert_eq!((s, body["ok"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
+
+#[tokio::test]
+async fn a_pane_note_needs_a_pane_id_of_a_sane_length() {
+    let app = app().await;
+    let host = |body: Value| post("/api/v1/host/vault", &[HOST], body);
+    for pane in ["", "   ", &"p".repeat(129)] {
+        let (s, body) = send(&app, host(json!({ "op": "on_screen", "pane": pane, "on": true }))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{pane:?}: {body}");
+        assert!(body.to_string().contains("on_screen needs the pane's id"), "{body}");
+    }
+    let (s, _) = send(&app, host(json!({ "op": "on_screen", "pane": "p".repeat(128), "on": true }))).await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_import_with_a_bad_column_mapping_or_a_key_file_that_is_not_base64_is_refused() {
+    let app = app().await;
+    let host = |body: Value| post("/api/v1/host/vault", &[HOST], body);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Any.csv");
+    std::fs::write(&path, "a,b\n1,2\n").unwrap();
+    let p = path.to_string_lossy().to_string();
+    let (s, body) = send(&app, host(json!({ "op": "import_inspect", "path": p, "mapping": "not a mapping" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("invalid column mapping"), "{body}");
+    let (s, body) = send(&app, host(json!({ "op": "import_inspect", "path": p, "keyfile": "!!not base64!!" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("wasn't passed on intact"), "{body}");
+}

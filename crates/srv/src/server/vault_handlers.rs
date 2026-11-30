@@ -302,176 +302,7 @@ pub(crate) async fn handle_host_vault(State(state): State<AppState>, headers: He
     let op = body.get("op").and_then(Value::as_str).unwrap_or("").to_string();
     let store = state.identity_store.clone();
     let st = state.clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<(Value, bool), String> {
-        match op.as_str() {
-            "list" => {
-                let (entries, problem) = vault::list_for_pane(&store)?;
-                Ok((
-                    json!({
-                        "entries": entries,
-                        "vaults": vault::vaults::list(&store)?,
-                        "signin_vaults": vault::vaults::signin_vaults(&store)?,
-                        "problem": problem,
-                        "requests": requests::requests().list(),
-                        "uses": vault::uses::uses().list(),
-                        "backend": crate::identity::secret_store::backend_name(),
-                    }),
-                    false,
-                ))
-            }
-            "create" => {
-                let request_id = body.get("request_id").and_then(Value::as_str).unwrap_or("").to_string();
-                let vault_id = body.get("vault").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(PERSONAL_VAULT).to_string();
-                let entry: NewEntry = serde_json::from_value(body).map_err(|_| shape_error("an entry"))?;
-                let id = vault::create_in(&store, entry, &vault_id)?;
-                if !request_id.is_empty() {
-                    if let Some(req) = requests::requests().get(&request_id) {
-                        vault::record(&store, &id, &req.label, vault::PERSON, "filled a request", &req.agent, "done");
-                    }
-                    requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
-                }
-                Ok((json!({ "id": id }), true))
-            }
-            "update" => {
-                let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
-                vault::update(&store, change)?;
-                Ok((json!({}), true))
-            }
-            // One part's value, for Reveal and Copy. The host asks only after
-            // the OS has confirmed the person.
-            "reveal" => {
-                let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                let value = vault::reveal(&store, &s("id"), &s("part"), &s("action"))?;
-                Ok((json!({ "value": value.as_str() }), true))
-            }
-            // The host's report on a copy, after it tried the clipboard.
-            "record_copy" => {
-                let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                vault::record_copy(&store, &s("id"), &s("part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
-                Ok((json!({}), true))
-            }
-            "delete" => {
-                let id = body.get("id").and_then(Value::as_str).unwrap_or("");
-                vault::delete(&store, id)?;
-                Ok((json!({}), true))
-            }
-            "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" => entry_ops(&st, &op, &body),
-            "decline_request" => {
-                let id = body.get("request_id").and_then(Value::as_str).unwrap_or("");
-                if let Some(req) = requests::requests().get(id) {
-                    vault::record(&store, "", &req.label, vault::PERSON, "declined a request", &req.agent, "declined");
-                }
-                requests::requests().answer(id, requests::Answer::Declined);
-                Ok((json!({}), true))
-            }
-            "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
-            // The person's answer to an agent's use of an entry (spec section 6.4).
-            "answer_use" => {
-                let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                let (id, word) = (s("id"), s("decision"));
-                let decision = vault::uses::Decision::parse(&word).ok_or_else(|| "decision is once, always or deny".to_string())?;
-                let request = vault::uses::uses().get(&id).ok_or_else(|| "that request is no longer waiting".to_string())?;
-                if decision == vault::uses::Decision::Always && !request.offer_always && request.choices.as_ref().is_none_or(|c| c.is_empty()) {
-                    return Err("Always isn't offered here: the field doesn't look like what the entry is".into());
-                }
-                // A value the person typed because no entry exists: required to allow, and
-                // never kept unless they ticked the box.
-                let value = body.get("value").and_then(Value::as_str).map(|v| zeroize::Zeroizing::new(v.to_string())).filter(|v| !v.is_empty());
-                if request.needs_value && decision != vault::uses::Decision::Deny {
-                    match &value {
-                        None => return Err("type the value to fill, or deny".into()),
-                        Some(v) if v.len() > 1024 * 1024 => return Err("that value is too long".into()),
-                        _ => {}
-                    }
-                }
-                let save = request.needs_value && body.get("save").and_then(Value::as_bool).unwrap_or(false);
-                let answer = vault::uses::UseAnswer { decision, value: if request.needs_value { value } else { None }, save, by: vault::uses::By::Person, choice: chosen_card(&request, body.get("choice").and_then(Value::as_str), decision)?, share: super::vault_import::ticked_share(&request, body.get("share"), decision) };
-                if !vault::uses::uses().answer(&id, answer) {
-                    return Err("that request is no longer waiting".into());
-                }
-                Ok((json!({}), true))
-            }
-            "hold_use" => hold_use(&body),
-            // Who may use which entry without asking, with no value and no key: Warden's
-            // view of the standing permissions, which must not make the OS ask for the key.
-            "grants" => {
-                let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
-                let rows = store.vault_list().map_err(|e| e.to_string())?;
-                let granted: Vec<Value> = rows
-                    .into_iter()
-                    .filter_map(|r| {
-                        let g = grants.remove(&r.id)?;
-                        Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
-                    })
-                    .collect();
-                Ok((json!({ "granted": granted }), false))
-            }
-            "revoke_grant" => {
-                let s = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                let (entry, origin) = (s("entry_id"), s("origin"));
-                if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
-                    return Err("there is no such grant".into());
-                }
-                vault::record(&store, &entry, "", vault::PERSON, "revoked a site", &origin, "done");
-                Ok((json!({}), true))
-            }
-            // A pane says it is showing (or no longer is). Only the host can
-            // say so: an agent clearing it could then capture the window. Each
-            // pane has its own note, so one pane hiding can't clear another's.
-            "on_screen" => {
-                let pane = body.get("pane").and_then(Value::as_str).unwrap_or("").trim();
-                if pane.is_empty() || pane.len() > 128 {
-                    return Err("on_screen needs the pane's id".into());
-                }
-                let on = body.get("on").and_then(Value::as_bool).unwrap_or(false);
-                let now = agentmux_common::time::now_ms();
-                let until = if on { now + ON_SCREEN_MS } else { 0 };
-                store.vault_on_screen_set(&on_screen_key(pane), until, now).map_err(|e| e.to_string())?;
-                Ok((json!({}), false))
-            }
-            "activity" => {
-                let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
-                Ok((json!({ "activity": vault::activity(&store, limit)? }), false))
-            }
-            "kept" => Ok((json!({ "kept": kept(&st) }), false)),
-            // Export and import: the host picks the file in its native dialog and
-            // passes the path, so no agent chooses one (spec section 8.1).
-            "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
-            "export" => Ok((export(&store, &body)?, true)),
-            "import_inspect" => {
-                let path = file_path(&body)?;
-                let pass = body.get("passphrase").and_then(Value::as_str);
-                // For a CSV no reader knows: the person's choice of columns.
-                let mapping: Option<vault::import::Mapping> = match body.get("mapping").filter(|m| !m.is_null()) {
-                    Some(m) => Some(serde_json::from_value(m.clone()).map_err(|e| format!("invalid column mapping: {e}"))?),
-                    None => None,
-                };
-                // The key file of a KeePass database: its bytes, read by the host, from the person's own pick. One that is
-                // present but empty is still a key file (a refused one), never "no key file".
-                let keyfile: Option<zeroize::Zeroizing<Vec<u8>>> = match body.get("keyfile").and_then(Value::as_str) {
-                    Some(k) if k.len() > vault::import::MAX_KEY_FILE * 2 => return Err("that key file is too large to be a KeePass key file".into()),
-                    Some(k) => {
-                        use base64::Engine as _;
-                        Some(zeroize::Zeroizing::new(base64::engine::general_purpose::STANDARD.decode(k).map_err(|_| "the key file wasn't passed on intact".to_string())?))
-                    }
-                    None => None,
-                };
-                match vault::transfer::inspect_keyed(&store, &path, pass, mapping.as_ref(), keyfile.as_deref().map(|k| k.as_slice())) {
-                    Ok(preview) => Ok((json!({ "preview": preview }), false)),
-                    Err(vault::transfer::InspectError::NeedsPassphrase) => Ok((json!({ "needs_passphrase": true }), false)),
-                    Err(vault::transfer::InspectError::NeedsMapping(m)) => Ok((json!({ "needs_mapping": m }), false)),
-                    Err(vault::transfer::InspectError::Other(why)) => Err(why),
-                }
-            }
-            "import_commit" => import_commit(&store, &body),
-            "import_cancel" => {
-                vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
-                Ok((json!({}), false))
-            }
-            other => Err(format!("unknown Vault operation {other:?}")),
-        }
-    })
-    .await;
+    let result = tokio::task::spawn_blocking(move || host_op(&st, &store, &op, body)).await;
     match result {
         Ok(Ok((data, changed))) => {
             if changed {
@@ -481,6 +312,198 @@ pub(crate) async fn handle_host_vault(State(state): State<AppState>, headers: He
         }
         Ok(Err(e)) => error(StatusCode::BAD_REQUEST, e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
+type Store = crate::backend::storage::store::Store;
+/// What an operation answers: the data, and whether it changed what the panes show.
+type OpResult = Result<(Value, bool), String>;
+
+/// A string field of an operation's body, empty when it is not there.
+fn text_arg(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// One operation of the pane's route, by name.
+fn host_op(state: &AppState, store: &Store, op: &str, body: Value) -> OpResult {
+    match op {
+        "list" => op_list(store),
+        "create" => op_create(store, body),
+        "update" => {
+            let change: EntryChange = serde_json::from_value(body).map_err(|_| shape_error("a change"))?;
+            vault::update(store, change)?;
+            Ok((json!({}), true))
+        }
+        // One part's value, for Reveal and Copy. The host asks only after
+        // the OS has confirmed the person.
+        "reveal" => {
+            let value = vault::reveal(store, &text_arg(&body, "id"), &text_arg(&body, "part"), &text_arg(&body, "action"))?;
+            Ok((json!({ "value": value.as_str() }), true))
+        }
+        // The host's report on a copy, after it tried the clipboard.
+        "record_copy" => {
+            vault::record_copy(store, &text_arg(&body, "id"), &text_arg(&body, "part"), body.get("done").and_then(Value::as_bool).unwrap_or(false))?;
+            Ok((json!({}), true))
+        }
+        "delete" => {
+            vault::delete(store, body.get("id").and_then(Value::as_str).unwrap_or(""))?;
+            Ok((json!({}), true))
+        }
+        "vault_create" | "vault_update" | "vault_delete" | "move_entry" | "share_add" | "share_remove" | "share_list" | "signin_vault" | "allow_setting" | "check_source" | "versions" | "restore" | "history" | "history_check" | "agent_changes" | "change_seen" | "changes_seen_all" | "change_undo" | "proposal_accept" | "proposal_dismiss" => entry_ops(state, op, &body),
+        "decline_request" => op_decline_request(store, &body),
+        "requests" => Ok((json!({ "requests": requests::requests().list(), "uses": vault::uses::uses().list() }), false)),
+        "answer_use" => op_answer_use(&body),
+        "hold_use" => hold_use(&body),
+        "grants" => op_grants(store),
+        "revoke_grant" => op_revoke_grant(store, &body),
+        "on_screen" => op_on_screen(store, &body),
+        "activity" => {
+            let limit = body.get("limit").and_then(Value::as_i64).unwrap_or(200);
+            Ok((json!({ "activity": vault::activity(store, limit)? }), false))
+        }
+        "kept" => Ok((json!({ "kept": kept(state) }), false)),
+        // Export and import: the host picks the file in its native dialog and
+        // passes the path, so no agent chooses one (spec section 8.1).
+        "suggest_passphrase" => Ok((json!({ "passphrase": vault::transfer::suggest_passphrase()? }), false)),
+        "export" => Ok((export(store, &body)?, true)),
+        "import_inspect" => op_import_inspect(store, &body),
+        "import_commit" => import_commit(store, &body),
+        "import_cancel" => {
+            vault::transfer::cancel(body.get("token").and_then(Value::as_str).unwrap_or(""));
+            Ok((json!({}), false))
+        }
+        other => Err(format!("unknown Vault operation {other:?}")),
+    }
+}
+
+fn op_list(store: &Store) -> OpResult {
+    let (entries, problem) = vault::list_for_pane(store)?;
+    Ok((
+        json!({
+            "entries": entries,
+            "vaults": vault::vaults::list(store)?,
+            "signin_vaults": vault::vaults::signin_vaults(store)?,
+            "problem": problem,
+            "requests": requests::requests().list(),
+            "uses": vault::uses::uses().list(),
+            "backend": crate::identity::secret_store::backend_name(),
+        }),
+        false,
+    ))
+}
+
+/// A new entry, which may fill an agent's request.
+fn op_create(store: &Store, body: Value) -> OpResult {
+    let request_id = body.get("request_id").and_then(Value::as_str).unwrap_or("").to_string();
+    let vault_id = body.get("vault").and_then(Value::as_str).filter(|v| !v.is_empty()).unwrap_or(PERSONAL_VAULT).to_string();
+    let entry: NewEntry = serde_json::from_value(body).map_err(|_| shape_error("an entry"))?;
+    let id = vault::create_in(store, entry, &vault_id)?;
+    if !request_id.is_empty() {
+        if let Some(req) = requests::requests().get(&request_id) {
+            vault::record(store, &id, &req.label, vault::PERSON, "filled a request", &req.agent, "done");
+        }
+        requests::requests().answer(&request_id, requests::Answer::Created(id.clone()));
+    }
+    Ok((json!({ "id": id }), true))
+}
+
+fn op_decline_request(store: &Store, body: &Value) -> OpResult {
+    let id = body.get("request_id").and_then(Value::as_str).unwrap_or("");
+    if let Some(req) = requests::requests().get(id) {
+        vault::record(store, "", &req.label, vault::PERSON, "declined a request", &req.agent, "declined");
+    }
+    requests::requests().answer(id, requests::Answer::Declined);
+    Ok((json!({}), true))
+}
+
+/// The person's answer to an agent's use of an entry (spec section 6.4).
+fn op_answer_use(body: &Value) -> OpResult {
+    let (id, word) = (text_arg(body, "id"), text_arg(body, "decision"));
+    let decision = vault::uses::Decision::parse(&word).ok_or_else(|| "decision is once, always or deny".to_string())?;
+    let request = vault::uses::uses().get(&id).ok_or_else(|| "that request is no longer waiting".to_string())?;
+    if decision == vault::uses::Decision::Always && !request.offer_always && request.choices.as_ref().is_none_or(|c| c.is_empty()) {
+        return Err("Always isn't offered here: the field doesn't look like what the entry is".into());
+    }
+    // A value the person typed because no entry exists: required to allow, and
+    // never kept unless they ticked the box.
+    let value = body.get("value").and_then(Value::as_str).map(|v| zeroize::Zeroizing::new(v.to_string())).filter(|v| !v.is_empty());
+    if request.needs_value && decision != vault::uses::Decision::Deny {
+        match &value {
+            None => return Err("type the value to fill, or deny".into()),
+            Some(v) if v.len() > 1024 * 1024 => return Err("that value is too long".into()),
+            _ => {}
+        }
+    }
+    let save = request.needs_value && body.get("save").and_then(Value::as_bool).unwrap_or(false);
+    let answer = vault::uses::UseAnswer { decision, value: if request.needs_value { value } else { None }, save, by: vault::uses::By::Person, choice: chosen_card(&request, body.get("choice").and_then(Value::as_str), decision)?, share: super::vault_import::ticked_share(&request, body.get("share"), decision) };
+    if !vault::uses::uses().answer(&id, answer) {
+        return Err("that request is no longer waiting".into());
+    }
+    Ok((json!({}), true))
+}
+
+/// Who may use which entry without asking, with no value and no key: Warden's
+/// view of the standing permissions, which must not make the OS ask for the key.
+fn op_grants(store: &Store) -> OpResult {
+    let mut grants = store.vault_grants().map_err(|e| e.to_string())?;
+    let rows = store.vault_list().map_err(|e| e.to_string())?;
+    let granted: Vec<Value> = rows
+        .into_iter()
+        .filter_map(|r| {
+            let g = grants.remove(&r.id)?;
+            Some(json!({ "id": r.id, "label": r.label, "kind": r.kind, "grants": g }))
+        })
+        .collect();
+    Ok((json!({ "granted": granted }), false))
+}
+
+fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
+    let (entry, origin) = (text_arg(body, "entry_id"), text_arg(body, "origin"));
+    if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
+        return Err("there is no such grant".into());
+    }
+    vault::record(store, &entry, "", vault::PERSON, "revoked a site", &origin, "done");
+    Ok((json!({}), true))
+}
+
+/// A pane says it is showing (or no longer is). Only the host can
+/// say so: an agent clearing it could then capture the window. Each
+/// pane has its own note, so one pane hiding can't clear another's.
+fn op_on_screen(store: &Store, body: &Value) -> OpResult {
+    let pane = body.get("pane").and_then(Value::as_str).unwrap_or("").trim();
+    if pane.is_empty() || pane.len() > 128 {
+        return Err("on_screen needs the pane's id".into());
+    }
+    let on = body.get("on").and_then(Value::as_bool).unwrap_or(false);
+    let now = agentmux_common::time::now_ms();
+    let until = if on { now + ON_SCREEN_MS } else { 0 };
+    store.vault_on_screen_set(&on_screen_key(pane), until, now).map_err(|e| e.to_string())?;
+    Ok((json!({}), false))
+}
+
+fn op_import_inspect(store: &Store, body: &Value) -> OpResult {
+    let path = file_path(body)?;
+    let pass = body.get("passphrase").and_then(Value::as_str);
+    // For a CSV no reader knows: the person's choice of columns.
+    let mapping: Option<vault::import::Mapping> = match body.get("mapping").filter(|m| !m.is_null()) {
+        Some(m) => Some(serde_json::from_value(m.clone()).map_err(|e| format!("invalid column mapping: {e}"))?),
+        None => None,
+    };
+    // The key file of a KeePass database: its bytes, read by the host, from the person's own pick. One that is
+    // present but empty is still a key file (a refused one), never "no key file".
+    let keyfile: Option<zeroize::Zeroizing<Vec<u8>>> = match body.get("keyfile").and_then(Value::as_str) {
+        Some(k) if k.len() > vault::import::MAX_KEY_FILE * 2 => return Err("that key file is too large to be a KeePass key file".into()),
+        Some(k) => {
+            use base64::Engine as _;
+            Some(zeroize::Zeroizing::new(base64::engine::general_purpose::STANDARD.decode(k).map_err(|_| "the key file wasn't passed on intact".to_string())?))
+        }
+        None => None,
+    };
+    match vault::transfer::inspect_keyed(store, &path, pass, mapping.as_ref(), keyfile.as_deref().map(|k| k.as_slice())) {
+        Ok(preview) => Ok((json!({ "preview": preview }), false)),
+        Err(vault::transfer::InspectError::NeedsPassphrase) => Ok((json!({ "needs_passphrase": true }), false)),
+        Err(vault::transfer::InspectError::NeedsMapping(m)) => Ok((json!({ "needs_mapping": m }), false)),
+        Err(vault::transfer::InspectError::Other(why)) => Err(why),
     }
 }
 
