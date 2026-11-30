@@ -83,6 +83,16 @@ export function readPaneClaims(): void {
     readClaimStamps(claimStampOf);
 }
 
+/**
+ * `meta`, the place a person's own click opens with an opener of its own (the Audit's rows, a Kanban task by its id),
+ * claiming the pane's default focus from the pane's first moment and asking the place to take focus once shown
+ * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
+ */
+export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+    readPaneClaims();
+    return { ...meta, [DEST_META.placeClaim]: Date.now(), [DEST_META.placeFocus]: true } as MetaType;
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
     readPaneClaims();
