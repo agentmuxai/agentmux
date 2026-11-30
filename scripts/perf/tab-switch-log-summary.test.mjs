@@ -79,4 +79,26 @@ describe("tab-switch-log-summary", () => {
         expect(text).toContain("first-frame=40 ");
         expect(text).toContain("first-frame=n/a");
     });
+    it("keeps a last script's forced layout and key when the line ends with a page-state or not-logged note", () => {
+        const body = "; 40ms event-listener a B @ x.js:1; 300ms event-listener onclick W @ web.js:12251 (forced layout 250ms)";
+        for (const notes of ["", " [window not focused]", " (+3 long frames not logged)", " [page hidden] (+3 long frames not logged)"]) {
+            expect(scriptsOf(body + notes)).toEqual([
+                { key: "event-listener a B @ x.js", ms: 40, forced: 0 },
+                { key: "event-listener onclick W @ web.js", ms: 300, forced: 250 },
+            ]);
+        }
+    });
+
+    it("reads the frame's page state and the number of frames not logged", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "tsls-"));
+        const file = join(dir, "agentmux-host-v0.60.48.log");
+        writeFileSync(
+            file,
+            rec("2026-11-30T10:00:01.000Z", "[perf] long-frame 400ms: scripts 300ms; 300ms event-listener onclick W @ web.js:12251 (forced layout 250ms) [page hidden] (+2 long frames not logged)")
+        );
+        const { frames } = await readLog([file]);
+        expect(frames).toHaveLength(1);
+        expect(frames[0]).toMatchObject({ state: "page hidden", notLogged: 2 });
+        expect(frames[0].scripts).toEqual([{ key: "event-listener onclick W @ web.js", ms: 300, forced: 250 }]);
+    });
 });
