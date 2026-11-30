@@ -5,6 +5,7 @@
 // per-core CPU and per-drive Disk panels are open.
 
 import { onMuxEvent } from "@/app/store/mps";
+import { flightRecorder } from "@/perf/flight-recorder";
 import { WpsEvent } from "@/app/store/mps-events";
 import { hostHas } from "@/util/host-caps";
 import { createSignal, onCleanup, onMount } from "solid-js";
@@ -60,6 +61,7 @@ export function createSystemStats() {
             WpsEvent.SysInfo,
             (data) => {
                 const vals = data.values;
+                flightRecorder()?.host(vals["cpu"] ?? 0);
                 setStats({
                     cpu: vals["cpu"] ?? 0,
                     gpu: vals["gpu"] != null ? vals["gpu"] : null,
