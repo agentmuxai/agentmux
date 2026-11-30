@@ -213,6 +213,25 @@ fn a_reply_cut_off_before_its_complete_line_becomes_an_interrupted_line() {
 }
 
 #[test]
+fn a_file_that_ends_in_a_torn_line_is_migrated_once_it_has_been_idle() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    fs.append_data(ZONE, "output", b"{\"type\"").unwrap();
+    // Just written: the end may still be being written, so the pass waits (and gives up, to try again later).
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Failed(_)), "{:?}", report.outcome);
+    assert!(text(&fs, "output").ends_with("{\"type\""), "nothing changed");
+    // Idle for the limit: the torn fragment is left out and the rest is the compact form.
+    std::thread::sleep(Duration::from_millis(30));
+    let opts = Options { settle_ms: 1, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let (want, _) = compact::compact_lines(&old, WindowEnd::Open);
+    assert_eq!(text(&fs, "output"), join(&want));
+    assert_eq!(done(&fs)["ok"], true);
+}
+
+#[test]
 fn windows_of_any_size_give_the_same_file() {
     let old = old_transcript(5);
     let whole = store(&old);

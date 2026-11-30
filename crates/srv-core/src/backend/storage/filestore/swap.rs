@@ -57,6 +57,10 @@ pub struct SwapPlan<'a> {
     /// The most bytes appended to the old file since the build read it that the swap copies. More
     /// than this returns [`SwapOutcome::Behind`] and the worker reads on.
     pub max_tail: i64,
+    /// How long, in ms, the old file must have gone unwritten for an unterminated last line to count as a
+    /// torn write nobody will finish: the swap then leaves that fragment out of the copy instead of
+    /// answering `Behind` for ever. 0 or less: never (an unterminated end is always `Behind`).
+    pub settle_ms: i64,
     /// Small files of the zone that hold a position in the old file (the pane's snapshot), each
     /// rewritten in the same transaction by the function: given the bytes it has now, it returns the
     /// bytes to put, or `None` to leave the file. A file that is missing is skipped.
@@ -143,13 +147,22 @@ impl FileStore {
             if tail > plan.max_tail {
                 return Ok(SwapOutcome::Behind { old_size: old.size });
             }
-            if tail > 0 {
-                let bytes = super::counter::read_bytes_exact(tx, zone_id, plan.name, base.size, tail)?
-                    .ok_or_else(|| StoreError::Other(format!("{zone_id}/{}: tail {}..{} not stored", plan.name, base.size, old.size)))?;
-                if bytes.last() != Some(&b'\n') {
-                    // An unterminated last line is still being written.
+            let mut bytes = if tail > 0 {
+                super::counter::read_bytes_exact(tx, zone_id, plan.name, base.size, tail)?
+                    .ok_or_else(|| StoreError::Other(format!("{zone_id}/{}: tail {}..{} not stored", plan.name, base.size, old.size)))?
+            } else {
+                Vec::new()
+            };
+            if bytes.last().is_some_and(|b| *b != b'\n') {
+                // An unterminated last line is still being written, unless the file has not been written to for
+                // `settle_ms`: then it is a torn write nobody will finish, and it is left out of the copy.
+                if plan.settle_ms <= 0 || now - old.modts < plan.settle_ms {
                     return Ok(SwapOutcome::Behind { old_size: old.size });
                 }
+                let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                bytes.truncate(whole);
+            }
+            if !bytes.is_empty() {
                 let (pos, _) = Self::append_in_tx(tx, zone_id, plan.next, &bytes, AppendMode::Lines, now)?;
                 if let Some(rename) = plan.renames.iter().find(|r| r.to.ends_with(".tsidx")) {
                     // A tail with no record of its own keeps the time of the record before it, which is how
