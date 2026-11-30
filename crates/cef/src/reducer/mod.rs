@@ -395,7 +395,6 @@ pub enum HostCommand {
     /// already exists. `window_meta` lives on `AppState` and is re-keyed by
     /// the caller. See
     /// `SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30`.
-    #[cfg(target_os = "windows")]
     RelabelBrowser { old_label: String, new_label: String },
 
     // ── H.3 — drag state ────────────────────────────────────────────────
@@ -612,7 +611,6 @@ impl std::fmt::Debug for HostCommand {
                 .debug_struct("UnregisterBrowser")
                 .field("label", label)
                 .finish(),
-            #[cfg(target_os = "windows")]
             HostCommand::RelabelBrowser { old_label, new_label } => f
                 .debug_struct("RelabelBrowser")
                 .field("old_label", old_label)
@@ -1011,7 +1009,6 @@ pub struct DispatchOutput {
     /// The caller MUST gate the AppState `window_meta` re-key
     /// and the `pool:pane-promote` emit on this, else `browsers` and the
     /// AppState maps would disagree and the emit would resolve no browser.
-    #[cfg(target_os = "windows")]
     pub relabel_ok: bool,
 
     /// Set by `EvictWindowHwnd`: the HWND the label was bound to, if any.
@@ -1130,7 +1127,6 @@ fn is_quit_relevant(cmd: &HostCommand) -> bool {
         HostCommand::BindWindowHwnd { .. }
         | HostCommand::EvictWindowHwnd { .. }
         | HostCommand::ClaimFreeWindowHwnd { .. } => false,
-        #[cfg(target_os = "windows")]
         HostCommand::RelabelBrowser { .. } => false,
         _ => true,
     }
@@ -1175,7 +1171,6 @@ pub fn update(state: &mut HostState, cmd: HostCommand) -> DispatchOutput {
         HostCommand::UnregisterBrowser { label } => {
             browsers::handle_unregister_browser(state, label)
         }
-        #[cfg(target_os = "windows")]
         HostCommand::RelabelBrowser { old_label, new_label } => {
             browsers::handle_relabel_browser(state, old_label, new_label)
         }

@@ -1681,7 +1681,6 @@ fn window_hwnd_commands_are_not_quit_relevant() {
     assert!(!is_quit_relevant(&HostCommand::ClaimFreeWindowHwnd { label: "main".into(), candidates: vec![1] }));
 }
 
-#[cfg(target_os = "windows")]
 #[test]
 fn failed_relabel_leaves_the_hwnd_binding_alone() {
     let mut state = HostState::default();
