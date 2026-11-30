@@ -83,6 +83,10 @@ pub(crate) async fn close_due(state: &AppState) {
             // The store failed to answer: nothing says the pane is gone.
             Err(_) => continue,
         };
+        // A turn still running (a long tool call writes nothing for a while) is not idle.
+        if crate::backend::blockcontroller::get_block_controller_status(from).is_some_and(|status| status.turn_active) {
+            continue;
+        }
         // No transcript: nothing says it is idle, so the session stays until the agent is stopped.
         let Some(last) = crate::server::restart_resume::last_active_ms(state, &s.agent, &block) else { continue };
         if idle_for_the_limit(last, now) {
