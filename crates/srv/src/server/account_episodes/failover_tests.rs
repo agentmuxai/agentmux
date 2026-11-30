@@ -6,9 +6,8 @@
 use super::*;
 use crate::backend::reactive::held_notes;
 
-/// An account the person allowed an agent out of quota to be moved onto ("Fail over to this account").
-fn allowed(mut a: IdentityAccount) -> IdentityAccount {
-    a.context["failover_ok"] = json!(true);
+fn marked(mut a: IdentityAccount) -> IdentityAccount {
+    a.context["never_failover"] = json!(true);
     a
 }
 
@@ -29,7 +28,7 @@ fn set_failover_setting(state: &AppState, on: bool) {
 
 /// `a` is the account a limited agent `ag` is on; `others` are the accounts it could go to.
 async fn limited_agent(state: &AppState, others: Vec<IdentityAccount>) -> String {
-    for a in std::iter::once(allowed(mail("a", "valid", "a@x.com"))).chain(others) {
+    for a in std::iter::once(mail("a", "valid", "a@x.com")).chain(others) {
         state.id_store.identity_upsert(&a).unwrap();
     }
     agent_def(state, "ag");
@@ -39,13 +38,13 @@ async fn limited_agent(state: &AppState, others: Vec<IdentityAccount>) -> String
 }
 
 /// A usage limit moves the agent to a signed-in account with quota, clears the limit it had, and
-/// leaves one note for the agent's next turn; a signed-out account and one not allowed are never chosen.
+/// leaves one note for the agent's next turn; a signed-out account and a marked one are never chosen.
 #[tokio::test]
 async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
     let state = test_state();
     let block = limited_agent(
         &state,
-        vec![allowed(mail("gone", "expired", "gone@x.com")), mail("no", "valid", "no@x.com"), allowed(mail("b", "valid", "b@x.com"))],
+        vec![mail("gone", "expired", "gone@x.com"), marked(mail("no", "valid", "no@x.com")), mail("b", "valid", "b@x.com")],
     )
     .await;
 
@@ -59,18 +58,13 @@ async fn an_agent_out_of_quota_moves_to_an_account_that_can_run_and_is_told() {
     cleanup(&[&block]);
 }
 
-/// With nothing but a signed-out account, an unchecked one and one not allowed left, the agent stays.
+/// With nothing but a signed-out account, a marked one and an unchecked one left, the agent stays.
 #[tokio::test]
-async fn it_never_moves_onto_a_signed_out_unchecked_or_not_allowed_account() {
+async fn it_never_moves_onto_a_signed_out_marked_or_unchecked_account() {
     let state = test_state();
     let block = limited_agent(
         &state,
-        vec![
-            allowed(mail("gone", "expired", "gone@x.com")),
-            allowed(mail("reauth", "needs_reauth", "re@x.com")),
-            mail("no", "valid", "no@x.com"),
-            allowed(mail("new", "unknown", "new@x.com")),
-        ],
+        vec![mail("gone", "expired", "gone@x.com"), mail("reauth", "needs_reauth", "re@x.com"), marked(mail("no", "valid", "no@x.com")), mail("new", "unknown", "new@x.com")],
     )
     .await;
 
@@ -82,49 +76,12 @@ async fn it_never_moves_onto_a_signed_out_unchecked_or_not_allowed_account() {
     cleanup(&[&block]);
 }
 
-/// Failover is off by default: with a signed-in account that has quota but that nobody allowed, an
-/// agent out of quota stays where it is, nobody is told, and the person's own switch still works.
-/// (Nothing in the choice looks at the provider, so this holds for every one.)
-#[tokio::test]
-async fn failover_is_off_by_default_and_a_manual_switch_still_works() {
-    let state = test_state();
-    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
-
-    failover::run(&state, &scan(&state, now()));
-
-    assert_eq!(linked_account(&state, "ag"), ["a"], "no account is allowed, so the agent stays");
-    assert!(stored_failure(&state, &block).is_some(), "the limit stands");
-    assert!(held_for(&block).is_empty(), "nobody is told of a move that did not happen");
-
-    let r = switch::switch(&state, "", &switch_req("ag", "b", switch::AccountSwitchWhen::AfterTurn)).unwrap();
-    assert_eq!(r.status, switch::AccountSwitchStatus::Switched);
-    assert_eq!(linked_account(&state, "ag"), ["b"], "the person's own switch is not held back");
-    cleanup(&[&block]);
-}
-
-/// Allowing an account is what turns failover on for it, and taking that away turns it off again.
-#[tokio::test]
-async fn allowing_an_account_lets_an_agent_move_there_and_taking_it_back_stops_it() {
-    let state = test_state();
-    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
-
-    state.id_store.identity_set_failover_ok("b", true).unwrap();
-    state.id_store.identity_set_failover_ok("b", false).unwrap();
-    failover::run(&state, &scan(&state, now()));
-    assert_eq!(linked_account(&state, "ag"), ["a"], "the permission was taken back");
-
-    state.id_store.identity_set_failover_ok("b", true).unwrap();
-    failover::run(&state, &scan(&state, now()));
-    assert_eq!(linked_account(&state, "ag"), ["b"], "allowed, so the agent moves");
-    cleanup(&[&block]);
-}
-
 /// A sign-in problem is not a limit: failover moves nothing for it.
 #[tokio::test]
 async fn a_refused_sign_in_is_not_failed_over() {
     let state = test_state();
     state.id_store.identity_upsert(&mail("a", "valid", "a@x.com")).unwrap();
-    state.id_store.identity_upsert(&allowed(mail("b", "valid", "b@x.com"))).unwrap();
+    state.id_store.identity_upsert(&mail("b", "valid", "b@x.com")).unwrap();
     agent_def(&state, "ag");
     state.identity_store.agent_identity_link("ag", "a", "claude").unwrap();
     let tab = new_tab(&state).await;
@@ -140,7 +97,7 @@ async fn a_refused_sign_in_is_not_failed_over() {
 #[tokio::test]
 async fn the_setting_turns_failover_off() {
     let state = test_state();
-    let block = limited_agent(&state, vec![allowed(mail("b", "valid", "b@x.com"))]).await;
+    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
     set_failover_setting(&state, false);
 
     failover::run(&state, &scan(&state, now()));
@@ -157,7 +114,7 @@ async fn the_setting_turns_failover_off() {
 #[tokio::test]
 async fn a_busy_agent_is_moved_when_its_turn_ends() {
     let state = test_state();
-    for a in [mail("a", "valid", "a@x.com"), allowed(mail("b", "valid", "b@x.com"))] {
+    for a in [mail("a", "valid", "a@x.com"), mail("b", "valid", "b@x.com")] {
         state.id_store.identity_upsert(&a).unwrap();
     }
     agent_def(&state, "ag");
@@ -185,7 +142,7 @@ async fn a_busy_agent_is_moved_when_its_turn_ends() {
 #[tokio::test]
 async fn the_agents_lead_gets_one_line_too() {
     let state = test_state();
-    let block = limited_agent(&state, vec![allowed(mail("b", "valid", "b@x.com"))]).await;
+    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
     agent_def(&state, "boss");
     let lead = state.mstore.agent_def_list().unwrap().into_iter().find(|d| d.id == "boss").unwrap();
     state
@@ -213,7 +170,7 @@ async fn the_agents_lead_gets_one_line_too() {
 #[tokio::test]
 async fn an_account_just_left_over_its_limit_is_not_gone_back_to() {
     let state = test_state();
-    let block = limited_agent(&state, vec![allowed(mail("b", "valid", "b@x.com"))]).await;
+    let block = limited_agent(&state, vec![mail("b", "valid", "b@x.com")]).await;
     failover::run(&state, &scan(&state, now()));
     assert_eq!(linked_account(&state, "ag"), ["b"]);
 
@@ -225,41 +182,41 @@ async fn an_account_just_left_over_its_limit_is_not_gone_back_to() {
     cleanup(&[&block, &on_b]);
 }
 
-/// A re-sign-in that rebuilds the account's context keeps the person's permission.
+/// A re-sign-in that rebuilds the account's context keeps the operator's mark.
 #[tokio::test]
-async fn a_rewritten_account_keeps_its_permission() {
+async fn a_rewritten_account_keeps_its_mark() {
     let state = test_state();
     state.id_store.identity_upsert(&mail("a", "valid", "a@x.com")).unwrap();
-    state.id_store.identity_set_failover_ok("a", true).unwrap();
+    state.id_store.identity_set_never_failover("a", true).unwrap();
 
     let mut rebuilt = mail("a", "valid", "a@x.com");
     rebuilt.context = json!({ "email": "a@x.com" });
     state.id_store.identity_upsert(&rebuilt).unwrap();
-    assert!(failover::is_opted_in(&state.id_store.identity_get("a").unwrap().unwrap()));
+    assert!(failover::is_never(&state.id_store.identity_get("a").unwrap().unwrap()));
 
     // A write that says so changes it.
-    rebuilt.context = json!({ "email": "a@x.com", "failover_ok": false });
+    rebuilt.context = json!({ "email": "a@x.com", "never_failover": false });
     state.id_store.identity_upsert(&rebuilt).unwrap();
-    assert!(!failover::is_opted_in(&state.id_store.identity_get("a").unwrap().unwrap()));
+    assert!(!failover::is_never(&state.id_store.identity_get("a").unwrap().unwrap()));
 }
 
-/// `identity.account.set_failover` allows and disallows, `identity.accounts` shows it (off for a
-/// new account), and an unknown account is refused.
+/// `identity.account.set_failover` marks and unmarks, `identity.accounts` shows the mark, and an
+/// unknown account is refused.
 #[tokio::test]
-async fn the_permission_is_set_and_shown() {
+async fn the_mark_is_set_and_shown() {
     let state = test_state();
     state.id_store.identity_upsert(&mail("a", "valid", "a@x.com")).unwrap();
     let view = |s: &AppState| accounts::accounts(s, now()).unwrap().accounts.into_iter().find(|a| a.account_id == "a").unwrap();
-    assert!(!view(&state).failover_ok, "off until the person allows it");
+    assert!(!view(&state).never_failover);
 
-    let r = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "a", "allow": true })).await.unwrap();
-    assert_eq!(r["allow"], json!(true));
-    assert!(view(&state).failover_ok);
+    let r = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "a", "allow": false })).await.unwrap();
+    assert_eq!(r["allow"], json!(false));
+    assert!(view(&state).never_failover);
     assert_eq!(state.id_store.identity_get("a").unwrap().unwrap().context["email"], json!("a@x.com"), "the rest of the context stands");
 
-    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "a", "allow": false })).await.unwrap();
-    assert!(!view(&state).failover_ok);
+    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "a", "allow": true })).await.unwrap();
+    assert!(!view(&state).never_failover);
 
-    let e = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "nope", "allow": true })).await.unwrap_err();
+    let e = call(&state, None, COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER, json!({ "account_id": "nope", "allow": false })).await.unwrap_err();
     assert!(e.contains("no account"), "{e}");
 }
