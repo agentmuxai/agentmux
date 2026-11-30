@@ -17,6 +17,7 @@
 
 import { startFrameSampler } from "./frame-sample";
 import { startLongFrameObserver, subscribeLongFrames } from "./long-frames";
+import { startCensus } from "./census";
 import { flightRecorder, startFlightRecorder } from "./flight-recorder";
 import { peekMuxObject, makeORef } from "@/store/mos";
 import { createSlowInteractionLogger, type SlowInteraction } from "./slow-interactions";
@@ -119,7 +120,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe()].filter(
+    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus()].filter(
         (f): f is () => void => f != null,
     );
     return () => {

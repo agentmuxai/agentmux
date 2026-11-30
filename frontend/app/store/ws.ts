@@ -5,6 +5,7 @@
 import { AUTH_KEY_HEADER } from "@/util/sharedconst";
 import { type WebSocket, newWebSocket } from "@/util/wsutil";
 import { debugLog } from "@/util/debuglog";
+import { census } from "@/perf/census";
 import { flightRecorder } from "@/perf/flight-recorder";
 import { createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
@@ -241,6 +242,7 @@ class WSControl {
     onmessage(event: MessageEvent) {
         const handlingStart = performance.now();
         flightRecorder()?.count("ws-message");
+        census()?.count("ws", "message");
         let eventData = null;
         if (event.data != null) {
             eventData = JSON.parse(event.data);
