@@ -5,7 +5,7 @@
 /** The tile is one SVG, with the name as text only (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md §4, §6). */
 
 import { describe, expect, it } from "vitest";
-import { copiesTouch, escapeXml, fontSizeFor, NAME_MAX, tileGeometry, watermarkName, watermarkSvg, watermarkUrl } from "./watermark-tile";
+import { copiesTouch, escapeXml, fontSizeFor, glyphEm, NAME_MAX, nameWidthEm, tileGeometry, watermarkName, watermarkSvg, watermarkUrl } from "./watermark-tile";
 
 const parse = (svg: string) => new DOMParser().parseFromString(svg, "image/svg+xml");
 const texts = (svg: string) => Array.from(parse(svg).querySelectorAll("text"));
@@ -40,7 +40,7 @@ describe("the tile", () => {
         const found = texts(svg);
         expect(found.length).toBeGreaterThanOrEqual(2);
         expect(found.every((t) => t.textContent === "Korp")).toBe(true);
-        const geo = tileGeometry(Number(found[0].getAttribute("textLength")), fontSizeFor(4));
+        const geo = tileGeometry(Number(found[0].getAttribute("textLength")), fontSizeFor(nameWidthEm("Korp")));
         expect(found).toHaveLength(geo.copies.length);
         const root = parse(svg).documentElement;
         expect(root.getAttribute("width")).toBe(String(geo.width));
@@ -63,6 +63,21 @@ describe("the tile", () => {
         expect(watermarkSvg("Korp", 'url(javascript:alert(1))"', 0.05)).toBeUndefined();
     });
 
+    it("counts a wide character as a whole em, an emoji as a little more, a combining mark as nothing, and a letter as the average", () => {
+        expect(glyphEm("a")).toBeLessThan(0.7);
+        expect(glyphEm("日")).toBe(1);
+        expect(glyphEm("あ")).toBe(1);
+        expect(glyphEm("🙂")).toBeGreaterThan(1);
+        expect(glyphEm("́")).toBe(0);
+        expect(nameWidthEm("日本語エージェント")).toBeGreaterThan(nameWidthEm("abcdefghi"));
+    });
+
+    it("never squeezes or stretches the glyphs: only the letter spacing is adjusted to the name's length", () => {
+        const svg = watermarkSvg("Émilie-Çağrı", "#00aa88", 0.05)!;
+        expect(svg).toContain('lengthAdjust="spacing"');
+        expect(svg).not.toContain("spacingAndGlyphs");
+    });
+
     it("sizes the name by its length: the longest is the smallest, short ones are capped, none is tiny", () => {
         expect(fontSizeFor(16)).toBeLessThan(fontSizeFor(8));
         expect(fontSizeFor(1)).toBeLessThanOrEqual(64);
@@ -79,7 +94,7 @@ describe("the tile's geometry: no copy of a name overlaps another, and none is m
         it(`a name of ${length} characters: every copy in the repeat is clear of every other, and every one that touches the tile is drawn`, () => {
             const name = "W".repeat(length);
             const run = runOf(name);
-            const size = fontSizeFor(length);
+            const size = fontSizeFor(nameWidthEm(name));
             const { width, height, copies } = tileGeometry(run, size);
             expect(width).toBeLessThanOrEqual(1600);
             expect(height).toBeLessThanOrEqual(900);

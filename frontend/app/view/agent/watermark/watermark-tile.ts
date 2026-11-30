@@ -46,9 +46,23 @@ export function escapeXml(text: string): string {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 
-/** The font size, in px, at which a name of `length` characters runs as long as `MAX_RUN` (capped for short names). */
-export function fontSizeFor(length: number): number {
-    const fitted = MAX_RUN / (Math.max(1, length) * GLYPH_EM);
+/** What one character of a name is worth, in ems: a wide (CJK, kana, hangul, full-width) character about 1, an emoji a little more, a combining mark 0, the rest the average of a bold sans. */
+export function glyphEm(ch: string): number {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x300 && code <= 0x36f) return 0;
+    if (code >= 0x1f000) return 1.1;
+    if (code >= 0x2e80) return 1;
+    return GLYPH_EM;
+}
+
+/** How long a name runs, in ems of its font size. */
+export function nameWidthEm(name: string): number {
+    return Array.from(name).reduce((sum, ch) => sum + glyphEm(ch), 0);
+}
+
+/** The font size, in px, at which a name `em` ems long runs as long as `MAX_RUN` (capped for short names). */
+export function fontSizeFor(em: number): number {
+    const fitted = MAX_RUN / Math.max(GLYPH_EM, em);
     return Math.round(Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fitted)) * 10) / 10;
 }
 
@@ -124,14 +138,15 @@ export function watermarkSvg(rawName: string | undefined | null, color: string, 
     const name = watermarkName(rawName);
     if (!name) return undefined;
     if (!/^#[0-9a-fA-F]{6}$/.test(color)) return undefined;
-    const length = Array.from(name).length;
-    const size = fontSizeFor(length);
-    const run = Math.min(MAX_RUN, length * GLYPH_EM * size);
+    const em = nameWidthEm(name);
+    const size = fontSizeFor(em);
+    const run = Math.min(MAX_RUN, em * size);
     const text = escapeXml(name);
     const { width, height, copies } = tileGeometry(run, size);
-    // Each name carries a `textLength`, so it runs the same length whatever font the OS gives it: the geometry above holds for it.
+    // Each name carries a `textLength` and only its letter spacing is adjusted to it (the glyphs are never squeezed or stretched), so it
+    // runs the length the geometry above was worked out for whatever font the OS gives it.
     const names = copies.map(
-        ({ x, y }) => `<text transform="translate(${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}) rotate(${TILE_ANGLE})" textLength="${Math.round(run)}" lengthAdjust="spacingAndGlyphs">${text}</text>`,
+        ({ x, y }) => `<text transform="translate(${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}) rotate(${TILE_ANGLE})" textLength="${Math.round(run)}" lengthAdjust="spacing">${text}</text>`,
     );
     const a = Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000;
     return (
