@@ -34,7 +34,7 @@
             "agent": "yes",
             "surfaces": ["desktop"],
             "command": "app:settings",
-            "keywords": ["preferences", "options"],
+            "keywords": ["preferences", "options", "configure"],
             "group": "views",
             "places": [
                 {
@@ -78,7 +78,7 @@
             "agent": "yes",
             "surfaces": ["desktop"],
             "command": "open:vault",
-            "keywords": ["secrets", "passwords", "keys"],
+            "keywords": ["secrets", "passwords", "keys", "lock"],
             "group": "views",
             "places": [
                 {
@@ -127,7 +127,7 @@
             "agent": "yes",
             "surfaces": ["desktop"],
             "command": "app:connectors",
-            "keywords": ["accounts", "mcp", "remotes", "ssh"],
+            "keywords": ["accounts", "sign in", "login", "mcp", "servers", "remotes", "ssh"],
             "group": "views",
             "places": [
                 {
@@ -158,7 +158,7 @@
             "agent": "yes",
             "surfaces": ["desktop"],
             "command": "app:memory",
-            "keywords": ["instructions", "skills", "bundles"],
+            "keywords": ["instructions", "global", "personal", "memory", "skills", "bundles", "abf"],
             "group": "views",
             "places": [
                 {

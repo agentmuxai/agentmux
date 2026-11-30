@@ -46,7 +46,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "app:settings",
             keywords: [
                 "preferences",
-                "options"
+                "options",
+                "configure"
             ],
             group: "views",
             places: [
@@ -155,7 +156,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             keywords: [
                 "secrets",
                 "passwords",
-                "keys"
+                "keys",
+                "lock"
             ],
             group: "views",
             places: [
@@ -248,7 +250,10 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "app:connectors",
             keywords: [
                 "accounts",
+                "sign in",
+                "login",
                 "mcp",
+                "servers",
                 "remotes",
                 "ssh"
             ],
@@ -298,8 +303,12 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             command: "app:memory",
             keywords: [
                 "instructions",
+                "global",
+                "personal",
+                "memory",
                 "skills",
-                "bundles"
+                "bundles",
+                "abf"
             ],
             group: "views",
             places: [
