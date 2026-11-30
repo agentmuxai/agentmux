@@ -101,7 +101,7 @@ describe("LanPeerList", () => {
         render(() => <LanPeerList peers={[inst()]} />);
         fireEvent.click(screen.getByRole("button", { name: /charlie/ }));
         fireEvent.click(screen.getByText("Show in Swarm"));
-        expect(openPane).toHaveBeenCalledWith("swarm", { source: { kind: "person", via: "click" } });
+        expect(openPane).toHaveBeenCalledWith({ view: "swarm" }, { source: { kind: "person", via: "click" } });
     });
 
     it("has no Show in Swarm for a peer with no agents", () => {

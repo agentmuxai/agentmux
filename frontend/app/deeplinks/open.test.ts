@@ -123,6 +123,18 @@ describe("openDestination: outcomes", () => {
         expect((await ex.open({ view: "settings", place: "nowhere" }, { source: PERSON })).reason?.code).toBe("invalid_link");
     });
 
+    it("opens the requests the app's own openers make, and refuses a view's bare name as a link (R15)", async () => {
+        const w = fakeWindow();
+        const ex = new Executor(w.deps);
+        // openSettingsAt("kanban", "work") and the LAN peer row's Swarm button.
+        const settings = await ex.open({ view: "settings", place: "section", values: { section: "kanban" }, params: { board: "work" } }, { source: PERSON });
+        expect(settings.outcome).toBe("opened");
+        expect(w.panes.get(settings.blockId!)?.meta["settings:section"]).toBe("kanban");
+        w.tick(1000);
+        expect((await ex.open({ view: "swarm" }, { source: PERSON })).outcome).toBe("opened");
+        expect((await ex.open("swarm", { source: PERSON })).reason?.code).toBe("invalid_link");
+    });
+
     it("opens the view with place missing when the place is gone (§8)", async () => {
         const ex = new Executor(fakeWindow().deps);
         const gone = await ex.open("agentmux://settings/recording#recording.gone", { source: PERSON });

@@ -31,7 +31,7 @@ import { tip } from "@/app/element/tip";
 
 const openPinnedSenders = () => void openSettingsAt("devices");
 
-const openSwarm = () => void openDestination("swarm", { source: { kind: "person", via: "click" } });
+const openSwarm = () => void openDestination({ view: "swarm" }, { source: { kind: "person", via: "click" } });
 
 /** Longest channel shown on the line; a longer one (the channel a local build made for its data) is cut in the middle. */
 const CHANNEL_MAX_CHARS = 18;
