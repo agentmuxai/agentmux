@@ -172,3 +172,23 @@ async fn an_agent_that_moved_is_not_handed_over_again_until_it_is_brought_back()
     assert_eq!(code, StatusCode::OK, "{body}");
     assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), Some(moved));
 }
+
+#[tokio::test]
+async fn an_agent_handed_over_is_not_opened_whatever_its_provider_until_it_is_brought_back() {
+    let (state, _keep) = seated_state();
+    let w = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Wanderer", w.path());
+    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
+
+    // The open every provider's start goes through (ACP and App Server controllers have no lease path of their own).
+    let refusal = crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.unwrap_err();
+    assert!(refusal.contains("Starpower") && refusal.contains("bring_back"), "{refusal}");
+    // The check a turn makes for a controller without a lease path.
+    let turn = crate::backend::agent_admission::handed_over_check(&state.mstore, &me.id, &me.name).expect("refused");
+    assert!(turn.contains("Starpower"), "{turn}");
+
+    state.mstore.agent_handover_set(&me.id, None).unwrap();
+    assert!(crate::backend::agent_admission::handed_over_check(&state.mstore, &me.id, &me.name).is_none());
+    crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.map_err(|e| assert!(!e.contains("Starpower"), "{e}")).ok();
+}

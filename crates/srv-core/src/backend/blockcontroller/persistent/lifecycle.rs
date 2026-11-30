@@ -557,14 +557,7 @@ impl PersistentSubprocessController {
         if uid.is_empty() {
             return None;
         }
-        match self.mstore.as_ref()?.agent_handover_get(uid) {
-            Ok(mark) => Some(crate::backend::agent_admission::handed_over_refusal(agent, &mark?)),
-            // Fail closed: an agent whose record cannot be read cannot be shown not to be handed over.
-            Err(e) => {
-                tracing::warn!(agent, uid, error = %e, "agent_admission.denied: the hand-over mark could not be read");
-                Some(format!("{} does not start: it cannot be checked that it was not handed to another computer ({e}).", if agent.is_empty() { "This agent" } else { agent }))
-            }
-        }
+        crate::backend::agent_admission::handed_over_check(self.mstore.as_ref()?, uid, agent)
     }
 
     /// [`Self::handed_over_refusal`] for the agent a spawn is about to start, named by the spawn's own environment.
