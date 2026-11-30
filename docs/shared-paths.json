@@ -47,6 +47,7 @@
       "users": [
         "crates/srv-core/src/backend/agent_bundle_sidecar.rs",
         "crates/srv-core/src/backend/transcript/damage.rs",
+        "crates/srv-core/src/backend/transcript/framer.rs",
         "crates/srv-core/src/backend/history_usage.rs",
         "crates/srv-core/src/backend/history/*.rs",
         "crates/cef/src/memory_heartbeat.rs",

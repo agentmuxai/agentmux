@@ -153,6 +153,24 @@ describe("HistoryUsageIndicator", () => {
         }
     });
 
+    it("says which running build holds compression off, in the popover, and says nothing when none does", async () => {
+        historyUsageCommand.mockResolvedValue({
+            ...usage,
+            compression: { enabled: true, frames: 1, logical_bytes: 1, stored_bytes: 1, waiting: "agentmux-srv.exe (pid 41372, running since 2026-11-27 20:33 UTC, C:/lab/agentmux-srv.exe) can't read compressed history; compression waits until it exits" },
+        });
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog.querySelector("[data-compression-waiting]")).toHaveTextContent(/Compression is waiting: agentmux-srv\.exe \(pid 41372, running since 2026-11-27/);
+        cleanup();
+        historyUsageCommand.mockResolvedValue({ ...usage, compression: { enabled: true, frames: 1, logical_bytes: 1, stored_bytes: 1 } });
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        expect((await screen.findByRole("dialog")).querySelector("[data-compression-waiting]")).toBeNull();
+    });
+
     it("shows no Not in the total heading when nothing is outside the total and there is no free space", async () => {
         historyUsageCommand.mockResolvedValue({ ...usage, stores: [usage.stores[1]] });
         render(() => <HistoryUsageIndicator />);
