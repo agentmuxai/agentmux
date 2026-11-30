@@ -145,6 +145,9 @@ import { noteToolCall, noteToolResult, resetTouchedForTests } from "@/app/store/
 import { beginPathDrag, endPathDrag, installFileDropController, PATHS_MIME } from "@/app/drag/file-drop";
 import { errorMessage, FilesView, formatModified } from "./files-view";
 import { filesPaneTab, filesTitle } from "./files";
+import { isPlanProblem, planDestination } from "@/app/deeplinks/destination-meta";
+import { parseLink } from "@/app/deeplinks/parse";
+import { focusHeldPlace } from "@/util/link-focus";
 
 const f = (name: string, over: Partial<FsEntry> = {}): FsEntry => ({
     name,
@@ -2449,5 +2452,33 @@ describe("the Files pane: Places recents", () => {
         v.model.goBack();
         await waitFor(() => expect(v.names()).toHaveLength(4));
         expect(recentPlaces().map((p) => p.path)).toEqual([`${HOME}\\src`]);
+    });
+});
+
+describe("the Files pane: a link's folder and entry (deep-link focus step 8, F9)", () => {
+    it("claims nothing: the entry is selected and shown, the list is the pane's default focus, and a key leaves it so", async () => {
+        // A link's path is written with forward slashes.
+        h.state.dirs.set("C:/work", [f("a1.md"), f("a2.md"), d("src")]);
+        const read = parseLink(`agentmux://files/${encodeURIComponent("C:/work")}?select=a2.md`);
+        if (read.ok === false) throw new Error(read.code);
+        const p = planDestination(read.link);
+        if (isPlanProblem(p)) throw new Error(p.text);
+        expect(p.view).toBe("files");
+        expect(p.focusMeta["deeplink:claim"]).toBeUndefined();
+
+        const v = mount(p.meta);
+        await waitFor(() => expect([...v.model.selection().names]).toEqual(["a2.md"]));
+        expect(v.row("a2.md").getAttribute("aria-selected")).toBe("true");
+        // The pane focused as the focus manager does: no claim holds it, the view's own target (the list) takes it.
+        expect(focusHeldPlace("b1")).toBe(false);
+        v.model.focusList!();
+        expect(document.activeElement).toBe(v.list());
+        expect([...v.model.selection().names]).toEqual(["a2.md"]);
+
+        // A key press changes nothing about the pane's default: focused again, the list still takes it.
+        document.dispatchEvent(new KeyboardEvent("keydown"));
+        (document.activeElement as HTMLElement).blur();
+        v.model.focusList!();
+        expect(document.activeElement).toBe(v.list());
     });
 });
