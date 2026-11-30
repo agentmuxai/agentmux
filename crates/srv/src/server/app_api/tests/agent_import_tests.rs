@@ -8,6 +8,7 @@ use crate::backend::agent_session::OUTPUT_FILE;
 use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
 use crate::server::app_api::agent_export::handle_agent_export;
 use agentmux_common::api_types::ImportAgentRequest;
+use crate::backend::agent_archive::place;
 use std::sync::Arc;
 
 fn put(fs: &FileStore, zone: &str, body: &str) {
@@ -121,12 +122,15 @@ async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_me
     assert!(zone_text(&w.state, &format!("agent:{id}:archive:1700000000000")).contains("an older session"));
     assert!(zone_text(&w.state, &format!("agent:{}:current", w.exporter.id)).contains("amx"), "the source's own history is untouched");
 
-    assert_eq!(w.state.id_store.agent_native_memory_read(&id, "notes.md").unwrap().as_deref(), Some("remember the plan"));
-    let note = w.state.id_store.agent_native_memory_read(&id, "arrival-note.md").unwrap().expect("the arrival note");
+    // In the memory record, which the launch reconciliation restores the agent's folder from.
+    let record = |uid: &str, file: &str| -> Option<String> { place::memory_in_record(w.state.global_transcript_store.as_deref().unwrap(), uid, file) };
+
+    assert_eq!(record(&id, "notes.md").as_deref(), Some("remember the plan"));
+    let note = record(&id, "arrival-note.md").expect("the arrival note");
     assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
-    let convo = w.state.id_store.agent_native_memory_read(&id, "imported-conversation.md").unwrap().expect("the readable conversation");
+    let convo = record(&id, "imported-conversation.md").expect("the readable conversation");
     assert!(convo.contains("fix the build"), "{convo}");
-    assert_eq!(w.state.id_store.agent_native_memory_read(&w.exporter.id, "arrival-note.md").unwrap(), None);
+    assert_eq!(record(&w.exporter.id, "arrival-note.md"), None);
 }
 
 #[tokio::test]

@@ -91,10 +91,12 @@ pub struct MemoryPlaced {
     pub skipped: Vec<String>,
 }
 
-/// Puts memory files into the record (the mirror) of agent `uid`. They reach the agent's own folder when it is first
-/// launched, as the record always does; an imported agent has no folder to write to before that. A file whose name is not
-/// a plain memory name, or that is too large or not text, is skipped and said.
-pub fn place_memory(id_store: &Store, uid: &str, files: &[(String, Vec<u8>)]) -> MemoryPlaced {
+/// Puts memory files into the agent's memory record in the shared store, the one place the launch reconciliation restores
+/// an agent's own folder from (as every AgentMux write to memory is recorded). They reach the folder when the agent is
+/// first launched; an imported agent has none before that. A file whose name is not a plain memory name, or that is too
+/// large or not text, or that the record already holds, is skipped and said.
+pub fn place_memory(fs: &FileStore, uid: &str, files: &[(String, Vec<u8>)]) -> MemoryPlaced {
+    use crate::backend::memory::record::{append_version, AppendOutcome, NewVersion};
     let mut done = MemoryPlaced::default();
     for (name, bytes) in files {
         if let Err(e) = crate::backend::memory::native_files::validate_filename(name) {
@@ -105,25 +107,57 @@ pub fn place_memory(id_store: &Store, uid: &str, files: &[(String, Vec<u8>)]) ->
             done.skipped.push(format!("{name}: larger than {} MiB", MAX_MEMORY_FILE_BYTES >> 20));
             continue;
         }
-        let Ok(text) = std::str::from_utf8(bytes) else {
+        if std::str::from_utf8(bytes).is_err() {
             done.skipped.push(format!("{name}: not text"));
             continue;
+        }
+        let version = NewVersion {
+            file: name,
+            body: Some(bytes),
+            expected_parent: None,
+            merged_parent: None,
+            conflicts_with: None,
+            source: "agent-import",
+            source_detail: "",
+            project_to: None,
         };
-        match id_store.agent_native_memory_upsert(uid, name, text, None, "", bytes.len() as i64, 0) {
-            Ok(()) => done.placed.push(name.clone()),
+        match append_version(fs, uid, version) {
+            Ok(AppendOutcome::Appended(_)) => done.placed.push(name.clone()),
+            Ok(AppendOutcome::Unchanged(_) | AppendOutcome::StaleParent { .. } | AppendOutcome::NothingToRecord) => {
+                done.skipped.push(format!("{name}: the agent's memory already holds a file of this name"));
+            }
             Err(e) => done.skipped.push(format!("{name}: {e}")),
         }
     }
     done
 }
 
-/// Takes the memory files of an import back out of the record.
-pub fn remove_memory(id_store: &Store, uid: &str, names: &[String]) {
+/// Takes the memory files of an import back out of the record: a deletion is recorded on top of each.
+pub fn remove_memory(fs: &FileStore, uid: &str, names: &[String]) {
+    use crate::backend::memory::record::{append_version, heads, NewVersion};
     for name in names {
-        if let Err(e) = id_store.agent_native_memory_delete(uid, name) {
+        let head = heads(fs, uid).ok().and_then(|h| h.files.get(name).map(|h| h.version.clone()));
+        let version = NewVersion {
+            file: name,
+            body: None,
+            expected_parent: head.as_deref(),
+            merged_parent: None,
+            conflicts_with: None,
+            source: "agent-import",
+            source_detail: "taken back",
+            project_to: None,
+        };
+        if let Err(e) = append_version(fs, uid, version) {
             tracing::warn!(uid, name = %name, error = %e, "agent import: could not take back an imported memory file");
         }
     }
+}
+
+/// The text of memory file `file` as the agent's memory record holds it now: what the launch puts in its folder.
+pub fn memory_in_record(fs: &FileStore, uid: &str, file: &str) -> Option<String> {
+    use crate::backend::memory::record::{body, heads};
+    let sha = heads(fs, uid).ok()?.files.get(file)?.sha256.clone()?;
+    String::from_utf8(body(fs, uid, &sha).ok()??).ok()
 }
 
 /// What the arrival note says about where the agent came from and what came with it.

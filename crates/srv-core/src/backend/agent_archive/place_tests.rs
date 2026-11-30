@@ -52,7 +52,8 @@ fn a_session_is_placed_once_and_never_into_a_conversation() {
 
 #[test]
 fn memory_files_go_into_the_record_and_a_bad_one_is_skipped_and_said() {
-    let id_store = Store::open_in_memory().unwrap();
+    use crate::backend::memory::record::heads;
+    let fs = FileStore::open_in_memory().unwrap();
     let big = vec![b'a'; MAX_MEMORY_FILE_BYTES + 1];
     let files = vec![
         ("notes.md".to_string(), b"remember".to_vec()),
@@ -61,11 +62,20 @@ fn memory_files_go_into_the_record_and_a_bad_one_is_skipped_and_said() {
         ("binary.md".to_string(), vec![0xff, 0xfe, 0x00]),
         ("big.md".to_string(), big),
     ];
-    let done = place_memory(&id_store, "a1", &files);
+    let done = place_memory(&fs, "a1", &files);
     assert_eq!(done.placed, ["notes.md"]);
     assert_eq!(done.skipped.len(), 4, "{:?}", done.skipped);
     assert!(done.skipped.iter().any(|s| s.starts_with("binary.md") && s.contains("not text")));
-    assert_eq!(id_store.agent_native_memory_read("a1", "notes.md").unwrap().as_deref(), Some("remember"));
-    remove_memory(&id_store, "a1", &done.placed);
-    assert_eq!(id_store.agent_native_memory_read("a1", "notes.md").unwrap(), None);
+    // The record's head is what the launch reconciliation restores the agent's folder from.
+    let h = heads(&fs, "a1").unwrap();
+    let head = h.files.get("notes.md").expect("the file is in the record");
+    assert_eq!(head.sha256.as_deref(), Some(crate::backend::memory::record::sha256_hex(b"remember").as_str()));
+    assert!(!h.files.contains_key("big.md"));
+    // A second import of the same name does not replace it.
+    let again = place_memory(&fs, "a1", &[("notes.md".to_string(), b"other".to_vec())]);
+    assert!(again.placed.is_empty() && again.skipped.len() == 1, "{:?}", again.skipped);
+    // Taking it back records a deletion on top, so the file is no longer live.
+    remove_memory(&fs, "a1", &done.placed);
+    let h = heads(&fs, "a1").unwrap();
+    assert!(h.live().all(|(n, _)| n != "notes.md"));
 }

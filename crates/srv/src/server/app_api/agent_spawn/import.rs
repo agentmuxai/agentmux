@@ -251,6 +251,13 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     if reader.manifest() != &loaded.manifest {
         return Err(fail("the file changed while it was being imported; nothing was made".to_string()));
     }
+    // The plan was made before the consent wait: what it checked about the name and the id is checked again, now.
+    if !crate::server::agent_handlers::name_available(&state.mstore, &plan.name) {
+        return Err(fail(format!("an agent here took the name {:?} while this waited; nothing was made", plan.name)));
+    }
+    if state.mstore.agent_def_get(&plan.uid).ok().flatten().is_some() {
+        return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
+    }
     let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new() };
 
     let mut zones: Vec<String> = Vec::new();
@@ -258,7 +265,9 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         if let Some(gfs) = state.global_transcript_store.as_deref() {
             zones.iter().for_each(|z| place::remove_session(gfs, z));
         }
-        place::remove_memory(&state.id_store, &plan.uid, memory);
+        if let Some(gfs) = state.global_transcript_store.as_deref() {
+            place::remove_memory(gfs, &plan.uid, memory);
+        }
     };
 
     if let Some(gfs) = state.global_transcript_store.as_deref() {
@@ -308,9 +317,13 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
         }
     }
     files.extend(notes);
-    let done = place::place_memory(&state.id_store, &plan.uid, &files);
-    extra.memory_skipped.extend(done.skipped);
-    extra.memory_placed = done.placed;
+    if let Some(gfs) = state.global_transcript_store.as_deref() {
+        let done = place::place_memory(gfs, &plan.uid, &files);
+        extra.memory_skipped.extend(done.skipped);
+        extra.memory_placed = done.placed;
+    } else {
+        extra.memory_skipped.extend(files.iter().map(|(n, _)| format!("{n}: the memory record is not available")));
+    }
 
     // The agent is made last: it is only then in My Agents.
     let mut def = definition_of(&plan);
