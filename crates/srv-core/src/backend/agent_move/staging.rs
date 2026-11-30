@@ -63,6 +63,8 @@ pub enum MoveState {
     Receiving,
     /// Every chunk is here and the caller has verified the archive. The only state `commit` may start from.
     Staged,
+    /// A commit has begun: the agent is being registered. Nothing may abort or replace the move until it ends.
+    Committing,
     /// Registered: the staging area has done its work.
     Committed,
     /// Aborted: nothing of it is kept but this record.
@@ -71,7 +73,7 @@ pub enum MoveState {
 
 impl MoveState {
     fn is_live(self) -> bool {
-        matches!(self, Self::Offered | Self::Receiving | Self::Staged)
+        matches!(self, Self::Offered | Self::Receiving | Self::Staged | Self::Committing)
     }
 }
 
@@ -264,7 +266,7 @@ impl Staging {
             if same && existing.state.is_live() {
                 return Ok(());
             }
-            if offer.attempt <= existing.attempt || existing.state == MoveState::Committed {
+            if offer.attempt <= existing.attempt || matches!(existing.state, MoveState::Committed | MoveState::Committing) {
                 return Err(StageError::BadOffer("a move with this id is already filed with other numbers"));
             }
             replacing = true;
@@ -362,11 +364,15 @@ impl Staging {
         fs::read(self.chunk_path(move_id, index)).map_err(io)
     }
 
-    /// Records that the archive was verified: every chunk is here and the caller has checked the manifest, the hashes and
-    /// the contents. Refused with a chunk missing.
-    pub fn mark_staged(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
+    /// Records that the archive of `verified_attempt` was verified: every chunk is here and the caller has checked the
+    /// manifest, the hashes and the contents. Refused with a chunk missing, or when the staged attempt is another one.
+    pub fn mark_staged(&self, move_id: &str, who: &Counterpart, verified_attempt: u32) -> Result<(), StageError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut rec = self.owned(move_id, who)?;
+        // What was verified is the archive of one attempt: a verifier that read an earlier attempt cannot vouch for a later one.
+        if rec.attempt != verified_attempt {
+            return Err(StageError::WrongAttempt { staged: rec.attempt });
+        }
         match rec.state {
             MoveState::Staged => return Ok(()),
             MoveState::Receiving => {}
@@ -380,43 +386,68 @@ impl Staging {
         self.write(&rec)
     }
 
-    /// Starts a commit: only a `staged` move may. The move is `committed` once the caller has registered the agent.
-    pub fn begin_commit(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
+    /// Starts a commit: only a `staged` move may, and it is reserved for the commit until it ends (`mark_committed`, or
+    /// `end_commit_failed` when the agent could not be registered). A commit that was begun and not finished (a restart in
+    /// between) is begun again.
+    pub fn begin_commit(&self, move_id: &str, who: &Counterpart, attempt: u32) -> Result<(), StageError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let rec = self.owned(move_id, who)?;
-        if rec.state == MoveState::Staged {
-            Ok(())
-        } else {
-            Err(StageError::WrongState(rec.state))
+        let mut rec = self.owned(move_id, who)?;
+        if rec.attempt != attempt {
+            return Err(StageError::WrongAttempt { staged: rec.attempt });
+        }
+        match rec.state {
+            MoveState::Committing => Ok(()),
+            MoveState::Staged => {
+                rec.state = MoveState::Committing;
+                self.write(&rec)
+            }
+            other => Err(StageError::WrongState(other)),
         }
     }
 
-    /// The agent is registered: the chunks are removed and the move is kept as a record until it is swept.
+    /// The agent could not be registered: the move is `staged` again, and may be committed again or aborted.
+    pub fn end_commit_failed(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rec = self.owned(move_id, who)?;
+        match rec.state {
+            MoveState::Staged => Ok(()),
+            MoveState::Committing => {
+                rec.state = MoveState::Staged;
+                self.write(&rec)
+            }
+            other => Err(StageError::WrongState(other)),
+        }
+    }
+
+    /// The agent is registered: the move is recorded as committed first, then its chunks are removed (chunks left by a stop
+    /// in between are only leftovers). The record stays until it is swept.
     pub fn mark_committed(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut rec = self.owned(move_id, who)?;
         match rec.state {
             MoveState::Committed => return Ok(()),
-            MoveState::Staged => {}
+            MoveState::Committing => {}
             other => return Err(StageError::WrongState(other)),
         }
         rec.state = MoveState::Committed;
+        self.write(&rec)?;
         let _ = fs::remove_dir_all(self.dir(move_id).join(CHUNKS_DIR));
-        self.write(&rec)
+        Ok(())
     }
 
-    /// Drops the move's chunks and ends it. A committed move cannot be aborted.
+    /// Ends the move and drops its chunks. A move being committed, or committed, cannot be aborted.
     pub fn abort(&self, move_id: &str, who: &Counterpart) -> Result<(), StageError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut rec = self.owned(move_id, who)?;
         match rec.state {
             MoveState::Aborted => return Ok(()),
-            MoveState::Committed => return Err(StageError::WrongState(MoveState::Committed)),
+            MoveState::Committed | MoveState::Committing => return Err(StageError::WrongState(rec.state)),
             _ => {}
         }
         rec.state = MoveState::Aborted;
+        self.write(&rec)?;
         let _ = fs::remove_dir_all(self.dir(move_id).join(CHUNKS_DIR));
-        self.write(&rec)
+        Ok(())
     }
 }
 

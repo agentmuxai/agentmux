@@ -99,8 +99,8 @@ fn only_the_source_and_requester_that_offered_may_send_ask_or_abort() {
         assert_eq!(st.put_chunk("m1", &stranger, 1, 0, &sealed(0, 100, 1), 0), Err(StageError::NotYours));
         assert_eq!(st.status("m1", &stranger), Err(StageError::NotYours));
         assert_eq!(st.read_chunk("m1", &stranger, 0), Err(StageError::NotYours));
-        assert_eq!(st.mark_staged("m1", &stranger), Err(StageError::NotYours));
-        assert_eq!(st.begin_commit("m1", &stranger), Err(StageError::NotYours));
+        assert_eq!(st.mark_staged("m1", &stranger, 1), Err(StageError::NotYours));
+        assert_eq!(st.begin_commit("m1", &stranger, 1), Err(StageError::NotYours));
         assert_eq!(st.abort("m1", &stranger), Err(StageError::NotYours));
     }
     assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Offered, "nothing a stranger asked changed it");
@@ -144,16 +144,16 @@ fn staged_needs_every_chunk_and_commit_starts_only_from_staged() {
     let (st, _keep) = area();
     let bytes = CHUNK + 10;
     st.offer(&offer("m1", &mine(), bytes), 0).unwrap();
-    assert_eq!(st.begin_commit("m1", &mine()), Err(StageError::WrongState(MoveState::Offered)));
-    assert_eq!(st.mark_staged("m1", &mine()), Err(StageError::WrongState(MoveState::Offered)));
+    assert_eq!(st.begin_commit("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Offered)));
+    assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Offered)));
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, bytes, 1), 1).unwrap();
-    assert_eq!(st.mark_staged("m1", &mine()), Err(StageError::Incomplete { missing: 1 }));
-    assert_eq!(st.begin_commit("m1", &mine()), Err(StageError::WrongState(MoveState::Receiving)));
+    assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::Incomplete { missing: 1 }));
+    assert_eq!(st.begin_commit("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Receiving)));
     st.put_chunk("m1", &mine(), 1, 1, &sealed(1, bytes, 2), 1).unwrap();
-    st.mark_staged("m1", &mine()).unwrap();
-    st.begin_commit("m1", &mine()).unwrap();
+    st.mark_staged("m1", &mine(), 1).unwrap();
+    st.begin_commit("m1", &mine(), 1).unwrap();
     // After staged, no chunk may change what was verified.
-    assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, bytes, 1), 2), Err(StageError::WrongState(MoveState::Staged)));
+    assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, bytes, 1), 2), Err(StageError::WrongState(MoveState::Committing)));
     st.mark_committed("m1", &mine()).unwrap();
     assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Committed);
     assert_eq!(st.abort("m1", &mine()), Err(StageError::WrongState(MoveState::Committed)), "a registered agent is not un-staged");
@@ -164,9 +164,9 @@ fn an_aborted_move_cannot_be_committed_and_its_chunks_are_gone() {
     let (st, keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
-    st.mark_staged("m1", &mine()).unwrap();
+    st.mark_staged("m1", &mine(), 1).unwrap();
     st.abort("m1", &mine()).unwrap();
-    assert_eq!(st.begin_commit("m1", &mine()), Err(StageError::WrongState(MoveState::Aborted)));
+    assert_eq!(st.begin_commit("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Aborted)));
     assert_eq!(st.mark_committed("m1", &mine()), Err(StageError::WrongState(MoveState::Aborted)));
     assert!(!keep.path().join("staging").join("m1").join("chunks").exists());
     st.abort("m1", &mine()).unwrap();
@@ -217,7 +217,8 @@ fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_follo
 
     // A registered move is final.
     st.put_chunk("m1", &mine(), 3, 0, &sealed(0, 200, 1), 5).unwrap();
-    st.mark_staged("m1", &mine()).unwrap();
+    st.mark_staged("m1", &mine(), 3).unwrap();
+    st.begin_commit("m1", &mine(), 3).unwrap();
     st.mark_committed("m1", &mine()).unwrap();
     assert!(matches!(st.offer(&Offer { attempt: 4, ..third }, 6), Err(StageError::BadOffer(_))));
 }
@@ -227,7 +228,8 @@ fn an_ended_move_reports_nothing_missing() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
-    st.mark_staged("m1", &mine()).unwrap();
+    st.mark_staged("m1", &mine(), 1).unwrap();
+    st.begin_commit("m1", &mine(), 1).unwrap();
     st.mark_committed("m1", &mine()).unwrap();
     let done = st.status("m1", &mine()).unwrap();
     assert_eq!((done.state, done.received, done.missing.len()), (MoveState::Committed, 1, 0));
@@ -236,4 +238,49 @@ fn an_ended_move_reports_nothing_missing() {
     st.abort("m2", &mine()).unwrap();
     let ended = st.status("m2", &mine()).unwrap();
     assert_eq!((ended.state, ended.received, ended.missing.len()), (MoveState::Aborted, 0, 0), "an aborted move is not asking for its chunks");
+}
+
+#[test]
+fn a_move_being_committed_is_reserved_until_the_commit_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("staging");
+    let st = Staging::open(&root, Quotas::default()).unwrap();
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
+    st.mark_staged("m1", &mine(), 1).unwrap();
+    st.begin_commit("m1", &mine(), 1).unwrap();
+
+    // While the agent is being registered, nothing aborts or replaces the move.
+    assert_eq!(st.abort("m1", &mine()), Err(StageError::WrongState(MoveState::Committing)));
+    assert!(matches!(st.offer(&Offer { attempt: 2, ..offer("m1", &mine(), 100) }, 2), Err(StageError::BadOffer(_))));
+    assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Committing)));
+
+    // A restart in between leaves it reserved, and the commit can be begun again.
+    drop(st);
+    let st = Staging::open(&root, Quotas::default()).unwrap();
+    assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Committing);
+    st.begin_commit("m1", &mine(), 1).unwrap();
+
+    // A registration that failed puts it back to staged, where it may be committed again or aborted.
+    st.end_commit_failed("m1", &mine()).unwrap();
+    assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Staged);
+    st.begin_commit("m1", &mine(), 1).unwrap();
+    st.mark_committed("m1", &mine()).unwrap();
+    drop(st);
+    let st = Staging::open(&root, Quotas::default()).unwrap();
+    assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Committed, "the record says so after a restart");
+}
+
+#[test]
+fn a_verifier_that_read_one_attempt_cannot_vouch_for_the_next() {
+    let (st, _keep) = area();
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
+    // The verifier read attempt 1; meanwhile attempt 2 replaced it and received all of its chunks.
+    st.offer(&Offer { attempt: 2, ..offer("m1", &mine(), 100) }, 2).unwrap();
+    st.put_chunk("m1", &mine(), 2, 0, &sealed(0, 100, 9), 3).unwrap();
+    assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::WrongAttempt { staged: 2 }));
+    assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Receiving, "attempt 2 is not marked verified");
+    st.mark_staged("m1", &mine(), 2).unwrap();
+    assert_eq!(st.begin_commit("m1", &mine(), 1), Err(StageError::WrongAttempt { staged: 2 }));
 }
