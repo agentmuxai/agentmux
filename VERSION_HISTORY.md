@@ -1,5 +1,85 @@
 # AgentMux Version History
 
+## 0.60.49 — 2026-11-30
+
+- A floating pane has an icon in the status bar after the network indicators, in the icon and colour of the tab it has selected; clicking it brings the floater to the front
+- history: a report-only pass lists the provider session files no segment log names, with why each can or cannot be removed, behind history:sessionfilereport
+- Agent pane watermark: each agent pane shows the agent's name, large and faint in its own colour, as one repeating background image (setting agent:watermark: off, subtle or strong; default subtle; Settings > Appearance and the command palette). Spec: docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md
+- The status bar wraps onto a second row instead of dropping items, and stays there until the window is resized
+- Split the websocket incoming-frame handler into one function per frame type, with tests for the bus frames
+- Compression is no longer held off by a lab or task dev instance that keeps its shared data in a home of its own, and the status bar popover names a running build that does hold it off (its pid, when it started, where it runs from)
+- A deep link's place claims its pane's focus from the moment the pane opens: a field that focuses itself on open waits, and a check keeps new on-open focus going through it
+- history: a conversation file that ends in a torn line is migrated once it has been idle for an hour
+- Split the floating-pane redock handler into argument parsing, target placement and stack docking, with tests for its errors and answer
+- Notification sounds: the three-voice cap follows the audio clock and counts both notes of a two-note tone
+- Deep links: a link to a Kanban task marks its card and keeps the caret on the task's drawer, not in the Find box
+- History compression takes every stream (the session files imported from the provider, the sidecars) as soon as a block is behind a 1 MiB live tail, with no wait of hours
+- Deep links: the Audit row a sound or message opens is marked as a link's place and takes the caret, not the agent filter
+- Enlarging a video in an agent conversation shows its picture at once and reuses what the inline player already read
+- Deep links: Help's Customize and Set links mark the shortcut's row as a link's place and keep the caret on it, not in a search box
+- Deep links: a link to a Connectors card shows the card, opens its details on a person's click, and keeps the caret out of the filter
+- On macOS and Linux a floating pane torn from a tab is renamed like on Windows, so it gets its status bar icon and Instance row
+- The perf log reader can name a released build's slow scripts by source file, line and function, from the build's own source maps
+- A block of conversation history is compressed seconds after it leaves the live conversation: an append that puts a whole group behind the live tail wakes the compressor
+- Split the reactive register handler into its own module, one function per step, with tests for its refusals and renames
+- The page now writes a once-a-minute census line of what ran most per typing key (resize reports, sampled DOM changes, websocket messages), with the ones that run more than once per key marked
+- One reader for the typing telemetry: percentiles, stalls over 250 ms by cause, the slowest scripts, the top re-run suspects, and the before and after of two runs
+- Deep links: a link to a Memory agent marks the agent's header, and the Swarm reads its supervisor and broadcast section links
+- Split the bundle import preview into one function per section, with tests for its requirements, MCP servers, context files and name check
+- A history store that is not incremental asks for the one-time rewrite that gives free space back by itself; the next start that finds no other AgentMux running does it, so that one start takes longer (tens of seconds on a large store)
+- A stall record now says whether the wait was the page, a busy host or a slow call to the host: the host's CPU over the window and where each slow call's time went
+- The host's sampler reports this server's and the desktop host's own CPU beside the machine's, and the stall record carries their peaks
+- The history total can be broken into messages, jekts, thinking, tool calls and tool results: the srv that owns the history store counts them in the background, a file once and then only what is appended, and the usage answer carries them
+- The typing lab's default run is now the stress run: ten streaming panes, a hundred keys a second, a held key and the re-run census; the lab scripts move into the repo
+- A tab or window modal now sits above a floating pane set to Always on top: tacked floaters step under it while it is open and return when it closes
+- The history panel shows one total labelled conversation history and what it is made of (messages, jekts, thinking, tool calls, tool results); the other stores, the free-space row, the compression counts and the largest-histories list are gone from the panel and the Audit Storage section
+- Split the create-agent-from-template core into name, template and clone steps, with direct tests for what the clone keeps and resets
+- The perf reader tallies the stall records by side (page, busy host, slow call to the host) and the host load around them, and compares them between two runs
+- A nightly report-only job runs the typing stress scenario on the latest Windows portable and writes the count of frames over 250 ms to its summary
+- The status bar, the Swarm and Kanban buttons, Settings and Help keys, the palette's Settings and Toolchain entries and two pane buttons now open their view through the one deep-link resolver
+- A task link, a held task chip and the palette's Conversations entry open their place through the deep-link resolver, as every other link does.
+- Split the floating pane open into cap check, block creation, tear-off and broadcast steps, with tests for the new workspace, an unknown tab and a window-less workspace
+- The status bar's last sound and the Messages panel's Open in Audit open their Audit row by a deep link, through the resolver.
+- The Vault's Answer button and the status bar's Vault row open the waiting request by a deep link, agentmux://vault/waiting/<id>, through the resolver.
+- The Jobs list's Open graph and a drone made from a template open the drone's graph by a deep link, agentmux://drone/graph/<id>, through the resolver.
+- The nightly typing stress summary counts only the phases whose panes were busy enough, so the held-key phase no longer voids the whole run
+- A reload or crash with a modal open no longer leaves Always on top floaters under the window
+- Split the pane-shell attach into its connection check, resync and exited-shell steps, with tests for its refusals and pointer clearing
+- A message the person types reaches the agent marked as theirs ([USER:FROM=user TS=...]), so a harness label around queued text no longer hides who sent it. Spec: docs/specs/SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md
+- The command palette's entries for Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files come from the deep-link registry: each reads Open <name> in the Open group, with the registry's icon.
+- The docs screenshot tool works with the current UI: its selectors, the demo widgets file location and the WebGL terminal note
+- Another agent's Kanban action on a task (start, send back, answer, reassign) reaches the target agent under a [KANBAN:FROM=<agent> BY=agent] mark that no message body can forge.
+- A flaky server test that read the transcript withhold registry while another test rebuilt it no longer fails
+- ci: the PR Ubuntu job's first nextest attempt gets 40 minutes (a healthy run is about 33), and the step and job limits follow, so PR runs stop being ended and rerun
+- srv takes a deep link another program hands to AgentMux (POST /api/v1/host/deeplink_open, the host only) by the operating system's rules: no file or folder, no place in a private view, five a minute, each recorded in the Audit.
+- A link from another program opens its pane without taking focus, and a Memory, Vault or Audit pane it reuses with nothing selected
+- A link to agentmux:// that another program opens reaches the running app, in the window used last
+- Take curve25519-dalek 5.1.0 (the AVX-512 scalar multiplication fix) and list the 4.1.3 copy in the advisory ignores
+- A Desktop request for several apps no longer reports another agent's answer in the call's note, and a second window of an app already asked for in the call is counted in that call's note
+- A Kanban card's drawer shows the tokens its task used: the total, the kinds and what is not counted (waits for the server's counts)
+- Pin a pane to its window: the server keeps the pin list, a hidden pin shelf tab holds the pinned panes, and pin and unpin move a pane without closing a tab
+- feat(srv): one shared usage_of parser for provider token usage, read by the Audit, the context meter and the translator (#48385 PR 1; adds docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md)
+- The nightly tag detector accepts a bump-form release title only up to an optional PR number, and the stable-build guard accepts a release title with an agent prefix
+- An agent can be saved as a portable archive file with Agents export: its definition, Personal Memory and conversation, signed by this computer (the first step of moving an agent to another computer)
+- ci: the release's Ubuntu full-suite job gets limits sized from its measured run time (first attempt 40 minutes, step 57, job 65)
+- ci: a PR run builds the core and the server layer once, not three times (the staged builds were thrown away by the last one)
+- A link from another program that reuses a Vault pane no longer leaves a request marked in its Requests list
+- feat(srv): a per-task token ledger (db_work_spend), counted per call at transcript append for Claude, and an optional tokens tally on the Kanban card (#48385 PR 2)
+- A pane can be pinned to its window: a thumbtack in the pane header, the pane menu and the command palette keep it on screen in every tab, in a band along one edge; unpinning leaves it in the tab you are on
+- agentmux:// links clicked in a browser, a mail or a chat open in AgentMux on Windows and Linux
+- agentmux:// links clicked in a browser, a mail or a chat open in AgentMux on macOS
+- feat(srv): the token ledger counts a call by the task it names or its leader holds, keeps the rest as per-agent daily overhead, and keeps each counted call durably (#48385 PR 3a)
+- Agents import: an agent saved with Agents export can be placed on this computer from the file, as a move or a copy, with its history and memory (#48546, step B)
+- An agent can pin and unpin a pane with Pane pin and Pane unpin, and Pane whoami and Pane layout know a pinned pane: whoami says pinned and names the tab that is showing, layout lists the pinned panes under the window, and opening next to a pinned pane lands in the tab that is showing
+- Token analysis: calls of a host Codex agent are counted per Kanban task from its session file, and a worker's call that names a task moves to it
+- A deep link can name the computer its place is on (host=); AgentMux says where it is and opens nothing for another computer
+- A link a person clicks that AgentMux refuses now says why, and what would work
+- Typing in a pane pinned to the window stays in that pane, and the split shortcuts do nothing on a pinned pane
+- A deep link to a view AgentMux Web or Mobile lacks says so and what would work; every view of this build is on the web
+- Token analysis: each counted call carries what made it (the message's stamped origin, the tool whose result it follows, a compaction, a subagent)
+- agentmux setup is easier to read, asks to open AgentMux in your browser, keeps secrets in the keychain by default where there is one, and offers to fix a folder another account can change; the install makes its own folder private
+- Token analysis per task: the weight of each tool's answers, the waste counts (rework, CI, outside review rounds, repeated reads, compactions) and the cause of a prompt srv wrote
+
 ## 0.60.48 — 2026-11-29
 
 - Deep links: a place link an agent writes in a reply opens that place, and shows where it really goes when its words say otherwise
