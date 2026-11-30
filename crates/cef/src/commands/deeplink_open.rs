@@ -17,11 +17,34 @@ pub(crate) const OPEN_LINK_ENV: &str = "AGENTMUX_OPEN_LINK";
 /// Longer than any link the registry makes; srv's parser refuses what isn't a link.
 const MAX_LINK: usize = 4096;
 
-/// `raw` as a link to hand over: `agentmux://`, at most [`MAX_LINK`] bytes, no control characters.
-pub(crate) fn link_of(raw: &str) -> Option<&str> {
+/// The scheme, as srv's parser takes it.
+const SCHEME: &str = "agentmux://";
+
+/// `raw` as a link to hand over: `agentmux://`, at most [`MAX_LINK`] bytes, no control characters. A scheme is
+/// case-insensitive (RFC 3986), so `AGENTMUX://` is the same link, given to srv in lower case.
+pub(crate) fn link_of(raw: &str) -> Option<String> {
     let raw = raw.trim();
-    let scheme = raw.get(..11).is_some_and(|s| s.eq_ignore_ascii_case("agentmux://"));
-    (scheme && raw.len() <= MAX_LINK && !raw.chars().any(char::is_control)).then_some(raw)
+    let rest = raw.get(..SCHEME.len()).filter(|s| s.eq_ignore_ascii_case(SCHEME)).map(|_| &raw[SCHEME.len()..])?;
+    (raw.len() <= MAX_LINK && !raw.chars().any(char::is_control)).then(|| format!("{SCHEME}{rest}"))
+}
+
+/// Moves the link the launcher started this host with out of its environment, before it starts anything, so no
+/// process it starts (a pane's shell, an agent) inherits it. Called first thing in `run`.
+pub fn stash_launch_link() {
+    agentmux_common::secret_env::stash(&[OPEN_LINK_ENV]);
+}
+
+/// Registers this host with srv (`host_ipc.Register`), then hands over the deep link the launcher started it with,
+/// if any: srv checks a link's sender by the token just registered. Off the UI thread.
+pub fn register_with_srv(app_state: &Arc<AppState>, runtime: &tokio::runtime::Runtime, ipc_port: u16) {
+    let web_endpoint = app_state.backend_endpoints.lock().web_endpoint.clone();
+    let auth_key = app_state.auth_key.lock().clone();
+    let host_reg_secret = app_state.host_reg_secret.lock().clone();
+    let state = app_state.clone();
+    runtime.spawn_blocking(move || {
+        crate::client::register_ipc_with_backend(&web_endpoint, &auth_key, ipc_port, &state.ipc_token, &host_reg_secret);
+        hand_over_launch_link(&state);
+    });
 }
 
 /// How long a link waits for a window that is starting to tell srv who it is.
@@ -31,7 +54,7 @@ const WINDOW_START_WAIT: std::time::Duration = std::time::Duration::from_secs(30
 /// once (that launcher waits for the answer to exit) and hands the link over in the background. With no window open
 /// (the app runs in the tray), it opens one and gives the link to it once it has started.
 pub fn open_link(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let link = args.get("link").and_then(|v| v.as_str()).and_then(link_of).ok_or("open_link takes an agentmux:// link")?.to_string();
+    let link = args.get("link").and_then(|v| v.as_str()).and_then(link_of).ok_or("open_link takes an agentmux:// link")?;
     let starting = state.shadow_backend_window_ids.lock().is_empty();
     if starting {
         crate::commands::window::open_new_window(state, &serde_json::Value::Null)?;
@@ -47,9 +70,9 @@ pub fn open_link(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serd
 
 /// The link the launcher started this host with, if any: handed over once srv holds this host's registration (its
 /// guard checks the host's token), to the first window once it has started. Blocking.
-pub(crate) fn hand_over_launch_link(state: &Arc<AppState>) {
-    if let Some(link) = std::env::var(OPEN_LINK_ENV).ok().as_deref().and_then(link_of) {
-        hand_over(state, link, started_window(state).as_deref());
+fn hand_over_launch_link(state: &Arc<AppState>) {
+    if let Some(link) = agentmux_common::secret_env::take(OPEN_LINK_ENV).as_deref().and_then(link_of) {
+        hand_over(state, &link, started_window(state).as_deref());
     }
 }
 
@@ -101,8 +124,9 @@ mod tests {
 
     #[test]
     fn only_an_agentmux_link_is_handed_over() {
-        assert_eq!(link_of("agentmux://settings/recording"), Some("agentmux://settings/recording"));
-        assert_eq!(link_of("  AgentMux://help \n"), Some("AgentMux://help"));
+        assert_eq!(link_of("agentmux://settings/recording").as_deref(), Some("agentmux://settings/recording"));
+        assert_eq!(link_of("  AgentMux://help \n").as_deref(), Some("agentmux://help"));
+        assert_eq!(link_of("AGENTMUX://Task/12").as_deref(), Some("agentmux://Task/12"), "only the scheme is lowered");
         for raw in ["https://example.com", "agentmux:/settings", "agentmux", "", "--background", "agentmux://a\u{7}b"] {
             assert_eq!(link_of(raw), None, "{raw:?}");
         }

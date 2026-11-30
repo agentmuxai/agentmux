@@ -227,19 +227,6 @@ fn publish_discovery_file(app_state: &state::AppState, ipc_port: u16, is_dev: bo
     }
 }
 
-/// Registers this host with srv (`host_ipc.Register`), then hands over the deep link the launcher started it with,
-/// if any: srv checks a link's sender by the token just registered. Off the UI thread.
-fn register_with_srv(app_state: &Arc<state::AppState>, runtime: &tokio::runtime::Runtime, ipc_port: u16) {
-    let web_endpoint = app_state.backend_endpoints.lock().web_endpoint.clone();
-    let auth_key = app_state.auth_key.lock().clone();
-    let host_reg_secret = app_state.host_reg_secret.lock().clone();
-    let state = app_state.clone();
-    runtime.spawn_blocking(move || {
-        client::register_ipc_with_backend(&web_endpoint, &auth_key, ipc_port, &state.ipc_token, &host_reg_secret);
-        commands::deeplink_open::hand_over_launch_link(&state);
-    });
-}
-
 /// Run the AgentMux host.
 ///
 /// `windows_sandbox_info` is the `cef_sandbox_info_t *` created by
@@ -247,6 +234,7 @@ fn register_with_srv(app_state: &Arc<state::AppState>, runtime: &tokio::runtime:
 /// `null_mut()` on all other platforms / sandbox-off builds.
 pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     agentmux_common::secret_env::stash_startup_secrets(); // first: no child inherits them
+    commands::deeplink_open::stash_launch_link(); // nor the link the launcher started it with
     agentmux_common::tls_provider::install_ring_provider(); // reqwest 0.13 builds no client without it
     // Internal self-probe mode (Linux userns-sandbox detection) — must be
     // the very first check in this function, before anything else: a
@@ -994,7 +982,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     // the UI thread via spawn_blocking (raw-TCP, synchronous, same as
     // every other client::helpers call) so a slow/unreachable srv can't
     // stall startup.
-    register_with_srv(&app_state, &runtime, ipc_port);
+    commands::deeplink_open::register_with_srv(&app_state, &runtime, ipc_port);
 
     // Create the App handler with state.
     let mut cef_app = app::AgentMuxApp::new(app_state.clone(), ipc_port);

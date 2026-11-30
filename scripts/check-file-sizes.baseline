@@ -6,7 +6,7 @@
 1962 crates/cef/src/client/lifecycle.rs
 1519 crates/cef/src/commands/cli_login.rs
 2213 crates/cef/src/commands/window_pool.rs
-1515 crates/cef/src/lib.rs
+1508 crates/cef/src/lib.rs
 1606 crates/cef/src/state/mod.rs
 2033 crates/cef/src/ui_tasks/window.rs
 1848 crates/common/src/jekt_sign.rs

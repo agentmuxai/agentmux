@@ -34,6 +34,42 @@ export interface BridgeDeps {
     answer(requestId: string, outcome: DeepLinkOutcome): Promise<void>;
     /** The opens srv still holds (it keeps the last few): those sent before this window was listening. */
     held?(): Promise<DeepLinkOpenEvent[]>;
+    /** The requests this window carried out, kept across a reload (srv still holds them then). */
+    handled?(): Handled;
+}
+
+/** The requests a window carried out. */
+export type Handled = Pick<Set<string>, "has" | "add">;
+
+/** More than srv holds (`HELD_OPENS`), so a reload never carries out one it holds again. */
+const HANDLED_KEEP = 50;
+
+/**
+ * The requests this window carried out, kept in `storage` (the window's session storage, which a reload keeps and
+ * another window doesn't share): the newest {@link HANDLED_KEEP}. Kept in memory only when storage fails.
+ */
+export function storedHandled(storage: Pick<Storage, "getItem" | "setItem"> | undefined, key = "deeplink:handled"): Handled {
+    let ids: string[] = [];
+    try {
+        const raw: unknown = JSON.parse(storage?.getItem(key) ?? "[]");
+        if (Array.isArray(raw)) ids = raw.filter((id): id is string => typeof id === "string");
+    } catch {
+        // Unreadable: start empty.
+    }
+    const set = new Set(ids);
+    return {
+        has: (id) => set.has(id),
+        add(id) {
+            set.add(id);
+            ids = [...ids.filter((x) => x !== id), id].slice(-HANDLED_KEEP);
+            try {
+                storage?.setItem(key, JSON.stringify(ids));
+            } catch {
+                // Full or blocked: this window still remembers it until it reloads.
+            }
+            return set;
+        },
+    };
 }
 
 /** srv's target, as the executor names it: srv resolved a tab or a window target into `tab_id` already. */
@@ -65,7 +101,7 @@ export function wireOutcome(out: OpenOutcome): DeepLinkOutcome {
 }
 
 /** Carries `ev` out when it is this window's, and answers srv. Each request is carried out once. */
-export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Set<string>): Promise<void> {
+export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Handled): Promise<void> {
     if (seen.has(ev.request_id) || !isMine(ev, deps)) return;
     seen.add(ev.request_id);
     let out: OpenOutcome;
@@ -89,8 +125,8 @@ const HELD_OPENS = 10;
 export function startDeepLinkOpens(deps?: BridgeDeps): void {
     if (started) return;
     started = true;
-    const seen = new Set<string>();
     const d = deps ?? windowBridgeDeps();
+    const seen = d.handled?.() ?? new Set<string>();
     onMuxEvent(WpsEvent.DeepLinkOpen, (ev: DeepLinkOpenEvent) => void carryOut(ev, d, seen));
     // An open sent while the app was starting (a link that started AgentMux, an agent's open at start-up) came before
     // this window listened: srv holds it until it expires, and `carryOut` takes it once, if it is still this window's.
@@ -112,6 +148,7 @@ function windowBridgeDeps(): BridgeDeps {
         },
         lastUsed: () => typeof document !== "undefined" && document.hasFocus(),
         held: () => readMuxEventHistory(WpsEvent.DeepLinkOpen, "", HELD_OPENS),
+        handled: () => storedHandled(typeof sessionStorage === "undefined" ? undefined : sessionStorage),
         async open(req) {
             const { handleAgentOpen } = await import("./open");
             return handleAgentOpen({ link: req.link, target: req.target, source: { kind: "agent", agentId: req.agentId, pane: req.pane, requestId: req.requestId }, requestId: req.requestId });
