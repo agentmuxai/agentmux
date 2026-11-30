@@ -25,6 +25,8 @@ const activeLayoutModel = {
 };
 // Window tabs' own layout models, by tab id (a tab shown ahead of the commit).
 let shownTabModels: Record<string, typeof activeLayoutModel> = {};
+// The window's pin shelf tab, when something is pinned.
+let pinShelfTabId = "";
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => activeLayoutModel,
     getLayoutModelForTabById: (tabId: string) => shownTabModels[tabId],
@@ -40,7 +42,7 @@ vi.mock("@/app/store/tab-reveal", () => ({
     gatingNodeIds: () => gatingNodeIds(),
 }));
 vi.mock("@/app/store/global", () => ({
-    atoms: { activeTabId: () => activeTabId() },
+    atoms: { activeTabId: () => activeTabId(), workspace: () => ({ pinshelftabid: pinShelfTabId }) },
 }));
 vi.mock("@/app/store/block-component-models", () => ({
     blockComponentModelMap: { get: (blockId: string) => bcmForBlockId[blockId] },
@@ -94,6 +96,7 @@ describe("focusManager", () => {
         focusedNode = { id: "node-1", data: { blockId: "block-1" } };
         caretInBlock = null;
         shownTabModels = {};
+        pinShelfTabId = "";
         caretOutsidePanes = false;
         overlayOver = null;
         frames = [];
@@ -120,6 +123,21 @@ describe("focusManager", () => {
             focusManager.refocusNode();
             expect(focusNode).toHaveBeenCalledWith("node-1");
             expect(giveFocus).toHaveBeenCalledTimes(1);
+        });
+
+        it("follows the selection of the pin band when the caret is in the band, not the showing tab's", () => {
+            pinShelfTabId = "shelf";
+            shownTabModels = { shelf: { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel };
+            const bandGive = vi.fn(() => true);
+            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
+            document.body.innerHTML = '<div data-pin-band><input id="in-band" /></div>';
+            (document.getElementById("in-band") as HTMLInputElement).focus();
+
+            focusManager.refocusNode();
+
+            expect(focusNode).toHaveBeenCalledWith("band-node");
+            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(giveFocus).not.toHaveBeenCalled();
         });
 
         it("falls back to the dummy-focus element when giveFocus() fails", () => {

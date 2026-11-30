@@ -31,6 +31,14 @@ const DELIBERATE_PRESS_MS = 300;
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
 
+/** The layout whose selected pane the caret follows: the pin band's (the pin shelf tab's) when the caret is in the band,
+ *  else the showing tab's. A pane pinned to the window is selected in the shelf's layout, not the tab's. */
+function caretLayoutModel() {
+    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
+    const inBand = shelfTabId && document.activeElement?.closest?.("[data-pin-band]") != null;
+    return (inBand && getLayoutModelForTabById(shelfTabId)) || getLayoutModelForStaticTab();
+}
+
 class FocusManager {
     /** Reactive accessor — returns the currently focused blockId (or null). */
     get blockFocusAtom(): () => string | null {
@@ -69,7 +77,7 @@ class FocusManager {
         // Never steal the caret from an open modal (command palette,
         // settings, etc.) — see SPEC_PANE_SELECT_AUTOFOCUS_2026_09_22.md §5.
         if (modalsModel.hasOpenModals()) return;
-        const layoutModel = getLayoutModelForStaticTab();
+        const layoutModel = caretLayoutModel();
         const lnode = layoutModel?.focusedNode?.();
         if (lnode == null || lnode.data?.blockId == null) return;
         layoutModel.focusNode(lnode.id);

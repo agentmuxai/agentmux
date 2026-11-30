@@ -10,12 +10,12 @@ import { getLayoutModelForStaticTab, peekLayoutModelForTab } from "@/layout/lib/
 
 /** Whether keyboard focus is inside the pin band. */
 function focusInBand(): boolean {
-    return document.activeElement?.closest("[data-pin-band]") != null;
+    return typeof document !== "undefined" && document.activeElement?.closest("[data-pin-band]") != null;
 }
 
 /** The pin shelf's layout model when keyboard focus is in the pin band, else undefined. */
 export function bandLayoutModelInFocus(): ReturnType<typeof getLayoutModelForStaticTab> | undefined {
-    const shelfTabId = atoms.workspace()?.pinshelftabid;
+    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
     return shelfTabId && focusInBand() ? peekLayoutModelForTab(shelfTabId) : undefined;
 }
 
