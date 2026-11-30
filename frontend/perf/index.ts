@@ -15,6 +15,7 @@
  */
 
 import { startAllObservers } from "./observers";
+import { flightRecorder } from "./flight-recorder";
 import { perfStore } from "./store";
 
 export { markStart, markEnd, timeBlock, timeAsync } from "./marks";
@@ -82,6 +83,7 @@ export function ipcSplit(durationMs: number, host: HostCallTiming): string {
 export function recordIpcRoundtrip(command: string, durationMs: number, host?: HostCallTiming): void {
     if (PERF_IPC_BLOCKLIST.has(command)) return;
     perfStore.recordIpc(command, durationMs);
+    flightRecorder()?.ipc(command, durationMs);
     // A lab's probe (scripts/perf): a script that has put an array on the window gets every roundtrip.
     // No window under node (this module's own tests run there).
     if (typeof window !== "undefined") window.__agentmuxIpcProbe?.push({ command, durationMs, at: performance.now(), host });

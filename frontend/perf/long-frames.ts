@@ -45,7 +45,7 @@ export interface LongFrameScript {
 const ms = (n: number): string => `${Math.round(n)}ms`;
 const fileOf = (url: string): string => url.split(/[?#]/)[0].split("/").pop() ?? "";
 
-function describeScript(s: LongFrameScript): string {
+export function describeScript(s: LongFrameScript): string {
     const who = [s.invokerType, s.invoker].filter(Boolean).join(" ");
     const where = s.sourceURL
         ? ` @ ${fileOf(s.sourceURL)}${s.sourceCharPosition != null && s.sourceCharPosition >= 0 ? `:${s.sourceCharPosition}` : ""}`
