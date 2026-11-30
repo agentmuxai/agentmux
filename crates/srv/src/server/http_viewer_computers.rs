@@ -87,6 +87,54 @@ pub(crate) fn admit(state: &AppState, device_id: &str, path: &str) -> Option<Res
     None
 }
 
+fn refuse(status: StatusCode, reason: &str, error: &str) -> Option<Response> {
+    Some((status, Json(json!({ "error": error, "reason": reason }))).into_response())
+}
+
+/// The answer, when a feed open of the paired device `device_id` for `path` is not signed as a computer's must be
+/// (§3: `signing::open_signed_text`, by the key the computer paired with, over this computer's certificate
+/// fingerprint, fresh, and with a nonce it hasn't used). A phone's open needs no signature, as before.
+pub(crate) fn refuse_unsigned_open(state: &AppState, device_id: &str, path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
+    use crate::backend::viewer::signing::{self, DeviceKey};
+    let device = match state.mstore.viewer_device_get(device_id) {
+        Ok(Some(device)) => device,
+        Ok(None) => return refuse(StatusCode::UNAUTHORIZED, "revoked", "this device is no longer paired"),
+        Err(_) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "", "the paired device could not be read; try again"),
+    };
+    if device.kind != DeviceKind::Computer {
+        return None;
+    }
+    let Ok(key) = DeviceKey::parse(&device.device_key) else {
+        return refuse(StatusCode::FORBIDDEN, "pair_again", "this computer paired without a key: pair it again");
+    };
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
+    let (Some(timestamp), Some(nonce), Some(signature)) =
+        (header(signing::TIMESTAMP_HEADER), header(signing::NONCE_HEADER), header(signing::SIGNATURE_HEADER))
+    else {
+        return refuse(StatusCode::FORBIDDEN, "bad_signature", "a computer's feed open must be signed");
+    };
+    let (Ok(timestamp_ms), true) = (timestamp.parse::<i64>(), signing::nonce_shape_ok(nonce)) else {
+        return refuse(StatusCode::FORBIDDEN, "bad_signature", "the signing time or the nonce is malformed");
+    };
+    let Ok(tls) = state.viewer.tls() else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "", "this computer's certificate is not ready");
+    };
+    let signed = signing::open_signed_text("GET", path, timestamp_ms, nonce, &tls.fingerprint);
+    if !key.verifies(signed.as_bytes(), signature) {
+        tracing::warn!(device = %device_id, "viewer feed: a computer's open did not verify");
+        return refuse(StatusCode::FORBIDDEN, "bad_signature", "the signature does not verify");
+    }
+    let now = agentmux_common::time::now_ms();
+    if !signing::fresh(timestamp_ms, now) {
+        return refuse(StatusCode::FORBIDDEN, "stale_timestamp", "the two computers' clocks differ by more than a minute");
+    }
+    if !state.viewer.nonces.lock().first_use(device_id, nonce, now) {
+        tracing::warn!(device = %device_id, "viewer feed: a computer's open was replayed");
+        return refuse(StatusCode::FORBIDDEN, "replayed", "this signed open was already used");
+    }
+    None
+}
+
 /// The answer to a computer while computers are not allowed.
 pub(crate) fn refused() -> Response {
     (
