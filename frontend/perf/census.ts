@@ -1,0 +1,183 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The re-run census, always on and cheap: how often the page's hot things ran in the last minute, per typing key.
+ *
+ * The typing probe says that keys were slow and the long-frame lines say which script was slow; neither says how
+ * often something ran. Code that is cheap but runs ten times per key is invisible to both. Once a minute, when keys were
+ * typed, one `[perf] census` line lists the ten things that ran the most, each as a count and a count per key, and marks
+ * with SUSPECT any that ran more than once per key for each pane open.
+ *
+ * What is counted, and what it costs:
+ * - resize reports (`ro`): every ResizeObserver entry, by its target's element class. A counter bump per entry.
+ * - DOM changes (`mut`): nodes added and removed, by the changed element's class and kind of change. Counted only for the
+ *   first few seconds of each minute (the sample), because a page-wide mutation observer for the whole minute would tax every write; the
+ *   line says so and divides by the keys typed in the sample.
+ * - named counts (`count()`): the page's own hot paths say so, one bump each (a websocket message handled).
+ * It never records text, ids, titles, paths or attribute values: only element tag names and class names.
+ */
+
+const PERF_LOG_PREFIX = "[perf]";
+export const CENSUS_WINDOW_MS = 60_000;
+/** How long of each window the DOM changes are counted. */
+export const MUTATION_SAMPLE_MS = 5_000;
+/** The things a line lists. */
+export const TOP = 10;
+/** The most distinct names held in a window; more are counted together as `other`. */
+const MAX_NAMES = 512;
+const LABEL_MAX = 48;
+
+export interface Census {
+    /** One more `n` of `name` in `group`. */
+    count(group: string, name: string, n?: number): void;
+    /** A typing key was pressed. */
+    key(): void;
+    /** Whether DOM changes are being counted now (so the keys typed meanwhile are known). */
+    sampling(on: boolean): void;
+    /** The window's line, or null when no key was typed; starts the next window. */
+    flush(panes: number): string | null;
+}
+
+/** An element as the census names it: its tag and first class. Never an id, text or attribute value. */
+export function labelOf(node: Node | null): string {
+    if (!node) return "?";
+    if (node.nodeType === 9) return "#document";
+    if (node.nodeType !== 1) return node.parentNode ? `#text in ${labelOf(node.parentNode)}` : "#text";
+    const el = node as Element;
+    const first = el.classList && el.classList.length > 0 ? el.classList[0] : "";
+    return (first ? `${el.localName}.${first}` : el.localName).slice(0, LABEL_MAX);
+}
+
+interface Row {
+    group: string;
+    name: string;
+    n: number;
+}
+
+/** The census line for a window: the `TOP` rows by count. `keys` and `sampledKeys` are the keys typed in the window and in the sample. */
+export function formatCensus(rows: readonly Row[], keys: number, sampledKeys: number, panes: number, sampled: boolean): string {
+    const top = [...rows].sort((a, b) => b.n - a.n).slice(0, TOP);
+    const perPane = Math.max(1, panes);
+    const parts = top.map((r) => {
+        const k = r.group === "mut" ? sampledKeys : keys;
+        const rate = k > 0 ? r.n / k : 0;
+        const suspect = k > 0 && rate / perPane > 1 ? "SUSPECT " : "";
+        return `${suspect}${r.group} ${r.name} ${r.n} (${k > 0 ? rate.toFixed(2) : "-"}/key)`;
+    });
+    const note = sampled ? ` mut-sample=${MUTATION_SAMPLE_MS / 1000}s keys-in-sample=${sampledKeys}` : "";
+    return `${PERF_LOG_PREFIX} census window=${CENSUS_WINDOW_MS / 1000}s keys=${keys} panes=${panes}${note}: ${parts.join(" | ") || "nothing counted"}`;
+}
+
+export function createCensus(): Census {
+    let counts = new Map<string, Row>();
+    let keys = 0;
+    let sampledKeys = 0;
+    let inSample = false;
+    let sampled = false;
+    return {
+        count(group, name, n = 1) {
+            const id = `${group}\u0000${name}`;
+            let row = counts.get(id);
+            if (!row) {
+                if (counts.size >= MAX_NAMES) {
+                    const other = `${group}\u0000other`;
+                    row = counts.get(other) ?? { group, name: "other", n: 0 };
+                    counts.set(other, row);
+                } else {
+                    row = { group, name, n: 0 };
+                    counts.set(id, row);
+                }
+            }
+            row.n += n;
+            if (group === "mut") sampled = true;
+        },
+        key() {
+            keys++;
+            if (inSample) sampledKeys++;
+        },
+        sampling(on) {
+            inSample = on;
+        },
+        flush(panes) {
+            const line = keys > 0 ? formatCensus([...counts.values()], keys, sampledKeys, panes, sampled) : null;
+            counts = new Map();
+            keys = 0;
+            sampledKeys = 0;
+            sampled = false;
+            return line;
+        },
+    };
+}
+
+let active: Census | null = null;
+/** The page's census, or null before it starts (and under node). */
+export function census(): Census | null {
+    return active;
+}
+
+/** Counts every resize report by target class; the callback still gets exactly what it would have. Returns how to undo it. */
+function countResizeReports(c: Census): () => void {
+    const Native = typeof window !== "undefined" ? window.ResizeObserver : undefined;
+    if (!Native) return () => {};
+    class Counting extends Native {
+        constructor(callback: ResizeObserverCallback) {
+            super((entries, observer) => {
+                for (let i = 0; i < entries.length; i++) c.count("ro", labelOf(entries[i].target));
+                callback(entries, observer);
+            });
+        }
+    }
+    window.ResizeObserver = Counting;
+    return () => {
+        window.ResizeObserver = Native;
+    };
+}
+
+/** Counts the DOM changes of the first `MUTATION_SAMPLE_MS` of each window. Returns how to stop it. */
+function sampleMutations(c: Census): () => void {
+    if (typeof MutationObserver === "undefined" || typeof document === "undefined") return () => {};
+    const take = (records: MutationRecord[]): void => {
+        for (let i = 0; i < records.length; i++) {
+            const r = records[i];
+            const n = r.type === "childList" ? r.addedNodes.length + r.removedNodes.length : 1;
+            if (n > 0) c.count("mut", `${r.type} ${labelOf(r.target)}`, n);
+        }
+    };
+    const observer = new MutationObserver(take);
+    let ending: ReturnType<typeof setTimeout> | undefined;
+    const begin = (): void => {
+        observer.observe(document.documentElement, { childList: true, attributes: true, characterData: true, subtree: true });
+        c.sampling(true);
+        ending = setTimeout(() => {
+            take(observer.takeRecords());
+            observer.disconnect();
+            c.sampling(false);
+        }, MUTATION_SAMPLE_MS);
+    };
+    begin();
+    const timer = setInterval(begin, CENSUS_WINDOW_MS);
+    return () => {
+        clearInterval(timer);
+        clearTimeout(ending);
+        observer.disconnect();
+        c.sampling(false);
+    };
+}
+
+/** Starts the census on the page: the counters and a once-a-minute line. Returns how to stop it; null when there is no page. */
+export function startCensus(): (() => void) | null {
+    if (typeof document === "undefined" || typeof window === "undefined") return null;
+    const c = createCensus();
+    active = c;
+    const stops = [countResizeReports(c), sampleMutations(c)];
+    const timer = setInterval(() => {
+        const line = c.flush(document.querySelectorAll('[data-role="pane"]').length);
+        if (line) console.warn(line);
+    }, CENSUS_WINDOW_MS);
+    return () => {
+        clearInterval(timer);
+        for (const s of stops) s();
+        if (active === c) active = null;
+    };
+}
