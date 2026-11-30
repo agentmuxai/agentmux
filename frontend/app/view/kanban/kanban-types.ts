@@ -108,6 +108,33 @@ export interface KanbanPrRollup {
     waits_more?: number;
 }
 
+/** What srv counted for a card (`tokens`): token counts only, never a message or a value; the UI never recomputes them.
+ *  Absent from an older srv. `calls` 0 means srv counts for this task and has seen no spend yet. */
+export interface KanbanCardTokens {
+    /** The sum of the five buckets below, up to `closed_at` once the task is released. */
+    total: number;
+    fresh_input: number;
+    cache_read: number;
+    cache_write: number;
+    output: number;
+    /** Where the provider reports thinking apart from output; absent otherwise. */
+    thinking?: number;
+    /** `cache_read / (cache_read + cache_write + fresh_input)`, 0 to 1; null when nothing was read. */
+    cache_hit: number | null;
+    /** API calls counted. */
+    calls: number;
+    /** The tally is final: the task was released and its figure no longer moves. */
+    final: boolean;
+    /** Tokens counted after release, shown as a separate line; absent when none. */
+    after_release?: number;
+    /** The agents on this task whose provider reports no usage to srv: their share is not measured, not zero. */
+    not_measured?: string[];
+    /** Some counted calls come from a version known to under-report: the total is a lower bound. */
+    lower_bound?: boolean;
+    /** Review rounds by a reviewer that runs outside AgentMux, whose tokens are not counted. */
+    outside_review_rounds?: number;
+}
+
 export interface KanbanCardFields {
     /** Its number on its board. */
     num: number;
@@ -140,6 +167,8 @@ export interface KanbanCardFields {
     /** Every pull request it lists, newest first, and what they add up to (absent from an older srv). */
     prs?: KanbanCardPr[];
     pr_rollup?: KanbanPrRollup;
+    /** The tokens srv counted for it (absent from an older srv). */
+    tokens?: KanbanCardTokens;
     /** The path of the spec or report it wrote (`links.doc`), empty when none. */
     doc?: string;
     /** The files it carries and the UI-change flag (absent from an older srv). */

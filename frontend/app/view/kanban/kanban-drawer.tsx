@@ -19,6 +19,7 @@ import { moveEntries } from "./kanban-board-picker";
 import { refOf } from "./kanban-boards";
 import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
+import { DrawerTokens } from "./kanban-tokens";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
 import { agentStateWords, AgentChip } from "./kanban-card";
@@ -287,6 +288,7 @@ function DrawerFacts(props: { m: DrawerState }): JSX.Element {
                 )}
             </Show>
             <DrawerPrs card={t().card} now={m.props.now} act={m.prAct} />
+            <DrawerTokens card={t().card} />
         </div>
     );
 }

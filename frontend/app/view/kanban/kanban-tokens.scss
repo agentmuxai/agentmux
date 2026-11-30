@@ -1,0 +1,37 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The drawer's token line (kanban-tokens.tsx).
+
+.kanban-tokens {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: 12px;
+}
+
+.kanban-tokens__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.kanban-tokens__total {
+    color: var(--main-text-color);
+    font-weight: 600;
+}
+
+.kanban-tokens__kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    color: var(--secondary-text-color);
+}
+
+.kanban-tokens__final,
+.kanban-tokens__hit,
+.kanban-tokens__note {
+    color: var(--secondary-text-color);
+}
