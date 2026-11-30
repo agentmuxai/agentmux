@@ -244,6 +244,9 @@ export const cefWindows: WindowHostApi = {
     setFloatingAlwaysOnTop: async (windowLabel, blockId, on) => {
         await invokeCommand("set_floating_always_on_top", { label: windowLabel, block_id: blockId, on });
     },
+    setModalOpen: async (windowLabel, open) => {
+        await invokeCommand("set_modal_open", { label: windowLabel, open });
+    },
     getFloatingRedockTarget: (windowLabel) =>
         invokeCommand<{ block_id?: string; dir?: number }>("get_floating_redock_target", { window_label: windowLabel }),
     updateFloatingRedockHover: (args) =>
