@@ -7,6 +7,7 @@
  * motion policy to remove. A person's own open also moves focus to the place; an agent's never does.
  */
 
+import { holdPaneFocus } from "./link-focus";
 import "./place-mark.scss";
 
 const PLACE_MARK_MS = 3000;
@@ -23,6 +24,8 @@ export function markPlace(el: HTMLElement, opts: { focus?: boolean } = {}): void
         el,
         setTimeout(() => el.classList.remove(PLACE_MARK_CLASS), PLACE_MARK_MS)
     );
+    // Whoever focuses the pane while the place is marked focuses the place, not the pane's filter (link-focus.ts).
+    holdPaneFocus(el, PLACE_MARK_MS);
     if (opts.focus) {
         if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
         el.focus({ preventScroll: true });
