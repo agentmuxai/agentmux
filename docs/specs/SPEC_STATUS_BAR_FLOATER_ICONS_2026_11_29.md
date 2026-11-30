@@ -1,6 +1,6 @@
 # Spec: Status bar icons for floating panes
 
-Task #48847 (build #48848). Author: Jory@narko. Written against origin/main `2a265089` (2026-11-29). Status: draft for the person's OK.
+**Status:** active. Approved by the operator; built in PR 8583 (task #48848, spec #48847). Author: Jory@narko. Written against origin/main `2a265089` (2026-11-29).
 
 ## Requirement
 
