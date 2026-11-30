@@ -42,6 +42,8 @@ export const DEST_META = {
     editorLine: "editor:line",
     editorOffset: "editor:offset",
     editorFollowFolder: "editor:follow_folder",
+    /** A saved drone whose graph the Drone pane shows (view/drone/open-drone.ts). Cleared once shown. */
+    droneOpen: "drone:open",
     filesPath: "files:path",
     filesSelect: "files:select",
 } as const;
@@ -201,6 +203,9 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "sound" || link.place === "message") Object.assign(focus, auditRowMeta(link));
             // Each of these places is a row of the Events list: a pane left on another section shows Events (as open-audit.ts does).
             if (link.place === "agent" || link.place === "sound" || link.place === "message") Object.assign(focus, sectionMetaOf(paneView, "events"));
+            break;
+        case "drone":
+            if (link.place === "graph") focus[DEST_META.droneOpen] = str(v.drone);
             break;
         case "editor":
         case "media":
