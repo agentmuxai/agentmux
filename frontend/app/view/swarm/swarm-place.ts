@@ -21,7 +21,8 @@ export type SwarmPlace = "supervisor" | "broadcast";
  */
 export function swarmPlaceElement(root: ParentNode, place: SwarmPlace): HTMLElement | null {
     if (place === "broadcast") return root.querySelector<HTMLElement>(".swarm-broadcast-dock textarea");
-    const supervise = root.querySelector<HTMLElement>(".fa-user-shield")?.closest<HTMLElement>("button");
+    // Marked on the toolbar's own control: an agent's row has a supervisor chip with the same icon.
+    const supervise = root.querySelector<HTMLElement>('[data-swarm-place="supervisor"]');
     return supervise ?? root.querySelector<HTMLElement>(".swarm-select-toggle__btn");
 }
 

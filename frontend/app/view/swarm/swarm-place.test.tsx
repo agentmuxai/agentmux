@@ -15,7 +15,7 @@ function swarm(withToolbar = true): { filter: HTMLInputElement; supervise: HTMLB
         <div data-blockid="sw">
             <input id="sw-dummy-focus" />
             <input class="swarm-filter" data-pane-focus />
-            ${withToolbar ? '<div class="swarm-fleet-toolbar"><button><i class="fa-solid fa-user-shield"></i> Mode</button></div>' : ""}
+            ${withToolbar ? '<div class="swarm-fleet-toolbar"><button data-swarm-place="supervisor"><i class="fa-solid fa-user-shield"></i> Mode</button></div>' : ""}
             <div class="swarm-broadcast-dock"><textarea class="swarm-broadcast-input"></textarea></div>
         </div>`;
     return {
@@ -58,7 +58,11 @@ describe("the Swarm's section places", () => {
 
     it("names Select all for the supervisor while nothing is selected (the Mode control shows only with a selection)", () => {
         swarm(false);
-        document.querySelector("[data-blockid]")!.insertAdjacentHTML("beforeend", '<div class="swarm-select-toggle"><button class="swarm-select-toggle__btn">Select all</button></div>');
+        // An agent's row has a supervisor chip with the toolbar's icon: not the place.
+        document.querySelector("[data-blockid]")!.insertAdjacentHTML(
+            "beforeend",
+            '<div class="swarm-agent-row"><button class="supervisor-chip"><i class="fa-solid fa-user-shield"></i></button></div><div class="swarm-select-toggle"><button class="swarm-select-toggle__btn">Select all</button></div>'
+        );
         const selectAll = document.querySelector<HTMLElement>(".swarm-select-toggle__btn");
         expect(swarmPlaceElement(document, "supervisor")).toBe(selectAll);
         claimPaneFocus("sw");

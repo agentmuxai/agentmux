@@ -107,6 +107,8 @@ export function SuperviseActions(props: {
                     (docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md §3.8). */}
                 <Button
                     class="swarm-fleet-btn"
+                    // The supervisor section's place, for a link to it (swarm-place.ts).
+                    data-swarm-place="supervisor"
                     disabled={model.fleetActionInFlightAtom() || reachable("supervise") === 0}
                     title={count() === 0 ? t("swarm.fleet.selectToSupervise") : reachable("supervise") === 0 ? nothingSupervisable() : undefined}
                     onClick={(e: MouseEvent) => {
