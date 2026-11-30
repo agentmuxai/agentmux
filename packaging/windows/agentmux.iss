@@ -72,6 +72,16 @@ Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\ag
 Name: "{group}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; Check: not NoIconsRequested
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\agentmux.ico"; Tasks: desktopicon
 
+[Registry]
+; agentmux:// links open in AgentMux (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18). HKA is this
+; user's classes for a per-user install. The link goes after "--": the launcher reads nothing after it but the link
+; (crates/launcher/src/launch_link.rs), so a link that closes the quote adds no flag. The last install to run owns it,
+; and its uninstall removes it.
+Root: HKA; Subkey: "Software\Classes\agentmux"; ValueType: string; ValueName: ""; ValueData: "URL:AgentMux link"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\agentmux"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\agentmux\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\agentmux.ico"""
+Root: HKA; Subkey: "Software\Classes\agentmux\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" -- ""%1"""
+
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 

@@ -1147,6 +1147,10 @@ jobs:
       # minimal install without one cannot start; this is the script that guards it.
       - name: linux-package-deps self-test
         run: bash scripts/linux-package-deps.test.sh
+      # An AppImage registers agentmux:// links when it runs (a hidden desktop entry, the link after "--", made the
+      # default unless the person chose another program). docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18
+      - name: install-linux-desktop self-test
+        run: bash scripts/install-linux-desktop.test.sh
 
       # `task dev` on Windows deletes its old dist/cef-dev-<epoch> builds, but
       # only ones no process runs from (rm -rf on a live one deletes the helper

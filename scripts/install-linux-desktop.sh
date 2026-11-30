@@ -117,6 +117,23 @@ template_content="${template_content//__WMCLASS__/$APP_ID}"
 printf '%s\n' "$template_content" > "$desktop"
 chmod 644 "$desktop"
 
+# 3b. agentmux:// links (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18): a hidden entry that declares the
+#     scheme, one name for every install, so the AgentMux run last takes the links. The link goes after "--": the
+#     launcher reads nothing after it but the link (crates/launcher/src/launch_link.rs). It is made the default
+#     handler unless the person chose another program for agentmux:// links.
+links_template="$ASSETS_BASE/agentmux-links.desktop"
+if [ -f "$links_template" ]; then
+    links="$APPS_DIR/agentmux-links.desktop"
+    links_content="$(<"$links_template")"
+    links_content="${links_content//__EXEC__/$quoted_exec}"
+    printf '%s\n' "$links_content" > "$links"
+    chmod 644 "$links"
+    chosen="$(xdg-mime query default x-scheme-handler/agentmux 2>/dev/null || true)"
+    if [ -z "$chosen" ] || [ "$chosen" = "agentmux-links.desktop" ]; then
+        xdg-mime default agentmux-links.desktop x-scheme-handler/agentmux 2>/dev/null || true
+    fi
+fi
+
 # 4. Refresh caches (best-effort; tools may be absent on minimal systems)
 update-desktop-database "$APPS_DIR" 2>/dev/null || true
 gtk-update-icon-cache -f "$ICONS_ROOT" 2>/dev/null || true
