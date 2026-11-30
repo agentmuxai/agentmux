@@ -393,3 +393,117 @@ fn each_call_keeps_the_cause_it_had_when_it_was_counted() {
     assert_eq!(causes(&s), vec![("subagent".to_string(), 1), ("tool:Read".to_string(), 1), ("user".to_string(), 2)]);
     assert_eq!(tokens(&s).calls, 4);
 }
+
+/// A call of `read` cached prompt tokens and `output` output tokens, with `blocks` (its tool calls) as content.
+fn sized(id: &str, read: u64, output: u64, blocks: Vec<serde_json::Value>) -> String {
+    json!({ "type": "assistant", "parent_tool_use_id": null,
+        "message": { "id": id, "model": "claude-sonnet-5-5", "content": blocks,
+            "usage": { "input_tokens": 0, "cache_read_input_tokens": read, "output_tokens": output } } })
+    .to_string()
+        + "\n"
+}
+
+fn read_of(id: &str, path: &str) -> serde_json::Value {
+    json!({ "type": "tool_use", "id": id, "name": "Read", "input": { "file_path": path } })
+}
+
+fn answer(id: &str) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": id, "content": "never kept" }] } }).to_string() + "\n"
+}
+
+#[test]
+fn the_growth_of_the_prompt_after_a_tool_is_kept_per_tool_with_the_largest() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let bash = json!({ "type": "tool_use", "id": "b1", "name": "Bash", "input": { "command": "never kept" } });
+    let batch = [
+        sized("m1", 1000, 10, vec![read_of("r1", "/a")]),
+        answer("r1"),
+        sized("m2", 1600, 5, vec![bash]),
+        answer("b1"),
+        // Prompt grew 100 over m2's own 5 output tokens: 95.
+        sized("m3", 1705, 3, vec![]),
+    ]
+    .concat();
+    assert_eq!(ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000), 3);
+    ledger.flush(&s);
+    let w = s.work_waste_of("t1").unwrap();
+    let tools: Vec<_> = w.tools.iter().map(|t| (t.tool.as_str(), t.calls, t.total, t.largest)).collect();
+    assert_eq!(tools, vec![("Read", 1, 590, 590), ("Bash", 1, 100, 100)]);
+    // A replay adds nothing.
+    Ledger::default().note(&s, "h", &same(), ZONE, batch.as_bytes(), 3100);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().tools.len(), 2);
+}
+
+#[test]
+fn a_prompt_that_shrank_or_a_call_that_follows_no_tool_adds_no_weight() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let prompt = json!({ "type": "user", "message": { "role": "user", "content": "a prompt" }, "amx": { "v": 1, "origin": { "kind": "user" } } }).to_string() + "\n";
+    let batch = [sized("m1", 5000, 10, vec![read_of("r1", "/a")]), answer("r1"), sized("m2", 800, 5, vec![]), prompt, sized("m3", 2000, 5, vec![])].concat();
+    ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert!(s.work_waste_of("t1").unwrap().tools.is_empty());
+}
+
+#[test]
+fn a_read_again_with_the_same_target_is_a_repeat_unless_something_changed() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let edit = json!({ "type": "tool_use", "id": "e1", "name": "Edit", "input": { "file_path": "/a" } });
+    let part = json!({ "type": "tool_use", "id": "r3", "name": "Read", "input": { "file_path": "/b", "offset": 100 } });
+    let whole_b = json!({ "type": "tool_use", "id": "r4", "name": "Read", "input": { "file_path": "/b" } });
+    let batch = [
+        sized("m1", 100, 1, vec![read_of("r1", "/a")]),
+        // The same file again: a repeat.
+        sized("m2", 100, 1, vec![read_of("r2", "/a")]),
+        // Another range of a file is not.
+        sized("m3", 100, 1, vec![whole_b.clone()]),
+        sized("m4", 100, 1, vec![part]),
+        // After an edit of the file, a read of it is new.
+        sized("m5", 100, 1, vec![edit]),
+        sized("m6", 100, 1, vec![read_of("r5", "/a")]),
+        // The same call again: a repeat.
+        sized("m7", 100, 1, vec![whole_b]),
+    ]
+    .concat();
+    ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().repeated_reads, 2);
+}
+
+#[test]
+fn a_compaction_is_counted_once_and_the_calls_after_it_are_the_rebuild() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let boundary = json!({ "type": "system", "subtype": "compact_boundary" }).to_string() + "\n";
+    let summary = json!({ "type": "user", "isCompactSummary": true, "message": { "role": "user", "content": "a summary" } }).to_string() + "\n";
+    let batch = [sized("m1", 100, 1, vec![]), boundary, summary, sized("m2", 50, 1, vec![read_of("r1", "/a")]), answer("r1"), sized("m3", 80, 1, vec![])].concat();
+    ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    let w = s.work_waste_of("t1").unwrap();
+    assert_eq!((w.compactions, w.rebuilt_calls, w.rebuilt_tokens, w.total_tokens), (1, 2, 50 + 1 + 80 + 1, 100 + 1 + 51 + 81));
+}
+
+#[test]
+fn waste_is_counted_against_a_task_only_when_the_agent_holds_one() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let other = "agent:nobody:current";
+    let batch = [sized("m1", 100, 1, vec![read_of("r1", "/a")]), sized("m2", 100, 1, vec![read_of("r2", "/a")])].concat();
+    ledger.note(&s, "h", &same(), other, batch.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().repeated_reads, 0);
+}
+
+#[test]
+fn the_prompt_srv_wrote_is_the_cause_of_the_call_that_answers_it() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let prompt = json!({ "type": "user", "echo": "stdin", "message": { "role": "user", "content": "from the person" }, "amx": { "v": 1, "origin": { "kind": "user" } } }).to_string() + "\n";
+    ledger.note_prompt(ZONE, prompt.as_bytes());
+    ledger.note(&s, "h", &same(), ZONE, sized("m1", 100, 1, vec![]).as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(causes(&s), vec![("user".to_string(), 1)]);
+}
