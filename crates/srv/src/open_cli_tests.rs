@@ -107,7 +107,7 @@ fn only_y_or_yes_confirms_and_a_bare_enter_does_not() {
 }
 
 #[tokio::test]
-async fn confirming_signs_the_browser_in() {
+async fn confirming_opens_the_browser() {
     let server = Local::default();
     let mut t = Script::new(&server, Some("y\n"));
     assert_eq!(run(&server, ORIGIN, false, &mut t).await, 0);
@@ -125,7 +125,11 @@ async fn anything_but_a_yes_discards_the_session() {
         let mut t = Script::new(&server, answer);
         assert_eq!(run(&server, ORIGIN, false, &mut t).await, 1, "{answer:?}");
         assert_eq!(server.store.session_count(Instant::now()), 0, "{answer:?}");
-        assert!(t.said.last().unwrap().contains("--print"), "{:?}", t.said);
+        if answer.is_none() {
+            assert!(t.said.last().unwrap().contains("No answer came in time"), "no answer is said as that: {:?}", t.said);
+        } else {
+            assert!(t.said.last().unwrap().contains("--print"), "{:?}", t.said);
+        }
     }
 }
 
@@ -157,7 +161,7 @@ async fn print_shows_the_line_and_opens_no_browser() {
 }
 
 #[tokio::test]
-async fn no_terminal_means_no_sign_in() {
+async fn no_terminal_means_nothing_is_opened() {
     let server = Local::default();
     let mut t = Script::new(&server, Some("y\n"));
     t.tty = false;
@@ -175,7 +179,7 @@ async fn a_code_nobody_enters_ends_the_wait_after_a_minute() {
     assert_eq!(run(&server, ORIGIN, false, &mut t).await, 1);
     assert!(tokio::time::Instant::now() - before >= STEP_LIMIT);
     assert!(t.asked.is_empty());
-    assert!(t.said.last().unwrap().contains("No browser entered"));
+    assert!(t.said.last().unwrap().contains("No browser reached the page") && t.said.last().unwrap().contains("--print"));
 }
 
 /// The typed origin is the one `--public-origin` accepts, or nothing: a line carrying a live code is
@@ -424,4 +428,12 @@ async fn logout_signs_every_browser_out_and_says_how_many() {
     assert_eq!(v["revoked"], 3);
     let (gone, _) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port(), ());
     assert!(HttpServer::connect(&target(gone, None)).await.is_err(), "nothing to log out of");
+}
+
+#[test]
+fn a_linux_session_over_ssh_with_no_screen_is_not_given_a_browser_to_open() {
+    let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+    assert!(!super::linux_has_screen(has(&[])), "a server over ssh");
+    assert!(super::linux_has_screen(has(&["DISPLAY"])) && super::linux_has_screen(has(&["WAYLAND_DISPLAY"])));
+    assert!(super::linux_has_screen(has(&["BROWSER"])), "the person's own browser command");
 }

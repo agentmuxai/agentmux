@@ -61,7 +61,12 @@ pub trait Ask {
     fn yes_no(&mut self, question: &str, default: bool) -> bool;
     /// A line of text; an empty answer is the default.
     fn line(&mut self, question: &str, default: &str) -> String;
+    /// A line to the person, between the questions (what was wrong with an answer, before it is asked again).
+    fn note(&mut self, _line: &str) {}
 }
+
+/// How many times a question is asked again after an answer that is not one.
+const TRIES: usize = 3;
 
 // The questions. The first line is the question; the lines under it say what each answer means. A terminal shows the default
 // after the first line.
@@ -73,7 +78,7 @@ const SECRETS_QUESTION: &str = "Where should secrets (API keys and connected acc
 const SERVICE_QUESTION: &str = "Start AgentMux at every login?
   It runs as you, with no administrator or root rights.";
 const OPEN_QUESTION: &str = "Open AgentMux in your browser now?
-  This opens your browser at this server's address. The page shows a short phrase, and you confirm it here in the terminal.";
+  This opens your browser at this server's address. The page shows a short phrase; you check it matches the one here, which keeps another user of this computer from opening your AgentMux.";
 
 /// Will setup ask questions on this terminal? Not with `--yes`, and not with no terminal.
 pub fn asks(args: &SetupArgs) -> bool {
@@ -90,21 +95,14 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
     let port = match (args.port, asking) {
         (Some(p), _) => p,
         (None, false) => current.port,
-        (None, true) => parse_port(&ask.line(PORT_QUESTION, &current.port.to_string()))?,
+        (None, true) => ask_port(ask, current.port)?,
     };
     check_port(port)?;
 
     let secret_store = match (args.secret_store, asking) {
         (Some(s), _) => s,
         (None, false) => current.secret_store,
-        (None, true) => {
-            let answer = ask.line(SECRETS_QUESTION, current.secret_store.flag());
-            match answer.trim() {
-                "file" => SecretStore::File,
-                "keychain" => SecretStore::Keychain,
-                other => return Err(format!("{other:?} is neither `file` nor `keychain`")),
-            }
-        }
+        (None, true) => ask_secret_store(ask, current.secret_store)?,
     };
     if let Some(origin) = &args.public_origin {
         check_public_origin(origin)?;
@@ -131,6 +129,38 @@ fn parse_port(text: &str) -> Result<u16, String> {
     text.trim().parse::<u16>().map_err(|_| format!("{:?} is not a port number", text.trim()))
 }
 
+/// The web port: a mistyped answer says what is wrong and is asked again, up to [`TRIES`] times in all.
+fn ask_port(ask: &mut impl Ask, current: u16) -> Result<u16, String> {
+    let mut last = String::new();
+    for _ in 0..TRIES {
+        match parse_port(&ask.line(PORT_QUESTION, &current.to_string())).and_then(check_port) {
+            Ok(port) => return Ok(port),
+            Err(e) => {
+                ask.note(&format!("{e}. Type a number from 1024 to 65534, or just press Enter for {current}."));
+                last = e;
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Where secrets are kept: `file` or `keychain`, in any case; anything else is asked again, up to [`TRIES`] times in all.
+fn ask_secret_store(ask: &mut impl Ask, current: SecretStore) -> Result<SecretStore, String> {
+    let mut last = String::new();
+    for _ in 0..TRIES {
+        let answer = ask.line(SECRETS_QUESTION, current.flag());
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "file" => return Ok(SecretStore::File),
+            "keychain" => return Ok(SecretStore::Keychain),
+            other => {
+                ask.note(&format!("{other:?} is neither `file` nor `keychain`. Type one of them, or just press Enter for {}.", current.flag()));
+                last = format!("{other:?} is neither `file` nor `keychain`");
+            }
+        }
+    }
+    Err(last)
+}
+
 /// `--public-origin` is held to the rule the server holds it to: `http://127.0.0.1:<port>`.
 fn check_public_origin(origin: &str) -> Result<(), String> {
     let rest = origin.strip_prefix("http://127.0.0.1:").ok_or_else(|| format!("--public-origin {origin:?}: must be http://127.0.0.1:<port>"))?;
@@ -147,12 +177,21 @@ impl Ask for Terminal {
     }
 
     fn yes_no(&mut self, question: &str, default: bool) -> bool {
-        let answer = self.line_with(question, if default { "Y/n" } else { "y/N" }, "");
-        match answer.trim().to_ascii_lowercase().as_str() {
-            "" => default,
-            "y" | "yes" => true,
-            _ => false,
+        for _ in 0..TRIES {
+            let answer = self.line_with(question, if default { "Y/n" } else { "y/N" }, "");
+            match answer.trim().to_ascii_lowercase().as_str() {
+                "" => return default,
+                "y" | "yes" => return true,
+                "n" | "no" => return false,
+                other => println!("{other:?} is not yes or no. Type y or n, or just press Enter for {}.", if default { "yes" } else { "no" }),
+            }
         }
+        // Three answers that were neither: nothing is done that the person did not clearly ask for.
+        false
+    }
+
+    fn note(&mut self, line: &str) {
+        println!("{line}");
     }
 
     fn line(&mut self, question: &str, default: &str) -> String {
@@ -205,7 +244,7 @@ mod tests {
             assert!(!q.to_ascii_lowercase().contains("sign"), "{q}");
             assert!(q.lines().next().unwrap().len() < 80, "the question is a short line: {q}");
         }
-        assert!(OPEN_QUESTION.contains("browser") && OPEN_QUESTION.contains("confirm"), "it says what it does");
+        assert!(OPEN_QUESTION.contains("browser") && OPEN_QUESTION.contains("matches") && OPEN_QUESTION.contains("another user"), "it says what it does and what it is for");
     }
 
     /// Answers in order; a question asked more often than answers were given is a test failure.
@@ -213,11 +252,12 @@ mod tests {
         terminal: bool,
         answers: Vec<&'static str>,
         asked: Vec<String>,
+        notes: Vec<String>,
     }
 
     impl Script {
         fn new(terminal: bool, answers: &[&'static str]) -> Script {
-            Script { terminal, answers: answers.iter().rev().copied().collect(), asked: Vec::new() }
+            Script { terminal, answers: answers.iter().rev().copied().collect(), asked: Vec::new(), notes: Vec::new() }
         }
         fn next(&mut self, question: &str) -> &'static str {
             self.asked.push(question.to_string());
@@ -240,6 +280,9 @@ mod tests {
                 "" => default.to_string(),
                 a => a.to_string(),
             }
+        }
+        fn note(&mut self, line: &str) {
+            self.notes.push(line.to_string());
         }
     }
 
@@ -320,10 +363,21 @@ mod tests {
             }), &Settings::default(), true, false, &mut Script::new(false, &[])).unwrap_err();
             assert!(e.contains("1024 to 65534"), "{bad}: {e}");
         }
-        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["seven thousand"])).unwrap_err();
+        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["seven thousand", "7k", "-1"])).unwrap_err();
         assert!(e.contains("not a port number"), "{e}");
-        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["", "vault"])).unwrap_err();
+        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["", "vault", "vault", "vault"])).unwrap_err();
         assert!(e.contains("neither"), "{e}");
+    }
+
+    #[test]
+    fn a_mistyped_answer_is_said_and_asked_again_and_the_next_one_is_taken() {
+        let mut ask = Script::new(true, &["seven thousand", "80", "7400", "Vault", "KeyChain", "", ""]);
+        let p = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut ask).unwrap();
+        assert_eq!((p.settings.port, p.settings.secret_store), (7400, SecretStore::Keychain));
+        assert_eq!(ask.notes.len(), 3, "what was wrong with each: {:?}", ask.notes);
+        assert!(ask.notes[0].contains("not a port number") && ask.notes[0].contains("1024 to 65534"), "{:?}", ask.notes);
+        assert!(ask.notes[1].contains("1024 to 65534"), "{:?}", ask.notes);
+        assert!(ask.notes[2].contains("`file` nor `keychain`") && ask.notes[2].contains("Enter"), "{:?}", ask.notes);
     }
 
     #[test]

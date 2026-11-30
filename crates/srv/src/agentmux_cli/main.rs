@@ -968,7 +968,11 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         match service::remove(&home, &paths.channel) {
             Ok(Some(file)) => println!("  The service is removed ({}): AgentMux no longer starts at login.", file.display()),
             Ok(None) => {}
-            Err(e) => return fail(&e),
+            Err(e) => {
+                // The server still starts: a service that could not be removed is said, and the exit code says it.
+                println!("\n  The start-at-login service could not be removed: {e}\n");
+                left_undone = true;
+            }
         }
     }
     let mut open_code = 0;
@@ -985,7 +989,9 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         }
     }
     println!("\nWhat happens next");
-    if !plan.start {
+    if plan.open && open_code != 0 {
+        tell!("  The browser step did not finish. Run `agentmux open` to try again, or `agentmux open --print` to get a line to open in your own browser (a server you reached over ssh has no screen to open one on).");
+    } else if !plan.start {
         tell!("  Start it with `agentmux start`, then open it in your browser with `agentmux open`.");
     } else if !plan.open {
         tell!("  Open it in your browser any time with `agentmux open`.");
@@ -1010,7 +1016,13 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
 /// Install the start-at-login service. `Ok(Some(file))`: it is installed. `Ok(None)`: it was not, the person has been told why and
 /// how to put it right, and setup goes on without it (the server still starts). `Err`: something that stops setup.
 fn set_up_service(paths: &DataPaths, home: &Path, asking: bool) -> Result<Option<PathBuf>, String> {
-    let exe = stable_exe()?;
+    let exe = match stable_exe() {
+        Ok(exe) => exe,
+        Err(e) => {
+            println!("\nStart at every login was not set up.\n  {e}\n\nGoing on without it. The server still starts now.");
+            return Ok(None);
+        }
+    };
     // On Windows the login task runs the program as the person, so a folder others can change is refused. A profile can carry an
     // entry for an account that no longer exists, which every folder inside it then inherits: offer to fix this folder.
     if let Some(problem) = service::folder_problem(&exe) {

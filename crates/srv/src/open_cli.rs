@@ -144,6 +144,11 @@ fn say_short_form<T: Terminal>(terminal: &mut T, origin: &str, code: &str) {
     terminal.say(code);
 }
 
+/// Does a Linux session have a screen a browser could open on? A `BROWSER` of the person's own counts too.
+pub(crate) fn linux_has_screen(set: impl Fn(&str) -> bool) -> bool {
+    set("DISPLAY") || set("WAYLAND_DISPLAY") || set("BROWSER")
+}
+
 /// `y` or `yes` is yes; anything else, including a bare Enter, is no.
 pub(crate) fn is_yes(answer: &str) -> bool {
     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
@@ -192,7 +197,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
         terminal.say(&url);
         say_short_form(terminal, origin, &code);
     } else if terminal.open_browser(&url) {
-        terminal.say("Opened your browser. The page shows a short phrase.");
+        terminal.say("Opened your browser. Its page shows a short phrase of words. If no window appears, run `agentmux open --print` and open the line it prints in your own browser.");
     } else {
         terminal.say("Could not open a browser. Open this line in your own browser within a minute (it works once):");
         terminal.say(&url);
@@ -206,7 +211,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
             Ok(Entry::Entered(phrase)) => break phrase,
             Ok(Entry::Unused) if started.elapsed() < STEP_LIMIT => tokio::time::sleep(POLL).await,
             Ok(Entry::Unused | Entry::Gone) => {
-                terminal.say("No browser entered the code in time. Run it again.");
+                terminal.say("No browser reached the page in time. Run `agentmux open` again, or `agentmux open --print` to get a line to open in your own browser.");
                 return 1;
             }
             Err(e) => {
@@ -216,9 +221,16 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
         }
     };
 
-    let prompt = format!("A browser entered with \"{phrase}\". Is that the page you opened? [y/N] ");
+    terminal.say("A browser has reached the page. Compare its phrase with the one below, and answer y only if they match: that keeps another user of this computer from opening your AgentMux.");
+    let prompt = format!("Phrase: \"{phrase}\". Does your browser page show the same? [y/N] ");
     let answer = terminal.ask(&prompt, STEP_LIMIT).await;
     let accept = answer.as_deref().is_some_and(is_yes);
+    if answer.is_none() {
+        // No answer is no: the page is not let in. Say that, not that someone else used the code.
+        let _ = server.answer(&code, false).await;
+        terminal.say("No answer came in time, so the page was not let in. Run `agentmux open` again.");
+        return 1;
+    }
     match server.answer(&code, accept).await {
         Ok(true) if accept => {
             terminal.say("Done. The browser is open to AgentMux.");
@@ -401,13 +413,27 @@ impl Terminal for Stdio {
             c.args(["url.dll,FileProtocolHandler", url]);
             c
         } else {
+            // A server reached over ssh has no screen: xdg-open would try a text browser inside this terminal, or fail late.
+            if !linux_has_screen(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty())) {
+                return false;
+            }
             let mut c = Command::new("xdg-open");
             c.arg(url);
             c
         };
         // The browser needs nothing of this instance's identity or key.
         crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
-        cmd.no_window().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+        let Ok(mut child) = cmd.no_window().stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+        // A program that starts and fails at once (no browser installed, no screen) did not open one: the line is then shown.
+        // One that is still running after a moment is the browser itself, or is handing the line to it.
+        for _ in 0..8 {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+                Err(_) => return false,
+            }
+        }
+        true
     }
 }
 
