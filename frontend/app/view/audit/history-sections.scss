@@ -67,6 +67,11 @@
     white-space: nowrap;
 }
 
+// The table chrome left-aligns every header; a numbers column's header sits over its numbers.
+.warden-manager-table th.warden-history-num {
+    text-align: right;
+}
+
 .warden-history-agent {
     display: inline-flex;
     align-items: center;
@@ -115,6 +120,12 @@ tr[data-deleted] td {
     width: 40%;
 }
 
+// The Storage table in a narrow pane: the bar gives way first, so the sizes are never cut off at the right.
+.warden-history-stores .warden-history-share-col {
+    width: 25%;
+    min-width: 24px;
+}
+
 .warden-history-share {
     @include popoverFrame.readout-bar;
     display: block;
@@ -124,6 +135,14 @@ tr[data-deleted] td {
 .warden-history-share-fill {
     @include popoverFrame.readout-bar-fill;
     background: var(--accent-color);
+    // A small kind (a few jekts in a large store) still shows as a bar, not as nothing.
+    min-width: 2px;
+}
+
+// What a person can act on (compression held off by a running build): the warning colour, as in the status-bar panel.
+.warden-history-problem {
+    color: var(--warning-text-color);
+    overflow-wrap: anywhere;
 }
 
 .warden-history-retention {

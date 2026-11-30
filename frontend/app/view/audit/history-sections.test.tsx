@@ -90,7 +90,10 @@ describe("the Conversations and Storage sections", () => {
         });
         HistoryUsageCommand.mockResolvedValue({
             total_bytes: 4096,
-            stores: [{ key: "pane-history", label: "Pane history", bytes: 4096, files: 3 }],
+            kinds: [
+                { key: "messages", bytes: 1024 },
+                { key: "tool_results", bytes: 3072 },
+            ],
             agents: [],
             computed_at_ms: Date.now(),
         });
@@ -196,125 +199,34 @@ describe("the Conversations and Storage sections", () => {
         });
     });
 
-    it("Storage shows where history is kept and that it is kept forever", async () => {
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
+    it("Storage shows the conversation history and what it is made of, and that it is kept forever", async () => {
+        const { container } = render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
         fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        await waitFor(() => expect(screen.getByText("Pane history")).toBeInTheDocument());
+        await waitFor(() => expect(container.querySelector(".warden-history-total")).toHaveTextContent(/4\.0 KB.*of conversation history/));
         expect(HistoryUsageCommand).toHaveBeenCalledWith({}, { refresh: false });
+        expect(container.querySelector('[data-kind="messages"]')).toHaveTextContent("Messages");
+        expect(container.querySelector('[data-kind="tool_results"] .warden-history-share-fill')).not.toBeNull();
         expect(screen.getByText(/Agent history is kept forever/)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Measure again" }));
         await waitFor(() => expect(HistoryUsageCommand).toHaveBeenCalledWith({}, { refresh: true }));
-        expect(screen.queryByTestId("history-compression")).toBeNull();
     });
 
-    it("Storage's total is the conversation history alone, and the other stores are listed under Not in the total", async () => {
+    it("Storage lists no other store, no compression line and no reclaim, even when an older srv sends them", async () => {
         HistoryUsageCommand.mockResolvedValue({
             total_bytes: 4096,
-            stores: [
-                { key: "provider-files", label: "Session files (the CLI's own)", bytes: 9000, files: 12 },
-                { key: "pane-history", label: "Pane history", bytes: 4096, files: 3 },
-                { key: "archives", label: "Archived sessions", bytes: 800, files: 2 },
-            ],
+            stores: [{ key: "provider-files", label: "Session files (the CLI's own)", bytes: 9000, files: 12 }],
+            kinds: [{ key: "messages", bytes: 4096 }],
             agents: [],
             computed_at_ms: Date.now(),
+            compression: { enabled: true, frames: 13321, logical_bytes: 6_600, stored_bytes: 1_000, free_bytes: 11_900_000_000, incremental: false, steady: true },
         });
         const { container } = render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
         fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        await waitFor(() => expect(screen.getByText("Pane history")).toBeInTheDocument());
-        expect(container.querySelector(".warden-history-total")).toHaveTextContent(/4.0 KB.*of compacted conversation history/);
-        const rows = Array.from(container.querySelectorAll(".warden-history-stores tbody tr")).map((r) => r.getAttribute("data-store") ?? r.getAttribute("data-group"));
-        expect(rows, "the counted store first, then the group heading, then the stores outside the total").toEqual(["pane-history", "not-in-total", "provider-files", "archives"]);
-        expect(container.querySelector('[data-group="not-in-total"]')).toHaveTextContent("Not in the total");
-        expect(container.querySelector('[data-store="provider-files"] .warden-history-share-fill')).toBeNull();
-        expect(container.querySelector('[data-store="pane-history"] .warden-history-share-fill')).not.toBeNull();
-    });
-
-    it("Storage says how compressed the shared pane history is, and what compression waits for", async () => {
-        HistoryUsageCommand.mockResolvedValue({
-            total_bytes: 4096,
-            stores: [{ key: "pane-history", label: "Pane history", bytes: 4096, files: 3 }],
-            agents: [],
-            computed_at_ms: Date.now(),
-            compression: { enabled: true, frames: 13321, logical_bytes: 6_600, stored_bytes: 1_000, waiting: "agentmux-srv.exe (pid 7) can't read compressed history" },
-        });
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        const line = await screen.findByTestId("history-compression");
-        expect(line.textContent).toMatch(/Pane history compressed: .* of transcript in .* \(6\.6×\), 13,321 frames\./);
-        expect(line.textContent).toMatch(/Compression waits: agentmux-srv\.exe \(pid 7\)/);
-    });
-
-    it("Storage says when pane history compression is turned off", async () => {
-        HistoryUsageCommand.mockResolvedValue({
-            total_bytes: 4096,
-            stores: [],
-            agents: [],
-            computed_at_ms: Date.now(),
-            compression: { enabled: false, frames: 0, logical_bytes: 0, stored_bytes: 0 },
-        });
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        expect((await screen.findByTestId("history-compression")).textContent).toBe("Pane history compression is turned off (agent:transcriptframes is false).");
-    });
-
-    const reclaimable = (reclaim: Record<string, unknown>, more: Record<string, unknown> = {}) => ({
-        total_bytes: 15_500_000_000,
-        stores: [{ key: "pane-history", label: "Pane history", bytes: 15_500_000_000, files: 3 }],
-        agents: [],
-        computed_at_ms: Date.now(),
-        compression: {
-            enabled: true,
-            frames: 13321,
-            logical_bytes: 6_600,
-            stored_bytes: 1_000,
-            free_bytes: 11_900_000_000,
-            file_bytes: 15_500_000_000,
-            incremental: false,
-            steady: true,
-            reclaim: { pending: false, last_done_ms: 0, last_before_bytes: 0, last_after_bytes: 0, ...reclaim },
-            ...more,
-        },
-    });
-
-    it("Storage offers the free space back, and asks for it at the next start once confirmed", async () => {
-        HistoryUsageCommand.mockResolvedValue(reclaimable({}));
-        HistoryReclaimCommand.mockResolvedValue({ pending: true, last_done_ms: 0, last_before_bytes: 0, last_after_bytes: 0 });
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        const line = await screen.findByTestId("history-reclaim");
-        expect(line.textContent).toMatch(/free space AgentMux can give back/);
-        fireEvent.click(screen.getByRole("button", { name: /^Reclaim .*…$/ }));
+        await waitFor(() => expect(container.querySelector('[data-kind="messages"]')).not.toBeNull());
+        expect(container).not.toHaveTextContent(/Not in the total|Session files/);
+        expect(screen.queryByTestId("history-compression")).toBeNull();
+        expect(screen.queryByTestId("history-reclaim")).toBeNull();
+        expect(screen.queryByRole("button", { name: /Reclaim/ })).toBeNull();
         expect(HistoryReclaimCommand).not.toHaveBeenCalled();
-        fireEvent.click(screen.getByRole("button", { name: "Reclaim at next start" }));
-        await waitFor(() => expect(HistoryReclaimCommand).toHaveBeenCalledWith({}, { action: "request" }));
-        await waitFor(() => expect(screen.getByTestId("history-reclaim").textContent).toMatch(/given back the next time AgentMux starts/));
-    });
-
-    it("Storage doesn't offer it while compression is still catching up, or once the store gives space back by itself", async () => {
-        HistoryUsageCommand.mockResolvedValue(reclaimable({}, { steady: false }));
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        await screen.findByTestId("history-compression");
-        expect(screen.queryByRole("button", { name: /^Reclaim / })).toBeNull();
-    });
-
-    it("Storage says why a pending reclaim waits, and can withdraw it", async () => {
-        HistoryUsageCommand.mockResolvedValue(reclaimable({ pending: true, waiting_for: "agentmux-srv.exe (pid 9) is running" }));
-        HistoryReclaimCommand.mockResolvedValue({ pending: false, last_done_ms: 0, last_before_bytes: 0, last_after_bytes: 0 });
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        const line = await screen.findByTestId("history-reclaim");
-        expect(line.textContent).toMatch(/Last start: agentmux-srv\.exe \(pid 9\) is running/);
-        fireEvent.click(screen.getByRole("button", { name: "Don't reclaim" }));
-        await waitFor(() => expect(HistoryReclaimCommand).toHaveBeenCalledWith({}, { action: "cancel" }));
-    });
-
-    it("Storage says what the last reclaim gave back", async () => {
-        HistoryUsageCommand.mockResolvedValue(
-            reclaimable({ last_done_ms: Date.now(), last_before_bytes: 15_500_000_000, last_after_bytes: 3_600_000_000 }, { incremental: true, free_bytes: 0 }),
-        );
-        render(() => <HistoryManager paneBlockId="warden-1" visible={true} />);
-        fireEvent.click(screen.getByRole("radio", { name: "Storage" }));
-        expect((await screen.findByTestId("history-reclaim")).textContent).toMatch(/Gave back .* on .*; freed space now goes back by itself\./);
     });
 });
