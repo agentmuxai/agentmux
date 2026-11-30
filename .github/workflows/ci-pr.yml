@@ -321,16 +321,28 @@ jobs:
     # under GitHub s 360-minute default — while leaving ~80% headroom over the
     # slowest observed healthy run rather than 5%.
     #
-    # The ubuntu leg gets 50 (the nextest step's two attempts are limited to 25 + 15 minutes and end it by
-    # themselves): the job's own limit used to come first and, on a runner that had stopped answering, was only
-    # enforced after the service's grace period (2026-11-12: a 35-minute job was cancelled after 40).
+    # The ubuntu leg of a PR gets 75 (the nextest step's two attempts are limited to 40 + 15 minutes and end it by
+    # themselves, and the single-process step after it to 15): the job's own limit used to come first and, on a runner
+    # that had stopped answering, was only enforced after the service's grace period (2026-11-12: a 35-minute job was
+    # cancelled after 40).
+    #
+    # The 2026-11-30 re-measure (the leg's last 430 PR and queue runs, and a sample from 11-10 to 11-23): a healthy PR run
+    # of the nextest step is about 33 minutes (about 20 compiling in three steps, about 13 running 19,990 tests), up
+    # from about 12 on 11-10 (two compile steps, 14,873 tests, 4.5 minutes of tests). The first attempt's limit of 25
+    # minutes was set for a run of 13 to 21 and had become shorter than a healthy run: 126 of 161 PR runs hit it, were
+    # ended with the tests a third done, and ran again (25 + 13 = 38 minutes of nextest), which with the single-process
+    # step left no margin under 50 (36 of the 110 runs of 11-28 and 16 of the 62 of 11-30 took more than 45 minutes, and
+    # seven finished within seconds of the limit, which a slower runner turns into a cancelled required check). The
+    # first attempt now gets 40:
+    # about 20% over a healthy 33. Re-measure when it again comes near a stall limit; a stall ends the attempt, the
+    # retry reuses the build and takes 8 to 13 minutes.
     #
     # In the merge queue the Ubuntu leg gets 32: it took 7 to 10 minutes there until the core became its own package and
     # its test harness was built alone, before the server layer's (two builds of about 9 GB at once paged a 16 GB runner,
     # 2026-11-15), which adds about 4 minutes; the nextest step's two attempts are limited to 18 + 8, and a stalled leg holds every entry behind it until the limit ends it (and only the
     # limit does: a cancel needs the runner to answer, which a stalled one cannot). 2026-11-13: nine stalls ran to
     # 50 + 5 minutes, the queue 19 deep behind them.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 32 || 50) || 35 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 32 || 75) || 35 }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99.1
@@ -528,12 +540,14 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # The attempt limits: a PR run takes 13 to 21 minutes (about 11 in the queue); a stalled attempt is ended at
-          # about twice that and tried once more, which reuses what it built. The step's limit is the two together
-          # and the job's (below) is just over it, so a stall is ended by the script and not by the job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1080 || 1500 }}
+          # The attempt limits: a PR run takes about 33 minutes (the 2026-11-30 measure, in the job's comment above;
+          # about 11 to 14 in the queue); the first attempt of a PR is ended at 40, about 20% over a healthy run, and
+          # tried once more, which reuses what it built and takes 8 to 13 minutes (15 allowed). The step's limit is the
+          # two together and the job's (above) is over it and the single-process step, so a stall is ended by the
+          # script and not by the job.
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1080 || 2400 }}
           CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 480 || 900 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 28 || 42 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 28 || 57 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
@@ -1272,7 +1286,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: generator and classifier tests
-        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs
+        run: npx vitest run scripts/gen-docs-index.test.mjs scripts/ci-classify-changes.test.mjs scripts/cli-probe/fake-anthropic.test.mjs scripts/cli-probe/probe-safety.test.mjs scripts/release-manifest.test.mjs scripts/release-gate.test.mjs scripts/release-subject-patterns.test.mjs scripts/release-publish-needs.test.mjs scripts/check-rust-pin.test.mjs scripts/check-shared-paths.test.mjs scripts/check-test-support-off.test.mjs scripts/ci-main-stalled.test.mjs scripts/ci-main-range.test.mjs scripts/branch-changes.test.mjs scripts/preflight.test.mjs
       - name: Specs index is current (changed specs only)
         run: node scripts/gen-docs-index.mjs --check
       - name: bash wrapper reaches the same generator
