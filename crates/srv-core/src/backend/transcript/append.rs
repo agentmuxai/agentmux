@@ -431,6 +431,9 @@ fn append_lines_run(
             crate::backend::audit_activity::note_records(block_id, zone, &records, at);
             // What its calls used, against the task it held (the per-task token ledger).
             crate::backend::token_ledger::note_records(zone, &records);
+        } else {
+            // A prompt srv delivered: its origin is the cause of the call that answers it.
+            crate::backend::token_ledger::note_prompt(zone, &records);
         }
         if let Some(c) = landed.and_then(|p| p.counted) {
             pos.push(mps::StreamPos { stream: format!("g:{zone}"), gen: c.gen, line: c.first_line, lines: c.lines });

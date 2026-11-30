@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::backend::storage::store::Store;
 use crate::backend::token_cause::{self, CauseState};
 use crate::backend::storage::work_spend::{stage_of, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove};
+use crate::backend::storage::work_waste::{count, ToolGrowth, WasteBatch, WasteCount};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
 /// How many calls of a zone are kept in memory: the lines of one call are close together.
@@ -79,6 +80,10 @@ struct Inner {
     inflight: HashMap<(String, String), CountedCall>,
     /// What made the next call of each zone (`token_cause.rs`).
     causes: HashMap<String, CauseState>,
+    /// The latest main call of each zone: its id and how much prompt it held, to tell what grew before the next.
+    last: HashMap<String, (String, u64)>,
+    /// Tool-result weights and waste counts not yet written.
+    waste: WasteBatch,
 }
 
 #[derive(Default)]
@@ -95,6 +100,11 @@ pub fn note_records(zone: &str, records: &[u8]) {
     let Some(store) = crate::backend::work_store_handle::get() else { return };
     LEDGER.note(&store, local_host(), &Live, zone, records, agentmux_common::time::now_ms());
     start_flusher();
+}
+
+/// Takes in the records srv wrote for a prompt it delivered, for the cause of the call that answers it.
+pub fn note_prompt(zone: &str, records: &[u8]) {
+    LEDGER.note_prompt(zone, records);
 }
 
 /// Counts calls a provider-specific reader found (`FoundCall`), for the agent whose transcript is `zone`.
@@ -233,10 +243,41 @@ impl Ledger {
             }
             // The call above answers what came before this line; what this line is shapes the next call.
             if token_cause::wants(text) {
-                self.inner.lock().unwrap_or_else(|e| e.into_inner()).causes.entry(zone.to_string()).or_default().see(text);
+                let (repeats, compactions) = {
+                    let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let state = inner.causes.entry(zone.to_string()).or_default();
+                    state.see(text);
+                    state.take_waste()
+                };
+                if repeats + compactions > 0 {
+                    self.note_waste(store, dir, agent, at_ms, [(count::REPEAT, repeats), (count::COMPACTION, compactions)]);
+                }
             }
         }
         new_calls
+    }
+
+    /// Take in the records srv itself wrote for the agent's prompts (a message it delivered): they shape the cause of
+    /// the call that answers them. No call is counted from them.
+    pub fn note_prompt(&self, zone: &str, records: &[u8]) {
+        for raw in records.split(|b| *b == b'\n') {
+            let Ok(text) = std::str::from_utf8(raw) else { continue };
+            if token_cause::wants(text) {
+                self.inner.lock().unwrap_or_else(|e| e.into_inner()).causes.entry(zone.to_string()).or_default().see(text);
+            }
+        }
+    }
+
+    /// Count `counts` of waste against the task the agent holds now; nothing for an agent that holds none.
+    fn note_waste<const N: usize>(&self, store: &Store, dir: &dyn Directory, agent: &str, at_ms: i64, counts: [(&'static str, u64); N]) {
+        let p = place(store, dir, agent, "", at_ms);
+        if p.work_id.is_empty() {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, n) in counts.into_iter().filter(|(_, n)| *n > 0) {
+            inner.waste.counts.push(WasteCount { work_id: p.work_id.clone(), name, n });
+        }
     }
 
     /// Count calls a reader found in a provider's own file (`codex_usage.rs`): each has its own durable id and the time
@@ -282,6 +323,7 @@ impl Ledger {
                     cause,
                     basis: p.basis.to_string(),
                 };
+                note_weight(&mut inner, zone, id, &key, call);
                 remember(&mut inner, CountedCall { zone: zone.to_string(), id: id.to_string(), at: at_ms, key: key.clone(), counted: call.buckets });
                 inner.pending.push(SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms });
                 return 1;
@@ -295,17 +337,24 @@ impl Ledger {
     pub fn flush(&self, store: &Store) {
         let (adds, moves, calls) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if inner.pending.is_empty() && inner.dirty.is_empty() && inner.moves.is_empty() {
+            if inner.pending.is_empty() && inner.dirty.is_empty() && inner.moves.is_empty() && inner.waste.is_empty() {
                 return;
             }
             let calls = std::mem::take(&mut inner.dirty);
             inner.inflight = calls.clone();
             (std::mem::take(&mut inner.pending), std::mem::take(&mut inner.moves), calls)
         };
+        let waste = std::mem::take(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()).waste);
         let list: Vec<CountedCall> = calls.values().cloned().collect();
         let result = store.work_spend_apply(&adds, &moves, &list);
+        let waste_result = if waste.is_empty() { Ok(()) } else { store.work_waste_apply(&waste) };
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.inflight.clear();
+        if let Err(e) = waste_result {
+            tracing::warn!(error = %e, "token ledger: waste counts were not written, kept for the next");
+            inner.waste.weights.splice(0..0, waste.weights);
+            inner.waste.counts.splice(0..0, waste.counts);
+        }
         if let Err(e) = result {
             tracing::warn!(error = %e, "token ledger: a batch was not written, kept for the next");
             inner.pending.splice(0..0, adds);
@@ -315,6 +364,25 @@ impl Ledger {
             }
         }
     }
+}
+
+/// How much the prompt grew between the zone's previous main call and this new one, when the call follows a tool's
+/// answer: that growth is the size of what the tool returned (less what the previous call itself wrote, which is in
+/// the prompt too). Kept per tool name for the task the call is counted against; never the answer. A prompt that did
+/// not grow (a compaction, a cache that was dropped) says nothing.
+fn note_weight(inner: &mut Inner, zone: &str, id: &str, key: &SpendKey, call: &CallUsage) {
+    if call.kind != CallKind::Main || call.source != Source::Claude {
+        return;
+    }
+    let prompt = call.buckets.prompt();
+    let Some((prev_id, prev_prompt)) = inner.last.insert(zone.to_string(), (id.to_string(), prompt)) else { return };
+    let Some(tool) = key.cause.strip_prefix("tool").map(|rest| rest.strip_prefix(':').unwrap_or("tool")).filter(|t| !t.is_empty()) else { return };
+    if key.work_id.is_empty() || prompt < prev_prompt {
+        return;
+    }
+    let wrote = inner.zones.get(zone).and_then(|ring| ring.iter().find(|c| c.id == prev_id)).map_or(0, |c| c.counted.output + c.counted.reasoning);
+    let growth = prompt.saturating_sub(prev_prompt).saturating_sub(wrote);
+    inner.waste.weights.push(ToolGrowth { work_id: key.work_id.clone(), tool: tool.to_string(), growth });
 }
 
 /// Move `call`, counted as overhead, to the task its line names, when it names one: its counts go from the overhead

@@ -533,6 +533,10 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![ev.work_id, ev.at, ev.actor, ev.actor_kind, ev.kind, ev.from_state, ev.to_state, ev.body],
         )?;
+        // A task sent back is a round of rework, counted as it happens: the history is trimmed later.
+        if ev.kind == "sent_back" {
+            super::work_waste::round_in(&conn, &ev.work_id, super::work_waste::round::REWORK, &ev.at.to_string(), ev.at)?;
+        }
         Ok(())
     }
 

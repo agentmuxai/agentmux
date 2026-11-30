@@ -371,3 +371,31 @@ fn a_new_link_takes_the_id_its_repository_already_has() {
     assert_eq!(rows.iter().find(|p| p.repo == "o/r").unwrap().review, "approved");
     assert_eq!(rows.iter().find(|p| p.repo == "o/other").unwrap().review, "none");
 }
+
+#[test]
+fn failed_checks_and_the_outside_reviewers_reviews_are_rounds_each_counted_once_per_commit() {
+    let (s, _d) = store();
+    card(&s, "t1", "loap", "o/r", 7);
+    let apply = |at, fact| s.work_card_pr_flow_apply(&note("loap", 9, 7, at, fact), at).unwrap();
+    apply(10, review("bot", "changes_requested", "aaa111"));
+    apply(20, checks("failing", "aaa111"));
+    apply(30, checks("passing", "bbb222"));
+    apply(40, review("bot", "approved", "bbb222"));
+    apply(50, review("codex", "commented", "bbb222"));
+    // A person's review is no outside round; a failing result for a commit already counted is the same round.
+    apply(60, review("person", "approved", "bbb222"));
+    apply(70, checks("failing", "aaa111"));
+    apply(80, checks("failing", "ccc333"));
+    let w = s.work_waste_of("t1").unwrap();
+    assert_eq!((w.outside_review_rounds, w.ci_rounds), (3, 2));
+    let card = s.work_board_get("t1").unwrap().unwrap().card;
+    assert_eq!(card.tokens.and_then(|t| t.outside_review_rounds), Some(3));
+}
+
+#[test]
+fn a_task_with_no_outside_review_sends_no_round_count() {
+    let (s, _d) = store();
+    card(&s, "t1", "loap", "o/r", 7);
+    s.work_card_pr_flow_apply(&note("loap", 9, 7, 10, review("person", "approved", "aaa")), 10).unwrap();
+    assert_eq!(s.work_board_get("t1").unwrap().unwrap().card.tokens.and_then(|t| t.outside_review_rounds), None);
+}
