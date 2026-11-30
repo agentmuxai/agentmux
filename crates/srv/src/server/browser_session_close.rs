@@ -26,27 +26,46 @@ fn held_by(sessions: Vec<Session>, agent_block: &str) -> Vec<Session> {
     sessions.into_iter().filter(|s| s.from_block.as_deref() == Some(agent_block)).collect()
 }
 
-/// Close the session `s` for `why`: its Audit row first (the site is read from the pane), then the pane, as the agent
-/// that opened it closes one.
+/// Close the session `s` for `why`, now: the person is not asked to keep it (a tab the agent closes itself has that
+/// window; a session has no window to ask in, and one that was kept would be asked about again every minute). The Audit
+/// row is written once the pane is closed, with the site read before it goes.
 async fn close_one(state: &AppState, s: &Session, why: &str) {
-    crate::server::browser_sessions::audit(state, &s.agent, &format!("close ({why})"), &s.pane);
-    let reason = format!("its background session closed: {why}");
-    let (code, body) = crate::server::app_api::pane::close_pane_as(state, &s.agent, &s.pane, Some(&reason), "Background session").await;
-    if !code.is_success() {
-        tracing::warn!(pane = %s.pane, agent = %s.agent, %code, body = %body, "[browser-sessions] a session did not close ({why})");
+    let site = crate::server::browser_sessions::site_of(state, &s.pane);
+    let opts = crate::sagas::close_pane::CloseOpts { frontend_waits: true, ..Default::default() };
+    match crate::sagas::close_pane::run_with(state, vec![s.pane.clone()], opts).await {
+        Ok(_) => crate::server::browser_sessions::audit_closed(state, &s.agent, &format!("close ({why})"), &s.pane, &site),
+        Err(e) => tracing::warn!(pane = %s.pane, agent = %s.agent, "[browser-sessions] a session did not close ({why}): {e}"),
     }
 }
 
-/// The agent in the pane `agent_block` was stopped: its sessions close (a Stop docks the agent's floating panes, and a
-/// session must not turn into a docked pane the person never asked for).
-pub(crate) async fn close_for_stop(state: &AppState, agent_block: &str) {
-    for s in held_by(background_sessions(), agent_block) {
-        close_one(state, &s, "its agent was stopped").await;
+/// The agent panes whose agent was stopped, whose sessions the next sweep closes.
+static STOPPED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The agent in the pane `agent_block` was stopped: its sessions close with it, at once (the sweep is woken). A Stop docks
+/// only the floating panes the person sees, so nothing else would end them. Not closed here: the teardown that calls this
+/// is itself part of closing a pane, and a close from inside it would be a cycle.
+pub(crate) fn close_for_stop(agent_block: &str) {
+    if held_by(background_sessions(), agent_block).is_empty() {
+        return;
+    }
+    STOPPED.lock().unwrap_or_else(|p| p.into_inner()).push(agent_block.to_string());
+    crate::server::browser_owner::changed().notify_one();
+}
+
+/// The sessions of the agents stopped since the last sweep close.
+async fn close_stopped(state: &AppState) {
+    let stopped: Vec<String> = std::mem::take(&mut *STOPPED.lock().unwrap_or_else(|p| p.into_inner()));
+    for agent_block in stopped {
+        for s in held_by(background_sessions(), &agent_block) {
+            close_one(state, &s, "its agent was stopped").await;
+        }
     }
 }
 
-/// The sessions of an agent that has done nothing for an hour close. Called every minute.
-pub(crate) async fn close_idle(state: &AppState) {
+/// The sessions that are due to close: those of an agent that was stopped, and of one that has done nothing for an hour.
+/// Called every minute and when an agent is stopped.
+pub(crate) async fn close_due(state: &AppState) {
+    close_stopped(state).await;
     let now = agentmux_common::time::now_ms_u64();
     for s in background_sessions() {
         let Some(from) = s.from_block.as_deref() else { continue };
@@ -94,6 +113,17 @@ mod tests {
         assert!(idle_for_the_limit(1_000, 1_000 + hour));
         // A clock that went back is not idle.
         assert!(!idle_for_the_limit(5_000, 1_000));
+    }
+
+    #[test]
+    fn a_stop_marks_only_an_agent_pane_that_holds_a_session() {
+        crate::server::pane_openers::record_floating("bsc-s1", "alice", true, Some("bsc-agent"));
+        close_for_stop("bsc-agent");
+        close_for_stop("bsc-no-session");
+        let marked = STOPPED.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        assert!(marked.contains(&"bsc-agent".to_string()));
+        assert!(!marked.contains(&"bsc-no-session".to_string()));
+        crate::server::pane_openers::forget("bsc-s1");
     }
 
     #[test]

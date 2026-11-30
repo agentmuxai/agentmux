@@ -28,7 +28,7 @@ pub(crate) fn spawn(state: AppState) {
             .await;
             super::browser_pane_records::save();
             super::pane_openers::save();
-            super::browser_session_close::close_idle(&state).await;
+            super::browser_session_close::close_due(&state).await;
             super::browser_sessions::sync_strips(&state);
             push(&state).await;
         }

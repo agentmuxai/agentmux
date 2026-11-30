@@ -414,8 +414,8 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         report.crons_targeting = crons;
     }
     if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
-        // Its background sessions close first: docked, they would show up as panes the person never asked for.
-        crate::server::browser_session_close::close_for_stop(state, block_id).await;
+        // Its background sessions close with it: the dock below takes only the floaters the person sees.
+        crate::server::browser_session_close::close_for_stop(block_id);
         crate::server::pane_dock::dock_all(state, uid, block_id).await;
     }
     if policy.stop_shell_sessions {
