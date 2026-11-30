@@ -129,25 +129,26 @@ fn add_history<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition,
         taken += conv.size;
         kept.push(conv);
     }
-    // Each session is rendered once, for its file and for the readable one; the readable pieces are small.
+    // One session is in memory at a time: it is rendered, written to the file and turned into its readable piece, and
+    // the session is dropped before the next is read. The pieces are small.
     let mut pieces: Vec<String> = Vec::new();
     for conv in &kept {
-        let compact = render(store, &conv.zone).map_err(|e| ArchiveError::Io(e.to_string()))?;
-        let compact = if opts.scrub_shape { scrub_lines(&compact) } else { compact };
+        let mut compact = render(store, &conv.zone).map_err(|e| ArchiveError::Io(e.to_string()))?;
+        if opts.scrub_shape {
+            compact = scrub_lines(compact);
+        }
         w.add_bytes(&conv.path, compact.as_bytes())?;
         let title = format!("Conversation of {} ({})", def.name, conv.path.trim_start_matches("history/").trim_end_matches(".jsonl"));
         pieces.push(transcript_md::render(&title, &compact));
     }
-    // Oldest first, as a person reads it.
-    let mut readable = String::new();
-    for piece in pieces.iter().rev() {
-        if readable.len() >= MAX_TRANSCRIPT_BYTES {
-            warnings.push("the readable conversation file was cut at 20 MiB; the session files hold all of it".to_string());
-            break;
-        }
-        readable.push_str(piece);
-        readable.push_str("\n");
+    // The readable file keeps the newest sessions: they are what a fresh thread needs most. The budget is filled from the
+    // newest, each piece is checked before it is added, and the kept pieces are written oldest first.
+    let (chosen, cut) = choose_pieces(&pieces, MAX_TRANSCRIPT_BYTES);
+    if cut {
+        warnings.push("the readable conversation file holds the newest sessions up to 20 MiB; the session files hold all of it".to_string());
     }
+    let readable: String = chosen.iter().rev().map(|p| format!("{p}
+")).collect();
     if !readable.is_empty() {
         w.add_bytes("history/transcript.md", readable.as_bytes())?;
     }
@@ -174,7 +175,7 @@ fn clean(text: &str, opts: &Options) -> String {
 
 /// Every JSON string of every line scrubbed for key shapes. A line that is not JSON is scrubbed as text. A line is
 /// never left as it was when scrubbing it would break it: the scrub works on the strings, not the syntax.
-pub fn scrub_lines(compact: &str) -> String {
+pub fn scrub_lines(compact: String) -> String {
     let mut out = String::with_capacity(compact.len());
     for line in compact.lines() {
         match serde_json::from_str::<Value>(line) {
@@ -184,9 +185,44 @@ pub fn scrub_lines(compact: &str) -> String {
             }
             Err(_) => out.push_str(&agentmux_common::secret_shape::scrub(line)),
         }
-        out.push('\n');
+        out.push('
+');
     }
     out
+}
+
+/// The pieces (newest first) that fit in `max` bytes, newest first, and whether any was left out. The newest piece alone
+/// over the budget is cut to its last sections rather than dropped.
+fn choose_pieces(pieces: &[String], max: usize) -> (Vec<&str>, bool) {
+    let mut chosen: Vec<&str> = Vec::new();
+    let mut size = 0usize;
+    for piece in pieces {
+        if size + piece.len() > max {
+            if chosen.is_empty() {
+                chosen.push(tail_of(piece, max));
+            }
+            return (chosen, true);
+        }
+        size += piece.len();
+        chosen.push(piece);
+    }
+    (chosen, false)
+}
+
+/// The last `max` bytes of `piece`, from the start of a section.
+fn tail_of(piece: &str, max: usize) -> &str {
+    if piece.len() <= max {
+        return piece;
+    }
+    let mut start = piece.len() - max;
+    while !piece.is_char_boundary(start) {
+        start += 1;
+    }
+    match piece[start..].find("
+## ") {
+        Some(at) => &piece[start + at + 1..],
+        None => &piece[start..],
+    }
 }
 
 fn scrub_value(v: &mut Value) {
@@ -208,10 +244,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_readable_file_keeps_the_newest_sessions_when_the_budget_runs_out() {
+        let pieces = ["# newest
+
+## Person
+
+aaaa
+".to_string(), "# middle
+bbbbbbbbbbbb
+".to_string(), "# oldest
+cccccccccccc
+".to_string()];
+        let (fits, cut) = choose_pieces(&pieces, 1000);
+        assert_eq!((fits.len(), cut), (3, false));
+        let (kept, cut) = choose_pieces(&pieces, pieces[0].len() + pieces[1].len());
+        assert!(cut);
+        assert_eq!(kept, [pieces[0].as_str(), pieces[1].as_str()], "the oldest is the one left out, and no piece passes the budget");
+        let (kept, cut) = choose_pieces(&pieces, 10);
+        assert!(cut && kept.len() == 1 && kept[0].len() <= 10, "{kept:?}");
+        let big = format!("# s
+
+## Person
+
+{}
+
+## Agent
+
+the end
+", "x".repeat(100));
+        assert!(tail_of(&big, 40).starts_with("## Agent"), "cut at a section: {:?}", tail_of(&big, 40));
+    }
+
+    #[test]
     fn a_key_in_a_json_string_is_withheld_and_the_line_stays_json() {
         let key = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0");
         let line = serde_json::json!({ "type": "user", "message": { "content": format!("use {key} for the push") } }).to_string();
-        let out = scrub_lines(&format!("{line}\nnot json {key} here\n"));
+        let out = scrub_lines(format!("{line}\nnot json {key} here\n"));
         assert!(!out.contains(&key), "{out}");
         let first: Value = serde_json::from_str(out.lines().next().unwrap()).expect("still one JSON value");
         assert!(first["message"]["content"].as_str().unwrap().contains("for the push"));

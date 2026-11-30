@@ -204,6 +204,19 @@ pub(crate) fn resolve_output(base: &Path, to: Option<&str>, default_name: &str) 
     if !lexical_parent.starts_with(&root) && !lexical_parent.starts_with(base) {
         return Err(bad(format!("the file goes under your working folder, {}", root.display())));
     }
+    // Nothing is made before the deepest folder that exists is known to be inside the root: a link in the working
+    // folder that leads out would otherwise get a folder made beyond it before the request was refused.
+    let mut existing = parent;
+    while std::fs::symlink_metadata(existing).is_err() {
+        match existing.parent() {
+            Some(up) => existing = up,
+            None => break,
+        }
+    }
+    let real_existing = existing.canonicalize().map_err(|_| bad(format!("{} is not a folder that can be written in", existing.display())))?;
+    if !real_existing.starts_with(&root) {
+        return Err(bad(format!("that folder leads outside your working folder, {}", root.display())));
+    }
     std::fs::create_dir_all(parent).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: cannot make {}: {e}", parent.display())))?;
     let real_parent = parent.canonicalize().map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
     if !real_parent.starts_with(&root) {
@@ -265,6 +278,23 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, base.join("link")).unwrap();
         assert!(resolve_output(&base, Some("link/x.abf"), "d.abf").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folder_under_a_link_that_leaves_the_working_folder_is_not_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("work");
+        std::fs::create_dir_all(&base).unwrap();
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, base.join("link")).unwrap();
+        assert!(resolve_output(&base, Some("link/newdir/x.abf"), "d.abf").is_err());
+        assert!(!outside.join("newdir").exists(), "refused before anything was made beyond the link");
+        // A link to nowhere is refused as well, and makes nothing.
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), base.join("dangling")).unwrap();
+        assert!(resolve_output(&base, Some("dangling/x.abf"), "d.abf").is_err());
+        assert!(!dir.path().join("nowhere").exists());
     }
 
     #[test]
