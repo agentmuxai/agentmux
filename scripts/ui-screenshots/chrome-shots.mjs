@@ -135,7 +135,7 @@ function tabShot(def) {
 async function maximize(session, pane) {
     const fills = `(() => { const r = document.querySelector(${JSON.stringify(pane)}).getBoundingClientRect(); return r.width > window.innerWidth * 0.95; })()`;
     for (let attempt = 0; attempt < 2; attempt++) {
-        await session.clickSelector(`${pane} .block-frame-magnify[title="Maximize"]`);
+        await session.clickSelector(`${pane} .block-frame-magnify[aria-label="Maximize"]`);
         for (let i = 0; i < 12; i++) {
             await session.wait(250);
             if (await session.evaluate(fills)) return;
