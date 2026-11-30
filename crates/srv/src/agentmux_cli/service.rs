@@ -690,7 +690,7 @@ mod tests {
     #[test]
     fn a_folder_others_can_open_is_told_in_plain_words_with_the_fix_to_run_by_hand() {
         use agentmux_common::owner_only::{unnamed_account, Other};
-        let sid = "S-1-5-21-2133345771-3076644901-4005729283-505204804";
+        let sid = "S-1-5-21-1111111111-2222222222-3333333333-505204804";
         let problem = FolderProblem {
             folder: PathBuf::from(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin"),
             others: vec![Other { name: unnamed_account(sid), sid: sid.to_string() }, Other { name: "all Users of this computer".into(), sid: "S-1-5-32-545".into() }],

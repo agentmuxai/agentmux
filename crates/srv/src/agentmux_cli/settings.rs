@@ -48,19 +48,18 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The choices of a first run on this machine: the defaults, with secrets in the keychain where the machine has one.
+    /// The choices of a first run on this machine: the defaults, with the store that suits it.
     pub fn first_run() -> Settings {
         Settings { secret_store: default_secret_store(has_keychain()), ..Settings::default() }
     }
 }
 
-/// Where secrets go when nobody chose: the keychain on a machine that has one, owner-only files on a server that has none.
+/// The store a first run takes when nobody chose: the operating system's own where there is one, else files.
 pub fn default_secret_store(keychain: bool) -> SecretStore {
     if keychain { SecretStore::Keychain } else { SecretStore::File }
 }
 
-/// Does this machine have a keychain the server can use? Windows has the Credential Manager and macOS the Keychain. Linux has
-/// one only on a desktop: a keyring service on the person's session bus, which a login on a server over ssh does not have.
+/// Does this machine have an operating-system keychain the server can use? Windows and macOS do; Linux only in a desktop session.
 fn has_keychain() -> bool {
     if cfg!(any(windows, target_os = "macos")) {
         return true;
@@ -68,7 +67,7 @@ fn has_keychain() -> bool {
     cfg!(target_os = "linux") && linux_desktop_keyring(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
 }
 
-/// A Linux session with a session bus and a screen, which is where a desktop keyring runs; `set` says whether a variable is set.
+/// A Linux desktop session (a session bus and a screen); `set` says whether a variable is set.
 fn linux_desktop_keyring(set: impl Fn(&str) -> bool) -> bool {
     set("DBUS_SESSION_BUS_ADDRESS") && (set("DISPLAY") || set("WAYLAND_DISPLAY"))
 }
