@@ -128,6 +128,28 @@ function useSelectedBoard(props: SectionProps) {
     return { wanted, select };
 }
 
+/**
+ * Opened from elsewhere: show the task once the board has it, then clear the request. The task a link opened is
+ * `linked` until its drawer shows it (kanban-drawer.tsx): its card is marked and its heading holds the pane's focus
+ * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
+ */
+function useOpenRequest(props: SectionProps, model: KanbanModel, select: (slug: string) => void, setOpenId: (id: string | null) => void) {
+    const [linked, setLinked] = createSignal<{ id: string; focus: boolean } | null>(null);
+    createEffect(() => {
+        const request = props.openRequest;
+        // A task's id, its ref (work#12), or its number as the operator sees it ("12": a link, agentmux://task/12),
+        // on any board: the pane then shows that task's board.
+        const everything = model.everything();
+        const task = request ? taskForOpenRequestAnywhere(everything, request) : undefined;
+        if (!task) return;
+        select(boardSlugOf(task, defaultSlugOf(everything)));
+        setOpenId(task.id);
+        setLinked({ id: task.id, focus: props.openFocus === true });
+        props.onOpenHandled?.();
+    });
+    return { linked, setLinked };
+}
+
 /** The Kanban section's state: everything its markup reads, and what it does. */
 export function createKanbanSection(props: SectionProps) {
     const { wanted, select } = useSelectedBoard(props);
@@ -160,9 +182,7 @@ export function createKanbanSection(props: SectionProps) {
     // The panel that creates and manages boards (a panel, never a modal).
     const [managing, setManaging] = createSignal<false | "new" | "manage" | "prs">(false);
     const [openId, setOpenId] = createSignal<string | null>(null);
-    // The task a link opened, until its drawer shows it (kanban-drawer.tsx): its card is marked and its heading holds
-    // the pane's focus (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
-    const [linked, setLinked] = createSignal<{ id: string; focus: boolean } | null>(null);
+
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
     const setLanes = (on: boolean) => (props.onLanes ? props.onLanes(on) : setOwnLanes(on));
@@ -170,19 +190,7 @@ export function createKanbanSection(props: SectionProps) {
     const { folded, fold } = useFoldedLanes();
     const reviewLimit = () => reviewLimitOf(settingsAtom() as unknown as Record<string, unknown>);
 
-    // Opened from elsewhere: show the task once the board has it, then clear the request.
-    createEffect(() => {
-        const request = props.openRequest;
-        // A task's id, its ref (work#12), or its number as the operator sees it ("12": a link, agentmux://task/12),
-        // on any board: the pane then shows that task's board.
-        const everything = model.everything();
-        const task = request ? taskForOpenRequestAnywhere(everything, request) : undefined;
-        if (!task) return;
-        select(boardSlugOf(task, defaultSlugOf(everything)));
-        setOpenId(task.id);
-        setLinked({ id: task.id, focus: props.openFocus === true });
-        props.onOpenHandled?.();
-    });
+    const { linked, setLinked } = useOpenRequest(props, model, select, setOpenId);
 
     const board = () => model.board();
     const boards = () => model.everything()?.boards ?? [];
