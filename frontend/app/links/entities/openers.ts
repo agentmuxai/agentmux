@@ -25,13 +25,9 @@ async function attempt(run: () => Promise<void>): Promise<OpenResult> {
 
 export function openTaskEntity(dest: Extract<Destination, { kind: "task" }>, options: OpenOptions): Promise<OpenResult> {
     return attempt(async () => {
-        if (dest.board) {
-            const { openKanbanTask } = await import("@/app/util/open-kanban-task");
-            await openKanbanTask(`${dest.board}#${dest.number}`);
-            return;
-        }
-        const { openTaskLink } = await import("@/app/element/link-destinations");
-        await openTaskLink(dest.number, options);
+        // The resolver's typed wrapper (R11a): `board` names the board, else the number is the default board's.
+        const { openKanbanTask } = await import("@/app/util/open-kanban-task");
+        await openKanbanTask({ number: dest.number, ...(dest.board ? { board: dest.board } : {}) }, options);
     });
 }
 

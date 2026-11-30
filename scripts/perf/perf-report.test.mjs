@@ -5,13 +5,16 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { delta, formatCompare, formatRun, readRun, summarizeRun } from "./perf-report.mjs";
-import { censusTop, newRun, addCensus, parseCensus, parseTyping } from "./perf-report-parse.mjs";
+import { censusTop, newRun, addCensus, parseCensus, parseStallRecord, parseTyping } from "./perf-report-parse.mjs";
 
 const typing = (keys, median, p99, stalls250, causes = "forced-layout:3,ws-message:1") =>
     `[perf] typing key-to-paint window=60s surface=composer keys=${keys} median=${median}ms p95=${p99 - 50}ms p99=${p99}ms worst=${p99 + 100}ms stalls100=${stalls250 * 2} stalls250=${stalls250} causes=${causes} probe=0.020ms/key OVER-BUDGET`;
 const census = (keys, panes, rows, sample = "") =>
     `[perf] census window=60s keys=${keys} panes=${panes}${sample}: ${rows}`;
 const frame = (ms) => `[perf] long-frame ${ms}ms: scripts ${ms - 10}ms; ${ms - 10}ms user-callback FrameRequestCallback f @ index-A.js:100`;
+
+const stall = (side, host, reason = "key-to-paint") =>
+    `[perf] stall-record ${JSON.stringify({ reason, windowS: 15, keys: { n: 40, p50: 10, p99: 300, worst: 420 }, counts: {}, side, ...(host ? { host } : {}), entries: [] })}`;
 
 function logOf(...lines) {
     const dir = mkdtempSync(join(tmpdir(), "perf-report-"));
@@ -96,5 +99,42 @@ describe("before and after", () => {
         expect(text).toContain("p99 ms: 900 -> 500 (-44%) better");
         expect(text).toContain("stalls over 250 ms per 1000 keys: 20 -> 5 (-75%) better");
         expect(text).toContain("census ro div.x: 1.50 -> 0.20 per key");
+    });
+
+    it("tallies the stall records by side, and the highest host load seen around one", async () => {
+        const path = logOf(
+            stall("page", { n: 14, avg: 20, peak: 41, srvPeak: 12, cefPeak: 5 }),
+            stall("host-busy", { n: 14, avg: 80, peak: 97, srvPeak: 60, cefPeak: 22 }),
+            stall("ipc-wait", undefined, "long-task"),
+            stall("page", { n: 14, avg: 25, peak: 50 })
+        );
+        const sum = summarizeRun(await readRun([path]));
+        expect(sum.stalls).toEqual({
+            n: 4,
+            bySide: { page: 2, "host-busy": 1, "ipc-wait": 1 },
+            byReason: { "key-to-paint": 3, "long-task": 1 },
+            hostPeak: 97,
+            srvPeak: 60,
+            cefPeak: 22,
+            withHost: 3,
+        });
+        const text = formatRun(sum);
+        expect(text).toContain("stall records: 4 by side page:2");
+        expect(text).toContain("host CPU peak 97% (srv 60%, desktop host 22%) in 3 of them");
+    });
+
+    it("reads a stall record and skips a damaged one", () => {
+        expect(parseStallRecord(stall("page", null))).toMatchObject({ reason: "key-to-paint", side: "page", host: null, worstKey: 420 });
+        expect(parseStallRecord("[perf] stall-record {not json")).toBeNull();
+        expect(parseStallRecord("[perf] long-frame 90ms")).toBeNull();
+        expect(parseStallRecord('[perf] stall-record {"reason":"x"}')).toMatchObject({ side: "unknown" });
+    });
+
+    it("compares the stall records of two runs, and how many were on the host's side", async () => {
+        const before = summarizeRun(await readRun([logOf(stall("host-busy", { n: 1, avg: 90, peak: 95 }), stall("ipc-wait"), stall("page"), stall("page"))]));
+        const after = summarizeRun(await readRun([logOf(stall("page"))]));
+        const text = formatCompare(before, after);
+        expect(text).toContain("stall records: 4 -> 1 (-75%) better");
+        expect(text).toContain("host's side (ipc-wait or host-busy): 2 -> 0 (-100%) better");
     });
 });

@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 /*
  * One reader for a run's typing telemetry: percentiles, stalls over 250 ms by cause, the long frames and their slowest
- * scripts, the top re-run suspects, and the before and after of two runs.
+ * scripts, the stall records by side (the page, a busy host, a slow call to the host) with the host's load around them,
+ * the top re-run suspects, and the before and after of two runs.
  *
  *   node scripts/perf/perf-report.mjs [--json] [--dist [version=]<dir>] <host-log-file>...
  *   node scripts/perf/perf-report.mjs [--json] [--dist ...] <before-log>... --vs <after-log>...
@@ -20,10 +21,12 @@ import { pathToFileURL } from "node:url";
 import { addLine, decodeLine, maxOf, newBucket, percentile, stat, versionOf } from "./host-log-summary.mjs";
 import {
     addCensus,
+    addStall,
     addTyping,
     censusTop,
     newRun,
     parseCensus,
+    parseStallRecord,
     parseTyping,
     typingTotals,
 } from "./perf-report-parse.mjs";
@@ -51,7 +54,9 @@ export async function readRun(paths, { dists = new Map() } = {}) {
             if (typing) addTyping(run, typing);
             const census = typing ? null : parseCensus(text);
             if (census) addCensus(run, census);
-            if (!typing && !census) addLine(run.bucket, text, undefined, run.scripts);
+            const stall = typing || census ? null : parseStallRecord(text);
+            if (stall) addStall(run, stall);
+            if (!typing && !census && !stall) addLine(run.bucket, text, undefined, run.scripts);
         }
     }
     return run;
@@ -74,6 +79,7 @@ export function summarizeRun(run) {
         frames: { n: frames.length, p95: Math.round(percentile(frames, 0.95)), max: frames.length ? maxOf(frames) : 0, stat: stat(run.bucket, "frame.ms") },
         slowestScripts: topScripts(run.scripts),
         census: { windows: run.censusWindows, top: censusTop(run) },
+        stalls: run.stalls ?? { n: 0, bySide: {}, byReason: {}, hostPeak: 0, srvPeak: 0, cefPeak: 0, withHost: 0 },
     };
 }
 
@@ -82,6 +88,14 @@ const causeText = (causes) =>
         .sort((a, b) => b[1] - a[1])
         .map(([c, n]) => `${c}:${n}`)
         .join(" ") || "none";
+
+/** The stall records as one line: how many, on which side, and the highest host load seen around one. */
+function stallText(st) {
+    if (st.n === 0) return "stall records: none";
+    const side = Object.entries(st.bySide).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}:${n}`).join(" ");
+    const host = st.withHost > 0 ? `; host CPU peak ${st.hostPeak}% (srv ${st.srvPeak}%, desktop host ${st.cefPeak}%) in ${st.withHost} of them` : "; no host load in them";
+    return `stall records: ${st.n} by side ${side}${host}`;
+}
 
 /** The run as text. */
 export function formatRun(sum) {
@@ -95,6 +109,7 @@ export function formatRun(sum) {
                 `stalls over 100 ms ${t.stalls100}, over 250 ms ${t.stalls250} (${t.stalls250Per1000} per 1000 keys); causes ${causeText(t.causes)}`
         );
     }
+    out.push(stallText(sum.stalls));
     out.push(`long frames (lines/p95/max ms): ${sum.frames.stat}`);
     for (const s of sum.slowestScripts) out.push(`  slowest script: ${s.script} ${s.n}x, worst ${s.worst} ms, total ${s.totalMs} ms`);
     if (sum.census.top.length === 0) out.push("census: no lines");
@@ -110,6 +125,8 @@ export function delta(before, after) {
     const verdict = Math.abs(pct) < 20 ? "" : pct < 0 ? " better" : " worse";
     return `${before} -> ${after} (${pct >= 0 ? "+" : ""}${pct}%)${verdict}`;
 }
+
+const hostSide = (st) => (st.bySide["ipc-wait"] ?? 0) + (st.bySide["host-busy"] ?? 0);
 
 /** The before and after of two runs, as text. */
 export function formatCompare(a, b) {
@@ -127,6 +144,7 @@ export function formatCompare(a, b) {
         }
     }
     out.push(`long frames over 50 ms: ${delta(a.frames.n, b.frames.n)}; max ms: ${delta(a.frames.max, b.frames.max)}`);
+    out.push(`stall records: ${delta(a.stalls.n, b.stalls.n)}; on the host's side (ipc-wait or host-busy): ${delta(hostSide(a.stalls), hostSide(b.stalls))}`);
     const was = new Map(a.census.top.map((r) => [`${r.group} ${r.name}`, r]));
     const seen = new Set();
     for (const r of b.census.top) {

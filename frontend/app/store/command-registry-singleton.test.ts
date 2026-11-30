@@ -12,11 +12,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     createBlock: vi.fn(() => Promise.resolve("new-block")),
+    openSection: vi.fn((_view: string, _section: string, _via?: string) => Promise.resolve()),
     singleton: true,
 }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
 vi.mock("@/app/store/widget-singleton", () => ({ isSingletonView: () => h.singleton }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: vi.fn() }));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 
@@ -25,6 +27,7 @@ registerDefaultCommands();
 afterEach(() => {
     h.openOrFocusPaneByView.mockClear();
     h.createBlock.mockClear();
+    h.openSection.mockClear();
     h.singleton = true;
 });
 
@@ -46,18 +49,15 @@ describe("the palette's open entries", () => {
         const command = commandRegistry.get("open:history")!;
         expect(command.hidden).toBe(true);
         await command.execute();
-        // The third argument is what an Audit pane that is already open is switched to.
-        expect(h.openOrFocusPaneByView).toHaveBeenCalledWith(
-            "audit",
-            { meta: { view: "audit", "audit:section": "conversations" } },
-            { "audit:section": "conversations" },
-        );
+        // Through the resolver: agentmux://audit/conversations, which switches an Audit pane already open.
+        expect(h.openSection).toHaveBeenCalledWith("audit", "conversations", "palette");
+        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
     it("open:history on Shift opens another Audit pane on Conversations", async () => {
         await commandRegistry.get("open:history")!.execute({ forceNew: true });
         expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "audit", "audit:section": "conversations" } });
-        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
+        expect(h.openSection).not.toHaveBeenCalled();
     });
 
     it("opens a new pane on Shift", async () => {
