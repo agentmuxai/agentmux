@@ -60,13 +60,22 @@ function VaultPromptsNote(props: { onClose: () => void }): JSX.Element {
 
 /** The request the Vault was opened on (from a parked agent row or the status bar), to mark in the
  *  list; the meta is cleared so a later reopen does not scroll back to it. */
-function focusedRequest(model: VaultViewModel): Accessor<string> {
+/** The pending use or ask the Requests list marks: the one `openVaultAt` asked for, until a link from another program
+ *  opens the pane, which shows nothing selected (deep links G4e). An entry form that is open stays. */
+export function focusedRequest(model: Pick<VaultViewModel, "focusAtom" | "resetAtom" | "setMeta">): Accessor<string> {
     const [focused, setFocused] = createSignal("");
     createEffect(
         on(model.focusAtom, (id) => {
             if (!id) return;
             setFocused(id);
             model.setMeta({ "vault:focus": null });
+        })
+    );
+    createEffect(
+        on(model.resetAtom, (at) => {
+            if (at === undefined) return;
+            setFocused("");
+            model.setMeta({ "deeplink:reset": null });
         })
     );
     return focused;
