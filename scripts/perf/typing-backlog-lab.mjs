@@ -474,6 +474,19 @@ async function holdTrial(d, args, css = null) {
       steady = busy >= need ? steady + 1 : 0;
       await sleep(500);
     }
+    // The control run's precondition, the mirror of the one above: every pane IDLE (no DOM change outside the composer) for 10 s
+    // before typing, or the run fails. Without it a pane still finishing the fill's turn reads as a typing cost.
+    if (args.noStream) {
+      let quiet = 0;
+      for (let waited = 0; quiet < 20; waited += 500) {
+        if (waited > 180000) throw new Error("the panes were still busy after 180 s: no idle control could be run, no typing was done");
+        const busy = await d.eval(`window.__typeLab.busyNow()`);
+        if (waited % 10000 === 0) console.log(`  waiting for every pane to be idle: ${busy} of ${all.length} are busy (${Math.round(waited / 1000)} s)`);
+        quiet = busy === 0 ? quiet + 1 : 0;
+        await sleep(500);
+      }
+      console.log("  all panes idle for 10 s: typing starts");
+    }
     if (visible) {
       const out = { keys: {}, proof: {}, scripts: {} };
       const sel = `[data-role="pane"][data-blockid="${shown.blockId}"] .agent-input`;
