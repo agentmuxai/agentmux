@@ -202,6 +202,37 @@
             line-height: 1;
         }
 
+        // The floating panes' icons, one beside the next: a button each, the colour theirs.
+        .floater-chips {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: 100%;
+        }
+
+        // The kit's quiet Button, drawn as a status readout: the bar's height, no frame, the bar's own padding.
+        .floater-chip {
+            --ui-pad-y: 0;
+            position: relative;
+            height: 100%;
+            min-height: 0;
+            border-color: transparent;
+            background: transparent;
+            color: inherit;
+            font: inherit;
+            // The icon stands a little larger than a readout's: it is the whole item.
+            .status-icon {
+                font-size: var(--text-2xs);
+            }
+        }
+
+        .floater-chip-count {
+            font-size: var(--text-3xs);
+            line-height: 1;
+            font-variant-numeric: tabular-nums;
+            color: var(--secondary-text-color);
+        }
+
         .status-icon-spin {
             display: inline-block;
             animation: am-spin var(--duration-spin) linear infinite;

@@ -9,6 +9,7 @@ import { BackendStatus } from "./BackendStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
+import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
 import { InstancePanel } from "./InstancePanel";
@@ -112,6 +113,8 @@ const DROP_AT: Record<string, DropAt | undefined> = {
     "multi-input": 3,
     config: 3,
     host: 3,
+    // One icon for each floating pane: past the readouts that matter more, before the network indicators go.
+    floaters: 3,
     connectivity: 4,
     muxbus: 4,
     "system-stats": 4,
@@ -140,6 +143,7 @@ function registerBuiltinStatusBarItems(): void {
         ["config", "right", () => <ConfigStatus />],
         ["connectivity", "right", () => <ConnectivityIndicator />],
         ["muxbus", "right", () => <MuxBusIndicator />],
+        ["floaters", "right", () => <FloaterStatus />],
         ["version-skew", "right", () => <VersionSkewStatus />],
         ["update", "right", () => <UpdateStatus />],
         ["host", "right", () => <HostPopover />],
