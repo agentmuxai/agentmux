@@ -3,6 +3,8 @@
 
 import { createMemo, For, type JSX } from "solid-js";
 import { onLinkAuxClick, onLinkClick } from "./link-open";
+import { classifyHref } from "./link-target";
+import { PlaceLink } from "./PlaceLink";
 import { linkify, normalizeHref, isLikelyFilename, isSafeHref } from "./linkify-config";
 
 type Segment = { text: string; href?: string };
@@ -44,12 +46,20 @@ function toSegments(text: string): Segment[] {
  * Renders plain text with detected URLs converted to clickable links.
  * Safe to use inside <pre> — renders as inline text + <a> elements.
  */
-export const LinkifiedText = (props: { text: string }): JSX.Element => {
+export const LinkifiedText = (props: {
+    text: string;
+    /** A conversation's own words (a reply, a message, the person's text): a place address is drawn as a place link.
+     *  Absent (shell output, a log), it stays text, as everything a command prints does (deep links G4c). */
+    places?: boolean;
+}): JSX.Element => {
     const segments = createMemo(() => toSegments(props.text));
     return (
         <For each={segments()}>
             {(seg) => {
                 if (seg.href && isSafeHref(seg.href)) {
+                    const target = classifyHref(seg.href);
+                    // A place in an agent's or a person's words: the agent form, which shows where it really goes (R20).
+                    if (target.kind === "place") return props.places ? <PlaceLink to={target.link} text={seg.text} form="agent" /> : <>{seg.text}</>;
                     return (
                         <a
                             href={seg.href}

@@ -41,6 +41,10 @@ function openInApp(href: string, floating: boolean, owner?: MediaOwner): boolean
                     });
             }
             return true;
+        case "place":
+            // A place opens only through PlaceLink, where its surface allows one (deep links G4): never from here,
+            // where a middle-clicked link from a web page also arrives.
+            return true;
         case "blocked":
             // An `agentmux:` URL that isn't a task or agent link: a link only navigates, so the OS never gets it.
             return true;

@@ -41,13 +41,25 @@ function sameWords(a: string, b: string): boolean {
     return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+// Bidirectional overrides, zero-width and other control characters: never shown in a link's words (G8).
+const HIDDEN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+
+/** The words a link shows: without hidden characters; words that spell another `agentmux:` address show the real one. */
+function shownWords(text: string, link: ParsedDeepLink): string {
+    const words = text.replace(HIDDEN, "");
+    return /^\s*agentmux:/i.test(words) && words.trim() !== link.canonical ? link.canonical : words;
+}
+
 export function PlaceLink(props: PlaceLinkProps): JSX.Element {
     const link = () => (typeof props.to === "string" ? placeLinkOf(props.to) : props.to);
     const label = () => {
         const l = link();
         return l ? destinationLabel(l, (k) => t(k)) : "";
     };
-    const words = () => props.text ?? label();
+    const words = () => {
+        const l = link();
+        return props.text === undefined ? label() : l ? shownWords(props.text, l) : props.text.replace(HIDDEN, "");
+    };
     const open = (how: { floating?: boolean; newPane?: boolean }) => {
         const l = link();
         if (l) void openDestination(l, { source: { kind: "person", via: props.via ?? "click" }, ...how });

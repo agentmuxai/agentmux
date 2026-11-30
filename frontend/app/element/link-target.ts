@@ -1,6 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseLink, type ParsedDeepLink } from "@/app/deeplinks/parse";
+
+
 /**
  * What a link's `href` points at, decided by its text alone, so the click
  * handler (link-open.ts) and the Markdown pipeline agree on it:
@@ -12,6 +15,8 @@
  *  - `agent`: `agentmux://agent/<id>`, an agent's pane.
  *  - `entityfile`: `agentmux://file?path=<path>`, a file a message names. It is opened only from the pane the
  *    message is in, whose own folders srv checks the path against (links/entities/kinds/file.ts).
+ *  - `place`: any other `agentmux:` URL that is a place in AgentMux (deeplinks/parse.ts). Only `PlaceLink` opens
+ *    one, on the surfaces that may draw one (deep links G4); the generic handlers never do.
  *  - `blocked`: any other `agentmux:` URL. A link may only navigate, so it is never handed to the OS.
  *  - `other`: everything else (mailto:, ssh:, a relative link), left to the system handler as before.
  */
@@ -21,6 +26,7 @@ export type LinkTarget =
     | { kind: "task"; num: number }
     | { kind: "agent"; id: string }
     | { kind: "entityfile"; path: string }
+    | { kind: "place"; link: ParsedDeepLink }
     | { kind: "blocked" }
     | { kind: "other" };
 
@@ -62,7 +68,9 @@ export function classifyHref(href: string | null | undefined): LinkTarget {
         const entityFile = FILE_ENTITY_LINK.exec(text);
         if (entityFile) return { kind: "entityfile", path: decode(entityFile[1]) };
         const agent = AGENT_LINK.exec(text);
-        return agent ? { kind: "agent", id: decode(agent[1]) } : { kind: "blocked" };
+        if (agent) return { kind: "agent", id: decode(agent[1]) };
+        const place = parseLink(text);
+        return place.ok === true ? { kind: "place", link: place.link } : { kind: "blocked" };
     }
     if (/^file:/i.test(text)) {
         const path = pathOfFileUrl(text);
