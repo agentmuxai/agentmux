@@ -1153,3 +1153,24 @@ async fn procs_need_the_token_and_the_users_sharing() {
     assert!(body["host"]["total"].as_u64().unwrap() > 0, "{body}");
     assert!(body["host"]["processes"].as_array().unwrap().len() <= 2 * crate::backend::tower::sampler::SHARED_TOP);
 }
+
+#[tokio::test]
+async fn a_feed_with_nothing_to_read_yet_sends_an_empty_snapshot_and_stays_open() {
+    let state = test_state();
+    let lease = state.viewer.open_feed("dev").unwrap();
+    let mut stream = Box::pin(feed_stream(
+        FeedSource::of(&state, "no-such-block"),
+        "claude".into(),
+        None,
+        lease,
+        follow_timing(),
+        AgentProbe::of(&state, "nobody"),
+    ));
+
+    assert_eq!(next_bytes(&mut stream).await.unwrap(), "retry: 3000\n\n");
+    let (event, data) = next_stream_event(&mut stream).await.unwrap();
+    assert_eq!(event, "snapshot");
+    assert!(lines_of(&data).is_empty(), "there is nothing to show yet");
+    let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), next_bytes(&mut stream)).await;
+    assert!(quiet.is_err(), "the feed stays open and waits for the transcript");
+}

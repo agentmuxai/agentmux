@@ -737,40 +737,14 @@ pub(crate) fn feed_stream(
         let mut sub = source.hub.subscribe(&source.block_id);
         yield Ok(Bytes::from_static(RETRY_PREAMBLE));
 
-        let resumed = match last_event_id.as_deref().and_then(feed::parse_event_id) {
-            Some((gen, line)) => source.resume(&gen, line).await,
-            None => None,
-        };
-        let mut cursor = match resumed {
-            Some((cursor, lines)) => {
-                if !lines.is_empty() {
-                    let line = cursor.next_line - lines.len() as u64;
-                    yield Ok(append_event(&cursor, line, lines));
-                }
-                Some(cursor)
-            }
-            None => match source.snapshot().await {
-                Some(snapshot) => {
-                    let cursor = snapshot.cursor.clone();
-                    yield Ok(snapshot_event(snapshot, &provider));
-                    if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                        yield Ok(status_event(status));
-                    }
-                    Some(cursor)
-                }
-                None => None,
-            },
-        };
-        if cursor.is_none() {
-            yield Ok(reset_event("unavailable"));
+        let (opened, mut events, snapshotted) = opening_events(&source, &provider, last_event_id.as_deref()).await;
+        events.extend(status_after(snapshotted, &mut shown, &probe, &source.block_id));
+        for event in events {
+            yield Ok(event);
         }
+        let mut cursor = opened;
 
-        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.heartbeat, timing.heartbeat);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut status_tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.status_poll, timing.status_poll);
-        status_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut follow_tick = tokio::time::interval_at(tokio::time::Instant::now() + timing.follow_poll, timing.follow_poll);
-        follow_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let [mut tick, mut status_tick, mut follow_tick] = feed_ticks(timing);
         while let Some(current) = cursor.as_mut() {
             // What to do after this event: keep going, resync from a fresh
             // snapshot after a `reset`, or stop.
@@ -790,13 +764,7 @@ pub(crate) fn feed_stream(
                             source.vet(&mut lines);
                             yield Ok(append_event(current, line, lines))
                         }
-                        AppendStep::Skip => {
-                            if !pos.iter().any(|p| p.stream == current.stream) {
-                                // Not placed in the feed's stream; the follow
-                                // poll brings these lines if they reached it.
-                                tracing::debug!(block = %source.block_id, stream = %current.stream, "viewer feed: an append without a position in the feed's stream");
-                            }
-                        }
+                        AppendStep::Skip => note_unplaced_append(&source.block_id, current, pos.iter().any(|p| p.stream == current.stream)),
                         AppendStep::Resync(reason) => resync = Some(reason.to_string()),
                     },
                 },
@@ -815,16 +783,7 @@ pub(crate) fn feed_stream(
                         break;
                     }
                     if let Some(block) = moved {
-                        tracing::info!(from = %source.block_id, to = %block, "viewer feed: the agent moved to another block; following it");
-                        // Subscribed before the catch-up read below, as at
-                        // the start, so nothing published in between is missed.
-                        sub = source.hub.subscribe(&block);
-                        // Its snapshots are labelled with its own provider.
-                        provider = (probe.provider)(&block);
-                        source.block_id = block;
-                        if current.stream.starts_with("b:") {
-                            // The old block's own transcript: the new one is
-                            // another stream.
+                        if follow_to_block(&mut source, &mut sub, &mut provider, &probe, current, block) {
                             resync = Some("moved".to_string());
                         }
                     }
@@ -846,23 +805,123 @@ pub(crate) fn feed_stream(
             }
             if let Some(reason) = resync {
                 tracing::info!(block = %source.block_id, %reason, "viewer feed: reset; sending a fresh snapshot");
-                yield Ok(reset_event(&reason));
-                match source.snapshot().await {
-                    Some(snapshot) => {
-                        cursor = Some(snapshot.cursor.clone());
-                        yield Ok(snapshot_event(snapshot, &provider));
-                        if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                            yield Ok(status_event(status));
-                        }
-                    }
-                    None => {
-                        yield Ok(reset_event("unavailable"));
-                        break;
-                    }
+                let (fresh, mut events, snapshotted) = resync_events(&source, &provider, &reason).await;
+                events.extend(status_after(snapshotted, &mut shown, &probe, &source.block_id));
+                for event in events {
+                    yield Ok(event);
+                }
+                match fresh {
+                    Some(fresh) => cursor = Some(fresh),
+                    None => break,
                 }
             }
         }
     }
+}
+
+/// The heartbeat, the status poll and the follow poll.
+fn feed_ticks(timing: FeedTiming) -> [tokio::time::Interval; 3] {
+    let tick_every = |every: Duration, missed: tokio::time::MissedTickBehavior| {
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+        tick.set_missed_tick_behavior(missed);
+        tick
+    };
+    [
+        tick_every(timing.heartbeat, tokio::time::MissedTickBehavior::Delay),
+        tick_every(timing.status_poll, tokio::time::MissedTickBehavior::Skip),
+        tick_every(timing.follow_poll, tokio::time::MissedTickBehavior::Skip),
+    ]
+}
+
+/// An append the feed skipped. When it is not placed in the feed's stream the follow poll brings these lines if
+/// they reached it.
+fn note_unplaced_append(block_id: &str, current: &Cursor, placed_in_stream: bool) {
+    if !placed_in_stream {
+        tracing::debug!(block = %block_id, stream = %current.stream, "viewer feed: an append without a position in the feed's stream");
+    }
+}
+
+/// The state the device should now show, right after a snapshot (`snapshotted`); `None` when it was not one or
+/// there is no state to show. Not part of the async steps below: the probe's closures can't be held across an await.
+fn status_after(
+    snapshotted: bool,
+    shown: &mut Option<crate::backend::agent_state::AgentStatus>,
+    probe: &AgentProbe,
+    block_id: &str,
+) -> Option<Bytes> {
+    if !snapshotted {
+        return None;
+    }
+    feed::status_step(shown, (probe.status)(block_id), true).map(status_event)
+}
+
+/// What a feed sends after `retry`: for a reconnect whose `Last-Event-ID` still holds, the lines it missed as one
+/// `append`, else a snapshot; `reset` when there is nothing to read. Returns the cursor to follow from, if any, and
+/// whether a snapshot was sent.
+async fn opening_events(source: &FeedSource, provider: &str, last_event_id: Option<&str>) -> (Option<Cursor>, Vec<Bytes>, bool) {
+    let resumed = match last_event_id.and_then(feed::parse_event_id) {
+        Some((gen, line)) => source.resume(&gen, line).await,
+        None => None,
+    };
+    let mut events = Vec::new();
+    let mut snapshotted = false;
+    let cursor = match resumed {
+        Some((cursor, lines)) => {
+            if !lines.is_empty() {
+                let line = cursor.next_line - lines.len() as u64;
+                events.push(append_event(&cursor, line, lines));
+            }
+            Some(cursor)
+        }
+        None => source.snapshot().await.map(|snapshot| {
+            snapshotted = true;
+            let cursor = snapshot.cursor.clone();
+            events.push(snapshot_event(snapshot, provider));
+            cursor
+        }),
+    };
+    if cursor.is_none() {
+        events.push(reset_event("unavailable"));
+    }
+    (cursor, events, snapshotted)
+}
+
+/// `reset` with its reason, then a fresh snapshot; `reset` for `unavailable` and no cursor when the transcript
+/// can't be read (the feed ends). The last value is whether a snapshot was sent.
+async fn resync_events(source: &FeedSource, provider: &str, reason: &str) -> (Option<Cursor>, Vec<Bytes>, bool) {
+    let mut events = vec![reset_event(reason)];
+    match source.snapshot().await {
+        Some(snapshot) => {
+            let cursor = snapshot.cursor.clone();
+            events.push(snapshot_event(snapshot, provider));
+            (Some(cursor), events, true)
+        }
+        None => {
+            events.push(reset_event("unavailable"));
+            (None, events, false)
+        }
+    }
+}
+
+/// The agent moved to `block`: the feed subscribes there and reads there from now on. True when its cursor is
+/// on the old block's own transcript, so the feed must resync.
+fn follow_to_block(
+    source: &mut FeedSource,
+    sub: &mut feed::FeedSubscription,
+    provider: &mut String,
+    probe: &AgentProbe,
+    current: &Cursor,
+    block: String,
+) -> bool {
+    tracing::info!(from = %source.block_id, to = %block, "viewer feed: the agent moved to another block; following it");
+    // Subscribed before the catch-up read, as at the start, so nothing
+    // published in between is missed.
+    *sub = source.hub.subscribe(&block);
+    // Its snapshots are labelled with its own provider.
+    *provider = (probe.provider)(&block);
+    source.block_id = block;
+    // The old block's own transcript: the new one is another stream.
+    current.stream.starts_with("b:")
 }
 
 #[cfg(test)]
