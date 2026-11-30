@@ -6,6 +6,7 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import { atoms } from "@/app/store/global";
+import { inPinBand } from "@/app/store/pin-region";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
 import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
@@ -30,6 +31,16 @@ const DELIBERATE_PRESS_MS = 300;
  * reaches the page.
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
+
+/** The layout whose selected pane the caret follows: the pin band's (the pin shelf tab's) when the selection that changed
+ *  is the band's (`changed`) or the caret is in the band already, else the showing tab's. A pane pinned to the window is
+ *  selected in the shelf's layout, not the tab's, so a click in a second pinned pane must not hand the caret to the tab. */
+function caretLayoutModel(changed?: unknown) {
+    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
+    const band = shelfTabId ? getLayoutModelForTabById(shelfTabId) : undefined;
+    const inBand = changed === band || inPinBand();
+    return (band && inBand && band) || getLayoutModelForStaticTab();
+}
 
 class FocusManager {
     /** Reactive accessor — returns the currently focused blockId (or null). */
@@ -57,19 +68,19 @@ class FocusManager {
     // InsertNode/MagnifyNodeToggle reducer cases; it just never DID
     // anything. Delegating to refocusNode() is what actually moves the
     // caret for all of them in one place.
-    requestNodeFocus(): void {
-        this.refocusNode();
+    requestNodeFocus(changed?: unknown): void {
+        this.refocusNode(changed);
     }
 
     getFocusType(): "node" {
         return "node";
     }
 
-    refocusNode() {
+    refocusNode(changed?: unknown) {
         // Never steal the caret from an open modal (command palette,
         // settings, etc.) — see SPEC_PANE_SELECT_AUTOFOCUS_2026_09_22.md §5.
         if (modalsModel.hasOpenModals()) return;
-        const layoutModel = getLayoutModelForStaticTab();
+        const layoutModel = caretLayoutModel(changed);
         const lnode = layoutModel?.focusedNode?.();
         if (lnode == null || lnode.data?.blockId == null) return;
         layoutModel.focusNode(lnode.id);

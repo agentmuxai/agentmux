@@ -287,6 +287,18 @@
             background: var(--highlight-bg-color);
         }
 
+        // Docked pane "Pin to window" tack (SPEC_PIN_PANE_TO_WINDOW_2026_11_23 §8): the same thumbtack as the
+        // tack above, highlighted while pinned. Unpinned, it shows only while the header is hovered or holds focus.
+        .block-frame-pin[aria-pressed="true"] {
+            background: var(--highlight-bg-color);
+        }
+        .block-frame-pin:not([aria-pressed="true"]) {
+            opacity: 0;
+        }
+        .block-frame-pin:focus-visible {
+            opacity: 1;
+        }
+
         .block-frame-btn-separator {
             width: 1px;
             height: 14px;
@@ -296,6 +308,12 @@
             margin: 0 3px;
             flex-shrink: 0;
         }
+    }
+
+    // The unpinned "Pin to window" tack shows while the header is hovered (its resting state is hidden, so it must be
+    // findable from anywhere on the header, not only over the buttons).
+    &:hover .block-frame-end-icons .block-frame-pin:not([aria-pressed="true"]) {
+        opacity: 1;
     }
 
     // Agent header name precedence (SPEC_AGENT_PANE_HEADER_NAME_

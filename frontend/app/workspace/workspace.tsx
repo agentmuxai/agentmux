@@ -34,6 +34,7 @@ import { focusManager } from "@/store/focusManager";
 import { markLoadedTabsShownWhenSettled } from "@/app/tab/tab-content-settled";
 import { drainWhenIdle, installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
 import { startAgentPrewarm } from "./agent-prewarm-driver";
+import { PinBand, pinDirection } from "./pin-band-view";
 import { createDisplayWatchdog } from "./display-watchdog";
 import { createPaneWatchdog } from "./pane-watchdog";
 import { mountedPaneIds } from "./mounted-panes";
@@ -335,6 +336,7 @@ function WorkspaceElem(): JSX.Element {
                 class="flex flex-row flex-grow overflow-hidden"
                 style={{
                     "min-height": 0,
+                    "flex-direction": pinDirection(),
                     position: "relative",
                     // Scopes the view transition above to just this region —
                     // see app.scss's ::view-transition-old/new(workspace-tab-content)
@@ -349,7 +351,9 @@ function WorkspaceElem(): JSX.Element {
                     reason={() => chosenReloadOffer({ tabs: tabDisplayStuck(), panes: panesMissing(), errors: errorBurst() })}
                     onDismiss={() => setErrorBurst(false)}
                 />
+                <PinBand />
                 <ErrorBoundary>
+                    <div data-pin-area style={{ flex: "1 1 0", position: "relative", "min-width": 0, "min-height": 0 }}>
                     <Show when={allTabIds().length > 0} fallback={<CenteredDiv>No Active Tab</CenteredDiv>}>
                         <For each={allTabIds()}>
                             {(tid) => {
@@ -495,6 +499,7 @@ function WorkspaceElem(): JSX.Element {
                             }}
                         </For>
                     </Show>
+                    </div>
                     <ModalsRenderer />
                     {/* Camera/mic prompts for browser panes. Mounted in the
                         main window's DOM so the requesting page cannot draw or
