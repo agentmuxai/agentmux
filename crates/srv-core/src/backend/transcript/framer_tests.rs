@@ -520,6 +520,13 @@ fn the_blocker_is_named_with_its_pid_its_start_and_where_it_runs_from() {
     assert_eq!(bare, "agentmux-srv (pid 7) can't read compressed history; compression waits until it exits", "no start and no path when unknown");
 }
 
+#[test]
+fn the_process_scan_knows_where_a_process_runs_from() {
+    let sys = scan_processes();
+    let me = sys.process(sysinfo::Pid::from_u32(std::process::id())).expect("this process is in the scan");
+    assert!(me.exe().is_some(), "the scan asks for each process's path, so a blocker's sentence can name it");
+}
+
 /// A process that runs for a few seconds with `home` as its home override (or none), for the check that reads another
 /// process's environment.
 fn lingering_process(home: Option<&Path>) -> std::process::Child {
