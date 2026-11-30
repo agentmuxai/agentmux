@@ -1611,7 +1611,7 @@
         },
         "messaging:discord:target": {
           "type": "string",
-          "description": "Agent ID that receives Discord messages. Unset: they are logged, not forwarded.",
+          "description": "Agent ID that receives Discord messages. Unset: they are logged, not forwarded. Use a plan or API key whose provider does not train on inputs.",
           "x-section": "Messaging",
           "x-nodefault": "unset forwards to no agent"
         },
