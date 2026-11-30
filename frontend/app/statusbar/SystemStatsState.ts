@@ -61,7 +61,7 @@ export function createSystemStats() {
             WpsEvent.SysInfo,
             (data) => {
                 const vals = data.values;
-                flightRecorder()?.host(vals["cpu"] ?? 0);
+                flightRecorder()?.host(vals["cpu"] ?? 0, { srv: vals["proc:srv:cpu"], cef: vals["proc:cef:cpu"] });
                 setStats({
                     cpu: vals["cpu"] ?? 0,
                     gpu: vals["gpu"] != null ? vals["gpu"] : null,
