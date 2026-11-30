@@ -17,7 +17,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import type { AgentIdentityLink } from "@/types/rpc/AgentIdentityLink";
 import { createEffect, createSignal, For, on, Show, type Accessor, type JSX } from "solid-js";
 import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-agents";
-import { failoverText, failoverToggle } from "./account-failover";
+import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
 import { AccountUsageField } from "@/app/view/account-usage/account-usage";
 import type { Account, IdentityViewModel } from "./identity-model";
@@ -337,9 +337,6 @@ export function AccountDetailPanel({ model, account }: { model: IdentityViewMode
             <OAuthAccountSection account={account} />
             <CliSignInSection account={account} />
             <AccountUsageField accountId={account.id} />
-            <Show when={failoverToggle(account)}>
-                <DetailField label={t("accountsTab.field.failover")} value={failoverText(account)} />
-            </Show>
             <UsedBy s={s} />
             <DetailField label={t("accountsTab.field.created")} value={new Date(account.created_at).toLocaleString()} />
             <PanelActions s={s} />

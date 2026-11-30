@@ -60,11 +60,11 @@ export interface AccountContext {
      */
     seq?: number;
     /**
-     * The person allowed an agent out of quota to be moved onto this account by itself
-     * (`agent:accountfailover`, srv's `account_episodes::failover`). Off unless set, with
+     * Marked "never fail over to this": an agent out of quota is never moved onto this account by
+     * itself (`agent:accountfailover`, srv's `account_episodes::failover`). Set with
      * `identity.account.set_failover`.
      */
-    failover_ok?: boolean;
+    never_failover?: boolean;
     github_username?: string;
     github_scopes?: string[];
     aws_profile?: string;

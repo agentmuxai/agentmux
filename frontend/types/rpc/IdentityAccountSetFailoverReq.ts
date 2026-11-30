@@ -5,6 +5,6 @@
  */
 export type IdentityAccountSetFailoverReq = { account_id: string, 
 /**
- * `true` allows an agent out of quota to be moved onto the account; `false` takes that away.
+ * `false` marks the account "never fail over to this"; `true` takes the mark off.
  */
 allow: boolean, };

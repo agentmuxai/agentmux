@@ -36,7 +36,7 @@ const account = (id: string, usage_: AccountView["usage"]): AccountView =>
         label: `Account ${id}`,
         sign_in: "valid",
         usage: usage_,
-        failover_ok: false,
+        never_failover: false,
         agents: [],
     }) as unknown as AccountView;
 
