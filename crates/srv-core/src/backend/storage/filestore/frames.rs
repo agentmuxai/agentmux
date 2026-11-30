@@ -573,6 +573,17 @@ impl FileStore {
         Ok(out)
     }
 
+    /// The indices of a file's part rows (not in any frame) below part `below`, in order: what the framer may still take.
+    pub(crate) fn raw_parts_below(&self, zone_id: &str, name: &str, below: i32) -> Result<Vec<i32>, StoreError> {
+        self.read_conn(|conn| {
+            let mut stmt = conn.prepare_cached(
+                "SELECT partidx FROM db_file_data WHERE zoneid = ?1 AND name = ?2 AND partidx < ?3 ORDER BY partidx",
+            )?;
+            let rows = stmt.query_map(params![zone_id, name, below], |r| r.get::<_, i32>(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+    }
+
     /// Where a file's frames start (part indices).
     pub(crate) fn frame_starts(&self, zone_id: &str, name: &str) -> Result<HashSet<i32>, StoreError> {
         self.read_conn(|conn| {
