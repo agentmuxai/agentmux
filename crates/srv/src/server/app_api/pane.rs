@@ -1352,6 +1352,11 @@ async fn open_checked(state: &AppState, mut cmd: CommandPaneOpenData) -> Result<
         cmd.split_reference_block_id.as_deref(),
         cmd.origin_tab_id.as_deref(),
     )?;
+    // Beside a pinned pane means in the tab that is showing, in its default place: the pinned pane is not in that
+    // tab's layout, so there is nothing to split.
+    if cmd.split_reference_block_id.as_deref().is_some_and(|r| crate::server::service::pin_shelf::is_pinned_block(&mstore, r)) {
+        cmd.split_reference_block_id = None;
+    }
 
     // A management pane the window already has is returned, not opened again.
     if bring_back {

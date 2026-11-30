@@ -19,7 +19,8 @@ pub(super) fn resolve_open_tab(
         return Ok(explicit.to_string());
     }
     if let Some(derived) = split_reference_block_id.and_then(|id| resolve_tab_id_for_block(mstore, id).ok()) {
-        return Ok(derived);
+        // Beside a pinned pane means in the tab that is showing: the pane's own tab is the pin shelf.
+        return Ok(crate::server::service::pin_shelf::showing_tab(mstore, &derived));
     }
     if let Some(origin) = origin_tab_id.filter(|t| !t.is_empty()) {
         // A tab that is gone is an error, not a reason to open the pane in whichever tab is first.

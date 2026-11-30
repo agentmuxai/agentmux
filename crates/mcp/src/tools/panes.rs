@@ -26,6 +26,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "PlacePane" => run_place_pane("place", arguments, cx).await,
         "DockPane" => run_place_pane("dock", arguments, cx).await,
         "FloatPane" => run_place_pane("float", arguments, cx).await,
+        "PinPane" => run_place_pane("pin", arguments, cx).await,
+        "UnpinPane" => run_place_pane("unpin", arguments, cx).await,
         "QuitSelf" => run_quit_self(arguments, cx).await,
         "RegisterDevServer" => run_register_dev_server(arguments, cx).await,
         _ => Err(not_in_family()),
@@ -693,12 +695,13 @@ async fn run_focus_window(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
 async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
-    let target_id = arguments
-        .get("target_id")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow::anyhow!("Pane {op}: missing required parameter: target_id (a floating pane you opened, from Pane layout)"))?;
+    let named = arguments.get("target_id").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty());
+    // pin and unpin act on your own pane when none is named; the others need a floating pane you opened.
+    let target_id = match (named, matches!(op, "pin" | "unpin")) {
+        (Some(t), _) => t,
+        (None, true) if !block_id.is_empty() => block_id,
+        _ => anyhow::bail!("Pane {op}: missing required parameter: target_id (a floating pane you opened, from Pane layout)"),
+    };
     let place = PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?;
     let url = format!("{}/api/v1/pane/place", local_url.trim_end_matches('/'));
     let resp = client
@@ -711,6 +714,8 @@ async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result
             split: arguments.get("split").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
             // The caller's own pane: `dock` goes into its tab, `float` is shown from its window.
             block_id: Some(block_id.to_string()).filter(|b| !b.is_empty()),
+            edge: arguments.get("edge").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
+            size: arguments.get("size").and_then(|v| v.as_f64()),
         })
         .send()
         .await
@@ -726,6 +731,13 @@ async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result
     if op == "dock" {
         let tab = body.get("tab_id").and_then(Value::as_str).unwrap_or("your tab");
         return Ok(format!("Docked pane {target_id} into tab {tab}; its window closes."));
+    }
+    if op == "pin" {
+        let edge = body.get("edge").and_then(Value::as_str).unwrap_or("left");
+        return Ok(format!("Pinned pane {target_id} to the {edge} of the window: it stays on screen in every tab."));
+    }
+    if op == "unpin" {
+        return Ok(format!("Unpinned pane {target_id}: it is a pane of the tab that is showing."));
     }
     let done = match op {
         "resize" => "Resized",
