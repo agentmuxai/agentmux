@@ -404,3 +404,30 @@ describe("reading an unloaded result back", () => {
         return expect(out()).toMatchFileSnapshot(snap("unloaded-height"));
     });
 });
+
+describe("the panel's inert attribute", () => {
+    const panelOf = (c: HTMLElement) => c.querySelector<HTMLElement>(".agent-tool-panel")!;
+    // jsdom has no `inert`: it may land as a property, not an attribute.
+    const isInert = (el: HTMLElement) => el.hasAttribute("inert") || (el as HTMLElement & { inert?: boolean }).inert === true;
+
+    it("is set once the body is gone, not at the close: `inert` restyles the subtree it lands on, and the body lingers after a close", () => {
+        const [pinned, setPinned] = createSignal(true);
+        const view = render(() => <ToolBlock node={baseTool} pinned={pinned()} onTogglePin={noop} />);
+        expect(isInert(panelOf(view.container))).toBe(false);
+        setPinned(false);
+        expect(panelOf(view.container).getAttribute("aria-hidden")).toBe("true");
+        expect(view.container.querySelector(".agent-tool-overlay")).not.toBeNull();
+        expect(isInert(panelOf(view.container))).toBe(false);
+        vi.advanceTimersByTime(BODY_LINGER_MS + 50);
+        expect(view.container.querySelector(".agent-tool-overlay")).toBeNull();
+        expect(isInert(panelOf(view.container))).toBe(true);
+        setPinned(true);
+        expect(isInert(panelOf(view.container))).toBe(false);
+    });
+
+    it("a row that was never opened is inert from the start", () => {
+        const view = render(() => <ToolBlock node={baseTool} pinned={false} onTogglePin={noop} />);
+        expect(isInert(panelOf(view.container))).toBe(true);
+        expect(panelOf(view.container).getAttribute("aria-hidden")).toBe("true");
+    });
+});

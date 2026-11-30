@@ -322,7 +322,13 @@ export function ToolPanel(props: ToolPanelProps): JSX.Element {
             // in the focusable + a11y tree, so keyboard users could tab into action buttons that
             // aren't visible (#988). `inert` removes the entire subtree from focus and
             // accessibility while collapsed (Chrome 102+, supported in the bundled CEF runtime).
-            inert={!props.view.expanded()}
+            // It is set once the body is gone, not on the click: `inert` restyles the whole subtree
+            // it lands on, and with the body still mounted (it lingers for BODY_LINGER_MS after a
+            // close) that was the full output of the tool, on every collapse; a profile of a typing
+            // stall named it (13 panels flipped in one 790 ms task). Until then the panel is
+            // `content-visibility: hidden` (from the end of the 120 ms collapse), so its body takes
+            // no focus. `aria-hidden` still follows the close at once.
+            inert={!props.view.expanded() && !props.view.bodyMounted()}
             aria-hidden={!props.view.expanded()}
             onClick={(e) => e.stopPropagation()}
         >
