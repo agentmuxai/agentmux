@@ -4,6 +4,7 @@
     "build": 1,
     "maxBytes": 512,
     "separator": "›",
+    "fallback": "Open it in AgentMux on your computer.",
     "errors": {
         "too_long": "the link is longer than 512 bytes",
         "not_agentmux": "the link does not start with agentmux://",
@@ -32,7 +33,7 @@
             "effect": "none",
             "sensitivity": "public",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "app:settings",
             "keywords": ["preferences", "options", "configure"],
             "group": "views",
@@ -76,7 +77,7 @@
             "effect": "none",
             "sensitivity": "secret",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "open:vault",
             "keywords": ["secrets", "passwords", "keys", "lock"],
             "group": "views",
@@ -125,7 +126,7 @@
             "effect": "none",
             "sensitivity": "public",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "app:connectors",
             "keywords": ["accounts", "sign in", "login", "mcp", "servers", "remotes", "ssh"],
             "group": "views",
@@ -156,7 +157,7 @@
             "effect": "none",
             "sensitivity": "private",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "app:memory",
             "keywords": ["instructions", "global", "personal", "memory", "skills", "bundles", "abf"],
             "group": "views",
@@ -189,7 +190,7 @@
             "effect": "none",
             "sensitivity": "public",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "open:kanban",
             "keywords": ["tasks", "board", "queue"],
             "group": "views",
@@ -224,7 +225,7 @@
             "effect": "none",
             "sensitivity": "public",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "open:swarm",
             "keywords": ["agents", "supervisor"],
             "group": "views",
@@ -252,7 +253,7 @@
             "effect": "none",
             "sensitivity": "private",
             "agent": "own",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "group": "views",
             "places": [
                 {
@@ -293,15 +294,15 @@
                 }
             ]
         },
-        { "id": "atlas", "label": "deeplinks.views.atlas", "icon": "map", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "drone", "label": "deeplinks.views.drone", "icon": "diagram-project", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [
+        { "id": "atlas", "label": "deeplinks.views.atlas", "icon": "map", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "drone", "label": "deeplinks.views.drone", "icon": "diagram-project", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [
             { "id": "graph", "label": "deeplinks.places.drone.graph", "segments": ["graph", { "var": "drone", "kind": "id" }] }
         ] },
-        { "id": "toolchain", "label": "deeplinks.views.toolchain", "icon": "wrench", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "tower", "label": "deeplinks.views.tower", "icon": "tower-observation", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "help", "label": "deeplinks.views.help", "icon": "circle-question", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "shortcuts", "label": "deeplinks.views.shortcuts", "icon": "shapes", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "sysinfo", "label": "deeplinks.views.sysinfo", "icon": "chart-line", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "command": "open:sysinfo", "group": "views", "places": [] },
+        { "id": "toolchain", "label": "deeplinks.views.toolchain", "icon": "wrench", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "tower", "label": "deeplinks.views.tower", "icon": "tower-observation", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "help", "label": "deeplinks.views.help", "icon": "circle-question", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "shortcuts", "label": "deeplinks.views.shortcuts", "icon": "shapes", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "group": "views", "places": [] },
+        { "id": "sysinfo", "label": "deeplinks.views.sysinfo", "icon": "chart-line", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop", "web"], "command": "open:sysinfo", "group": "views", "places": [] },
         {
             "id": "editor",
             "label": "deeplinks.views.editor",
@@ -310,7 +311,7 @@
             "effect": "none",
             "sensitivity": "path",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "group": "files",
             "places": [
                 {
@@ -333,7 +334,7 @@
             "effect": "none",
             "sensitivity": "path",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "group": "files",
             "places": [
                 {
@@ -351,7 +352,7 @@
             "effect": "none",
             "sensitivity": "path",
             "agent": "yes",
-            "surfaces": ["desktop"],
+            "surfaces": ["desktop", "web"],
             "command": "open:files",
             "group": "files",
             "places": [

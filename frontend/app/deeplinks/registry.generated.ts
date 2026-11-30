@@ -12,6 +12,7 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
     build: 1,
     maxBytes: 512,
     separator: "›",
+    fallback: "Open it in AgentMux on your computer.",
     errors: {
         too_long: "the link is longer than 512 bytes",
         not_agentmux: "the link does not start with agentmux://",
@@ -41,7 +42,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "app:settings",
             keywords: [
@@ -150,7 +152,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "secret",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "open:vault",
             keywords: [
@@ -245,7 +248,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "app:connectors",
             keywords: [
@@ -298,7 +302,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "private",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "app:memory",
             keywords: [
@@ -368,7 +373,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "open:kanban",
             keywords: [
@@ -438,7 +444,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "open:swarm",
             keywords: [
@@ -477,7 +484,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "private",
             agent: "own",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: [
@@ -573,7 +581,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: []
@@ -587,7 +596,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: [
@@ -613,7 +623,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: []
@@ -627,7 +638,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: []
@@ -641,7 +653,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: []
@@ -655,7 +668,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "views",
             places: []
@@ -669,7 +683,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "public",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "open:sysinfo",
             group: "views",
@@ -684,7 +699,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "path",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "files",
             places: [
@@ -726,7 +742,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "path",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             group: "files",
             places: [
@@ -751,7 +768,8 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
             sensitivity: "path",
             agent: "yes",
             surfaces: [
-                "desktop"
+                "desktop",
+                "web"
             ],
             command: "open:files",
             group: "files",
