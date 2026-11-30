@@ -178,6 +178,7 @@ export function summarizeTyping(raw, phase) {
     presentP95: pct(present, 95) ?? 0,
     presentMax: pct(present, 100) ?? 0,
     loafOver100: loaf.filter((m) => m > 100).length,
+    loafOver250: loaf.filter((m) => m > 250).length,
     loafMax: pct(loaf, 100) ?? 0,
     slowFlushes: slow.length,
     slowFlushMax: pct(slow, 100) ?? 0,
@@ -401,6 +402,8 @@ export function parseArgs(argv) {
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
     keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
+    port: Number(get("--port", 0)),
+    claudeVersion: get("--claude-version", ""),
     census: stress || argv.includes("--census"),
     idleAbortMs: Number(get("--idle-abort-ms", 5000)),
     traceVisible: argv.includes("--trace-visible"),
@@ -697,7 +700,8 @@ export function tableOf(results) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   mkdirSync(args.out, { recursive: true });
-  const port = findInstancePort(args.home);
+  // --port: an instance the caller started (a nightly's portable, typing-stress-ci.mjs); otherwise a dev build running on --home.
+  const port = args.port || findInstancePort(args.home);
   if (!port) throw new Error(`no running dev build is using ${args.home}`);
   if (args.patch && !existsSync(args.patch)) throw new Error("--patch must name the change as a patch of the tree (git diff base..change -- frontend)");
   const cssByName = Object.fromEntries(args.cssFiles.map((p) => [basename(p, ".css"), readFileSync(p, "utf8")]));
@@ -708,7 +712,7 @@ async function main() {
       : Array.from({ length: args.rounds }, () => "before");
   const script = join(args.home, "typing-lab-conversation.json");
   writeFileSync(script, JSON.stringify(generateConversation({ turns: 40, seed: 1, realistic: true })));
-  installScript(args.home, script);
+  installScript(args.home, script, args.claudeVersion || undefined);
   const d = await connect(port, args.home, join(args.home, "lab-work"));
   await pageReady(d);
   await d.setupAccount();

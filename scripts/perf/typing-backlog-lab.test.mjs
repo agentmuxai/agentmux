@@ -30,6 +30,7 @@ test("summarizes a phase: delays, presentation, long frames and slow flushes", (
     presentP95: 28,
     presentMax: 28,
     loafOver100: 1,
+    loafOver250: 1,
     loafMax: 400,
     slowFlushes: 2,
     slowFlushMax: 11557,
