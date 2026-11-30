@@ -32,7 +32,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         ["agentmux://connectors/accounts#github", { view: "connectors", "connectors:section": "accounts", "connectors:card": "github", "deeplink:claim": expect.any(Number) }],
         // openMemory("personal", { agentId: "sorrel" }).
         ["agentmux://memory/personal?agent=sorrel", { view: "memory", "memory:section": "personal", "memory:agent": "sorrel", "deeplink:claim": expect.any(Number) }],
-        // openKanbanTask("12").
+        // openKanbanTask({ number: 12 }).
         ["agentmux://kanban/task/12", { view: "kanban", "kanban:open": "12", "deeplink:claim": expect.any(Number) }],
         ["agentmux://kanban/board/work", { view: "kanban", "kanban:board": "work" }],
         // The Kanban's own ref for a board's task.

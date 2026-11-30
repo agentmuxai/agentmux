@@ -1,16 +1,21 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { claimedForPerson } from "@/app/deeplinks/open-deps";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
-import { asGesture } from "@/app/store/trail-hooks";
+import { openWrappers } from "@/app/deeplinks/open";
+
+/** A task as a person names it: its number, on `board` (a slug) or, with none, the default board's. */
+export interface TaskRef {
+    number: number;
+    board?: string;
+}
 
 /**
- * Open the Kanban (this tab's, or a new one) with this task's drawer open. Every way in (a link in a message, a held
- * chip, the Swarm) comes through here, so the window's trail records it as one step: the pane and the card.
+ * A person's open of a task: the Kanban (this tab's, or a new one) with its drawer open, through the resolver's typed
+ * wrapper (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R11a, R15). Every way in (a link in a message, a held
+ * chip, the Atlas) comes through here; the resolver makes it one step of the window's trail, and the task's drawer
+ * holds the pane's focus, not the Find box (SPEC_DEEP_LINK_FOCUS step 3). `floating`: a new Kanban in a window of its own.
  */
-export function openKanbanTask(taskId: string): Promise<void> {
-    // A person's click: the task's drawer holds the pane's focus, not the Find box (SPEC_DEEP_LINK_FOCUS step 3).
-    const meta = claimedForPerson({ "kanban:open": taskId });
-    return asGesture(() => openOrFocusPaneByView("kanban", { meta: { view: "kanban", ...meta } }, meta));
+export async function openKanbanTask(task: TaskRef, how: { floating?: boolean } = {}): Promise<void> {
+    const wrappers = await openWrappers();
+    await wrappers.openTask(task, { source: { kind: "person", via: "click" }, ...(how.floating ? { floating: true } : {}) });
 }

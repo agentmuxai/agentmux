@@ -132,7 +132,8 @@ export function HeldTaskChip(props: { blockId: string }): JSX.Element {
                     title={`${t().waiting ? "Waiting on your answer: " : "On task "}#${t().num} ${t().title} (open it on the Kanban)`}
                     onClick={(e) => {
                         e.stopPropagation();
-                        void openKanbanTask(t().id);
+                        // The held tasks are the default board's (the list names no board), so its number names it.
+                        void openKanbanTask({ number: t().num });
                     }}
                 >
                     <span class="kanban-held-chip__text">

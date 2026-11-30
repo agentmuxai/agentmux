@@ -1,36 +1,42 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-/** A task link opened from anywhere is one step of the window's trail (pane-history.ts). */
+/** A person's open of a task goes through the resolver's typed wrapper (R11a, R15), whoever asks for it. */
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const opened = vi.hoisted(() => vi.fn(async () => {}));
-vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: opened }));
+const openTask = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ outcome: "opened", label: "" })));
+vi.mock("@/app/deeplinks/open", () => ({ openWrappers: async () => ({ openTask }) }));
 
-import { installTrailRunners } from "@/app/store/trail-hooks";
 import { openKanbanTask } from "./open-kanban-task";
+import { openTaskLink } from "@/app/element/link-destinations";
+import { openTaskEntity } from "@/app/links/entities/openers";
 
-let restore: (() => void) | undefined;
-afterEach(() => restore?.());
+const PERSON = { kind: "person", via: "click" };
+
+beforeEach(() => openTask.mockClear());
 
 describe("openKanbanTask", () => {
-    it("opens the Kanban on the task, as a gesture of the trail", async () => {
-        const log: string[] = [];
-        restore = installTrailRunners(
-            async (run) => {
-                log.push("gesture:start");
-                const r = await run();
-                log.push("gesture:end");
-                return r;
-            },
-            (run) => Promise.resolve(run())
-        );
-        opened.mockImplementationOnce(async () => void log.push("opened"));
-        await openKanbanTask("12");
-        expect(log).toEqual(["gesture:start", "opened", "gesture:end"]);
-        // A person's click: the task's drawer claims the pane's focus from its first moment (SPEC_DEEP_LINK_FOCUS step 3).
-        const place = { "kanban:open": "12", "deeplink:claim": expect.any(Number), "deeplink:focus": true };
-        expect(opened).toHaveBeenCalledWith("kanban", { meta: { view: "kanban", ...place } }, place);
+    it("is a person's click on the task, on the board it names or the default one", async () => {
+        await openKanbanTask({ number: 12 });
+        expect(openTask).toHaveBeenLastCalledWith({ number: 12 }, { source: PERSON });
+        await openKanbanTask({ number: 7, board: "work" });
+        expect(openTask).toHaveBeenLastCalledWith({ number: 7, board: "work" }, { source: PERSON });
+    });
+
+    it("floats a new Kanban when asked", async () => {
+        await openKanbanTask({ number: 12 }, { floating: true });
+        expect(openTask).toHaveBeenLastCalledWith({ number: 12 }, { source: PERSON, floating: true });
+    });
+
+    it("is where a task link and a recognised task end, floating or not", async () => {
+        await openTaskLink(14995);
+        expect(openTask).toHaveBeenLastCalledWith({ number: 14995 }, { source: PERSON });
+        await openTaskLink(12, { floating: true });
+        expect(openTask).toHaveBeenLastCalledWith({ number: 12 }, { source: PERSON, floating: true });
+        await openTaskEntity({ kind: "task", number: 3, board: "work" } as Parameters<typeof openTaskEntity>[0], {});
+        expect(openTask).toHaveBeenLastCalledWith({ number: 3, board: "work" }, { source: PERSON });
+        await openTaskEntity({ kind: "task", number: 4 } as Parameters<typeof openTaskEntity>[0], { floating: true });
+        expect(openTask).toHaveBeenLastCalledWith({ number: 4 }, { source: PERSON, floating: true });
     });
 });
