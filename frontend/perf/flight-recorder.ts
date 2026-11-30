@@ -55,6 +55,8 @@ export interface FlightRecorder {
     dump(reason: string): void;
     /** Cancels a pending record. */
     stop(): void;
+    /** How much is held right now (entries, and seconds of counts), for the bound's test. */
+    held(): { entries: number; seconds: number };
 }
 
 export interface FlightRecorderOptions {
@@ -174,7 +176,11 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
         count(name, n = 1) {
             const s = Math.floor(now() / 1000);
             let perName = counts.get(s);
-            if (!perName) counts.set(s, (perName = new Map()));
+            if (!perName) {
+                // A new second: drop the seconds that left the window, so counting alone never grows the map.
+                counts.set(s, (perName = new Map()));
+                trim();
+            }
             perName.set(name, (perName.get(name) ?? 0) + n);
         },
         snapshot,
@@ -189,6 +195,7 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
             if (pending !== null) cancel(pending);
             pending = null;
         },
+        held: () => ({ entries: entries.length, seconds: counts.size }),
     };
 }
 

@@ -160,4 +160,13 @@ describe("flight recorder", () => {
         const perKey = (performance.now() - started) / 20_000;
         expect(perKey).toBeLessThan(0.02);
     });
+
+    it("counting alone, with nothing else happening, holds only the last window of seconds", () => {
+        const { r, advance } = harness();
+        for (let i = 0; i < 300; i++) {
+            r.count("ws-message");
+            advance(1000);
+        }
+        expect(r.held().seconds).toBeLessThanOrEqual(WINDOW_MS / 1000 + 1);
+    });
 });
