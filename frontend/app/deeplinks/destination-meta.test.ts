@@ -31,7 +31,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         // A card is on the Accounts list; the link claims the pane's focus (SPEC_DEEP_LINK_FOCUS step 6).
         ["agentmux://connectors/accounts#github", { view: "connectors", "connectors:section": "accounts", "connectors:card": "github", "deeplink:claim": expect.any(Number) }],
         // openMemory("personal", { agentId: "sorrel" }).
-        ["agentmux://memory/personal?agent=sorrel", { view: "memory", "memory:section": "personal", "memory:agent": "sorrel" }],
+        ["agentmux://memory/personal?agent=sorrel", { view: "memory", "memory:section": "personal", "memory:agent": "sorrel", "deeplink:claim": expect.any(Number) }],
         // openKanbanTask("12").
         ["agentmux://kanban/task/12", { view: "kanban", "kanban:open": "12", "deeplink:claim": expect.any(Number) }],
         ["agentmux://kanban/board/work", { view: "kanban", "kanban:board": "work" }],
@@ -40,7 +40,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         // The Reviews pane is part of the Kanban: its link is an alias of the open-pull-requests place.
         ["agentmux://kanban/pulls", { view: "kanban", "kanban:waits": "open" }],
         ["agentmux://reviews", { view: "kanban", "kanban:waits": "open" }],
-        ["agentmux://swarm/supervisor", { view: "swarm", "swarm:section": "supervisor" }],
+        ["agentmux://swarm/supervisor", { view: "swarm", "swarm:section": "supervisor", "deeplink:claim": expect.any(Number) }],
         ["agentmux://audit/agent/sorrel", { view: "audit", "audit:agent": "sorrel", "audit:section": "events" }],
         ["agentmux://audit/typed", { view: "audit", "audit:section": "typed" }],
         // The History pane is the Audit pane's Conversations section: its link is an alias.

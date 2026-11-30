@@ -78,6 +78,24 @@ function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): 
     return found.some((p) => p !== undefined) || (link.view === "kanban" && (link.place === "task" || link.place === "board-task"));
 }
 
+/** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
+function fileViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): void {
+    const v = link.values;
+    const p = link.params;
+    if (link.view === "files") {
+        if (link.place !== "folder") return;
+        focus[DEST_META.filesPath] = str(v.path);
+        if (p.select !== undefined) focus[DEST_META.filesSelect] = [str(p.select)];
+        return;
+    }
+    if (link.place !== "file") return;
+    focus[DEST_META.editorFile] = str(v.path);
+    if (p.line !== undefined) focus[DEST_META.editorLine] = Number(p.line);
+    if (p.offset !== undefined) focus[DEST_META.editorOffset] = Number(p.offset);
+    // The Media view is the Editor following newer files in the file's folder.
+    if (link.view === "media") focus[DEST_META.editorFollowFolder] = true;
+}
+
 /**
  * The pane and meta `link` opens. `now` stamps a one-shot ask, so asking again for the same place is a new ask
  * (as `openSettingsAt` does).
@@ -94,6 +112,8 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     let missing: string | undefined;
     let vaultEntry: string | undefined;
     let connectorCard: string | undefined;
+    let memoryAgent: string | undefined;
+    let swarmSection: string | undefined;
 
     // A place whose one enum segment is the pane's section (R14).
     if (place?.sections) {
@@ -133,7 +153,10 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             }
             break;
         case "memory":
-            if (p.agent !== undefined) focus[DEST_META.memoryAgent] = str(p.agent);
+            if (p.agent !== undefined) {
+                memoryAgent = str(p.agent);
+                focus[DEST_META.memoryAgent] = memoryAgent;
+            }
             break;
         case "kanban":
             if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
@@ -144,7 +167,10 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
             break;
         case "swarm":
-            if (link.place === "section") focus[`swarm:section`] = str(v.section);
+            if (link.place === "section") {
+                swarmSection = str(v.section);
+                focus[`swarm:section`] = swarmSection;
+            }
             break;
         case "audit":
             if (link.place === "agent") focus[DEST_META.auditAgent] = str(v.agent);
@@ -155,25 +181,14 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             break;
         case "editor":
         case "media":
-            if (link.place === "file") {
-                focus[DEST_META.editorFile] = str(v.path);
-                if (p.line !== undefined) focus[DEST_META.editorLine] = Number(p.line);
-                if (p.offset !== undefined) focus[DEST_META.editorOffset] = Number(p.offset);
-                // The Media view is the Editor following newer files in the file's folder.
-                if (link.view === "media") focus[DEST_META.editorFollowFolder] = true;
-            }
-            break;
         case "files":
-            if (link.place === "folder") {
-                focus[DEST_META.filesPath] = str(v.path);
-                if (p.select !== undefined) focus[DEST_META.filesSelect] = [str(p.select)];
-            }
+            fileViewMeta(link, focus);
             break;
     }
 
     // The claim's clock is the wall clock whatever `now` is (the executor's is performance.now()): util/link-focus.ts
     // ends it by Date.now().
-    if (namesPlaceInPane(link, [revealSetting, vaultEntry, connectorCard])) focus[DEST_META.placeClaim] = Date.now();
+    if (namesPlaceInPane(link, [revealSetting, vaultEntry, connectorCard, memoryAgent, swarmSection])) focus[DEST_META.placeClaim] = Date.now();
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });

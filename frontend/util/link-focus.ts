@@ -120,6 +120,12 @@ export function releasePaneFocus(blockId: string): void {
     claims.delete(blockId);
 }
 
+/** A link's claim is live on `blockId`, pending or held: a view that shows its place on a selection it also makes on its
+ *  own (Memory's agent) shows it as the link's place only then. */
+export function paneClaimed(blockId: string): boolean {
+    return claimOf(blockId) !== undefined;
+}
+
 /** The place holding `blockId`'s default focus now, if one is shown. */
 export function heldPaneFocus(blockId: string): HTMLElement | null {
     return claimOf(blockId)?.el ?? null;
