@@ -718,7 +718,7 @@ mod tests {
     #[test]
     fn a_folder_others_can_open_is_told_in_plain_words_with_the_fix_to_run_by_hand() {
         use agentmux_common::owner_only::{unnamed_account, Other};
-        let sid = "S-1-5-21-1111111111-2222222222-3333333333-505204804";
+        let sid = "S-1-5-21-1111111111-2222222222-3333333333-1005";
         let problem = FolderProblem {
             folder: PathBuf::from(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin"),
             others: vec![Other { name: unnamed_account(sid), sid: sid.to_string() }, Other { name: "all Users of this computer".into(), sid: "S-1-5-32-545".into() }],
@@ -726,7 +726,7 @@ mod tests {
         };
         let words = folder_problem_words(&problem);
         assert!(words.starts_with("Start at every login was not set up."), "{words}");
-        assert!(words.contains("an unnamed account (id S-1-5-21-1111111111-2222222222-3333333333-505204804), all Users of this computer"), "{words}");
+        assert!(words.contains("an unnamed account (id S-1-5-21-1111111111-2222222222-3333333333-1005), all Users of this computer"), "{words}");
         assert!(words.contains(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin") && words.contains("as you"), "{words}");
         assert!(!words.contains("icacls") && !words.to_ascii_lowercase().contains("sign"), "the paragraph has no command: {words}");
         let fix = folder_fix_command(&problem);
@@ -745,7 +745,7 @@ mod tests {
         let exe = own.path().join("agentmuxw.exe");
         std::fs::write(&exe, b"x").unwrap();
         let user = owner_only::user_sid().unwrap();
-        let gone = "S-1-5-21-1111111111-2222222222-3333333333-505204804";
+        let gone = "S-1-5-21-1111111111-2222222222-3333333333-1005";
         owner_only::apply_sddl(own.path(), &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;{gone})")).unwrap();
         let problem = folder_problem(&exe).expect("the account that is not the person's is found");
         assert_eq!(problem.folder, own.path());

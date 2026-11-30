@@ -572,9 +572,9 @@ mod tests {
         assert_eq!(sddl, format!("D:P(A;OICI;FA;;;{USER})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
         assert!(others_with_access(&sddl, USER).is_empty(), "nobody else is in it");
         // The profile's own list, with an entry for an account that no longer exists, is what it replaces.
-        let profile = format!("D:AI(A;OICIID;0x1200a9;;;S-1-5-21-1-2-3-505204804)(A;OICIID;FA;;;{USER})(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)");
+        let profile = format!("D:AI(A;OICIID;0x1200a9;;;S-1-5-21-1-2-3-1005)(A;OICIID;FA;;;{USER})(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)");
         assert_eq!(others_with_access(&profile, USER).len(), 1);
-        assert_eq!(unnamed_account("S-1-5-21-1-2-3-505204804"), "an unnamed account (id S-1-5-21-1-2-3-505204804)");
+        assert_eq!(unnamed_account("S-1-5-21-1-2-3-1005"), "an unnamed account (id S-1-5-21-1-2-3-1005)");
     }
 
     #[test]
