@@ -82,6 +82,20 @@ export function breakdown(task, inside) {
   };
 }
 
+/** What invalidated style in a span: the trace's invalidation-tracking events, counted by reason and what changed. */
+export function invalidationsIn(all, from, to, top = 8) {
+  const counts = new Map();
+  for (const e of all) {
+    if (e.ts < from || e.ts > to) continue;
+    if (e.name !== "StyleRecalcInvalidationTracking" && e.name !== "StyleInvalidatorInvalidationTracking") continue;
+    const d = e.args?.data ?? {};
+    const what = d.extraData ?? d.selectorPart ?? d.invalidationSet ?? "";
+    const key = `${d.reason ?? e.name} | ${String(what).slice(0, 60)} | ${String(d.nodeName ?? "").slice(0, 24)}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, top).map(([k, n]) => `${n}x ${k}`);
+}
+
 /** The mutation marks (`mut:<records>:<pane>=<n>,...`) whose time falls in [from, to]. */
 export function mutationsIn(marks, from, to) {
   const panes = {};
@@ -112,7 +126,11 @@ export function analyse(all, top = 3) {
   };
   for (const t of tasks.slice(0, top)) {
     const inside = main.filter((e) => e !== t && e.ph === "X" && e.ts >= t.ts && e.ts + (e.dur ?? 0) <= t.ts + t.dur);
-    out.longest.push({ ...breakdown(t, inside), mutations: mutationsIn(marks, t.ts - 20_000, t.ts + t.dur) });
+    out.longest.push({
+      ...breakdown(t, inside),
+      mutations: mutationsIn(marks, t.ts - 20_000, t.ts + t.dur),
+      styleInvalidatedBy: invalidationsIn(all, t.ts, t.ts + t.dur),
+    });
   }
   const long = tasks.filter((t) => t.dur >= 250_000);
   const sum = { style: 0, layout: 0, paint: 0, script: 0 };
@@ -166,7 +184,8 @@ async function capture(port, secs) {
   });
   console.log("observer:", (await call("Runtime.evaluate", { expression: OBSERVER, returnByValue: true })).result?.result?.value);
   await call("Tracing.start", {
-    categories: "devtools.timeline,disabled-by-default-devtools.timeline,v8.execute,blink.user_timing",
+    categories:
+      "devtools.timeline,disabled-by-default-devtools.timeline,disabled-by-default-devtools.timeline.invalidationTracking,v8.execute,blink.user_timing",
     transferMode: "ReportEvents",
   });
   console.log(`tracing ${secs}s: type into a pane now`);
@@ -193,13 +212,18 @@ function selfTest() {
     { pid: 1, tid: 1, ph: "R", name: "mut:30:aaaaaaaa=20,bbbbbbbb=10", ts: 50_000 },
     { pid: 1, tid: 1, ph: "R", name: "mut:5:aaaaaaaa=5", ts: 405_000 },
     ev("RunTask", 0, 999_000, {}, 9),
+    { pid: 1, tid: 1, ph: "I", name: "StyleRecalcInvalidationTracking", ts: 120_000, args: { data: { reason: "Attribute", extraData: "data-state", nodeName: "DIV" } } },
+    { pid: 1, tid: 1, ph: "I", name: "StyleRecalcInvalidationTracking", ts: 130_000, args: { data: { reason: "Attribute", extraData: "data-state", nodeName: "DIV" } } },
+    { pid: 1, tid: 1, ph: "I", name: "StyleInvalidatorInvalidationTracking", ts: 140_000, args: { data: { reason: "Class", selectorPart: ".streaming", nodeName: "SECTION" } } },
+    { pid: 1, tid: 1, ph: "I", name: "StyleRecalcInvalidationTracking", ts: 450_000, args: { data: { reason: "Other", nodeName: "P" } } },
   ];
   const r = analyse(all, 2);
   const ok =
     r.tasks === 3 && r.over100 === 2 && r.over250 === 1 &&
     r.longest[0].by.layout.n === 2 && r.longest[0].by.style.n === 1 && r.longest[0].styleElements === 900 &&
     r.longest[0].layouts[0].dirty === 120 && r.longest[0].mutations.records === 30 &&
-    r.longest[0].mutations.panes.aaaaaaaa === 20 && r.longest[0].topScripts[0].includes("runFrame");
+    r.longest[0].mutations.panes.aaaaaaaa === 20 && r.longest[0].topScripts[0].includes("runFrame") &&
+    r.longest[0].styleInvalidatedBy[0] === "2x Attribute | data-state | DIV" && r.longest[0].styleInvalidatedBy.length === 2;
   console.log(ok ? "self-test ok" : "self-test FAILED " + JSON.stringify(r));
   process.exit(ok ? 0 : 1);
 }
