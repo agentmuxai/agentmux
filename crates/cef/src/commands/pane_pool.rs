@@ -472,6 +472,47 @@ pub fn on_pane_pool_window_destroyed(state: &Arc<AppState>, label: &str) {
     }
 }
 
+/// Rename a promoted pool window `floating-pool-<uuid>` → `floating-<uuid>` so it is counted as a real user floater
+/// (it gets its status bar icon and Instance row) rather than filtered out as a warm pool window
+/// (SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30). Re-keys every per-label store: the reducer's (`browsers`, and
+/// `window_opacities` / `pane_window_states` when present) and `window_meta`. Do it BEFORE emitting to the window:
+/// `emit_event_to_window` resolves its target through `get_browser(label)`, which after the re-key lives under the new
+/// label. None when the browser vanished between promote and relabel (a close racing the promote): nothing is re-keyed
+/// and the orphan is cleaned up under the old label.
+fn relabel_promoted(state: &Arc<AppState>, label: &str) -> Option<String> {
+    let new_label = label.replacen("floating-pool-", "floating-", 1);
+    let relabel = state.host_dispatch(crate::reducer::HostCommand::RelabelBrowser {
+        old_label: label.to_string(),
+        new_label: new_label.clone(),
+    });
+    if !relabel.relabel_ok {
+        tracing::warn!(
+            target: "pool:pane",
+            old_label = %label,
+            new_label = %new_label,
+            "[relabel] relabel failed (browser gone?) — aborting promotion, orphan cleanup"
+        );
+        cleanup_failed_pane_promote_orphan(state, label);
+        return None;
+    }
+    // Logged here rather than in the reducer arm, which doesn't log.
+    if label != new_label {
+        tracing::info!(
+            target: "pool:pane",
+            old_label = %label,
+            new_label = %new_label,
+            "[relabel] browser re-keyed on pane-pool promotion"
+        );
+    }
+    // `window_meta` is AppState, not reducer state (`RelabelBrowser` re-keyed `window_hwnds` with the browser).
+    let mut meta = state.window_meta.lock();
+    if let Some(mut m) = meta.remove(label) {
+        m.label = new_label.clone();
+        meta.insert(new_label.clone(), m);
+    }
+    Some(new_label)
+}
+
 /// Orphan cleanup for failed pane pool promotes.
 fn cleanup_failed_pane_promote_orphan(state: &Arc<AppState>, label: &str) {
     state.host_dispatch(
@@ -608,52 +649,7 @@ pub fn promote_pane_pool_window(
             }
         }
 
-        // Rename `floating-pool-<uuid>` → `floating-<uuid>` so the promoted
-        // pane is counted as a real user floater rather than filtered out as a
-        // warm pool window (SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30). Re-key
-        // every per-label store BEFORE the emit below — `emit_event_to_window`
-        // resolves the target via `get_browser(label)`, which after the reducer
-        // re-key lives under `new_label`.
-        let new_label = label.replacen("floating-pool-", "floating-", 1);
-        // Reducer state: `browsers` (+ the duplicated label field) and, if
-        // present, `window_opacities` / `pane_window_states`.
-        let relabel = state.host_dispatch(crate::reducer::HostCommand::RelabelBrowser {
-            old_label: label.clone(),
-            new_label: new_label.clone(),
-        });
-        if !relabel.relabel_ok {
-            // The browser vanished between promote and relabel (concurrent
-            // close-before-promote race). Bail rather than re-key the AppState
-            // maps under `new_label` while `browsers` still holds `old_label`
-            // — that split would make the emit below resolve no browser and
-            // leave dangling AppState entries. Clean up under the old label.
-            tracing::warn!(
-                target: "pool:pane",
-                old_label = %label,
-                new_label = %new_label,
-                "[relabel] relabel failed (browser gone?) — aborting promotion, orphan cleanup"
-            );
-            cleanup_failed_pane_promote_orphan(state, &label);
-            return None;
-        }
-        // Logged here rather than in the reducer arm, which doesn't log.
-        if label != new_label {
-            tracing::info!(
-                target: "pool:pane",
-                old_label = %label,
-                new_label = %new_label,
-                "[relabel] browser re-keyed on pane-pool promotion"
-            );
-        }
-        // `window_meta` is AppState, not reducer state (`RelabelBrowser`
-        // re-keyed `window_hwnds` with the browser).
-        {
-            let mut meta = state.window_meta.lock();
-            if let Some(mut m) = meta.remove(&label) {
-                m.label = new_label.clone();
-                meta.insert(new_label.clone(), m);
-            }
-        }
+        let new_label = relabel_promoted(state, &label)?;
 
         // Bind this floater to the source window's cascade hook. Deferred from
         // spawn time because the parent HWND is only known at tear-off.
@@ -696,12 +692,6 @@ pub fn promote_pane_pool_window(
 
     #[cfg(not(target_os = "windows"))]
     {
-        // NOTE: the `floating-pool-*` → `floating-*` relabel
-        // (SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30) is currently applied on
-        // the Windows path only — that's where the bug was reported and where
-        // it can be runtime-verified. The equivalent re-key + payload
-        // `windowLabel` should be applied here (via `post_promote_pane_pool_window`)
-        // as a follow-up on macOS/Linux.
         let _ = parent_hwnd; // unused on non-Windows; `activate: false` hands the foreground back on Linux (`ui_tasks::floater_focus`)
         let _ = snapshot; // Windows only for now (phase 3.1)
         let dispatch = state.host_dispatch(
@@ -728,12 +718,32 @@ pub fn promote_pane_pool_window(
             return None;
         }
 
+        // The same relabel as on Windows, before the window is told: the floater is a `floating-*` window from here
+        // on, and the renderer is handed the new label (`pool:pane-promote`'s `windowLabel`).
+        let label = relabel_promoted(state, &label)?;
         crate::ui_tasks::post_promote_pane_pool_window(
             state, &label, pane_id, workspace_id, x, y, width, height, activate,
         );
         defer_pane_pool_refill(state, &label);
 
         Some(label)
+    }
+}
+
+#[cfg(test)]
+mod relabel_tests {
+    /// Every platform's promote renames the floater, so it gets its status bar icon and Instance row (macOS and Linux
+    /// kept the `floating-pool-*` label, which the frontend filters out as a warm pool window).
+    #[test]
+    fn the_promote_relabels_the_floater_on_every_platform() {
+        let whole = include_str!("pane_pool.rs");
+        // The code above this module only: the strings below would count themselves.
+        let src = whole.split("#[cfg(test)]\nmod relabel_tests").next().unwrap_or(whole);
+        let promote = &src[src.find("pub fn promote_pane_pool_window").expect("promote fn")..];
+        assert_eq!(promote.matches("relabel_promoted(state, &label)").count(), 2, "Windows and the other platforms");
+        let others = &promote[promote.find("#[cfg(not(target_os = \"windows\"))]").expect("non-Windows branch")..];
+        let relabel = others.find("relabel_promoted(state, &label)").expect("relabel on the other platforms");
+        assert!(relabel < others.find("post_promote_pane_pool_window(").expect("promote task"), "relabel before the window is told");
     }
 }
 

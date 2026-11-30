@@ -75,7 +75,6 @@ pub(super) fn handle_register_browser(
 /// via the `pool:pane-promote` payload, not a host event — and doesn't log:
 /// the caller logs the re-key when `relabel_ok` comes back true.
 /// See `SPEC_FLOATING_PANE_POOL_RELABEL_2026_06_30`.
-#[cfg(target_os = "windows")]
 pub(super) fn handle_relabel_browser(
     state: &mut HostState,
     old_label: String,
@@ -108,8 +107,11 @@ pub(super) fn handle_relabel_browser(
         .expect("presence checked above");
     handle.label = new_label.clone();
     state.browsers.insert(new_label.clone(), handle);
-    if let Some(hwnd) = state.window_hwnds.remove(&old_label) {
-        state.window_hwnds.insert(new_label.clone(), hwnd);
+    #[cfg(any(target_os = "windows", test))]
+    {
+        if let Some(hwnd) = state.window_hwnds.remove(&old_label) {
+            state.window_hwnds.insert(new_label.clone(), hwnd);
+        }
     }
     // Re-key sibling per-label state only when an entry exists (both are
     // created lazily and are usually absent at promote time).
