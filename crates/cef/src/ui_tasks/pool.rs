@@ -351,6 +351,8 @@ wrap_task! {
                 &serde_json::json!({
                     "paneId": self.pane_id,
                     "workspaceId": self.workspace_id,
+                    // The label the floater was renamed to: the renderer addresses the host by it from now on.
+                    "windowLabel": self.label,
                 }),
             );
 
