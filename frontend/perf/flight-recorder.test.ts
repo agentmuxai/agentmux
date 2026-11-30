@@ -197,6 +197,18 @@ describe("flight recorder", () => {
             expect(json(lines.at(-1)!).host).toEqual({ n: 3, avg: 52, peak: 96 });
         });
 
+        it("adds this server's and the desktop host's own peak CPU when the host reports them", () => {
+            const { r, lines, advance } = harness();
+            r.host(30, { srv: 12, cef: 4 });
+            advance(1000);
+            r.host(40, { srv: 55.4, cef: 9 });
+            advance(1000);
+            r.host(50);
+            r.key("composer", 300);
+            r.dump("command");
+            expect(json(lines.at(-1)!).host).toEqual({ n: 3, avg: 40, peak: 50, srvPeak: 55, cefPeak: 9 });
+        });
+
         it("tells a stall on a waiting IPC call, a busy host and the page apart", () => {
             const slow: FlightEntry = { t: 1, k: "ipc", ms: 400, command: "x", to: 10, host: 350, back: 40 };
             const quiet: FlightEntry = { t: 1, k: "ipc", ms: 30, command: "x", host: 20 };
