@@ -463,6 +463,83 @@ unsafe extern "C" fn should_terminate(_self: id, _cmd: SEL, _app: id) -> usize {
     2 // NSTerminateLater
 }
 
+/// `-(void)application:(NSApplication*)sender openURLs:(NSArray<NSURL*>*)urls` — type encoding `v@:@@`. macOS hands
+/// an `agentmux://` link (the bundle's `CFBundleURLTypes`) to this process this way, never as an argument, the link
+/// that started AgentMux too (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18). Kept for the first host
+/// when none has started yet (`launch_link::from_os`), else forwarded to the running host as `open_link`.
+unsafe extern "C" fn open_urls(_self: id, _cmd: SEL, _app: id, urls: id) {
+    let count: extern "C" fn(id, SEL) -> usize = std::mem::transmute(objc_msgSend as *const ());
+    let at: extern "C" fn(id, SEL, usize) -> id = std::mem::transmute(objc_msgSend as *const ());
+    let utf8: extern "C" fn(id, SEL) -> *const c_char = std::mem::transmute(objc_msgSend as *const ());
+    if urls.is_null() {
+        return;
+    }
+    for i in 0..count(urls, sel(b"count\0")) {
+        let text = send(at(urls, sel(b"objectAtIndex:\0"), i), sel(b"absoluteString\0"));
+        let raw = if text.is_null() { std::ptr::null() } else { utf8(text, sel(b"UTF8String\0")) };
+        if raw.is_null() {
+            continue;
+        }
+        let link = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+        if !crate::launch_link::is_link(link.trim()) {
+            crate::log("open-urls: not an agentmux:// link (or too long), left");
+            continue;
+        }
+        match crate::launch_link::from_os(&link) {
+            Some(link) => forward_link(link),
+            // The link itself is never logged: it can name a private place.
+            None => crate::log("open-urls: a link from another program, kept for the first host"),
+        }
+    }
+}
+
+/// How long a forwarded link waits for the host to answer (it may still be starting).
+const LINK_FORWARD_WAIT: Duration = Duration::from_secs(30);
+
+/// Forwards `link` to this instance's host (`open_link`) off the main thread, retrying while the host starts.
+fn forward_link(link: String) {
+    std::thread::spawn(move || {
+        let until = Instant::now() + LINK_FORWARD_WAIT;
+        loop {
+            let sent = REOPEN_TARGET.get().map(|(data_dir, dir_hash)| {
+                crate::second_instance::forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link }))
+            });
+            if matches!(sent, Some(Ok(_))) {
+                return crate::log("open-urls: a link from another program, forwarded to the host");
+            }
+            if Instant::now() >= until {
+                return crate::log("open-urls: a link from another program, not forwarded: the host did not answer");
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+
+/// Adds `application:openURLs:` to the launcher's delegate (or replaces the delegate's own), then sets the delegate
+/// again: AppKit reads which methods a delegate has when it is set.
+unsafe fn install_open_urls(app: id) {
+    extern "C" {
+        fn class_addMethod(cls: Class, sel: SEL, imp: usize, types: *const c_char) -> u8;
+        fn object_getClass(obj: id) -> Class;
+        fn class_getInstanceMethod(cls: Class, sel: SEL) -> *mut std::ffi::c_void;
+        fn method_setImplementation(m: *mut std::ffi::c_void, imp: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    }
+    let delegate = send(app, sel(b"delegate\0"));
+    if delegate.is_null() {
+        return crate::log("open-urls: no launcher delegate; agentmux:// links are not handled");
+    }
+    let imp: unsafe extern "C" fn(id, SEL, id, id) = open_urls;
+    let (cls, sel_urls) = (object_getClass(delegate), sel(b"application:openURLs:\0"));
+    if class_addMethod(cls, sel_urls, imp as usize, b"v@:@@\0".as_ptr() as *const c_char) == 0 {
+        let m = class_getInstanceMethod(cls, sel_urls);
+        if !m.is_null() {
+            method_setImplementation(m, imp as *const std::ffi::c_void);
+        }
+    }
+    send_void_id(app, sel(b"setDelegate:\0"), delegate);
+    crate::log("open-urls: installed application:openURLs on the launcher delegate");
+}
+
 /// Install `applicationShouldHandleReopen:hasVisibleWindows:` on the splash's
 /// `NSApplication`. The launcher's splash NSApp has no delegate, so we install a
 /// dedicated one; if one ever exists we add/override the method onto its class
@@ -531,6 +608,7 @@ unsafe fn install_reopen_handler() {
         }
         crate::log("quit-hook: installed applicationShouldTerminate on existing launcher delegate");
     }
+    install_open_urls(app);
 }
 
 /// A live splash window plus the path the host touches when it's ready.
@@ -565,11 +643,14 @@ impl Splash {
         let (window, image_view, stage_fields) = unsafe {
             let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
             let pool = send(pool, sel(b"init\0"));
-            let result = build_window();
-            // NSApplication now exists — install the reopen handler so a Finder
-            // double-click / `open` of the running app forwards a new window
-            // (SPEC_MACOS_REOPEN_NEW_WINDOW_2026_06_22.md).
+            // The reopen handler forwards a Finder double-click / `open` of the
+            // running app as a new window (SPEC_MACOS_REOPEN_NEW_WINDOW_2026_06_22.md);
+            // the same delegate takes agentmux:// links. Installed before
+            // build_window's `finishLaunching` (it creates the NSApplication), which
+            // can deliver the launch's Apple Events at once: the link that started
+            // AgentMux would otherwise arrive with no handler.
             install_reopen_handler();
+            let result = build_window();
             send_void(pool, sel(b"drain\0"));
             result
         };

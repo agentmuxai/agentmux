@@ -263,6 +263,34 @@ pub(crate) fn resolve_output(base: &Path, to: Option<&str>, default_name: &str) 
     Ok(file)
 }
 
+/// The archive to read: `file` under `base` (relative, or absolute inside it), an existing regular `.abf` file, reached by
+/// no `..` and no link that leaves `base`. The same folder `Agents export` writes to, so a file an agent or the person put
+/// there is the one it imports.
+pub(crate) fn resolve_input(base: &Path, file: &str) -> Result<PathBuf, (StatusCode, String)> {
+    let bad = |m: String| (StatusCode::BAD_REQUEST, format!("INVALID_ARG: file: {m}"));
+    let file = file.trim();
+    if file.is_empty() {
+        return Err(bad("give the archive: a name or path ending .abf under your working folder".to_string()));
+    }
+    let root = base.canonicalize().map_err(|_| bad(format!("your working folder {} does not exist yet, so there is no file in it", base.display())))?;
+    let p = Path::new(file);
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(bad("a path with .. is not allowed".to_string()));
+    }
+    let wanted = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
+    if wanted.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() != Some(EXTENSION) {
+        return Err(bad(format!("the file ends in .{EXTENSION}")));
+    }
+    let real = wanted.canonicalize().map_err(|_| (StatusCode::NOT_FOUND, format!("no file {}", wanted.display())))?;
+    if !real.starts_with(&root) {
+        return Err(bad(format!("the file is read from under your working folder, {}", root.display())));
+    }
+    if !real.is_file() {
+        return Err(bad(format!("{} is not a file", real.display())));
+    }
+    Ok(plain(real))
+}
+
 /// The path without the `\?\` prefix a canonical Windows path carries, which nothing a person reads should show.
 fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
@@ -331,6 +359,30 @@ mod tests {
         std::os::unix::fs::symlink(dir.path().join("nowhere"), base.join("dangling")).unwrap();
         assert!(resolve_output(&base, Some("dangling/x.abf"), "d.abf").is_err());
         assert!(!dir.path().join("nowhere").exists());
+    }
+
+    #[test]
+    fn an_archive_is_read_only_from_under_the_working_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().join("work");
+        std::fs::create_dir_all(base.join("in")).unwrap();
+        std::fs::write(base.join("in/a.abf"), b"x").unwrap();
+        std::fs::write(base.join("in/a.txt"), b"x").unwrap();
+        std::fs::write(dir.path().join("outside.abf"), b"x").unwrap();
+        assert!(resolve_input(&base, "in/a.abf").is_ok());
+        assert!(resolve_input(&base, base.join("in/a.abf").to_str().unwrap()).is_ok());
+        for (bad, status) in [
+            ("../outside.abf", StatusCode::BAD_REQUEST),
+            ("in/a.txt", StatusCode::BAD_REQUEST),
+            ("in", StatusCode::BAD_REQUEST),
+            ("in/none.abf", StatusCode::NOT_FOUND),
+            ("", StatusCode::BAD_REQUEST),
+        ] {
+            let err = resolve_input(&base, bad).unwrap_err();
+            assert_eq!(err.0, status, "{bad}: {}", err.1);
+        }
+        let outside = dir.path().join("outside.abf");
+        assert_eq!(resolve_input(&base, outside.to_str().unwrap()).unwrap_err().0, StatusCode::BAD_REQUEST);
     }
 
     #[test]

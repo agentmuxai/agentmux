@@ -34,12 +34,20 @@ describe("the conformance file", () => {
         it(`reads ${link.slice(0, 80)}`, () => {
             const got = parseLink(link);
             if ("code" in got) throw new Error(`${link}: refused with ${got.code}`);
-            const ok = c.ok as { view: string; place: string | null; values: Record<string, Written>; params: Record<string, Written>; anchor: string | null };
+            const ok = c.ok as {
+                view: string;
+                place: string | null;
+                values: Record<string, Written>;
+                params: Record<string, Written>;
+                anchor: string | null;
+                host?: string;
+            };
             expect(got.link.view).toBe(ok.view);
             expect(got.link.place).toBe(ok.place);
             expect(got.link.values).toEqual(expectedMap(ok.values));
             expect(got.link.params).toEqual(expectedMap(ok.params));
             expect(got.link.anchor).toBe(ok.anchor);
+            expect(got.link.host).toBe(ok.host);
             expect(got.link.canonical).toBe(c.canonical ? textOf(c.canonical) : link);
         });
     }

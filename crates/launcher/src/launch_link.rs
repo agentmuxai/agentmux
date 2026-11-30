@@ -14,9 +14,11 @@
 //! The operating system's registrations put the link after `--` (`agentmux.exe -- "%1"` on Windows, `-- %u` in the
 //! Linux desktop entry): nothing after it is ever read as the launcher's own flag or passed on, so a link that carries
 //! a quote (Windows quotes `%1` but doesn't escape one inside it) can't add a flag such as `--verify-update`.
+//!
+//! macOS hands a link to the running launcher by an Apple Event instead (`splash_mac`, `application:openURLs:`), the
+//! one that started it too: [`from_os`] keeps it for the first host when none has started yet, like an argument.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, MutexGuard};
 
 /// The host reads it (`crates/cef/src/commands/deeplink_open.rs`).
 pub(crate) const OPEN_LINK_ENV: &str = "AGENTMUX_OPEN_LINK";
@@ -24,8 +26,42 @@ pub(crate) const OPEN_LINK_ENV: &str = "AGENTMUX_OPEN_LINK";
 /// Longer than any link the registry makes; srv's parser refuses what isn't a link.
 const MAX_LINK: usize = 4096;
 
-static LINK: OnceLock<Option<String>> = OnceLock::new();
-static HANDED_TO_HOST: AtomicBool = AtomicBool::new(false);
+/// This launch's link, and whether a host was started yet: one lock, so a link that arrives while the first host
+/// starts is either in its environment or handed back to forward, never neither.
+#[derive(Debug, Default, PartialEq)]
+struct Launch {
+    link: Option<String>,
+    host_started: bool,
+}
+
+impl Launch {
+    /// The link the launcher was started with; one the operating system handed over first stays.
+    fn started_with(&mut self, link: Option<String>) {
+        self.link = self.link.take().or(link);
+    }
+
+    /// The link for the first host's environment; nothing for a later one.
+    fn for_host(&mut self) -> Option<String> {
+        let first = !std::mem::replace(&mut self.host_started, true);
+        self.link.clone().filter(|_| first)
+    }
+
+    /// A link the operating system handed over: kept for the first host when none has started (and none is kept), else
+    /// given back to forward to the running host.
+    fn handed_over(&mut self, link: String) -> Option<String> {
+        if self.host_started || self.link.is_some() {
+            return Some(link);
+        }
+        self.link = Some(link);
+        None
+    }
+}
+
+static LAUNCH: Mutex<Launch> = Mutex::new(Launch { link: None, host_started: false });
+
+fn launch() -> MutexGuard<'static, Launch> {
+    LAUNCH.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Whether `arg` is a deep link: `agentmux://`, at most [`MAX_LINK`] bytes, no control characters.
 pub(crate) fn is_link(arg: &str) -> bool {
@@ -55,18 +91,29 @@ pub(crate) fn split(args: Vec<String>) -> (Vec<String>, Option<String>) {
 /// argument. Called once, by `main`.
 pub(crate) fn take(args: Vec<String>) -> Vec<String> {
     let (rest, link) = split(args);
-    let _ = LINK.set(link);
+    launch().started_with(link);
     rest
 }
 
 /// This launch's link.
-pub(crate) fn link() -> Option<&'static str> {
-    LINK.get().and_then(|l| l.as_deref())
+pub(crate) fn link() -> Option<String> {
+    launch().link.clone()
 }
 
 /// The link for a host's environment: for the first host only.
-pub(crate) fn for_host() -> Option<&'static str> {
-    link().filter(|_| !HANDED_TO_HOST.swap(true, Ordering::SeqCst))
+pub(crate) fn for_host() -> Option<String> {
+    launch().for_host()
+}
+
+/// A link the operating system handed this running launcher (macOS): None when it is kept for the first host, else
+/// the link, to forward to the running host (`open_link`). Not a link: None.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn from_os(link: &str) -> Option<String> {
+    let link = link.trim();
+    if !is_link(link) {
+        return None;
+    }
+    launch().handed_over(link.to_string())
 }
 
 /// Puts this launch's link in a host's environment, or makes sure an inherited one isn't there.
@@ -103,6 +150,28 @@ mod tests {
         let (rest, link) = split(args(&["--", "--verify-update", "1.0.0"]));
         assert_eq!((rest, link), (vec![], None));
         assert_eq!(before_separator(args(&["agentmux", "--", "agentmux://x", "--background"])), args(&["agentmux"]));
+    }
+
+    #[test]
+    fn a_link_the_os_hands_over_goes_to_the_first_host_or_is_forwarded() {
+        // Before any host: kept for the first host, which gets it once.
+        let mut l = Launch::default();
+        assert_eq!(l.handed_over("agentmux://help".into()), None);
+        l.started_with(None);
+        assert_eq!(l.for_host().as_deref(), Some("agentmux://help"));
+        assert_eq!(l.for_host(), None, "a host the launcher restarts doesn't open it again");
+        // A host is running: forwarded.
+        assert_eq!(l.handed_over("agentmux://kanban".into()).as_deref(), Some("agentmux://kanban"));
+        // A second link before any host: forwarded, the first stays.
+        let mut l = Launch::default();
+        l.started_with(Some("agentmux://help".into()));
+        assert_eq!(l.handed_over("agentmux://kanban".into()).as_deref(), Some("agentmux://kanban"));
+        assert_eq!(l.for_host().as_deref(), Some("agentmux://help"));
+        // The OS's link came first: an argument doesn't replace it.
+        let mut l = Launch::default();
+        l.handed_over("agentmux://help".into());
+        l.started_with(Some("agentmux://kanban".into()));
+        assert_eq!(l.link.as_deref(), Some("agentmux://help"));
     }
 
     #[test]

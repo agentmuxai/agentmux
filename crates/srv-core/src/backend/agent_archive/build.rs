@@ -219,7 +219,7 @@ fn choose_pieces(pieces: &[String], max: usize) -> (Vec<&str>, bool) {
 }
 
 /// The last `max` bytes of `piece`, from the start of a section.
-fn tail_of(piece: &str, max: usize) -> &str {
+pub(super) fn tail_of(piece: &str, max: usize) -> &str {
     if piece.len() <= max {
         return piece;
     }

@@ -1200,3 +1200,6 @@ async fn a_created_agent_on_a_route_is_checked_against_its_templates_harness() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("needs a route"), "nor under the harness's own sign-in: {body}");
 }
+
+#[path = "agent_import_tests.rs"]
+mod agent_import_tests;
