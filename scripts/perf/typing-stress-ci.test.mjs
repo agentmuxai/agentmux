@@ -32,10 +32,18 @@ describe("typing-stress-ci", () => {
     });
 
     it("calls a run whose panes were not busy enough void, not a result", () => {
-        const md = summaryMarkdown({ phases: phasesOf(result(phase({ valid: 0, busyMedian: 40 }), null)) });
+        const md = summaryMarkdown({ phases: phasesOf(result(phase({ valid: 0, busyMedian: 40 }), phase({ valid: 0 }))) });
         expect(md).toContain("**Void:");
         expect(md).not.toContain("**Frames over 250 ms");
-        expect(md).toContain("| void |");
+        expect(md).toContain("| void, not counted |");
+    });
+
+    it("leaves a void phase out of the count and says so, when the other phase counts", () => {
+        const phases = phasesOf(result(phase({ loafOver250: 34 }), phase({ loafOver250: 11, valid: 0, busyMedian: 80 })));
+        expect(framesOver250(phases)).toBe(34);
+        const md = summaryMarkdown({ phases });
+        expect(md).toContain("**Frames over 250 ms: 34** (the phase marked void is not counted)");
+        expect(md).not.toContain("**Void:");
     });
 
     it("says why when no run could be made", () => {
