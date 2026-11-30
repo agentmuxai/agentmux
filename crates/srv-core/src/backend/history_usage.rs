@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::backend::rpc_types::{HistoryCompression, HistoryReclaim, HistoryUsage, HistoryUsageAgent, HistoryUsageStore};
+use crate::backend::rpc_types::{HistoryCompression, HistoryReclaim, HistoryUsage, HistoryUsageAgent, HistoryUsageKind, HistoryUsageProblem, HistoryUsageStore};
 use crate::backend::storage::filestore::FileStore;
 
 /// Where each store lives. Built from the machine's data roots, or from temp
@@ -100,7 +100,7 @@ pub fn compute(
 
     // The data the shared store holds, not the file around it: its free pages
     // are space it will reuse (or a reclaim gives back), shown as `reclaimable_bytes`.
-    let (pane, reclaimable_bytes) = pane_history(roots, transcripts);
+    let (pane, reclaimable_bytes, mut problem) = pane_history(roots, transcripts);
 
     // channels/<channel>/versions/<version>/data/db/filestore.db
     let mut channels = (0u64, 0u64);
@@ -126,10 +126,20 @@ pub fn compute(
     // trail and each version's recovery copy are listed, but they are not that history, so
     // they stay out of the total (the window groups them under "Not in the total").
     let total_bytes = stores.iter().filter(|s| s.key == PANE_HISTORY).map(|s| s.bytes).sum();
+    let mut problem = problem.or_else(|| waiting_problem(roots.transcripts_db.parent()));
+    let kinds = match transcripts {
+        Some(t) => kinds_of(t, total_bytes).unwrap_or_else(|e| {
+            problem.get_or_insert_with(|| HistoryUsageProblem { key: "breakdown_unreadable".into(), detail: Some(e.to_string()) });
+            Vec::new()
+        }),
+        None => Vec::new(),
+    };
 
     HistoryUsage {
         total_bytes,
         stores,
+        kinds,
+        problem,
         agents: largest_agents(transcripts, name_of),
         computed_at_ms: now_ms,
         compression: transcripts.map(|t| compression(t, roots.transcripts_db.parent())),
@@ -137,21 +147,23 @@ pub fn compute(
     }
 }
 
-/// The shared store's stored bytes and its free space. With the store open that
-/// is its pages in use (compressed frames, parts not yet framed, indexes; the
-/// WAL's pages are in the page count) and its free pages. Without it, the
-/// files' lengths, as before, and nothing reclaimable.
-fn pane_history(roots: &Roots, transcripts: Option<&FileStore>) -> ((u64, u64), u64) {
+/// The shared store's stored bytes and its free space, and what went wrong if it could not be
+/// read. With the store open that is its pages in use (compressed frames, parts not yet framed,
+/// indexes; the WAL's pages are in the page count) and its free pages. Without it, the files'
+/// lengths, as before, and nothing reclaimable.
+fn pane_history(roots: &Roots, transcripts: Option<&FileStore>) -> ((u64, u64), u64, Option<HistoryUsageProblem>) {
+    let mut problem = None;
     let stats = transcripts.and_then(|t| match t.page_stats() {
         Ok(s) => Some(s),
         Err(e) => {
             tracing::warn!(error = %e, "history.usage: couldn't read the transcript store's page counts");
+            problem = Some(HistoryUsageProblem { key: "store_unreadable".into(), detail: None });
             None
         }
     });
     if let Some((page_size, page_count, free_pages, _)) = stats {
         let (size, count, free) = (page_size.max(0) as u64, page_count.max(0) as u64, free_pages.max(0) as u64);
-        return ((count.saturating_sub(free) * size, 1), free.min(count) * size);
+        return ((count.saturating_sub(free) * size, 1), free.min(count) * size, None);
     }
     let mut pane = file_size(&roots.transcripts_db);
     for ext in ["-wal", "-shm"] {
@@ -160,7 +172,48 @@ fn pane_history(roots: &Roots, transcripts: Option<&FileStore>) -> ((u64, u64), 
         let (b, f) = file_size(Path::new(&name));
         pane = (pane.0 + b, pane.1 + f);
     }
-    (pane, 0)
+    (pane, 0, problem)
+}
+
+/// What `total` is made of: each kind's share of the history's logical bytes, applied to the stored
+/// total. A kind's share is exact in logical bytes (`transcript::kinds`); stored, it is proportional
+/// (kinds compress differently). What is not counted yet, the indexes and the rest of the store
+/// are `other`, and the six add up to `total`.
+fn kinds_of(store: &FileStore, total: u64) -> Result<Vec<HistoryUsageKind>, crate::backend::storage::error::StoreError> {
+    use crate::backend::transcript::kinds::{self, Kind, KINDS};
+    let counted = kinds::totals(store);
+    let logical = store.logical_bytes()?.max(0) as u64;
+    // Counts never exceed what the files hold; if they do (a file shrank since), the counts are the whole.
+    let whole = logical.max(counted.sum()).max(1) as u128;
+    let share = |k: Kind| (u128::from(total) * u128::from(counted.get(k)) / whole) as u64;
+    let named: u64 = KINDS.iter().filter(|(k, _)| *k != Kind::Other).map(|(k, _)| share(*k)).sum();
+    Ok(KINDS
+        .iter()
+        .map(|(k, key)| HistoryUsageKind {
+            key: (*key).to_string(),
+            bytes: if *k == Kind::Other { total.saturating_sub(named) } else { share(*k) },
+        })
+        .collect())
+}
+
+/// Compression held off by a running build that cannot read it: the one problem a person can act
+/// on (close that build). Only the srv that owns the store runs the framer and any srv may answer
+/// this, so it is checked here the way the framer checks it.
+fn waiting_problem(store_dir: Option<&Path>) -> Option<HistoryUsageProblem> {
+    use crate::backend::transcript::framer;
+    if !framer::enabled() {
+        return None;
+    }
+    store_dir
+        .and_then(framer::who_blocks)
+        .map(|who| HistoryUsageProblem { key: "compression_waiting".into(), detail: Some(who) })
+}
+
+/// [`waiting_problem`] for the shared store on this machine, for a cached answer: it can change
+/// any minute and costs little to read.
+pub fn waiting_now() -> Option<HistoryUsageProblem> {
+    let roots = Roots::on_this_machine()?;
+    waiting_problem(roots.transcripts_db.parent())
 }
 
 /// The shared store's compression as it is now, for a cached answer.

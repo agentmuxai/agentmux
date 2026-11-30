@@ -12,6 +12,7 @@ pub mod counting;
 pub mod damage;
 pub mod framer;
 pub mod images;
+pub mod kinds;
 pub mod live;
 pub mod migrate;
 pub mod migrate_run;

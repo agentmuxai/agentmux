@@ -49,6 +49,9 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
                     usage.compression = tokio::task::spawn_blocking(history_usage::compression_now)
                         .await
                         .map_err(|e| format!("history.usage: {e}"))?;
+                    if usage.problem.as_ref().is_none_or(|p| p.key == "compression_waiting") {
+                        usage.problem = tokio::task::spawn_blocking(history_usage::waiting_now).await.map_err(|e| format!("history.usage: {e}"))?;
+                    }
                     return Ok(usage);
                 }
             }
