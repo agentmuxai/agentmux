@@ -19,8 +19,8 @@ pub struct HistoryUsageReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct HistoryUsageStore {
-    /// `provider-files`, `pane-history`, `channel-copies` (listed, not in the
-    /// total), `archives` or `audit`.
+    /// `pane-history` (the only store in the total), or one listed outside it:
+    /// `provider-files`, `channel-copies`, `archives` or `audit`.
     pub key: String,
     pub label: String,
     #[ts(type = "number")]
@@ -118,6 +118,8 @@ pub struct HistoryReclaimReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct HistoryUsage {
+    /// The compacted conversation history only: the `pane-history` store's data in
+    /// use. No other store's `bytes` is in it.
     #[ts(type = "number")]
     pub total_bytes: u64,
     pub stores: Vec<HistoryUsageStore>,

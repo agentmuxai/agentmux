@@ -19,6 +19,7 @@
  * says what the probe itself cost per key.
  */
 
+import { flightRecorder } from "./flight-recorder";
 import { classifyFrame, subscribeLongFrames, type FrameCause, type LongFrame } from "./long-frames";
 
 const PERF_LOG_PREFIX = "[perf]";
@@ -140,6 +141,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
         for (const k of batch) {
             const ms = Math.max(0, end - k.startTime);
             const b = bucketOf(k.surface);
+            flightRecorder()?.key(k.surface, ms);
             b.keys++;
             if (b.samples.length < MAX_SAMPLES) b.samples.push(ms);
             b.worst = Math.max(b.worst, ms);

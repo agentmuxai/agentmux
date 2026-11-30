@@ -5,7 +5,7 @@
  */
 export type HistoryUsageStore = { 
 /**
- * `provider-files`, `pane-history`, `channel-copies` (listed, not in the
- * total), `archives` or `audit`.
+ * `pane-history` (the only store in the total), or one listed outside it:
+ * `provider-files`, `channel-copies`, `archives` or `audit`.
  */
 key: string, label: string, bytes: number, files: number, };

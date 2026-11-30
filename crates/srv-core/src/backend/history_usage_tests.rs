@@ -21,7 +21,7 @@ fn roots(base: &Path) -> Roots {
 }
 
 #[test]
-fn each_store_is_measured_and_the_total_leaves_out_the_old_copies() {
+fn each_store_is_measured_and_the_total_is_the_pane_history_alone() {
     let dir = tempfile::tempdir().unwrap();
     let r = roots(dir.path());
     // Two identities' Claude session files (one nested), and a folder that isn't Claude's.
@@ -45,7 +45,8 @@ fn each_store_is_measured_and_the_total_leaves_out_the_old_copies() {
     assert_eq!((by("channel-copies").bytes, by("channel-copies").files), (300, 2));
     assert_eq!(by("archives").bytes, 60);
     assert_eq!(by("audit").bytes, 40);
-    assert_eq!(u.total_bytes, 1750 + 4300 + 60 + 40, "the per-version copies are listed but not in the total");
+    assert_eq!(u.total_bytes, 4300, "only the pane history is in the total; every other store is listed outside it");
+    assert_eq!(u.stores.len(), 5, "nothing is hidden: the stores outside the total are still measured and listed");
     assert_eq!(u.computed_at_ms, 42);
 }
 
@@ -78,6 +79,24 @@ fn pane_history_counts_the_data_stored_and_shows_free_pages_apart() {
     assert_eq!(pane.bytes + u.reclaimable_bytes, file_len, "stored data plus free pages is the file");
     assert!(pane.bytes < file_len);
     assert_eq!(u.total_bytes, pane.bytes, "the free pages are not in the total");
+}
+
+#[test]
+fn the_stores_outside_the_total_do_not_move_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = roots(dir.path());
+    write(&r.identities.join("id-a/claude/projects/p1/s1.jsonl"), 9000);
+    write(&r.archives.join("b1.jsonl.gz"), 800);
+    write(&r.audit, 70);
+    write(&r.channels.join("local-a/versions/0.59.1/data/db/filestore.db"), 600);
+
+    let u = compute(&r, None, |_| None, 1);
+    assert_eq!(u.total_bytes, 0, "with no pane history, session files, archives, audit and old copies add nothing");
+    let by = |k: &str| u.stores.iter().find(|s| s.key == k).unwrap().bytes;
+    assert_eq!((by("provider-files"), by("archives"), by("audit"), by("channel-copies")), (9000, 800, 70, 600), "but each is still listed");
+
+    write(&r.transcripts_db, 123);
+    assert_eq!(compute(&r, None, |_| None, 2).total_bytes, 123, "the pane history is the whole total");
 }
 
 #[test]
