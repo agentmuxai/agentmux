@@ -9,6 +9,9 @@ const hub = vi.hoisted(() => ({ focused: "" as string | undefined, controls: new
 
 vi.mock("@/app/store/block-component-registry", () => ({ getFocusedBlockId: () => hub.focused }));
 vi.mock("./agent-view-controls", () => ({ agentViewControls: (id: string | undefined) => (id ? hub.controls.get(id) : undefined) }));
+const setConfig = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetConfigCommand: (...a: unknown[]) => setConfig(...a) } }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { commandRegistry, isCommandAvailable } from "@/app/store/command-registry";
 import { registerAgentViewCommands } from "./agent-view-commands";
@@ -24,6 +27,26 @@ afterEach(() => {
 });
 
 const entry = (id: string) => commandRegistry.get(id)!;
+
+describe("agent watermark palette commands", () => {
+    it("are offered with no agent pane focused, and write the setting", () => {
+        hub.focused = "term-1";
+        for (const [level, label] of [["off", "Agent watermark: Off"], ["subtle", "Agent watermark: Subtle"], ["strong", "Agent watermark: Strong"]] as const) {
+            const e = entry(`agent:watermark:${level}`);
+            expect(e.label).toBe(label);
+            expect(isCommandAvailable(e)).toBe(true);
+            void e.execute();
+            expect(setConfig).toHaveBeenLastCalledWith({}, { "agent:watermark": level });
+        }
+    });
+
+    it("go with the other agent commands when they are unregistered", () => {
+        off();
+        expect(commandRegistry.get("agent:watermark:off")).toBeUndefined();
+        off = registerAgentViewCommands();
+        expect(commandRegistry.get("agent:watermark:off")).toBeDefined();
+    });
+});
 
 describe("agent view palette commands", () => {
     it("are offered only while an agent pane is focused", () => {

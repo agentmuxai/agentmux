@@ -29,7 +29,7 @@ use crate::backend::continuity_segments::{self as segs, Segment};
 use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::provider_end::{end_session, newest_modified_ms, FsZone, Hold, SessionFiles, Zone};
+use crate::backend::transcript::provider_end::{end_session, measure, newest_modified_ms, prove_session, FsZone, Hold, SessionFiles, Zone};
 
 /// The sweep's switch: off until the migration turns it on.
 pub const KEY_SWEEP: &str = "history:sessionfilesweep";
@@ -439,10 +439,80 @@ pub fn sweep_global(roots: &Roots, policy: &Policy, now_ms: i64, registry: Optio
     let global = crate::backend::agent_session::global_transcript_store()?;
     let admit = Admission::new(registry)?;
     let mut report = sweep(global, roots, policy, now_ms, &admit);
-    // Read incrementally, so the hourly pass reads only what was appended.
-    static RECORDS: std::sync::OnceLock<AgentRecords> = std::sync::OnceLock::new();
-    report.absorb(orphans::sweep_orphans(global, roots, policy, now_ms, &admit, RECORDS.get_or_init(AgentRecords::global)));
+    report.absorb(orphans::sweep_orphans(global, roots, policy, now_ms, &admit, global_records()));
     Some(report)
+}
+
+/// The agents' records in the global store, read incrementally, so an hourly pass reads only what was appended.
+fn global_records() -> &'static AgentRecords {
+    static RECORDS: std::sync::OnceLock<AgentRecords> = std::sync::OnceLock::new();
+    RECORDS.get_or_init(AgentRecords::global)
+}
+
+/// The switch of the report-only pass: off unless set, and it never removes anything.
+pub const KEY_REPORT: &str = "history:sessionfilereport";
+
+/// Whether the report-only pass is asked for.
+pub fn report_enabled(extra: &HashMap<String, serde_json::Value>) -> bool {
+    extra.get(KEY_REPORT).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// What the report-only pass found, by why: how many session files and how many bytes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReportTotals {
+    pub sessions: usize,
+    pub bytes: u64,
+    pub by_why: std::collections::BTreeMap<&'static str, (usize, u64)>,
+}
+
+impl ReportTotals {
+    fn of(lines: &[orphans::Line]) -> Self {
+        let mut t = Self::default();
+        for l in lines {
+            t.sessions += 1;
+            t.bytes += l.bytes;
+            let e = t.by_why.entry(l.why).or_default();
+            e.0 += 1;
+            e.1 += l.bytes;
+        }
+        t
+    }
+
+    /// Removable with nothing lost: every record is in the store, or an end would import what the store lacks first.
+    pub fn removable_bytes(&self) -> u64 {
+        [orphans::WHY_MATCHED, orphans::WHY_NEEDS_IMPORT].iter().filter_map(|k| self.by_why.get(k)).map(|v| v.1).sum()
+    }
+}
+
+/// The report as a table, one session per line: session, project folder, files, bytes, idle days, why, records,
+/// matched, unmatched. Names and counts only: no conversation text.
+fn report_table(lines: &[orphans::Line]) -> String {
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let mut out = String::from("session\tproject\tfiles\tbytes\tidle_days\twhy\trecords\tmatched\tunmatched\n");
+    for l in lines {
+        out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", clean(&l.sid), clean(&l.project), l.files, l.bytes, l.idle_days, l.why, l.records, l.matched, l.unmatched));
+    }
+    out
+}
+
+/// The report-only pass over the global store: for every provider session file no segment log names, the sweep's own
+/// owner test and proof, and the result written beside the store (`provider-session-report.tsv`, replaced each time)
+/// with its totals returned. It removes, imports and locks nothing, and runs only when asked for.
+pub fn report_global(roots: &Roots, idle_days: u32, now_ms: i64) -> Option<Result<ReportTotals, &'static str>> {
+    let global = crate::backend::agent_session::global_transcript_store()?;
+    Some(report_to(global, roots, idle_days, now_ms, global_records(), global.path().and_then(|p| p.parent().map(Path::to_path_buf)).as_deref()))
+}
+
+fn report_to(fs: &FileStore, roots: &Roots, idle_days: u32, now_ms: i64, records: &AgentRecords, dir: Option<&Path>) -> Result<ReportTotals, &'static str> {
+    let mut lines = orphans::report_orphans(fs, roots, idle_days, now_ms, records)?;
+    lines.sort_by(|a, b| (b.bytes, &a.sid).cmp(&(a.bytes, &b.sid)));
+    if let Some(dir) = dir {
+        let (tmp, dest) = (dir.join("provider-session-report.tsv.tmp"), dir.join("provider-session-report.tsv"));
+        if std::fs::write(&tmp, report_table(&lines)).and_then(|()| std::fs::rename(&tmp, &dest)).is_err() {
+            tracing::warn!("provider session report: the table could not be written beside the store");
+        }
+    }
+    Ok(ReportTotals::of(&lines))
 }
 
 #[path = "provider_orphans.rs"]
