@@ -126,6 +126,30 @@ pub fn request(db: &Path, by: &str, now_ms: u64) -> std::io::Result<()> {
     write_json(&paths.marker, &Marker { requested_at_ms: now_ms, requested_by: by.to_string(), ..Default::default() })
 }
 
+/// Free pages worth a rewrite on their own: this much, or a tenth of the file.
+const AUTO_MIN_FREE_BYTES: i64 = 1 << 30;
+
+/// Whether a store should ask for the one-time rewrite itself (`stats` is [`page_stats`]): it is not yet incremental, so
+/// the pages compression frees stay in the file, and enough of them are free to matter. A store whose last rewrite failed
+/// is left alone: it is not asked again at every start.
+pub fn wants_auto_request(stats: (i64, i64, i64, i64), last_failed: bool) -> bool {
+    let (page_size, page_count, free, auto_vacuum) = stats;
+    if auto_vacuum == 2 || last_failed || page_count <= 0 {
+        return false;
+    }
+    free.saturating_mul(page_size) >= AUTO_MIN_FREE_BYTES || free.saturating_mul(10) >= page_count
+}
+
+/// Ask for the rewrite at the next start when the store wants it (see [`wants_auto_request`]); `true` when a request is now
+/// pending. Nothing is shown: the next start that finds no other srv running does it, as a person's request would be.
+pub fn request_if_wanted(db: &Path, stats: (i64, i64, i64, i64), now_ms: u64) -> bool {
+    if requested(db) {
+        return true;
+    }
+    let last_failed = status(db).1.is_some_and(|l| l.error.is_some());
+    wants_auto_request(stats, last_failed) && request(db, "auto", now_ms).is_ok()
+}
+
 /// Whether a reclaim was asked for (a cheap check, before saying so on the splash).
 pub fn requested(db: &Path) -> bool {
     Paths::for_db(db).marker.exists()

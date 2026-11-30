@@ -5,6 +5,7 @@
 //! docs/reports/REPORT_SYSINFO_REWRITE_AND_MODERN_MONITOR_2026_10_13.md section 5.5.
 
 pub mod late_tick;
+pub mod own_processes;
 pub mod panes;
 pub mod schedule;
 pub mod thread;

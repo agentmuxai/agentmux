@@ -72,6 +72,9 @@ import { MemoryAdoptionPanel } from "./MemoryAdoptionPanel";
 import { MemoryClaimsPanel } from "./MemoryClaimsPanel";
 import { NativeMemoryCreate } from "./NativeMemoryCreate";
 import { MEMORY_AGENT_KEY } from "@/app/store/section-panes";
+import { markPlace } from "@/app/deeplinks/place-mark";
+import { afterTwoFrames } from "@/app/util/after-two-frames";
+import { heldPaneFocus, paneClaimed, releasePaneFocus } from "@/util/link-focus";
 import "./native-memory-manager.scss";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { Button } from "@/app/element/ui";
@@ -168,6 +171,8 @@ const agentLabel = (a: AgentDefinition) => a.name || a.slug || a.id;
 
 /** The pane hosting this section: where an entry point (`openMemory`) names the agent to show. */
 interface NativeMemoryPane {
+    /** The pane's block: a link's agent is shown as its place there (showLinkedAgent). */
+    blockId?: string;
     meta: Accessor<MetaType | undefined>;
     setMeta: (patch: Record<string, unknown>) => void;
 }
@@ -450,22 +455,47 @@ function setSortBy(s: ManagerState, sort: MemoryAgentSortOption): void {
     storeMemorySort(sort);
 }
 
+/**
+ * A link's agent (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 7): once it is selected, the agent's header is the link's
+ * place, marked and holding the pane's default focus (focused on a person's own open). Only while the link's claim is
+ * live: the same meta also restores the agent a pane was left on, which is no link.
+ */
+function showLinkedAgent(s: ManagerState): void {
+    const pane = s.props.pane;
+    const blockId = pane?.blockId;
+    // Shown once per ask: the agents' list refreshing re-runs the request, and a second mark would restart the 3 s.
+    if (!pane || !blockId || !paneClaimed(blockId) || heldPaneFocus(blockId)) return;
+    const focus = untrack(pane.meta)?.["deeplink:focus"] === true;
+    if (focus) pane.setMeta({ "deeplink:focus": null });
+    afterTwoFrames(() => {
+        const header = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(blockId)}"] .native-memory-manager-header`);
+        if (header && heldPaneFocus(blockId) === header) return;
+        if (header) markPlace(header, { focus });
+        else releasePaneFocus(blockId);
+    });
+}
+
 function watchPaneRequest(s: ManagerState, confirm: PaneConfirm): void {
     createEffect(() => {
         const id = s.props.pane?.meta()?.[MEMORY_AGENT_KEY];
         if (typeof id !== "string" || id === "") return;
         const wanted = s.agents().find((a) => a.id === id);
-        if (!wanted || untrack(s.selectedAgent)?.id === id) return;
+        if (wanted && untrack(s.selectedAgent)?.id === id) return showLinkedAgent(s);
+        if (!wanted) return;
         // Unsaved edits in the open file stay: the same confirm Back asks.
         if (untrack(s.detailDirty)) {
             void askDiscard(confirm)(t("nativeMemory.discard")).then((ok) => {
-                if (ok) s.setSelectedAgentState(wanted);
+                if (ok) {
+                    s.setSelectedAgentState(wanted);
+                    showLinkedAgent(s);
+                }
                 // Declined: the pane's request is withdrawn, so a later refresh doesn't ask again.
                 else s.props.pane?.setMeta({ [MEMORY_AGENT_KEY]: untrack(s.selectedAgent)?.id ?? null });
             });
             return;
         }
         s.setSelectedAgentState(wanted);
+        showLinkedAgent(s);
     });
 }
 

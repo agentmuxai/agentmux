@@ -198,7 +198,7 @@
 131 crates/srv-core/src/backend/subagent_watcher/mod.rs::SubagentWatcher::build_watch
 139 crates/srv-core/src/backend/supervisor/watcher.rs::Supervisor::evaluate
 167 crates/srv-core/src/backend/sysinfo.rs::log_memory_attribution
-219 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
+218 crates/srv-core/src/backend/sysinfo.rs::run_sysinfo_loop
 106 crates/srv-core/src/backend/tool_store.rs::get_tool_statuses
 142 crates/srv-core/src/backend/tool_store.rs::install_tool
 123 crates/srv-core/src/backend/tower/memory.rs::build
@@ -246,7 +246,6 @@
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 103 crates/srv/src/server/app_api/bundle/export_for_agent.rs::build_export_for_agent
 105 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
-156 crates/srv/src/server/app_api/bundle/import.rs::bundle_import_preview_impl
 142 crates/srv/src/server/app_api/dev_server.rs::handle_register_dev_server
 120 crates/srv/src/server/app_api/global_memory.rs::global_memory_write_inner
 110 crates/srv/src/server/app_api/layout.rs::layout_open_impl

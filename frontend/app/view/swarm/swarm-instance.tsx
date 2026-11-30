@@ -10,6 +10,7 @@ import { SwarmViewModel } from "./swarm-model";
 import { SWARM_TITLE } from "./swarm-section";
 import { SwarmView } from "./swarm-root";
 import type { SwarmFilterFocus } from "./swarm-filter-bar";
+import { watchSwarmPlace } from "./swarm-place";
 import { createSignalAtom } from "@/util/util";
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
@@ -21,6 +22,8 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         const moved = meta ? movedMeta(meta) : meta;
         if (meta && moved !== meta) void ctx.setMeta({ view: moved?.view, "swarm:section": null });
     });
+    // A link to the supervisor or broadcast section shows that control (swarm-place.ts).
+    watchSwarmPlace(ctx);
     // Find in pane (Ctrl/Cmd+F) is the filter: opening the find "bar" puts the focus in its box,
     // and the bar is always there, so it closes again at once (swarm-filter-bar.tsx).
     let filterBox: SwarmFilterFocus | undefined;

@@ -3,7 +3,7 @@
 
 import { motionAllowed, pulse } from "@/app/motion/primitives";
 import { Button } from "@/app/element/ui";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { createEffect, createSignal, For, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import type { Summary } from "./summary";
 import { goToSummaryRow } from "./summary-go";
@@ -111,7 +111,7 @@ export function SummaryStatus(props: SummaryStatusProps): JSX.Element {
         watch.observe(el);
         onCleanup(() => watch.disconnect());
     };
-    const openSwarm = () => void openOrFocusPaneByView("swarm");
+    const openSwarm = () => void openViewForPerson("swarm");
     const click = (first?: PartId) => (hasList() ? setOpen(open() && open()!.first === first ? null : { first }) : openSwarm());
     // The asks that ended show in the bar only while nothing waits, so a live ask is not crowded; the list has them either way.
     const recent = () => (summary().waiting === 0 ? summary().ended.length : 0);

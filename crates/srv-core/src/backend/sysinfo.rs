@@ -1142,10 +1142,8 @@ pub async fn run_sysinfo_loop(
     let mut disks = Disks::new_with_refreshed_list();
     let mut last_disk_full_refresh = Instant::now();
     let mut last_tick = Instant::now();
-    // Commit-attribution cadence — see the "Commit (pagefile) attribution"
-    // section above. Starts due-now-minus-interval so the first snapshot
-    // establishes a baseline shortly after startup, not 30s of silence.
-    // Windows-only — see the matching #[cfg] on the loop body below.
+    // Commit-attribution cadence (see "Commit (pagefile) attribution" above): starts due-now-minus-interval, so the
+    // first snapshot sets a baseline soon after startup. Windows-only, like the loop body below.
     #[cfg(target_os = "windows")]
     let mut last_attribution = Instant::now()
         .checked_sub(ATTRIBUTION_INTERVAL)
@@ -1243,6 +1241,7 @@ pub async fn run_sysinfo_loop(
             // What the rates below average over: a late tick's is long, and the chart draws it as a step.
             values.insert(SAMPLE_WINDOW_KEY.to_string(), elapsed_secs * 1000.0);
             get_cpu_data(&sys, &mut values);
+            crate::backend::sampler::own_processes::sample_into(sys.cpus().len(), &mut values);
             get_mem_data(&sys, &mut values);
             get_commit_data(&mut values);
             net_state.get_net_data(net_totals, &mut values);

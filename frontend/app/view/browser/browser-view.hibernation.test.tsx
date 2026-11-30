@@ -32,6 +32,8 @@ vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => 
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabId: () => "t1" }));
 vi.mock("@/store/global", () => ({ getSettingsKeyAtom: (k: string) => () => state.settings[k] }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: (v: string) => state.log.push(`open pane ${v}`) }));
+// A bare view is opened through the resolver (deeplinks/open-view.ts).
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (v: string) => state.log.push(`open pane ${v}`) }));
 // The drag hole draws nothing: it registers the page's own rect. The log says when, and with what.
 vi.mock("@/app/platform/pane-overlay", () => ({
     usePaneOverlayRect: (rect: () => unknown) => {

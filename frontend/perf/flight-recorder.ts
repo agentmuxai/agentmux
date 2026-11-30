@@ -51,6 +51,9 @@ export interface IpcSplit {
 export interface HostSample {
     t: number;
     cpu: number;
+    /** This server's and the desktop host's own CPU (percent of the machine), when the host reports them. */
+    srv?: number;
+    cef?: number;
 }
 
 /** A host CPU this high, or an IPC leg this long (ms), puts the stall on the host side rather than the page. */
@@ -67,7 +70,7 @@ export interface FlightRecorder {
     /** An IPC call to the host took `ms`. */
     ipc(command: string, ms: number, split?: IpcSplit): void;
     /** The host machine's CPU (percent) as the status bar's telemetry reports it, so a stall can be told from a busy host. */
-    host(cpu: number): void;
+    host(cpu: number, procs?: { srv?: number; cef?: number }): void;
     /** Counts a named event (`n` times): a websocket message handled, a stream flush. */
     count(name: string, n?: number): void;
     /** The record for the last `WINDOW_MS`, as the log line, or null when there is nothing in it. Does not log. */
@@ -103,10 +106,19 @@ export function sideOf(entries: readonly FlightEntry[], host: readonly HostSampl
 }
 
 /** The host machine's load over the record's window, or null when the page had no reading. */
-function hostSummary(host: readonly HostSample[]): { n: number; avg: number; peak: number } | null {
+function hostSummary(host: readonly HostSample[]): { n: number; avg: number; peak: number; srvPeak?: number; cefPeak?: number } | null {
     if (host.length === 0) return null;
     const sum = host.reduce((a, h) => a + h.cpu, 0);
-    return { n: host.length, avg: Math.round(sum / host.length), peak: Math.round(Math.max(...host.map((h) => h.cpu))) };
+    const out: { n: number; avg: number; peak: number; srvPeak?: number; cefPeak?: number } = {
+        n: host.length,
+        avg: Math.round(sum / host.length),
+        peak: Math.round(Math.max(...host.map((h) => h.cpu))),
+    };
+    const srv = host.flatMap((h) => (h.srv == null ? [] : [h.srv]));
+    const cef = host.flatMap((h) => (h.cef == null ? [] : [h.cef]));
+    if (srv.length > 0) out.srvPeak = Math.round(Math.max(...srv));
+    if (cef.length > 0) out.cefPeak = Math.round(Math.max(...cef));
+    return out;
 }
 
 export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap<number, ReadonlyMap<string, number>>, end: number, reason: string, host: readonly HostSample[] = []): string | null {
@@ -227,8 +239,8 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
             // Only the slow ones are kept: a fast call is not what a stall is about.
             if (ms >= 16) add(ipcEntry(now(), command, ms, split));
         },
-        host(cpu) {
-            hostSamples.push({ t: now(), cpu });
+        host(cpu, procs) {
+            hostSamples.push({ t: now(), cpu, ...(procs?.srv != null ? { srv: procs.srv } : {}), ...(procs?.cef != null ? { cef: procs.cef } : {}) });
             if (hostSamples.length > MAX_HOST_SAMPLES) hostSamples = hostSamples.slice(hostSamples.length - MAX_HOST_SAMPLES);
         },
         count(name, n = 1) {

@@ -165,10 +165,11 @@ describe("openDestination: outcomes", () => {
         const task = await ex.open("agentmux://kanban/task/3", { source: PERSON });
         expect(w.panes.get(task.blockId!)?.meta["deeplink:focus"]).toBe(true);
         expect(typeof w.panes.get(task.blockId!)?.meta["deeplink:claim"]).toBe("number");
-        const plain = await ex.open("agentmux://memory/personal?agent=sorrel", { source: PERSON });
+        const plain = await ex.open("agentmux://vault/cards", { source: PERSON });
         expect(w.panes.get(plain.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+        // An agent's open asks nothing, and clears an ask in a pane it reuses.
         const theirs = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
-        expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+        expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"] ?? null).toBeNull();
     });
 
     it("claims the pane's default focus for a place inside it, a person's open and an agent's alike (SPEC_DEEP_LINK_FOCUS F1)", async () => {

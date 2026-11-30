@@ -489,12 +489,6 @@ pub(super) async fn bundle_import_preview_impl(
     req: PreviewReq,
 ) -> Result<crate::backend::rpc_types::BundleImportPreviewResponse, String> {
     use crate::backend::bundle_import as bi;
-    use crate::backend::rpc_types::{
-        BundleImportContextFilePreview, BundleImportMcpServerDisplay,
-        BundleImportMcpServerPreview, BundleImportPreviewResponse,
-        BundleImportProjectInstructionPreview, BundleImportRequirementPreview,
-        BundleImportSkillPreview,
-    };
 
     let resolved = resolve_import_input(req.file_path, req.zip_base64, req.files, preview_commit_warning_budget())
         .map_err(|e| format!("bundle.import.preview: {e}"))?;
@@ -504,24 +498,59 @@ pub(super) async fn bundle_import_preview_impl(
 
     let widgets = preview_widgets(&resolved);
     let mut all_warnings = resolved.intake_warnings;
-    all_warnings.extend(parsed.warnings);
+    all_warnings.extend(parsed.warnings.clone());
 
-    // Skill collision detection (§3.1, two-pass).
-    let global_slugs: std::collections::HashSet<String> = mstore
-        .skill_list_global(identity_store)
+    let skills = skill_previews(&parsed, identity_store, mstore).map_err(|e| format!("bundle.import.preview: {e}"))?;
+    let (instructions_preview, instructions_truncated, instructions_total_chars) =
+        bi::bounded_instructions_preview(&parsed.instructions);
+    let requirements = requirement_previews(id_store, &parsed).map_err(|e| format!("bundle.import.preview: {e}"))?;
+
+    // Bundle name collision -- soft, informational (§2: bundle_upsert
+    // has no name uniqueness constraint, so this never blocks).
+    let name_collision = id_store
+        .bundle_list()
         .map_err(|e| format!("bundle.import.preview: {e}"))?
         .into_iter()
-        .map(|item| item.skill.name)
-        .collect();
-    let in_bundle_dupes = bi::duplicate_in_bundle_slugs(&parsed.skills);
+        .any(|b| b.name == parsed.name);
 
-    let skills_json: Vec<BundleImportSkillPreview> = parsed
+    let (warnings, warnings_truncated) = bound_warnings_for_response(all_warnings);
+
+    Ok(crate::backend::rpc_types::BundleImportPreviewResponse {
+        widgets,
+        project_instructions: project_instruction_previews(&parsed),
+        description: bounded_display(&parsed.description),
+        instructions_preview,
+        instructions_truncated,
+        instructions_total_chars,
+        context_files: context_file_previews(&parsed),
+        skills,
+        mcp_servers: mcp_server_previews(&parsed),
+        requirements,
+        warnings,
+        warnings_truncated,
+        name_collision,
+        content_digest: resolved.content_digest,
+        name: parsed.name,
+    })
+}
+
+/// Skill collision detection (§3.1, two-pass): against the skills already installed, and among the bundle's own.
+fn skill_previews(
+    parsed: &crate::backend::bundle_import::ParsedBundleImport,
+    identity_store: &crate::backend::storage::store::Store,
+    mstore: &crate::backend::storage::store::Store,
+) -> Result<Vec<crate::backend::rpc_types::BundleImportSkillPreview>, String> {
+    use crate::backend::bundle_import as bi;
+    let global_slugs: std::collections::HashSet<String> =
+        mstore.skill_list_global(identity_store).map_err(|e| e.to_string())?.into_iter().map(|item| item.skill.name).collect();
+    let in_bundle_dupes = bi::duplicate_in_bundle_slugs(&parsed.skills);
+    Ok(parsed
         .skills
         .iter()
         .zip(crate::backend::bundle_import_skill_text::bounded_skill_previews(&parsed.skills))
         .map(|(skill, text)| {
             let collision = bi::classify_skill_collision(&skill.slug, &global_slugs, &in_bundle_dupes);
-            BundleImportSkillPreview {
+            crate::backend::rpc_types::BundleImportSkillPreview {
                 source_dir: skill.source_dir.clone(),
                 slug: bounded_display(&skill.slug),
                 description: bounded_display(&skill.description),
@@ -531,9 +560,14 @@ pub(super) async fn bundle_import_preview_impl(
                 content_total_chars: text.total_chars,
             }
         })
-        .collect();
+        .collect())
+}
 
-    let mcp_servers_json: Vec<BundleImportMcpServerPreview> = parsed
+fn mcp_server_previews(
+    parsed: &crate::backend::bundle_import::ParsedBundleImport,
+) -> Vec<crate::backend::rpc_types::BundleImportMcpServerPreview> {
+    use crate::backend::rpc_types::{BundleImportMcpServerDisplay, BundleImportMcpServerPreview};
+    parsed
         .mcp_servers
         .iter()
         .map(|m| {
@@ -541,7 +575,7 @@ pub(super) async fn bundle_import_preview_impl(
             // elsewhere and has its own tests asserting it never leaks the full
             // config); read its two known keys back into the typed shape rather
             // than changing that function's contract here.
-            let display = bi::mcp_server_display(&m.config);
+            let display = crate::backend::bundle_import::mcp_server_display(&m.config);
             BundleImportMcpServerPreview {
                 source_path: m.source_path.clone(),
                 display: BundleImportMcpServerDisplay {
@@ -550,52 +584,50 @@ pub(super) async fn bundle_import_preview_impl(
                 },
             }
         })
-        .collect();
+        .collect()
+}
 
-    let (instructions_preview, instructions_truncated, instructions_total_chars) =
-        bi::bounded_instructions_preview(&parsed.instructions);
-
-    let context_files_json: Vec<BundleImportContextFilePreview> = parsed
+fn context_file_previews(
+    parsed: &crate::backend::bundle_import::ParsedBundleImport,
+) -> Vec<crate::backend::rpc_types::BundleImportContextFilePreview> {
+    parsed
         .context_files
         .iter()
-        .map(|cf| BundleImportContextFilePreview {
+        .map(|cf| crate::backend::rpc_types::BundleImportContextFilePreview {
             id: cf.id,
             display_path: bounded_display(&cf.path),
             size_bytes: cf.content.len(),
         })
-        .collect();
+        .collect()
+}
 
-    let resolved_requirements = resolve_account_requirements(id_store, &parsed.requirements)
-        .map_err(|e| format!("bundle.import.preview: {e}"))?;
-    let requirements_json: Vec<BundleImportRequirementPreview> = resolved_requirements
+fn requirement_previews(
+    id_store: &crate::backend::storage::store::Store,
+    parsed: &crate::backend::bundle_import::ParsedBundleImport,
+) -> Result<Vec<crate::backend::rpc_types::BundleImportRequirementPreview>, String> {
+    Ok(resolve_account_requirements(id_store, &parsed.requirements)?
         .iter()
-        .map(|r| BundleImportRequirementPreview {
+        .map(|r| crate::backend::rpc_types::BundleImportRequirementPreview {
             id: bounded_display(&r.id),
             provider: bounded_display(&r.provider),
             env: bounded_display(&r.env),
             resolved: r.resolved(),
             match_count: r.match_count,
         })
-        .collect();
+        .collect())
+}
 
-    // Bundle name collision -- soft, informational (§2: bundle_upsert
-    // has no name uniqueness constraint, so this never blocks).
-    let existing_names: std::collections::HashSet<String> = id_store
-        .bundle_list()
-        .map_err(|e| format!("bundle.import.preview: {e}"))?
-        .into_iter()
-        .map(|b| b.name)
-        .collect();
-    let name_collision = existing_names.contains(&parsed.name);
-
-    // Phase 3, Codex P1 on PR #3163. Read-only: this is what the SOURCE agent
-    // was reading, and `bundle.import.commit` has no counterpart field — the
-    // entries exist to be looked at, never to be written into the importing
-    // repository (spec §5.2). Each content is bounded the same way
-    // `instructions_preview` is, since a snapshot can be an arbitrarily large
-    // repository file and the response carries up to
-    // MAX_IMPORTED_PROJECT_INSTRUCTIONS of them.
-    let project_instructions_json: Vec<BundleImportProjectInstructionPreview> = parsed
+/// Phase 3, Codex P1 on PR #3163. Read-only: this is what the SOURCE agent
+/// was reading, and `bundle.import.commit` has no counterpart field — the
+/// entries exist to be looked at, never to be written into the importing
+/// repository (spec §5.2). Each content is bounded the same way
+/// `instructions_preview` is, since a snapshot can be an arbitrarily large
+/// repository file and the response carries up to
+/// MAX_IMPORTED_PROJECT_INSTRUCTIONS of them.
+fn project_instruction_previews(
+    parsed: &crate::backend::bundle_import::ParsedBundleImport,
+) -> Vec<crate::backend::rpc_types::BundleImportProjectInstructionPreview> {
+    parsed
         .project_instructions
         .iter()
         .map(|pi| {
@@ -606,7 +638,7 @@ pub(super) async fn bundle_import_preview_impl(
             } else {
                 pi.content.clone()
             };
-            BundleImportProjectInstructionPreview {
+            crate::backend::rpc_types::BundleImportProjectInstructionPreview {
                 path: bounded_display(&pi.path),
                 file: bounded_display(&pi.file),
                 content_hash: bounded_display(&pi.content_hash),
@@ -616,27 +648,7 @@ pub(super) async fn bundle_import_preview_impl(
                 content_total_chars: total_chars,
             }
         })
-        .collect();
-
-    let (warnings, warnings_truncated) = bound_warnings_for_response(all_warnings);
-
-    Ok(BundleImportPreviewResponse {
-        widgets,
-        project_instructions: project_instructions_json,
-        name: parsed.name,
-        description: bounded_display(&parsed.description),
-        instructions_preview,
-        instructions_truncated,
-        instructions_total_chars,
-        context_files: context_files_json,
-        skills: skills_json,
-        mcp_servers: mcp_servers_json,
-        requirements: requirements_json,
-        warnings,
-        warnings_truncated,
-        name_collision,
-        content_digest: resolved.content_digest,
-    })
+        .collect()
 }
 
 pub(super) fn register_bundle_import_preview(engine: &Arc<WshRpcEngine>, state: &AppState) {
