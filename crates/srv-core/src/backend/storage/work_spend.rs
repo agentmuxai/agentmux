@@ -1,0 +1,263 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The token ledger of a Kanban task (`docs/specs/SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md` section 4.2):
+//! counters per `(task, stage, agent, host, provider, model, cause, basis)`, added to when a call is counted, so the
+//! tally depends on no transcript and no history that is trimmed later. Counts only: no money column, no text.
+//!
+//! `db_work_spend_seen` keeps, per transcript zone, the last calls counted from it (their ids and what was counted),
+//! so a replay, a restart or an upgrade adds nothing, and a call that grows across its lines adds only the growth.
+
+use std::collections::HashMap;
+
+use rusqlite::{params, params_from_iter};
+use serde::{Deserialize, Serialize};
+
+use super::store::Store;
+use super::StoreError;
+use crate::backend::usage_of::Buckets;
+
+/// The tables, created with the board's (`work_board::SCHEMA`), with no schema version bump.
+pub(crate) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS db_work_spend (
+        work_id        TEXT NOT NULL,
+        stage          TEXT NOT NULL,
+        agent          TEXT NOT NULL,
+        host           TEXT NOT NULL,
+        provider       TEXT NOT NULL,
+        model          TEXT NOT NULL,
+        cause          TEXT NOT NULL,
+        basis          TEXT NOT NULL,
+        calls          INTEGER NOT NULL DEFAULT 0,
+        uncached_input INTEGER NOT NULL DEFAULT 0,
+        cache_read     INTEGER NOT NULL DEFAULT 0,
+        cache_write_5m INTEGER NOT NULL DEFAULT 0,
+        cache_write_1h INTEGER NOT NULL DEFAULT 0,
+        output         INTEGER NOT NULL DEFAULT 0,
+        reasoning      INTEGER NOT NULL DEFAULT 0,
+        first_at       INTEGER NOT NULL,
+        last_at        INTEGER NOT NULL,
+        PRIMARY KEY (work_id, stage, agent, host, provider, model, cause, basis)
+    );
+    CREATE TABLE IF NOT EXISTS db_work_spend_seen (
+        zone  TEXT PRIMARY KEY,
+        calls TEXT NOT NULL
+    );";
+
+/// The stage a call after the task was released is counted under: the tally at release does not move.
+pub const AFTER_RELEASE: &str = "after_release";
+
+/// What one row of the ledger is about.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpendKey {
+    pub work_id: String,
+    /// One of the eight sources (`work_board_stages::SOURCES`), or [`AFTER_RELEASE`].
+    pub stage: String,
+    pub agent: String,
+    pub host: String,
+    pub provider: String,
+    pub model: String,
+    /// What led to the call; empty until the cause is set.
+    pub cause: String,
+    /// `held` or `shared` (the agent held several tasks and this was the one it took last).
+    pub basis: String,
+}
+
+/// Counts to add to one row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpendAdd {
+    pub key: SpendKey,
+    pub calls: u64,
+    pub buckets: Buckets,
+    pub at: i64,
+}
+
+/// A call counted from a zone: its id and what has been counted for it, so later lines of it add only what grew.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenCall {
+    pub id: String,
+    pub key: SpendKey,
+    pub counted: Buckets,
+}
+
+/// A task's tally as the card receives it (`tokens` next to `prs` and `pr_rollup`): counts only.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CardTokens {
+    /// The sum of the buckets below, up to release once released.
+    pub total: u64,
+    pub fresh_input: u64,
+    pub cache_read: u64,
+    /// The 5-minute and 1-hour writes added.
+    pub cache_write: u64,
+    pub output: u64,
+    /// Only where the provider reports it apart from output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<u64>,
+    /// `cache_read / (cache_read + cache_write + fresh_input)`, null when there was no input at all.
+    pub cache_hit: Option<f64>,
+    /// API calls counted; 0 means srv counts for this task and has seen no spend.
+    pub calls: u64,
+    /// The task is released and the figure no longer moves.
+    #[serde(rename = "final")]
+    pub is_final: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_release: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_measured: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lower_bound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_review_rounds: Option<u64>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl CardTokens {
+    /// The card's figure from the counts up to release (`counted`) and after it (`late`).
+    pub fn from_counts(calls: u64, counted: &Buckets, late: &Buckets, is_final: bool) -> Self {
+        let write = counted.cache_write();
+        let denominator = counted.uncached_input + counted.cache_read + write;
+        let late_total = late.total();
+        Self {
+            total: counted.total(),
+            fresh_input: counted.uncached_input,
+            cache_read: counted.cache_read,
+            cache_write: write,
+            output: counted.output,
+            thinking: (counted.reasoning > 0).then_some(counted.reasoning),
+            cache_hit: (denominator > 0).then(|| counted.cache_read as f64 / denominator as f64),
+            calls,
+            is_final,
+            after_release: (late_total > 0).then_some(late_total),
+            ..Self::default()
+        }
+    }
+}
+
+const COUNTERS: [&str; 6] = ["uncached_input", "cache_read", "cache_write_5m", "cache_write_1h", "output", "reasoning"];
+
+fn counter_values(b: &Buckets) -> [i64; 6] {
+    [b.uncached_input, b.cache_read, b.cache_write_5m, b.cache_write_1h, b.output, b.reasoning].map(|n| i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+impl Store {
+    /// Add `adds` to the ledger and write `seen` (the last calls counted, per zone) in one transaction, so the two
+    /// never disagree after a crash.
+    pub fn work_spend_apply(&self, adds: &[SpendAdd], seen: &[(String, Vec<SeenCall>)]) -> Result<(), StoreError> {
+        let mut conn = self.conn().lock().unwrap();
+        let tx = conn.transaction()?;
+        let sql = format!(
+            "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, calls, {cols}, first_at, last_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?16)
+             ON CONFLICT (work_id, stage, agent, host, provider, model, cause, basis) DO UPDATE SET
+                 calls = calls + excluded.calls, {sums}, first_at = MIN(first_at, excluded.first_at), last_at = MAX(last_at, excluded.last_at)",
+            cols = COUNTERS.join(", "),
+            sums = COUNTERS.iter().map(|c| format!("{c} = {c} + excluded.{c}")).collect::<Vec<_>>().join(", "),
+        );
+        for add in adds {
+            let k = &add.key;
+            let [a, b, c, d, e, f] = counter_values(&add.buckets);
+            tx.execute(&sql, params![k.work_id, k.stage, k.agent, k.host, k.provider, k.model, k.cause, k.basis, add.calls as i64, a, b, c, d, e, f, add.at])?;
+        }
+        for (zone, calls) in seen {
+            let text = serde_json::to_string(calls).unwrap_or_else(|_| "[]".to_string());
+            tx.execute("INSERT OR REPLACE INTO db_work_spend_seen (zone, calls) VALUES (?1, ?2)", params![zone, text])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    /// The last calls counted from `zone`; empty when none.
+    pub fn work_spend_seen(&self, zone: &str) -> Vec<SeenCall> {
+        let conn = self.conn().lock().unwrap();
+        let text: Option<String> = conn.query_row("SELECT calls FROM db_work_spend_seen WHERE zone = ?1", params![zone], |r| r.get(0)).ok();
+        text.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Each task's counts: those up to release and those after it.
+    pub fn work_spend_sums(&self, work_ids: &[String]) -> Result<HashMap<String, (u64, Buckets, Buckets)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        sums_in(&conn, work_ids)
+    }
+}
+
+/// [`Store::work_spend_sums`] on a connection already held.
+pub(crate) fn sums_in(conn: &rusqlite::Connection, work_ids: &[String]) -> Result<HashMap<String, (u64, Buckets, Buckets)>, StoreError> {
+    let mut out: HashMap<String, (u64, Buckets, Buckets)> = HashMap::new();
+    for chunk in work_ids.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let sql = format!(
+            "SELECT work_id, stage = '{AFTER_RELEASE}', SUM(calls), {sums}
+               FROM db_work_spend WHERE work_id IN ({marks}) GROUP BY work_id, stage = '{AFTER_RELEASE}'",
+            sums = COUNTERS.iter().map(|c| format!("SUM({c})")).collect::<Vec<_>>().join(", "),
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(chunk.iter()), |r| {
+            let n = |i: usize| r.get::<_, i64>(i).map(|v| v.max(0) as u64);
+            let buckets = Buckets { uncached_input: n(3)?, cache_read: n(4)?, cache_write_5m: n(5)?, cache_write_1h: n(6)?, output: n(7)?, reasoning: n(8)? };
+            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?, n(2)?, buckets))
+        })?;
+        for row in rows {
+            let (id, late, calls, b) = row?;
+            let entry = out.entry(id).or_default();
+            let target = if late { &mut entry.2 } else { &mut entry.1 };
+            *target = add(target, &b);
+            if !late {
+                entry.0 += calls;
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn add(a: &Buckets, b: &Buckets) -> Buckets {
+    Buckets {
+        uncached_input: a.uncached_input + b.uncached_input,
+        cache_read: a.cache_read + b.cache_read,
+        cache_write_5m: a.cache_write_5m + b.cache_write_5m,
+        cache_write_1h: a.cache_write_1h + b.cache_write_1h,
+        output: a.output + b.output,
+        reasoning: a.reasoning + b.reasoning,
+    }
+}
+
+/// Fill each task's `card.tokens`: its tally, or the empty one when srv has counted nothing for it.
+pub(crate) fn attach_tokens(conn: &rusqlite::Connection, tasks: &mut [super::work_board::BoardTask]) -> Result<(), StoreError> {
+    let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
+    let mut sums = sums_in(conn, &ids)?;
+    for t in tasks {
+        let (calls, counted, late) = sums.remove(&t.item.id).unwrap_or_default();
+        let released = t.item.state == super::work_queue::work_state::DONE && t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty());
+        t.card.tokens = Some(CardTokens::from_counts(calls, &counted, &late, released));
+    }
+    Ok(())
+}
+
+/// The stage a task is in now, as the board's `columnOf` puts it, for a task whose holder is working (so never
+/// the part of `needs` that comes from the holder's own state). A task released is [`AFTER_RELEASE`].
+pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
+    use super::work_queue::work_state as s;
+    let research = |kind: &str| matches!(kind.trim().to_ascii_lowercase().as_str(), "spec" | "research");
+    let specd = || {
+        let after = &t.card.after;
+        after.iter().any(|a| research(&a.kind)) && after.iter().all(|a| a.state == s::DONE || a.state == s::CANCELLED) && after.iter().any(|a| research(&a.kind) && a.state == s::DONE)
+    };
+    let merged = t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some());
+    match t.item.state.as_str() {
+        s::OPEN | s::HELD => if specd() { "specd" } else { "backlog" },
+        s::REVIEW => "review",
+        s::DONE if t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty()) => AFTER_RELEASE,
+        s::DONE | s::CANCELLED => "merged",
+        s::BLOCKED | s::FAILED => "needs",
+        s::CLAIMED if merged => "merged",
+        s::CLAIMED if !t.card.pr_url.is_empty() => "review",
+        s::CLAIMED if research(&t.item.kind) => "research",
+        s::CLAIMED => "progress",
+        _ => "backlog",
+    }
+}
+
+#[cfg(test)]
+#[path = "work_spend_tests.rs"]
+mod tests;
