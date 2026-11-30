@@ -808,6 +808,15 @@ pub fn user_turn_message(body: &str) -> String {
     format!("{USER_MARK_HEAD}{ts_secs}]\n{body}")
 }
 
+/// The text another agent's action on the Kanban (start, send back, answer, reassign) puts in the target
+/// agent's input: `[KANBAN:FROM=<agent> BY=agent]` on its own line, then the text. The person's own clicks
+/// carry the user mark instead. Only srv writes it: `neutralize_markers` quotes `[KANBAN:` inside every
+/// delivered body, and the text itself goes through it here.
+pub fn kanban_agent_message(from: &str, text: &str) -> String {
+    let from = marker_field(from);
+    format!("[KANBAN:FROM={from} BY=agent]\n{}", neutralize_markers(text))
+}
+
 /// `text` without a leading user mark: only the exact shape srv writes counts, so a lookalike stays as written.
 pub fn strip_user_mark(text: &str) -> &str {
     let Some(rest) = text.strip_prefix(USER_MARK_HEAD) else { return text };
@@ -923,6 +932,7 @@ fn fold(c: char) -> char {
 const MARKER_WORDS: &[(&str, &str)] = &[
     ("jekt", "JEKT"),
     ("user", "USER"),
+    ("kanban", "KANBAN"),
     ("broadcast", "BROADCAST"),
     ("supervisor", "SUPERVISOR"),
     ("agentmux", "AGENTMUX"),

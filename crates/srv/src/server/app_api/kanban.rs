@@ -546,7 +546,7 @@ async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: Str
     if from.is_operator {
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
     }
-    let text = format!("[From {}, an agent; not the operator]\n{text}", quote_in_system_note(&from.name));
+    let text = crate::backend::reactive::sanitize::kanban_agent_message(&from.name, &text);
     super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_sender(&from.name)).await
 }
 
