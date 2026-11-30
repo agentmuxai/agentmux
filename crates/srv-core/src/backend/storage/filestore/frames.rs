@@ -614,8 +614,8 @@ impl FileStore {
         self.read_conn(|conn| Ok(conn.query_row("SELECT COALESCE(SUM(size), 0) FROM db_wave_file", [], |r| r.get(0))?))
     }
 
-    /// The bytes the store's frames hold and take: `(logical, stored, frames)`,
-    /// for the Storage numbers (`history_usage.rs`).
+    /// The bytes the store's frames hold and take: `(logical, stored, frames)`.
+    #[cfg(test)]
     pub(crate) fn frame_totals(&self) -> Result<(i64, i64, i64), StoreError> {
         self.read_conn(|conn| {
             Ok(conn.query_row(

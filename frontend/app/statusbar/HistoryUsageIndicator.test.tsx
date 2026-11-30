@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The history number in the status bar and its panel: it is the compacted conversation history alone (the server's
- * total), a click opens the breakdown with the other stores under "Not in the total", the panel's refresh asks the
+ * The history number in the status bar and its panel: it is the conversation history alone (the server's total), a
+ * click opens what it is made of (messages, jekts, thinking, tool calls, tool results), the panel's refresh asks the
  * server to measure again, and the bar asks again often enough that a change shows within the server's cache.
  */
 
@@ -29,9 +29,13 @@ import { measuredAgo } from "./HistoryUsagePopover";
 const GB = 1024 ** 3;
 const usage = {
     total_bytes: 1 * GB,
-    stores: [
-        { key: "provider-files", label: "Session files (the CLI's own)", bytes: 2 * GB, files: 100 },
-        { key: "pane-history", label: "Pane history (shared)", bytes: 1 * GB, files: 1 },
+    kinds: [
+        { key: "messages", bytes: 0.1 * GB },
+        { key: "jekts", bytes: 0 },
+        { key: "thinking", bytes: 0.15 * GB },
+        { key: "tool_calls", bytes: 0.15 * GB },
+        { key: "tool_results", bytes: 0.4 * GB },
+        { key: "other", bytes: 0.2 * GB },
     ],
     agents: [{ definition_id: "d1", name: "Lark", bytes: 512 * 1024 * 1024 }],
     computed_at_ms: Date.now() - 3 * 60_000,
@@ -60,17 +64,23 @@ describe("HistoryUsageIndicator", () => {
         expect(historyUsageCommand).toHaveBeenCalledWith(expect.anything(), { refresh: false });
     });
 
-    it("opens the breakdown on a click: each store, the largest agents, and no way to delete", async () => {
+    it("opens what the total is made of on a click, with no way to delete and no list of agents", async () => {
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
 
         const dialog = await screen.findByRole("dialog");
+        expect(dialog).toHaveTextContent("Conversation history");
         expect(dialog).toHaveTextContent("kept forever");
-        expect(dialog.querySelector('[data-store="provider-files"]')).toHaveTextContent("2.0 GB");
-        expect(dialog.querySelector('[data-store="pane-history"]')).toHaveTextContent("1.0 GB");
         expect(dialog.querySelector(".history-usage-total")).toHaveTextContent("1.0 GB");
-        expect(dialog.querySelector('[data-agent="d1"]')).toHaveTextContent("Lark");
+        expect(dialog.querySelector('[data-kind="messages"]')).toHaveTextContent(/Messages.*102\.4 MB/);
+        expect(dialog.querySelector('[data-kind="thinking"]')).toHaveTextContent("Thinking");
+        expect(dialog.querySelector('[data-kind="tool_calls"]')).toHaveTextContent("Tool calls");
+        expect(dialog.querySelector('[data-kind="tool_results"]')).toHaveTextContent("Tool results");
+        expect(dialog.querySelector('[data-kind="other"]')).toHaveTextContent("Other");
+        expect(dialog.querySelector('[data-kind="jekts"]'), "a kind with nothing in it has no row").toBeNull();
+        expect(dialog.querySelector('[data-kind="tool_results"] .history-usage-bar-fill')).not.toBeNull();
+        expect(dialog.querySelector("[data-agent]"), "the largest-histories list is not in the panel").toBeNull();
         expect(dialog).toHaveTextContent(/Measured 3 min. ago/);
         expect(screen.queryByText(/delete|clear|remove/i)).toBeNull();
     });
@@ -78,7 +88,7 @@ describe("HistoryUsageIndicator", () => {
     it("asks the server to measure again from the panel", async () => {
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
         historyUsageCommand.mockResolvedValue({ ...usage, total_bytes: 2 * GB });
 
         fireEvent.click(await screen.findByRole("button", { name: "Measure again" }));
@@ -91,51 +101,36 @@ describe("HistoryUsageIndicator", () => {
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
         historyUsageCommand.mockRejectedValue(new Error("busy"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
         fireEvent.click(await screen.findByRole("button", { name: "Measure again" }));
         await waitFor(() => expect(historyUsageCommand).toHaveBeenCalledTimes(2));
         expect(screen.getAllByText("1.0 GB").length).toBeGreaterThan(0);
     });
 
-    it("lists the stores that are not the conversation history under Not in the total, with no share of it", async () => {
-        render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        expect(screen.getByRole("button")).toHaveAttribute("data-tip", "Compacted conversation history on this machine");
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
-        const dialog = await screen.findByRole("dialog");
-        const outside = dialog.querySelector('[role="group"]')!;
-        expect(dialog.querySelector('[data-group="not-in-total"]')).toHaveTextContent("Not in the total");
-        expect(outside.querySelector('[data-store="provider-files"]')).toHaveTextContent("2.0 GB");
-        expect(outside.querySelector('[data-store="provider-files"] .history-usage-bar-fill')).toBeNull();
-        expect(outside.querySelector(".history-usage-bar"), "no bar track at all outside the total").toBeNull();
-        expect(outside.querySelector('[data-store="pane-history"]'), "the counted store is not in that group").toBeNull();
-        expect(dialog.querySelector('[data-store="pane-history"] .history-usage-bar-fill')).not.toBeNull();
-    });
-
-    it("shows the pane store's free space apart, outside the total", async () => {
-        historyUsageCommand.mockResolvedValue({ ...usage, reclaimable_bytes: 11 * GB });
-        render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
-        const dialog = await screen.findByRole("dialog");
-        expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("11.0 GB");
-        expect(dialog.querySelector('[role="group"] [data-store="reclaimable"]'), "listed under Not in the total").not.toBeNull();
-        expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("Reclaimable free space");
-    });
-
-    it("draws no share bar for the old copies, which are not in the total", async () => {
+    it("does not list the stores that are not the conversation history, nor free space", async () => {
         historyUsageCommand.mockResolvedValue({
             ...usage,
-            stores: [...usage.stores, { key: "channel-copies", label: "Old copies, per version", bytes: 20 * GB, files: 3 }],
+            stores: [{ key: "provider-files", label: "Session files (the CLI's own)", bytes: 2 * GB, files: 100 }],
+            reclaimable_bytes: 11 * GB,
         });
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        expect(screen.getByRole("button")).toHaveAttribute("data-tip", "Conversation history on this machine");
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
-        const old = dialog.querySelector('[data-store="channel-copies"]')!;
-        expect(old).toHaveTextContent("20.0 GB");
-        expect(old.querySelector(".history-usage-bar-fill")).toBeNull();
-        expect(dialog.querySelector('[data-store="pane-history"] .history-usage-bar-fill')).not.toBeNull();
+        expect(dialog).not.toHaveTextContent(/Not in the total|Reclaimable|Session files/);
+        expect(dialog.querySelector("[data-store]")).toBeNull();
+    });
+
+    it("shows the total alone when the srv sends no breakdown", async () => {
+        historyUsageCommand.mockResolvedValue({ total_bytes: GB, agents: [], computed_at_ms: Date.now() });
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog.querySelector(".history-usage-total")).toHaveTextContent("1.0 GB");
+        expect(dialog.querySelector("[data-kind]")).toBeNull();
+        expect(dialog.querySelector(".history-usage-subtitle")).toBeNull();
     });
 
     it("asks again every minute without forcing a measurement, so a change shows within the server's cache", async () => {
@@ -156,36 +151,37 @@ describe("HistoryUsageIndicator", () => {
     it("says which running build holds compression off, in the popover, and says nothing when none does", async () => {
         historyUsageCommand.mockResolvedValue({
             ...usage,
-            compression: { enabled: true, frames: 1, logical_bytes: 1, stored_bytes: 1, waiting: "agentmux-srv.exe (pid 41372, running since 2026-11-27 20:33 UTC, C:/lab/agentmux-srv.exe) can't read compressed history; compression waits until it exits" },
+            problem: {
+                key: "compression_waiting",
+                detail: "agentmux-srv.exe (pid 41372, running since 2026-11-27 20:33 UTC, C:/lab/agentmux-srv.exe) cannot read compressed history; compression waits until it exits",
+            },
         });
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
-        expect(dialog.querySelector("[data-compression-waiting]")).toHaveTextContent(/Compression is waiting: agentmux-srv\.exe \(pid 41372, running since 2026-11-27/);
+        expect(dialog.querySelector('[data-problem="compression_waiting"]')).toHaveTextContent(
+            /Compression is waiting: agentmux-srv\.exe \(pid 41372, running since 2026-11-27/,
+        );
         cleanup();
-        historyUsageCommand.mockResolvedValue({ ...usage, compression: { enabled: true, frames: 1, logical_bytes: 1, stored_bytes: 1 } });
+        historyUsageCommand.mockResolvedValue(usage);
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
-        expect((await screen.findByRole("dialog")).querySelector("[data-compression-waiting]")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
+        expect((await screen.findByRole("dialog")).querySelector("[data-problem]")).toBeNull();
     });
 
-    it("shows no Not in the total heading when nothing is outside the total and there is no free space", async () => {
-        historyUsageCommand.mockResolvedValue({ ...usage, stores: [usage.stores[1]] });
+    it("tells a store it could not read, and a kind from a newer srv is shown as Other", async () => {
+        historyUsageCommand.mockResolvedValue({
+            ...usage,
+            kinds: [{ key: "something_new", bytes: 0.5 * GB }],
+            problem: { key: "store_unreadable" },
+        });
         render(() => <HistoryUsageIndicator />);
         await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        fireEvent.click(screen.getByRole("button", { name: /Conversation history on this machine/ }));
         const dialog = await screen.findByRole("dialog");
-        expect(dialog.querySelector('[data-group="not-in-total"]')).toBeNull();
-        expect(dialog.querySelector('[data-store="pane-history"]')).not.toBeNull();
-    });
-
-    it("leaves the reclaimable row out when there is nothing to give back", async () => {
-        render(() => <HistoryUsageIndicator />);
-        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
-        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
-        const dialog = await screen.findByRole("dialog");
-        expect(dialog.querySelector('[data-store="reclaimable"]')).toBeNull();
+        expect(dialog.querySelector('[data-problem="store_unreadable"]')).toHaveTextContent(/could not be read/);
+        expect(dialog.querySelector('[data-kind="something_new"]')).toHaveTextContent("Other");
     });
 });
