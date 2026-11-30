@@ -1,0 +1,117 @@
+name: Typing stress (nightly, Windows)
+
+# Runs the typing stress scenario (scripts/perf/typing-backlog-lab.mjs's default run: ten streaming agent panes, a hundred keys
+# a second, then a held key) on the latest nightly Windows portable, and writes the count of frames over 250 ms and the lab's
+# verdict figures to the job summary (scripts/perf/typing-stress-ci.mjs). The build is the one the memory lab's nightly check
+# picks (`nightly.mjs plan`), so both look at the same nightly.
+#
+# REPORT ONLY, deliberately. The job never fails on a number, it is not a required check for any PR, and the step that runs
+# the scenario cannot fail the job. Why: CI runners are noisy and the run-to-run spread of this count is not known yet, so a
+# threshold chosen now would either block merges on noise or miss a real regression.
+#
+# The threshold rule (typing spec, D7b): after at least 14 nights of numbers, the gate is the count of frames over 250 ms
+# in the scenario, set at the worst night of the 14 plus its spread (the largest night minus the median), counting only runs
+# that were not void (the panes were busy enough). It is switched from report to fail by changing the step below, in one PR
+# that carries the table of nights, by Loap-3 (the author of this scenario), who sends that data to AgentY in one message
+# first. Until then every run here is information.
+#
+# Windows only: it needs the portable and a desktop session for the page to paint frames; the runner image provides one.
+
+on:
+  schedule:
+    - cron: '30 15 * * *'
+  workflow_dispatch:
+    inputs:
+      b-run:
+        description: 'Run of "CI — nightly artifacts" to test (blank: the latest with a windows-portable artifact)'
+        required: false
+        default: ''
+      lines:
+        description: 'Transcript lines per agent (the scenario standard is 600)'
+        required: false
+        default: '600'
+
+concurrency:
+  group: typing-stress
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stress:
+    name: the stress run on the latest nightly
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      # The lab's CDP client needs the `ws` package; nothing else here uses node_modules.
+      - run: npm ci --ignore-scripts
+
+      - name: Pick the build
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          B_RUN: ${{ inputs.b-run }}
+        run: |
+          args=()
+          [ -n "$B_RUN" ] && args+=(--b-run "$B_RUN")
+          node scripts/perf/memory-lab/nightly.mjs plan --out plan.json "${args[@]}"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-portable
+          run-id: ${{ steps.plan.outputs.b-run }}
+          github-token: ${{ github.token }}
+          path: archive
+
+      - name: Extract the portable
+        shell: bash
+        run: |
+          archive=$(ls archive/agentmux-*-x64-portable.7z | head -n 1)
+          7z x "$archive" -o"portable" -y > /dev/null
+          exe=$(find portable -name agentmux.exe | head -n 1)
+          if [ -z "$exe" ]; then
+            echo "::error::no agentmux.exe in the extracted portable; top level:"
+            ls -la portable
+            exit 1
+          fi
+          echo "PORTABLE=$(dirname "$exe")" >> "$GITHUB_ENV"
+
+      # Report only: this step cannot fail the job, and the script itself always exits 0 (a run that could not be made says
+      # so in the summary). To make it a gate, see the threshold rule at the top of this file.
+      - name: Run the stress scenario
+        continue-on-error: true
+        shell: bash
+        env:
+          LINES: ${{ inputs.lines || '600' }}
+          B_CLAUDE: ${{ steps.plan.outputs.b-claude }}
+          B_SHA: ${{ steps.plan.outputs.b-sha }}
+        run: |
+          pins=()
+          [ -n "$B_CLAUDE" ] && pins+=(--claude-version "$B_CLAUDE")
+          node scripts/perf/typing-stress-ci.mjs --portable "$PORTABLE" --out typing-stress-out --port 9333 \
+            --lines "$LINES" --build "nightly ${B_SHA:0:8}" "${pins[@]}"
+
+      - name: Keep the numbers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: typing-stress-${{ github.run_id }}
+          path: |
+            plan.json
+            typing-stress-out/typing-stress-summary.md
+            typing-stress-out/lab/typing-backlog-lab.json
+            typing-stress-out/instance.log
+          if-no-files-found: ignore
+          retention-days: 30
