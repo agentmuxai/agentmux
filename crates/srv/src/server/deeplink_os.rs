@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A deep link another program hands to AgentMux (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18, G4e, G9;
-//! build 4): a link clicked in a web page, a mail or a chat reaches the running app as `POST /api/v1/deeplink/os_open`,
+//! build 4): a link clicked in a web page, a mail or a chat reaches the running app as `POST /api/v1/host/deeplink_open`,
 //! sent by the host. Its caller is unknown and a web page can start it, so it navigates and nothing more:
 //!
-//! - An agent, known by its token or by its container's grant, is refused: an agent opens with `Pane` open, recorded
-//!   as itself.
+//! - Only the host calls the route, proven by its own token (`from_host`): every agent holds the instance key, so the
+//!   key does not open it. An agent opens with `Pane` open, recorded as itself.
 //! - A destination shown by path (the Editor, the Media view, Files) is refused: a page could have the browser
 //!   download a file and then send the person to it in our own preview.
 //! - A view whose sensitivity is not `public` (the Vault, Memory, the Audit) opens with no place in it: the pane only,
@@ -29,7 +29,7 @@ use crate::sagas::deeplink_open::{self, DeepLinkOutcome};
 /// Opens the operating system may ask for in a minute (G4e).
 pub(crate) const OS_RATE_LIMIT: usize = 5;
 
-/// The body of `POST /api/v1/deeplink/os_open`.
+/// The body of `POST /api/v1/host/deeplink_open`.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct OsOpenRequest {
     pub link: String,
@@ -80,16 +80,11 @@ fn record(state: &AppState, request_id: &str, link: &str, outcome: &DeepLinkOutc
     );
 }
 
-/// `POST /api/v1/deeplink/os_open`: the host hands over a link another program opened. Answers the outcome of R3 (200)
-/// for every open it decided, refused ones included, each recorded; 403 for an agent.
-pub(super) async fn handle_os_open_link(
-    State(state): State<AppState>,
-    grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
-    caller: Option<axum::Extension<super::caller::Caller>>,
-    Json(req): Json<OsOpenRequest>,
-) -> impl IntoResponse {
-    if grant.is_some() || caller.as_ref().and_then(|c| c.0.uid()).is_some() {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "an agent opens a deep link with Pane open; this route is the operating system's" }))).into_response();
+/// `POST /api/v1/host/deeplink_open`: the host hands over a link another program opened. Answers the outcome of R3
+/// (200) for every open it decided, refused ones included, each recorded; 403 for any caller but the host.
+pub(super) async fn handle_os_open_link(State(state): State<AppState>, headers: axum::http::HeaderMap, Json(req): Json<OsOpenRequest>) -> impl IntoResponse {
+    if !super::ui_handlers::from_host(&state, &headers).await {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "only the AgentMux host hands over a link from another program; an agent opens one with Pane open" }))).into_response();
     }
     let request_id = uuid::Uuid::new_v4().to_string();
     let link = match os_guard(&req.link, || limiter().allow("os", Instant::now()).is_ok()) {
