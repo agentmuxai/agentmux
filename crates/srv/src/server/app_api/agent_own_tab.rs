@@ -19,23 +19,31 @@ pub(crate) fn own_panes(mstore: &Store, container_pane: Option<&str>, agent_uid:
     blocks.into_iter().map(|b| (b.block.oid, b.tab_id)).collect()
 }
 
-/// Keeps `cmd`'s named panes inside the agent's own tabs (`own`, from [`own_panes`]): one elsewhere is dropped, the
-/// open goes beside the agent's own pane, and the note for the answer says so.
+/// Keeps `cmd`'s named panes inside the agent's own tabs (`own`, from [`own_panes`]) or the tab it names outright: one
+/// elsewhere is dropped, the open goes beside the agent's own pane (or into the named tab), and the note for the answer
+/// says so.
 pub(crate) fn keep_in_own_tab(mstore: &Store, own: &[(String, Option<String>)], cmd: &mut CommandPaneOpenData) -> Option<String> {
-    let reachable = |pane: &str| {
-        own.iter().any(|(id, tab)| id == pane || tab.is_some() && super::resolve_tab_id_for_block(mstore, pane).ok() == *tab)
-    };
     let named = |b: &Option<String>| b.as_deref().filter(|b| !b.is_empty()).map(str::to_string);
+    let named_tab = named(&cmd.tab_id);
+    let reachable = |pane: &str| {
+        let tab = super::resolve_tab_id_for_block(mstore, pane).ok();
+        own.iter().any(|(id, own_tab)| id == pane || own_tab.is_some() && tab == *own_tab) || named_tab.is_some() && tab == named_tab
+    };
     let mut moved = false;
     if named(&cmd.stack_onto_block_id).is_some_and(|b| !reachable(&b)) {
         cmd.stack_onto_block_id = None;
         moved = true;
     }
     if named(&cmd.split_reference_block_id).is_some_and(|b| !reachable(&b)) {
-        cmd.split_reference_block_id = own.first().map(|(id, _)| id.clone());
+        cmd.split_reference_block_id = None;
         moved = true;
     }
-    moved.then(|| "The pane it named is not in this agent's own tab, so it opened beside the agent's own pane.".to_string())
+    // Whatever was dropped, the open goes beside the agent's own pane when it names no tab, not to the first tab.
+    if moved && named_tab.is_none() && named(&cmd.split_reference_block_id).is_none() {
+        cmd.split_reference_block_id = own.first().map(|(id, _)| id.clone());
+    }
+    let landed = if named_tab.is_some() { "in the tab it named" } else { "beside the agent's own pane" };
+    moved.then(|| format!("The pane it named is not in this agent's own tab, so it opened {landed}."))
 }
 
 #[cfg(test)]
@@ -112,6 +120,12 @@ mod tests {
         assert!(keep_in_own_tab(&state.mstore, &own_panes(&state.mstore, Some(&own), None), &mut cmd).is_some());
         assert_eq!(cmd.stack_onto_block_id, None);
         assert_eq!(cmd.split_reference_block_id.as_deref(), Some(own.as_str()), "its own pane is kept");
+        // Named alone, the dropped stack target leaves the open beside the agent's own pane, in its own tab.
+        let mut cmd = CommandPaneOpenData { view: "sysinfo".into(), stack_onto_block_id: Some(pane_in(&state, &other).await), ..Default::default() };
+        assert!(keep_in_own_tab(&state.mstore, &own_panes(&state.mstore, Some(&own), None), &mut cmd).is_some());
+        assert_eq!(cmd.split_reference_block_id.as_deref(), Some(own.as_str()));
+        let opened = open_pane(&state, cmd).await.unwrap().block_id;
+        assert!(holds(&state, &mine, &opened), "the pane is in the agent's own tab");
     }
 
     #[tokio::test]
@@ -131,6 +145,29 @@ mod tests {
             assert_eq!(cmd.split_reference_block_id.as_deref(), Some(named.as_str()));
             assert_eq!(cmd.stack_onto_block_id.as_deref(), Some(beside.as_str()));
         }
+    }
+
+    #[tokio::test]
+    async fn in_a_tab_it_names_a_pane_of_that_tab_is_kept_and_one_elsewhere_is_dropped() {
+        let state = test_state();
+        let (mine, named, other) = (new_tab(&state).await, new_tab(&state).await, new_tab(&state).await);
+        let (own, there, elsewhere) = (pane_in(&state, &mine).await, pane_in(&state, &named).await, pane_in(&state, &other).await);
+        let own_panes = own_panes(&state.mstore, Some(&own), None);
+        let mut cmd = CommandPaneOpenData {
+            view: "sysinfo".into(),
+            tab_id: Some(named.clone()),
+            split_reference_block_id: Some(there.clone()),
+            split_direction: Some("right".into()),
+            ..Default::default()
+        };
+        assert_eq!(keep_in_own_tab(&state.mstore, &own_panes, &mut cmd), None, "the named tab's pane is reached");
+        assert_eq!(cmd.split_reference_block_id.as_deref(), Some(there.as_str()));
+        let mut cmd = CommandPaneOpenData { split_reference_block_id: Some(elsewhere), ..cmd };
+        let note = keep_in_own_tab(&state.mstore, &own_panes, &mut cmd).expect("the answer says why");
+        assert!(note.contains("in the tab it named"), "{note}");
+        assert_eq!(cmd.split_reference_block_id, None, "not the agent's own pane, which is in no named tab");
+        let opened = open_pane(&state, cmd).await.unwrap().block_id;
+        assert!(holds(&state, &named, &opened), "the pane is in the tab it named");
     }
 
     #[tokio::test]
