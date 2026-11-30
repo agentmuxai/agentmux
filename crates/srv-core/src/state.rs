@@ -37,7 +37,7 @@ pub struct ProcessRecord {
 /// Phase E.2b extends the record with `tab_ids` (ordered) and
 /// `active_tab_id`. Tabs themselves live in `state.tabs` keyed by
 /// tab_id; the workspace owns the ordering.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkspaceRecord {
     pub workspace_id: String,
     pub name: String,
@@ -47,6 +47,23 @@ pub struct WorkspaceRecord {
     /// The active tab in this workspace, if any. `None` when the
     /// workspace has no tabs or has not yet had one selected.
     pub active_tab_id: Option<String>,
+    /// The hidden tab that holds the workspace's pinned panes: in `state.tabs`, never in `tab_ids`, and
+    /// never shown in the tab strip. `None` until the first pin.
+    pub pin_shelf_tab_id: Option<String>,
+    /// The workspace's pinned panes (`agentmux_common::pin`); each one's block is in the shelf tab.
+    pub pins: Vec<agentmux_common::PinRecord>,
+}
+
+impl WorkspaceRecord {
+    /// A record with no tabs and no pins.
+    pub fn new(workspace_id: String, name: String) -> Self {
+        Self { workspace_id, name, tab_ids: Vec::new(), active_tab_id: None, pin_shelf_tab_id: None, pins: Vec::new() }
+    }
+
+    /// The tabs that belong to this workspace: the ones in the strip, then the pin shelf.
+    pub fn all_tab_ids(&self) -> impl Iterator<Item = &String> {
+        self.tab_ids.iter().chain(self.pin_shelf_tab_id.iter())
+    }
 }
 
 /// Phase E.2b — tab as held by the srv reducer's canonical state.
