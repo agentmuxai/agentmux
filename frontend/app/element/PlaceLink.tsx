@@ -9,13 +9,14 @@
  * text cannot say one place and open another. It sets no size: it is sized by what holds it.
  *
  * A click opens through the resolver as the person's own act; Ctrl or Cmd opens it floating, the middle button in a
- * new pane. `PlaceText` draws an i18n string with its `<place>` markup as these links.
+ * new pane; an open that is refused shows why. `PlaceText` draws an i18n string with its `<place>` markup as these links.
  */
 
 import { For, Show, type JSX } from "solid-js";
 import { openDestination } from "@/app/deeplinks/open";
 import type { OpenSource } from "@/app/deeplinks/open-types";
 import type { ParsedDeepLink } from "@/app/deeplinks/parse";
+import { showRefusal } from "@/app/deeplinks/refusal-notice";
 import { placeLinkOf, placeParts, placeWords } from "@/app/deeplinks/place-markup";
 import { destinationLabel } from "@/app/deeplinks/registry";
 import { t } from "@/app/i18n/i18n";
@@ -62,7 +63,8 @@ export function PlaceLink(props: PlaceLinkProps): JSX.Element {
     };
     const open = (how: { floating?: boolean; newPane?: boolean }) => {
         const l = link();
-        if (l) void openDestination(l, { source: { kind: "person", via: props.via ?? "click" }, ...how });
+        // A refused open says why (a place on another computer, a view this surface lacks): the click opened nothing.
+        if (l) void openDestination(l, { source: { kind: "person", via: props.via ?? "click" }, ...how }).then((out) => showRefusal(out, label()));
     };
     const onClick = (e: MouseEvent) => {
         e.preventDefault();
