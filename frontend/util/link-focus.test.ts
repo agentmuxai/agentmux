@@ -4,7 +4,7 @@
 // A place a link just opened holds its pane's default focus until the mark ends or the person acts (#48887).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimPaneFocus, focusClaimedAway, focusHeldPlace, heldPaneFocus, holdPaneFocus, readClaimStamps, releasePaneFocus } from "./link-focus";
+import { claimPaneFocus, focusClaimedAway, focusHeldPlace, heldPaneFocus, holdPaneFocus, onClaimEnded, readClaimStamps, releasePaneFocus } from "./link-focus";
 
 function pane(): { row: HTMLElement; filter: HTMLInputElement } {
     document.body.innerHTML = `<div data-blockid="b1"><input id="b1-dummy-focus" /><input data-pane-focus /><div class="row">entry</div></div>`;
@@ -108,6 +108,62 @@ describe("a link's place holds its pane's default focus", () => {
         claimPaneFocus("b1");
         releasePaneFocus("b1");
         expect(focusHeldPlace("b1")).toBe(false);
+    });
+
+    describe("a claim that ends without a place gives the pane its default focus back (F2, F5)", () => {
+        const give = vi.fn((id: string) => document.querySelector<HTMLInputElement>(`[data-blockid="${id}"] [data-pane-focus]`)?.focus());
+        afterEach(() => {
+            give.mockClear();
+            onClaimEnded(() => {});
+        });
+        /** A pending claim on a selected pane: its focus is parked on the pane's hidden input. */
+        function parked(): { row: HTMLElement; filter: HTMLInputElement } {
+            vi.useFakeTimers();
+            vi.advanceTimersByTime(1);
+            onClaimEnded(give);
+            const p = pane();
+            claimPaneFocus("b1");
+            focusHeldPlace("b1");
+            expect(document.activeElement?.id).toBe("b1-dummy-focus");
+            return p;
+        }
+
+        it("when the view releases it (a place that is missing): the filter takes the caret", () => {
+            const { filter } = parked();
+            releasePaneFocus("b1");
+            expect(give).toHaveBeenCalledWith("b1");
+            expect(document.activeElement).toBe(filter);
+        });
+
+        it("when 2 s pass with no place shown", () => {
+            const { filter } = parked();
+            vi.advanceTimersByTime(1999);
+            expect(give).not.toHaveBeenCalled();
+            vi.advanceTimersByTime(2);
+            expect(document.activeElement).toBe(filter);
+        });
+
+        it("not when the place was shown, the person pressed a key, or the focus has left the pane", () => {
+            const { row } = parked();
+            holdPaneFocus(row);
+            vi.advanceTimersByTime(2001);
+            expect(give).not.toHaveBeenCalled();
+            document.dispatchEvent(new KeyboardEvent("keydown"));
+
+            vi.advanceTimersByTime(1);
+            claimPaneFocus("b1");
+            focusHeldPlace("b1");
+            document.dispatchEvent(new KeyboardEvent("keydown"));
+            releasePaneFocus("b1");
+            expect(give).not.toHaveBeenCalled();
+
+            vi.advanceTimersByTime(1);
+            claimPaneFocus("b1");
+            focusHeldPlace("b1");
+            (document.activeElement as HTMLElement).blur();
+            releasePaneFocus("b1");
+            expect(give).not.toHaveBeenCalled();
+        });
     });
 
     describe("a new pane's claim, written with its place (F1)", () => {

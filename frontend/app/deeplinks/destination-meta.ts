@@ -22,6 +22,8 @@ export const DEST_META = {
     settingsRevealAsk: "settings:reveal-ask",
     vaultRequest: "vault:request",
     vaultEntryLink: "vault:entry-link",
+    /** A Connectors card to show, by its key (the section place's anchor). Cleared once shown. */
+    connectorsCard: "connectors:card",
     /** One-shot, beside a reveal: the open was the person's own, so the revealed place takes focus (G13). Cleared with the reveal. */
     placeFocus: "deeplink:focus",
     /** The time a link asked for a place in the pane: its claim on the pane's default focus, from the pane's first
@@ -54,6 +56,8 @@ export interface PanePlan {
     revealSetting?: string;
     /** A Vault entry to reveal, by its opaque link id (G2). */
     vaultEntry?: string;
+    /** A Connectors card to show, by its key (the anchor of a Connectors section). */
+    connectorCard?: string;
     /**
      * The place can't be shown by this build, so the view opens at its nearest place (§8): the words say which
      * part. The pane's own notice says it too where the pane has one.
@@ -66,6 +70,12 @@ export type PlanProblem = { code: "not_yet"; text: string };
 
 function str(v: unknown): string {
     return String(v);
+}
+
+/** F1: `link` names a place inside its pane (a row, an entry, a card, a task), so it claims the pane's default focus from
+ *  the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md). `found` are the places the plan read off it. */
+function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): boolean {
+    return found.some((p) => p !== undefined) || (link.view === "kanban" && (link.place === "task" || link.place === "board-task"));
 }
 
 /**
@@ -83,6 +93,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     let revealSetting: string | undefined;
     let missing: string | undefined;
     let vaultEntry: string | undefined;
+    let connectorCard: string | undefined;
 
     // A place whose one enum segment is the pane's section (R14).
     if (place?.sections) {
@@ -111,6 +122,14 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "entry") {
                 vaultEntry = str(v.entry);
                 focus[DEST_META.vaultEntryLink] = vaultEntry;
+            }
+            break;
+        case "connectors":
+            // The card is on the Accounts list, whichever section the link names (SPEC_DEEP_LINK_FOCUS step 6).
+            if (link.anchor) {
+                connectorCard = link.anchor;
+                focus[DEST_META.connectorsCard] = link.anchor;
+                Object.assign(focus, sectionMetaOf(paneView, "accounts"));
             }
             break;
         case "memory":
@@ -152,17 +171,15 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             break;
     }
 
-    // F1: a place inside the pane claims its default focus from the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
     // The claim's clock is the wall clock whatever `now` is (the executor's is performance.now()): util/link-focus.ts
     // ends it by Date.now().
-    const kanbanTask = link.view === "kanban" && (link.place === "task" || link.place === "board-task");
-    if (revealSetting !== undefined || vaultEntry !== undefined || kanbanTask) focus[DEST_META.placeClaim] = Date.now();
+    if (namesPlaceInPane(link, [revealSetting, vaultEntry, connectorCard])) focus[DEST_META.placeClaim] = Date.now();
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });
     const finalView = typeof meta.view === "string" ? meta.view : paneView;
     const { view: _v, ...focusMeta } = meta;
-    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(missing ? { missing } : {}) };
+    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(connectorCard ? { connectorCard } : {}), ...(missing ? { missing } : {}) };
 }
 
 export function isPlanProblem(x: PanePlan | PlanProblem): x is PlanProblem {

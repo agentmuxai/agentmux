@@ -28,6 +28,8 @@ describe("a link's place is the pane's own meta (R14)", () => {
         ["agentmux://vault/request/r1", { view: "vault", "vault:request": "r1" }],
         // openConnectors("mcp").
         ["agentmux://connectors/mcp", { view: "connectors", "connectors:section": "mcp" }],
+        // A card is on the Accounts list; the link claims the pane's focus (SPEC_DEEP_LINK_FOCUS step 6).
+        ["agentmux://connectors/accounts#github", { view: "connectors", "connectors:section": "accounts", "connectors:card": "github", "deeplink:claim": expect.any(Number) }],
         // openMemory("personal", { agentId: "sorrel" }).
         ["agentmux://memory/personal?agent=sorrel", { view: "memory", "memory:section": "personal", "memory:agent": "sorrel" }],
         // openKanbanTask("12").
