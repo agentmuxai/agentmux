@@ -36,6 +36,7 @@ Agents: yes. Surfaces: desktop.
 | `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity) |
 | `agentmux://vault/entry/<entry: opaque>` | Entry |
 | `agentmux://vault/request/<request: id>` | Request |
+| `agentmux://vault/waiting/<waiting: id>` | Waiting for you |
 
 ## Connectors (`connectors`)
 

@@ -22,6 +22,8 @@ export const DEST_META = {
     settingsRevealAsk: "settings:reveal-ask",
     vaultRequest: "vault:request",
     vaultEntryLink: "vault:entry-link",
+    /** A pending use or ask on the Requests list, scrolled to and marked (vault-view.tsx). Cleared once shown. */
+    vaultFocus: "vault:focus",
     /** A Connectors card to show, by its key (the section place's anchor). Cleared once shown. */
     connectorsCard: "connectors:card",
     /** One-shot, beside a reveal: the open was the person's own, so the revealed place takes focus (G13). Cleared with the reveal. */
@@ -160,6 +162,7 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             break;
         case "vault":
             if (link.place === "request") focus[DEST_META.vaultRequest] = str(v.request);
+            if (link.place === "waiting") focus[DEST_META.vaultFocus] = str(v.waiting);
             if (link.place === "entry") {
                 vaultEntry = str(v.entry);
                 focus[DEST_META.vaultEntryLink] = vaultEntry;
