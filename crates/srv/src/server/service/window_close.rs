@@ -266,12 +266,13 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
     Ok((!shown).then_some(ws_id))
 }
 
-/// Every block in a workspace's tabs (regular and pinned), read from the store.
+/// Every block in a workspace's tabs (regular and pinned) and its pin shelf, read from the store.
 pub(crate) fn store_block_ids(store: &crate::backend::storage::store::Store, ws_id: &str) -> Vec<String> {
     let Ok(Some(ws)) = store.get::<Workspace>(ws_id) else { return Vec::new() };
     ws.tabids
         .iter()
         .chain(ws.pinnedtabids.iter())
+        .chain(Some(&ws.pinshelftabid).filter(|id| !id.is_empty()))
         .filter_map(|tid| store.get::<Tab>(tid).ok().flatten())
         .flat_map(|t| t.blockids)
         .collect()

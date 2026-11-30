@@ -26,6 +26,7 @@ use super::tab_move::{
     handle_move_block_to_tab, handle_move_tab_to_workspace, handle_promote_block_to_tab,
     handle_restore_torn_off_tab,
 };
+use super::pin::{handle_pin_block_to_window, handle_set_pin, handle_unpin_block_from_window};
 use super::tear_off::{handle_redock_floating_pane, handle_tear_off_block, handle_tear_off_tab};
 use super::workspace_lifecycle::{
     handle_create_workspace, handle_delete_workspace, handle_get_workspace,
@@ -69,6 +70,9 @@ pub(super) async fn handle_workspace_service(state: &AppState, call: &WebCallTyp
         "UpdateWorkspace" => handle_update_workspace(state, call).await,
         "UpdateTabIds" => handle_update_tab_ids(state, call).await,
         "MoveBlockToTab" => handle_move_block_to_tab(state, call).await,
+        "PinBlockToWindow" => handle_pin_block_to_window(state, call).await,
+        "UnpinBlockFromWindow" => handle_unpin_block_from_window(state, call).await,
+        "SetPin" => handle_set_pin(state, call).await,
         "PromoteBlockToTab" => handle_promote_block_to_tab(state, call).await,
         "ReorderTab" => handle_reorder_tab(state, call).await,
         "MoveTabToWorkspace" => handle_move_tab_to_workspace(state, call).await,

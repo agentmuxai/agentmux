@@ -409,6 +409,12 @@ pub struct Workspace {
     pub pinnedtabids: Vec<String>,
     #[serde(default)]
     pub activetabid: String,
+    /// The hidden tab that holds the window's pinned panes (never in `tabids`); empty until the first pin.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pinshelftabid: String,
+    /// The panes pinned to the window, each one's block in the shelf tab.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<agentmux_common::PinRecord>,
     #[serde(default, serialize_with = "serialize_meta_as_null_if_empty", deserialize_with = "deserialize_meta_or_null")]
     pub meta: MetaMapType,
 }

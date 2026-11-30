@@ -95,12 +95,13 @@ pub async fn run(state: &AppState, workspace_id: String) -> Result<Value, String
             ));
         };
         let tab_ids: Vec<String> = workspace.tab_ids.clone();
-        let block_count: usize = tab_ids
-            .iter()
+        let block_count: usize = workspace
+            .all_tab_ids()
             .map(|tid| s.tabs.get(tid).map(|t| t.block_ids.len()).unwrap_or(0))
             .sum();
-        let block_ids: Vec<String> = tab_ids
-            .iter()
+        // The panes pinned to the window are in the pin shelf, which is no tab of `tab_ids`: they stop and close too.
+        let block_ids: Vec<String> = workspace
+            .all_tab_ids()
             .filter_map(|tid| s.tabs.get(tid))
             .flat_map(|t| t.block_ids.iter().cloned())
             .collect();
@@ -307,6 +308,31 @@ mod tests {
             block_ids.push(block_id);
         }
         (state, ws_id, tab_ids, block_ids)
+    }
+
+    #[tokio::test]
+    async fn a_pinned_pane_goes_with_the_workspace() {
+        let (state, ws_id, tab_ids, block_ids) = seed_workspace_with_tabs_and_blocks(2).await;
+        dispatch_apply(
+            &state,
+            Command::PinBlock {
+                workspace_id: ws_id.clone(),
+                block_id: block_ids[0].clone(),
+                src_tab_id: tab_ids[0].clone(),
+                edge: agentmux_common::PinEdge::Left,
+                size: 0.3,
+            },
+        )
+        .await;
+        let shelf = state.srv_state.lock().await.workspaces[&ws_id].pin_shelf_tab_id.clone().unwrap();
+        assert!(state.mstore.get::<Tab>(&shelf).unwrap().is_some());
+
+        let result = run(&state, ws_id.clone()).await.unwrap();
+        assert_eq!(result["deleted_block_count"], 2, "the pinned pane is counted with the rest");
+        assert!(state.mstore.get::<Tab>(&shelf).unwrap().is_none(), "the shelf row is gone");
+        assert!(state.mstore.get::<Block>(&block_ids[0]).unwrap().is_none(), "so is the pinned pane");
+        let s = state.srv_state.lock().await;
+        assert!(!s.tabs.contains_key(&shelf) && !s.blocks.contains_key(&block_ids[0]));
     }
 
     #[tokio::test]
