@@ -57,6 +57,7 @@ use crate::backend::mps;
 pub mod argv;
 pub mod codex_compact;
 pub mod codex_context;
+pub mod codex_usage;
 pub mod codex_mcp;
 pub mod codex_fresh;
 pub mod gemini_mcp;
