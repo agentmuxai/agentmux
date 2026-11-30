@@ -9,9 +9,9 @@ import { formatLink, parseLink } from "@/app/deeplinks/parse";
 
 const resolve = vi.hoisted(() => vi.fn(async (_req: unknown, _opts: unknown) => ({ outcome: "opened", label: "" })));
 vi.mock("@/app/deeplinks/open", () => ({ openDestination: resolve }));
-vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: vi.fn() }));
 
-import { openVault } from "./open-vault";
+import { isPlanProblem, planDestination } from "@/app/deeplinks/destination-meta";
+import { openVault, openVaultAt } from "./open-vault";
 
 function lastLink(): string {
     const req = resolve.mock.calls.at(-1)?.[0] as DestinationRequest;
@@ -33,5 +33,24 @@ describe("openVault", () => {
         await openVault(undefined, "req-1");
         expect(lastLink()).toBe("agentmux://vault/request/req-1");
         expect(resolve.mock.calls.at(-1)?.[1]).toEqual({ source: { kind: "person", via: "click" } });
+    });
+});
+
+describe("openVaultAt", () => {
+    it("opens the Vault on the use or ask waiting for the person, which the pane reads as the row to mark", async () => {
+        await openVaultAt("use-4f2a9c7b-1d");
+        expect(lastLink()).toBe("agentmux://vault/waiting/use-4f2a9c7b-1d");
+        expect(resolve.mock.calls.at(-1)?.[1]).toEqual({ source: { kind: "person", via: "click" } });
+        const read = parseLink("agentmux://vault/waiting/use-4f2a9c7b-1d");
+        const plan = read.ok ? planDestination(read.link) : null;
+        expect(plan && !isPlanProblem(plan) && plan.focusMeta).toEqual({ "vault:focus": "use-4f2a9c7b-1d" });
+    });
+
+    it("opens the Vault as it is with no id, or one a link can't carry", async () => {
+        await openVaultAt(undefined);
+        expect(lastLink()).toBe("agentmux://vault");
+        resolve.mockResolvedValueOnce({ outcome: "refused", label: "", reason: { code: "invalid_link", text: "" } } as never);
+        await openVaultAt("Not An Id");
+        expect(lastLink()).toBe("agentmux://vault");
     });
 });

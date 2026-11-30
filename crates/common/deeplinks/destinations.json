@@ -109,6 +109,11 @@
                     "id": "request",
                     "label": "deeplinks.places.vault.request",
                     "segments": ["request", { "var": "request", "kind": "id" }]
+                },
+                {
+                    "id": "waiting",
+                    "label": "deeplinks.places.vault.waiting",
+                    "segments": ["waiting", { "var": "waiting", "kind": "id" }]
                 }
             ]
         },

@@ -220,6 +220,17 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "id"
                         }
                     ]
+                },
+                {
+                    id: "waiting",
+                    labelKey: "deeplinks.places.vault.waiting",
+                    segments: [
+                        "waiting",
+                        {
+                            var: "waiting",
+                            kind: "id"
+                        }
+                    ]
                 }
             ]
         },

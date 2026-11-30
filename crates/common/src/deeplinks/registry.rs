@@ -81,6 +81,14 @@ const VIEWS: &[View] = &[
                 anchor: None,
                 params: &[],
             },
+            Place {
+                id: "waiting",
+                label_key: Some("deeplinks.places.vault.waiting"),
+                segments: &[Segment::Lit("waiting"), Segment::Var(Var { name: "waiting", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
+                sections: false,
+                anchor: None,
+                params: &[],
+            },
         ],
     },
     View {

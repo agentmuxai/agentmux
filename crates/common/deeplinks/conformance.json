@@ -9,6 +9,7 @@
         { "link": "agentmux://vault/api-keys", "ok": { "view": "vault", "place": "section", "values": { "section": "api-keys" }, "params": {}, "anchor": null } },
         { "link": "agentmux://vault/entry/e_4f2a9c7b1d", "ok": { "view": "vault", "place": "entry", "values": { "entry": "e_4f2a9c7b1d" }, "params": {}, "anchor": null } },
         { "link": "agentmux://vault/request/r_91", "ok": { "view": "vault", "place": "request", "values": { "request": "r_91" }, "params": {}, "anchor": null } },
+        { "link": "agentmux://vault/waiting/use-4f2a9c7b", "ok": { "view": "vault", "place": "waiting", "values": { "waiting": "use-4f2a9c7b" }, "params": {}, "anchor": null } },
         { "link": "agentmux://connectors/accounts#github", "ok": { "view": "connectors", "place": "section", "values": { "section": "accounts" }, "params": {}, "anchor": "github" } },
         { "link": "agentmux://memory/personal?agent=sorrel", "ok": { "view": "memory", "place": "section", "values": { "section": "personal" }, "params": { "agent": "sorrel" }, "anchor": null } },
         { "link": "agentmux://kanban/task/48139", "ok": { "view": "kanban", "place": "task", "values": { "task": 48139 }, "params": {}, "anchor": null } },

@@ -24,7 +24,6 @@ const TODAY: Record<string, [number, number]> = {
     "app/store/keyboard-focus-request.ts": [1, 1],
     "app/store/palette-open-pane.ts": [1, 0],
     "app/view/drone/open-drone.ts": [1, 0],
-    "app/view/vault/open-vault.ts": [1, 0],
     "app/view/warden/open-warden.ts": [1, 0],
     "app/window/action-widgets-config.ts": [1, 0],
 };
