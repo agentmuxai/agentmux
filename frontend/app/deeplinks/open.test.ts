@@ -392,7 +392,7 @@ describe("opens from another program (G4e)", () => {
         }
         expect(w.panes.get("m1")!.meta).toMatchObject({ "memory:agent": null, "deeplink:reset": expect.any(Number) });
         expect(w.panes.get("a1")!.meta).toMatchObject({ "audit:agent": "", "audit:sound": null, "audit:message": null });
-        expect(w.panes.get("v1")!.meta).toMatchObject({ "vault:entry-link": null, "vault:request": null, "vault:focus": null });
+        expect(w.panes.get("v1")!.meta).toMatchObject({ "vault:entry-link": null, "vault:request": null, "vault:focus": null, "deeplink:reset": expect.any(Number) });
     });
 
     it("leave a public view's pane as it is beyond the link's own place", async () => {
