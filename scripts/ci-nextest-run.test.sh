@@ -164,12 +164,13 @@ for mode in pr queue; do
         case "${calls[1]:-}" in *"--profile queue"*"--lib"*"--bin agentmux-srv"*"--bin agentmux-mcp"*"--test spawn_no_window_inventory"*) ok "queue lane: the run names every target" ;; *) bad "queue lane: the run names every target" "${calls[1]:-}" ;; esac
         want_calls=2
     else
-        # A PR attempt has one call more than the queue's used to: the last build, with its own job count, before the run.
-        want_calls=4
-        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the two builds and the run name the same packages" \
-            || bad "$mode lane: the two builds and the run name the same packages" "$(cat "$log")"
-        case "${calls[0]:-}" in *"--no-run"*"--lib") ok "$mode lane: the core's harness is built first" ;; *) bad "$mode lane: the core's harness is built first" "${calls[0]:-}" ;; esac
-        case "${calls[1]:-}" in *"--no-run"*"--bin agentmux-srv") ok "$mode lane: the server layer's harness is built second" ;; *) bad "$mode lane: the server layer's harness is built second" "${calls[1]:-}" ;; esac
+        # A PR attempt builds everything once, with one job, and then runs: the staged builds before it were thrown away
+        # (the last build names every target, which changes the features the core and the server layer are built with).
+        want_calls=2
+        [ "${#calls[@]}" -eq "$want_calls" ] && [ "$sets" = 1 ] && ok "$mode lane: the one build and the run name the same packages" \
+            || bad "$mode lane: the one build and the run name the same packages" "$(cat "$log")"
+        case "${calls[0]:-}" in *"--no-run"*"--profile ci"*) ok "$mode lane: the build is of every target" ;; *) bad "$mode lane: the build is of every target" "${calls[0]:-}" ;; esac
+        if grep "^cargo nextest run --no-run" "$log" | grep -q -e "--lib" -e "--bin agentmux-srv"; then bad "$mode lane: no staged build of the core or the server layer alone" "$(cat "$log")"; else ok "$mode lane: no staged build of the core or the server layer alone"; fi
     fi
     last="${calls[$((want_calls - 1))]:-}"
     case "$last" in *"--no-run"*) bad "$mode lane: the run comes last" "$last" ;; *"--profile"*) ok "$mode lane: the run comes last" ;; *) bad "$mode lane: the run comes last" "$last" ;; esac
