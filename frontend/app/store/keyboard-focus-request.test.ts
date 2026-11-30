@@ -5,6 +5,9 @@ import { describe, expect, it, vi } from "vitest";
 
 const openOrFocusPaneIdByView = vi.hoisted(() => vi.fn(async () => "settings-1"));
 vi.mock("./block-component-registry", () => ({ openOrFocusPaneIdByView }));
+// The deep links' window code, loaded on demand by the opener: only its claim matters here, and loading the real one
+// under a full run can outlast a test's time.
+vi.mock("@/app/deeplinks/open-deps", () => ({ claimedPlace: (meta: Record<string, unknown>) => ({ ...meta, "deeplink:claim": Date.now() }) }));
 
 import { clearKeyboardRowRequest, keyboardRowRequest, openKeyboardSettings } from "./keyboard-focus-request";
 

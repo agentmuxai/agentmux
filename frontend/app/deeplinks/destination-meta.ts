@@ -9,6 +9,7 @@
  */
 
 import { movedMeta, sectionMetaOf } from "@/app/store/pane-sections";
+import { LINK_CLAIM_META } from "@/util/link-focus";
 import type { ParsedDeepLink } from "./parse";
 import { deepLinkPlace, deepLinkView, paneViewOf } from "./registry";
 
@@ -27,7 +28,7 @@ export const DEST_META = {
     placeFocus: "deeplink:focus",
     /** The time a link asked for a place in the pane: its claim on the pane's default focus, from the pane's first
      *  moment, until the view shows the place (util/link-focus.ts, SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, F2). */
-    placeClaim: "deeplink:claim",
+    placeClaim: LINK_CLAIM_META,
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
