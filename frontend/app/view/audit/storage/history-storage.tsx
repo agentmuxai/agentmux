@@ -11,6 +11,7 @@ import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { formatLocale, t } from "@/app/i18n/i18n";
+import { groupStores } from "@/app/statusbar/history-usage-groups";
 import { measuredAgo } from "@/app/statusbar/HistoryUsagePopover";
 import type { HistoryCompression } from "@/types/rpc/HistoryCompression";
 import type { HistoryReclaim } from "@/types/rpc/HistoryReclaim";
@@ -130,6 +131,55 @@ const ReclaimLine = (props: { c: HistoryCompression; onChange: (r: HistoryReclai
     );
 };
 
+/** The stores table: the one in the total with its share, then the stores listed outside it under "Not in the total". */
+const StoresTable = (props: { usage: HistoryUsage }): JSX.Element => {
+    const groups = () => groupStores(props.usage.stores);
+    const share = (bytes: number): number => (props.usage.total_bytes > 0 ? Math.min(100, (bytes / props.usage.total_bytes) * 100) : 0);
+    return (
+        <table class="warden-manager-table warden-history-stores">
+            <thead>
+                <tr>
+                    <th>{t("historyStorage.table.keptIn")}</th>
+                    <th class="warden-history-share-col" />
+                    <th class="warden-history-num">{t("historyStorage.table.size")}</th>
+                    <th class="warden-history-num">{t("historyStorage.table.files")}</th>
+                </tr>
+            </thead>
+            <tbody>
+                <For each={groups().counted}>
+                    {(s) => (
+                        <tr data-store={s.key}>
+                            <td>{s.label}</td>
+                            <td class="warden-history-share-col">
+                                <span class="warden-history-share" aria-hidden="true">
+                                    <span class="warden-history-share-fill" style={{ width: `${share(s.bytes)}%` }} />
+                                </span>
+                            </td>
+                            <td class="warden-history-num">{formatBytes(s.bytes)}</td>
+                            <td class="warden-history-num">{s.files.toLocaleString()}</td>
+                        </tr>
+                    )}
+                </For>
+                <Show when={groups().outside.length > 0}>
+                    <tr class="warden-history-group" data-group="not-in-total">
+                        <th colSpan={4} scope="colgroup">{t("historyStorage.table.notInTotal")}</th>
+                    </tr>
+                    <For each={groups().outside}>
+                        {(s) => (
+                            <tr data-store={s.key}>
+                                <td>{s.label}</td>
+                                <td class="warden-history-share-col" />
+                                <td class="warden-history-num">{formatBytes(s.bytes)}</td>
+                                <td class="warden-history-num">{s.files.toLocaleString()}</td>
+                            </tr>
+                        )}
+                    </For>
+                </Show>
+            </tbody>
+        </table>
+    );
+};
+
 export const HistoryStorage = (props: { visible: boolean }): JSX.Element => {
     const [usage, setUsage] = createSignal<HistoryUsage | null>(null);
     const [error, setError] = createSignal<string | null>(null);
@@ -151,11 +201,6 @@ export const HistoryStorage = (props: { visible: boolean }): JSX.Element => {
         if (props.visible && usage() === null && !loading()) void load(false);
     });
 
-    const share = (bytes: number): number => {
-        const total = usage()?.total_bytes ?? 0;
-        return total > 0 ? Math.min(100, (bytes / total) * 100) : 0;
-    };
-
     return (
         <div class="warden-history-storage">
             <Show when={error()}>
@@ -168,32 +213,7 @@ export const HistoryStorage = (props: { visible: boolean }): JSX.Element => {
                             <span class="warden-history-total-bytes">{formatBytes(u().total_bytes)}</span>
                             <span class="warden-manager-dim">{t("historyStorage.total.suffix")}</span>
                         </div>
-                        <table class="warden-manager-table warden-history-stores">
-                            <thead>
-                                <tr>
-                                    <th>{t("historyStorage.table.keptIn")}</th>
-                                    <th class="warden-history-share-col" />
-                                    <th class="warden-history-num">{t("historyStorage.table.size")}</th>
-                                    <th class="warden-history-num">{t("historyStorage.table.files")}</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <For each={u().stores}>
-                                    {(s) => (
-                                        <tr data-store={s.key}>
-                                            <td>{s.label}</td>
-                                            <td class="warden-history-share-col">
-                                                <span class="warden-history-share" aria-hidden="true">
-                                                    <span class="warden-history-share-fill" style={{ width: `${share(s.bytes)}%` }} />
-                                                </span>
-                                            </td>
-                                            <td class="warden-history-num">{formatBytes(s.bytes)}</td>
-                                            <td class="warden-history-num">{s.files.toLocaleString()}</td>
-                                        </tr>
-                                    )}
-                                </For>
-                            </tbody>
-                        </table>
+                        <StoresTable usage={u()} />
                         <Show when={u().compression}>
                             {(c) => (
                                 <>

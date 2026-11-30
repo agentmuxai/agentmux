@@ -55,6 +55,13 @@
     }
 }
 
+.warden-history-group th {
+    padding-top: var(--space-3);
+    text-align: left;
+    font-weight: 600;
+    color: var(--secondary-text-color);
+}
+
 .warden-history-num {
     text-align: right;
     white-space: nowrap;

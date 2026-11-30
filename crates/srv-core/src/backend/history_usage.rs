@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! How much agent history is on this machine, and where.
-//! The running total in the status bar and its details panel read this.
+//! The running total in the status bar and its details panel read this. The total is the
+//! compacted conversation history only (the shared pane-history store's pages in use);
+//! every other store is measured and listed, but is not in the total.
 //!
 //! History is kept forever, so this only measures. It walks the stores' files
 //! with `stat`, never reading their contents. Tens of thousands of session files
@@ -72,6 +74,9 @@ fn file_size(path: &Path) -> (u64, u64) {
     }
 }
 
+/// The one store the total counts.
+const PANE_HISTORY: &str = "pane-history";
+
 fn store(key: &str, label: &str, (bytes, files): (u64, u64)) -> HistoryUsageStore {
     HistoryUsageStore { key: key.into(), label: label.into(), bytes, files }
 }
@@ -111,15 +116,16 @@ pub fn compute(
 
     let stores = vec![
         store("provider-files", "Session files (the CLI's own)", cli),
-        store("pane-history", "Pane history (shared)", pane),
-        store("channel-copies", "Old copies, per version (not in the total)", channels),
+        store(PANE_HISTORY, "Pane history (shared)", pane),
+        store("channel-copies", "Old copies, per version", channels),
         store("archives", "Archived sessions", dir_size(&roots.archives)),
         store("audit", "Jekt audit trail", file_size(&roots.audit)),
     ];
-    // Each version keeps its own copy of the pane store (the recovery source after
-    // an upgrade). They are listed, but they are not the history itself, so they
-    // stay out of the total.
-    let total_bytes = stores.iter().filter(|s| s.key != "channel-copies").map(|s| s.bytes).sum();
+    // The total is the conversation history the cleanup acts on: the shared pane-history
+    // store's data in use. The CLI's own session files, archived sessions, the jekt audit
+    // trail and each version's recovery copy are listed, but they are not that history, so
+    // they stay out of the total (the window groups them under "Not in the total").
+    let total_bytes = stores.iter().filter(|s| s.key == PANE_HISTORY).map(|s| s.bytes).sum();
 
     HistoryUsage {
         total_bytes,
