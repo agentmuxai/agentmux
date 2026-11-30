@@ -600,6 +600,29 @@ impl Controller for AppServerController {
         session.is_some_and(|s| !s.pending_server_requests().is_empty())
     }
 
+    /// The first request the App Server queued for the user, by the item it is about (else its own id), and the
+    /// messages waiting for their turn.
+    fn pending_for_devices(&self) -> super::PendingFacts {
+        use super::app_server::RpcId;
+        use super::app_server_protocol::ServerRequestKind;
+        let (session, queued) = {
+            let inner = self.inner.lock().unwrap();
+            (inner.session.clone(), inner.pending_messages.len())
+        };
+        let open = session.and_then(|s| s.pending_server_requests().into_iter().next()).map(|request| {
+            let id = request.item_id.unwrap_or(match request.id {
+                RpcId::Number(id) | RpcId::String(id) => id,
+                RpcId::Null => String::new(),
+            });
+            let kind = match request.kind {
+                ServerRequestKind::UserInput | ServerRequestKind::McpElicitation => "question",
+                _ => "approval",
+            };
+            super::PendingRequest { id, kind }
+        });
+        super::PendingFacts { open, queued }
+    }
+
     fn controller_type(&self) -> &str {
         super::BLOCK_CONTROLLER_APP_SERVER
     }

@@ -1482,6 +1482,10 @@ impl Controller for PersistentSubprocessController {
         self.has_parked_request()
     }
 
+    fn pending_for_devices(&self) -> super::PendingFacts {
+        self.parked_for_devices()
+    }
+
     fn controller_type(&self) -> &str {
         BLOCK_CONTROLLER_PERSISTENT
     }

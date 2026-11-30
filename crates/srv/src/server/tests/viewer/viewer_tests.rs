@@ -1153,3 +1153,16 @@ async fn procs_need_the_token_and_the_users_sharing() {
     assert!(body["host"]["total"].as_u64().unwrap() > 0, "{body}");
     assert!(body["host"]["processes"].as_array().unwrap().len() <= 2 * crate::backend::tower::sampler::SHARED_TOP);
 }
+
+#[test]
+fn what_waits_is_sent_when_it_changes_and_after_a_snapshot_when_anything_waits() {
+    use crate::backend::blockcontroller::PendingRequest;
+    let question = PendingFacts { open: Some(PendingRequest { id: "t1".into(), kind: "question" }), queued: 0 };
+    let mut shown = None;
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), true), None, "nothing has waited yet");
+    assert_eq!(pending_step(&mut shown, question.clone(), false), Some(question.clone()));
+    assert_eq!(pending_step(&mut shown, question.clone(), false), None, "unchanged");
+    assert_eq!(pending_step(&mut shown, question.clone(), true), Some(question.clone()), "the device started over");
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), Some(PendingFacts::default()), "answered");
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), true), None);
+}
