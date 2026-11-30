@@ -238,6 +238,16 @@ async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::stora
             format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
         ));
     }
+    // The stop above reaches this AgentMux's own panes only. An agent that runs in another AgentMux on this computer holds
+    // the host-wide lease; a file made now would leave it running there, so the export waits until it has stopped there.
+    crate::backend::agent_admission::check_before_spawn(
+        crate::backend::agent_admission::lease_store_for(state.mstore.shared_agent_registry()),
+        &target.id,
+        &target.name,
+        &state.boot_id,
+    )
+    .await
+    .map_err(|why| refuse(StatusCode::CONFLICT, format!("{} is running in another AgentMux on this computer, so it cannot be handed over from here: stop it there first. Nothing was written. ({why})", target.name)))?;
     Ok(())
 }
 

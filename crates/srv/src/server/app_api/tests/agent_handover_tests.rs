@@ -192,3 +192,23 @@ async fn an_agent_handed_over_is_not_opened_whatever_its_provider_until_it_is_br
     assert!(crate::backend::agent_admission::handed_over_check(&state.mstore, &me.id, &me.name).is_none());
     crate::server::app_api::agent_open_steps::admit_open(&state, &me).await.map_err(|e| assert!(!e.contains("Starpower"), "{e}")).ok();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_running_in_another_agentmux_on_this_computer_is_not_handed_over_from_here() {
+    let (state, keep) = seated_state();
+    let registry = Arc::new(crate::registry::Registry::open(keep.path().join("registry")).unwrap());
+    state.mstore.set_registry(Arc::clone(&registry));
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let leases = crate::backend::agent_admission::lease_store_for(Some(Arc::clone(&registry))).unwrap();
+    let _held_elsewhere = crate::backend::agent_admission::acquire(&leases, &worker.id, "Worker", &Arc::from("another-srv-boot"), "other-block", None, |_| {}).unwrap();
+
+    // This AgentMux's stop cannot reach a process that lives in another one: nothing is written, nothing is marked.
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("another AgentMux"), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
+    assert!(!w_lead.path().join("exports").exists() || std::fs::read_dir(w_lead.path().join("exports")).unwrap().next().is_none(), "no file was written");
+}
