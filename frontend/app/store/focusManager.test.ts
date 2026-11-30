@@ -140,6 +140,28 @@ describe("focusManager", () => {
             expect(giveFocus).not.toHaveBeenCalled();
         });
 
+        it("follows a selection the pin band's layout reports even before the caret is in the band", () => {
+            pinShelfTabId = "shelf";
+            const band = { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel;
+            shownTabModels = { shelf: band };
+            const bandGive = vi.fn(() => true);
+            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
+
+            focusManager.requestNodeFocus(band);
+
+            expect(focusNode).toHaveBeenCalledWith("band-node");
+            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(giveFocus).not.toHaveBeenCalled();
+        });
+
+        it("ignores a selection reported by any other layout, as before", () => {
+            pinShelfTabId = "shelf";
+            shownTabModels = { shelf: { focusedNode: () => null, focusNode: vi.fn() } as unknown as typeof activeLayoutModel };
+            focusManager.requestNodeFocus({ some: "background tab" });
+            expect(focusNode).toHaveBeenCalledWith("node-1");
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+        });
+
         it("falls back to the dummy-focus element when giveFocus() fails", () => {
             giveFocus.mockReturnValue(false);
             const dummy = { focus: vi.fn() };
