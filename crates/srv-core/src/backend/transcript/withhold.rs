@@ -697,8 +697,9 @@ impl Drop for BuildGuard<'_> {
 /// out. Only the very first matcher is built under the lock, because until then there is nothing to read with.
 fn matcher() -> Option<Built> {
     // Tests share the registry and assert that a released value is shown at once, so there a reader waits for the
-    // build in progress; a reader outside tests never does.
-    read_from(state(), cfg!(test))
+    // build in progress; a reader outside tests never does. The server's own tests are tests too, though this crate
+    // is built without `cfg(test)` for them: its `test-support` feature says so.
+    read_from(state(), cfg!(any(test, feature = "test-support")))
 }
 
 /// [`matcher`] on `lock`; with `wait`, a reader that finds a build running waits for it.
@@ -1193,6 +1194,40 @@ mod tests {
         let built = registry.matcher(0).unwrap();
         assert_eq!(replaced(&built, "canary-first-0001-value"), MARK);
         assert!(!registry.building);
+    }
+
+    #[test]
+    fn a_reader_that_waits_for_a_build_in_progress_does_not_find_a_released_value_withheld() {
+        let lock = RwLock::new(Registry::default());
+        with_write_in(&lock, |r| {
+            r.add(Some("acct:released"), "canary-wait-0001-released", None);
+            r.add(Some("acct:kept"), "canary-wait-0002-kept", None);
+        });
+        let first = read_from(&lock, true).expect("a matcher");
+        assert!(holds_in(&first, "canary-wait-0001-released"));
+
+        // Another reader's build has begun on the values as they are; then the owner is released.
+        with_write_in(&lock, |r| r.add(Some("acct:other"), "canary-wait-0003-other", None));
+        let job = with_write_in(&lock, |r| r.begin_build(0)).expect("a build is due");
+        with_write_in(&lock, |r| r.release("acct:released"));
+
+        // The build is still open here, whatever the scheduler does: nothing finishes it until the worker below runs.
+        let meanwhile = read_from(&lock, false).expect("a matcher");
+        assert!(holds_in(&meanwhile, "canary-wait-0001-released"), "a reader that does not wait uses the matcher it had");
+
+        let lock = &lock;
+        std::thread::scope(|s| {
+            // The pause only makes it likely that the reader below finds the build running; the outcome is the same if
+            // the build has finished by then.
+            s.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                let built = job.run();
+                with_write_in(lock, |r| r.finish_and_read(built));
+            });
+            let waited = read_from(lock, true).expect("a matcher");
+            assert!(!holds_in(&waited, "canary-wait-0001-released"), "a reader that waits finds it released");
+            assert!(holds_in(&waited, "canary-wait-0002-kept") && holds_in(&waited, "canary-wait-0003-other"));
+        });
     }
 
     /// Whether `built` finds a value in `text`, as [`holds`] does.

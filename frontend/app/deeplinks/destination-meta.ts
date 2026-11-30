@@ -31,6 +31,10 @@ export const DEST_META = {
     /** The time a link asked for a place in the pane: its claim on the pane's default focus, from the pane's first
      *  moment, until the view shows the place (util/link-focus.ts, SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, F2). */
     placeClaim: LINK_CLAIM_META,
+    /** One-shot, the time of an open from another program in a view that is not public: the pane drops what it has
+     *  selected (G4e). Memory reads it (native-memory-manager.tsx); the other views' selections are meta keys,
+     *  cleared by `clearSelectionMeta`. */
+    selectionReset: "deeplink:reset",
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
@@ -223,6 +227,25 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     const finalView = typeof meta.view === "string" ? meta.view : paneView;
     const { view: _v, ...focusMeta } = meta;
     return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(connectorCard ? { connectorCard } : {}), ...(missing ? { missing } : {}) };
+}
+
+/**
+ * G4e: what an open from another program merges into a pane it reuses of a view that is not public, so the pane shows
+ * no entry or row: the places a link or the pane's own openers left in its meta, and for Memory the reset it reads.
+ * The Audit's agent filter is emptied (`""`: an absent key leaves the filter as it is). A form the person has open in
+ * the Vault, and Memory's open file with unsaved edits, are the person's own work and stay.
+ */
+export function clearSelectionMeta(view: string, now: number): Record<string, unknown> {
+    switch (view) {
+        case "memory":
+            return { [DEST_META.memoryAgent]: null, [DEST_META.selectionReset]: now };
+        case "audit":
+            return { [DEST_META.auditAgent]: "", [DEST_META.auditSound]: null, [DEST_META.auditMessage]: null };
+        case "vault":
+            return { [DEST_META.vaultRequest]: null, [DEST_META.vaultEntryLink]: null, [DEST_META.vaultFocus]: null };
+        default:
+            return {};
+    }
 }
 
 export function isPlanProblem(x: PanePlan | PlanProblem): x is PlanProblem {
