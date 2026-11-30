@@ -99,6 +99,12 @@ export function claimedPlace(meta: Record<string, unknown>): MetaType {
     return { ...meta, [DEST_META.placeClaim]: Date.now() } as MetaType;
 }
 
+/** Whether `tabId` is one of this window's workspace's tabs, pinned or not. */
+function tabInWorkspace(tabId: string): boolean {
+    const ws = workspace();
+    return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
     readPaneClaims();
@@ -169,10 +175,8 @@ export function windowDeps(): ExecutorDeps {
             };
         },
         tabOf: tabOfSync,
-        tabExists: (tabId) => {
-            const ws = workspace();
-            return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
-        },
+        shownTab: () => atoms.activeTabId() ?? undefined,
+        tabExists: tabInWorkspace,
         async settingExists(id) {
             const { SETTINGS_INDEX } = await import("@/app/view/settings/settings-index");
             return SETTINGS_INDEX.some((e) => e.id === id);
