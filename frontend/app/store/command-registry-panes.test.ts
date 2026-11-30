@@ -9,8 +9,10 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ openOrFocusPaneByView: vi.fn(() => Promise.resolve()) }));
+const h = vi.hoisted(() => ({ openOrFocusPaneByView: vi.fn((_view?: string) => Promise.resolve()) }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
+// A bare view is opened through the resolver (deeplinks/open-view.ts).
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => h.openOrFocusPaneByView(view) }));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 
