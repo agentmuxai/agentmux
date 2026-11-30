@@ -313,8 +313,11 @@ describe("MessageImageLightbox: videos", () => {
         // And it fills the panel's width, as the shown player does, whatever the video's own width.
         expect(video(container).style.minWidth).toBe("100%");
         expect(video(container).style.maxWidth).toBe("100%");
+        // Shown, it is the same box: the panel and the picture do not change when its frame arrives.
         video(container).dispatchEvent(new Event("loadeddata"));
-        await waitFor(() => expect(video(container).style.width).toBe(""));
+        await waitFor(() => expect(video(container).classList.contains("agent-attachment-lightbox__player--pending")).toBe(false));
+        expect(video(container).style.width).toBe("1280px");
+        expect(video(container).style.minWidth).toBe("100%");
         retire();
     });
 

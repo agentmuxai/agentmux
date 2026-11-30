@@ -31,12 +31,12 @@ function VideoPicture(props: { s: MessageLightboxState }): JSX.Element {
         return e?.kind === "loading" || e?.kind === "ready" ? e.poster : undefined;
     };
     const gone = () => s.entry()?.kind === "missing" || s.entry()?.kind === "too-large";
-    // Until it has drawn its frame the player has the box it will have: it adds the video's width to what the shrink-to-fit
-    // panel is sized from, and then fills the panel's width, as the shown player does (a video narrower than the panel's
-    // least width is stretched to it), so the panel and the picture stay as they are when the file arrives.
-    const pendingBox = (): JSX.CSSProperties | undefined => {
+    // The player has the box it will have from its first layout and keeps it once shown: it adds the video's width to what the
+    // shrink-to-fit panel is sized from, and fills the panel's width (a video narrower than the panel's least width is stretched
+    // to it). Hidden and shown is one rule, so the panel and the picture cannot change when the frame arrives, in any engine.
+    const playerBox = (): JSX.CSSProperties | undefined => {
         const b = s.videoBox();
-        return s.videoShown(url()) || !b ? undefined : { width: `${b.w}px`, "min-width": "100%", "max-width": "100%", height: "auto", "aspect-ratio": `${b.w} / ${b.h}` };
+        return b ? { width: `${b.w}px`, "min-width": "100%", "max-width": "100%", height: "auto", "aspect-ratio": `${b.w} / ${b.h}` } : undefined;
     };
     return (
         <Show when={!gone()} fallback={<span class={`${BLOCK}__missing`}>{t("mediaPreview.videoGone")}</span>}>
@@ -44,7 +44,7 @@ function VideoPicture(props: { s: MessageLightboxState }): JSX.Element {
                 ref={s.setVideo}
                 src={url()}
                 classList={{ [`${BLOCK}__player--pending`]: !s.videoShown(url()) }}
-                style={pendingBox()}
+                style={playerBox()}
                 controls
                 controlslist={NATIVE_PLAYER_CONTROLS_LIST}
                 playsinline
