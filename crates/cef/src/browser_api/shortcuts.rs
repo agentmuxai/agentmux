@@ -70,19 +70,19 @@ pub struct ResetReq {
     pub agent: String,
 }
 
-type Reply = (StatusCode, Json<ApiResponse<Value>>);
+pub(super) type Reply = (StatusCode, Json<ApiResponse<Value>>);
 
 /// How many dialogs are open in the page.
 const DIALOGS: &str = r#"document.querySelectorAll("[role=dialog]").length"#;
 
-fn unauthorized() -> Reply {
+pub(super) fn unauthorized() -> Reply {
     (
         StatusCode::UNAUTHORIZED,
         Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
     )
 }
 
-fn reply(r: Result<Value, String>) -> Reply {
+pub(super) fn reply(r: Result<Value, String>) -> Reply {
     (
         StatusCode::OK,
         Json(match r {
@@ -94,7 +94,7 @@ fn reply(r: Result<Value, String>) -> Reply {
 
 /// A CDP session on the AgentMux window that holds `block_id`. A dedicated
 /// browser pane is a page of its own, with no shortcut table in it.
-async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSession, String> {
+pub(super) async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSession, String> {
     let resolved = state.browser_api.target_cache.resolve(state, block_id).await?;
     if !resolved.scope_to_block {
         return Err(format!(
@@ -107,7 +107,7 @@ async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSes
 
 /// Evaluates `expr` in the page and returns its value, or the exception as
 /// an error.
-async fn eval(cdp: &mut CdpSession, expr: &str) -> Result<Value, String> {
+pub(super) async fn eval(cdp: &mut CdpSession, expr: &str) -> Result<Value, String> {
     let v = cdp
         // `plan` returns a Promise (it waits for the caret to land).
         .call("Runtime.evaluate", json!({ "expression": expr, "returnByValue": true, "awaitPromise": true }))
@@ -136,7 +136,7 @@ fn api_call(call: &str) -> String {
 }
 
 /// A JSON string literal for `s`, safe to splice into an expression.
-fn js_str(s: &str) -> String {
+pub(super) fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 

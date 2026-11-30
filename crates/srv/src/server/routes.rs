@@ -343,6 +343,8 @@ fn agent_routes(state: &AppState) -> Router<AppState> {
         // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
         // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
         .route("/api/v1/drone/:action", post(drone_agent::handle_drone))
+        // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
+        .route("/api/v1/ui/zoom/:action", post(zoom::handle_zoom))
         // Presence claims and posts to a repository's coordination channel
         // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md); reading is open.
         .route("/api/v1/work-claims", post(work_claims_handlers::handle_claim_work))

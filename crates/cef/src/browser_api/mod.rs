@@ -67,6 +67,7 @@ pub mod secret;
 mod secret_fill;
 pub mod select_lists;
 pub mod shortcuts;
+pub mod zoom_bridge;
 pub mod shown_once;
 pub mod signin_fill;
 pub mod signup_fill;
@@ -133,6 +134,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/press_keys", post(shortcuts::press_keys))
         .route("/agentmux/browser/set_shortcut", post(shortcuts::set_shortcut))
         .route("/agentmux/browser/reset_shortcuts", post(shortcuts::reset_shortcuts))
+        .route("/agentmux/browser/zoom_op", post(zoom_bridge::zoom_op))
         .layer(axum::middleware::from_fn_with_state(state, typed_value::withhold_typed));
     // Uploads carry the files' bytes (base64 in JSON): up to 25 MB of files, past axum's 2 MiB default body limit, and
     // an answer that holds none of a page's text.

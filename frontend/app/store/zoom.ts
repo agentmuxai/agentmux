@@ -115,7 +115,7 @@ function computeEffectiveFontSize(baseFontSize: number, zoom: number): number {
 // was an oversight in this allowlist, not a deliberate exclusion, and it
 // made the all-panes batch below silently skip a pane that individual
 // Ctrl+Scroll already zooms today via the exact same mechanism.
-function getBlockZoom(subject: string): number | null {
+export function getBlockZoom(subject: string): number | null {
     const { blockId } = splitSubject(subject);
     const bcm = getBlockComponentModel(blockId);
     if (!bcm?.viewModel) return null;
@@ -410,6 +410,11 @@ function showChromeZoom(clamped: number): void {
     } catch {
         // Unavailable: the zoom still applies to this page.
     }
+}
+
+/** The window's chrome zoom set to `factor` by value (MuxAPI `Zoom`): the same path the wheel takes. */
+export function setChromeZoomTo(factor: number): void {
+    setChromeZoom(factor);
 }
 
 function setChromeZoom(factor: number): void {

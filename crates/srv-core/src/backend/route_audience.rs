@@ -372,6 +372,7 @@ pub const ROUTES: &[(Match, Audience)] = &[
     (Match::Route("/api/v1/ui/shortcuts/run"), Audience::Everyone),
     (Match::Route("/api/v1/ui/shortcuts/set"), Audience::Everyone),
     (Match::Route("/api/v1/ui/shortcuts/reset"), Audience::Everyone),
+    (Match::Route("/api/v1/ui/zoom/:action"), Audience::Everyone),
     (Match::Route("/api/v1/vault"), Audience::Everyone),
     (Match::Route("/api/v1/vault/check"), Audience::Everyone),
     (Match::Route("/api/v1/vault/generate"), Audience::Everyone),

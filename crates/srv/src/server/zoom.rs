@@ -1,0 +1,218 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The routes of the `Zoom` tool (docs/specs/SPEC_MUXAPI_ZOOM_2026_11_24.md): an agent reads and sets the zoom of the
+//! panes in its own tab and of its own window's chrome.
+//!
+//!   POST /api/v1/ui/zoom/{get,set,reset,undo}  { agent_id, scope?, target?, block?, value?, token?, chrome? }
+//!
+//! The agent's token decides who acts and which pane is its own; nothing in the body can say "my pane". A block in the
+//! body is a target, checked against the tab that holds the caller's own pane (a pinned pane's tab is the one showing,
+//! and the pinned panes count as in it). The window that holds that pane applies the change and tells the person
+//! (frontend/app/store/zoom-agent.ts), so these routes only carry the call: they never take focus.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Path, State};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::{json, Value};
+
+use super::caller::Caller;
+use super::AppState;
+use crate::backend::obj::{Tab, Workspace};
+use crate::backend::storage::store::Store;
+
+/// The most writes (`set`, `reset`) one agent makes in a minute.
+const WRITES_PER_MINUTE: usize = 30;
+
+/// The write times of each agent in the last minute.
+static WRITES: Mutex<Option<HashMap<String, VecDeque<Instant>>>> = Mutex::new(None);
+
+/// Counts a write by `agent` at `now`; over the limit it says in how many milliseconds one is free again.
+fn take_write(log: &mut HashMap<String, VecDeque<Instant>>, agent: &str, now: Instant, limit: usize) -> Result<(), u64> {
+    let times = log.entry(agent.to_string()).or_default();
+    while times.front().is_some_and(|t| now.duration_since(*t) >= Duration::from_secs(60)) {
+        times.pop_front();
+    }
+    if times.len() >= limit {
+        let free_at = *times.front().expect("a full log has a first entry") + Duration::from_secs(60);
+        return Err(free_at.saturating_duration_since(now).as_millis() as u64 + 1);
+    }
+    times.push_back(now);
+    Ok(())
+}
+
+/// A refusal: HTTP 200 with the spec's `{ok:false, error, message}` shape, so the agent reads it as an answer.
+fn refuse(error: &str, message: impl Into<String>, extra: Value) -> Response {
+    let mut v = json!({ "ok": false, "error": error, "message": message.into() });
+    if let (Some(v), Some(extra)) = (v.as_object_mut(), extra.as_object()) {
+        v.extend(extra.clone());
+    }
+    Json(v).into_response()
+}
+
+fn text(body: &Value, key: &str) -> String {
+    body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
+}
+
+/// The panes of the tab that holds a pane in tab `own_tab`: the tab itself (the one showing, for a pinned pane) and the
+/// window's pinned panes, which are on screen with it. Returns the tab's id too.
+fn tab_panes(store: &Store, own_tab: &str) -> (String, Vec<String>) {
+    use super::service::pin_shelf::{showing_tab, workspace_of_shelf};
+    let tab = showing_tab(store, own_tab);
+    let blocks_of = |id: &str| store.get::<Tab>(id).ok().flatten().map(|t| t.blockids).unwrap_or_default();
+    let ws = workspace_of_shelf(store, own_tab)
+        .or_else(|| store.get_all::<Workspace>().ok().and_then(|all| all.into_iter().find(|w| w.tabids.iter().any(|t| *t == tab))));
+    let mut panes = blocks_of(&tab);
+    if let Some(shelf) = ws.map(|w| w.pinshelftabid).filter(|s| !s.is_empty() && *s != tab) {
+        panes.extend(blocks_of(&shelf));
+    }
+    (tab, panes)
+}
+
+pub(crate) async fn handle_zoom(State(state): State<AppState>, caller: Option<axum::Extension<Caller>>, Path(action): Path<String>, Json(body): Json<Value>) -> Response {
+    let forbid = |e: &str| (axum::http::StatusCode::FORBIDDEN, Json(json!({ "error": e }))).into_response();
+    let Some(uid) = caller.as_deref().and_then(Caller::uid).map(str::to_string) else {
+        return forbid("FORBIDDEN: this acts for an agent, so the request must carry that agent's token");
+    };
+    let claimed = text(&body, "agent_id");
+    let proven = {
+        let (mstore, uid) = (state.mstore.clone(), uid.clone());
+        tokio::task::spawn_blocking(move || super::actor::proven_slug(&mstore, &uid, &claimed)).await.ok().flatten()
+    };
+    let Some(slug) = proven else {
+        return forbid("FORBIDDEN: the token's agent doesn't answer to that agent_id");
+    };
+    act(&state, &uid, &slug, &action, &body).await
+}
+
+async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value) -> Response {
+    if !["get", "set", "reset", "undo"].contains(&action) {
+        return refuse("not_found", format!("Zoom has no action {action:?}; use get, set, reset or undo"), json!({}));
+    }
+    let own = match super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid) {
+        Ok(Some(o)) => o,
+        _ => return refuse("not_found", "you have no pane in a window, so there is no tab or window to zoom", json!({})),
+    };
+    let own_id = own.block.oid.clone();
+    let own_tab = own.tab_id.clone().unwrap_or_default();
+    let (tab, panes) = tab_panes(&state.mstore, &own_tab);
+    let in_tab = |b: &str| panes.iter().any(|p| p == b);
+    let not_in_tab = |b: &str| refuse("not_in_your_tab", format!("{b} is not in your tab: ask the agent that is in that tab, or have the pane moved into yours"), json!({ "tab": tab }));
+    let agent = super::ui_shortcuts::agent_name(slug);
+    let write = matches!(action, "set" | "reset");
+
+    let (op, args) = match action {
+        "get" => {
+            let scope = Some(text(body, "scope")).filter(|s| !s.is_empty()).unwrap_or_else(|| "tab".into());
+            let blocks: Vec<String> = match (scope.as_str(), text(body, "block")) {
+                ("window", _) => vec![],
+                (_, b) if !b.is_empty() => {
+                    if !in_tab(&b) {
+                        return not_in_tab(&b);
+                    }
+                    vec![b]
+                }
+                _ => panes.clone(),
+            };
+            ("get", json!({ "blocks": blocks }))
+        }
+        "set" => {
+            let target = text(body, "target");
+            let block = Some(text(body, "block")).filter(|b| !b.is_empty()).unwrap_or_else(|| own_id.clone());
+            match target.as_str() {
+                "pane" if !in_tab(&block) => return not_in_tab(&block),
+                "pane" | "chrome" => {}
+                _ => return refuse("not_found", "set needs target: \"pane\" (with block, default your own pane) or \"chrome\"", json!({})),
+            }
+            ("set", json!({ "agent": agent, "target": target, "block": (target == "pane").then_some(block), "value": body.get("value") }))
+        }
+        "reset" => {
+            let target = text(body, "target");
+            let block = Some(text(body, "block")).filter(|b| !b.is_empty()).unwrap_or_else(|| own_id.clone());
+            match target.as_str() {
+                "pane" if !in_tab(&block) => return not_in_tab(&block),
+                "pane" | "chrome" | "all" => {}
+                _ => return refuse("not_found", "reset needs target: \"pane\", \"chrome\" or \"all\" (every pane in your tab)", json!({})),
+            }
+            let blocks = if target == "all" { panes.clone() } else { vec![] };
+            (
+                "reset",
+                json!({ "agent": agent, "target": target, "block": (target == "pane").then_some(block), "blocks": blocks, "chrome": body.get("chrome").and_then(Value::as_bool).unwrap_or(false) }),
+            )
+        }
+        _ => ("undo", json!({ "agent": agent, "token": body.get("token") })),
+    };
+
+    if write {
+        let now = Instant::now();
+        let mut log = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(retry_ms) = take_write(log.get_or_insert_with(HashMap::new), slug, now, WRITES_PER_MINUTE) {
+            return refuse("rate_limited", format!("at most {WRITES_PER_MINUTE} zoom changes a minute: wait and try again"), json!({ "retry_after_ms": retry_ms }));
+        }
+    }
+    tracing::info!(agent_id = %slug, block_id = %own_id, action, "[zoom] agent zoom call");
+    let mut answer = match super::ui_handlers::proxy_value(state, "zoom_op", json!({ "block_id": own_id, "op": op, "args": args }), Duration::from_secs(10)).await {
+        Ok(v) => v,
+        Err((_, e)) => return refuse("window_unreachable", format!("the window that holds your pane did not answer: {e}"), json!({})),
+    };
+    if action == "get" {
+        if let Some(a) = answer.as_object_mut() {
+            a.insert("tab".into(), json!({ "id": tab, "own_pane": own_id }));
+        }
+    }
+    Json(answer).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thirty_first_write_in_a_minute_waits_for_the_first_to_age() {
+        let mut log = HashMap::new();
+        let t0 = Instant::now();
+        for i in 0..WRITES_PER_MINUTE {
+            assert!(take_write(&mut log, "opaz", t0 + Duration::from_millis(i as u64), WRITES_PER_MINUTE).is_ok());
+        }
+        let retry = take_write(&mut log, "opaz", t0 + Duration::from_secs(10), WRITES_PER_MINUTE).unwrap_err();
+        assert!((49_000..=50_100).contains(&retry), "{retry}");
+        assert!(take_write(&mut log, "loap", t0, WRITES_PER_MINUTE).is_ok(), "each agent has its own limit");
+        assert!(take_write(&mut log, "opaz", t0 + Duration::from_secs(61), WRITES_PER_MINUTE).is_ok(), "a minute later it is free");
+    }
+
+    fn store_with_pin() -> Store {
+        let store = Store::open_in_memory().unwrap();
+        for (id, blocks) in [("t1", vec!["a"]), ("t2", vec!["b"]), ("shelf", vec!["p"])] {
+            let mut t = Tab { oid: id.into(), blockids: blocks.into_iter().map(String::from).collect(), ..Default::default() };
+            store.insert(&mut t).unwrap();
+        }
+        let mut ws = Workspace { oid: "ws".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pinshelftabid: "shelf".into(), ..Default::default() };
+        store.insert(&mut ws).unwrap();
+        store
+    }
+
+    #[test]
+    fn a_tab_is_its_panes_and_the_windows_pinned_panes() {
+        let store = store_with_pin();
+        assert_eq!(tab_panes(&store, "t1"), ("t1".to_string(), vec!["a".to_string(), "p".to_string()]));
+        assert_eq!(tab_panes(&store, "t2").1, vec!["b".to_string(), "p".to_string()]);
+    }
+
+    #[test]
+    fn a_pinned_pane_is_in_the_tab_that_is_showing() {
+        let store = store_with_pin();
+        let (tab, panes) = tab_panes(&store, "shelf");
+        assert_eq!(tab, "t2");
+        assert_eq!(panes, vec!["b".to_string(), "p".to_string()], "the tab showing, and the pinned panes once");
+    }
+
+    #[test]
+    fn a_pane_of_another_tab_is_not_in_the_callers() {
+        let store = store_with_pin();
+        assert!(!tab_panes(&store, "t1").1.iter().any(|p| p == "b"));
+    }
+}

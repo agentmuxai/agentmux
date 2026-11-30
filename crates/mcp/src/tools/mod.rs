@@ -59,6 +59,7 @@ mod vault_tool;
 mod widget_tool;
 mod widgets;
 mod work;
+mod zoom_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -310,7 +311,8 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         desktop,
         sensitive_tool,
         drone_tool,
-        google_tool
+        google_tool,
+        zoom_tool
     );
     if let Some((_, instead)) = REPLACED.iter().find(|(old, _)| *old == name) {
         anyhow::bail!("{name} was replaced: use {instead}");
@@ -344,6 +346,7 @@ mod tests {
         ("ui_tool", include_str!("ui_tool.rs")),
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
+        ("zoom_tool", include_str!("zoom_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are
