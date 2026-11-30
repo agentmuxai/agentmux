@@ -5,7 +5,7 @@
 // pane-selection focus path consults before moving the caret.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { holdPaneFocus } from "@/app/deeplinks/link-focus";
+import { holdPaneFocus } from "@/util/link-focus";
 import { eventBelongsToBlock, eventBelongsToPaneOf, focusOnOpen, focusWhenRendered, isEditableTarget, userCaretInBlock } from "./focusutil";
 
 function mountBlock(blockId: string, inner: string): HTMLElement {

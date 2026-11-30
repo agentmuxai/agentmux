@@ -19,7 +19,7 @@ Many panes put the caret in a field when they open or are focused: a filter, a s
 - The focus manager (`store/focusManager.ts`) gives a pane focus through `giveBlockFocus` and its target, in order: the view's `giveFocus()`; else the first visible `[data-pane-focus]` element; else the block's hidden input. `FilterInput` sets `data-pane-focus` by default, so a pane with a filter and no `giveFocus` focuses its filter. Coming back to a pane selects the filter's text.
 - A view may also ask on mount (`focusManager.claimFocusOnMount`), and a form field may focus itself when it renders (`autofocus`, which `TextInput` turns into `focusOnOpen`, and `focusWhenRendered`).
 - A person's open goes through the window's open-or-focus, which focuses the pane. An agent's open writes the place to the pane and shows it without focus.
-- The first build of the deep links framework gave a person's open of a Settings row or a Vault entry focus on the place (G13: `deeplink:focus`), with a 1.5 s guard against the pane's late focus. The Vault fix (#48887) added the first part of this facility: a place a link marks holds its pane's default focus for the 3 s of its mark, and the focus manager asks it first (`deeplinks/link-focus.ts`).
+- The first build of the deep links framework gave a person's open of a Settings row or a Vault entry focus on the place (G13: `deeplink:focus`), with a 1.5 s guard against the pane's late focus. The Vault fix (#48887) added the first part of this facility: a place a link marks holds its pane's default focus for the 3 s of its mark, and the focus manager asks it first (`util/link-focus.ts`).
 
 ### 2.2 The audit
 
@@ -50,7 +50,7 @@ Views a later build adds (agent, terminal, browser, widgets) have their own focu
 - **F4. Every on-open focus asks the claim.** `giveBlockFocus`, `claimFocusOnMount`, `focusOnOpen` and `focusWhenRendered` (and so every `autofocus`) do nothing to a field of a pane with a live claim unless that field is the claim's place. No other code in a view focuses a field when it opens (F7).
 - **F5. A link's place may be missing** (§8 of the framework spec): the view releases the claim, says why in its own notice, and the pane's default focus is as before.
 - **F6. The person's own act ends it.** Any key ends every claim at once, and so does a press on a control (a field, a button, a link, anything focusable); a click into the filter then focuses the filter as always. A press on a pane's header or empty space only selects the pane: the claim stays, and the pane's focus goes to the place.
-- **F7. One place to change it.** The claim is in `deeplinks/link-focus.ts`; the focus manager and the two focus helpers are its only readers; the resolver and `markPlace` are its only writers.
+- **F7. One place to change it.** The claim is in `util/link-focus.ts`; the focus manager and the two focus helpers are its only readers; the resolver and `markPlace` are its only writers.
 
 ### 3.2 With the rule that a link never takes the person's caret
 

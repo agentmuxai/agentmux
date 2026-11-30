@@ -28,7 +28,7 @@ import type {
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
 import { destinationLabel, deepLinkView } from "./registry";
 import { DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
-import { claimPaneFocus } from "./link-focus";
+import { claimPaneFocus } from "@/util/link-focus";
 
 /** What a pane is, for the replace rules (R5). */
 export interface PaneFacts {

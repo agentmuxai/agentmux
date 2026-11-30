@@ -38,7 +38,7 @@ import {
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
-import { releasePaneFocus } from "@/app/deeplinks/link-focus";
+import { releasePaneFocus } from "@/util/link-focus";
 import { markPlace } from "@/app/deeplinks/place-mark";
 
 /** What may ask the person while they use the Vault, said before it does. */

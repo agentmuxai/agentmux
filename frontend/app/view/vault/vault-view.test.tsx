@@ -27,7 +27,7 @@ const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
 import { setPlatform } from "@/util/platformutil";
-import { focusHeldPlace } from "@/app/deeplinks/link-focus";
+import { focusHeldPlace } from "@/util/link-focus";
 import { VaultViewModel } from "./vault-model";
 import { VaultView } from "./vault-view";
 

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0s
 
 import * as util from "./util";
-import { focusClaimedAway } from "@/app/deeplinks/link-focus";
+import { focusClaimedAway } from "./link-focus";
 
 function findBlockId(element: HTMLElement): string | null {
     let current: HTMLElement = element;

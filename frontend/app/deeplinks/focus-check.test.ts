@@ -15,7 +15,7 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 /** The facility, and the helpers that ask it. */
-const FACILITY = ["app/deeplinks/link-focus.ts", "app/deeplinks/place-mark.ts", "app/store/focusManager.ts"];
+const FACILITY = ["util/link-focus.ts", "app/deeplinks/place-mark.ts", "app/store/focusManager.ts"];
 
 /** Raw on-open `.focus(` calls today, by file (most are menus, modals and inline inputs a click opens). */
 const TODAY: Record<string, number> = {

@@ -14,7 +14,7 @@ import { caretInEditableOutsidePanes, focusedBlockId, userCaretInBlock } from "@
 import { userInThisWindow } from "@/app/store/input-owner";
 import { onPaneOverlayReleased, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/index";
-import { focusHeldPlace } from "@/app/deeplinks/link-focus";
+import { focusHeldPlace } from "@/util/link-focus";
 
 /**
  * How many animation frames `giveBlockFocus` keeps trying a pane whose input
@@ -151,7 +151,7 @@ class FocusManager {
         // A pane that finishes mounting after the user already clicked into
         // one of its inputs must not take the caret back.
         if (userCaretInBlock(blockId)) return;
-        // A place a link just opened in the pane outranks the pane's own first field (deeplinks/link-focus.ts).
+        // A place a link just opened in the pane outranks the pane's own first field (util/link-focus.ts).
         if (focusHeldPlace(blockId)) {
             cancelFocusRetry();
             return;
@@ -202,7 +202,7 @@ function selectedBlockId(model?: LayoutModelLike): string | undefined {
 }
 
 /**
- * The block's focus target, in order: a place a link just opened in it (deeplinks/link-focus.ts); the view's
+ * The block's focus target, in order: a place a link just opened in it (util/link-focus.ts); the view's
  * `giveFocus()`; else the first
  * visible element in the block marked `data-pane-focus` (a pane's main text
  * input, for views without a `giveFocus` of their own). True when one took it.

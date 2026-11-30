@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { PanePlan } from "./destination-meta";
-import { focusHeldPlace, releasePaneFocus } from "./link-focus";
+import { focusHeldPlace, releasePaneFocus } from "@/util/link-focus";
 import { DEEPLINKS, deepLinkView } from "./registry";
 import {
     AGENT_PANES_PER_TAB,

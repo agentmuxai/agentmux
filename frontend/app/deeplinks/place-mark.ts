@@ -8,7 +8,7 @@
  * pane's default focus while marked (link-focus.ts), so a pane focusing its filter late does not take the caret from it.
  */
 
-import { holdPaneFocus } from "./link-focus";
+import { holdPaneFocus } from "@/util/link-focus";
 import "./place-mark.scss";
 
 const PLACE_MARK_MS = 3000;

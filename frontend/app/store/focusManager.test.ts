@@ -84,7 +84,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
 import { FOCUS_RETRY_FRAMES, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
-import { holdPaneFocus } from "@/app/deeplinks/link-focus";
+import { holdPaneFocus } from "@/util/link-focus";
 
 describe("focusManager", () => {
     beforeEach(() => {
