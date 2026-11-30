@@ -21,6 +21,8 @@ import "@/app/element/shiki-themed.scss";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js";
 import { highlightDoc, type CodeToken } from "../preview-text/highlight";
+import { applyInSlices, sliceEnds } from "../preview-text/token-slices";
+import { userIsInteracting } from "../stream-scheduler";
 import type { PreviewDoc, PreviewLine, PreviewMode } from "../preview-text/types";
 import { OutputHiddenMarker } from "./OutputHiddenMarker";
 
@@ -46,14 +48,19 @@ interface PreviewLinesProps {
 
 export function PreviewLines(props: PreviewLinesProps): JSX.Element {
     const [tokens, setTokens] = createSignal<(CodeToken[] | null)[] | null>(null);
+    // How many lines, from the top, show their colours: they arrive a slice of lines a frame (token-slices.ts).
+    const [coloured, setColoured] = createSignal(0);
     createEffect(() => {
         const doc = props.doc;
         setTokens(null);
+        setColoured(0);
         if (doc.kind !== "code" && doc.kind !== "diff") return;
         let cancelled = false;
         onCleanup(() => (cancelled = true));
         void highlightDoc(doc).then((t) => {
-            if (!cancelled) setTokens(t);
+            if (cancelled) return;
+            setTokens(t);
+            if (t) applyInSlices(sliceEnds(t), setColoured, (step) => requestAnimationFrame(step), () => cancelled, userIsInteracting);
         });
     });
 
@@ -99,7 +106,7 @@ export function PreviewLines(props: PreviewLinesProps): JSX.Element {
                                 </span>
                             </Show>
                             <span class="agent-preview-text">
-                                <LineText line={line()} tokens={tokens()?.[i] ?? null} linkify={props.linkify} />
+                                <LineText line={line()} tokens={i < coloured() ? (tokens()?.[i] ?? null) : null} linkify={props.linkify} />
                             </span>
                         </div>
                     )}
