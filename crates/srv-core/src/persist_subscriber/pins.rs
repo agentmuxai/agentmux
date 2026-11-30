@@ -26,6 +26,20 @@ fn store_pins(mstore: &Store, workspace_id: &str, shelf_tab_id: Option<&str>, pi
     Ok(())
 }
 
+/// The shelf's tab row and layout row, made when missing. The shelf is in no workspace's `tabids`.
+pub(super) fn ensure_shelf(mstore: &Store, shelf_tab_id: &str, shelf_name: &str) -> Result<(), Box<dyn std::error::Error>> {
+    mstore.with_tx(|tx| {
+        if tx.get::<Tab>(shelf_tab_id)?.is_none() {
+            let mut layout = PersistedLayoutState { oid: uuid::Uuid::new_v4().to_string(), rootnode: None, ..Default::default() };
+            tx.insert(&mut layout)?;
+            let mut tab = Tab { oid: shelf_tab_id.to_string(), name: shelf_name.to_string(), layoutstate: layout.oid.clone(), ..Default::default() };
+            tx.insert(&mut tab)?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 /// Apply a pin event (`BlockPinned`, `BlockUnpinned`, `PinsChanged`); any other event is a no-op.
 pub(super) fn apply(mstore: &Store, event: &Event) -> Result<(), Box<dyn std::error::Error>> {
     match event {
@@ -51,15 +65,7 @@ fn apply_block_pinned(
     shelf_name: &str,
     pins: &[PinRecord],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    mstore.with_tx(|tx| {
-        if tx.get::<Tab>(shelf_tab_id)?.is_none() {
-            let mut layout = PersistedLayoutState { oid: uuid::Uuid::new_v4().to_string(), rootnode: None, ..Default::default() };
-            tx.insert(&mut layout)?;
-            let mut tab = Tab { oid: shelf_tab_id.to_string(), name: shelf_name.to_string(), layoutstate: layout.oid.clone(), ..Default::default() };
-            tx.insert(&mut tab)?;
-        }
-        Ok(())
-    })?;
+    ensure_shelf(mstore, shelf_tab_id, shelf_name)?;
     store_pins(mstore, workspace_id, Some(shelf_tab_id), pins)?;
     super::apply_block_moved(mstore, block_id, src_tab_id, shelf_tab_id, u32::MAX)
 }

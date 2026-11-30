@@ -216,4 +216,12 @@ Each with a recommendation.
 - Hoisting views to avoid the remount at pin time (D4).
 - Reordering tabs, document-tab pinning and pinned window tabs (a separate, existing feature).
 
+## 14. Decisions taken in the build
+
+The operator approved the spec and left every numbered decision to the recommendation. Building it showed one place where the recommendation does not fit the layout engine; this is what was done instead (2026-11-30).
+
+- **One pin band per window, up to three panes in it (replaces the 2-per-edge, 3-total limit of 5.2).** The pinned panes are drawn by the layout engine from the shelf tab's own layout tree, the way a tab's panes are, so they keep every pane control (header, close, magnify, resize). One tree is one rectangle, so the pins share one band on one edge: the first pin names the edge and the thickness, and a pane pinned after it joins the band (stacked down a left or right band, side by side along a top or bottom band). The band still takes at most half of the content area along its axis. A pin on a second edge needs a second layout and is left for later.
+- **`SetPin` moves or resizes the whole band** (the edge and size apply to every pinned pane).
+- **A pinned pane that is closed or parked loses its pin;** the tab commands (`MoveBlock`) refuse a pinned pane, which moves only with the pin commands. Floating a pinned pane (5.4, 6 h) unpins it first.
+
 Agent: Jory@narko

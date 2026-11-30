@@ -3,14 +3,14 @@
 
 //! A pane pinned to its window: it stays on screen, on one edge of the window's content area, in every window tab
 //! (`docs/specs/SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md`). The workspace holds the list; the pane's block lives in the
-//! workspace's hidden pin shelf tab, so it keeps a tab like every other block.
+//! workspace's hidden pin shelf tab, so it keeps a tab like every other block. A window has one pin band, on one
+//! edge, and the pinned panes are laid out in it like the panes of a tab: the first pin names the edge and the
+//! thickness, and the panes pinned after it join the band.
 
 use serde::{Deserialize, Serialize};
 
 /// Most panes pinned to one window.
 pub const MAX_PINS: usize = 3;
-/// Most panes pinned to one edge.
-pub const MAX_PINS_PER_EDGE: usize = 2;
 /// The most of the content area the pinned bands take along one axis: the left and right bands together, the top and
 /// bottom bands together.
 pub const MAX_PIN_AXIS_FRACTION: f64 = 0.5;
@@ -72,9 +72,6 @@ pub fn refuse_pin(pins: &[PinRecord], pin: &PinRecord) -> Option<&'static str> {
     if pins.len() >= MAX_PINS {
         return Some("No room to pin here: unpin another pane first.");
     }
-    if pins.iter().filter(|p| p.edge == pin.edge).count() >= MAX_PINS_PER_EDGE {
-        return Some("No room to pin here: unpin another pane first.");
-    }
     let mut next = pins.to_vec();
     next.push(pin.clone());
     axis_over_limit(&next)
@@ -113,12 +110,11 @@ mod tests {
     }
 
     #[test]
-    fn three_pins_at_most_and_two_on_an_edge() {
+    fn three_pins_at_most() {
         let mut pins = vec![pin("a", PinEdge::Left, 0.2), pin("b", PinEdge::Left, 0.2)];
-        assert!(refuse_pin(&pins, &pin("c", PinEdge::Left, 0.2)).is_some(), "a third on one edge");
-        assert!(refuse_pin(&pins, &pin("c", PinEdge::Top, 0.2)).is_none());
-        pins.push(pin("c", PinEdge::Top, 0.2));
-        assert!(refuse_pin(&pins, &pin("d", PinEdge::Bottom, 0.1)).is_some(), "a fourth pin");
+        assert!(refuse_pin(&pins, &pin("c", PinEdge::Left, 0.2)).is_none());
+        pins.push(pin("c", PinEdge::Left, 0.2));
+        assert!(refuse_pin(&pins, &pin("d", PinEdge::Left, 0.2)).is_some(), "a fourth pin");
     }
 
     #[test]

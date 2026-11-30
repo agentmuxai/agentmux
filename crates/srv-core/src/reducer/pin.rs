@@ -4,10 +4,11 @@
 //! Pinning a pane to its window (`docs/specs/SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md` §4, §5.4). A pinned pane's
 //! block lives in the workspace's pin shelf tab, a tab that is in `state.tabs` and never in the workspace's
 //! `tab_ids`, so it is never in the tab strip and nothing that walks `tab_ids` can close or reorder it. The
-//! workspace's `pins` list says where each one sits.
+//! workspace's `pins` list says where the band sits. The window has one pin band, on one edge: the first pin names
+//! the edge and the thickness, and a pane pinned after it joins the band (the edge and size it names are ignored).
 
 use agentmux_common::ipc::Event;
-use agentmux_common::pin::{axis_over_limit, clamp_size, next_order, refuse_pin};
+use agentmux_common::pin::{axis_over_limit, band_size, clamp_size, next_order, refuse_pin};
 use agentmux_common::{PinEdge, PinRecord};
 
 use crate::state::{State, TabRecord};
@@ -16,6 +17,24 @@ use super::invalid_command;
 
 /// The name the shelf tab is stored under. It is never shown.
 const SHELF_NAME: &str = "Pinned panes";
+
+/// Whether `tab_id` is a workspace's pin shelf.
+pub(super) fn is_shelf(state: &State, tab_id: &str) -> bool {
+    state.workspaces.values().any(|w| w.pin_shelf_tab_id.as_deref() == Some(tab_id))
+}
+
+/// A block left the shelf `tab_id` for good (closed, or parked): its pin goes, and the event says so. Nothing when
+/// `tab_id` is no shelf or the block had no pin.
+pub(super) fn forget_pin(state: &mut State, tab_id: &str, block_id: &str) -> Option<Event> {
+    let (workspace_id, workspace) = state
+        .workspaces
+        .iter_mut()
+        .find(|(_, w)| w.pin_shelf_tab_id.as_deref() == Some(tab_id) && w.pins.iter().any(|p| p.block_id == block_id))?;
+    workspace.pins.retain(|p| p.block_id != block_id);
+    let (workspace_id, pins) = (workspace_id.clone(), workspace.pins.clone());
+    let version = state.bump_version();
+    Some(Event::PinsChanged { workspace_id, pins, version })
+}
 
 /// Run a pin command (`PinBlock`, `UnpinBlock` or `SetPin`); any other command is refused.
 pub(super) fn handle(state: &mut State, ctx: &super::Ctx, cmd: agentmux_common::ipc::Command) -> Vec<Event> {
@@ -57,7 +76,12 @@ pub(super) fn handle_pin_block(
         }
         Some(_) => {}
     }
-    let pin = PinRecord { block_id: block_id.clone(), edge, size: clamp_size(size), order: next_order(&workspace.pins, edge) };
+    // A band that exists decides the edge and the thickness.
+    let (edge, size) = match workspace.pins.first() {
+        Some(first) => (first.edge, band_size(&workspace.pins, first.edge)),
+        None => (edge, clamp_size(size)),
+    };
+    let pin = PinRecord { block_id: block_id.clone(), edge, size, order: next_order(&workspace.pins, edge) };
     if let Some(reason) = refuse_pin(&workspace.pins, &pin) {
         return invalid_command(state, format!("PinBlock: {reason}"));
     }
@@ -126,28 +150,20 @@ pub(super) fn handle_unpin_block(state: &mut State, workspace_id: String, block_
     vec![Event::BlockUnpinned { workspace_id, block_id, shelf_tab_id, dst_tab_id, dst_index: at as u32, pins, version }]
 }
 
-/// Move a pin to `edge` and/or change its thickness. Refused when it would pass the limits; a change to nothing is a
+/// Move the pin band to `edge` and/or change its thickness (`block_id` names a pane in it). A change to nothing is a
 /// no-op.
 pub(super) fn handle_set_pin(state: &mut State, workspace_id: String, block_id: String, edge: PinEdge, size: f64) -> Vec<Event> {
     let Some(workspace) = state.workspaces.get(&workspace_id) else {
         return invalid_command(state, format!("SetPin: workspace not found: {workspace_id}"));
     };
-    let Some(current) = workspace.pins.iter().find(|p| p.block_id == block_id).cloned() else {
+    if !workspace.pins.iter().any(|p| p.block_id == block_id) {
         return invalid_command(state, format!("SetPin: that pane is not pinned: {block_id}"));
-    };
-    let mut pins = workspace.pins.clone();
+    }
     let size = clamp_size(size);
-    let others: Vec<PinRecord> = pins.iter().filter(|p| p.block_id != block_id).cloned().collect();
-    let order = if edge == current.edge { current.order } else { next_order(&others, edge) };
-    if edge != current.edge && others.iter().filter(|p| p.edge == edge).count() >= agentmux_common::pin::MAX_PINS_PER_EDGE {
-        return invalid_command(state, "SetPin: No room to pin here: unpin another pane first.");
-    }
-    let moved = PinRecord { block_id: block_id.clone(), edge, size, order };
-    if moved == current {
+    let mut pins = workspace.pins.clone();
+    pins.iter_mut().for_each(|p| (p.edge, p.size) = (edge, size));
+    if pins == workspace.pins {
         return Vec::new();
-    }
-    if let Some(p) = pins.iter_mut().find(|p| p.block_id == block_id) {
-        *p = moved;
     }
     if let Some(reason) = axis_over_limit(&pins) {
         return invalid_command(state, format!("SetPin: {reason}"));
@@ -222,15 +238,24 @@ mod tests {
     }
 
     #[test]
-    fn a_pane_is_pinned_once_and_the_limits_hold() {
+    fn a_pane_is_pinned_once_and_a_band_holds_three() {
         let mut state = seeded();
         pin(&mut state, "a", "t1", PinEdge::Left, 0.3, "shelf");
         assert!(matches!(pin(&mut state, "a", "t1", PinEdge::Top, 0.2, "x").as_slice(), [Event::Error { .. }]), "its block is in the shelf now");
-        assert!(matches!(pin(&mut state, "b", "t1", PinEdge::Right, 0.3, "x").as_slice(), [Event::Error { .. }]), "0.3 + 0.3 is over half the width");
-        assert_eq!(state.blocks["b"].tab_id, "t1", "a refusal changes nothing");
-        assert!(matches!(pin(&mut state, "b", "t1", PinEdge::Right, 0.2, "x").as_slice(), [Event::BlockPinned { .. }]));
+        assert!(matches!(pin(&mut state, "b", "t1", PinEdge::Top, 0.2, "x").as_slice(), [Event::BlockPinned { .. }]));
         assert!(matches!(pin(&mut state, "c", "t1", PinEdge::Top, 0.2, "x").as_slice(), [Event::BlockPinned { .. }]));
-        assert!(matches!(pin(&mut state, "d", "t2", PinEdge::Bottom, 0.1, "x").as_slice(), [Event::Error { .. }]), "a fourth pin");
+        assert!(matches!(pin(&mut state, "d", "t2", PinEdge::Top, 0.2, "x").as_slice(), [Event::Error { .. }]), "a fourth pin");
+        assert_eq!(state.blocks["d"].tab_id, "t2", "a refusal changes nothing");
+    }
+
+    #[test]
+    fn a_pane_pinned_later_joins_the_band_whatever_edge_it_names() {
+        let mut state = seeded();
+        pin(&mut state, "a", "t1", PinEdge::Left, 0.3, "shelf");
+        let events = pin(&mut state, "b", "t1", PinEdge::Bottom, 0.1, "x");
+        let [Event::BlockPinned { pins, .. }] = events.as_slice() else { panic!("{events:?}") };
+        assert_eq!(pins.iter().map(|p| (p.edge, p.size)).collect::<Vec<_>>(), vec![(PinEdge::Left, 0.3), (PinEdge::Left, 0.3)]);
+        assert_eq!(pins[1].order, 1);
     }
 
     #[test]
@@ -273,17 +298,52 @@ mod tests {
     }
 
     #[test]
-    fn set_pin_moves_and_resizes_within_the_limits() {
+    fn set_pin_moves_and_resizes_the_whole_band() {
         let mut state = seeded();
         pin(&mut state, "a", "t1", PinEdge::Left, 0.2, "shelf");
-        pin(&mut state, "b", "t1", PinEdge::Right, 0.2, "x");
+        pin(&mut state, "b", "t1", PinEdge::Left, 0.2, "x");
         let set = |state: &mut State, block: &str, edge, size| {
             update(state, Command::SetPin { workspace_id: "w".into(), block_id: block.into(), edge, size }, &ctx(1))
         };
-        assert!(matches!(set(&mut state, "a", PinEdge::Left, 0.35).as_slice(), [Event::Error { .. }]), "0.35 + 0.2 is over half");
         assert!(matches!(set(&mut state, "a", PinEdge::Left, 0.2).as_slice(), []), "no change");
-        assert!(matches!(set(&mut state, "a", PinEdge::Top, 0.4).as_slice(), [Event::PinsChanged { .. }]), "a row is another axis");
-        assert_eq!(state.workspaces["w"].pins.iter().find(|p| p.block_id == "a").map(|p| (p.edge, p.order)), Some((PinEdge::Top, 0)));
+        assert!(matches!(set(&mut state, "gone", PinEdge::Top, 0.4).as_slice(), [Event::Error { .. }]), "not pinned");
+        assert!(matches!(set(&mut state, "a", PinEdge::Top, 0.4).as_slice(), [Event::PinsChanged { .. }]));
+        let pins = &state.workspaces["w"].pins;
+        assert!(pins.iter().all(|p| (p.edge, p.size) == (PinEdge::Top, 0.4)), "both panes follow the band");
+        assert_eq!(pins.iter().map(|p| p.order).collect::<Vec<_>>(), vec![0, 1]);
+        set(&mut state, "b", PinEdge::Top, 0.9);
+        assert!(state.workspaces["w"].pins.iter().all(|p| p.size == 0.5), "the band is never thicker than half");
+    }
+
+    #[test]
+    fn closing_or_parking_a_pinned_pane_takes_its_pin_with_it() {
+        for park in [false, true] {
+            let mut state = seeded();
+            pin(&mut state, "a", "t1", PinEdge::Left, 0.3, "shelf");
+            pin(&mut state, "b", "t1", PinEdge::Left, 0.3, "x");
+            let cmd = if park {
+                Command::ParkBlock { tab_id: "shelf".into(), block_id: "a".into() }
+            } else {
+                Command::DeleteBlock { tab_id: "shelf".into(), block_id: "a".into() }
+            };
+            let events = update(&mut state, cmd, &ctx(1));
+            let Some(Event::PinsChanged { pins, .. }) = events.last() else { panic!("{events:?}") };
+            assert_eq!(pins.iter().map(|p| p.block_id.as_str()).collect::<Vec<_>>(), vec!["b"], "park={park}");
+            assert_eq!(state.workspaces["w"].pins.len(), 1);
+            // The freed room can be used.
+            assert!(matches!(pin(&mut state, "c", "t1", PinEdge::Left, 0.3, "x").as_slice(), [Event::BlockPinned { .. }]));
+        }
+    }
+
+    #[test]
+    fn a_pinned_pane_does_not_move_by_the_tab_commands() {
+        let mut state = seeded();
+        pin(&mut state, "a", "t1", PinEdge::Left, 0.3, "shelf");
+        let out = update(&mut state, Command::MoveBlock { block_id: "a".into(), src_tab_id: "shelf".into(), dst_tab_id: "t2".into(), dst_index: 0 }, &ctx(1));
+        assert!(matches!(out.as_slice(), [Event::Error { .. }]));
+        let into = update(&mut state, Command::MoveBlock { block_id: "d".into(), src_tab_id: "t2".into(), dst_tab_id: "shelf".into(), dst_index: 0 }, &ctx(1));
+        assert!(matches!(into.as_slice(), [Event::Error { .. }]), "nor into the shelf");
+        assert_eq!(state.blocks["a"].tab_id, "shelf");
     }
 
     #[test]
