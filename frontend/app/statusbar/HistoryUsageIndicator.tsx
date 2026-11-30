@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * HistoryUsageIndicator: the compacted conversation history on this machine (the shared
- * pane-history store; the CLI's own session files, archives and the audit trail are not in it),
- * in the status bar just left of the token count. Clicking opens the HistoryUsagePopover with
- * the stores that are and are not in the number.
+ * HistoryUsageIndicator: the conversation history on this machine (the shared conversation-history store; the CLI's
+ * own session files, archives and the audit trail are not in it), in the status bar just left of the token count.
+ * Clicking opens the HistoryUsagePopover with the total and what it is made of.
  */
 
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
