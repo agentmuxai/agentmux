@@ -9,6 +9,7 @@ import { Select } from "@/app/element/ui";
 import { Show, type JSX } from "solid-js";
 
 import { settingsAtom } from "@/app/store/global";
+import { soundsOnFor } from "@/app/notification/sound/sound-master";
 import { SectionHeader, set, SettingRow, SliderControl, ToggleControl } from "../settings-controls";
 import { DEFAULT_MASTER_VOLUME, DEFAULT_TOOLTONES_VOLUME } from "@/app/notification/sound/sound-defaults";
 import { SOUNDS_SETTINGS } from "./sounds-settings-index";
@@ -90,7 +91,7 @@ function EventSounds(): JSX.Element {
 
 /** The master switch for notification sounds, and what it governs: volume, suppression while focused, the flash and one sound per event. */
 export function NotificationSoundsGroup(): JSX.Element {
-    const soundsEnabled = () => s()["notify:sounds:enabled"] !== false;
+    const soundsEnabled = () => soundsOnFor(s()["notify:sounds:enabled"]);
     return (
         <>
             <SettingRow

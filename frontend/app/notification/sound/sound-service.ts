@@ -41,6 +41,7 @@ import { TOOL_TONE_COALESCE_MS, ToolTonesPlayer } from "./tool-tones-player";
 import { WAITING_LOOP_MS, WaitingTonePlayer } from "./waiting-tone-player";
 import { APP_KEY_PREFIX } from "@/app/notification/waiting-keys";
 import { playShutdownTone } from "./shutdown-tone";
+import { soundsOn } from "./sound-master";
 import {
     DEFAULT_MASTER_VOLUME,
     DEFAULT_TOOLTONES_VOLUME,
@@ -90,7 +91,7 @@ function busSound(ev: SoundEvent): SoundDef | null {
 
 /** Whether sounds are on. The audio device is opened for nothing else, so it is never opened with this off. */
 function soundsEnabled(): boolean {
-    return getSettingsKeyAtom("notify:sounds:enabled")() !== false;
+    return soundsOn();
 }
 
 /** Why the device was opened, for the one `[perf]` line that says what it cost. */
@@ -215,9 +216,9 @@ function bindVolumeEffects(): void {
  */
 function bindWaitingOffEffect(): void {
     createEffect(() => {
-        const masterEnabled = getSettingsKeyAtom("notify:sounds:enabled")();
+        const masterOn = soundsOn();
         const perEventEnabled = getSettingsKeyAtom("notify:sound:agent.waiting.for.input")();
-        if (masterEnabled === false || perEventEnabled === false) {
+        if (!masterOn || perEventEnabled === false) {
             for (const blockId of [...waitingTones.keys()]) {
                 stopWaiting(blockId);
             }
@@ -409,7 +410,7 @@ function mapAgentPaneEvent(blockId: string, event: AgentPaneEvent): void {
 
 function startWaiting(blockId: string): void {
     if (replayMode) return;
-    if (getSettingsKeyAtom("notify:sounds:enabled")() === false) return;
+    if (!soundsOn()) return;
     if (getSettingsKeyAtom("notify:sound:agent.waiting.for.input")() === false) return;
 
     // Always create and register the player, even if the pane is currently
@@ -483,7 +484,7 @@ function stopWaitingFlash(blockId: string): void {
  */
 export function playShutdownPendingTone(): boolean {
     if (replayMode) return false;
-    if (getSettingsKeyAtom("notify:sounds:enabled")() === false) return false;
+    if (!soundsOn()) return false;
     if (getSettingsKeyAtom("notify:sound:agent.shutdown.pending")() === false) return false;
     const ctx = player.getAudioContext();
     const master = player.getMasterGain();
@@ -519,7 +520,7 @@ function stopWaiting(blockId: string): void {
 function playToolToneIfAllowed(blockId: string, tool: string): void {
     if (replayMode) return;
     // v1 master kill-switch silences tool tones too (shared chain).
-    if (getSettingsKeyAtom("notify:sounds:enabled")() === false) return;
+    if (!soundsOn()) return;
     // Tool-tones enable; absence = default on.
     if (getSettingsKeyAtom("notify:tooltones:enabled")() === false) return;
     const scope = getSettingsKeyAtom("notify:tooltones:scope")() ?? "all";
@@ -581,8 +582,7 @@ function nowMs(): number {
 }
 
 function shouldPlay(ev: SoundEvent, windowFocused: () => boolean): boolean {
-    const master = getSettingsKeyAtom("notify:sounds:enabled")();
-    if (master === false) return false;
+    if (!soundsOn()) return false;
     const def = SOUNDS[ev.id];
     if (!def) return false;
     const perEvent = getSettingsKeyAtom(def.settingKey)();
