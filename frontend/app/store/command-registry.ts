@@ -28,6 +28,7 @@ import { userInThisWindow } from "@/app/store/input-owner";
 import { openConnectors, openMemory } from "@/app/store/section-panes";
 import { runViewAction } from "@/app/store/view-actions";
 import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { openKeyboardSettings } from "@/app/store/keyboard-focus-request";
 import { toggleStatusBar } from "@/app/statusbar/status-bar-visibility";
 import { devModeOn, toggleDevMode } from "@/app/store/dev-mode";
@@ -705,7 +706,7 @@ function registerAppCommands(): void {
         category: "App",
         icon: "cog",
         keywords: "preferences options configure",
-        execute: () => fireAndForget(() => openOrFocusPaneByView("settings")),
+        execute: () => fireAndForget(() => openViewForPerson("settings", "palette")),
     });
     commandRegistry.register({
         id: "settings:keyboard",
@@ -721,7 +722,7 @@ function registerAppCommands(): void {
         category: "Open",
         icon: "wrench",
         keywords: "cli install node npm git docker providers",
-        execute: () => fireAndForget(() => openOrFocusPaneByView("toolchain")),
+        execute: () => fireAndForget(() => openViewForPerson("toolchain", "palette")),
     });
     commandRegistry.register({
         id: "help:docs",

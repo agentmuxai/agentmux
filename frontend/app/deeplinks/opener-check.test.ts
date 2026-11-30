@@ -20,17 +20,12 @@ const FRAMEWORK = ["app/deeplinks/", "app/store/block-component-registry.ts", "a
 
 /** Today's openers outside the framework, by file: [calls of `openOrFocusPane(Id)ByView`, hand-written section keys]. */
 const TODAY: Record<string, [number, number]> = {
-    "app/statusbar/summary-go.ts": [3, 0],
-    "app/statusbar/SummaryStatus.tsx": [1, 0],
-    "app/store/command-registry.ts": [3, 2],
+    "app/store/command-registry.ts": [1, 2],
     "app/store/keyboard-focus-request.ts": [1, 1],
-    "app/store/keymodel.ts": [2, 0],
     "app/store/palette-open-pane.ts": [1, 0],
     "app/view/audit/open-audit.ts": [2, 0],
-    "app/view/browser/browser-view.tsx": [1, 0],
     "app/view/drone/open-drone.ts": [1, 0],
     "app/view/vault/open-vault.ts": [1, 0],
-    "app/view/vault/vault-activity.tsx": [1, 0],
     "app/view/warden/open-warden.ts": [1, 0],
     "app/window/action-widgets-config.ts": [1, 0],
 };

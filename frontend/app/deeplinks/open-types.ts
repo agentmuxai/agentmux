@@ -18,11 +18,14 @@ export type OpenTarget =
     | { kind: "tab"; tabId?: string }
     | { kind: "window"; windowId?: string };
 
+/** How a person asked: a click, a key, the palette, a toast or a notice. */
+export type PersonVia = "click" | "keyboard" | "palette" | "toast" | "notice";
+
 /** Who asked, which decides the rules the executor applies (G3, G4, G9). srv's guard has already applied an
  *  agent's limits before an `agent` open reaches the app. */
 export type OpenSource =
     /** A person's own click or key, in the app's own text or a reply they are reading (G4a, G4b). */
-    | { kind: "person"; via: "click" | "keyboard" | "palette" | "toast" | "notice" }
+    | { kind: "person"; via: PersonVia }
     /** An agent's MuxAPI open, carried by srv after its guard (G3, G9). `pane` is the caller's own conversation. */
     | { kind: "agent"; agentId: string; pane?: string; requestId: string }
     /** The operating system's handler (build 4, G4e). */
