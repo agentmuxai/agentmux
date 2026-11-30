@@ -1015,6 +1015,11 @@ impl Router {
         self.policy.lock().unwrap_or_else(|e| e.into_inner()).app_focused()
     }
 
+    /// The window the person was in last (a connected frontend's `Window` oid), else any connected one.
+    pub fn last_window(&self) -> Option<String> {
+        self.policy.lock().unwrap_or_else(|e| e.into_inner()).raise_window()
+    }
+
     pub fn focus(&self, conn_id: &str, report: FocusReport) {
         self.step(Input::Focus { conn_id: conn_id.to_string(), report });
     }

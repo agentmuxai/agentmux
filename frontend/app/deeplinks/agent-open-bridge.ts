@@ -11,6 +11,7 @@
 
 import { atoms, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
+import { readMuxEventHistory } from "@/app/store/mps-history";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -31,6 +32,44 @@ export interface BridgeDeps {
     /** A link another program handed over. */
     openForOs(link: string): Promise<OpenOutcome>;
     answer(requestId: string, outcome: DeepLinkOutcome): Promise<void>;
+    /** The opens srv still holds (it keeps the last few): those sent before this window was listening. */
+    held?(): Promise<DeepLinkOpenEvent[]>;
+    /** The requests this window carried out, kept across a reload (srv still holds them then). */
+    handled?(): Handled;
+}
+
+/** The requests a window carried out. */
+export type Handled = Pick<Set<string>, "has" | "add">;
+
+/** More than srv holds (`HELD_OPENS`), so a reload never carries out one it holds again. */
+const HANDLED_KEEP = 50;
+
+/**
+ * The requests this window carried out, kept in `storage` (the window's session storage, which a reload keeps and
+ * another window doesn't share): the newest {@link HANDLED_KEEP}. Kept in memory only when storage fails.
+ */
+export function storedHandled(storage: Pick<Storage, "getItem" | "setItem"> | undefined, key = "deeplink:handled"): Handled {
+    let ids: string[] = [];
+    try {
+        const raw: unknown = JSON.parse(storage?.getItem(key) ?? "[]");
+        if (Array.isArray(raw)) ids = raw.filter((id): id is string => typeof id === "string");
+    } catch {
+        // Unreadable: start empty.
+    }
+    const set = new Set(ids);
+    return {
+        has: (id) => set.has(id),
+        add(id) {
+            set.add(id);
+            ids = [...ids.filter((x) => x !== id), id].slice(-HANDLED_KEEP);
+            try {
+                storage?.setItem(key, JSON.stringify(ids));
+            } catch {
+                // Full or blocked: this window still remembers it until it reloads.
+            }
+            return set;
+        },
+    };
 }
 
 /** srv's target, as the executor names it: srv resolved a tab or a window target into `tab_id` already. */
@@ -62,7 +101,7 @@ export function wireOutcome(out: OpenOutcome): DeepLinkOutcome {
 }
 
 /** Carries `ev` out when it is this window's, and answers srv. Each request is carried out once. */
-export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Set<string>): Promise<void> {
+export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Handled): Promise<void> {
     if (seen.has(ev.request_id) || !isMine(ev, deps)) return;
     seen.add(ev.request_id);
     let out: OpenOutcome;
@@ -79,13 +118,24 @@ export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Se
 
 let started = false;
 
+/** As many opens as srv keeps of `deeplink:open` (`sagas::deeplink_open::REPLAY_EVENTS`). */
+const HELD_OPENS = 10;
+
 /** Carry out the agents' deep-link opens srv sends to this window. Call once per window. */
 export function startDeepLinkOpens(deps?: BridgeDeps): void {
     if (started) return;
     started = true;
-    const seen = new Set<string>();
     const d = deps ?? windowBridgeDeps();
+    const seen = d.handled?.() ?? new Set<string>();
     onMuxEvent(WpsEvent.DeepLinkOpen, (ev: DeepLinkOpenEvent) => void carryOut(ev, d, seen));
+    // An open sent while the app was starting (a link that started AgentMux, an agent's open at start-up) came before
+    // this window listened: srv holds it until it expires, and `carryOut` takes it once, if it is still this window's.
+    void d
+        .held?.()
+        .then(async (held) => {
+            for (const ev of held) await carryOut(ev, d, seen);
+        })
+        .catch((e) => console.log("deeplink: the held opens could not be read", e));
 }
 
 function windowBridgeDeps(): BridgeDeps {
@@ -97,6 +147,8 @@ function windowBridgeDeps(): BridgeDeps {
             return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
         },
         lastUsed: () => typeof document !== "undefined" && document.hasFocus(),
+        held: () => readMuxEventHistory(WpsEvent.DeepLinkOpen, "", HELD_OPENS),
+        handled: () => storedHandled(typeof sessionStorage === "undefined" ? undefined : sessionStorage),
         async open(req) {
             const { handleAgentOpen } = await import("./open");
             return handleAgentOpen({ link: req.link, target: req.target, source: { kind: "agent", agentId: req.agentId, pane: req.pane, requestId: req.requestId }, requestId: req.requestId });

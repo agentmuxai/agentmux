@@ -4,7 +4,7 @@
 use crate::job_object::{create_job_object, JobHandle};
 use crate::host_spawn::spawn_host_supervised;
 use crate::logging::log;
-use crate::second_instance::{forward_open_new_window, ForwardError, Handoff};
+use crate::second_instance::{forward_launch, ForwardError, Handoff};
 use crate::show_fatal_dialog;
 use crate::supervisor::{
     HOST_RESTART_BUDGET, HOST_RESTART_WINDOW, SRV_RESTART_BUDGET, SRV_RESTART_WINDOW,
@@ -239,7 +239,7 @@ pub(crate) async fn run_windows(
                 std::process::exit(0);
             }
             if already_running {
-                let first = match forward_open_new_window(&paths.data_dir, &dir_hash) {
+                let first = match forward_launch(&paths.data_dir, &dir_hash) {
                     Ok(()) => {
                         log("forwarded open_new_window to existing instance — exiting 0");
                         std::process::exit(0);
@@ -252,7 +252,7 @@ pub(crate) async fn run_windows(
                 log(&format!("forward failed: {} — waiting for the instance to start or finish quitting", first.reason()));
                 match crate::second_instance::await_running_instance(
                     || ipc::server::bind_first_pipe_instance(&pipe_path).ok(),
-                    || forward_open_new_window(&paths.data_dir, &dir_hash),
+                    || forward_launch(&paths.data_dir, &dir_hash),
                     first,
                 ) {
                     Handoff::Claimed(pipe) => {
