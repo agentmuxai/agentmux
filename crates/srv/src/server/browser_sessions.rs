@@ -169,7 +169,20 @@ pub(crate) fn audit(state: &AppState, agent: &str, what: &str, pane: &str) {
 
 /// The same row, by `agent`, or by the person when there is none (their own Show from the strip).
 fn audit_by(state: &AppState, agent: Option<&str>, what: &str, pane: &str) {
-    let site = state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default();
+    write_audit(state, agent, what, pane, site_of(state, pane));
+}
+
+/// The site `pane` is on now (the host, as the Audit names it), or nothing when it is not a pane with an address.
+pub(crate) fn site_of(state: &AppState, pane: &str) -> String {
+    state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default()
+}
+
+/// The row for a pane that is already closed: its site was read before it went.
+pub(crate) fn audit_closed(state: &AppState, agent: &str, what: &str, pane: &str, site: &str) {
+    write_audit(state, Some(agent), what, pane, site.to_string());
+}
+
+fn write_audit(state: &AppState, agent: Option<&str>, what: &str, pane: &str, site: String) {
     let store = state.mstore.clone();
     let (agent, what, pane) = (agent.map(str::to_string), what.to_string(), pane.to_string());
     // Off the caller's path: naming the agent reads the store.

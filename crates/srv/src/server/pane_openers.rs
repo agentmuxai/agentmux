@@ -106,6 +106,23 @@ pub(crate) fn background_by_block() -> BTreeMap<String, Vec<String>> {
     by_block
 }
 
+/// A background browser session: its pane, the agent that holds it and the agent's own pane it was opened from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Session {
+    pub pane: String,
+    pub agent: String,
+    pub from_block: Option<String>,
+}
+
+/// Every background session, sorted by pane.
+pub(crate) fn background_sessions() -> Vec<Session> {
+    lock()
+        .iter()
+        .filter(|(_, e)| e.background)
+        .map(|(pane, e)| Session { pane: pane.clone(), agent: e.agent.clone(), from_block: e.from_block.clone() })
+        .collect()
+}
+
 /// Record `agent` as the opener of `block_id`, a background browser session.
 pub(crate) fn record_background(block_id: &str, agent: &str) {
     lock().insert(block_id.to_string(), Entry { agent: agent.to_string(), floating: true, at_ms: stamp(), background: true, from_block: None });

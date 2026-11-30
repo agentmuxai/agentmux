@@ -197,6 +197,7 @@ pub(crate) mod pane_pin;
 pub(crate) mod browser_pane_records;
 pub(crate) mod browser_zoom;
 pub(crate) mod browser_sessions;
+pub(crate) mod browser_session_close;
 pub(crate) mod browser_popup;
 pub(crate) mod browser_control;
 pub(crate) mod browser_retake;

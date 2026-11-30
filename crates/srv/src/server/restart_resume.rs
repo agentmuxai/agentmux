@@ -213,7 +213,7 @@ fn latest_write_ms(sources: &[(&FileStore, &str)]) -> Option<u64> {
 /// own zone in this channel's store (an older layout kept the agent's zone there too): the newest of
 /// them. The controller names the agent's zone by the block's `agentId` meta, which for a block launched
 /// from a template is the template's id; the bound instance's id (`uid`) names the other.
-fn last_active_ms(state: &AppState, uid: &str, block: &obj::Block) -> Option<u64> {
+pub(crate) fn last_active_ms(state: &AppState, uid: &str, block: &obj::Block) -> Option<u64> {
     let mut zones: Vec<String> = agent_zone_for_block_meta(&block.meta).into_iter().collect();
     if is_valid_definition_id(uid) {
         zones.push(agent_current_zone(uid));
