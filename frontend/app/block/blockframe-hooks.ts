@@ -3,7 +3,7 @@
 
 /** What a pane's frame keeps wired up for its block: the connection, and the right-click menu on its body. */
 
-import { pinMenuItems } from "./pin-menu";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { createEffect, onCleanup, onMount, type Accessor } from "solid-js";
 import { openMenuAt } from "@/app/element/ui";
 import { useWidthFit } from "@/app/element/width-fit";
@@ -111,6 +111,7 @@ export function useBodyContextMenu(opts: {
         // and the synthetic browser path, which has no DOM target): unchanged.
         const region = resolveContextMenuRegion(e.target, frameEl());
         const omit = new Set<PaneMenuSection>(typeof region?.omit === "function" ? region.omit() : region?.omit);
+        for (const section of pinnedMenuOmit(blockData().oid)) omit.add(section);
         const menu = joinMenuGroups([
             region?.items?.() ?? [],
             omit.has("viewItems") ? [] : (viewModel?.getBodyContextMenuItems?.(browserCtx) ?? []),

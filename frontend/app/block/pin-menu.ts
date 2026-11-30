@@ -8,10 +8,17 @@ import { atoms } from "@/app/store/global";
 import { togglePin } from "@/app/store/pin-actions";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { shortcutFor } from "@/app/keybindings";
+import type { PaneMenuSection } from "./pane-actions";
 
 /** A floating pane is its own window: it has "Always on top" instead, and is not pinnable. */
 function isFloatingWindow(): boolean {
     return (new URLSearchParams(window.location.search).get("windowLabel") ?? "").startsWith("floating-");
+}
+
+/** The menu sections a pinned pane does not get: a split goes through the tab that is showing, and a pinned pane is in the
+ *  pin shelf's layout, not in that tab's. */
+export function pinnedMenuOmit(blockId: string): PaneMenuSection[] {
+    return isPinned(atoms.workspace(), blockId) ? ["split"] : [];
 }
 
 /** The pane menu's pin entry for `blockId`; nothing on a floating pane. */

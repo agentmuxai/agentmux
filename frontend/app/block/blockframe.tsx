@@ -45,7 +45,7 @@ import { FloatingMaximizeButton } from "./floating-maximize";
 import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
 import { PinToWindowButton } from "./pin-to-window";
-import { pinMenuItems } from "./pin-menu";
+import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
 import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
 import { sectionPinMenuItems } from "@/app/window/section-pins";
@@ -251,7 +251,7 @@ function handleHeaderContextMenu(
             onMinimizeToHeader,
             pinItems: pinMenuItems(blockData.oid),
             inspectAt: { x: e.clientX, y: e.clientY },
-            omit: new Set<PaneMenuSection>(["copy"]),
+            omit: new Set<PaneMenuSection>(["copy", ...pinnedMenuOmit(blockData.oid)]),
         },
         viewModel
     ));
