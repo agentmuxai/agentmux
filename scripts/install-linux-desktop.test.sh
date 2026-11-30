@@ -32,12 +32,13 @@ echo "$*" >>"$XDG_MIME_LOG"
 EOF
 chmod +x "$TMP/bin/xdg-mime"
 
-# Runs the script for an AppImage at a path with a space, in a fresh home.
+# Runs the script for an AppImage at a path with a space, in a fresh home, as its AppRun does (links registered), or
+# with REGISTER empty as `task dev` does.
 run() {
   rm -rf "$TMP/home"
   mkdir -p "$TMP/home"
   : >"$TMP/mime.log"
-  HOME="$TMP/home" PATH="$TMP/bin:$PATH" XDG_MIME_LOG="$TMP/mime.log" CHOSEN="$1" \
+  HOME="$TMP/home" PATH="$TMP/bin:$PATH" XDG_MIME_LOG="$TMP/mime.log" CHOSEN="$1" AGENTMUX_REGISTER_LINKS="${REGISTER-1}" \
     bash "$SUT" "/opt/My Apps/AgentMux.AppImage" agentmux-stable-1.2.3 >/dev/null 2>&1
 }
 
@@ -60,6 +61,12 @@ if grep -q 'default agentmux-links.desktop' "$TMP/mime.log"; then ok; else bad "
 run "other-handler.desktop"
 if [ -s "$TMP/mime.log" ]; then bad "another program's default was replaced: $(cat "$TMP/mime.log")"; else ok; fi
 if [ -f "$LINKS" ]; then ok; else bad "the links entry was not written when another program is the default"; fi
+
+# 4. A dev build (`task dev`, no AGENTMUX_REGISTER_LINKS): no links entry, and the default is left alone.
+REGISTER="" run ""
+if [ -e "$LINKS" ]; then bad "a dev build wrote the links entry"; else ok; fi
+if [ -s "$TMP/mime.log" ]; then bad "a dev build changed the default: $(cat "$TMP/mime.log")"; else ok; fi
+if [ -f "$TMP/home/.local/share/applications/agentmux-stable-1.2.3.desktop" ]; then ok; else bad "a dev build's app entry is missing"; fi
 
 echo "install-linux-desktop: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

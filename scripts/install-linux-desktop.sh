@@ -120,9 +120,11 @@ chmod 644 "$desktop"
 # 3b. agentmux:// links (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18): a hidden entry that declares the
 #     scheme, one name for every install, so the AgentMux run last takes the links. The link goes after "--": the
 #     launcher reads nothing after it but the link (crates/launcher/src/launch_link.rs). It is made the default
-#     handler unless the person chose another program for agentmux:// links.
+#     handler unless the person chose another program for agentmux:// links. Only an install registers it
+#     (AGENTMUX_REGISTER_LINKS=1, which the AppImage's AppRun passes): `task dev` runs this script too, and a dev
+#     build must not take the links of the AgentMux the person uses.
 links_template="$ASSETS_BASE/agentmux-links.desktop"
-if [ -f "$links_template" ]; then
+if [ "${AGENTMUX_REGISTER_LINKS:-}" = 1 ] && [ -f "$links_template" ]; then
     links="$APPS_DIR/agentmux-links.desktop"
     links_content="$(<"$links_template")"
     links_content="${links_content//__EXEC__/$quoted_exec}"
