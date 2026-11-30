@@ -182,6 +182,7 @@ mod tests {
             request_id: id.into(),
             link: "agentmux://settings/recording".into(),
             agent_id: "a1".into(),
+            source: None,
             caller_block_id: None,
             tab_id: Some("t1".into()),
             window_id: None,

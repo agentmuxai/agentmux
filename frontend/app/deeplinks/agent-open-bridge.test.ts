@@ -36,6 +36,7 @@ function deps(over: Partial<BridgeDeps> = {}): BridgeDeps & { answered: [string,
         holdsTab: (t) => t === "t1",
         lastUsed: () => false,
         open: vi.fn(async () => ({ outcome: "opened" as const, label: "Settings › Recording", blockId: "b9" })),
+        openForOs: vi.fn(async () => ({ outcome: "reused" as const, label: "Help", blockId: "h1" })),
         answer: async (id, out) => void answered.push([id, out]),
         ...over,
     };
@@ -64,6 +65,19 @@ describe("the window's side of an agent's open", () => {
         expect(isMine(ev({ window_id: undefined, tab_id: "t9" }), deps())).toBe(false);
         expect(isMine(ev({ window_id: undefined, tab_id: undefined }), deps({ lastUsed: () => true }))).toBe(true);
         expect(isMine(ev({ window_id: undefined, tab_id: undefined }), deps())).toBe(false);
+    });
+
+    it("carries a link another program handed over by the operating system's rules, in the window srv names", async () => {
+        const d = deps();
+        const os = { link: "agentmux://help", agent_id: "", source: "os" as const, caller_block_id: undefined, tab_id: undefined };
+        await carryOut(ev({ ...os, request_id: "r-os" }), d, new Set());
+        expect(d.openForOs).toHaveBeenCalledWith("agentmux://help");
+        expect(d.open).not.toHaveBeenCalled();
+        expect(d.answered).toEqual([["r-os", { outcome: "reused", label: "Help", block_id: "h1" }]]);
+        // With no window named, the one the person has in front takes it.
+        await carryOut(ev({ ...os, request_id: "r-os2", window_id: undefined }), d, new Set());
+        expect(d.openForOs).toHaveBeenCalledTimes(1);
+        await carryOut(ev({ ...os, request_id: "r-os3", window_id: undefined }), deps({ lastUsed: () => true }), new Set());
     });
 
     it("reads srv's target", () => {
