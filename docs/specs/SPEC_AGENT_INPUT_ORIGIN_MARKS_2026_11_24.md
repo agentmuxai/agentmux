@@ -1,6 +1,6 @@
 # Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs
 
-**Status:** active — approved by direction on 2026-11-30 (decisions only, built straight after, no review round)
+**Status:** active — approved by direction on 2026-11-30; built in PR #8613. Verified 2026-11-30.
 **Date:** 2026-11-30
 **Author:** the agent pane seat
 **Changes:** the text srv hands a provider for the person's typing; the marker words srv quotes in delivered text; the Operator Config text that tells agents how to read a delivery.
