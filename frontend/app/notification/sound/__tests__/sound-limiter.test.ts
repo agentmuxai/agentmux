@@ -13,7 +13,7 @@ import {
     limiterCurveValue,
     limiterOutput,
 } from "../sound-limiter";
-import { synthParamsFor } from "../synth-fallback";
+import { synthLoad, synthParamsFor } from "../synth-fallback";
 import { DEFAULT_MASTER_VOLUME } from "../sound-defaults";
 
 const EVENT_CATEGORIES = ["success", "info", "warning", "error"] as const;
@@ -81,9 +81,9 @@ describe("a burst of ten turn endings and tool tones from several agents", () =>
         let worst = 0;
         for (let i = 0; i < 10; i++) {
             const def = events[i % events.length];
-            // The gate takes it at the master volume 1 and the tone's own peak; two notes of a tone can overlap (x2).
-            const peak = synthParamsFor(def.category).peak * 1;
-            const take = gate.take(i * 20, 250, peak);
+            // The gate takes it at the master volume 1 and the sum of the tone's notes' peaks (two notes overlap).
+            const load = synthLoad(def.category);
+            const take = gate.take(i * 20, load.lengthMs, load.peak * 1);
             if (!take.ok) continue;
             worst = Math.max(worst, Math.abs(limiterOutput(take.peak)));
         }

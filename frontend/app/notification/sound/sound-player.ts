@@ -16,7 +16,7 @@
  */
 
 import { createLimiter, VoiceGate, type VoiceTake } from "./sound-limiter";
-import { playSynthFallback, SYNTH_DECAY_END_S, synthParamsFor } from "./synth-fallback";
+import { playSynthFallback, synthLoad } from "./synth-fallback";
 import type { SoundDef } from "./sounds";
 import { SOUNDS } from "./sounds";
 import { DEFAULT_MASTER_VOLUME } from "./sound-defaults";
@@ -124,11 +124,11 @@ export class SoundPlayer {
         }
         const buf = def.asset ? this.buffers.get(def.asset) : undefined;
         const per = Math.max(0, Math.min(1, gain));
-        const take = this.voices.take(
-            performance.now(),
-            (buf ? buf.duration : SYNTH_DECAY_END_S + 0.1) * 1000,
-            (buf ? 1 : synthParamsFor(def.category).peak) * per * this.masterGainValue,
-        );
+        // The gate's clock is the context's, not the page's: a suspended context (opened before the first gesture, or
+        // stopped by the OS) holds the tones it was given and starts them together when it runs again, so they count
+        // as sounding for as long as the context's time stands still.
+        const load = buf ? { lengthMs: buf.duration * 1000, peak: 1 } : synthLoad(def.category);
+        const take = this.voices.take(ctx.currentTime * 1000, load.lengthMs, load.peak * per * this.masterGainValue);
         this.lastTake = take;
         if (!take.ok) return null;
         if (buf) {
