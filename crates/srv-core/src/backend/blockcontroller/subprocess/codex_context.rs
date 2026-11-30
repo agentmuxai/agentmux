@@ -67,7 +67,7 @@ pub(super) fn frame(ctx: &CodexContext) -> Value {
 /// The thread's session file. A thread id is a UUIDv7, whose first 48 bits
 /// are when it started (unix ms), and Codex files it under that local date;
 /// the days either side are tried too, for a clock or time zone that moved.
-fn session_file(codex_home: &Path, thread_id: &str) -> Option<PathBuf> {
+pub(super) fn session_file(codex_home: &Path, thread_id: &str) -> Option<PathBuf> {
     let hex: String = thread_id.chars().filter(|c| *c != '-').take(12).collect();
     let started_ms = i64::from_str_radix(&hex, 16).ok().filter(|_| hex.len() == 12)?;
     let started = Local.timestamp_millis_opt(started_ms).single()?;

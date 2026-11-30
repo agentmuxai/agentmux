@@ -9,12 +9,15 @@
 pub mod build;
 pub mod definition;
 pub mod manifest;
+pub mod place;
 pub mod reader;
 pub mod transcript_md;
 pub mod writer;
 
 #[cfg(test)]
 mod build_tests;
+#[cfg(test)]
+mod place_tests;
 #[cfg(test)]
 mod tests;
 
