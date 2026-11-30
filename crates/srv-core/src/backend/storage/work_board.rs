@@ -162,6 +162,9 @@ pub struct WorkCard {
     /// The files it carries and the UI-change flag (`work_media.rs`).
     #[serde(default)]
     pub media: super::work_media::MediaSummary,
+    /// What the task's agents used, counted by srv (`work_spend.rs`); absent from an older srv.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<super::work_spend::CardTokens>,
 }
 
 /// A task as the board shows it: the queue row and its card.
@@ -254,6 +257,7 @@ fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
         pr_rollup: Default::default(),
         doc: String::new(),
         media: Default::default(),
+        tokens: None,
     })
 }
 
@@ -397,6 +401,7 @@ impl Store {
         super::work_prs::attach_prs(&conn, &mut one)?;
         super::work_card_prs::attach_card_prs(&conn, &mut one)?;
         super::work_media::attach_media(&conn, &mut one)?;
+        super::work_spend::attach_tokens(&conn, &mut one)?;
         let [t] = one;
         Ok(Some(t))
     }
@@ -449,6 +454,7 @@ impl Store {
         super::work_prs::attach_prs(&conn, &mut out)?;
         super::work_card_prs::attach_card_prs(&conn, &mut out)?;
         super::work_media::attach_media(&conn, &mut out)?;
+        super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok(out)
     }
 
@@ -536,10 +542,15 @@ impl Store {
     /// tracking its work (the operator is the actor, and the line's text names the agent). What the Audit links a row
     /// to. The history is kept 30 days after a task finishes, so an older row has none.
     pub fn work_held_at(&self, agent: &str, at_ms: i64) -> Result<Option<String>, StoreError> {
+        Ok(self.work_holds_at(agent, at_ms)?.into_iter().next())
+    }
+
+    /// Every task `agent` held at `at_ms` (see [`work_held_at`](Self::work_held_at) for what holding is), the one it
+    /// took last first: more than one means the agent held several at once.
+    pub fn work_holds_at(&self, agent: &str, at_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn
-            .query_row(
-                "WITH took AS (
+        let mut stmt = conn.prepare(
+            "WITH took AS (
                    SELECT id, work_id, at FROM db_work_events
                     WHERE kind = 'claimed' AND actor = ?1 COLLATE NOCASE AND at <= ?2
                    UNION ALL
@@ -554,11 +565,17 @@ impl Store {
                                      WHERE x.work_id = t.work_id AND x.at > t.at AND x.at <= ?2
                                        AND x.kind IN ('completed', 'submitted', 'released', 'expired', 'cancelled',
                                                       'assigned', 'reassigned', 'taken_back'))
-                  ORDER BY t.at DESC, t.id DESC LIMIT 1",
-                params![agent, at_ms],
-                |r| r.get(0),
-            )
-            .optional()?)
+                  ORDER BY t.at DESC, t.id DESC",
+        )?;
+        let rows = stmt.query_map(params![agent, at_ms], |r| r.get::<_, String>(0))?;
+        let mut out: Vec<String> = Vec::new();
+        for id in rows {
+            let id = id?;
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+        Ok(out)
     }
 
     /// A task's history, oldest first (the newest `limit`).

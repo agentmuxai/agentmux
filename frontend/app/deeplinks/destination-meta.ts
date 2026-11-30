@@ -32,8 +32,8 @@ export const DEST_META = {
      *  moment, until the view shows the place (util/link-focus.ts, SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, F2). */
     placeClaim: LINK_CLAIM_META,
     /** One-shot, the time of an open from another program in a view that is not public: the pane drops what it has
-     *  selected (G4e). Memory reads it (native-memory-manager.tsx); the other views' selections are meta keys,
-     *  cleared by `clearSelectionMeta`. */
+     *  selected (G4e). Memory (native-memory-manager.tsx) and the Vault (its marked request, vault-view.tsx) read it;
+     *  the other selections are meta keys, cleared by `clearSelectionMeta`. */
     selectionReset: "deeplink:reset",
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
@@ -242,7 +242,7 @@ export function clearSelectionMeta(view: string, now: number): Record<string, un
         case "audit":
             return { [DEST_META.auditAgent]: "", [DEST_META.auditSound]: null, [DEST_META.auditMessage]: null };
         case "vault":
-            return { [DEST_META.vaultRequest]: null, [DEST_META.vaultEntryLink]: null, [DEST_META.vaultFocus]: null };
+            return { [DEST_META.vaultRequest]: null, [DEST_META.vaultEntryLink]: null, [DEST_META.vaultFocus]: null, [DEST_META.selectionReset]: now };
         default:
             return {};
     }
