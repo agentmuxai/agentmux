@@ -310,6 +310,9 @@ describe("MessageImageLightbox: videos", () => {
         await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
         // The file is set but not yet read: the size is still what it will be.
         expect(video(container).style.width).toBe("1280px");
+        // And it fills the panel's width, as the shown player does, whatever the video's own width.
+        expect(video(container).style.minWidth).toBe("100%");
+        expect(video(container).style.maxWidth).toBe("100%");
         video(container).dispatchEvent(new Event("loadeddata"));
         await waitFor(() => expect(video(container).style.width).toBe(""));
         retire();
