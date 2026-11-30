@@ -643,11 +643,14 @@ impl Splash {
         let (window, image_view, stage_fields) = unsafe {
             let pool = send(class(b"NSAutoreleasePool\0"), sel(b"alloc\0"));
             let pool = send(pool, sel(b"init\0"));
-            let result = build_window();
-            // NSApplication now exists — install the reopen handler so a Finder
-            // double-click / `open` of the running app forwards a new window
-            // (SPEC_MACOS_REOPEN_NEW_WINDOW_2026_06_22.md).
+            // The reopen handler forwards a Finder double-click / `open` of the
+            // running app as a new window (SPEC_MACOS_REOPEN_NEW_WINDOW_2026_06_22.md);
+            // the same delegate takes agentmux:// links. Installed before
+            // build_window's `finishLaunching` (it creates the NSApplication), which
+            // can deliver the launch's Apple Events at once: the link that started
+            // AgentMux would otherwise arrive with no handler.
             install_reopen_handler();
+            let result = build_window();
             send_void(pool, sel(b"drain\0"));
             result
         };
