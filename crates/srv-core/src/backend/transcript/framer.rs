@@ -355,6 +355,33 @@ fn is_busy(e: &StoreError) -> bool {
     )
 }
 
+/// Whole groups of a live file that lie behind its tail when it is `size` bytes long.
+fn groups_behind(size: i64) -> i64 {
+    ((size - TAIL_BYTES).max(0) / PART_BYTES) / FRAME_PARTS as i64
+}
+
+/// Whether an append that took `name` in `zone` from `old` to `new` bytes put a whole group behind the tail: the moment a
+/// block leaves the live conversation.
+fn crosses_the_boundary(zone: &str, name: &str, old: i64, new: i64) -> bool {
+    (zone.starts_with("agent:") || zone.starts_with("agent-uid:")) && kind_of(name).is_some() && groups_behind(new) > groups_behind(old)
+}
+
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Called after an append commits: when it pushed a group behind the live tail, the framer's loop is woken at once instead
+/// of at its next turn, so a block is compressed seconds after it leaves the live conversation. Cheap: two integer
+/// operations and a name check on every append, a wake only when a group is ready.
+pub fn appended(zone: &str, name: &str, old_size: i64, new_size: i64) {
+    if crosses_the_boundary(zone, name, old_size, new_size) {
+        WAKE.notify_one();
+    }
+}
+
+/// Resolves when an append has put a group behind a tail (see [`appended`]). A wake that came while nobody waited is kept.
+pub async fn woken() {
+    WAKE.notified().await;
+}
+
 /// How a stream of a zone is treated.
 #[derive(Clone, Copy)]
 enum Kind {
