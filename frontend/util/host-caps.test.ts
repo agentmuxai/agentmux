@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CEF_HOST_CAPS, hostHas, NO_HOST_CAPS } from "@/util/host-caps";
+import { CEF_HOST_CAPS, hostHas, hostSurface, NO_HOST_CAPS } from "@/util/host-caps";
 import { makeTestHostApi } from "@/app/host/test-host";
 
 const realApi = window.api;
@@ -45,5 +45,14 @@ describe("host capabilities", () => {
         expect(api.getPlatform()).toBe("linux");
         expect(api.getHostCaps()).toEqual(NO_HOST_CAPS);
         await expect(Promise.resolve(api.openNewWindow())).resolves.toBeUndefined();
+    });
+});
+
+describe("the surface this app runs on (deep links R18)", () => {
+    it("is the desktop under the CEF host and AgentMux Web under a host with no capabilities", () => {
+        window.api = makeTestHostApi({}, { ...CEF_HOST_CAPS });
+        expect(hostSurface()).toBe("desktop");
+        window.api = makeTestHostApi({}, { ...NO_HOST_CAPS, streamedBrowserPane: true });
+        expect(hostSurface()).toBe("web");
     });
 });
