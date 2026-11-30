@@ -346,12 +346,15 @@ const SWAP_WAIT_CAP_MS = 3000;
 /**
  * What a person waits for, one line per switch: from the click to the second frame after the incoming tab was first
  * painted (the swap itself for a tab shown already, the reveal's end for a cold one), and the longest long task that
- * started in that time. The `[tab-switch]` line's `frames` runs to two frames after the backend's answer, which a tab
+ * started in that time. `first-frame` is the click to the first animation frame of the two, so a swap with no long
+ * task is told apart: time before the page could draw (`first-frame`) from the gap to the frame after it. The `[tab-switch]` line's `frames` runs to two frames after the backend's answer, which a tab
  * already shown does not wait for. A separate line, because a cold tab's swap comes after that one is written.
  */
 function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq: number): void {
     const painted = () =>
-        requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+            // The first frame's callback: how long until the page could draw at all, against the frame after it.
+            const firstFrameAt = performance.now();
             requestAnimationFrame(() => {
                 const current = seq === tabSwitchSeq;
                 const end = performance.now();
@@ -365,10 +368,10 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 if ((uncommitted || hidden) && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
                 const longest = longestTaskStartedBetween(clickedAt, end);
                 console.info(
-                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""}`
+                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""} first-frame=${Math.round(firstFrameAt - clickedAt)}ms`
                 );
-            })
-        );
+            });
+        });
     if (cold) whenGateLifted(painted);
     else painted();
 }
