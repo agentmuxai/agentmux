@@ -172,6 +172,28 @@ describe("openDestination: outcomes", () => {
         const section = await ex.open("agentmux://settings/sounds", { source: PERSON });
         expect(focusHeldPlace(section.blockId!)).toBe(false);
     });
+
+    it("claims before the open can focus the pane: a new pane's meta carries the claim, a found pane is claimed first", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const open = w.deps.openForPerson;
+        let claimedAtOpen: boolean | undefined;
+        w.deps.openForPerson = async (plan, how) => {
+            claimedAtOpen = focusHeldPlace("s1");
+            return open(plan, how);
+        };
+        const ex = new Executor(w.deps);
+        const found = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(found.blockId).toBe("s1");
+        expect(claimedAtOpen).toBe(true);
+        releasePaneFocus("s1");
+        w.tick(1000);
+        const fresh = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: PERSON });
+        expect(typeof w.panes.get(fresh.blockId!)?.meta["deeplink:claim"]).toBe("number");
+        releasePaneFocus(fresh.blockId!);
+        w.tick(1000);
+        await ex.open("agentmux://settings/sounds", { source: PERSON });
+        expect(w.calls.setMeta.at(-1)?.[1]["deeplink:claim"]).toBeUndefined();
+    });
 });
 
 describe("agent opens", () => {

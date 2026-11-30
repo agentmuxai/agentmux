@@ -23,13 +23,22 @@ export const LINK_FOCUS_PENDING_MS = 2000;
 const claims = new Map<string, { el: HTMLElement | null; until: number }>();
 let listening = false;
 
+/**
+ * A claim the link wrote into a new pane's meta with its place (`deeplink:claim`, the time of the ask): the pane is
+ * created and may be focused before the resolver learns its id, so the claim is there from the pane's first moment.
+ * Read through `readClaimStamps` (the resolver's window code knows the store; this file does not).
+ */
+let stampOf: (blockId: string) => number | undefined = () => undefined;
+/** Stamps no longer pending: their place was shown or released. */
+const settled = new Map<string, number>();
+/** Every claim asked for before this was ended by the person. */
+let endedAt = Number.NEGATIVE_INFINITY;
+
 /** Any key ends every claim, and so does a press on a control (a field, a button, a link, anything focusable). A press
  *  on a pane's header or empty space only selects the pane, so the claim stays. */
 function endClaims(): void {
     claims.clear();
-    document.removeEventListener("pointerdown", onPress, true);
-    document.removeEventListener("keydown", endClaims, true);
-    listening = false;
+    endedAt = Date.now();
 }
 
 const CONTROL = 'input, textarea, select, button, a[href], [contenteditable=""], [contenteditable="true"], [tabindex]';
@@ -50,14 +59,37 @@ function paneOf(el: Element): string | undefined {
     return el.closest<HTMLElement>("[data-blockid]")?.dataset.blockid;
 }
 
+/** F1: how a pane's meta stamp is read. Also starts listening for the person's keys and presses, which end it. */
+export function readClaimStamps(read: (blockId: string) => number | undefined): void {
+    stampOf = read;
+    listen();
+}
+
+/** The pending claim `blockId`'s meta stamp makes, if it still is one. */
+function stampClaim(blockId: string): { el: null; until: number } | undefined {
+    const at = stampOf(blockId);
+    if (at === undefined || at <= endedAt || settled.get(blockId) === at) return undefined;
+    const until = at + LINK_FOCUS_PENDING_MS;
+    return Date.now() < until ? { el: null, until } : undefined;
+}
+
+/** The pane's stamp, if any, is settled: the place took over from it, or there is none to wait for. */
+function settle(blockId: string): void {
+    const at = stampOf(blockId);
+    if (at !== undefined) settled.set(blockId, at);
+}
+
 /** The live claim on `blockId`, if any. */
 function claimOf(blockId: string): { el: HTMLElement | null; until: number } | undefined {
     const claim = claims.get(blockId);
-    if (!claim) return undefined;
-    if (Date.now() >= claim.until || (claim.el && !claim.el.isConnected)) {
+    if (!claim) return stampClaim(blockId);
+    if (Date.now() >= claim.until) {
         claims.delete(blockId);
         return undefined;
     }
+    // A place a re-render took off the page (a list refreshed under it) is pending again until the view shows it anew:
+    // the pane keeps its focus meanwhile, and its filter does not take it in between.
+    if (claim.el && !claim.el.isConnected) claim.el = null;
     return claim;
 }
 
@@ -73,6 +105,7 @@ export function claimPaneFocus(blockId: string, ms = LINK_FOCUS_PENDING_MS): voi
 export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
     const blockId = paneOf(el);
     if (!blockId) return;
+    settle(blockId);
     claims.set(blockId, { el, until: Date.now() + ms });
     listen();
 }
@@ -80,6 +113,7 @@ export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
 /** F3, F5: the view resolved the link without a place to hold (the place is missing, or the place is a form that
  *  focuses its own field): the pane's default focus is as before. */
 export function releasePaneFocus(blockId: string): void {
+    settle(blockId);
     claims.delete(blockId);
 }
 

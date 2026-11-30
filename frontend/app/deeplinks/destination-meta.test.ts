@@ -21,7 +21,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         ["agentmux://settings/kanban?board=work", { view: "settings", "settings:section": "kanban", "settings:kanban-board": "work", "settings:kanban-ask": 7 }],
         // openSettingsAt("kanban"): forgets the board an earlier cog asked for.
         ["agentmux://settings/kanban", { view: "settings", "settings:section": "kanban", "settings:kanban-board": null, "settings:kanban-ask": null }],
-        ["agentmux://settings/recording#recording.engine", { view: "settings", "settings:section": "recording", "settings:reveal": "recording.engine", "settings:reveal-ask": 7 }],
+        ["agentmux://settings/recording#recording.engine", { view: "settings", "settings:section": "recording", "settings:reveal": "recording.engine", "settings:reveal-ask": 7, "deeplink:claim": 7 }],
         // openVault("cards").
         ["agentmux://vault/cards", { view: "vault", "vault:section": "cards" }],
         // openVault(undefined, "r1").
@@ -61,7 +61,8 @@ describe("a link's place is the pane's own meta (R14)", () => {
         const p = plan("agentmux://vault/entry/e_ab12cd34");
         expect(p.view).toBe("vault");
         expect(p.vaultEntry).toBe("e_ab12cd34");
-        expect(p.focusMeta).toMatchObject({ "vault:entry-link": "e_ab12cd34" });
+        // The ask's time is the link's claim on the pane's focus, from the pane's first moment (SPEC_DEEP_LINK_FOCUS F1).
+        expect(p.focusMeta).toMatchObject({ "vault:entry-link": "e_ab12cd34", "deeplink:claim": expect.any(Number) });
         expect(p.missing).toBeUndefined();
     });
 

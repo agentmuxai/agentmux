@@ -122,6 +122,11 @@ const TEXT: Record<OpenReasonCode, string> = {
     on_another_computer: "That place is on another computer.",
 };
 
+/** F1: the plan names a place in the pane, so the link claims the pane's default focus. */
+function claimsFocus(plan: PanePlan): boolean {
+    return plan.focusMeta[DEST_META.placeClaim] !== undefined;
+}
+
 function refused(code: OpenReasonCode, label = ""): OpenOutcome {
     return { outcome: "refused", label, reason: { code, text: TEXT[code] } };
 }
@@ -195,7 +200,8 @@ export class Executor {
     private async placeOutcome(plan: PanePlan, label: string, blockId: string | undefined, reused: boolean): Promise<OpenOutcome> {
         if (!blockId) return { outcome: "refused", label, reason: { code: "not_open", text: "The pane couldn't be opened." } };
         // F1: a place inside the pane claims its default focus until the view shows it (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
-        if (plan.revealSetting !== undefined || plan.vaultEntry !== undefined) claimPaneFocus(blockId);
+        // A new pane has it in its meta from its first moment; this is for a pane the open found.
+        if (claimsFocus(plan)) claimPaneFocus(blockId);
         const missing =
             plan.missing !== undefined ||
             (plan.revealSetting !== undefined && !(await this.deps.settingExists(plan.revealSetting))) ||
@@ -212,6 +218,8 @@ export class Executor {
         const newPane = !!options.newPane || options.target?.kind === "new";
         const floating = !!options.floating || options.target?.kind === "window";
         const before = newPane || floating ? null : await this.deps.findPane(plan);
+        // The open focuses a pane it finds before it answers: the claim must be there first.
+        if (before && claimsFocus(plan)) claimPaneFocus(before);
         const blockId = await this.deps.openForPerson(plan, { newPane, floating });
         return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
     }

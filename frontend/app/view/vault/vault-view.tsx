@@ -38,7 +38,7 @@ import {
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
-import { releasePaneFocus } from "@/util/link-focus";
+import { LINK_FOCUS_HOLD_MS, releasePaneFocus } from "@/util/link-focus";
 import { markPlace } from "@/app/deeplinks/place-mark";
 
 /** What may ask the person while they use the Vault, said before it does. */
@@ -98,6 +98,22 @@ function keepOnScreenNoted(model: VaultViewModel): void {
  *  (the Vault then stays as it is, and the opener says the entry is gone). */
 function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSection) => void, root: { current: HTMLElement | null }): void {
     let looked = 0;
+    // The row shown, while its mark lasts: a refresh of the list re-creates the rows, and the new one is marked again.
+    let shown: { id: string; focus: boolean; row: HTMLElement | null; until: number } | null = null;
+    const mark = (at: NonNullable<typeof shown>) =>
+        requestAnimationFrame(() => {
+            const row = root.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(at.id)}"]`) ?? null;
+            if (!row || row === at.row) return;
+            // The person's open had the row focused: a row re-created under the caret takes it back (link-focus.ts F3).
+            const lost = !at.row || document.activeElement === document.body || document.activeElement?.id === `${model.blockId}-dummy-focus`;
+            at.row = row;
+            markPlace(row, { focus: at.focus && lost });
+        });
+    createEffect(
+        on(vaultEntries, () => {
+            if (shown && Date.now() < shown.until) mark(shown);
+        })
+    );
     createEffect(
         on([model.entryLinkAtom, vaultEntries], ([link, entries]) => {
             if (!link) {
@@ -113,10 +129,8 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             // A link to an entry no longer here: the pane's default focus is as before (link-focus.ts F5).
             if (!entry) return releasePaneFocus(model.blockId);
             setSection(entry.section as VaultPaneSection);
-            requestAnimationFrame(() => {
-                const row = root.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry.id)}"]`);
-                if (row) markPlace(row, { focus });
-            });
+            shown = { id: entry.id, focus, row: null, until: Date.now() + LINK_FOCUS_HOLD_MS };
+            mark(shown);
         })
     );
 }

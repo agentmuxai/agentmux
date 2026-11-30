@@ -30,6 +30,7 @@ import { setPlatform } from "@/util/platformutil";
 import { focusHeldPlace } from "@/util/link-focus";
 import { VaultViewModel } from "./vault-model";
 import { VaultView } from "./vault-view";
+import { refreshVault } from "./vault-store";
 
 const [blockMeta, setBlockMeta] = createSignal<Record<string, unknown>>({});
 const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
@@ -239,6 +240,28 @@ describe("the Vault pane", () => {
         });
         expect(document.activeElement).toBe(row);
         expect(blockMeta()["deeplink:focus"]).toBeNull();
+    });
+
+    it("marks the linked row again when a refresh of the list re-creates it, and gives the new row the focus the old one had", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef", "deeplink:focus": true });
+        const { container } = renderVault();
+        const first = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(first);
+        // A list read again (another pane, an agent's change): new objects, so new rows.
+        entries = entries.map((e) => ({ ...e }));
+        await refreshVault();
+        const again = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el).not.toBe(first);
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(again);
     });
 
     it("keeps an agent's linked row against the pane's filter: whoever focuses the pane while it is marked focuses the row (#48887)", async () => {

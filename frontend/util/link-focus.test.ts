@@ -4,7 +4,7 @@
 // A place a link just opened holds its pane's default focus until the mark ends or the person acts (#48887).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { claimPaneFocus, focusClaimedAway, focusHeldPlace, heldPaneFocus, holdPaneFocus, releasePaneFocus } from "./link-focus";
+import { claimPaneFocus, focusClaimedAway, focusHeldPlace, heldPaneFocus, holdPaneFocus, readClaimStamps, releasePaneFocus } from "./link-focus";
 
 function pane(): { row: HTMLElement; filter: HTMLInputElement } {
     document.body.innerHTML = `<div data-blockid="b1"><input id="b1-dummy-focus" /><input data-pane-focus /><div class="row">entry</div></div>`;
@@ -37,7 +37,7 @@ describe("a link's place holds its pane's default focus", () => {
         expect(heldPaneFocus("b1")).toBeNull();
     });
 
-    it("ends at the person's next key or press on a control, and when the place is gone", () => {
+    it("ends at the person's next key or press on a control", () => {
         const { row, filter } = pane();
         holdPaneFocus(row);
         document.dispatchEvent(new KeyboardEvent("keydown"));
@@ -45,8 +45,22 @@ describe("a link's place holds its pane's default focus", () => {
         holdPaneFocus(row);
         filter.dispatchEvent(new Event("pointerdown", { bubbles: true }));
         expect(heldPaneFocus("b1")).toBeNull();
-        holdPaneFocus(row);
+    });
+
+    it("is pending again when a re-render takes the place off the page, until the view shows it anew, and ends with the mark", () => {
+        vi.useFakeTimers();
+        const { row, filter } = pane();
+        holdPaneFocus(row, 3000);
         row.remove();
+        expect(focusHeldPlace("b1")).toBe(true);
+        expect(document.activeElement?.id).toBe("b1-dummy-focus");
+        expect(focusClaimedAway(filter)).toBe(true);
+        const again = document.createElement("div");
+        document.querySelector("[data-blockid]")!.append(again);
+        holdPaneFocus(again, 3000);
+        expect(heldPaneFocus("b1")).toBe(again);
+        again.remove();
+        vi.advanceTimersByTime(3000);
         expect(focusHeldPlace("b1")).toBe(false);
     });
 
@@ -94,5 +108,56 @@ describe("a link's place holds its pane's default focus", () => {
         claimPaneFocus("b1");
         releasePaneFocus("b1");
         expect(focusHeldPlace("b1")).toBe(false);
+    });
+
+    describe("a new pane's claim, written with its place (F1)", () => {
+        const stamps = new Map<string, number>();
+        afterEach(() => {
+            stamps.clear();
+            readClaimStamps(() => undefined);
+        });
+        /** A pane a link has just made, with the time of the ask in its meta, before the resolver knows its id. */
+        function newPane(): { row: HTMLElement; filter: HTMLInputElement } {
+            vi.useFakeTimers();
+            vi.advanceTimersByTime(1);
+            readClaimStamps((id) => stamps.get(id));
+            stamps.set("b1", Date.now());
+            return pane();
+        }
+
+        it("claims the pane from its first moment: the pane's focus goes to the pane, a field asking on open waits", () => {
+            const { filter } = newPane();
+            expect(focusHeldPlace("b1")).toBe(true);
+            expect(document.activeElement?.id).toBe("b1-dummy-focus");
+            expect(focusClaimedAway(filter)).toBe(true);
+            expect(focusHeldPlace("b2")).toBe(false);
+        });
+
+        it("is taken over by the place, which is not pending again once its hold ends", () => {
+            const { row, filter } = newPane();
+            holdPaneFocus(row, 500);
+            expect(heldPaneFocus("b1")).toBe(row);
+            vi.advanceTimersByTime(500);
+            expect(focusClaimedAway(filter)).toBe(false);
+        });
+
+        it("ends after 2 s, when released, and at the person's key", () => {
+            const { filter } = newPane();
+            vi.advanceTimersByTime(1999);
+            expect(focusClaimedAway(filter)).toBe(true);
+            vi.advanceTimersByTime(1);
+            expect(focusClaimedAway(filter)).toBe(false);
+
+            stamps.set("b1", Date.now());
+            releasePaneFocus("b1");
+            expect(focusClaimedAway(filter)).toBe(false);
+
+            vi.advanceTimersByTime(1);
+            stamps.set("b1", Date.now());
+            expect(focusClaimedAway(filter)).toBe(true);
+            vi.advanceTimersByTime(1);
+            document.dispatchEvent(new KeyboardEvent("keydown"));
+            expect(focusClaimedAway(filter)).toBe(false);
+        });
     });
 });

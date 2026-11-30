@@ -23,6 +23,9 @@ export const DEST_META = {
     vaultEntryLink: "vault:entry-link",
     /** One-shot, beside a reveal: the open was the person's own, so the revealed place takes focus (G13). Cleared with the reveal. */
     placeFocus: "deeplink:focus",
+    /** The time a link asked for a place in the pane: its claim on the pane's default focus, from the pane's first
+     *  moment, until the view shows the place (util/link-focus.ts, SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, F2). */
+    placeClaim: "deeplink:claim",
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
@@ -147,6 +150,9 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             }
             break;
     }
+
+    // F1: a place inside the pane claims its default focus from the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
+    if (revealSetting !== undefined || vaultEntry !== undefined) focus[DEST_META.placeClaim] = now;
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });
