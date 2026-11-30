@@ -101,13 +101,16 @@ function Picture(props: { s: MessageLightboxState }): JSX.Element {
 function Meta(props: { s: MessageLightboxState }): JSX.Element {
     const e = () => props.s.entry();
     const bytes = () => (e()?.kind === "ready" ? formatBytes((e() as { bytes: number }).bytes) : undefined);
+    // A video's panel is as wide as its bar needs: the size and weight appear when the file has arrived, so their room is
+    // kept from the start (the stylesheet), and the panel does not widen, nor the bar unwrap, when they do.
     return (
-        <Show when={bytes()}>
-            <span class={`${BLOCK}__meta`}>{[props.s.size(), bytes()].filter(Boolean).join(" · ")}</span>
+        <Show when={bytes() || props.s.isVideo()}>
+            <span class={`${BLOCK}__meta`} classList={{ [`${BLOCK}__meta--reserved`]: props.s.isVideo() }}>
+                <span class={`${BLOCK}__meta-text`}>{[props.s.size(), bytes()].filter(Boolean).join(" · ")}</span>
+            </span>
         </Show>
     );
 }
-
 function Actions(props: { s: MessageLightboxState; onClose: () => void }): JSX.Element {
     const s = props.s;
     return (

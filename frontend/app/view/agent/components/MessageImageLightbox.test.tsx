@@ -303,6 +303,15 @@ describe("MessageImageLightbox: videos", () => {
         retire();
     });
 
+    it("keeps room in the bar for a video's size and weight from the start, so the panel does not widen when the file arrives", async () => {
+        h.fetch.mockImplementation((path: string) => (path.endsWith(".mp4") ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob([path], { type: "image/png" }))));
+        const { container } = mount(1, media);
+        await waitFor(() => expect(video(container)).not.toBeNull());
+        // The file has not arrived: no size or weight yet, but the place for them is there (and is empty for a reader).
+        const meta = container.ownerDocument.querySelector(".agent-attachment-lightbox__meta--reserved");
+        expect(meta).not.toBeNull();
+        expect(meta!.textContent).toBe("");
+    });
     it("keeps the player at the video's size from the first layout, when the inline surface knew it, and until its frame is drawn", async () => {
         const url = "blob:inline-file-4";
         const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);

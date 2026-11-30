@@ -685,6 +685,22 @@ $gap: 6px;
     &__meta {
         white-space: nowrap;
         color: var(--secondary-text-color);
+
+        // A video's size and weight arrive with its file: a hidden longest form holds their room from the start.
+        &--reserved {
+            display: inline-grid;
+            font-variant-numeric: tabular-nums;
+
+            &::before {
+                content: "9999×9999 · 999.9 MB";
+                grid-area: 1 / 1;
+                visibility: hidden;
+            }
+        }
+    }
+
+    &__meta-text {
+        grid-area: 1 / 1;
     }
 
     &__actions {
