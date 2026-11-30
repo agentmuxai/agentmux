@@ -17,6 +17,8 @@ const { g, blocks, focused, settingValue } = vi.hoisted(() => ({
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({ ...g }));
+// Focus is not in the pin band in these tests, so the split goes through the showing tab.
+vi.mock("@/app/store/pin-focus", () => ({ bandLayoutModelInFocus: () => undefined }));
 vi.mock("@/app/store/global", () => ({
     getSettingsKeyAtom: () => () => settingValue.current,
     MOS: {

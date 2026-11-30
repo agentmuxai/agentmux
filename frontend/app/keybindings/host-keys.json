@@ -303,6 +303,15 @@
       "vk": 87
     },
     {
+      "command": "pane:togglePin",
+      "source": "meta+shift+j",
+      "ctrl": false,
+      "shift": true,
+      "alt": false,
+      "meta": true,
+      "vk": 74
+    },
+    {
       "command": "pane:magnify",
       "source": "meta+m",
       "ctrl": false,
@@ -938,6 +947,15 @@
       "alt": false,
       "meta": false,
       "vk": 87
+    },
+    {
+      "command": "pane:togglePin",
+      "source": "ctrl+shift+j",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 74
     },
     {
       "command": "pane:magnify",
@@ -1584,6 +1602,15 @@
       "alt": false,
       "meta": false,
       "vk": 87
+    },
+    {
+      "command": "pane:togglePin",
+      "source": "ctrl+shift+j",
+      "ctrl": true,
+      "shift": true,
+      "alt": false,
+      "meta": false,
+      "vk": 74
     },
     {
       "command": "pane:magnify",

@@ -738,7 +738,8 @@ export class LayoutModel {
         // committed to localTreeStateAtom at all, so there is nothing
         // fresh for refocusNode() to read yet.
         if (shouldRequestFocus && setState) {
-            focusManager.requestNodeFocus();
+            // The model is passed so a selection in the pin band's layout moves the caret there, not to the showing tab.
+            focusManager.requestNodeFocus(this);
         }
     }
 
