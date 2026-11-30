@@ -90,9 +90,23 @@ static FLUSHER: Once = Once::new();
 /// write of the agent's own output; a line that holds no usage costs a substring test.
 pub fn note_records(zone: &str, records: &[u8]) {
     let Some(store) = crate::backend::work_store_handle::get() else { return };
+    LEDGER.note(&store, local_host(), &Live, zone, records, agentmux_common::time::now_ms());
+    start_flusher();
+}
+
+/// Counts calls a provider-specific reader found (`FoundCall`), for the agent whose transcript is `zone`.
+pub fn note_found(zone: &str, found: &[FoundCall]) {
+    let Some(store) = crate::backend::work_store_handle::get() else { return };
+    LEDGER.note_found(&store, local_host(), &Live, zone, found);
+    start_flusher();
+}
+
+fn local_host() -> &'static str {
     static HOST: OnceLock<String> = OnceLock::new();
-    let host = HOST.get_or_init(crate::backend::reactive::registry::local_host_label);
-    LEDGER.note(&store, host, &Live, zone, records, agentmux_common::time::now_ms());
+    HOST.get_or_init(crate::backend::reactive::registry::local_host_label)
+}
+
+fn start_flusher() {
     FLUSHER.call_once(|| {
         let _ = std::thread::Builder::new().name("token-ledger".into()).spawn(|| loop {
             std::thread::sleep(FLUSH_EVERY);
@@ -101,6 +115,22 @@ pub fn note_records(zone: &str, records: &[u8]) {
             }
         });
     });
+}
+
+/// A call a provider-specific reader found in the provider's own file: its durable id and when it was made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundCall {
+    pub id: String,
+    pub at_ms: i64,
+    pub call: CallUsage,
+}
+
+fn provider_of(source: Source) -> &'static str {
+    match source {
+        Source::Claude => "claude",
+        Source::Codex => "codex",
+        Source::Response => "route",
+    }
 }
 
 fn id_of(call: &CallUsage) -> Option<String> {
@@ -194,45 +224,60 @@ impl Ledger {
             let Some((text, call)) = std::str::from_utf8(raw).ok().and_then(|t| Some((t, usage_of(t)?))) else { continue };
             // Only Claude's lines carry an id that repeats; the other sources join in with their own readers.
             let Some(id) = id_of(&call).filter(|_| call.source == Source::Claude) else { continue };
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let known = recall(&mut inner, store, zone, &id);
-            let add = match known {
-                CallKnown::Counted(mut c) => {
-                    // A later line of a call that was overhead may show the task it names: the call moves there.
-                    let moved = c.key.basis == "unattributed" && rename(&mut inner, store, &mut c, text, at_ms);
-                    let grown = growth(&call.buckets, &c.counted);
-                    if grown == Buckets::default() && !moved {
-                        continue;
-                    }
-                    c.counted = highest(&c.counted, &call.buckets);
-                    let add = SpendAdd { key: c.key.clone(), calls: 0, buckets: grown, at: at_ms };
-                    remember(&mut inner, c);
-                    if grown == Buckets::default() {
-                        continue;
-                    }
-                    add
-                }
-                CallKnown::Unreadable => continue,
-                CallKnown::No => {
-                    let p = place(store, dir, agent, text, at_ms);
-                    let key = SpendKey {
-                        work_id: p.work_id,
-                        stage: p.stage,
-                        agent: agent.to_string(),
-                        host: host.to_string(),
-                        provider: "claude".to_string(),
-                        model: call.model.clone().unwrap_or_default(),
-                        cause: if call.kind == CallKind::Subagent { "subagent" } else { "" }.to_string(),
-                        basis: p.basis.to_string(),
-                    };
-                    new_calls += 1;
-                    remember(&mut inner, CountedCall { zone: zone.to_string(), id, at: at_ms, key: key.clone(), counted: call.buckets });
-                    SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms }
-                }
-            };
-            inner.pending.push(add);
+            new_calls += self.count(store, host, dir, (zone, agent), &id, &call, text, at_ms);
         }
         new_calls
+    }
+
+    /// Count calls a reader found in a provider's own file (`codex_usage.rs`): each has its own durable id and the time
+    /// it was made. Returns how many were new.
+    pub fn note_found(&self, store: &Store, host: &str, dir: &dyn Directory, zone: &str, found: &[FoundCall]) -> usize {
+        let Some(agent) = crate::backend::audit_activity::agent_of_zone(zone) else { return 0 };
+        found.iter().map(|f| self.count(store, host, dir, (zone, agent), &f.id, &f.call, "", f.at_ms)).sum()
+    }
+
+    /// Count one call of `id`, or what grew of it. `text` is the line it came from (what a `Tasks` call names), empty
+    /// when there is none. Returns 1 when the call was new.
+    #[allow(clippy::too_many_arguments)]
+    fn count(&self, store: &Store, host: &str, dir: &dyn Directory, (zone, agent): (&str, &str), id: &str, call: &CallUsage, text: &str, at_ms: i64) -> usize {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let add = match recall(&mut inner, store, zone, id) {
+            CallKnown::Counted(mut c) => {
+                // A later line of a call that was counted without a task of its own (overhead, or a worker's call
+                // under its leader's) may show the task it names: the call moves there.
+                let moved = matches!(c.key.basis.as_str(), "unattributed" | "spawned") && rename(&mut inner, store, &mut c, text, at_ms);
+                let grown = growth(&call.buckets, &c.counted);
+                if grown == Buckets::default() && !moved {
+                    return 0;
+                }
+                c.counted = highest(&c.counted, &call.buckets);
+                let add = SpendAdd { key: c.key.clone(), calls: 0, buckets: grown, at: at_ms };
+                remember(&mut inner, c);
+                if grown == Buckets::default() {
+                    return 0;
+                }
+                add
+            }
+            CallKnown::Unreadable => return 0,
+            CallKnown::No => {
+                let p = place(store, dir, agent, text, at_ms);
+                let key = SpendKey {
+                    work_id: p.work_id,
+                    stage: p.stage,
+                    agent: agent.to_string(),
+                    host: host.to_string(),
+                    provider: provider_of(call.source).to_string(),
+                    model: call.model.clone().unwrap_or_default(),
+                    cause: if call.kind == CallKind::Subagent { "subagent" } else { "" }.to_string(),
+                    basis: p.basis.to_string(),
+                };
+                remember(&mut inner, CountedCall { zone: zone.to_string(), id: id.to_string(), at: at_ms, key: key.clone(), counted: call.buckets });
+                inner.pending.push(SpendAdd { key, calls: 1, buckets: call.buckets, at: at_ms });
+                return 1;
+            }
+        };
+        inner.pending.push(add);
+        0
     }
 
     /// Write what has been counted. A write that fails is kept for the next one.

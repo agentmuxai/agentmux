@@ -309,3 +309,61 @@ fn a_call_whose_task_call_comes_on_a_later_line_moves_from_overhead_to_the_task(
     Ledger::default().note(&s, "h", &same(), leader, format!("{text}{call}").as_bytes(), 3200);
     assert_eq!((tokens(&s).calls, tokens(&s).total), (1, 10));
 }
+
+#[test]
+fn a_workers_call_whose_task_call_comes_on_a_later_line_moves_from_its_leaders_task_to_the_named_one() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let worker = "agent:worker-uid:current";
+    let dir = Dir { leaders: HashMap::from([("worker-uid".to_string(), "loap".to_string())]), ..Dir::default() };
+    let text = block_line("msg_1", json!({ "type": "text", "text": "words that are never kept" }));
+    let call = block_line("msg_1", json!({ "type": "tool_use", "id": "toolu_1", "name": "mcp__agentmux__Tasks", "input": { "action": "update", "id": "1" } }));
+    ledger.note(&s, "h", &dir, worker, text.as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(rows(&s).iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), vec!["spawned"]);
+    ledger.note(&s, "h", &dir, worker, call.as_bytes(), 3100);
+    ledger.flush(&s);
+    assert_eq!(rows(&s).iter().map(|r| (r.1.as_str(), r.3)).collect::<Vec<_>>(), vec![("named", 1)], "the spawned row is gone");
+    assert_eq!((tokens(&s).calls, tokens(&s).total), (1, 10));
+}
+
+fn codex_call(uncached: u64, cached: u64, output: u64, model: &str) -> CallUsage {
+    CallUsage {
+        buckets: Buckets { uncached_input: uncached, cache_read: cached, output, ..Buckets::default() },
+        reasoning_reported: true,
+        model: Some(model.into()),
+        message_id: None,
+        request_id: None,
+        kind: CallKind::Main,
+        source: Source::Codex,
+    }
+}
+
+#[test]
+fn calls_found_in_a_codex_file_are_counted_once_each_for_the_task_held_when_they_were_made() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let found = [
+        FoundCall { id: "codex|th|0".into(), at_ms: 3000, call: codex_call(60, 40, 5, "gpt-a") },
+        FoundCall { id: "codex|th|900".into(), at_ms: 3500, call: codex_call(10, 190, 8, "gpt-a") },
+    ];
+    assert_eq!(ledger.note_found(&s, "h", &same(), ZONE, &found), 2);
+    ledger.flush(&s);
+    let t = tokens(&s);
+    assert_eq!((t.calls, t.fresh_input, t.cache_read, t.output, t.total), (2, 70, 230, 13, 313));
+    {
+        let conn = s.conn().lock().unwrap();
+        let got: (String, String, String) = conn.query_row("SELECT provider, model, basis FROM db_work_spend", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!(got, ("codex".to_string(), "gpt-a".to_string(), "held".to_string()));
+    }
+    // Reading the same lines again, in this process or after a restart, adds nothing.
+    assert_eq!(ledger.note_found(&s, "h", &same(), ZONE, &found), 0);
+    assert_eq!(Ledger::default().note_found(&s, "h", &same(), ZONE, &found), 0);
+    ledger.flush(&s);
+    assert_eq!((tokens(&s).calls, tokens(&s).total), (2, 313));
+    // A call made before the task was claimed is overhead of that day, not the task's.
+    let early = [FoundCall { id: "codex|th|1800".into(), at_ms: 1500, call: codex_call(5, 0, 1, "gpt-a") }];
+    ledger.note_found(&s, "h", &same(), ZONE, &early);
+    ledger.flush(&s);
+    assert_eq!(tokens(&s).calls, 2);
+}
