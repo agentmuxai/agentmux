@@ -5,6 +5,7 @@ import { App } from "@/app/app";
 import { startBrowserPauseAll } from "@/app/store/browser-pause-all";
 import { registerDefaultCommands } from "@/app/store/command-registry";
 import { registerInputOwnerTracking } from "@/app/store/input-owner";
+import { installZoomApi } from "@/app/store/zoom-agent";
 import { globalRefocus, installShortcutApi, registerChordCapture, registerControlShiftTracking, registerGlobalKeys, registerHostShortcuts, registerUserKeybindings } from "@/app/store/keymodel";
 import { modalsModel } from "@/app/store/modalmodel";
 import { registerLinkInPaneListener } from "@/app/element/link-open";
@@ -1176,6 +1177,7 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     registerChordCapture();
     registerHostShortcuts();
     installShortcutApi();
+    installZoomApi();
     installPointerGuards();
     registerLinkInPaneListener();
     installFloatModifier();
