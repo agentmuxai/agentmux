@@ -27,8 +27,7 @@ import { openNewWindowFromHere } from "@/app/store/window-appearance";
 import { userInThisWindow } from "@/app/store/input-owner";
 import { openConnectors, openMemory } from "@/app/store/section-panes";
 import { runViewAction } from "@/app/store/view-actions";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
-import { openViewForPerson } from "@/app/deeplinks/open-view";
+import { openSectionForPerson, openViewForPerson } from "@/app/deeplinks/open-view";
 import { openKeyboardSettings } from "@/app/store/keyboard-focus-request";
 import { toggleStatusBar } from "@/app/statusbar/status-bar-visibility";
 import { devModeOn, toggleDevMode } from "@/app/store/dev-mode";
@@ -214,11 +213,9 @@ function registerOpenViewCommands(): void {
         category: "Open",
         icon: "users",
         hidden: true,
-        // An Audit pane already open is switched to Conversations (focusMeta sets the section on it); Shift opens another.
-        execute: (opts) => {
-            const meta = sectionMetaOf("audit", "conversations");
-            return opts?.forceNew ? openPane({ meta: { view: "audit", ...meta } }, true) : openOrFocusPaneByView("audit", { meta: { view: "audit", ...meta } }, meta);
-        },
+        // An Audit pane already open is switched to Conversations, through the resolver; Shift opens another.
+        execute: (opts) =>
+            opts?.forceNew ? openPane({ meta: { view: "audit", ...sectionMetaOf("audit", "conversations") } }, true) : openSectionForPerson("audit", "conversations", "palette"),
     });
     commandRegistry.register({
         id: "open:audit",
