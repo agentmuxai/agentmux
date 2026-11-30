@@ -28,8 +28,8 @@ export function mediaShareKey(path: string, blockId: string | undefined, part: "
 /** The owner offers a blob URL it made. Returns what the owner calls instead of revoking the URL. */
 export function shareMediaBlob(key: string, url: string, bytes: number): () => void {
     const entry: Shared = { url, bytes, holders: 0, retired: false };
-    const old = shared.get(key);
-    if (old) retire(key, old);
+    // A newer share of the same file (the same video in a second message) only takes the name: the older URL is still
+    // what its own player shows, and goes when that player is done with it.
     shared.set(key, entry);
     return () => retire(key, entry);
 }

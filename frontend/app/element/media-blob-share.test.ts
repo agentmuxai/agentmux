@@ -8,6 +8,12 @@ import { borrowMediaBlob, mediaShareKey, shareMediaBlob } from "./media-blob-sha
 
 const key = mediaShareKey("D:/p/clip.mp4", "blk", "file");
 let revoke: ReturnType<typeof vi.fn>;
+/** The URL shared under `key` now, looked at without holding it. */
+const peek = () => {
+    const held = borrowMediaBlob(key);
+    held?.release();
+    return held?.url;
+};
 
 beforeEach(() => {
     revoke = vi.fn();
@@ -52,12 +58,26 @@ describe("media-blob-share", () => {
         expect(revoke).toHaveBeenCalledWith("blob:3");
     });
 
-    it("lets a newer share of the same file replace the older one", () => {
+    it("lets a newer share of the same file take the name, and leaves the older URL to its own player", () => {
         const first = shareMediaBlob(key, "blob:old", 1);
-        shareMediaBlob(key, "blob:new", 2);
+        const second = shareMediaBlob(key, "blob:new", 2);
+        // The older player still shows its URL: nothing revokes it for the newer one.
+        expect(revoke).not.toHaveBeenCalled();
+        expect(peek()).toBe("blob:new");
+        first(); // its own player is done with it
         expect(revoke).toHaveBeenCalledWith("blob:old");
-        expect(borrowMediaBlob(key)?.url).toBe("blob:new");
-        first(); // the old owner retiring again does not touch the new one
-        expect(borrowMediaBlob(key)?.url).toBe("blob:new");
+        expect(peek()).toBe("blob:new"); // and that does not touch the newer one
+        second();
+        expect(revoke).toHaveBeenCalledWith("blob:new");
+    });
+
+    it("keeps an older share's URL for a borrower of it when a newer share took the name", () => {
+        const first = shareMediaBlob(key, "blob:old", 1);
+        const held = borrowMediaBlob(key)!;
+        shareMediaBlob(key, "blob:new", 2);
+        first();
+        expect(revoke).not.toHaveBeenCalled();
+        held.release();
+        expect(revoke).toHaveBeenCalledWith("blob:old");
     });
 });
