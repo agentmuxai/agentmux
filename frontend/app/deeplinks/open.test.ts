@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { PanePlan } from "./destination-meta";
-import { focusHeldPlace, releasePaneFocus } from "@/util/link-focus";
+import { focusClaimedAway, focusHeldPlace, readClaimStamps, releasePaneFocus } from "@/util/link-focus";
 import { DEEPLINKS, deepLinkView } from "./registry";
 import {
     AGENT_PANES_PER_TAB,
@@ -192,7 +192,18 @@ describe("openDestination: outcomes", () => {
         releasePaneFocus("s1");
         w.tick(1000);
         const fresh = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: PERSON });
-        expect(typeof w.panes.get(fresh.blockId!)?.meta["deeplink:claim"]).toBe("number");
+        // On the wall clock the claim ends by, not the executor's own (performance.now() in a window).
+        const at = w.panes.get(fresh.blockId!)?.meta["deeplink:claim"] as number;
+        expect(Math.abs(Date.now() - at)).toBeLessThan(1000);
+        // Read by the claim as the window reads it: the new pane's filter waits for the place.
+        readClaimStamps((id) => w.panes.get(id)?.meta["deeplink:claim"] as number | undefined);
+        try {
+            // A field of that pane (this file runs without a DOM).
+            const filter = { closest: () => ({ dataset: { blockid: fresh.blockId } }) } as unknown as Element;
+            expect(focusClaimedAway(filter)).toBe(true);
+        } finally {
+            readClaimStamps(() => undefined);
+        }
         releasePaneFocus(fresh.blockId!);
         w.tick(1000);
         await ex.open("agentmux://settings/sounds", { source: PERSON });

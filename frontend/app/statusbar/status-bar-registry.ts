@@ -16,8 +16,8 @@ export interface StatusBarItem {
     /** Lower first. AgentMux's own items use multiples of 100; widget items
      *  sit between `WIDGET_ORDER_RIGHT` / `WIDGET_ORDER_LEFT` and the next. */
     order: number;
-    /** In a bar too narrow for every item, the first fit tier at which this one is hidden (0 first,
-     *  4 last), so the bar stays one line; absent, it stays unless the bar is cut at the edge. */
+    /** In a bar too narrow for every item even on three rows (status-bar-fit.ts), the first fit tier at which
+     *  this one is hidden (0 first, 4 last); absent, it stays unless the bar is cut at the edge. */
     dropAt?: 0 | 1 | 2 | 3 | 4;
     render: () => JSX.Element;
 }

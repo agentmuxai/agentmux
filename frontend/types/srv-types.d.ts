@@ -1353,6 +1353,8 @@ declare global {
         "agent:container_memory"?: string | number;
         "agent:container_cpus"?: string | number;
         "agent:view"?: string | { thinking?: string; tools?: string; jekts?: string; notes?: string; context?: string };
+        /** The agent's name, faint, repeated behind each agent pane: off, subtle or strong (SPEC_AGENT_PANE_WATERMARK_2026_11_30.md). Default subtle. */
+        "agent:watermark"?: "off" | "subtle" | "strong";
         "markdown:streamtailinplace"?: boolean;
     };
 

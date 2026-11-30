@@ -21,7 +21,7 @@ describe("a link's place is the pane's own meta (R14)", () => {
         ["agentmux://settings/kanban?board=work", { view: "settings", "settings:section": "kanban", "settings:kanban-board": "work", "settings:kanban-ask": 7 }],
         // openSettingsAt("kanban"): forgets the board an earlier cog asked for.
         ["agentmux://settings/kanban", { view: "settings", "settings:section": "kanban", "settings:kanban-board": null, "settings:kanban-ask": null }],
-        ["agentmux://settings/recording#recording.engine", { view: "settings", "settings:section": "recording", "settings:reveal": "recording.engine", "settings:reveal-ask": 7, "deeplink:claim": 7 }],
+        ["agentmux://settings/recording#recording.engine", { view: "settings", "settings:section": "recording", "settings:reveal": "recording.engine", "settings:reveal-ask": 7, "deeplink:claim": expect.any(Number) }],
         // openVault("cards").
         ["agentmux://vault/cards", { view: "vault", "vault:section": "cards" }],
         // openVault(undefined, "r1").
@@ -31,10 +31,10 @@ describe("a link's place is the pane's own meta (R14)", () => {
         // openMemory("personal", { agentId: "sorrel" }).
         ["agentmux://memory/personal?agent=sorrel", { view: "memory", "memory:section": "personal", "memory:agent": "sorrel" }],
         // openKanbanTask("12").
-        ["agentmux://kanban/task/12", { view: "kanban", "kanban:open": "12", "deeplink:claim": 7 }],
+        ["agentmux://kanban/task/12", { view: "kanban", "kanban:open": "12", "deeplink:claim": expect.any(Number) }],
         ["agentmux://kanban/board/work", { view: "kanban", "kanban:board": "work" }],
         // The Kanban's own ref for a board's task.
-        ["agentmux://kanban/board/work/task/12", { view: "kanban", "kanban:open": "work#12", "deeplink:claim": 7 }],
+        ["agentmux://kanban/board/work/task/12", { view: "kanban", "kanban:open": "work#12", "deeplink:claim": expect.any(Number) }],
         // The Reviews pane is part of the Kanban: its link is an alias of the open-pull-requests place.
         ["agentmux://kanban/pulls", { view: "kanban", "kanban:waits": "open" }],
         ["agentmux://reviews", { view: "kanban", "kanban:waits": "open" }],

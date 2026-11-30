@@ -431,7 +431,14 @@
 .agent-view {
     container-type: inline-size;
     container-name: agent-pane;
-    background: var(--main-bg-color);
+    background-color: var(--main-bg-color);
+    // The agent's name, faint, repeated (watermark/): ONE background image set on this element as `--agent-watermark`, with
+    // no element, text node or pseudo-element of its own and no animation. It sits on a root that does not scroll (the
+    // transcript scrolls inside it), so scrolling does not repaint it; the opaque surfaces over the pane simply cover it.
+    // The tile has its own size (the SVG's width and height; watermark-tile.ts works it out from the name), so none is set here.
+    background-image: var(--agent-watermark, none);
+    background-size: auto;
+    background-repeat: repeat;
     color: var(--main-text-color);
     font-family: var(--font-mono);
     font-size: var(--font-agent-size);
@@ -470,6 +477,13 @@
     z-index: var(--z-base);
     user-select: none;
     cursor: default;
+}
+
+// Windows high contrast and other forced-colour modes draw no decoration behind text.
+@media (forced-colors: active) {
+    .agent-view {
+        background-image: none;
+    }
 }
 
 // Carries the per-pane `zoom` for everything that SHOULD scale with it, and owns
