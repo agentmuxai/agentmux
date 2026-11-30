@@ -32,6 +32,28 @@ pub(super) fn resolve_open_tab(
     resolve_tab_id(mstore, None)
 }
 
+/// A pane opened beside or onto a pinned pane opens in the tab that is showing, in that tab's default place: a pinned
+/// pane is in the pin shelf's layout, not in the tab's, so there is nothing to split or stack onto. The anchor is dropped,
+/// with its split direction. When the pinned pane is the only anchor, `tab_id` (found without it) is replaced by the tab
+/// showing in the pinned pane's own window, so the pane does not open in another window. Returns the tab to open in.
+pub(super) fn leave_pinned_anchors(mstore: &Store, cmd: &mut CommandPaneOpenData, tab_id: String) -> String {
+    use crate::server::service::pin_shelf::{is_pinned_block, showing_tab};
+    let pinned = |b: &Option<String>| b.as_deref().is_some_and(|b| is_pinned_block(mstore, b));
+    let mut tab_id = tab_id;
+    if pinned(&cmd.stack_onto_block_id) {
+        let shelf = cmd.stack_onto_block_id.as_deref().and_then(|b| resolve_tab_id_for_block(mstore, b).ok());
+        if let (None, Some(shelf)) = (cmd.tab_id.as_deref(), shelf) {
+            tab_id = showing_tab(mstore, &shelf);
+        }
+        cmd.stack_onto_block_id = None;
+    }
+    if pinned(&cmd.split_reference_block_id) {
+        cmd.split_reference_block_id = None;
+        cmd.split_direction = None;
+    }
+    tab_id
+}
+
 /// A window's `pane.open` must say where it was asked from. An agent may leave it out (srv then picks its
 /// own tab); a window may not, because "the first workspace" need not be the window the person clicked in.
 pub(super) fn window_open_names_a_tab(cmd: &CommandPaneOpenData) -> Result<(), String> {
@@ -196,5 +218,41 @@ mod pinned_tests {
         let mut ws = Workspace { oid: "ws1".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pinshelftabid: "shelf".into(), ..Default::default() };
         store.insert(&mut ws).unwrap();
         assert_eq!(resolve_open_tab(&store, None, Some("own"), None).unwrap(), "t2", "the tab showing, not the shelf");
+    }
+
+    /// A window of tabs `t1` and `t2` (showing `t2`) with `own` pinned: its block is in the shelf tab.
+    fn pinned_window(store: &Store) {
+        let mut b = Block { oid: "own".into(), parentoref: "tab:shelf".into(), ..Default::default() };
+        store.insert(&mut b).unwrap();
+        for (id, blocks) in [("t1", vec![]), ("t2", vec![]), ("shelf", vec!["own".to_string()])] {
+            let mut t = Tab { oid: id.into(), blockids: blocks, ..Default::default() };
+            store.insert(&mut t).unwrap();
+        }
+        let mut ws = Workspace { oid: "ws1".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pinshelftabid: "shelf".into(), ..Default::default() };
+        store.insert(&mut ws).unwrap();
+    }
+
+    #[test]
+    fn stacking_onto_a_pinned_pane_opens_in_the_tab_showing_in_its_window() {
+        let store = Store::open_in_memory().unwrap();
+        pinned_window(&store);
+        let mut cmd: CommandPaneOpenData = serde_json::from_value(serde_json::json!({ "view": "editor", "stack_onto_block_id": "own" })).unwrap();
+        // The tab found without the anchor is another window's: it is replaced by the tab showing in the pinned pane's window.
+        let tab = leave_pinned_anchors(&store, &mut cmd, "elsewhere".into());
+        assert_eq!(tab, "t2");
+        assert_eq!(cmd.stack_onto_block_id, None);
+    }
+
+    #[test]
+    fn beside_a_pinned_pane_drops_the_split_and_a_named_tab_is_kept() {
+        let store = Store::open_in_memory().unwrap();
+        pinned_window(&store);
+        let mut cmd: CommandPaneOpenData =
+            serde_json::from_value(serde_json::json!({ "view": "browser", "split_reference_block_id": "own", "split_direction": "down:half" })).unwrap();
+        assert_eq!(leave_pinned_anchors(&store, &mut cmd, "t2".into()), "t2");
+        assert_eq!((cmd.split_reference_block_id, cmd.split_direction), (None, None));
+        let mut named: CommandPaneOpenData =
+            serde_json::from_value(serde_json::json!({ "view": "editor", "tab_id": "t1", "stack_onto_block_id": "own" })).unwrap();
+        assert_eq!(leave_pinned_anchors(&store, &mut named, "t1".into()), "t1", "a tab the caller names wins");
     }
 }
