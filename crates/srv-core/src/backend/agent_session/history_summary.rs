@@ -337,7 +337,7 @@ fn after_wrapper_blocks(text: &str) -> Option<&str> {
 /// words: only a turn that is nothing but wrapper blocks is the harness's own, as the agent pane reads it
 /// (`frontend/app/agent-model/cli-wrappers.ts`).
 fn own_text(text: &str) -> Option<&str> {
-    let rest = after_wrapper_blocks(text)?.trim();
+    let rest = crate::backend::reactive::sanitize::strip_user_mark(after_wrapper_blocks(text)?.trim()).trim();
     (!rest.is_empty() && !is_scaffolding(rest)).then_some(rest)
 }
 

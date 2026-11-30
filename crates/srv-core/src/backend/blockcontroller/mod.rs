@@ -824,9 +824,11 @@ pub fn deliver_agent_message_from(
 ) -> Result<AgentDelivery, String> {
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
+    // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
+    let message = from.as_model_text(message);
     // srv's held `[AgentMux]` notes go with this message; they are held
     // again if it doesn't go, or goes as keystrokes.
-    let (message, held) = crate::backend::reactive::held_notes::attach(block_id, message);
+    let (message, held) = crate::backend::reactive::held_notes::attach(block_id, &message);
 
     if let Some(persistent_ctrl) = ctrl
         .as_any()

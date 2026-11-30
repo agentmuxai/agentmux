@@ -96,6 +96,17 @@ function parseBroadcastHeader(
     };
 }
 
+/**
+ * The mark srv puts in front of what the person typed, for the model: `[USER:FROM=user TS=<secs>]` on its own line
+ * (`user_turn_message`, `crates/srv-core/src/backend/reactive/sanitize.rs`). The record stores the words without it;
+ * this drops it from a record that kept it, so the pane shows what was typed. Only the exact shape counts.
+ */
+const USER_MARK_RE = /^\[USER:FROM=user TS=\d+\]\r?\n/;
+
+export function stripUserMark(message: string): string {
+    return message.replace(USER_MARK_RE, "");
+}
+
 const VALID_JEKT_TIERS: ReadonlySet<string> = new Set(["info", "coord", "sensitive"]);
 const VALID_JEKT_DELIVERY_TIERS: ReadonlySet<string> = new Set(["host", "channel", "lan", "wan"]);
 const VALID_JEKT_TRUST: ReadonlySet<string> = new Set([
@@ -999,7 +1010,7 @@ export class ClaudeCodeStreamParser {
             });
         } else if (kind === "user" || kind === "broadcast") {
             const broadcast = kind === "broadcast" ? parseBroadcastHeader(message) : null;
-            const { text, attachments } = splitAttachedImages(broadcast ? broadcast.body : message);
+            const { text, attachments } = splitAttachedImages(broadcast ? broadcast.body : kind === "user" ? stripUserMark(message) : message);
             nodes.push({
                 type: "user_message",
                 id: this.nextIdOf("user"),
@@ -1066,8 +1077,8 @@ export class ClaudeCodeStreamParser {
         const broadcast = parseBroadcastHeader(event.message);
         // A Swarm Supervisor continuation: the same, with a "Supervisor" note.
         const supervisor = broadcast ? null : parseSupervisorHeader(event.message);
-        const messageText = broadcast ? broadcast.body : supervisor ? supervisor.body : event.message;
-        const isStartup = !broadcast && !supervisor && STARTUP_HEADING_RE.test(event.message);
+        const messageText = broadcast ? broadcast.body : supervisor ? supervisor.body : stripUserMark(event.message);
+        const isStartup = !broadcast && !supervisor && STARTUP_HEADING_RE.test(stripUserMark(event.message));
         // A message sent with images carries the backend's <attached_images>
         // list; show the user's own text with thumbnails instead.
         const { text, attachments } = splitAttachedImages(messageText);
