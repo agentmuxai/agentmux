@@ -91,6 +91,20 @@ describe("the Swarm's section places", () => {
         dispose();
     });
 
+    it("clears a section saved by an older build, with no link, without a mark", async () => {
+        swarm();
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({ "swarm:section": "broadcast" });
+        const ctx = { blockId: "sw", meta: () => meta() as MetaType, setMeta: async (patch: Record<string, unknown>) => void setMeta({ ...meta(), ...patch }) };
+        const dispose = createRoot((d) => {
+            watchSwarmPlace(ctx as unknown as PaneTabHostContext);
+            return d;
+        });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        expect(meta()["swarm:section"]).toBeNull();
+        expect(document.querySelector(".deeplink-place-mark")).toBeNull();
+        dispose();
+    });
+
     it("releases the claim when the pane has no such control now", () => {
         const { filter } = swarm(false);
         claimPaneFocus("sw");

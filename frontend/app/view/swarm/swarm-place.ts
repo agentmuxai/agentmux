@@ -21,7 +21,8 @@ export type SwarmPlace = "supervisor" | "broadcast";
  */
 export function swarmPlaceElement(root: ParentNode, place: SwarmPlace): HTMLElement | null {
     if (place === "broadcast") return root.querySelector<HTMLElement>(".swarm-broadcast-dock textarea");
-    // Marked on the toolbar's own control: an agent's row has a supervisor chip with the same icon.
+    // The toolbar's Mode button names itself (swarm-fleet-toolbar.tsx): an agent's row has a supervisor chip with the
+    // same icon.
     const supervise = root.querySelector<HTMLElement>('[data-swarm-place="supervisor"]');
     return supervise ?? root.querySelector<HTMLElement>(".swarm-select-toggle__btn");
 }
@@ -53,7 +54,10 @@ export function watchSwarmPlace(ctx: PaneTabHostContext): void {
         on(
             () => ctx.meta()?.["swarm:section"],
             (section) => {
-                if ((section !== "supervisor" && section !== "broadcast") || !paneClaimed(ctx.blockId)) return;
+                if (section !== "supervisor" && section !== "broadcast") return;
+                // Saved by an older build, with no link: cleared without a mark, so a later link to the same section is
+                // a change the pane sees.
+                if (!paneClaimed(ctx.blockId)) return void ctx.setMeta({ "swarm:section": null });
                 const focus = untrack(ctx.meta)?.["deeplink:focus"] === true;
                 void ctx.setMeta({ "swarm:section": null, "deeplink:focus": null });
                 // After the list and its toolbar are drawn.
