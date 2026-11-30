@@ -305,7 +305,8 @@ pub(crate) fn attach_tokens(conn: &rusqlite::Connection, tasks: &mut [super::wor
     let outside = super::work_waste::outside_rounds_in(conn, &ids)?;
     for t in tasks {
         let (calls, counted, late) = sums.remove(&t.item.id).unwrap_or_default();
-        let released = t.item.state == super::work_queue::work_state::DONE && t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty());
+        // Released once is final for good: a task reopened afterwards (a fix after release) keeps its figure.
+        let released = is_released(t);
         let mut tokens = CardTokens::from_counts(calls, &counted, &late, released);
         tokens.outside_review_rounds = outside.get(&t.item.id).copied().filter(|n| *n > 0);
         t.card.tokens = Some(tokens);
@@ -313,8 +314,16 @@ pub(crate) fn attach_tokens(conn: &rusqlite::Connection, tasks: &mut [super::wor
     Ok(())
 }
 
+/// Whether the task's pull request has shipped in a release. That is recorded once and never undone, so it holds
+/// when the task is reopened or moved after it (the tally at release is the card's figure, and the spend that comes
+/// later is [`AFTER_RELEASE`]; a reopened task is the person's decision, not a new tally).
+fn is_released(t: &super::work_board::BoardTask) -> bool {
+    t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty())
+}
+
 /// The stage a task is in now, as the board's `columnOf` puts it, for a task whose holder is working (so never
-/// the part of `needs` that comes from the holder's own state). A task released is [`AFTER_RELEASE`].
+/// the part of `needs` that comes from the holder's own state). A task released is [`AFTER_RELEASE`], in whatever
+/// state it is now.
 pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
     use super::work_queue::work_state as s;
     let research = |kind: &str| matches!(kind.trim().to_ascii_lowercase().as_str(), "spec" | "research");
@@ -323,10 +332,12 @@ pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
         after.iter().any(|a| research(&a.kind)) && after.iter().all(|a| a.state == s::DONE || a.state == s::CANCELLED) && after.iter().any(|a| research(&a.kind) && a.state == s::DONE)
     };
     let merged = t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some());
+    if is_released(t) {
+        return AFTER_RELEASE;
+    }
     match t.item.state.as_str() {
         s::OPEN | s::HELD => if specd() { "specd" } else { "backlog" },
         s::REVIEW => "review",
-        s::DONE if t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty()) => AFTER_RELEASE,
         s::DONE | s::CANCELLED => "merged",
         s::BLOCKED | s::FAILED => "needs",
         s::CLAIMED if merged => "merged",
