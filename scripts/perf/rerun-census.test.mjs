@@ -36,7 +36,7 @@ test("rows are ranked by count and a thing that ran more than once per key per p
 test("the summary keeps ten, says what was not counted, and gives the browser's counters per key", () => {
   const s = summarizeCensus(raw, "visible", { keys: 12000, panes: 6, metrics: { styleRecalcs: 24000, layouts: 6000 } });
   assert.equal(s.top.length, 6);
-  assert.deepEqual(s.notCounted, ["ws"]);
+  assert.deepEqual(s.notCounted, ["ws", "style"]);
   assert.deepEqual(s.perKey, { styleRecalcs: 2, layouts: 0.5 });
   assert.equal(s.perFrame.raf, 2);
   assert.equal(s.panesMutated[0][0], "p1");
@@ -81,6 +81,32 @@ test("the page script makes window.__census, counts by phase, and counts the rAF
   queued.splice(0).forEach((cb) => cb(0));
   assert.equal(win.__census.counts.visible.raf.flush, 1);
   assert.equal(win.__census.frames.visible, 1);
+});
+
+test("an inline style write is put to the element that owns the declaration, by property and caller", () => {
+  class CSSStyleDeclaration {
+    setProperty() {}
+    removeProperty() {}
+    get height() { return ""; }
+    set height(v) {}
+  }
+  class Element {}
+  class HTMLElement extends Element {
+    constructor() { super(); this.id = "placeholder"; this.className = "a b"; this.tagName = "DIV"; this._s = new CSSStyleDeclaration(); }
+    get style() { return this._s; }
+  }
+  const queued = [];
+  const win = { requestAnimationFrame: (cb) => queued.push(cb), __typeLab: { phase: "visible" }, addEventListener() {} };
+  const ctx = vm.createContext({ window: win, Element, HTMLElement, CSSStyleDeclaration, WebSocket: class {}, MutationObserver: class { observe() {} }, Error, Object, String, document: { documentElement: {}, addEventListener() {} } });
+  vm.runInContext(CENSUS_INIT, ctx);
+  const el = new HTMLElement();
+  el.style.height = "10px";
+  el.style.setProperty("transform", "none");
+  const style = win.__census.counts.visible.style;
+  const keys = Object.keys(style);
+  assert.equal(keys.length, 2);
+  assert.ok(keys.some((k) => k.startsWith("style write div#placeholder.a height <- ")), keys.join(" | "));
+  assert.ok(keys.some((k) => k.startsWith("style write div#placeholder.a transform <- ")));
 });
 
 test("install puts the census import first, once, and takes it out again", () => {

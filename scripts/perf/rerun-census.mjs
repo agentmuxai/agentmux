@@ -26,7 +26,7 @@ export const CENSUS_INIT = `(() => {
     g[key] = (g[key] || 0) + (n || 1);
   };
   const where = (skip) => {
-    const f = (new Error().stack || "").split(NL).slice(1).map((l) => l.trim()).filter((l) => !/__census|at where|at bumpCaller/.test(l))[skip || 0] || "?";
+    const f = (new Error().stack || "").split(NL).slice(1).map((l) => l.trim()).filter((l) => !/__census|at where|at bumpCaller|at note/.test(l))[skip || 0] || "?";
     return f.replace(/^at /, "").replace(/https?:[/][/][^/]*/, "").slice(-90);
   };
   const bumpCaller = (group, name) => c.bump(group, name + " <- " + where(0));
@@ -67,6 +67,32 @@ export const CENSUS_INIT = `(() => {
   for (const n of readers[0]) wrapGetter(Element.prototype, n);
   for (const n of readers[1]) wrapGetter(HTMLElement.prototype, n);
   for (const n of ["getBoundingClientRect", "getClientRects"]) wrapMethod(Element.prototype, n);
+  // Inline style writes: who writes a style declaration, on which element, from where. An element style object is remembered by its
+  // owner when the page asks for it, so a write through it can be put to the element (the declaration itself does not say).
+  try {
+    const owners = new WeakMap();
+    const host = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "style") ? HTMLElement.prototype : Element.prototype;
+    const sd = Object.getOwnPropertyDescriptor(host, "style");
+    if (sd && sd.get) Object.defineProperty(host, "style", { configurable: true, enumerable: sd.enumerable, set: sd.set, get() { const st = sd.get.call(this); owners.set(st, this); return st; } });
+    const tag = (el) => (el ? el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") + (typeof el.className === "string" && el.className.trim() ? "." + el.className.trim().split(/\\s+/)[0] : "") : "(unknown element)");
+    const note = (st, prop) => c.bump("style", "style write " + tag(owners.get(st)) + " " + prop + " <- " + where(0));
+    const sp = CSSStyleDeclaration.prototype;
+    for (const name of ["setProperty", "removeProperty"]) { const orig = sp[name]; sp[name] = function (p) { note(this, String(p)); return orig.apply(this, arguments); }; }
+    for (const name of Object.getOwnPropertyNames(sp)) {
+      const d = Object.getOwnPropertyDescriptor(sp, name);
+      if (!d || !d.set || !d.configurable) continue;
+      Object.defineProperty(sp, name, { configurable: true, enumerable: d.enumerable, get: d.get, set(v) { note(this, name); d.set.call(this, v); } });
+    }
+  } catch {}
+  c.describe = (selector) => {
+    const out = [];
+    for (const el of Array.from(document.querySelectorAll(selector)).slice(0, 3)) {
+      const chain = [];
+      for (let p = el, i = 0; p && i < 6; p = p.parentElement, i++) chain.push(p.tagName.toLowerCase() + (p.id ? "#" + p.id : "") + (typeof p.className === "string" && p.className.trim() ? "." + p.className.trim().split(/\\s+/).join(".") : ""));
+      out.push({ chain, style: (el.getAttribute("style") || "").slice(0, 200), children: el.children.length });
+    }
+    return { selector, count: document.querySelectorAll(selector).length, first: out };
+  };
   const klass = (n) => {
     const el = n && n.nodeType === 1 ? n : n && n.parentElement;
     if (!el) return "(detached)";
@@ -84,13 +110,14 @@ export const CENSUS_INIT = `(() => {
     }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
   };
   if (document.documentElement) watch(); else document.addEventListener("DOMContentLoaded", watch);
-})()`;
+})()
+//# sourceURL=__census.js`;
 
 /** What the census counted for one phase, as rows: { group, key, count, perKey, perKeyPane, suspect }. */
 export function censusRows(raw, phase, { keys, panes }) {
   const groups = raw?.counts?.[phase] ?? {};
   const rows = [];
-  for (const group of ["solidRerun", "solidWrite", "raf", "ws", "read", "mut"]) {
+  for (const group of ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style"]) {
     for (const [key, count] of Object.entries(groups[group] ?? {})) {
       if (!(count > 0)) continue;
       const perKey = keys > 0 ? count / keys : 0;
@@ -116,7 +143,7 @@ export function summarizeCensus(raw, phase, { keys, panes, metrics }) {
     frames,
     top: rows.slice(0, 10).map((r) => ({ group: r.group, key: r.key, count: r.count, perKey: round(r.perKey), perKeyPane: round(r.perKeyPane), suspect: r.suspect })),
     suspects: rows.filter((r) => r.suspect).length,
-    notCounted: ["solidRerun", "solidWrite", "raf", "ws", "read", "mut"].filter((g) => !have.has(g)),
+    notCounted: ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style"].filter((g) => !have.has(g)),
     perKey: metrics && keys > 0 ? { styleRecalcs: round(metrics.styleRecalcs / keys), layouts: round(metrics.layouts / keys) } : null,
     perFrame: frames > 0 ? { raf: round(rows.filter((r) => r.group === "raf").reduce((n, r) => n + r.count, 0) / frames) } : null,
     panesMutated: Object.entries(groupsOf(raw, phase).pane ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8),

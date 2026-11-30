@@ -491,6 +491,8 @@ async function holdTrial(d, args, css = null) {
           const census = await d.eval(`JSON.stringify(window.__census ?? null)`).then((j) => JSON.parse(j));
           const sum = summarizeCensus(census, "visible", { keys, panes: d.agents.length, metrics: { styleRecalcs: after.styleRecalcs - before.styleRecalcs, layouts: after.layouts - before.layouts } });
           for (const line of formatCensus(sum)) console.log(line);
+          const ph = await d.eval(`JSON.stringify(window.__census.describe ? window.__census.describe("#placeholder") : null)`).then((j) => JSON.parse(j)).catch(() => null);
+          if (ph) console.log(`  census: #placeholder elements: ${ph.count}; first: ${JSON.stringify(ph.first)}`);
           writeFileSync(join(args.out, `census-${Date.now()}.json`), JSON.stringify({ census, summary: sum }, null, 1));
         }
         const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
