@@ -31,7 +31,8 @@ export async function openKeyboardSettings(command?: string): Promise<void> {
     // pane's first moment, so neither search box takes the caret (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 5). Loaded
     // here: the deep links' window code reaches back into the store.
     const section = { "settings:section": "keyboard" };
-    const meta = command ? (await import("@/app/deeplinks/open-deps")).claimedForPerson(section) : section;
+    // Only the claim: the section focuses the row it is asked for, so no person's ask is left in the pane's meta.
+    const meta = command ? (await import("@/app/deeplinks/open-deps")).claimedPlace(section) : section;
     const blockId = await openOrFocusPaneIdByView("settings", { meta: { view: "settings", ...meta } }, meta, { switchTabs: true });
     requestKeyboardRow(command ?? null, blockId);
 }

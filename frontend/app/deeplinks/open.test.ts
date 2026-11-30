@@ -212,6 +212,17 @@ describe("openDestination: outcomes", () => {
 });
 
 describe("agent opens", () => {
+    it("clear a person's ask left in a pane they reuse, so the place an agent opens never takes focus (G13)", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const ex = new Executor(w.deps);
+        await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(w.panes.get("s1")?.meta["deeplink:focus"]).toBe(true);
+        w.tick(1000);
+        const theirs = await ex.open("agentmux://settings/recording#recording.engine", { source: AGENT });
+        expect(theirs.blockId).toBe("s1");
+        expect(w.panes.get("s1")?.meta["deeplink:focus"]).toBeNull();
+    });
+
     it("open beside the conversation without focus, and are announced politely (G13)", async () => {
         const w = fakeWindow();
         const ex = new Executor(w.deps);

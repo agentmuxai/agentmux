@@ -12,7 +12,7 @@ describe("openKeyboardSettings", () => {
     it("goes to a Settings pane open in another tab instead of opening a second one", async () => {
         await openKeyboardSettings("app:newtab");
         // A command's line is a link's place: the pane's focus is claimed with it (SPEC_DEEP_LINK_FOCUS step 5).
-        const place = { "settings:section": "keyboard", "deeplink:claim": expect.any(Number), "deeplink:focus": true };
+        const place = { "settings:section": "keyboard", "deeplink:claim": expect.any(Number) };
         expect(openOrFocusPaneIdByView).toHaveBeenCalledWith("settings", { meta: { view: "settings", ...place } }, place, { switchTabs: true });
     });
 
