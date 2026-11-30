@@ -367,3 +367,29 @@ fn calls_found_in_a_codex_file_are_counted_once_each_for_the_task_held_when_they
     ledger.flush(&s);
     assert_eq!(tokens(&s).calls, 2);
 }
+
+fn causes(s: &Store) -> Vec<(String, u64)> {
+    let conn = s.conn().lock().unwrap();
+    let mut stmt = conn.prepare("SELECT cause, SUM(calls) FROM db_work_spend GROUP BY cause ORDER BY cause").unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64))).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn each_call_keeps_the_cause_it_had_when_it_was_counted() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let prompt = json!({ "type": "user", "message": { "role": "user", "content": "a prompt" }, "amx": { "v": 1, "origin": { "kind": "user" } } }).to_string() + "\n";
+    let uses_read = block_line("m2", json!({ "type": "tool_use", "id": "toolu_r", "name": "Read", "input": { "file_path": "never kept" } }));
+    let answer = json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu_r", "content": "never kept" }] } }).to_string() + "\n";
+    let batch = [prompt, line("m1", 10, None), uses_read, answer, line("m3", 20, None), line("m4", 5, Some("toolu_parent"))].concat();
+    assert_eq!(ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000), 4);
+    ledger.flush(&s);
+    assert_eq!(causes(&s), vec![("subagent".to_string(), 1), ("tool:Read".to_string(), 1), ("user".to_string(), 2)]);
+    // A later line of m3 after the state moved on does not change its cause; a replay adds nothing.
+    let later = [json!({ "type": "system", "subtype": "compact_boundary" }).to_string() + "\n", line("m3", 30, None)].concat();
+    ledger.note(&s, "h", &same(), ZONE, later.as_bytes(), 3100);
+    Ledger::default().note(&s, "h", &same(), ZONE, batch.as_bytes(), 3200);
+    ledger.flush(&s);
+    assert_eq!(causes(&s), vec![("subagent".to_string(), 1), ("tool:Read".to_string(), 1), ("user".to_string(), 2)]);
+    assert_eq!(tokens(&s).calls, 4);
+}
