@@ -13,7 +13,8 @@
 
 .dreams-explainer {
     margin: 0;
-    padding: var(--space-1-5);
+    padding-block: var(--space-1-5);
+    padding-inline: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
 }
