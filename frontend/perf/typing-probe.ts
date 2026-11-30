@@ -19,6 +19,7 @@
  * says what the probe itself cost per key.
  */
 
+import { census } from "./census";
 import { flightRecorder } from "./flight-recorder";
 import { classifyFrame, subscribeLongFrames, type FrameCause, type LongFrame } from "./long-frames";
 
@@ -170,6 +171,7 @@ export function createTypingProbe(opts: { log: (line: string) => void; now?: () 
     return {
         key(surface, startTime) {
             keys++;
+            census()?.key();
             pending.push({ surface, startTime });
             if (!scheduled) {
                 scheduled = true;

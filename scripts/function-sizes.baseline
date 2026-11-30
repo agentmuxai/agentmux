@@ -268,7 +268,6 @@
 132 crates/srv/src/server/service/tab_lifecycle.rs::handle_create_tab
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
-174 crates/srv/src/server/service/tear_off.rs::handle_redock_floating_pane
 110 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 124 crates/srv/src/server/service/window_close.rs::handle_close_window
 129 crates/srv/src/server/shell_secrets.rs::inject
