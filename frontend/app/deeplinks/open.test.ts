@@ -73,6 +73,7 @@ function fakeWindow(start: Record<string, { view: string; tab?: string; facts?: 
             return p ? { view: p.view, ...p.facts } : undefined;
         },
         tabOf: (blockId) => panes.get(blockId)?.tab,
+        shownTab: () => "t1",
         tabExists: (tabId) => tabId === "t1" || tabId === "t2",
         settingExists: async (id) => id === "recording.engine",
         vaultEntryExists: async (id) => id === "e_ab12cd34",
@@ -339,6 +340,72 @@ describe("person opens", () => {
         await ex.open("agentmux://history", { source: PERSON });
         expect(w.calls.withoutFocus).toBe(0);
         expect(w.calls.announced).toEqual([]);
+    });
+});
+
+describe("opens from another program (G4e)", () => {
+    const OS: OpenSource = { kind: "os" };
+
+    it("bring the view's pane forward in this window, or make one, and say where it went", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const ex = new Executor(w.deps);
+        const out = await ex.open("agentmux://settings/recording", { source: OS });
+        expect(out).toMatchObject({ outcome: "reused", blockId: "s1" });
+        expect(w.panes.get("s1")!.meta["settings:section"]).toBe("recording");
+        const made = await ex.open("agentmux://help", { source: OS });
+        expect(made.outcome).toBe("opened");
+        expect(w.calls.announced).toEqual(["Opened Settings › Recording from a link in another program", expect.stringContaining("from a link in another program")]);
+    });
+
+    it("take no focus, the pane's default field included: never the person's opener, which focuses the pane", async () => {
+        const w = fakeWindow({ k1: { view: "kanban" } });
+        w.panes.get("k1")!.meta["deeplink:focus"] = true;
+        const ex = new Executor(w.deps);
+        await ex.open("agentmux://kanban/task/12", { source: OS });
+        const meta = w.panes.get("k1")!.meta;
+        expect(meta["kanban:open"]).toBe("12");
+        expect(meta["deeplink:focus"]).toBeNull();
+        const made = await ex.open("agentmux://help", { source: OS });
+        expect(w.panes.get(made.blockId!)?.tab).toBe("t1");
+        expect(w.calls.person).toBe(0);
+        expect(w.calls.withoutFocus).toBe(1);
+        expect(w.calls.located).toEqual(["k1", made.blockId]);
+    });
+
+    it("never make a new or floating pane, whatever the options say, and never go through the agent path", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const ex = new Executor(w.deps);
+        const out = await ex.open("agentmux://settings", { source: OS, newPane: true, floating: true, target: { kind: "new" } });
+        expect(out).toMatchObject({ outcome: "reused", blockId: "s1" });
+        expect(w.calls.withoutFocus + w.calls.stack + w.calls.person).toBe(0);
+    });
+
+    it("show a pane of a view that is not public with nothing selected in it", async () => {
+        const w = fakeWindow({ m1: { view: "memory" }, a1: { view: "audit" }, v1: { view: "vault" } });
+        Object.assign(w.panes.get("m1")!.meta, { "memory:agent": "sorrel" });
+        Object.assign(w.panes.get("a1")!.meta, { "audit:agent": "sorrel", "audit:sound": "b|e|1|2" });
+        Object.assign(w.panes.get("v1")!.meta, { "vault:entry-link": "e_ab12cd34", "vault:request": "r1" });
+        const ex = new Executor(w.deps);
+        for (const link of ["agentmux://memory", "agentmux://audit", "agentmux://vault"]) {
+            expect((await ex.open(link, { source: OS })).outcome).toBe("reused");
+            w.tick(1000);
+        }
+        expect(w.panes.get("m1")!.meta).toMatchObject({ "memory:agent": null, "deeplink:reset": expect.any(Number) });
+        expect(w.panes.get("a1")!.meta).toMatchObject({ "audit:agent": "", "audit:sound": null, "audit:message": null });
+        expect(w.panes.get("v1")!.meta).toMatchObject({ "vault:entry-link": null, "vault:request": null, "vault:focus": null });
+    });
+
+    it("leave a public view's pane as it is beyond the link's own place", async () => {
+        const w = fakeWindow({ k1: { view: "kanban" } });
+        await new Executor(w.deps).open("agentmux://kanban", { source: OS });
+        expect(Object.keys(w.panes.get("k1")!.meta).sort()).toEqual(["deeplink:focus", "view"]);
+    });
+
+    it("refuse a destination shown by path, which srv's guard refuses first", async () => {
+        const w = fakeWindow();
+        const out = await new Executor(w.deps).open("agentmux://files/%2Fhome%2Fme", { source: OS });
+        expect(out.reason?.code).toBe("not_allowed");
+        expect(w.calls.person).toBe(0);
     });
 });
 

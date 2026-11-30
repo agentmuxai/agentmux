@@ -350,6 +350,7 @@ mod http_pty_shell;
 mod http_open;
 pub(crate) mod capture_mask_route;
 pub(crate) mod deeplink_guard;
+pub(crate) mod deeplink_os;
 mod http_app_api;
 mod http_self;
 mod http_skill;

@@ -369,6 +369,12 @@ fn bus_routes() -> Router<AppState> {
         .route("/api/bus/agents", get(messagebus::handle_list_agents))
 }
 
+/// A deep link another program handed to AgentMux, sent by the host and proven by its token: the operating system's
+/// rules (G4e).
+fn os_link_routes() -> Router<AppState> {
+    Router::new().route("/api/v1/host/deeplink_open", post(super::deeplink_os::handle_os_open_link))
+}
+
 /// Everything behind the full key: the groups below, then the layers that attribute and authenticate.
 fn authed_routes(state: &AppState) -> Router<AppState> {
     Router::new()
@@ -381,6 +387,7 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(agent_self_and_fleet_routes())
         .merge(forward_messaging_and_work_routes())
         .merge(bus_routes())
+        .merge(os_link_routes())
         .merge(agent_routes(state))
         .merge(reactive_routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))

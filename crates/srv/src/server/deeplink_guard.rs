@@ -61,7 +61,7 @@ pub(crate) struct Refusal {
     pub remedy: Option<String>,
 }
 
-fn refusal(code: &'static str, text: impl Into<String>, remedy: Option<String>) -> Refusal {
+pub(crate) fn refusal(code: &'static str, text: impl Into<String>, remedy: Option<String>) -> Refusal {
     Refusal { code, text: text.into(), remedy }
 }
 
@@ -222,20 +222,25 @@ pub(crate) fn resolve_target(target: Option<&str>, who: &CallerFacts, pane_tab: 
     }
 }
 
-/// A sliding window per agent.
-struct Limiter {
+/// A sliding window per caller: at most `limit` in [`RATE_WINDOW`].
+pub(crate) struct Limiter {
+    limit: usize,
     seen: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
 impl Limiter {
+    pub(crate) fn new(limit: usize) -> Self {
+        Limiter { limit, seen: Mutex::new(HashMap::new()) }
+    }
+
     /// Whether `who` may open now (and counts it if so); when not, how long until it may.
-    fn allow(&self, who: &str, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn allow(&self, who: &str, now: Instant) -> Result<(), Duration> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let q = seen.entry(who.to_string()).or_default();
         while q.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
             q.pop_front();
         }
-        if q.len() >= RATE_LIMIT {
+        if q.len() >= self.limit {
             let oldest = *q.front().expect("full");
             return Err(RATE_WINDOW.saturating_sub(now.duration_since(oldest)));
         }
@@ -246,7 +251,7 @@ impl Limiter {
 
 fn limiter() -> &'static Limiter {
     static LIMITER: OnceLock<Limiter> = OnceLock::new();
-    LIMITER.get_or_init(|| Limiter { seen: Mutex::new(HashMap::new()) })
+    LIMITER.get_or_init(|| Limiter::new(RATE_LIMIT))
 }
 
 /// The same limit for an agent's floating opens and its `resize`, `move` and `place`: they and deep-link opens share
@@ -347,6 +352,7 @@ pub(super) async fn handle_pane_open_link(
         request_id: request_id.clone(),
         link: link.canonical.clone(),
         agent_id: who.agent_id.clone(),
+        source: None,
         caller_block_id: who.block_id.clone(),
         tab_id: who.tab_id.clone(),
         window_id: who.window_id.clone(),
@@ -449,7 +455,7 @@ mod tests {
 
     #[test]
     fn ten_opens_a_minute_and_the_eleventh_is_refused_until_the_window_moves() {
-        let l = Limiter { seen: Mutex::new(HashMap::new()) };
+        let l = Limiter::new(RATE_LIMIT);
         let t0 = Instant::now();
         for i in 0..RATE_LIMIT {
             assert!(l.allow("a1", t0 + Duration::from_millis(i as u64)).is_ok());

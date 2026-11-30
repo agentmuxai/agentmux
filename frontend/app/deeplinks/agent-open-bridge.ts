@@ -5,7 +5,8 @@
  * The window's side of an agent's deep-link open (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md §4.2, R3,
  * G9): srv's guard lets the open through and publishes `deeplink:open`; the window it names carries it out with the
  * executor (`open.ts` `handleAgentOpen`) and answers `deeplink.open.done` with the outcome. An event past its
- * expiry, or for another window, is not carried out.
+ * expiry, or for another window, is not carried out. An event whose source is `os` is a link another program handed
+ * over (G4e): carried out by the operating system's rules (`open.ts` `handleOsOpen`).
  */
 
 import { atoms, workspace } from "@/app/store/global";
@@ -27,6 +28,8 @@ export interface BridgeDeps {
     /** Whether the person last used this window (it has focus). */
     lastUsed(): boolean;
     open(req: { link: string; target: OpenTarget; agentId: string; pane?: string; requestId: string }): Promise<OpenOutcome>;
+    /** A link another program handed over. */
+    openForOs(link: string): Promise<OpenOutcome>;
     answer(requestId: string, outcome: DeepLinkOutcome): Promise<void>;
 }
 
@@ -64,7 +67,10 @@ export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Se
     seen.add(ev.request_id);
     let out: OpenOutcome;
     try {
-        out = await deps.open({ link: ev.link, target: targetOf(ev), agentId: ev.agent_id, pane: ev.caller_block_id, requestId: ev.request_id });
+        out =
+            ev.source === "os"
+                ? await deps.openForOs(ev.link)
+                : await deps.open({ link: ev.link, target: targetOf(ev), agentId: ev.agent_id, pane: ev.caller_block_id, requestId: ev.request_id });
     } catch (e) {
         out = { outcome: "refused", label: "", reason: { code: "not_open", text: e instanceof Error ? e.message.slice(0, 200) : "The pane couldn't be opened." } };
     }
@@ -94,6 +100,10 @@ function windowBridgeDeps(): BridgeDeps {
         async open(req) {
             const { handleAgentOpen } = await import("./open");
             return handleAgentOpen({ link: req.link, target: req.target, source: { kind: "agent", agentId: req.agentId, pane: req.pane, requestId: req.requestId }, requestId: req.requestId });
+        },
+        async openForOs(link) {
+            const { handleOsOpen } = await import("./open");
+            return handleOsOpen(link);
         },
         async answer(requestId, outcome) {
             await RpcApi.DeepLinkOpenDoneCommand(TabRpcClient, { request_id: requestId, outcome });
