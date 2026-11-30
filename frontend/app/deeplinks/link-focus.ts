@@ -3,7 +3,7 @@
 
 /**
  * A place a link just opened holds its pane's default focus (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md
- * D10, G13). While the place is marked, or until the person presses a key or a pointer button, a pane being focused
+ * D10, G13). While the place is marked, or until the person presses a key or presses on a control, a pane being focused
  * (the focus manager's `giveBlockFocus`, a view's focus on mount) focuses the place, not the pane's first field: a
  * filter or search box that a pane focuses when it opens does not take the caret from the place, and an agent's open
  * of a row never leaves the person typing into the pane's filter.
@@ -18,12 +18,20 @@ export const LINK_FOCUS_HOLD_MS = 3000;
 const holds = new Map<string, { el: HTMLElement; until: number }>();
 let listening = false;
 
-/** What the person does next is theirs: any key or pointer press ends every hold. */
+/** What the person does next is theirs: any key ends every hold, and so does a press on a control (a field, a button,
+ *  a link, anything focusable). A press on a pane's header or empty space only selects the pane, so the place keeps it. */
 function endHolds(): void {
     holds.clear();
-    document.removeEventListener("pointerdown", endHolds, true);
+    document.removeEventListener("pointerdown", onPress, true);
     document.removeEventListener("keydown", endHolds, true);
     listening = false;
+}
+
+const CONTROL = 'input, textarea, select, button, a[href], [contenteditable=""], [contenteditable="true"], [tabindex]';
+
+function onPress(e: Event): void {
+    const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
+    if (control && ![...holds.values()].some((h) => h.el === control)) endHolds();
 }
 
 /** The place `el` holds its pane's default focus for `ms`. */
@@ -33,7 +41,7 @@ export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
     holds.set(blockId, { el, until: Date.now() + ms });
     if (listening) return;
     listening = true;
-    document.addEventListener("pointerdown", endHolds, true);
+    document.addEventListener("pointerdown", onPress, true);
     document.addEventListener("keydown", endHolds, true);
 }
 

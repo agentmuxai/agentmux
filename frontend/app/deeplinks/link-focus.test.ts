@@ -37,17 +37,28 @@ describe("a link's place holds its pane's default focus", () => {
         expect(heldPaneFocus("b1")).toBeNull();
     });
 
-    it("ends at the person's next key or pointer press, and when the place is gone", () => {
-        const { row } = pane();
+    it("ends at the person's next key or press on a control, and when the place is gone", () => {
+        const { row, filter } = pane();
         holdPaneFocus(row);
         document.dispatchEvent(new KeyboardEvent("keydown"));
         expect(heldPaneFocus("b1")).toBeNull();
         holdPaneFocus(row);
-        document.dispatchEvent(new Event("pointerdown"));
+        filter.dispatchEvent(new Event("pointerdown", { bubbles: true }));
         expect(heldPaneFocus("b1")).toBeNull();
         holdPaneFocus(row);
         row.remove();
         expect(focusHeldPlace("b1")).toBe(false);
+    });
+
+    it("survives a press that only selects the pane (its header, its empty space, the place itself)", () => {
+        const { row } = pane();
+        const header = document.createElement("div");
+        document.querySelector("[data-blockid]")!.prepend(header);
+        holdPaneFocus(row);
+        header.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        row.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        expect(focusHeldPlace("b1")).toBe(true);
+        expect(document.activeElement).toBe(row);
     });
 
     it("holds nothing for a place outside a pane", () => {
