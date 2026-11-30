@@ -102,7 +102,10 @@ pub(crate) fn scan_processes() -> sysinfo::System {
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
-        sysinfo::ProcessRefreshKind::nothing().without_tasks().with_cmd(sysinfo::UpdateKind::Always),
+        sysinfo::ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cmd(sysinfo::UpdateKind::Always)
+            .with_exe(sysinfo::UpdateKind::Always),
     );
     sys
 }
@@ -190,11 +193,71 @@ pub fn who_blocks(store_dir: &Path) -> Option<String> {
         }
         let file = dir.join(format!("{}.json", pid.as_u32()));
         let ok = std::fs::read(&file).ok().is_some_and(|b| reads_frames(&b, process.start_time()));
-        if !ok {
-            return Some(format!("{name} (pid {}) can't read compressed history; compression waits until it exits", pid.as_u32()));
+        if !ok && !keeps_its_own_store(pid.as_u32(), store_dir) {
+            return Some(blocker_sentence(&name, pid.as_u32(), process.start_time(), process.exe()));
         }
     }
     None
+}
+
+/// Who blocks, for the person: the build, its pid, when it started and where it runs from. A dev or headless build left
+/// running for days is the usual blocker, and the person can only end it if they can tell which one it is.
+fn blocker_sentence(name: &str, pid: u32, started_s: u64, exe: Option<&Path>) -> String {
+    let since = chrono::DateTime::from_timestamp(started_s as i64, 0).map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string());
+    let mut facts = vec![format!("pid {pid}")];
+    if let Some(since) = since.filter(|_| started_s > 0) {
+        facts.push(format!("running since {since}"));
+    }
+    if let Some(exe) = exe {
+        facts.push(exe.display().to_string());
+    }
+    format!("{name} ({}) can't read compressed history; compression waits until it exits", facts.join(", "))
+}
+
+/// The shared transcripts folder a srv's own environment points at, or `None` when it points nowhere (no override set,
+/// or its environment couldn't be read): such a srv is taken to use the machine's own store, as every srv did before.
+/// A srv started with `AGENTMUX_HOME_OVERRIDE` or `AGENTMUX_SHARED_DIR` (every `task dev` instance and lab home) keeps its
+/// shared data, this store's twin, in a folder of its own (`registry::paths::shared_root_ignoring_deferral`, same order).
+fn store_dir_named_by(env: &[std::ffi::OsString]) -> Option<PathBuf> {
+    let var = |key: &str| {
+        env.iter().find_map(|kv| {
+            let kv = kv.to_string_lossy();
+            let (k, v) = kv.split_once('=')?;
+            (k.eq_ignore_ascii_case(key) && !v.is_empty()).then(|| PathBuf::from(v))
+        })
+    };
+    let shared = match var("AGENTMUX_HOME_OVERRIDE") {
+        Some(home) => home.join("shared"),
+        None => var("AGENTMUX_SHARED_DIR")?,
+    };
+    Some(shared.join("agents").join("transcripts"))
+}
+
+/// Whether two folder names are one folder: the same path, or the same after the system resolves links, ignoring case
+/// and separators on the systems that do.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        let s = s.trim_start_matches("//?/").trim_end_matches('/').to_string();
+        if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+/// Whether the srv `pid` keeps its shared data in another folder than `store_dir`: it never opens this store, so it cannot
+/// be reading frames from it, and waiting for it would hold compression off for as long as it runs. A srv whose environment
+/// can't be read, or that names no folder, still counts as a reader of this store.
+fn keeps_its_own_store(pid: u32, store_dir: &Path) -> bool {
+    let id = sysinfo::Pid::from_u32(pid);
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[id]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_environ(sysinfo::UpdateKind::Always),
+    );
+    let Some(theirs) = sys.process(id).and_then(|p| store_dir_named_by(p.environ())) else { return false };
+    !same_folder(&theirs, store_dir)
 }
 
 /// Whether a readers file says its process (started at `started_s`) reads

@@ -104,6 +104,13 @@ export const HistoryUsagePopover = (props: HistoryUsagePopoverProps): JSX.Elemen
                     <>
                         <div class="history-usage-total">{formatBytes(usage().total_bytes)}</div>
                         <StoreLists usage={usage()} />
+                        <Show when={usage().compression?.waiting}>
+                            {(who) => (
+                                <div class="history-usage-warning" role="note" data-compression-waiting>
+                                    {t("historyUsage.compressionWaiting", { who: who() })}
+                                </div>
+                            )}
+                        </Show>
                         <Show when={usage().agents.length > 0}>
                             <div class="history-usage-subtitle">{t("historyUsage.largest")}</div>
                             <div class="history-usage-list">
