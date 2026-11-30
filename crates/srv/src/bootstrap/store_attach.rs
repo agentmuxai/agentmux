@@ -273,6 +273,13 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                         tracing::info!(dir = %dir.display(), "global transcripts: store attached");
                         // This srv reads compressed frames (transcript::framer).
                         crate::backend::transcript::framer::mark_reader(&dir);
+                        // A store that is not incremental keeps the pages compression frees: ask for the one-time
+                        // rewrite, which runs at the next start with no other srv running (reclaim spec §4).
+                        if let Ok(stats) = fs.page_stats() {
+                            if crate::backend::storage::filestore::reclaim::request_if_wanted(&path, stats, agentmux_common::time::now_ms_u64()) {
+                                tracing::info!("history store: the one-time rewrite that gives free space back is asked for at the next start");
+                            }
+                        }
                         Some(Arc::new(fs))
                     }
                     Err(e) => {
