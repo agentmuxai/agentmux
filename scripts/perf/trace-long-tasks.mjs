@@ -142,7 +142,9 @@ const OBSERVER = `(() => {
 
 async function capture(port, secs) {
   const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-  const pages = list.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  const all = list.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  // The app also keeps hidden pool windows (`pool=1` in the URL): they have no panes, so never trace one.
+  const pages = all.some((t) => !/pool=1/.test(t.url)) ? all.filter((t) => !/pool=1/.test(t.url)) : all;
   if (pages.length === 0) throw new Error("no page target");
   const ws = new WebSocket((pages.find((p) => /agentmux|localhost|127\.0\.0\.1/i.test(p.url)) ?? pages[0]).webSocketDebuggerUrl);
   await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = rej)));
