@@ -119,7 +119,7 @@ export interface KanbanCardTokens {
     output: number;
     /** Where the provider reports thinking apart from output; absent otherwise. */
     thinking?: number;
-    /** `cache_read / (cache_read + cache_write + fresh_input)`, 0 to 1; null when nothing was read. */
+    /** `cache_read / (cache_read + cache_write + fresh_input)`, 0 to 1; null when there was no input at all (a task that read nothing from the cache sends 0). */
     cache_hit: number | null;
     /** API calls counted. */
     calls: number;

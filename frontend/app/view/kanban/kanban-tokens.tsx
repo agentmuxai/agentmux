@@ -17,7 +17,7 @@ export interface TokenLineView {
     total: string;
     /** The kinds, largest meaning first, only those with a count: "fresh input 80k". */
     kinds: string[];
-    /** "cache hit 94%", empty when nothing was read. */
+    /** "cache hit 94%", empty when there was no input at all. */
     cacheHit: string;
     /** Notes under the line, each one named so nothing is hidden. */
     notes: string[];
