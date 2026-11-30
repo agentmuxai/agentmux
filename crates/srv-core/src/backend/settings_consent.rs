@@ -27,6 +27,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "audit:sharewithpaired",
     "tower:sharewithpaired",
     "viewer:shareterminals",
+    "viewer:allowcomputers",
     "swarm:sharesummaries",
     "messaging:telegram:allowed_chats",
     "messaging:discord:token",

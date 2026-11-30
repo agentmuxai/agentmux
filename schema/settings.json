@@ -360,6 +360,12 @@
           "description": "Share terminals with paired devices: a device paired with this computer can watch its terminals, read-only (GET /agentmux/viewer/terminals/:block_id/feed). Default false (absent means off), since terminal scrollback often holds secrets. The shell of an agent hidden from paired devices stays hidden. Turning it off closes feeds already open.",
           "x-section": "Cloud and sharing"
         },
+        "viewer:allowcomputers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow other computers to watch agents here: another computer can pair with this one and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair, and a computer that paired is refused and its open views close. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
+          "x-section": "Cloud and sharing"
+        },
         "cloud:publishpresence": {
           "type": "boolean",
           "default": true,

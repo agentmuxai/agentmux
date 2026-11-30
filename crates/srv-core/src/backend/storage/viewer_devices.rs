@@ -26,6 +26,35 @@ pub struct ViewerDevice {
     pub last_seen_ms: i64,
     /// The owner let it send to agents as the user.
     pub can_send: bool,
+    /// What paired: a phone, or another computer that shows this one's agents in remote panes.
+    pub kind: DeviceKind,
+}
+
+/// What kind of device paired (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md
+/// §5.1): a computer is let in only while this computer's person allows computers (`viewer:allowcomputers`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeviceKind {
+    Phone,
+    Computer,
+}
+
+impl DeviceKind {
+    /// As stored and as a pairing request names it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeviceKind::Phone => "phone",
+            DeviceKind::Computer => "computer",
+        }
+    }
+
+    /// `None` for a kind this build doesn't know.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "phone" => Some(DeviceKind::Phone),
+            "computer" => Some(DeviceKind::Computer),
+            _ => None,
+        }
+    }
 }
 
 fn device_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ViewerDevice> {
@@ -36,11 +65,13 @@ fn device_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ViewerDevice> {
         created_ms: row.get(3)?,
         last_seen_ms: row.get(4)?,
         can_send: row.get::<_, i64>(5)? != 0,
+        // A kind a newer build wrote counts as a computer: the stricter of the two.
+        kind: DeviceKind::parse(&row.get::<_, String>(6)?).unwrap_or(DeviceKind::Computer),
     })
 }
 
 impl Store {
-    /// Record a new paired device. It can't send until the owner allows it.
+    /// Record a new paired phone. It can't send until the owner allows it.
     pub fn viewer_device_insert(
         &self,
         device_id: &str,
@@ -49,12 +80,25 @@ impl Store {
         device_key: &str,
         created_ms: i64,
     ) -> Result<(), StoreError> {
+        self.viewer_device_insert_kind(device_id, token_hash, device_name, device_key, created_ms, DeviceKind::Phone)
+    }
+
+    /// Record a new paired device of `kind`. It can't send until the owner allows it.
+    pub fn viewer_device_insert_kind(
+        &self,
+        device_id: &str,
+        token_hash: &str,
+        device_name: &str,
+        device_key: &str,
+        created_ms: i64,
+        kind: DeviceKind,
+    ) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO db_viewer_devices \
-             (device_id, token_hash, device_name, device_key, created_ms, last_seen_ms) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 0)",
-            params![device_id, token_hash, device_name, device_key, created_ms],
+             (device_id, token_hash, device_name, device_key, created_ms, last_seen_ms, device_kind) \
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)",
+            params![device_id, token_hash, device_name, device_key, created_ms, kind.as_str()],
         )?;
         Ok(())
     }
@@ -63,7 +107,7 @@ impl Store {
     pub fn viewer_device_list(&self) -> Result<Vec<ViewerDevice>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT device_id, device_name, device_key, created_ms, last_seen_ms, can_send \
+            "SELECT device_id, device_name, device_key, created_ms, last_seen_ms, can_send, device_kind \
              FROM db_viewer_devices ORDER BY created_ms, device_id",
         )?;
         let rows = stmt.query_map([], device_row)?;
@@ -74,7 +118,7 @@ impl Store {
     pub fn viewer_device_get(&self, device_id: &str) -> Result<Option<ViewerDevice>, StoreError> {
         let conn = self.conn.lock().unwrap();
         match conn.query_row(
-            "SELECT device_id, device_name, device_key, created_ms, last_seen_ms, can_send \
+            "SELECT device_id, device_name, device_key, created_ms, last_seen_ms, can_send, device_kind \
              FROM db_viewer_devices WHERE device_id = ?1",
             params![device_id],
             device_row,
@@ -159,6 +203,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_is_a_phone_unless_it_paired_as_a_computer() {
+        let store = Store::open_in_memory().unwrap();
+        store.viewer_device_insert("p", "aa", "Pixel", "", 100).unwrap();
+        store.viewer_device_insert_kind("c", "bb", "studio", "a2V5", 200, DeviceKind::Computer).unwrap();
+        assert_eq!(store.viewer_device_get("p").unwrap().unwrap().kind, DeviceKind::Phone);
+        assert_eq!(store.viewer_device_get("c").unwrap().unwrap().kind, DeviceKind::Computer);
+        let kinds: Vec<DeviceKind> = store.viewer_device_list().unwrap().iter().map(|d| d.kind).collect();
+        assert_eq!(kinds, vec![DeviceKind::Phone, DeviceKind::Computer]);
+        assert_eq!(DeviceKind::parse("tablet"), None, "a kind this build doesn't know");
+    }
 
     #[test]
     fn devices_are_listed_touched_and_revoked() {

@@ -77,6 +77,14 @@ impl Host {
         self.state.mstore.viewer_device_set_can_send(&device.device_id, true).unwrap();
     }
 
+    /// The host's person allows other computers to watch its agents, or stops allowing them (`viewer:allowcomputers`).
+    pub(crate) fn allow_computers(&self, on: bool) {
+        let mut settings = self.state.config_watcher.get_settings();
+        let key = crate::server::http_viewer_computers::SETTING_ALLOW_COMPUTERS.to_string();
+        settings.extra.insert(key, serde_json::json!(on));
+        self.state.config_watcher.update_settings(settings);
+    }
+
     /// The host's owner revokes the device: its next request is refused and its feeds end.
     pub(crate) fn revoke(&self, device: &Paired) {
         let result = crate::server::app_api::viewer::revoke_impl(&self.state, &device.device_id).unwrap();
@@ -149,17 +157,28 @@ impl Viewer {
     /// Pairs with `host` the way a phone does: a one-time code, the device's public key; the host answers with
     /// the device's id and token.
     pub(crate) async fn pair(&self, host: &Host, name: &str) -> Result<Paired, String> {
+        self.pair_as(host, name, None).await
+    }
+
+    /// Pairs as a device of `kind` (`"computer"` for a remote-pane viewer; `None` sends no kind, as a phone does).
+    /// A refusal's text carries the status and the host's `reason`.
+    pub(crate) async fn pair_as(&self, host: &Host, name: &str, kind: Option<&str>) -> Result<Paired, String> {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(|e| e.to_string())?;
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).map_err(|e| e.to_string())?;
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "code": host.new_pairing_code(),
             "device_name": name,
             "device_key": b64(key.public_key().as_ref()),
         });
+        if let Some(kind) = kind {
+            body["device_kind"] = serde_json::json!(kind);
+        }
         let resp = self.client.post(self.url("/agentmux/viewer/pair")).json(&body).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("pairing refused: {}", resp.status()));
+            let status = resp.status();
+            let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
+            return Err(format!("pairing refused: {status} {}", reason.unwrap_or_default()));
         }
         let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
         let field = |k: &str| json[k].as_str().map(str::to_string).ok_or_else(|| format!("the answer has no {k}"));

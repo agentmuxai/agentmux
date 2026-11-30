@@ -970,6 +970,9 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // v43 (see its doc comment), then a device's send grant (no bump: older builds ignore it).
         "ALTER TABLE db_agents ADD COLUMN hide_from_devices INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE db_viewer_devices ADD COLUMN can_send INTEGER NOT NULL DEFAULT 0",
+        // What paired, `phone` or `computer` (SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md
+        // §5.1). No bump: an older build ignores it and serves a computer as a phone, the feed it already serves.
+        "ALTER TABLE db_viewer_devices ADD COLUMN device_kind TEXT NOT NULL DEFAULT 'phone'",
         // A held jekt's files as manifest JSON (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §4.5), and
         // why it is held ('' or `idle`). No bump: an older build ignores them, replays text only.
         "ALTER TABLE db_jekt_held ADD COLUMN files_json TEXT NOT NULL DEFAULT ''",
