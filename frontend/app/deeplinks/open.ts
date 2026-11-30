@@ -26,9 +26,11 @@ import type {
     OpenWrappers,
 } from "./open-types";
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
-import { destinationLabel, deepLinkView } from "./registry";
+import { DEEPLINKS, destinationLabel, deepLinkView } from "./registry";
+import type { DeepLinkSurface } from "./registry-types";
 import { clearSelectionMeta, DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
 import { claimPaneFocus } from "@/util/link-focus";
+import { namesThisComputer, onAnotherComputer, type PeerSighting } from "./open-host";
 
 /** What a pane is, for the replace rules (R5). */
 export interface PaneFacts {
@@ -105,6 +107,12 @@ export interface ExecutorDeps {
     openExternal(url: string): Promise<void>;
     /** A browser pane, floating or new. */
     openBrowserPane(url: string, floating: boolean): Promise<string | undefined>;
+    /** The computers on this network, for a link that names one (`host`, build 4d). */
+    peers?(): PeerSighting[];
+    /** srv's machine name: a link whose `host` is this computer opens here. */
+    thisComputer?(): string;
+    /** The surface this app runs on; absent, the desktop. A view the surface lacks is refused with its fallback. */
+    surface?(): DeepLinkSurface;
 }
 
 const TEXT: Record<OpenReasonCode, string> = {
@@ -175,6 +183,8 @@ export class Executor {
         if (read.ok === false) return refused(read.code);
         const link = read.link;
         const label = this.label(link);
+        const elsewhere = this.elsewhere(link, label) ?? this.notHere(link, label);
+        if (elsewhere) return elsewhere;
         const plan = planDestination(link, this.deps.now());
         if (isPlanProblem(plan)) return refused("not_yet", label);
         if (options.source.kind === "person") {
@@ -191,6 +201,21 @@ export class Executor {
         if (options.source.kind === "os") return this.openForOs(link, plan, label);
         // Widgets (build 3) have no opens yet.
         return refused("not_yet", label);
+    }
+
+    /** The answer for a link whose place is on another computer (`host`), or undefined when it is this one's. */
+    private elsewhere(link: ParsedDeepLink, label: string): OpenOutcome | undefined {
+        const host = link.host;
+        if (!host || namesThisComputer(host, this.deps.thisComputer?.() ?? "")) return undefined;
+        return onAnotherComputer({ ...link, host }, label, this.deps.peers?.() ?? [], this.deps.now());
+    }
+
+    /** The answer for a view this surface lacks (R18): what would work instead, from the registry. */
+    private notHere(link: ParsedDeepLink, label: string): OpenOutcome | undefined {
+        const view = deepLinkView(link.view);
+        const surface = this.deps.surface?.() ?? "desktop";
+        if (!view || view.surfaces.includes(surface)) return undefined;
+        return { ...refused("not_on_this_surface", label), remedy: { text: view.fallback ?? DEEPLINKS.fallback } };
     }
 
     /** G11: five a second. */
@@ -360,6 +385,8 @@ export class Executor {
             return { ok: false, code, text: TEXT[code] };
         }
         const label = this.label(read.link);
+        const elsewhere = this.elsewhere(read.link, label) ?? this.notHere(read.link, label);
+        if (elsewhere?.reason) return { ok: false, code: elsewhere.reason.code, text: elsewhere.reason.text };
         if (isPlanProblem(planDestination(read.link, 0))) return { ok: false, code: "not_yet", text: TEXT.not_yet };
         if (source.kind === "os" || source.kind === "widget") return { ok: false, code: "not_yet", text: TEXT.not_yet };
         return { ok: true, label };

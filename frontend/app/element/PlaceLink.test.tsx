@@ -8,18 +8,22 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const opened = vi.hoisted(() => [] as { link: string; options: Record<string, unknown> }[]);
+const shown = vi.hoisted(() => ({ refusals: [] as [unknown, string][], next: null as null | Record<string, unknown> }));
 vi.mock("@/app/deeplinks/open", () => ({
     openDestination: vi.fn(async (link: { canonical: string }, options: Record<string, unknown>) => {
         opened.push({ link: link.canonical, options });
-        return { outcome: "opened", label: "" };
+        return shown.next ?? { outcome: "opened", label: "" };
     }),
 }));
+vi.mock("@/app/deeplinks/refusal-notice", () => ({ showRefusal: (out: unknown, label: string) => void shown.refusals.push([out, label]) }));
 
 import { NotificationItem } from "@/app/notification/notificationitem";
 import { PlaceLink, PlaceText } from "./PlaceLink";
 
 beforeEach(() => {
     opened.length = 0;
+    shown.refusals.length = 0;
+    shown.next = null;
 });
 afterEach(cleanup);
 
@@ -61,6 +65,15 @@ describe("PlaceLink", () => {
         expect(opened.every((o) => o.link === "agentmux://settings/recording")).toBe(true);
         // A link in a toast or a card is its own click.
         expect(parentClicks).toBe(0);
+    });
+
+    it("hands the open's answer to the refusal notice, with the place's label (a refused click says why)", async () => {
+        const refusal = { outcome: "refused", label: "Kanban › Task", reason: { code: "on_another_computer", text: "That place is on laptop." } };
+        shown.next = refusal;
+        render(() => <PlaceLink to="agentmux://kanban/task/12" text="the task" />);
+        const a = screen.getByRole("link", { name: "the task" });
+        fireEvent.click(a);
+        await vi.waitFor(() => expect(shown.refusals).toEqual([[refusal, a.getAttribute("aria-description")]]));
     });
 
     it("in an agent's words that name the place otherwise, shows the real place beside them (R20)", () => {

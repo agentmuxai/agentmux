@@ -186,6 +186,14 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Removes one mirrored file of an agent. The live folder is not touched: this takes back a mirror row that an import
+    /// wrote before its agent was created.
+    pub fn agent_native_memory_delete(&self, agent_id: &str, filename: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("DELETE FROM db_agent_native_memory WHERE agent_id = ?1 AND filename = ?2", params![agent_id, filename])?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

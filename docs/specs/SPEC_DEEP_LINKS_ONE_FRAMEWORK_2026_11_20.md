@@ -77,7 +77,7 @@ param     = key "=" value
 anchor    = id                              ; a place inside the place: one setting, one row
 ```
 
-**A link never names a target and never opens a connection.** The grammar has no pane, tab, window or connection in it, so a link cannot ask to replace, move or reach anything, or to open an SSH host or a WSL distribution with the person's keys; only MuxAPI takes a target (R2, G3). Such a name written as a parameter is an unknown parameter and is refused (R8).
+**A link never names a target and never opens a connection.** The grammar has no pane, tab, window or connection in it (its one exception, `host` from build 4, names the computer a place is on and opens nothing there), so a link cannot ask to replace, move or reach anything, or to open an SSH host or a WSL distribution with the person's keys; only MuxAPI takes a target (R2, G3). Such a name written as a parameter is an unknown parameter and is refused (R8).
 
 - **R6.** Ids, never labels, in every segment: a renamed label does not break a link.
 - **R7.** One canonical form per place: lower-case view and place, parameters in the registry's order, no empty parameters, no trailing slash. A parser accepts only the canonical form and a short list of declared aliases (`agentmux://task/<n>` is the alias of `agentmux://kanban/task/<n>`, kept because it shipped). Copying a link gives the canonical form.
@@ -236,7 +236,7 @@ Each has a behaviour here and a test (§12) where a test can show it.
 | A very thin or very short pane | The pane opens at the size the layout gives it and the place is revealed within it; nothing is resized to fit |
 | Zoom | The link component follows R21; the opened pane follows its own zoom |
 | OS animation effects off | The mark that shows the person the place is a static outline, held for three seconds, so it is visible with every animation off; the motion policy only removes its fade |
-| Another machine: a task on another host's board, an agent on another host | A link carries no host in the first build. A place on another machine is reached by that machine's own link, and the app says "this is on another computer" and which. Build 4 adds a `host` parameter that opens only on a paired, trusted peer; an offline or untrusted one is `refused` with that reason |
+| Another machine: a task on another host's board, an agent on another host | A link carries no host in the first build. A place on another machine is reached by that machine's own link, and the app says "this is on another computer" and which. Build 4 adds a `host` parameter (`host=machine[/channel]`, lower case, last, never an address): a link that names this computer opens here; any other is `refused` with `on_another_computer`, naming the computer and how it stands on this network (seen, not seen for some minutes, or no computer of that name) and giving the link without `host` to open there. "Opens" means this app's own view of its own places: it never reads the place from the peer and never asks the peer to open it. A task on another machine opens here once a shared board carries it (`SPEC_SHARED_KANBAN_ACROSS_MACHINES_2026_11_01.md`), by its board link |
 | Two opens racing; an open for a pane that is closing | The first wins; the second finds the pane and reuses it, or, for a pane closing, opens a new one |
 | A link clicked twice | The second is a re-reveal (R4) |
 | A link to the pane the person is already in | The place is revealed in place; no new pane |
@@ -252,7 +252,7 @@ Each has a behaviour here and a test (§12) where a test can show it.
 1. **Registry, parser, resolver and `Pane` open for every view** (R1 to R14, G1 to G3, G5 to G9). The data file and its generated tables, both parsers and the conformance file, `openDestination`, srv's guard and record, `Pane` open with `link` and `target`, the coverage test, the generated reference for the docs. The first build's rows.
 2. **The link component, links in replies and the app's toasts** (R16 to R26, G4, G13). The voice toast first, then every string of §2.3. The check of R25.
 3. **Consolidation** (R15). Each opener of §2.2 replaced, the lint of R15 on, the palette's open entries fed from the registry (§4.1), then the palette's shortcut and one-source PRs.
-4. **The OS handler, other hosts, AgentMux Web and AgentMux Mobile** (R18, G4e). Registration in the installers, the OS handler's refusal of by-path destinations and its record in the Audit, the `host` parameter (a paired peer's id, never an address or a connection), the surface fallbacks.
+4. **The OS handler, other hosts, AgentMux Web and AgentMux Mobile** (R18, G4e). Registration in the installers, the OS handler's refusal of by-path destinations and its record in the Audit, the `host` parameter (a machine's name, never an address or a connection; refused for another computer, §8 "Another machine"), the surface fallbacks.
 
 Each visible PR gets a look check on macOS and Linux, a changeset, tests, and a debug window for the person to try, as for any change to how something looks.
 

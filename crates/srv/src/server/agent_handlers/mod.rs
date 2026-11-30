@@ -19,7 +19,7 @@ mod template_image;
 mod fork_history;
 pub(crate) mod fork_slugs;
 // Builds a fork's and a worker's definition ("Fork, spawn and worker" above).
-pub(crate) use template::copy_definition;
+pub(crate) use template::{copy_definition, name_available};
 pub(crate) use template_create::create_from_template;
 // The image a created container agent runs in (`Agents create` checks the same choices as the picker).
 pub(crate) use template_image::chosen_container_image;

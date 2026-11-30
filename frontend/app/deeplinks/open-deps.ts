@@ -9,14 +9,16 @@
 
 import { openOrFocusPaneIdByView } from "@/app/store/block-component-registry";
 import { setBlockMeta } from "@/app/store/block-meta";
-import { atoms, MOS, workspace } from "@/app/store/global";
-import { openLink } from "@/app/store/misc-utils";
+import { atoms, lanInstancesAtom, MOS, workspace } from "@/app/store/global";
+import { getHostName, openLink } from "@/app/store/misc-utils";
 import { runGesture } from "@/app/store/pane-history";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { t } from "@/app/i18n/i18n";
 import { nextAnnouncement } from "@/app/notification/toast-announcer";
 import { emitPaneLocate } from "@/app/util/pane-locate";
+import { peersOf } from "./open-host";
+import { hostSurface } from "@/util/host-caps";
 import { paneIdentity } from "@/app/util/pane-identity";
 import { findTabHolding, showBlockWithoutFocus } from "@/app/util/reveal-block";
 import { readClaimStamps } from "@/util/link-focus";
@@ -99,6 +101,12 @@ export function claimedPlace(meta: Record<string, unknown>): MetaType {
     return { ...meta, [DEST_META.placeClaim]: Date.now() } as MetaType;
 }
 
+
+/** Where this app runs (deep links build 4): the computers on its network and its own name, for a link's `host`; its
+ *  surface, for a view the surface lacks. */
+function whereItRuns(): Pick<ExecutorDeps, "peers" | "thisComputer" | "surface"> {
+    return { peers: () => peersOf(lanInstancesAtom()), thisComputer: () => getHostName(), surface: () => hostSurface() };
+}
 /** Whether `tabId` is one of this window's workspace's tabs, pinned or not. */
 function tabInWorkspace(tabId: string): boolean {
     const ws = workspace();
@@ -176,6 +184,7 @@ export function windowDeps(): ExecutorDeps {
         },
         tabOf: tabOfSync,
         shownTab: () => atoms.activeTabId() ?? undefined,
+        ...whereItRuns(),
         tabExists: tabInWorkspace,
         async settingExists(id) {
             const { SETTINGS_INDEX } = await import("@/app/view/settings/settings-index");

@@ -12,7 +12,7 @@
 //! launches the worker, then this process sends it the brief, signed as the
 //! caller.
 
-use agentmux_common::api_types::{ContainerAsk, CreateAgentRequest, RouteAsk, SpawnAgentRequest, SpawnManyRequest, SpawnWorkerSpec};
+use agentmux_common::api_types::{ContainerAsk, CreateAgentRequest, ImportAgentRequest, RouteAsk, SpawnAgentRequest, SpawnManyRequest, SpawnWorkerSpec};
 
 use super::family::{pick, public_params, relabeled, Act};
 use super::*;
@@ -54,6 +54,8 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "migrate_ids", tool: "AgentMigrateIds", rename: &[] },
     Act { action: "rotate_token", tool: "AgentRotateToken", rename: &[] },
     Act { action: "mute_quiet", tool: "AgentMuteQuiet", rename: &[] },
+    Act { action: "export", tool: "AgentExport", rename: &[] },
+    Act { action: "import", tool: "AgentImport", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -115,6 +117,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentContainerCaches" => container_caches(cx, &args).await,
                 "AgentMigrateIds" => migrate_ids(cx, &args).await,
                 "AgentMuteQuiet" => mute_quiet(cx, &args).await,
+                "AgentExport" => export_agent(cx, &args).await,
+                "AgentImport" => import_agent(&args, cx).await,
                 _ => history::call(act.tool, &args, cx).await,
             };
             let result = result.map_err(|e| anyhow::anyhow!(public_params(&format!("{e:#}"), act.rename)));
@@ -688,6 +692,65 @@ async fn rename_agent(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents rename: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `export`: one agent saved as a portable archive file under the caller's own working folder
+/// (`POST /api/v1/agent/export`). srv writes the file; nothing of it passes through here.
+async fn export_agent(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let mut body = serde_json::Map::new();
+    for key in ["agent", "include", "scrub", "to"] {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    let url = format!("{}/api/v1/agent/export", cx.local_url.trim_end_matches('/'));
+    let resp = cx
+        .client
+        .post(&url)
+        .timeout(SPAWN_WAIT)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents export: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `import`: an agent archive put in My Agents (`POST /api/v1/agent/import`). srv reads the file; it asks the user as
+/// `create` does unless this is a `dry_run`.
+async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let file = str_arg(arguments, "file").ok_or_else(|| anyhow::anyhow!("Agents import needs file: the archive, a name or path ending .abf under your working folder"))?;
+    let request = ImportAgentRequest {
+        auth: sign_ui_automation_auth()?,
+        file,
+        mode: str_arg(arguments, "mode"),
+        name: str_arg(arguments, "name"),
+        dry_run: arguments.get("dry_run").and_then(Value::as_bool).unwrap_or(false),
+        user_instruction: str_arg(arguments, "user_instruction").unwrap_or_default(),
+    };
+    let url = format!("{}/api/v1/agent/import", cx.local_url.trim_end_matches('/'));
+    let resp = cx
+        .client
+        .post(&url)
+        .timeout(SPAWN_WAIT)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .json(&request)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("Agents import: {}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }

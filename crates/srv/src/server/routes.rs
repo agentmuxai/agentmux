@@ -530,6 +530,7 @@ fn agent_api_routes() -> Router<AppState> {
         .route("/api/v1/agent/spawn", post(app_api::agent_spawn::handle_agent_spawn))
         .route("/api/v1/agent/spawn_many", post(app_api::agent_spawn::handle_agent_spawn_many))
         .route("/api/v1/agent/create", post(app_api::agent_spawn::handle_agent_create))
+        .route("/api/v1/agent/import", post(app_api::agent_spawn::handle_agent_import))
         .route("/api/v1/agent/open_many", post(app_api::agent_open_many::handle_agent_open_many))
         // Remove a container agent's container so its next message starts it from the current
         // agent image (`Agents update_container`); only between turns.
@@ -1023,6 +1024,7 @@ fn agent_definition_routes() -> Router<AppState> {
         .route("/api/v1/agent/pin-ask", post(app_api::pin_ask::handle_pin_ask))
         .route("/api/v1/agent/migrate-ids", post(app_api::agent_migrate_ids::handle_agent_migrate_ids))
         .route("/api/v1/agent/rename", post(app_api::agent_rename::handle_agent_rename))
+        .route("/api/v1/agent/export", post(app_api::agent_export::handle_agent_export))
         .route("/api/v1/agent/update", post(app_api::agent_definition::handle_agent_update))
         .route("/api/v1/agent/bundles", post(app_api::agent_definition::handle_agent_bundles))
         .route("/api/v1/agent/hide", post(app_api::agent_definition::handle_agent_hide))

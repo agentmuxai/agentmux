@@ -61,7 +61,7 @@ pub(crate) fn os_guard(text: &str, allow: impl FnOnce() -> bool) -> Result<Parse
     if !allow() {
         return Err(refusal("rate_limited", format!("links from other programs open at most {OS_RATE_LIMIT} places a minute"), None));
     }
-    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref());
+    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref(), link.host.as_deref());
     Ok(link)
 }
 

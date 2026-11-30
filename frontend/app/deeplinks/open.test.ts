@@ -460,3 +460,65 @@ describe("wrappers", () => {
         expect(w.calls.person + w.calls.withoutFocus).toBe(0);
     });
 });
+
+describe("a link to a place on another computer (host, build 4d)", () => {
+    const peers = (now: number) => [
+        { hostname: "Laptop", channel: "stable", seenAtMs: now - 5_000 },
+        { hostname: "buildbox", channel: "stable", seenAtMs: now - 10 * 60_000 },
+    ];
+    function onNetwork() {
+        const w = fakeWindow();
+        const ex = new Executor({ ...w.deps, peers: () => peers(w.now()), thisComputer: () => "Studio" });
+        return { w, ex };
+    }
+
+    it("opens nothing on a peer that is on the network, and says where it is with the link to open there", async () => {
+        const { w, ex } = onNetwork();
+        for (const source of [PERSON, AGENT, { kind: "os" } as OpenSource]) {
+            const out = await ex.open("agentmux://kanban/task/12?host=laptop", { source });
+            expect(out.outcome).toBe("refused");
+            expect(out.reason).toEqual({ code: "on_another_computer", text: "That place is on laptop. AgentMux opens a place only on the computer it is on." });
+            expect(out.remedy?.link).toBe("agentmux://kanban/task/12");
+        }
+        expect(w.panes.size).toBe(1);
+        expect(w.calls.setMeta).toEqual([]);
+    });
+
+    it("says when the peer is offline, or when no computer of that name is on the network", async () => {
+        const { ex } = onNetwork();
+        expect((await ex.open("agentmux://help?host=buildbox", { source: PERSON })).reason?.text).toBe(
+            "That place is on buildbox, which hasn't been seen on your network for 10 minutes."
+        );
+        expect((await ex.open("agentmux://help?host=attic", { source: PERSON })).reason?.text).toBe(
+            "That place is on attic, and no computer of that name is on your network."
+        );
+        expect((await ex.open("agentmux://help?host=laptop%2Fdev", { source: PERSON })).reason?.text).toContain("no computer of that name");
+        expect(ex.canOpen("agentmux://help?host=laptop", PERSON)).toMatchObject({ ok: false, code: "on_another_computer" });
+    });
+
+    it("opens a link that names this computer here; one with a channel names another AgentMux on it", async () => {
+        const { ex } = onNetwork();
+        expect((await ex.open("agentmux://help?host=studio", { source: PERSON })).outcome).toBe("opened");
+        expect((await ex.open("agentmux://settings?host=studio%2Fstable", { source: PERSON })).reason?.code).toBe("on_another_computer");
+    });
+});
+
+describe("a view this surface lacks (R18)", () => {
+    it("opens a view the surface has, and refuses one it lacks with what would work, opening nothing", async () => {
+        const w = fakeWindow();
+        const web = new Executor({ ...w.deps, surface: () => "web" });
+        expect((await web.open("agentmux://settings/recording", { source: PERSON })).outcome).toBe("opened");
+        const mobile = new Executor({ ...w.deps, surface: () => "mobile" });
+        const out = await mobile.open("agentmux://kanban/task/12", { source: PERSON });
+        expect(out.outcome).toBe("refused");
+        expect(out.reason?.code).toBe("not_on_this_surface");
+        expect(out.remedy?.text).toBe("Open it in AgentMux on your computer.");
+        expect(mobile.canOpen("agentmux://help", PERSON)).toMatchObject({ ok: false, code: "not_on_this_surface" });
+        expect(w.panes.size).toBe(2);
+    });
+
+    it("on the desktop, every view of this build opens (no surface given is the desktop)", async () => {
+        const ex = new Executor(fakeWindow().deps);
+        expect((await ex.open("agentmux://help", { source: PERSON })).outcome).toBe("opened");
+    });
+});

@@ -145,6 +145,12 @@ fn name_in_use(store: &crate::backend::storage::store::Store, defs: &[AgentDefin
         || store.former_name_reserved(name)
 }
 
+/// Whether no agent goes by `name` and no agent was renamed from it: the name a new agent may take.
+pub(crate) fn name_available(store: &crate::backend::storage::store::Store, name: &str) -> bool {
+    let defs = store.agent_def_list().unwrap_or_default();
+    !name_in_use(store, &defs, name)
+}
+
 /// Whether `name` addresses an agent other than `own_id` as a name it was
 /// renamed from, so no other agent may take it as a display name.
 pub(super) fn former_name_of_another(store: &crate::backend::storage::store::Store, name: &str, own_id: &str) -> bool {

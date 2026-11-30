@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AgentMux
+Comment=Opens agentmux:// links in AgentMux
+Exec=__EXEC__ -- %u
+Icon=agentmux
+NoDisplay=true
+MimeType=x-scheme-handler/agentmux;
+Terminal=false

@@ -28,10 +28,12 @@ use super::*;
 
 mod container;
 mod create;
+mod import;
 mod many;
 pub(crate) mod route;
 pub(super) mod team;
 pub(crate) use create::handle_agent_create;
+pub(crate) use import::handle_agent_import;
 pub(crate) use many::handle_agent_spawn_many;
 
 /// The worker pane's leader, `{agent, id, block_id}`: the leader's name, its
