@@ -19,7 +19,8 @@ import { nextAnnouncement } from "@/app/notification/toast-announcer";
 import { emitPaneLocate } from "@/app/util/pane-locate";
 import { paneIdentity } from "@/app/util/pane-identity";
 import { findTabHolding, showBlockWithoutFocus } from "@/app/util/reveal-block";
-import type { PanePlan } from "./destination-meta";
+import { readClaimStamps } from "@/util/link-focus";
+import { DEST_META, type PanePlan } from "./destination-meta";
 import type { ExecutorDeps, PaneFacts, PersonInput } from "./open";
 
 /** Panes the person has pressed or typed in, and when the person last typed: read from the document, once. */
@@ -70,8 +71,16 @@ function identityOf(plan: PanePlan): string | undefined {
     return paneIdentity(plan.view, plan.meta);
 }
 
+/** A pane's claim stamp (destination-meta.ts `placeClaim`), for the focus claim (util/link-focus.ts). */
+function claimStampOf(blockId: string): number | undefined {
+    const at = blockOf(blockId)?.meta?.[DEST_META.placeClaim];
+    return typeof at === "number" ? at : undefined;
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
+    // Before the first open in this window: the pane it makes is claimed from its first moment.
+    readClaimStamps(claimStampOf);
     return {
         now: () => performance.now(),
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -149,6 +158,8 @@ export function windowDeps(): ExecutorDeps {
         },
         async vaultEntryExists(linkId) {
             const { refreshVault, vaultEntries } = await import("@/app/view/vault/vault-store");
+            // Read again only when the list shown lacks it: each read re-creates the pane's rows (and the place's mark).
+            if ((vaultEntries() ?? []).some((e) => e.link_id === linkId)) return true;
             await refreshVault();
             return (vaultEntries() ?? []).some((e) => e.link_id === linkId);
         },
