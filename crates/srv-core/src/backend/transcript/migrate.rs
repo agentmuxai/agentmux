@@ -59,6 +59,10 @@ pub struct Options {
     /// A half-built file written to within this many ms belongs to a pass that is still running (in
     /// another srv on the same store); an older one is a crash's leftover and is discarded.
     pub busy_ms: i64,
+    /// An old file that has not been written to for this many ms and ends in an unterminated line ends in
+    /// a torn write nobody will finish (the process died mid-line): the swap leaves that fragment out
+    /// instead of waiting for it for ever. 0 or less: never.
+    pub settle_ms: i64,
 }
 
 impl Default for Options {
@@ -72,6 +76,7 @@ impl Default for Options {
             pause: Duration::from_millis(50),
             swap_attempts: 5,
             busy_ms: 10 * 60 * 1000,
+            settle_ms: 60 * 60 * 1000,
         }
     }
 }
@@ -662,7 +667,9 @@ fn tail_copy(fs: &FileStore, zone: &str, base: &SwapBase, old_size: i64, opts: &
         if let Some(tail) = read_old(fs, zone, &base.gen, base.size, bytes)? {
             let mut at = base.size;
             for raw in tail.split_inclusive(|b| *b == b'\n') {
-                if raw.ends_with(b"\n") && is_blank_line(raw) {
+                if (raw.ends_with(b"\n") && is_blank_line(raw)) || !raw.ends_with(b"\n") {
+                    // A blank line is not carried over; neither is a torn last line the swap leaves out (it
+                    // does that only for a file idle for `settle_ms`; otherwise the swap is `Behind`).
                     dropped.push(ByteRun { old_at: at, old_len: raw.len() as i64, new_len: 0 });
                 }
                 at += raw.len() as i64;
@@ -698,6 +705,7 @@ fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, 
         records: vec![(CONSOL, b.record(base, &new_gen, old_size, &tail))],
         rewrite: vec![(SNAPSHOT, &snapshot)],
         max_tail: opts.max_tail,
+        settle_ms: opts.settle_ms,
         stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
     };
     fs.swap_in_next(zone, base, &plan).map_err(|e| format!("swap: {e}"))
