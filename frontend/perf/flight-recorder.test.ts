@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { buildRecord, createFlightRecorder, MIN_GAP_MS, SETTLE_MS, STALL_MS, WINDOW_MS, type FlightEntry } from "./flight-recorder";
+import { buildRecord, createFlightRecorder, MIN_GAP_MS, SETTLE_MS, sideOf, STALL_MS, WINDOW_MS, type FlightEntry } from "./flight-recorder";
 import type { LongFrame } from "./long-frames";
 
 function harness() {
@@ -132,7 +132,7 @@ describe("flight recorder", () => {
         r.key("composer", 300);
         r.dump("command");
         const rec = json(lines[0]);
-        expect(Object.keys(rec).sort()).toEqual(["counts", "entries", "keys", "reason", "windowS"]);
+        expect(Object.keys(rec).sort()).toEqual(["counts", "entries", "keys", "reason", "side", "windowS"]);
         for (const e of rec.entries as FlightEntry[]) expect(["frame", "task", "key", "ipc"]).toContain(e.k);
     });
 
@@ -168,5 +168,52 @@ describe("flight recorder", () => {
             advance(1000);
         }
         expect(r.held().seconds).toBeLessThanOrEqual(WINDOW_MS / 1000 + 1);
+    });
+
+    describe("the host's side of a stall", () => {
+        it("keeps where a slow IPC call spent its time, and only numbers", () => {
+            const { r, lines } = harness();
+            r.ipc("browser_panes_set_rects", 240, { to: 20, host: 150, back: 70 });
+            r.ipc("input_select", 40, { host: 30 });
+            r.dump("command");
+            const ipc = json(lines[0]).entries.filter((e: FlightEntry) => e.k === "ipc");
+            expect(ipc).toMatchObject([
+                { command: "browser_panes_set_rects", ms: 240, to: 20, host: 150, back: 70 },
+                { command: "input_select", ms: 40, host: 30 },
+            ]);
+            expect(ipc[1].to).toBeUndefined();
+        });
+
+        it("reports the host's load over the window, and none when the page had no reading", () => {
+            const { r, lines, advance } = harness();
+            r.key("composer", 300);
+            r.dump("command");
+            expect(json(lines[0]).host).toBeUndefined();
+            for (const cpu of [20, 40, 96]) {
+                r.host(cpu);
+                advance(1000);
+            }
+            r.dump("command");
+            expect(json(lines.at(-1)!).host).toEqual({ n: 3, avg: 52, peak: 96 });
+        });
+
+        it("tells a stall on a waiting IPC call, a busy host and the page apart", () => {
+            const slow: FlightEntry = { t: 1, k: "ipc", ms: 400, command: "x", to: 10, host: 350, back: 40 };
+            const quiet: FlightEntry = { t: 1, k: "ipc", ms: 30, command: "x", host: 20 };
+            expect(sideOf([slow], [])).toBe("ipc-wait");
+            expect(sideOf([quiet], [{ t: 1, cpu: 95 }])).toBe("host-busy");
+            expect(sideOf([quiet], [{ t: 1, cpu: 40 }])).toBe("page");
+            expect(sideOf([], [])).toBe("page");
+        });
+
+        it("drops host readings that left the window", () => {
+            const { r, lines, advance } = harness();
+            r.host(99);
+            advance(WINDOW_MS + 1000);
+            r.host(10);
+            r.key("composer", 300);
+            r.dump("command");
+            expect(json(lines[0]).host).toEqual({ n: 1, avg: 10, peak: 10 });
+        });
     });
 });

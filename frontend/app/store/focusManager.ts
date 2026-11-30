@@ -14,7 +14,7 @@ import { caretInEditableOutsidePanes, focusedBlockId, userCaretInBlock } from "@
 import { userInThisWindow } from "@/app/store/input-owner";
 import { onPaneOverlayReleased, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/index";
-import { focusHeldPlace } from "@/util/link-focus";
+import { focusHeldPlace, onClaimEnded } from "@/util/link-focus";
 
 /**
  * How many animation frames `giveBlockFocus` keeps trying a pane whose input
@@ -192,6 +192,9 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
     document.getElementById(`${blockId}-dummy-focus`)?.focus({ preventScroll: true });
     scheduleFocusRetry(blockId, model);
 }
+
+// A link's claim that ended without a place gives the pane its own default focus back (util/link-focus.ts F2, F5).
+onClaimEnded((blockId) => giveBlockFocus(blockId));
 
 /** A tab's layout model, as far as the selection is concerned. */
 type LayoutModelLike = ReturnType<typeof getLayoutModelForStaticTab> | undefined;

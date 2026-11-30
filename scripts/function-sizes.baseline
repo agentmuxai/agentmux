@@ -48,7 +48,7 @@
 181 crates/cef/src/commands/drag.rs::tear_off_sc_move_handshake
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
 195 crates/cef/src/commands/orphan_reconcile.rs::ui_thread_reconcile
-213 crates/cef/src/commands/pane_pool.rs::promote_pane_pool_window
+165 crates/cef/src/commands/pane_pool.rs::promote_pane_pool_window
 160 crates/cef/src/commands/tear_off_hook/macos.rs::start_tab_drag_tracking
 135 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
 134 crates/cef/src/commands/tear_off_hook/windows.rs::start_hook_session
@@ -76,8 +76,8 @@
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
 138 crates/cef/src/memory_heartbeat.rs::start
-145 crates/cef/src/reducer/mod.rs::HostCommand::fmt
-122 crates/cef/src/reducer/mod.rs::update
+144 crates/cef/src/reducer/mod.rs::HostCommand::fmt
+121 crates/cef/src/reducer/mod.rs::update
 265 crates/cef/src/sidecar.rs::spawn_backend
 134 crates/cef/src/srv_ipc.rs::connect_to_srv
 130 crates/cef/src/state/mod.rs::log_host_event
@@ -260,7 +260,6 @@
 104 crates/srv/src/server/jekt_hold.rs::hold_with_reason
 124 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_conversations
 118 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_find
-170 crates/srv/src/server/reactive.rs::handle_reactive_register
 105 crates/srv/src/server/reactive.rs::try_cloud_relay
 110 crates/srv/src/server/remote_ops/receive.rs::receive
 130 crates/srv/src/server/service/host_ipc.rs::handle_register

@@ -268,6 +268,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_AGENT_PANE_WATERMARK_2026_11_30`](SPEC_AGENT_PANE_WATERMARK_2026_11_30.md) | Spec: Agent pane watermark: the agent's name, faint, in its own colour | active | 2026-11-30 |  |
+| [`SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30`](SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30.md) | SPEC: conversation history: one total, space that comes back by itself, compression at the boundary | active | 2026-11-30 |  |
 | [`SPEC_DEEP_LINK_FOCUS_2026_11_30`](SPEC_DEEP_LINK_FOCUS_2026_11_30.md) | Deep links and a pane's default focus: one facility | active | 2026-11-30 |  |
 | [`SPEC_STATUS_BAR_FLOATER_ICONS_2026_11_29`](SPEC_STATUS_BAR_FLOATER_ICONS_2026_11_29.md) | Spec: Status bar icons for floating panes | active | 2026-11-29 |  |
 | [`SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27`](SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md) | Dreams: AgentMux organizes agents' memory in the background, and the Memory tab records every pass | active | 2026-11-27 |  |

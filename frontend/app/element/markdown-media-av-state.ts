@@ -15,6 +15,7 @@ import {
     refusalReason,
     type MediaOwner,
 } from "@/app/element/local-media";
+import { mediaShareKey, shareMediaBlob } from "@/app/element/media-blob-share";
 import { createSignal, onCleanup, onMount } from "solid-js";
 
 /** Start loading once within this distance of the viewport. */
@@ -55,20 +56,38 @@ type AvState =
 
 export type LocalAvState = ReturnType<typeof createLocalAv>;
 
+/**
+ * The blob URLs a player made and must free. One it offers the enlarged player (`part`, media-blob-share.ts) is let go
+ * through its share, which keeps it open while that player still shows it.
+ */
+function createBlobOwner(path: string, blockId: string | undefined) {
+    const retires = new Map<string, () => void>();
+    const drop = (url: string) => {
+        const retire = retires.get(url) ?? (() => URL.revokeObjectURL(url));
+        retires.delete(url);
+        retire();
+    };
+    return {
+        own: (blob: Blob, part?: "file" | "poster") => {
+            const url = URL.createObjectURL(blob);
+            retires.set(url, part ? shareMediaBlob(mediaShareKey(path, blockId, part), url, blob.size) : () => URL.revokeObjectURL(url));
+            return url;
+        },
+        drop,
+        dropAll: () => [...retires.keys()].forEach(drop),
+    };
+}
+
 export function createLocalAv(props: { path: string; src: string; kind: "video" | "audio"; owner?: MediaOwner }) {
     const [state, setState] = createSignal<AvState>({ kind: "waiting" });
     const [poster, setPoster] = createSignal<string>();
     const [posterFailed, setPosterFailed] = createSignal(false);
     let box: HTMLElement | undefined;
     let disposed = false;
-    const urls: string[] = [];
+    const blobs = createBlobOwner(props.path, props.owner?.blockId);
+    const own = blobs.own;
     const abort = new AbortController();
     let stopWatching = () => {};
-    const own = (blob: Blob) => {
-        const url = URL.createObjectURL(blob);
-        urls.push(url);
-        return url;
-    };
     const fail = (e: unknown) => {
         if (disposed) return;
         setState(e instanceof MediaTooLargeError ? { kind: "too-large", size: e.size } : { kind: "missing", reason: refusalReason(e) });
@@ -80,7 +99,7 @@ export function createLocalAv(props: { path: string; src: string; kind: "video" 
             const { blob, total } = await fetchMediaRange(props.path, 0, end, { signal: abort.signal, blockId: props.owner?.blockId });
             if (disposed) return;
             if (total > INLINE_AV_MAX_BYTES) return setState({ kind: "too-large", size: total });
-            if (props.kind === "video" && blob) setPoster(own(blob));
+            if (props.kind === "video" && blob) setPoster(own(blob, "poster"));
             setState({ kind: "ready", total });
         } catch (e) {
             fail(e);
@@ -94,7 +113,7 @@ export function createLocalAv(props: { path: string; src: string; kind: "video" 
         try {
             const blob = await fetchMediaBlob(props.path, { maxBytes: INLINE_AV_MAX_BYTES, signal: abort.signal, blockId: props.owner?.blockId });
             if (disposed) return;
-            setState({ kind: "playing", url: own(blob) });
+            setState({ kind: "playing", url: own(blob, "file") });
         } catch (e) {
             fail(e);
         }
@@ -107,7 +126,7 @@ export function createLocalAv(props: { path: string; src: string; kind: "video" 
         disposed = true;
         stopWatching();
         abort.abort();
-        for (const url of urls) URL.revokeObjectURL(url);
+        blobs.dropAll();
     });
 
     const onMediaError = (e: Event & { currentTarget: HTMLMediaElement }) => {
@@ -115,8 +134,7 @@ export function createLocalAv(props: { path: string; src: string; kind: "video" 
         // Free the played file (up to 200 MB) now, not when the row unmounts.
         const s = state();
         if (s.kind === "playing") {
-            URL.revokeObjectURL(s.url);
-            urls.splice(urls.indexOf(s.url), 1);
+            blobs.drop(s.url);
         }
         setState({ kind: "error", message });
     };

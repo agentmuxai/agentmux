@@ -22,55 +22,78 @@ import { keyLabel } from "@/app/keybindings";
 
 const BLOCK = "agent-attachment-lightbox";
 
+/** A video: the player stands in its box from the start, hidden, and the poster frame covers that same box until the player has its frame. */
+function VideoPicture(props: { s: MessageLightboxState }): JSX.Element {
+    const s = props.s;
+    const url = () => (s.entry()?.kind === "ready" ? (s.entry() as { url: string }).url : undefined);
+    const poster = () => {
+        const e = s.entry();
+        return e?.kind === "loading" || e?.kind === "ready" ? e.poster : undefined;
+    };
+    const gone = () => s.entry()?.kind === "missing" || s.entry()?.kind === "too-large";
+    // The player has the box it will have from its first layout and keeps it once shown: it adds the video's width to what the
+    // shrink-to-fit panel is sized from, and fills the panel's width (a video narrower than the panel's least width is stretched
+    // to it). Hidden and shown is one rule, so the panel and the picture cannot change when the frame arrives, in any engine.
+    const playerBox = (): JSX.CSSProperties | undefined => {
+        const b = s.videoBox();
+        return b ? { width: `${b.w}px`, "min-width": "100%", "max-width": "100%", height: "auto", "aspect-ratio": `${b.w} / ${b.h}` } : undefined;
+    };
+    return (
+        <Show when={!gone()} fallback={<span class={`${BLOCK}__missing`}>{t("mediaPreview.videoGone")}</span>}>
+            <video
+                ref={s.setVideo}
+                src={url()}
+                classList={{ [`${BLOCK}__player--pending`]: !s.videoShown(url()) }}
+                style={playerBox()}
+                controls
+                controlslist={NATIVE_PLAYER_CONTROLS_LIST}
+                playsinline
+                aria-label={s.item()?.alt || s.item()?.name}
+                onContextMenu={(e) => {
+                    // Read now: by the time a menu item is picked the event is over and has no currentTarget.
+                    const video = e.currentTarget;
+                    const src = url();
+                    if (src) showMediaCopyMenu(e, sourceFromUrl(src, { kind: "video", path: s.item()?.path, element: () => video }));
+                }}
+                onLoadedMetadata={(e) => s.setSize(s.item()!.path, e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+            />
+            <Show when={!s.videoShown(url())}>
+                <div class={`${BLOCK}__cover`}>
+                    <Show when={poster()}>
+                        {(p) => <video ref={s.setPoster} src={`${p()}#t=0.1`} preload="auto" muted playsinline aria-hidden="true" />}
+                    </Show>
+                    <span class={`${BLOCK}__missing`}>{t("mediaPreview.loading")}</span>
+                </div>
+            </Show>
+        </Show>
+    );
+}
+
 function Picture(props: { s: MessageLightboxState }): JSX.Element {
     const s = props.s;
     const url = () => (s.entry()?.kind === "ready" ? (s.entry() as { url: string }).url : undefined);
     return (
-        <Show
-            when={url()}
-            fallback={
-                <span class={`${BLOCK}__missing`}>
-                    {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large"
-                        ? s.isVideo()
-                            ? t("mediaPreview.videoGone")
-                            : t("mediaPreview.imageGone")
-                        : t("mediaPreview.loading")}
-                </span>
-            }
-        >
-            {(src) => (
-                <Show
-                    when={s.isVideo()}
-                    fallback={
-                        <img
-                            src={src()}
-                            alt={s.item()?.alt || s.item()?.name || ""}
-                            classList={{ "is-actual": s.actual() }}
-                            {...tip(s.actual() ? "Fit to the window (1)" : "Actual size (1)")}
-                            onClick={s.toggleActual}
-                            onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: s.item()?.path }))}
-                            onLoad={(e) => s.setSize(s.item()!.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-                        />
-                    }
-                >
-                    <video
-                        ref={s.setVideo}
+        <Show when={!s.isVideo()} fallback={<VideoPicture s={s} />}>
+            <Show
+                when={url()}
+                fallback={
+                    <span class={`${BLOCK}__missing`}>
+                        {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large" ? t("mediaPreview.imageGone") : t("mediaPreview.loading")}
+                    </span>
+                }
+            >
+                {(src) => (
+                    <img
                         src={src()}
-                        controls
-                        controlslist={NATIVE_PLAYER_CONTROLS_LIST}
-                        playsinline
-                        aria-label={s.item()?.alt || s.item()?.name}
-                        onContextMenu={(e) => {
-                            // Read now: by the time a menu item is picked the event is over and has no currentTarget.
-                            const video = e.currentTarget;
-                            showMediaCopyMenu(e, sourceFromUrl(src(), { kind: "video", path: s.item()?.path, element: () => video }));
-                        }}
-                        onLoadedMetadata={(e) =>
-                            s.setSize(s.item()!.path, e.currentTarget.videoWidth, e.currentTarget.videoHeight)
-                        }
+                        alt={s.item()?.alt || s.item()?.name || ""}
+                        classList={{ "is-actual": s.actual() }}
+                        {...tip(s.actual() ? "Fit to the window (1)" : "Actual size (1)")}
+                        onClick={s.toggleActual}
+                        onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: s.item()?.path }))}
+                        onLoad={(e) => s.setSize(s.item()!.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
                     />
-                </Show>
-            )}
+                )}
+            </Show>
         </Show>
     );
 }
@@ -78,13 +101,16 @@ function Picture(props: { s: MessageLightboxState }): JSX.Element {
 function Meta(props: { s: MessageLightboxState }): JSX.Element {
     const e = () => props.s.entry();
     const bytes = () => (e()?.kind === "ready" ? formatBytes((e() as { bytes: number }).bytes) : undefined);
+    // A video's panel is as wide as its bar needs: the size and weight appear when the file has arrived, so their room is
+    // kept from the start (the stylesheet), and the panel does not widen, nor the bar unwrap, when they do.
     return (
-        <Show when={bytes()}>
-            <span class={`${BLOCK}__meta`}>{[props.s.size(), bytes()].filter(Boolean).join(" · ")}</span>
+        <Show when={bytes() || props.s.isVideo()}>
+            <span class={`${BLOCK}__meta`} classList={{ [`${BLOCK}__meta--reserved`]: props.s.isVideo() }}>
+                <span class={`${BLOCK}__meta-text`}>{[props.s.size(), bytes()].filter(Boolean).join(" · ")}</span>
+            </span>
         </Show>
     );
 }
-
 function Actions(props: { s: MessageLightboxState; onClose: () => void }): JSX.Element {
     const s = props.s;
     return (

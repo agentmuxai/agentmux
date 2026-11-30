@@ -28,6 +28,8 @@ export const MIN_GAP_MS = 30_000;
 /** What the recorder holds, and what a record carries. */
 const MAX_ENTRIES = 1200;
 const MAX_RECORD_ENTRIES = 60;
+/** A reading a second for the window, with room to spare. */
+const MAX_HOST_SAMPLES = 30;
 const MAX_LINE_CHARS = 7000;
 /** Scripts named per frame. */
 const TOP_SCRIPTS = 3;
@@ -36,7 +38,24 @@ export type FlightEntry =
     | { t: number; k: "frame"; ms: number; cause: FrameCause; scripts: string[]; render?: number; style?: number }
     | { t: number; k: "task"; ms: number }
     | { t: number; k: "key"; ms: number; surface: string }
-    | { t: number; k: "ipc"; ms: number; command: string };
+    | { t: number; k: "ipc"; ms: number; command: string; to?: number; host?: number; back?: number };
+
+/** Where an IPC call's time went (frontend/perf/index.ts `ipcSplit`): to the host, in the host, back to the page. */
+export interface IpcSplit {
+    to?: number;
+    host: number;
+    back?: number;
+}
+
+/** One reading of the host machine's load (the status bar's system telemetry), at `t`. */
+export interface HostSample {
+    t: number;
+    cpu: number;
+}
+
+/** A host CPU this high, or an IPC leg this long (ms), puts the stall on the host side rather than the page. */
+export const HOST_BUSY_CPU = 90;
+export const IPC_WAIT_MS = 100;
 
 export interface FlightRecorder {
     /** A long animation frame was seen. */
@@ -46,7 +65,9 @@ export interface FlightRecorder {
     /** A typed key reached its painted frame `ms` after it was pressed, on `surface`. */
     key(surface: string, ms: number): void;
     /** An IPC call to the host took `ms`. */
-    ipc(command: string, ms: number): void;
+    ipc(command: string, ms: number, split?: IpcSplit): void;
+    /** The host machine's CPU (percent) as the status bar's telemetry reports it, so a stall can be told from a busy host. */
+    host(cpu: number): void;
     /** Counts a named event (`n` times): a websocket message handled, a stream flush. */
     count(name: string, n?: number): void;
     /** The record for the last `WINDOW_MS`, as the log line, or null when there is nothing in it. Does not log. */
@@ -75,7 +96,20 @@ function percentile(sorted: readonly number[], p: number): number {
 }
 
 /** The record's log line for the entries and counts held at `end`, or null when there are none. Pure: the recorder trims first. */
-export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap<number, ReadonlyMap<string, number>>, end: number, reason: string): string | null {
+export function sideOf(entries: readonly FlightEntry[], host: readonly HostSample[]): "ipc-wait" | "host-busy" | "page" {
+    const waited = entries.some((e) => e.k === "ipc" && ((e.to ?? 0) >= IPC_WAIT_MS || (e.back ?? 0) >= IPC_WAIT_MS || (e.host ?? 0) >= IPC_WAIT_MS));
+    if (waited) return "ipc-wait";
+    return host.some((h) => h.cpu >= HOST_BUSY_CPU) ? "host-busy" : "page";
+}
+
+/** The host machine's load over the record's window, or null when the page had no reading. */
+function hostSummary(host: readonly HostSample[]): { n: number; avg: number; peak: number } | null {
+    if (host.length === 0) return null;
+    const sum = host.reduce((a, h) => a + h.cpu, 0);
+    return { n: host.length, avg: Math.round(sum / host.length), peak: Math.round(Math.max(...host.map((h) => h.cpu))) };
+}
+
+export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap<number, ReadonlyMap<string, number>>, end: number, reason: string, host: readonly HostSample[] = []): string | null {
     if (entries.length === 0 && counts.size === 0) return null;
     const keys = entries.filter((e): e is Extract<FlightEntry, { k: "key" }> => e.k === "key").map((e) => e.ms).sort((a, b) => a - b);
     // The entries kept are the biggest ones, in time order: a record is for what was slow.
@@ -98,6 +132,8 @@ export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap
         windowS: round(WINDOW_MS / 1000),
         keys: { n: keys.length, p50: round(percentile(keys, 50)), p99: round(percentile(keys, 99)), worst: round(keys.at(-1) ?? 0) },
         counts: totals,
+        side: sideOf(entries, host),
+        ...(host.length > 0 ? { host: hostSummary(host) } : {}),
         entries: kept,
     };
     let json = JSON.stringify(record);
@@ -108,6 +144,24 @@ export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap
     return `${PERF_LOG_PREFIX} stall-record ${json}`;
 }
 
+/** The entries at or after `cutoff` (they are in time order). */
+function keepFrom<T extends { t: number }>(list: T[], cutoff: number): T[] {
+    let i = 0;
+    while (i < list.length && list[i].t < cutoff) i++;
+    return i > 0 ? list.slice(i) : list;
+}
+
+/** A slow IPC call's entry, with where its time went when the host said. */
+function ipcEntry(t: number, command: string, ms: number, split?: IpcSplit): FlightEntry {
+    const e: FlightEntry = { t, k: "ipc", ms: round(ms), command };
+    if (split) {
+        if (split.to != null) e.to = round(split.to);
+        e.host = round(split.host);
+        if (split.back != null) e.back = round(split.back);
+    }
+    return e;
+}
+
 export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorder {
     const now = opts.now ?? (() => performance.now());
     const later = opts.later ?? ((fn, ms) => setTimeout(fn, ms));
@@ -115,16 +169,16 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
     let entries: FlightEntry[] = [];
     /** Counts per whole second (a second's index from `now()`), per name. */
     let counts = new Map<number, Map<string, number>>();
+    let hostSamples: HostSample[] = [];
     let sinceTrim = 0;
     let pending: unknown = null;
     let lastRecordAt = -Infinity;
 
     const trim = (): void => {
         const cutoff = now() - WINDOW_MS;
-        let i = 0;
-        while (i < entries.length && entries[i].t < cutoff) i++;
-        if (i > 0) entries = entries.slice(i);
+        entries = keepFrom(entries, cutoff);
         if (entries.length > MAX_ENTRIES) entries = entries.slice(entries.length - MAX_ENTRIES);
+        hostSamples = keepFrom(hostSamples, cutoff);
         const oldest = Math.floor(cutoff / 1000);
         for (const s of counts.keys()) if (s < oldest) counts.delete(s);
     };
@@ -149,7 +203,7 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
 
     function snapshot(reason: string): string | null {
         trim();
-        return buildRecord(entries, counts, now(), reason);
+        return buildRecord(entries, counts, now(), reason, hostSamples);
     }
     return {
         frame(frame) {
@@ -169,9 +223,13 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
             add({ t: now(), k: "key", ms: round(ms), surface });
             if (ms >= STALL_MS) arm("key-to-paint");
         },
-        ipc(command, ms) {
+        ipc(command, ms, split) {
             // Only the slow ones are kept: a fast call is not what a stall is about.
-            if (ms >= 16) add({ t: now(), k: "ipc", ms: round(ms), command });
+            if (ms >= 16) add(ipcEntry(now(), command, ms, split));
+        },
+        host(cpu) {
+            hostSamples.push({ t: now(), cpu });
+            if (hostSamples.length > MAX_HOST_SAMPLES) hostSamples = hostSamples.slice(hostSamples.length - MAX_HOST_SAMPLES);
         },
         count(name, n = 1) {
             const s = Math.floor(now() / 1000);

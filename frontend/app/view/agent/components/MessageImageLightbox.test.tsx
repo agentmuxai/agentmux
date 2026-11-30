@@ -23,6 +23,7 @@ vi.mock("@/app/element/local-media", async (orig) => ({
 }));
 
 import type { MediaGalleryItem, VideoHandoff } from "@/app/element/markdown-media";
+import { mediaShareKey, shareMediaBlob } from "@/app/element/media-blob-share";
 import { MessageImageLightbox } from "./MessageImageLightbox";
 
 const items = ["a.png", "b.png", "c.png"].map((name) => ({ path: `D:/p/${name}`, name, alt: "" }));
@@ -236,6 +237,112 @@ describe("MessageImageLightbox: videos", () => {
         await waitFor(() => expect(h.fetch).toHaveBeenCalledWith("D:/p/clip.mp4"));
         key(container, "ArrowRight");
         await waitFor(() => expect(h.revoked.length).toBeGreaterThan(0));
+    });
+
+    it("shows a video the inline player has already read from its bytes: no second read, and its URL is not revoked here", async () => {
+        const url = "blob:inline-file";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 1234);
+        const { container, unmount } = mount(1, media);
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        expect(h.fetch.mock.calls.map((c) => c[0])).not.toContain("D:/p/clip.mp4");
+        unmount();
+        // The enlarged player let go of it; the inline player still owns it, so it is not revoked until that one is done.
+        expect(h.revoked).not.toContain(url);
+        retire();
+        expect(h.revoked).toContain(url);
+    });
+
+    it("keeps a shared video's URL open while the preview shows it, even after the inline player is gone", async () => {
+        const url = "blob:inline-file-2";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container, unmount } = mount(1, media);
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        retire();
+        expect(h.revoked).not.toContain(url);
+        unmount();
+        expect(h.revoked).toContain(url);
+    });
+
+    const cover = (c: HTMLElement) => c.querySelector<HTMLVideoElement>(".agent-attachment-lightbox__cover video");
+    const pending = (c: HTMLElement) => video(c).classList.contains("agent-attachment-lightbox__player--pending");
+
+    it("shows the poster frame at once while a video that was not played loads, and keeps it until the player has its frame", async () => {
+        let finish: (b: Blob) => void = () => {};
+        h.fetch.mockImplementation((path: string) =>
+            path.endsWith(".mp4") ? new Promise<Blob>((r) => (finish = r)) : Promise.resolve(new Blob([path], { type: "image/png" }))
+        );
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "poster"), "blob:poster", 99);
+        const { container } = mount(1, media);
+        await waitFor(() => expect(cover(container)?.getAttribute("src")).toBe("blob:poster#t=0.1"));
+        // The player already stands in its place, unseen, with no file yet.
+        expect(pending(container)).toBe(true);
+        expect(video(container).hasAttribute("src")).toBe(false);
+        finish(new Blob(["x"], { type: "video/mp4" }));
+        await waitFor(() => expect(video(container).hasAttribute("src")).toBe(true));
+        expect(video(container).getAttribute("src")).not.toContain("poster");
+        // Its file is here but it has drawn nothing yet: the poster stays, so there is no blank frame between them.
+        expect(cover(container)).not.toBeNull();
+        expect(pending(container)).toBe(true);
+        video(container).dispatchEvent(new Event("loadeddata"));
+        await waitFor(() => expect(cover(container)).toBeNull());
+        expect(pending(container)).toBe(false);
+        retire();
+    });
+
+    it("sizes the player before its file arrives to the video's own size, so the panel does not jump", async () => {
+        h.fetch.mockImplementation((path: string) => (path.endsWith(".mp4") ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob([path], { type: "image/png" }))));
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "poster"), "blob:poster", 99);
+        const { container } = mount(1, media);
+        await waitFor(() => expect(cover(container)).not.toBeNull());
+        const poster = cover(container)!;
+        Object.defineProperty(poster, "videoWidth", { value: 640, configurable: true });
+        Object.defineProperty(poster, "videoHeight", { value: 360, configurable: true });
+        poster.dispatchEvent(new Event("loadedmetadata"));
+        await waitFor(() => expect(video(container).style.width).toBe("640px"));
+        expect(video(container).style.aspectRatio.replace(/\s/g, "")).toBe("640/360");
+        retire();
+    });
+
+    it("keeps room in the bar for a video's size and weight from the start, so the panel does not widen when the file arrives", async () => {
+        h.fetch.mockImplementation((path: string) => (path.endsWith(".mp4") ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob([path], { type: "image/png" }))));
+        const { container } = mount(1, media);
+        await waitFor(() => expect(video(container)).not.toBeNull());
+        // The file has not arrived: no size or weight yet, but the place for them is there (and is empty for a reader).
+        const meta = container.ownerDocument.querySelector(".agent-attachment-lightbox__meta--reserved");
+        expect(meta).not.toBeNull();
+        expect(meta!.textContent).toBe("");
+    });
+    it("keeps the player at the video's size from the first layout, when the inline surface knew it, and until its frame is drawn", async () => {
+        const url = "blob:inline-file-4";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container } = mount(1, media, { path: "D:/p/clip.mp4", time: 0, muted: true, paused: true, size: { w: 1280, h: 720 } });
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        // The file is set but not yet read: the size is still what it will be.
+        expect(video(container).style.width).toBe("1280px");
+        // And it fills the panel's width, as the shown player does, whatever the video's own width.
+        expect(video(container).style.minWidth).toBe("100%");
+        expect(video(container).style.maxWidth).toBe("100%");
+        // Shown, it is the same box: the panel and the picture do not change when its frame arrives.
+        video(container).dispatchEvent(new Event("loadeddata"));
+        await waitFor(() => expect(video(container).classList.contains("agent-attachment-lightbox__player--pending")).toBe(false));
+        expect(video(container).style.width).toBe("1280px");
+        expect(video(container).style.minWidth).toBe("100%");
+        retire();
+    });
+
+    it("shows a video sent to a time only at the frame of that time, not the one at 0", async () => {
+        const url = "blob:inline-file-3";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container } = mount(1, media, { path: "D:/p/clip.mp4", time: 42, muted: true, paused: true });
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        const el = video(container);
+        Object.defineProperty(el, "currentTime", { value: 0, writable: true, configurable: true });
+        el.dispatchEvent(new Event("loadedmetadata"));
+        el.dispatchEvent(new Event("loadeddata"));
+        expect(pending(container)).toBe(true);
+        el.dispatchEvent(new Event("seeked"));
+        await waitFor(() => expect(pending(container)).toBe(false));
+        retire();
     });
 
     it("starts from the inline player's time and sound, and plays on when it was playing", async () => {
