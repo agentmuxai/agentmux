@@ -92,6 +92,8 @@ export interface ExecutorDeps {
     settingExists(id: string): Promise<boolean>;
     /** Whether a Vault entry has this opaque link id. */
     vaultEntryExists(linkId: string): Promise<boolean>;
+    /** A Connectors card of this key exists (every connector has one, connected or not). */
+    connectorExists(key: string): Promise<boolean>;
     /** The locate flash on the pane: the person sees where it went. */
     locate(blockId: string): void;
     /** A polite live region; never moves focus. */
@@ -205,7 +207,8 @@ export class Executor {
         const missing =
             plan.missing !== undefined ||
             (plan.revealSetting !== undefined && !(await this.deps.settingExists(plan.revealSetting))) ||
-            (plan.vaultEntry !== undefined && !(await this.deps.vaultEntryExists(plan.vaultEntry)));
+            (plan.vaultEntry !== undefined && !(await this.deps.vaultEntryExists(plan.vaultEntry))) ||
+            (plan.connectorCard !== undefined && !(await this.deps.connectorExists(plan.connectorCard)));
         return { outcome: reused ? "reused" : "opened", label, blockId, ...(missing ? { place: "missing" as const } : {}) };
     }
 

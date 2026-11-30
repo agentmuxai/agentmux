@@ -7,7 +7,13 @@
 // keeps its Connect, to add another account (§4.10).
 // It replaces the Accounts section's two lists, the add gallery and the Connected cards. Its section id stays `accounts`.
 
-import { createUniqueId, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createUniqueId, on, Show, type Accessor, type JSX } from "solid-js";
+
+import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
+import type { ConnectorsSection } from "@/app/store/section-panes";
+import { afterTwoFrames } from "@/app/util/after-two-frames";
+import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
+import { releasePaneFocus } from "@/util/link-focus";
 
 import { Button, CardGrid, EmptyState, FilterInput, SectionHeader } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -15,6 +21,7 @@ import { AddAccountSection } from "@/app/view/accounts/AddAccountSection";
 import { OtherAgentsSection } from "@/app/view/accounts/OtherAgentsSection";
 import { AccountForm } from "@/app/view/identity/identity-account-form";
 import { AccountDeleteNotice } from "@/app/view/identity/identity-accounts-tab";
+import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { ConnectorCard } from "./connector-card";
 import { ConnectorDetails } from "./connector-details";
 import type { ConnectorEntry } from "./connector-entries";
@@ -70,8 +77,44 @@ function Group(props: {
     );
 }
 
-export function ConnectorsList(): JSX.Element {
+/**
+ * A link's card (`connectors:card`, SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 6): scrolled to and marked as a link's
+ * place, holding the pane's default focus so the filter does not take the caret. A person's own open selects it, so its
+ * details open and take the focus as a click would; an agent's leaves the details closed, and moves no focus. A key no
+ * card has leaves the pane as it is (the resolver says the place is missing).
+ */
+function showLinkedCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSection>): void {
+    createEffect(
+        on(() => pane.meta()?.["connectors:card"], (key) => {
+            if (typeof key !== "string" || !key) return;
+            const person = pane.meta()?.["deeplink:focus"] === true;
+            pane.setMeta({ "connectors:card": null, "deeplink:focus": null });
+            // The accounts decide the card's group (Connected or Available): shown once they are read.
+            void refreshAccountCache().then(() => showCard(s, pane, key, person));
+        })
+    );
+}
+
+/** The card `key` shown as a link's place, once the list reflects the accounts (see showLinkedCard). */
+function showCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSection>, key: string, person: boolean): void {
+    const entry = s.entryOf(key);
+    if (!entry) return releasePaneFocus(pane.blockId);
+    s.setFilter("");
+    if (person && s.openKey() !== key) s.toggle(entry);
+    // After the grid has laid the card out and, for a person's open, focused its details.
+    afterTwoFrames(() => {
+        const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(pane.blockId)}"]`);
+        const card = root?.querySelector<HTMLElement>(`[data-connector="${CSS.escape(key)}"]`);
+        if (!card) return releasePaneFocus(pane.blockId);
+        markPlace(card);
+        const details = person ? card.closest(".ui-card-grid")?.querySelector<HTMLElement>(".ui-card-detail") : null;
+        if (details) holdPlace(details);
+    });
+}
+
+export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSection> }): JSX.Element {
     const s = useConnectorsState();
+    if (props.pane) showLinkedCard(s, props.pane);
     // Panel ids are per pane: two Connectors panes in one window must not share an id (aria-controls points at it).
     const uid = createUniqueId();
     // The agents that sign in inside their own pane have no Connect: they end the list, under their own heading (§4.2).
