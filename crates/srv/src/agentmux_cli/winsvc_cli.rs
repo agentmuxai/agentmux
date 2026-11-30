@@ -27,7 +27,7 @@ pub(crate) enum ServiceCmd {
     Update(InstallArgs),
     /// Stop the service and remove it. Its program folder and data stay; `--purge` deletes the data too.
     Uninstall {
-        /// Also delete the service's data folder: its agents' data, keys and the browsers' sign-ins.
+        /// Also delete the service's data folder: its agents' data, keys and the access it gave your browsers.
         #[arg(long)]
         purge: bool,
         /// Do not ask before `--purge` deletes.
@@ -163,7 +163,7 @@ pub(crate) fn service_target(_channel: &str) -> Option<(std::path::PathBuf, u16,
 #[cfg(windows)]
 pub(crate) fn installed_note(channel: &str) -> Option<String> {
     let name = super::winservice::service_name(channel);
-    super::winsvc_win::exists(&name).then(|| format!("AgentMux is not running as you (channel {channel}), but the Windows service {name} is installed: `agentmux service status` says how it is, `agentmux open` signs a browser in to it."))
+    super::winsvc_win::exists(&name).then(|| format!("AgentMux is not running as you (channel {channel}), but the Windows service {name} is installed: `agentmux service status` says how it is, `agentmux open` opens a browser at it."))
 }
 
 #[cfg(not(windows))]
@@ -305,7 +305,7 @@ mod front {
             eprintln!("agentmux: --purge deletes {}: give --yes to do it without being asked", data.display());
             return false;
         }
-        println!("This deletes {}: the service's agents' data, its keys and its browsers' sign-ins. It cannot be undone.", data.display());
+        println!("This deletes {}: the service's agents' data, its keys and the access it gave your browsers. It cannot be undone.", data.display());
         print!("Delete it? [y/N] ");
         let _ = std::io::Write::flush(&mut std::io::stdout());
         let mut answer = String::new();
