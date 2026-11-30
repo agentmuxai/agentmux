@@ -581,6 +581,8 @@ pub(super) async fn maybe_reuse_editor_pane(
     // A named Editor is in its own tab; otherwise the caller's tab is searched.
     let Some(tab_of) = target_block_id.or(caller_block_id) else { return Ok(None) };
     let tab_id = match super::resolve_tab_id_for_block(mstore, tab_of) {
+        // A pinned caller sees the tab that is showing: the Editor to reuse is in that tab, not in the pin shelf.
+        Ok(id) if target_block_id.is_none() => crate::server::service::pin_shelf::showing_tab(mstore, &id),
         Ok(id) => id,
         Err(_) if target_block_id.is_some() => {
             return Err(format!("INVALID_ARG: {tab_of} is not a pane in any tab; target_id takes a block_id from layout"))
@@ -1352,16 +1354,7 @@ async fn open_checked(state: &AppState, mut cmd: CommandPaneOpenData) -> Result<
         cmd.split_reference_block_id.as_deref(),
         cmd.origin_tab_id.as_deref(),
     )?;
-    // Beside or onto a pinned pane means in the tab that is showing, in its default place: the pinned pane is in the pin
-    // shelf's layout, not in that tab's, so there is nothing to split or stack onto.
-    let pinned = |b: &Option<String>| b.as_deref().is_some_and(|b| crate::server::service::pin_shelf::is_pinned_block(&mstore, b));
-    if pinned(&cmd.split_reference_block_id) {
-        cmd.split_reference_block_id = None;
-        cmd.split_direction = None;
-    }
-    if pinned(&cmd.stack_onto_block_id) {
-        cmd.stack_onto_block_id = None;
-    }
+    let tab_id = super::pane_open_tab::leave_pinned_anchors(&mstore, &mut cmd, tab_id);
 
     // A management pane the window already has is returned, not opened again.
     if bring_back {
