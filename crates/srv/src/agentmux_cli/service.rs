@@ -209,6 +209,12 @@ fn task_user() -> Option<String> {
     }
 }
 
+/// Is the login task's program (beside `exe`) inside the person's own profile folder? Only then is the task installed, so only then is
+/// its folder worth fixing: a folder outside the profile (a shared tools folder) is not theirs to change.
+pub fn task_program_in_profile(exe: &Path, user_home: &Path) -> bool {
+    inside_profile(&task_program(&plain_path(exe)), user_home)
+}
+
 /// The first folder or program of the login task of `exe` that someone besides the person, the system and the
 /// administrators can open: what stops the task from being installed. `None` where nobody else can (and always off Windows,
 /// where a mode says it).
@@ -530,7 +536,22 @@ pub fn install(user_home: &Path, exe: &Path, channel: &str, log: &Path, data_hom
         Manager::Task => unreachable!("a task is installed above"),
     };
     std::fs::create_dir_all(path.parent().unwrap_or(user_home)).map_err(|e| format!("cannot create {}: {e}", path.parent().unwrap_or(user_home).display()))?;
+    let before = std::fs::read(&path).ok();
     std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    if let Err(e) = register_with_manager(manager, &path, channel) {
+        // A file the manager did not take is not a service: left there, `installed` would say it is one, and `start` would go
+        // through a manager that has just failed. What was there before comes back; with nothing before, the file goes.
+        let _ = match before {
+            Some(bytes) => std::fs::write(&path, bytes),
+            None => std::fs::remove_file(&path),
+        };
+        return Err(e);
+    }
+    Ok(path)
+}
+
+/// Have the manager run the service file at `path` from now on and at every login.
+fn register_with_manager(manager: Manager, path: &Path, channel: &str) -> Result<(), String> {
     match manager {
         Manager::Systemd => {
             run_quiet("systemctl", &["--user", "daemon-reload"])?;
@@ -542,9 +563,9 @@ pub fn install(user_home: &Path, exe: &Path, channel: &str, log: &Path, data_hom
             let _ = run_quiet("launchctl", &["bootout", &format!("{domain}/{}", label(channel))]);
             run_quiet("launchctl", &["bootstrap", &domain, &path.to_string_lossy()])?;
         }
-        Manager::Task => unreachable!("a task is installed above"),
+        Manager::Task => unreachable!("a task is installed through install_task"),
     }
-    Ok(path)
+    Ok(())
 }
 
 /// Stop the service, take it out of the login, remove its file. The file's path when there was a service to
@@ -658,6 +679,13 @@ mod tests {
     fn a_name_that_could_break_the_registration_is_escaped() {
         let xml = render_task_xml(Path::new(r"C:\Users\a&b\agentmuxw.exe"), "x<y", Some("D\\u\"er"), None);
         assert!(xml.contains("a&amp;b") && xml.contains("x&lt;y") && xml.contains("D\\u&quot;er"), "{xml}");
+    }
+
+    #[test]
+    fn a_folder_is_only_worth_fixing_when_the_task_program_is_in_the_profile() {
+        let home = Path::new(r"C:\Users\sam");
+        assert!(task_program_in_profile(Path::new(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin\agentmux.exe"), home));
+        assert!(!task_program_in_profile(Path::new(r"C:\Tools\shared\agentmux.exe"), home), "a shared tools folder is not theirs to change");
     }
 
     #[test]

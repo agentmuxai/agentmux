@@ -153,7 +153,9 @@ fn set_up_service(paths: &DataPaths, home: &Path, asking: bool) -> Result<Option
     };
     // On Windows the login task runs the program as the person, so a folder others can change is refused. A profile can carry an
     // entry for an account that no longer exists, which every folder inside it then inherits: offer to fix this folder.
-    if let Some(problem) = service::folder_problem(&exe) {
+    // Not a program outside the profile: the install refuses it whatever its permissions, and the folder is not theirs to change.
+    let problem = service::task_program_in_profile(&exe, home).then(|| service::folder_problem(&exe)).flatten();
+    if let Some(problem) = problem {
         println!("\n{}", service::folder_problem_words(&problem));
         let fixed = asking && {
             let mut terminal = setup::Terminal;
