@@ -73,7 +73,17 @@ pub fn build<W: Write + Seek>(
     let mut warnings = Vec::new();
 
     let route = crate::backend::model_gateway::launch::choice_of(inputs.mstore, &def.id).map(|c| RouteChoice { route: c.route, model: c.model });
-    w.add_bytes("agent.json", &PortableDefinition::from_definition(def, route).to_json()?)?;
+    // The seat lives in the shared definition record, not in the row a channel's store returns.
+    let mut stored = def.clone();
+    if stored.seat.is_none() {
+        stored.seat = inputs.mstore.agent_seat_get(&def.id);
+    }
+    let mut portable = PortableDefinition::from_definition(&stored, route);
+    // Text a person wrote into the definition is cleaned like memory and history: a held value or a key-shaped word in the
+    // description does not leave in the file.
+    portable.description = clean(&portable.description, opts);
+    portable.branch_label = clean(&portable.branch_label, opts);
+    w.add_bytes("agent.json", &portable.to_json()?)?;
 
     let memory_files = if opts.memory { add_memory(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
     let sessions = if opts.history { add_history(&mut w, def, inputs, opts, &mut warnings)? } else { 0 };
@@ -185,8 +195,7 @@ pub fn scrub_lines(compact: String) -> String {
             }
             Err(_) => out.push_str(&agentmux_common::secret_shape::scrub(line)),
         }
-        out.push('
-');
+        out.push_str("\n");
     }
     out
 }

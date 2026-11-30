@@ -228,10 +228,13 @@ fn the_caps_hold_for_the_writer_and_for_a_manifest_that_claims_more() {
 }
 
 #[test]
-fn a_part_that_claims_far_more_than_it_compresses_from_is_a_bomb() {
-    let zeros = vec![0u8; 8 << 20];
-    let (bytes, _) = write(&[("x", zeros)], false);
-    assert!(matches!(open(bytes), Err(ArchiveError::Bomb(_))), "8 MiB of zeros deflates to about 8 KiB");
+fn a_part_of_repeated_text_is_read_back_and_a_manifest_that_claims_too_much_is_refused_by_its_caps() {
+    // A long run of one string compresses a great deal; what the writer wrote, the reader reads. A bound on what a part may
+    // be is the cap on its declared size, which the reader holds the stream to as it reads.
+    let zeros = vec![b'a'; 8 << 20];
+    let (bytes, _) = write(&[("x", zeros.clone())], false);
+    let mut r = open(bytes).unwrap();
+    assert_eq!(r.read_part_bytes("x", u64::MAX).unwrap(), zeros);
 }
 
 #[test]

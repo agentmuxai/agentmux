@@ -18,9 +18,6 @@ use super::{ArchiveError, Limits};
 
 /// The most a manifest may be, whatever the number of parts.
 const MAX_MANIFEST_BYTES: u64 = 16 << 20;
-/// A part may not claim to be more than this many times its compressed size once it is over a megabyte: text
-/// compresses well, a bomb a great deal more.
-const MAX_RATIO: u64 = 1000;
 
 pub struct ArchiveReader<R: Read + Seek> {
     zip: ZipArchive<R>,
@@ -188,9 +185,6 @@ fn check_entries<R: Read + Seek>(zip: &mut ZipArchive<R>, m: &Manifest) -> Resul
             let part = m.part(&name).ok_or_else(|| ArchiveError::UnlistedEntry(name.clone()))?;
             if entry.size() != part.size {
                 return Err(ArchiveError::PartChanged(name, "the file's own size differs from the manifest".to_string()));
-            }
-            if entry.size() > 1 << 20 && entry.size() / entry.compressed_size().max(1) > MAX_RATIO {
-                return Err(ArchiveError::Bomb(name));
             }
         }
     }

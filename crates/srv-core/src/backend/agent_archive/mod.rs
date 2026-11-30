@@ -64,8 +64,6 @@ pub enum ArchiveError {
     UnlistedEntry(String),
     #[error("the archive is missing {0:?}, which its manifest lists")]
     MissingEntry(String),
-    #[error("{0:?} claims to be much larger than the file that holds it")]
-    Bomb(String),
     #[error("the part {0:?} has been changed: {1}")]
     PartChanged(String, String),
     #[error("the archive has no part {0:?}")]

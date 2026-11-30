@@ -40,11 +40,16 @@ struct World {
 }
 
 fn world() -> World {
+    world_with("tests the archive")
+}
+
+fn world_with(description: &str) -> World {
     let dir = tempfile::tempdir().unwrap();
     let mstore = Store::open_in_memory().unwrap();
+    mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
     let id_store = Store::open_in_memory().unwrap();
     let mut def: AgentDefinition = serde_json::from_value(json!({
-        "id": "agent-tester-1", "name": "Tester", "icon": "tools", "provider": "claude", "description": "tests the archive", "created_at": 1,
+        "id": "agent-tester-1", "name": "Tester", "icon": "tools", "provider": "claude", "description": description, "created_at": 1,
         "working_directory": dir.path().to_string_lossy(),
         // None of these may reach the archive.
         "shell": "powershell", "provider_flags": "--dangerously-skip-permissions", "environment": "SECRET_MODE=1", "accounts": "[\"acct\"]",
@@ -139,4 +144,25 @@ fn history_off_leaves_the_conversation_out_and_an_agent_without_one_still_export
     let bare = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
     let (report, _) = build(Cursor::new(Vec::new()), &w.def, &bare, &opts(true, true), Limits::default(), None).unwrap();
     assert!(report.warnings.iter().any(|w| w.contains("no history store")), "{:?}", report.warnings);
+}
+
+#[test]
+fn the_description_is_cleaned_like_memory_and_the_stored_seat_is_carried() {
+    let held = "definition-canary-8841-PlMnBv";
+    crate::backend::transcript::withhold::register(held);
+    let w = world_with(&format!("uses {KEY} and {held} to deploy"));
+    w.mstore
+        .agent_seat_set(&w.def.id, Some(&crate::registry::AgentSeat { role: "worker".into(), area: Some("builds".into()), ..Default::default() }))
+        .unwrap();
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+    for scrub_shape in [true, false] {
+        let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, scrub_shape), Limits::default(), None).unwrap();
+        let (mut r, _) = read_all(out.into_inner());
+        let json = String::from_utf8(r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+        assert!(!json.contains(held), "a held value is withheld whatever scrub says: {json}");
+        assert_eq!(json.contains(KEY), !scrub_shape, "{json}");
+        let parsed = PortableDefinition::parse(json.as_bytes()).unwrap();
+        let seat = parsed.definition.seat.expect("the seat in the shared record is carried, not the empty field of the local row");
+        assert_eq!((seat.role.as_str(), seat.area.as_deref()), ("worker", Some("builds")));
+    }
 }
