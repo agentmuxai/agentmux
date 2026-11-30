@@ -145,12 +145,38 @@ fn clip(s: &str, max_chars: usize) -> String {
     s.chars().take(max_chars).collect()
 }
 
-/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds.
-fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<&'a str> {
-    new.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !before.iter().any(|b| b.lines().any(|x| x.trim() == *l)))
-        .collect()
+/// A line the pass adds, and whether it is code: at or after the first code fence of the new text, or indented as
+/// code. It is conservative on purpose: a code block is what a reader may run, and Markdown has many ways to write
+/// one (any fence character and length, indented, inside a list or a quote, an HTML `<pre>`), so the scan does not
+/// try to tell where one ends or what language it is. Once the text opens a code block, every line the pass adds
+/// from there on asks for a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Added<'a> {
+    line: &'a str,
+    in_code: bool,
+}
+
+/// Whether a line opens or marks code: a fence run of backticks or tildes anywhere in it, or an HTML code tag.
+fn marks_code(line: &str) -> bool {
+    let low = line.to_lowercase();
+    low.contains("```") || low.contains("~~~") || low.contains("<pre") || low.contains("<code")
+}
+
+/// The lines of `new` that neither `base` nor the files merged into it already had: what the pass adds. A line the
+/// file already had is not new, even inside a code block.
+fn added_lines<'a>(new: &'a str, before: &[&str]) -> Vec<Added<'a>> {
+    let mut opened = false;
+    let mut out = Vec::new();
+    for raw in new.lines() {
+        opened |= marks_code(raw);
+        let line = raw.trim();
+        if line.is_empty() || before.iter().any(|b| b.lines().any(|x| x.trim() == line)) {
+            continue;
+        }
+        let indented = raw.starts_with("    ") || raw.starts_with('\t');
+        out.push(Added { line, in_code: opened || indented });
+    }
+    out
 }
 
 const COMMAND_MARKS: [&str; 10] = [
@@ -162,12 +188,12 @@ const WIDENING_MARKS: [&str; 8] =
 const IDENTITY_NAMES: [&str; 4] = ["identity", "permission", "persona", "soul"];
 
 /// The `risky:*` flags the added lines earn.
-fn risks(added: &[&str]) -> Vec<&'static str> {
+fn risks(added: &[Added]) -> Vec<&'static str> {
     let mut out = Vec::new();
-    for line in added {
+    for Added { line, in_code } in added {
         let low = line.to_lowercase();
         let hits = [
-            (low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
+            (*in_code || low.starts_with("$ ") || COMMAND_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_COMMAND),
             (low.contains("http://") || low.contains("https://"), flag::RISKY_URL),
             (agentmux_common::redact::redact_secrets(line) != *line, flag::RISKY_CREDENTIAL),
             (MARKER_MARKS.iter().any(|m| low.contains(m)), flag::RISKY_MARKER),
