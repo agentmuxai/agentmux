@@ -124,6 +124,7 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
         ));
     }
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
+    let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
     let written = write_archive(state, &target, &caller_def, req.to.as_deref(), (memory, history, scrub_shape)).await;
     let (file, report, bytes) = match written {
@@ -215,6 +216,7 @@ async fn write_archive(
 /// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
 /// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
 async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+    refuse_if_shutdown_unconfirmable(state, target)?;
     let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
     if prior.as_ref().is_some_and(|m| m.state == crate::registry::Handover::MOVED) {
         return Err(refuse(
@@ -228,6 +230,42 @@ async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::s
         return Err(r);
     }
     Ok(prior)
+}
+
+/// The agents a hand-over is under way for in this srv: a second one for the same agent would put back a mark the first
+/// had already settled, so it is refused while the first runs.
+static HAND_OVERS_IN_FLIGHT: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+/// Held for the length of one hand-over; dropping it lets the next begin.
+pub(super) struct HandOverClaim(String);
+
+impl Drop for HandOverClaim {
+    fn drop(&mut self) {
+        HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+pub(super) fn claim_hand_over(target: &crate::backend::storage::AgentDefinition) -> Result<HandOverClaim, Refusal> {
+    if !HAND_OVERS_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner()).insert(target.id.clone()) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is already being handed over: wait for that to finish.", target.name)));
+    }
+    Ok(HandOverClaim(target.id.clone()))
+}
+
+/// This build can confirm that a stopped agent has finished shutting down only for the controller most agents run on. An
+/// agent in a pane with another kind of controller (ACP, App Server, a plain subprocess) stops asynchronously with nothing
+/// to wait on, so a file made right after could lack its last output: refused until those controllers report it.
+fn refuse_if_shutdown_unconfirmable(state: &AppState, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+    let Some(ctrl) = state.reactive_handler.block_for_uid(&target.id).and_then(|b| crate::backend::blockcontroller::get_controller(&b)) else {
+        return Ok(()); // no pane: nothing of it is running here
+    };
+    if ctrl.as_any().downcast_ref::<crate::backend::blockcontroller::persistent::PersistentSubprocessController>().is_some() {
+        return Ok(());
+    }
+    Err(refuse(
+        StatusCode::CONFLICT,
+        format!("{} runs on a provider whose shutdown this build cannot yet confirm, so a file made right after stopping it could miss its last output. Nothing was changed. Moving it arrives with the transfer step of the move build.", target.name),
+    ))
 }
 
 /// How long a stopped agent is given to finish shutting down before the export is refused.

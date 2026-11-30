@@ -219,3 +219,29 @@ async fn the_export_waits_for_a_pane_that_still_holds_the_agent_and_goes_ahead_w
     // No pane of this process holds it: nothing to wait for.
     assert!(crate::server::app_api::agent_export::wait_for_teardown(&uid, std::time::Duration::from_millis(50)).await.is_ok());
 }
+
+#[tokio::test]
+async fn a_second_hand_over_of_the_same_agent_waits_and_an_agent_on_another_controller_is_refused() {
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+
+    // One hand-over at a time per agent: while the first holds its claim, the second is refused and puts nothing back.
+    let first = crate::server::app_api::agent_export::claim_hand_over(&worker).map_err(|r| r.message).unwrap();
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("already being handed over"), "{body}");
+    drop(first);
+
+    // A pane whose controller cannot say when its process is gone: refused before anything is marked or stopped.
+    let block = format!("blk-{}", uuid::Uuid::new_v4());
+    state.reactive_handler.register_agent_full(&worker.slug, &block, None, 1, Some(&worker.slug), Some(&worker.id), "test.handover").unwrap();
+    crate::backend::blockcontroller::register_controller(&block, Arc::new(crate::backend::blockcontroller::acp::AcpController::new("tab".into(), block.clone(), None, None, None, None)));
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("cannot yet confirm"), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "nothing was marked");
+    crate::backend::blockcontroller::delete_controller(&block);
+}
