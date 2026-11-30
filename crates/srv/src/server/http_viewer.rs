@@ -546,16 +546,19 @@ impl FeedSource {
         .ok()?;
         // What srv holds secret is not shown to a device, in a line written before it was withheld too.
         crate::backend::transcript::withhold::in_place(&mut result.lines);
+        crate::backend::viewer::filter::for_viewer(&mut result.lines);
         (result.gen_mismatch != Some(true)).then_some(result)
     }
 
     /// `lines` of this feed's transcript as a device may be shown them: an
-    /// `amx` only as srv signed it (`origin_sig`), and nothing srv holds secret
-    /// (`transcript::withhold`).
+    /// `amx` only as srv signed it (`origin_sig`), nothing srv holds secret
+    /// (`transcript::withhold`), and none of what `viewer::filter` keeps from a
+    /// device (a memory re-delivery, a host path, inline bytes, a token).
     fn vet(&self, lines: &mut [String]) {
         let owner = crate::backend::transcript::origin_sig::owner_for_block(&self.mstore, &self.block_id);
         crate::backend::transcript::attribution::vet_for_viewer(&self.mstore, &self.filestore, &owner, lines);
         crate::backend::transcript::withhold::in_place(lines);
+        crate::backend::viewer::filter::for_viewer(lines);
     }
 
     async fn position(&self) -> Option<(String, String, u64)> {
