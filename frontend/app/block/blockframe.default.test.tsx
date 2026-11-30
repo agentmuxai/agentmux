@@ -419,6 +419,7 @@ describe("the body's right-click menu", () => {
             "separator",
             "Magnify Pane",
             "Minimize to Header",
+            "Pin to window",
             "Close Pane",
           ]
         `);

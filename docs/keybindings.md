@@ -53,6 +53,7 @@ The same list is in the app: press F1, or open the Help pane. A terminal keeps e
 | Split below | ⇧⌘D | Ctrl+Alt+Shift+D |
 | Split in a direction | ⌃⇧S then ↓/→ | Ctrl+Shift+S then ↓/→ |
 | Close pane | ⌘W | Ctrl+Shift+W |
+| Pin pane to window | ⇧⌘J | Ctrl+Shift+J |
 | Maximize pane | ⌘M | Ctrl+Shift+M |
 | Focus pane by direction | ⌃⇧↑/↓/←/→ | Ctrl+Shift+↑/↓/←/→ |
 | Next pane | F6 | F6 |

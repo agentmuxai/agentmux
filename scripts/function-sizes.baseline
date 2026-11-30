@@ -394,7 +394,7 @@
 102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
-467 frontend/app/workspace/workspace.tsx::WorkspaceElem
+471 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 154 frontend/layout/lib/layoutNodeModels.ts::getNodeModel

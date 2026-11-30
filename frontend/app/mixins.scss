@@ -287,6 +287,19 @@
             background: var(--highlight-bg-color);
         }
 
+        // Docked pane "Pin to window" tack (SPEC_PIN_PANE_TO_WINDOW_2026_11_23 §8): the same thumbtack as the
+        // tack above, highlighted while pinned. Unpinned, it shows only while the header is hovered or holds focus.
+        .block-frame-pin[aria-pressed="true"] {
+            background: var(--highlight-bg-color);
+        }
+        .block-frame-pin:not([aria-pressed="true"]) {
+            opacity: 0;
+        }
+        &:hover .block-frame-pin,
+        .block-frame-pin:focus-visible {
+            opacity: 1;
+        }
+
         .block-frame-btn-separator {
             width: 1px;
             height: 14px;

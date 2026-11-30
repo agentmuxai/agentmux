@@ -103,6 +103,7 @@ export type PaneMenuSection =
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
     | "split" // Split Right / Down
     | "magnify" // Magnify / Un-Magnify Pane
+    | "pin" // Pin to window / Unpin from window
     | "close" // Close Pane
     | "inspect"; // Inspect Element
 
@@ -113,6 +114,8 @@ export interface PaneContextMenuOpts {
      *  pane's tabs into a neighbouring pane. Omit where the pane cannot minimize. */
     onMinimizeToHeader?: () => void;
     onClose: () => void;
+    /** "Pin to window" / "Unpin from window" (`pin-menu.ts`), for a docked pane; omit where the pane cannot be pinned. */
+    pinItems?: ContextMenuItem[];
     /**
      * Right-click coordinates in window-relative pixels. When supplied, the
      * menu adds an "Inspect Element" entry at the bottom that opens DevTools
@@ -201,6 +204,7 @@ export function buildPaneContextMenu(
         ...(has("magnify") && opts.onMinimizeToHeader
             ? [{ label: "Minimize to Header", icon: MENU_ICON.minimize, click: opts.onMinimizeToHeader }]
             : []),
+        ...(has("pin") ? (opts.pinItems ?? []) : []),
         ...(has("close") ? [{ label: "Close Pane", icon: MENU_ICON.close, sublabel: hint("pane:close"), click: opts.onClose }] : []),
     ];
 
