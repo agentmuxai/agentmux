@@ -120,6 +120,12 @@ tr[data-deleted] td {
     width: 40%;
 }
 
+// The Storage table in a narrow pane: the bar gives way first, so the sizes are never cut off at the right.
+.warden-history-stores .warden-history-share-col {
+    width: 25%;
+    min-width: 24px;
+}
+
 .warden-history-share {
     @include popoverFrame.readout-bar;
     display: block;
