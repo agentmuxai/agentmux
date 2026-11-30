@@ -556,6 +556,13 @@
     // this setting. Default: full.
     // "agent:view": "full",
 
+    // The agent's name, large and faint in the agent's own colour, repeated behind each agent
+    // pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5
+    // percent) or strong (10 percent), so which agent a pane belongs to is clear from across
+    // the screen. It shows in screenshots and recordings, so turn it off before a demo.
+    // Default: subtle.
+    // "agent:watermark": "subtle",
+
     // While a message streams, update the still-open last block's text in place instead of
     // rebuilding that block on every update (a growing code block, paragraph, list item or
     // table cell). Set false to restore rebuilding it each time. Takes effect when a message is

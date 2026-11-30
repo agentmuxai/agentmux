@@ -1145,6 +1145,17 @@
           ],
           "x-section": "Agents"
         },
+        "agent:watermark": {
+          "type": "string",
+          "enum": [
+            "off",
+            "subtle",
+            "strong"
+          ],
+          "default": "subtle",
+          "description": "The agent's name, large and faint in the agent's own colour, repeated behind each agent pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5 percent) or strong (10 percent), so which agent a pane belongs to is clear from across the screen. It shows in screenshots and recordings, so turn it off before a demo. Default: subtle.",
+          "x-section": "Appearance"
+        },
         "markdown:streamtailinplace": {
           "type": "boolean",
           "default": true,
