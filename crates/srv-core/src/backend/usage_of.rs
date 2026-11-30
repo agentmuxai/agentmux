@@ -28,7 +28,7 @@ const LINE_MAX: usize = 2 * 1024 * 1024;
 
 /// What a call used, in buckets that never overlap. The inclusive totals (OpenTelemetry's `input_tokens`) are sums
 /// of these.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Buckets {
     /// Input not read from or written to the cache.
     pub uncached_input: u64,

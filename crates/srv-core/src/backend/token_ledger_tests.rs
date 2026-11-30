@@ -1,0 +1,196 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use serde_json::json;
+
+use super::*;
+use crate::backend::storage::work_board::{CardUpdate, NewCard, WorkEvent};
+use crate::backend::storage::work_queue::WorkItem;
+
+const ZONE: &str = "agent:loap:current";
+
+fn store_with_task(state: &str) -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    let item = WorkItem {
+        id: "t1".into(),
+        title: "task".into(),
+        payload: "do it".into(),
+        kind: String::new(),
+        target_agent: String::new(),
+        target_group: String::new(),
+        priority: 0,
+        state: state.into(),
+        claimed_by: "loap".into(),
+        target_agent_uid: String::new(),
+        claimed_by_uid: String::new(),
+        claim_expires: None,
+        attempts: 0,
+        max_attempts: 3,
+        created_by: "tester".into(),
+        created_by_uid: String::new(),
+        created_at: 1000,
+        updated_at: 1000,
+        not_before: None,
+        result: String::new(),
+    };
+    s.work_queue_enqueue(&item).unwrap();
+    s.work_card_create("t1", &NewCard::default(), 1000).unwrap();
+    // Enqueueing files a task open: this one is held by its agent.
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 't1'", [state]).unwrap();
+    claim(&s, "t1", 2000);
+    (dir, s)
+}
+
+fn claim(s: &Store, work_id: &str, at: i64) {
+    s.work_event_add(&WorkEvent { work_id: work_id.into(), at, actor: "loap".into(), kind: "claimed".into(), ..Default::default() }).unwrap();
+}
+
+/// One line of a call: its id, and what its usage says (the output grows across the lines of one call).
+fn line(id: &str, output: u64, parent: Option<&str>) -> String {
+    json!({ "type": "assistant", "parent_tool_use_id": parent,
+        "message": { "id": id, "model": "claude-sonnet-5-5", "content": [{ "type": "text", "text": "secret words" }],
+            "usage": { "input_tokens": 2, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000, "output_tokens": output,
+                "cache_creation": { "ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 100 } } } })
+    .to_string()
+        + "\n"
+}
+
+/// An agent known in the history by the name its uid is.
+fn same(uid: &str) -> Vec<String> {
+    vec![uid.to_string()]
+}
+
+fn tokens(s: &Store) -> crate::backend::storage::work_spend::CardTokens {
+    s.work_board_get("t1").unwrap().unwrap().card.tokens.expect("a tally")
+}
+
+fn rows(s: &Store) -> Vec<(String, String, String, u64, u64)> {
+    let conn = s.conn().lock().unwrap();
+    let mut stmt = conn.prepare("SELECT stage, basis, cause, calls, output FROM db_work_spend ORDER BY stage, cause").unwrap();
+    stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? as u64, r.get::<_, i64>(4)? as u64))).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn a_call_repeated_on_each_of_its_lines_is_counted_once_with_what_it_grew_to() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let lines = [line("msg_1", 10, None), line("msg_1", 50, None), line("msg_1", 50, None)].concat();
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3000), 1);
+    ledger.flush(&s);
+    let t = tokens(&s);
+    assert_eq!((t.calls, t.fresh_input, t.cache_read, t.cache_write, t.output, t.total), (1, 2, 1000, 100, 50, 1152));
+    assert_eq!(t.cache_hit, Some(1000.0 / 1102.0));
+    assert!(!t.is_final && t.thinking.is_none() && t.after_release.is_none());
+}
+
+#[test]
+fn a_replay_and_a_restart_add_nothing() {
+    let (_d, s) = store_with_task("claimed");
+    let lines = [line("msg_1", 50, None), line("msg_2", 70, None)].concat();
+    let ledger = Ledger::default();
+    ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3000);
+    ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3100);
+    ledger.flush(&s);
+    let once = tokens(&s);
+    assert_eq!((once.calls, once.output), (2, 120));
+    // srv restarts: a new ledger reads what the old one wrote, and the same lines come again.
+    let restarted = Ledger::default();
+    assert_eq!(restarted.note(&s, "h", &same, ZONE, lines.as_bytes(), 4000), 0);
+    restarted.flush(&s);
+    assert_eq!(tokens(&s), once);
+    // A call that was cut in two by the restart adds only what grew after it.
+    restarted.note(&s, "h", &same, ZONE, line("msg_2", 90, None).as_bytes(), 4100);
+    restarted.flush(&s);
+    assert_eq!((tokens(&s).calls, tokens(&s).output), (2, 140));
+}
+
+#[test]
+fn each_call_takes_the_stage_the_task_is_in_when_it_is_counted() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    ledger.note(&s, "h", &same, ZONE, line("msg_1", 10, None).as_bytes(), 3000);
+    // The turn goes on: the holder opens a pull request, and the card moves to review.
+    s.work_card_update("t1", &CardUpdate { pr_url: Some("https://github.com/o/r/pull/9".into()), ..Default::default() }, 3500).unwrap();
+    ledger.note(&s, "h", &same, ZONE, line("msg_2", 20, None).as_bytes(), 4000);
+    ledger.flush(&s);
+    let got = rows(&s);
+    assert_eq!(got.iter().map(|r| (r.0.as_str(), r.3, r.4)).collect::<Vec<_>>(), vec![("progress", 1, 10), ("review", 1, 20)]);
+    assert!(got.iter().all(|r| r.1 == "held"));
+}
+
+#[test]
+fn an_agent_holding_nothing_adds_nothing_and_one_holding_two_is_marked_shared() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let other = "agent:naki:current";
+    assert_eq!(ledger.note(&s, "h", &same, other, line("msg_9", 10, None).as_bytes(), 3000), 0, "no task: the unattributed bucket is a later piece");
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, line("msg_1", 10, None).as_bytes(), 1500), 0, "nothing was held before the claim");
+    // A second task taken while the first is still held.
+    let mut second = s.work_board_get("t1").unwrap().unwrap().item;
+    second.id = "t2".into();
+    s.work_queue_enqueue(&second).unwrap();
+    s.work_card_create("t2", &NewCard::default(), 2500).unwrap();
+    claim(&s, "t2", 2600);
+    ledger.note(&s, "h", &same, ZONE, line("msg_2", 20, None).as_bytes(), 3000);
+    ledger.flush(&s);
+    let conn = s.conn().lock().unwrap();
+    let (work, basis): (String, String) = conn.query_row("SELECT work_id, basis FROM db_work_spend", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((work.as_str(), basis.as_str()), ("t2", "shared"), "the one it took last");
+}
+
+#[test]
+fn a_line_with_no_usage_or_an_unknown_one_and_a_subagents_call_are_read_as_they_are() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let unknown = json!({ "type": "assistant", "message": { "id": "msg_x", "usage": { "surprise": 1 } } }).to_string() + "\n";
+    let text = json!({ "type": "assistant", "message": { "id": "msg_y", "content": [] } }).to_string() + "\n";
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, format!("{unknown}{text}not json\n").as_bytes(), 3000), 0);
+    ledger.note(&s, "h", &same, ZONE, line("msg_sub", 30, Some("toolu_1")).as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(rows(&s), vec![("progress".to_string(), "held".to_string(), "subagent".to_string(), 1, 30)]);
+}
+
+#[test]
+fn a_task_with_no_spend_has_an_empty_tally_and_a_released_one_is_final() {
+    let (_d, s) = store_with_task("claimed");
+    let t = tokens(&s);
+    assert_eq!((t.calls, t.total, t.cache_hit, t.is_final), (0, 0, None, false));
+    let v = serde_json::to_value(&t).unwrap();
+    assert_eq!(v["final"], json!(false));
+    assert!(v.get("thinking").is_none() && v.get("after_release").is_none() && v.get("not_measured").is_none());
+}
+
+#[test]
+fn an_agent_is_found_in_the_history_by_the_name_its_uid_has_there() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let zone = "agent:4f2c9a10-uid:current";
+    let by_slug = |uid: &str| if uid == "4f2c9a10-uid" { vec!["loap".to_string()] } else { vec![uid.to_string()] };
+    assert_eq!(ledger.note(&s, "h", &same, zone, line("msg_1", 10, None).as_bytes(), 3000), 0, "the uid is not a name the history has");
+    assert_eq!(ledger.note(&s, "h", &by_slug, zone, line("msg_1", 10, None).as_bytes(), 3000), 1);
+    // A name it had before a rename is tried after its current one.
+    let renamed = |_: &str| vec!["loap-new".to_string(), "loap".to_string()];
+    assert_eq!(ledger.note(&s, "h", &renamed, zone, line("msg_2", 10, None).as_bytes(), 3100), 1);
+    ledger.flush(&s);
+    let agents: Vec<String> = {
+        let conn = s.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT DISTINCT agent FROM db_work_spend").unwrap();
+        stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(agents, vec!["4f2c9a10-uid".to_string()], "the rows keep the uid, which a rename does not change");
+}
+
+#[test]
+fn a_replay_of_more_calls_than_the_zone_remembers_still_adds_nothing() {
+    let (_d, s) = store_with_task("claimed");
+    let lines: String = (0..40).map(|i| line(&format!("msg_{i}"), 10, None)).collect();
+    let ledger = Ledger::default();
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3000), 40);
+    // Replayed before it was written, and again after, and after a restart.
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3100), 0);
+    ledger.flush(&s);
+    assert_eq!(ledger.note(&s, "h", &same, ZONE, lines.as_bytes(), 3200), 0);
+    assert_eq!(Ledger::default().note(&s, "h", &same, ZONE, lines.as_bytes(), 3300), 0);
+    assert_eq!((tokens(&s).calls, tokens(&s).output), (40, 400));
+}

@@ -98,7 +98,7 @@ fn rows_of(block_id: &str, zone: &str, records: &[u8], at: Option<u64>, now: u64
 
 /// The agent a transcript zone belongs to: `agent:<id>:current`, for a defined agent. A quick-launch provider's zone
 /// is shared by every pane of that provider, so no one agent made what is in it.
-fn agent_of_zone(zone: &str) -> Option<&str> {
+pub(crate) fn agent_of_zone(zone: &str) -> Option<&str> {
     let id = zone.strip_prefix("agent:")?.strip_suffix(":current")?;
     (crate::backend::providers::get_provider(id).is_none()).then_some(id)
 }
