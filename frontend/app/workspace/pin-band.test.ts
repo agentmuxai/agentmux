@@ -39,6 +39,14 @@ describe("nearestEdge", () => {
         expect(nearestEdge({ left: 100, top: 0, width: 800, height: 200 }, area)).toBe("top");
     });
 
+    it("sees a column or a row that is a few pixels short of the area (the pane box is inside the area)", () => {
+        const a = { left: 0, top: 0, width: 1161, height: 694 };
+        expect(nearestEdge({ left: 1, top: 1, width: 384, height: 691 }, a)).toBe("left");
+        expect(nearestEdge({ left: 776, top: 1, width: 384, height: 691 }, a)).toBe("right");
+        expect(nearestEdge({ left: 1, top: 1, width: 1158, height: 196 }, a)).toBe("top");
+        expect(nearestEdge({ left: 1, top: 497, width: 1158, height: 196 }, a)).toBe("bottom");
+    });
+
     it("breaks a tie toward the left", () => {
         expect(nearestEdge({ left: 0, top: 0, width: 1000, height: 600 }, area)).toBe("left");
     });

@@ -35,12 +35,16 @@ export function isPinned(ws: Pick<Workspace, "pins"> | null | undefined, blockId
 /** A rectangle: left and top edges and the size. */
 export type Rect = { left: number; top: number; width: number; height: number };
 
+/** How far, in pixels, a pane may fall short of the area and still count as running its whole length: the box a pane is
+ *  measured by is a few pixels inside the area (its own border and padding). */
+const EDGE_SLACK = 4;
+
 /** The edge of `area` that `pane` is nearest to. A pane that runs the whole length of an edge (a full-height column, a
  *  full-width row) is pinned to one of those edges, the nearer; any other pane to the nearest edge. A pane that fills the
  *  area is nearest the left. */
 export function nearestEdge(pane: Rect, area: Rect): PinEdge {
-    const fullHeight = pane.height >= area.height - 1;
-    const fullWidth = pane.width >= area.width - 1;
+    const fullHeight = pane.height >= area.height - EDGE_SLACK;
+    const fullWidth = pane.width >= area.width - EDGE_SLACK;
     const gaps: [PinEdge, number, boolean][] = [
         ["left", pane.left - area.left, fullHeight],
         ["top", pane.top - area.top, fullWidth],
