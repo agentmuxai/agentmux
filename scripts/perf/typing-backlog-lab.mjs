@@ -357,6 +357,7 @@ function parseArgs(argv) {
     revealSecs: Number(get("--reveal-secs", 15)),
     keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
     census: argv.includes("--census"),
+    idleAbortMs: Number(get("--idle-abort-ms", 5000)),
   };
 }
 
@@ -483,7 +484,7 @@ async function holdTrial(d, args, css = null) {
         };
         if (args.census) await d.session.send("Performance.enable");
         const before = args.census ? await counters() : null;
-        const keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, 5000, proof);
+        const keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof);
         const after = args.census ? await counters() : null;
         const raw = await d.eval(`window.__typeLab.read()`);
         if (args.census) {
@@ -566,14 +567,14 @@ async function holdTrial(d, args, css = null) {
       return out;
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
-    const keysHold = await typeFor(d, shown.blockId, args.holdSecs, args.keysPerSec, 5000);
+    const keysHold = await typeFor(d, shown.blockId, args.holdSecs, args.keysPerSec, args.idleAbortMs);
     await d.eval(`window.__typeLab.setPhase("reveal")`);
     const pill = `.tab[data-tab-id="${tabs[1]}"]`;
     const where = await d.eval(`(() => { const r = document.querySelector(${JSON.stringify(pill)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
     await d.session.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: where.x, y: where.y });
     await d.session.send("Input.dispatchMouseEvent", { type: "mousePressed", x: where.x, y: where.y, button: "left", clickCount: 1 });
     await d.session.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: where.x, y: where.y, button: "left", clickCount: 1 });
-    const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs, args.keysPerSec, 5000);
+    const keysReveal = await typeFor(d, reveal.blockId, args.revealSecs, args.keysPerSec, args.idleAbortMs);
     const raw = await d.eval(`window.__typeLab.read()`);
     return {
       keys: { hold: keysHold, reveal: keysReveal },
