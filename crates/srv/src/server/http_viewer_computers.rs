@@ -54,7 +54,7 @@ pub(crate) fn device_admitted(state: &AppState, device_id: &str) -> bool {
 /// What a computer is told when it asks for a route of this computer that isn't an agent's, as `reason`.
 pub(crate) const NOT_FOR_COMPUTERS: &str = "not_for_computers";
 
-/// Whether a computer may ask for `path`: who this is and an agent's list, feed and input. Nothing else of this
+/// Whether a computer may ask for `path`: who this is and an agent's list, feed, history and input. Nothing else of this
 /// computer (its terminals, processes, panes or system figures) is reachable from a remote pane (§5.3).
 fn open_to_computers(path: &str) -> bool {
     match path.strip_prefix("/agentmux/viewer/") {
@@ -62,7 +62,7 @@ fn open_to_computers(path: &str) -> bool {
         Some(rest) => rest
             .strip_prefix("agents/")
             .and_then(|r| r.split_once('/'))
-            .is_some_and(|(name, route)| !name.is_empty() && matches!(route, "feed" | "input")),
+            .is_some_and(|(name, route)| !name.is_empty() && matches!(route, "feed" | "history" | "input")),
         None => false,
     }
 }

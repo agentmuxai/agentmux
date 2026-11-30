@@ -18,6 +18,7 @@ mod turn_itest;
 pub(crate) mod two_srv;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_history_tests;
 mod two_srv_signed_open_tests;
 mod two_srv_tests;
 
