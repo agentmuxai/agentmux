@@ -559,7 +559,8 @@ fn ab_on_a_copy_of_a_real_store() {
     let before = digest(&fs);
     let started = std::time::Instant::now();
     let (mut skip, mut frames, mut raw, mut stored, mut passes) = (HashSet::new(), 0usize, 0u64, 0u64, 0usize);
-    // One day later than any line: nothing is "live" except by its byte tail.
+    // The real time, as the store is in use: a conversation with a recent line is live and keeps its byte tail, a quiet one
+    // keeps only its last part.
     let now = agentmux_common::time::now_ms();
     loop {
         let r = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
@@ -591,18 +592,19 @@ fn reads_and_appends_across_the_boundary_see_the_same_bytes_after_framing() {
         assert_eq!(at, off);
         assert_eq!(got, data[off as usize..(off + len) as usize], "{off}+{len}");
     }
+    // Enough to push a second whole group behind the tail (about five more parts).
     let more = transcript_more(7);
     fs.append_lines(zone, "output", &more).unwrap();
     data.extend_from_slice(&more);
     assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
     // The next pass takes the group the append pushed behind the tail, and nothing reads differently.
-    let _ = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
+    assert_eq!(pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap().frames, 1, "the second whole group is framed");
     assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
 }
 
 fn transcript_more(n: u64) -> Vec<u8> {
     let mut out = Vec::new();
-    for i in 0..(3 * P as u64 / 100) {
+    for i in 0..(5 * P as u64 / 80) {
         out.extend_from_slice(format!("{{\"type\":\"assistant\",\"n\":{},\"pad\":\"{}\"}}\n", n * 1000 + i, "x".repeat(40)).as_bytes());
     }
     out
