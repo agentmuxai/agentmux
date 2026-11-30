@@ -358,6 +358,7 @@ function parseArgs(argv) {
     keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
     census: argv.includes("--census"),
     idleAbortMs: Number(get("--idle-abort-ms", 5000)),
+    traceVisible: argv.includes("--trace-visible"),
   };
 }
 
@@ -484,7 +485,20 @@ async function holdTrial(d, args, css = null) {
         };
         if (args.census) await d.session.send("Performance.enable");
         const before = args.census ? await counters() : null;
-        const keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof);
+        let keys;
+        if (args.traceVisible) {
+          // A DevTools trace of the typing itself (keep --visible-secs short: the trace of a busy window is large).
+          const t = await traceWhile(d, () => typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof), args.traceDeep);
+          keys = t.result;
+          out.trace = t.trace;
+          console.log(`  steady trace: main thread ${JSON.stringify(t.trace.by)}; layout laid out ${t.trace.layout.dirty} of ${t.trace.layout.total} objects; style recalculated ${t.trace.styleElements} elements`);
+          if (t.trace.deep) {
+            console.log(`  style invalidations by cause (${t.trace.deep.invalidationKinds} kinds):`);
+            for (const x of t.trace.deep.invalidations.slice(0, 15)) console.log(`    x${x.count}  ${x.key}`);
+            console.log(`  selectors by match time (${t.trace.deep.selectorsSeen} seen):`);
+            for (const x of t.trace.deep.selectors.slice(0, 15)) console.log(`    ${x.ms} ms  ${x.attempts} attempts  ${x.matches} matches  ${x.key}`);
+          }
+        } else keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, args.idleAbortMs, proof);
         const after = args.census ? await counters() : null;
         const raw = await d.eval(`window.__typeLab.read()`);
         if (args.census) {
