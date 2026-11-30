@@ -4,12 +4,13 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn() }));
+vi.mock("@/app/store/mps-history", () => ({ readMuxEventHistory: vi.fn(async () => []) }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/global", () => ({ atoms: { muxWindow: () => undefined }, workspace: () => undefined }));
 
 import type { DeepLinkOpenEvent } from "@/types/rpc/DeepLinkOpenEvent";
-import { carryOut, isMine, targetOf, wireOutcome, type BridgeDeps } from "./agent-open-bridge";
+import { carryOut, isMine, startDeepLinkOpens, targetOf, wireOutcome, type BridgeDeps } from "./agent-open-bridge";
 
 const NOW = 1_000_000;
 
@@ -41,6 +42,26 @@ function deps(over: Partial<BridgeDeps> = {}): BridgeDeps & { answered: [string,
         ...over,
     };
 }
+
+describe("opens sent before the window listened", () => {
+    it("carries out the held ones still this window's, once each", async () => {
+        const os = { agent_id: "", source: "os" as const, caller_block_id: undefined, tab_id: undefined, window_id: undefined };
+        const d = deps({
+            lastUsed: () => true,
+            held: async () => [
+                ev({ ...os, request_id: "started-it", link: "agentmux://kanban" }),
+                ev({ request_id: "expired", expires_at_ms: BigInt(NOW - 1) }),
+                ev({ request_id: "elsewhere", window_id: "w2" }),
+                ev({ request_id: "agent-at-start" }),
+                ev({ request_id: "agent-at-start" }),
+            ],
+        });
+        startDeepLinkOpens(d);
+        await vi.waitFor(() => expect(d.answered.map(([id]) => id)).toEqual(["started-it", "agent-at-start"]));
+        expect(d.openForOs).toHaveBeenCalledWith("agentmux://kanban");
+        expect(d.open).toHaveBeenCalledTimes(1);
+    });
+});
 
 describe("the window's side of an agent's open", () => {
     it("carries out an open for this window and answers srv with the outcome", async () => {

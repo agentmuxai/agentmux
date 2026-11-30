@@ -467,10 +467,14 @@ pub(crate) fn backend_browser_permission(
 }
 
 /// Hand srv a deep link another program opened (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18, G4e):
-/// `POST /api/v1/host/deeplink_open`. srv waits up to 13 s for the window to carry it out, so this waits 20. Returns
-/// srv's answer: the outcome, and the `window_id` it opened in. Blocking: run it off the UI thread.
-pub(crate) fn backend_deeplink_open(web_endpoint: &str, auth_key: &str, ipc_token: &str, link: &str) -> Result<serde_json::Value, String> {
-    let body = serde_json::json!({ "link": link });
+/// `POST /api/v1/host/deeplink_open`, in `window_id` when given (else srv picks the window the person used last). srv
+/// waits up to 13 s for the window to carry it out, so this waits 20. Returns srv's answer: the outcome, and the
+/// `window_id` it opened in. Blocking: run it off the UI thread.
+pub(crate) fn backend_deeplink_open(web_endpoint: &str, auth_key: &str, ipc_token: &str, link: &str, window_id: Option<&str>) -> Result<serde_json::Value, String> {
+    let body = match window_id {
+        Some(w) => serde_json::json!({ "link": link, "window_id": w }),
+        None => serde_json::json!({ "link": link }),
+    };
     let raw = post_as_host_within(web_endpoint, auth_key, ipc_token, "/api/v1/host/deeplink_open", &body, std::time::Duration::from_secs(20))?;
     serde_json::from_str(&raw).map_err(|e| format!("srv answered something that isn't JSON: {e}"))
 }

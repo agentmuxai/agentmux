@@ -24,32 +24,59 @@ pub(crate) fn link_of(raw: &str) -> Option<&str> {
     (scheme && raw.len() <= MAX_LINK && !raw.chars().any(char::is_control)).then_some(raw)
 }
 
+/// How long a link waits for a window that is starting to tell srv who it is.
+const WINDOW_START_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// `open_link {link}`, from a launcher the operating system started with a link while AgentMux was running. Answers at
 /// once (that launcher waits for the answer to exit) and hands the link over in the background. With no window open
-/// (the app runs in the tray), it opens one, which takes the link as it starts.
+/// (the app runs in the tray), it opens one and gives the link to it once it has started.
 pub fn open_link(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let link = args.get("link").and_then(|v| v.as_str()).and_then(link_of).ok_or("open_link takes an agentmux:// link")?.to_string();
-    if state.shadow_backend_window_ids.lock().is_empty() {
+    let starting = state.shadow_backend_window_ids.lock().is_empty();
+    if starting {
         crate::commands::window::open_new_window(state, &serde_json::Value::Null)?;
     }
     let state = state.clone();
-    std::thread::spawn(move || hand_over(&state, &link));
+    std::thread::spawn(move || {
+        // A window that is starting is named outright: srv's own choice goes by focus, which it may not have yet.
+        let window = if starting { started_window(&state) } else { None };
+        hand_over(&state, &link, window.as_deref());
+    });
     Ok(serde_json::json!(true))
 }
 
 /// The link the launcher started this host with, if any: handed over once srv holds this host's registration (its
-/// guard checks the host's token). Blocking. The window that is starting takes it.
+/// guard checks the host's token), to the first window once it has started. Blocking.
 pub(crate) fn hand_over_launch_link(state: &Arc<AppState>) {
     if let Some(link) = std::env::var(OPEN_LINK_ENV).ok().as_deref().and_then(link_of) {
-        hand_over(state, link);
+        hand_over(state, link, started_window(state).as_deref());
     }
 }
 
-/// Gives srv `link` and raises the window it opened in. The link itself is not logged: it can name a private place.
-fn hand_over(state: &Arc<AppState>, link: &str) {
+/// srv's id of the first window to start, once it has told srv who it is: "main" when it is there. None after
+/// [`WINDOW_START_WAIT`], when srv picks.
+fn started_window(state: &AppState) -> Option<String> {
+    let until = std::time::Instant::now() + WINDOW_START_WAIT;
+    loop {
+        {
+            let ids = state.shadow_backend_window_ids.lock();
+            if let Some(id) = ids.get("main").or_else(|| ids.values().next()) {
+                return Some(id.clone());
+            }
+        }
+        if std::time::Instant::now() >= until {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
+/// Gives srv `link` (in `window` when given) and raises the window it opened in. The link itself is not logged: it can
+/// name a private place.
+fn hand_over(state: &Arc<AppState>, link: &str, window: Option<&str>) {
     let web_endpoint = state.backend_endpoints.lock().web_endpoint.clone();
     let auth_key = state.auth_key.lock().clone();
-    let answer = match crate::client::backend_deeplink_open(&web_endpoint, &auth_key, &state.ipc_token, link) {
+    let answer = match crate::client::backend_deeplink_open(&web_endpoint, &auth_key, &state.ipc_token, link, window) {
         Ok(a) => a,
         Err(e) => return tracing::warn!("[deeplink] srv did not take a link from another program: {e}"),
     };

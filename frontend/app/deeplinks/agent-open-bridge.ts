@@ -11,6 +11,7 @@
 
 import { atoms, workspace } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
+import { readMuxEventHistory } from "@/app/store/mps-history";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -31,6 +32,8 @@ export interface BridgeDeps {
     /** A link another program handed over. */
     openForOs(link: string): Promise<OpenOutcome>;
     answer(requestId: string, outcome: DeepLinkOutcome): Promise<void>;
+    /** The opens srv still holds (it keeps the last few): those sent before this window was listening. */
+    held?(): Promise<DeepLinkOpenEvent[]>;
 }
 
 /** srv's target, as the executor names it: srv resolved a tab or a window target into `tab_id` already. */
@@ -79,6 +82,9 @@ export async function carryOut(ev: DeepLinkOpenEvent, deps: BridgeDeps, seen: Se
 
 let started = false;
 
+/** As many opens as srv keeps of `deeplink:open` (`sagas::deeplink_open::REPLAY_EVENTS`). */
+const HELD_OPENS = 10;
+
 /** Carry out the agents' deep-link opens srv sends to this window. Call once per window. */
 export function startDeepLinkOpens(deps?: BridgeDeps): void {
     if (started) return;
@@ -86,6 +92,14 @@ export function startDeepLinkOpens(deps?: BridgeDeps): void {
     const seen = new Set<string>();
     const d = deps ?? windowBridgeDeps();
     onMuxEvent(WpsEvent.DeepLinkOpen, (ev: DeepLinkOpenEvent) => void carryOut(ev, d, seen));
+    // An open sent while the app was starting (a link that started AgentMux, an agent's open at start-up) came before
+    // this window listened: srv holds it until it expires, and `carryOut` takes it once, if it is still this window's.
+    void d
+        .held?.()
+        .then(async (held) => {
+            for (const ev of held) await carryOut(ev, d, seen);
+        })
+        .catch((e) => console.log("deeplink: the held opens could not be read", e));
 }
 
 function windowBridgeDeps(): BridgeDeps {
@@ -97,6 +111,7 @@ function windowBridgeDeps(): BridgeDeps {
             return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
         },
         lastUsed: () => typeof document !== "undefined" && document.hasFocus(),
+        held: () => readMuxEventHistory(WpsEvent.DeepLinkOpen, "", HELD_OPENS),
         async open(req) {
             const { handleAgentOpen } = await import("./open");
             return handleAgentOpen({ link: req.link, target: req.target, source: { kind: "agent", agentId: req.agentId, pane: req.pane, requestId: req.requestId }, requestId: req.requestId });
