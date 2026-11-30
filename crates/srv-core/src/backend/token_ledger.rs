@@ -27,6 +27,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::backend::storage::store::Store;
+use crate::backend::token_cause::{self, CauseState};
 use crate::backend::storage::work_spend::{stage_of, CallKnown, CountedCall, SpendAdd, SpendKey, SpendMove};
 use crate::backend::usage_of::{usage_of, Buckets, CallKind, CallUsage, Source};
 
@@ -76,6 +77,8 @@ struct Inner {
     /// Calls counted or grown and not yet written, and those being written now: a call in either is known.
     dirty: HashMap<(String, String), CountedCall>,
     inflight: HashMap<(String, String), CountedCall>,
+    /// What made the next call of each zone (`token_cause.rs`).
+    causes: HashMap<String, CauseState>,
 }
 
 #[derive(Default)]
@@ -221,10 +224,17 @@ impl Ledger {
         let Some(agent) = crate::backend::audit_activity::agent_of_zone(zone) else { return 0 };
         let mut new_calls = 0;
         for raw in records.split(|b| *b == b'\n') {
-            let Some((text, call)) = std::str::from_utf8(raw).ok().and_then(|t| Some((t, usage_of(t)?))) else { continue };
-            // Only Claude's lines carry an id that repeats; the other sources join in with their own readers.
-            let Some(id) = id_of(&call).filter(|_| call.source == Source::Claude) else { continue };
-            new_calls += self.count(store, host, dir, (zone, agent), &id, &call, text, at_ms);
+            let Ok(text) = std::str::from_utf8(raw) else { continue };
+            if let Some(call) = usage_of(text) {
+                // Only Claude's lines carry an id that repeats; the other sources join in with their own readers.
+                if let Some(id) = id_of(&call).filter(|_| call.source == Source::Claude) {
+                    new_calls += self.count(store, host, dir, (zone, agent), &id, &call, text, at_ms);
+                }
+            }
+            // The call above answers what came before this line; what this line is shapes the next call.
+            if token_cause::wants(text) {
+                self.inner.lock().unwrap_or_else(|e| e.into_inner()).causes.entry(zone.to_string()).or_default().see(text);
+            }
         }
         new_calls
     }
@@ -261,6 +271,7 @@ impl Ledger {
             CallKnown::Unreadable => return 0,
             CallKnown::No => {
                 let p = place(store, dir, agent, text, at_ms);
+                let cause = if call.kind == CallKind::Subagent { "subagent".to_string() } else { inner.causes.get(zone).map(|c| c.cause().to_string()).unwrap_or_default() };
                 let key = SpendKey {
                     work_id: p.work_id,
                     stage: p.stage,
@@ -268,7 +279,7 @@ impl Ledger {
                     host: host.to_string(),
                     provider: provider_of(call.source).to_string(),
                     model: call.model.clone().unwrap_or_default(),
-                    cause: if call.kind == CallKind::Subagent { "subagent" } else { "" }.to_string(),
+                    cause,
                     basis: p.basis.to_string(),
                 };
                 remember(&mut inner, CountedCall { zone: zone.to_string(), id: id.to_string(), at: at_ms, key: key.clone(), counted: call.buckets });
