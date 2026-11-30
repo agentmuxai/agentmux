@@ -64,6 +64,8 @@ struct Plan {
     warnings: Vec<String>,
     memory: Vec<(String, u64)>,
     sessions: Vec<(String, u64)>,
+    /// What the person's approval says about a paid model route the archive names, empty when it names none that works here.
+    route_line: String,
 }
 
 fn signature_line(s: &SignatureState) -> &'static str {
@@ -119,8 +121,9 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         plan.sessions.len(),
         (size >> 20).max(1),
         one_line(&plan.name, 60),
-    );
-    announce_start(state, &leader, &req.user_instruction, false, headline, body, "").await?;
+    ) + &plan.route_line;
+    // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
+    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty(), headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
@@ -130,6 +133,7 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
     match outcome {
         Ok((loaded, plan, extra)) => {
+            state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
             audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.sessions.len()));
             Ok(report(&loaded, &plan, false, Some(extra)))
         }
@@ -162,6 +166,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     let definition = loaded.parsed.definition.clone();
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
+    let mut route_line = String::new();
 
     let uid = match mode {
         Mode::Move => definition.uid.clone(),
@@ -197,8 +202,9 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
         warnings.push(format!("the seat role {role:?} is not carried: it is given here, by its own route"));
     }
     if let Some(r) = &definition.route {
-        if let Err(e) = crate::backend::model_gateway::catalog::validate(&definition.harness, &r.route, &r.model) {
-            warnings.push(format!("its route {}/{} is not available here ({e}); it will use its harness's own sign-in until a route is chosen", r.route, r.model));
+        match crate::backend::model_gateway::catalog::validate(&definition.harness, &r.route, &r.model) {
+            Ok((route, model)) => route_line = crate::backend::model_gateway::ask::consent_line(&crate::backend::model_gateway::ask::Picked { route, model }),
+            Err(e) => warnings.push(format!("its route {}/{} is not available here ({e}); it will use its harness's own sign-in until a route is chosen", r.route, r.model)),
         }
     }
     if state.global_transcript_store.is_none() {
@@ -227,7 +233,7 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
             sessions.push((part.path.clone(), part.size));
         }
     }
-    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions })
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions, route_line })
 }
 
 /// What `apply` made beyond the plan.
@@ -243,6 +249,18 @@ struct Extra {
 
 type Applied = (Loaded, Plan, Extra);
 
+/// The plan was made before the consent wait: what it checked about the name and the id is checked again, now.
+fn recheck_after_consent(state: &AppState, plan: &Plan) -> Result<(), SpawnError> {
+    let fail = |m: String| refuse(StatusCode::CONFLICT, format!("Agents import: {m}"));
+    if !crate::server::agent_handlers::name_available(&state.mstore, &plan.name) {
+        return Err(fail(format!("an agent here took the name {:?} while this waited; nothing was made", plan.name)));
+    }
+    if state.mstore.agent_def_get(&plan.uid).ok().flatten().is_some() {
+        return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
+    }
+    Ok(())
+}
+
 /// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
 fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
     let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
@@ -251,13 +269,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
     if reader.manifest() != &loaded.manifest {
         return Err(fail("the file changed while it was being imported; nothing was made".to_string()));
     }
-    // The plan was made before the consent wait: what it checked about the name and the id is checked again, now.
-    if !crate::server::agent_handlers::name_available(&state.mstore, &plan.name) {
-        return Err(fail(format!("an agent here took the name {:?} while this waited; nothing was made", plan.name)));
-    }
-    if state.mstore.agent_def_get(&plan.uid).ok().flatten().is_some() {
-        return Err(fail(format!("{} became an agent here while this waited; nothing was made", plan.uid)));
-    }
+    recheck_after_consent(state, &plan)?;
     let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new() };
 
     let mut zones: Vec<String> = Vec::new();
@@ -338,18 +350,27 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) 
             Err(e) => extra.warnings.push(format!("its route {}/{} was not set: {e}", r.route, r.model)),
         }
     }
-    if let Some(seat) = &plan.definition.seat {
-        let mut seat = seat.clone();
-        seat.lead = None;
-        if !crate::backend::agent_seat::is_role(&seat.role) {
-            extra.warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
-        } else if let Err(e) = state.mstore.agent_seat_set(&plan.uid, Some(&seat)) {
-            extra.warnings.push(format!("its seat was not set: {e}"));
-        } else {
-            extra.seat = true;
+    extra.seat = set_seat(state, &plan, &mut extra.warnings);
+    Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// Gives the agent the seat the archive named, without its lead (a lead is another agent's uid, meaningless here) and
+/// only when the role is one this computer has. Whether it was set; a seat that was not set says why in `warnings`.
+fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
+    let Some(seat) = &plan.definition.seat else { return false };
+    let mut seat = seat.clone();
+    seat.lead = None;
+    if !crate::backend::agent_seat::is_role(&seat.role) {
+        warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
+        return false;
+    }
+    match state.mstore.agent_seat_set(&plan.uid, Some(&seat)) {
+        Ok(()) => true,
+        Err(e) => {
+            warnings.push(format!("its seat was not set: {e}"));
+            false
         }
     }
-    Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
 }
 
 /// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no working folder,
