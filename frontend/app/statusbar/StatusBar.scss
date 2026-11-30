@@ -213,6 +213,43 @@
         }
     }
 
+    // The floating panes' icons, one beside the next: a button each, the colour theirs. The group sits in the bar's
+    // slot, not inside an item, and each chip is itself the `.status-bar-item`, so these are not nested in it.
+    .floater-chips {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        height: 100%;
+    }
+
+    // The kit's quiet Button, drawn as a status readout: the bar's height, no frame, the bar's own padding.
+    .status-bar-item.floater-chip {
+        --ui-pad-y: 0;
+        position: relative;
+        height: 100%;
+        min-height: 0;
+        border-color: transparent;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+
+        &:hover {
+            background: var(--hover-bg-color);
+        }
+
+        // The icon stands a little larger than a readout's: it is the whole item.
+        .status-icon {
+            font-size: var(--text-2xs);
+        }
+    }
+
+    .floater-chip-count {
+        font-size: var(--text-3xs);
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
+    }
+
     // A widget's item (widget-contributions.tsx), coloured by the tone its
     // pane set.
     .status-widget-item {

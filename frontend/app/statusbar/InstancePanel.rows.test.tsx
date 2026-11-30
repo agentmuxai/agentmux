@@ -46,8 +46,8 @@ vi.mock("@/app/store/launcher-event-store", () => ({ reconcileKnownEntriesFromSn
 vi.mock("@/util/launcher-events", () => ({ launcherEventsActive: () => true }));
 vi.mock("@/app/element/anchored-popover", () => ({ AnchoredPopover: (p: { children: unknown }) => <div data-testid="panel">{p.children as any}</div> }));
 vi.mock("@/util/clipboard", () => ({ writeText: vi.fn() }));
-vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
-vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
+vi.mock("@/app/store/mos", () => ({ getObjectValue: (o: string) => getObject(o), getMuxObjectAtom: (o: string) => () => getObject(o), makeORef: (t: string, id: string) => `${t}:${id}` }));
 vi.mock("@/store/services", () => ({
     ObjectService: { UpdateObjectMeta: h.updateMeta },
     WorkspaceService: { RenameUserWorkspace: vi.fn(async () => {}), Flush: vi.fn() },
