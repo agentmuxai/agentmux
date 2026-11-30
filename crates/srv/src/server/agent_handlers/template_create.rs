@@ -69,34 +69,11 @@ pub(crate) fn create_from_template(
     broker: &Broker,
     cmd: CommandAgentDefCreateFromTemplateData,
 ) -> Result<AgentDefCreateFromTemplateResult, String> {
-    let name = cmd.name.trim().to_string();
-    if name.is_empty() {
-        return Err("agentdefcreatefromtemplate: name must be non-empty".into());
-    }
-    if name.chars().count() > 200 {
-        return Err(
-            "agentdefcreatefromtemplate: name must be ≤200 characters".into(),
-        );
-    }
-
+    let name = checked_name(&cmd.name)?;
     let all = mstore
         .agent_def_list()
         .map_err(|e| format!("agentdefcreatefromtemplate: list: {e}"))?;
-    let template = all
-        .iter()
-        .find(|a| a.id == cmd.template_id)
-        .ok_or_else(|| {
-            format!(
-                "agentdefcreatefromtemplate: template {} not found",
-                cmd.template_id
-            )
-        })?;
-    if template.is_seeded != 1 {
-        return Err(format!(
-            "agentdefcreatefromtemplate: {} is not a seeded template (is_seeded={})",
-            cmd.template_id, template.is_seeded
-        ));
-    }
+    let template = seeded_template(&all, &cmd.template_id)?;
     if name_taken(&all, &name) {
         return Err(format!(
             "agentdefcreatefromtemplate: an agent named {:?} already exists",
@@ -107,6 +84,75 @@ pub(crate) fn create_from_template(
         return Err(format!("agentdefcreatefromtemplate: {name:?} still addresses another agent"));
     }
 
+    let mut new_def = cloned_definition(id_store, template, &name, &cmd)?;
+    mstore
+        .agent_def_insert(&mut new_def)
+        .map_err(|e| format!("agentdefcreatefromtemplate: insert: {e}"))?;
+    if let Some(bundle_ids) = cmd.bundle_ids.as_deref().filter(|ids| !ids.is_empty()) {
+        mstore
+            .agent_bundles_set(&new_def.id, bundle_ids)
+            .map_err(|e| format!("agentdefcreatefromtemplate: bundles: {e}"))?;
+    }
+
+    link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
+    broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+
+    let resp = AgentDefCreateFromTemplateResult {
+        definition_id: new_def.id.clone(),
+        identity_id: cmd.identity_id.unwrap_or_default(),
+        memory_id: cmd.memory_id.unwrap_or_default(),
+        slug: new_def.slug.clone(),
+    };
+    tracing::info!(
+        template_id = %cmd.template_id,
+        new_definition_id = %new_def.id,
+        new_name = %new_def.name,
+        "agentdefcreatefromtemplate: cloned template into user agent"
+    );
+    Ok(resp)
+}
+
+/// The name as stored: trimmed, non-empty, at most 200 characters.
+fn checked_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim().to_string();
+    if name.is_empty() {
+        return Err("agentdefcreatefromtemplate: name must be non-empty".into());
+    }
+    if name.chars().count() > 200 {
+        return Err(
+            "agentdefcreatefromtemplate: name must be ≤200 characters".into(),
+        );
+    }
+    Ok(name)
+}
+
+/// The row `template_id` names, which must be a seeded template.
+fn seeded_template<'a>(all: &'a [AgentDefinition], template_id: &str) -> Result<&'a AgentDefinition, String> {
+    let template = all
+        .iter()
+        .find(|a| a.id == template_id)
+        .ok_or_else(|| {
+            format!(
+                "agentdefcreatefromtemplate: template {} not found",
+                template_id
+            )
+        })?;
+    if template.is_seeded != 1 {
+        return Err(format!(
+            "agentdefcreatefromtemplate: {} is not a seeded template (is_seeded={})",
+            template_id, template.is_seeded
+        ));
+    }
+    Ok(template)
+}
+
+/// The new row: what the template keeps, with the caller's choices applied and the opt-in settings reset.
+fn cloned_definition(
+    id_store: &Store,
+    template: &AgentDefinition,
+    name: &str,
+    cmd: &CommandAgentDefCreateFromTemplateData,
+) -> Result<AgentDefinition, String> {
     let now = agentmux_common::time::now_ms();
     // Runtime is the user's instantiation-time choice, not a
     // template property. When supplied, the clone records it
@@ -143,12 +189,12 @@ pub(crate) fn create_from_template(
     };
     let chosen_container_image = super::template_image::chosen_container_image(cmd.container_image.as_deref(), &chosen_agent_type, &template.container_image)
         .map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
-    crate::backend::reserved_names::check_all(&[&name]).map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
-    let mut new_def = AgentDefinition {
+    crate::backend::reserved_names::check_all(&[name]).map_err(|e| format!("agentdefcreatefromtemplate: {e}"))?;
+    Ok(AgentDefinition {
         id: uuid::Uuid::new_v4().to_string(),
         // agent_def_insert derives a unique slug from the name when this is empty + collision-resolves.
         slug: String::new(),
-        name: name.clone(),
+        name: name.to_string(),
         icon: template.icon.clone(),
         provider: effective_provider.clone(),
         description: template.description.clone(),
@@ -190,30 +236,5 @@ pub(crate) fn create_from_template(
         // over).
         seat: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-    };
-    mstore
-        .agent_def_insert(&mut new_def)
-        .map_err(|e| format!("agentdefcreatefromtemplate: insert: {e}"))?;
-    if let Some(bundle_ids) = cmd.bundle_ids.as_deref().filter(|ids| !ids.is_empty()) {
-        mstore
-            .agent_bundles_set(&new_def.id, bundle_ids)
-            .map_err(|e| format!("agentdefcreatefromtemplate: bundles: {e}"))?;
-    }
-
-    link_new_agent_account(id_store, identity_store, broker, &new_def, cmd.identity_id.as_deref().unwrap_or(""));
-    broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-
-    let resp = AgentDefCreateFromTemplateResult {
-        definition_id: new_def.id.clone(),
-        identity_id: cmd.identity_id.unwrap_or_default(),
-        memory_id: cmd.memory_id.unwrap_or_default(),
-        slug: new_def.slug.clone(),
-    };
-    tracing::info!(
-        template_id = %cmd.template_id,
-        new_definition_id = %new_def.id,
-        new_name = %new_def.name,
-        "agentdefcreatefromtemplate: cloned template into user agent"
-    );
-    Ok(resp)
+    })
 }

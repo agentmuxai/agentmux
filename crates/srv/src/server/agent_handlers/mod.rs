@@ -29,6 +29,8 @@ mod build_slot;
 mod identity;
 #[cfg(test)]
 mod identity_register_tests;
+#[cfg(test)]
+mod template_create_tests;
 mod identity_delete;
 pub(crate) use identity_delete::delete_identity_account;
 mod endpoint;
