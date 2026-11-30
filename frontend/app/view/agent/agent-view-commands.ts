@@ -13,6 +13,7 @@ import { agentViewControls } from "./agent-view-controls";
 import { messagesControlsFor, messagesEnabled, setMessagesEnabled } from "./messages/messages-state";
 import { searchControlsFor } from "./search/search-bridge";
 import { PRESET_LABEL, PRESET_NAMES } from "./virtualization/verbosity";
+import { registerWatermarkCommands } from "./watermark/watermark-commands";
 
 export function registerAgentViewCommands(): () => void {
     const focused = () => agentViewControls(getFocusedBlockId());
@@ -38,6 +39,8 @@ export function registerAgentViewCommands(): () => void {
             execute: () => focused()?.setPopoverOpen(true),
         }),
     ];
+    // Agent watermark: Off / Subtle / Strong, the Settings → Appearance choice (watermark/).
+    offs.push(registerWatermarkCommands());
     offs.push(...PRESET_NAMES.map((name) =>
         commandRegistry.register({
             id: `agent:view:${name}`,

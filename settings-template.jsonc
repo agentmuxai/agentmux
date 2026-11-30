@@ -171,6 +171,13 @@
     // (cream + cyan/blue), gruvbox-light (retro warm cream + orange)
     // "window:theme": "default",
 
+    // The agent's name, large and faint in the agent's own colour, repeated behind each agent
+    // pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5
+    // percent) or strong (10 percent), so which agent a pane belongs to is clear from across
+    // the screen. It shows in screenshots and recordings, so turn it off before a demo.
+    // Default: subtle.
+    // "agent:watermark": "subtle",
+
     // -- Panes and tabs --
 
     // Color per widget type, keyed by view ("term", "agent", "browser", ...): a palette color
@@ -588,6 +595,12 @@
     // is proved to hold what they hold. Off until the history migration turns it on. See
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "history:sessionfilesweep": false,
+
+    // Write a table beside the history store that lists the Claude session files no segment log
+    // names, with each one's size and age and why it can or cannot be removed, and log the
+    // totals. It removes nothing and changes nothing. See
+    // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.3.
+    // "history:sessionfilereport": false,
 
     // Rewrite each agent's saved conversation into its compact form in the background (the
     // streaming fragments are removed; every other line is kept byte for byte), one file at a

@@ -3,7 +3,7 @@
 
 import { fitToWidth } from "@/app/element/width-fit";
 
-/** A slot's fit tier: 0 is the first, before anything else of the bar is shed (an item that comes and goes). */
+/** A slot's fit tier: 0 is the first it is shed at, before anything else of the bar is shed (an item that comes and goes). */
 export type DropAt = 0 | 1 | 2 | 3 | 4;
 
 /** The summary's id in the status bar registry. */
@@ -34,15 +34,31 @@ export function slotDropAt(
     return base;
 }
 
-/** What a narrow bar sheds, tier by tier, until it fits on one line. Tier 0 hides only the slots that drop at 0. */
-export const FIT_TIERS = ["0", "1", "2", "3", "4"] as const;
+/**
+ * What a narrow bar does, step by step, until it fits. `rows` sheds nothing: the left and right groups go on rows of
+ * their own, and a group too long for one row wraps between its items, up to MAX_ROWS rows. Only a bar that is
+ * still too tall then sheds, as before: tier 0 hides only the slots that drop at 0. The bar is latched (width-fit.ts):
+ * once it has gone to rows or shed a tier because of how long its values are, it stays until its width changes.
+ */
+export const FIT_TIERS = ["rows", "0", "1", "2", "3", "4"] as const;
+
+/** The most rows the bar takes before it sheds items (the cap is on the bar's height in StatusBar.scss). */
+export const MAX_ROWS = 3;
+
+/** How much taller than its cap the bar's content is, in px, or 0: more than MAX_ROWS rows is too narrow a bar. */
+export function barOverrun(bar: HTMLElement): number {
+    const over = bar.scrollHeight - bar.clientHeight;
+    return over > 1 ? over : 0;
+}
 
 /**
- * Fits the bar again once its items have been laid out. The fit runs when the bar's own parts change size, and an
- * item that shows or goes away while its slot is hidden changes none: a transient item that pushed the bar to a higher
- * tier would otherwise leave it there until the window is resized.
+ * Fits the bar again, from one row, once its items have been laid out. The fit runs when the bar's own parts change
+ * size, and an item that shows or goes away while its slot is hidden changes none; and a latched bar never goes back
+ * on its own when a value changes. A transient item that pushed the bar to a second row or a higher tier would
+ * otherwise leave it there until the window is resized: an item that shows or goes is a change of what the bar
+ * holds, not a value changing length, so it asks for a fresh fit.
  */
 export function refitStatusBar(): void {
     const bar = document.querySelector<HTMLElement>(".status-bar");
-    if (bar) requestAnimationFrame(() => fitToWidth(bar, FIT_TIERS));
+    if (bar) requestAnimationFrame(() => fitToWidth(bar, FIT_TIERS, barOverrun, true));
 }

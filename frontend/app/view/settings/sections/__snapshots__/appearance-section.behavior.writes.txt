@@ -42,6 +42,8 @@ set splash:disabled false
       <span data-stand="NumberControl" class="setting-number" data-min="0" data-max="20" data-step="1" data-parse="int" data-value="3">
     <div data-stand="SettingRow" data-id="appearance.bg_color" data-indent="false" data-label="Background color" data-description="Custom background color override (hex). Leave blank to use the theme default.">
       <input data-stand="TextInput" class="setting-text" type="text" data-value="" placeholder="#1a1a1a">
+    <div data-stand="SettingRow" data-id="appearance.agent_watermark" data-indent="false" data-label="Agent watermark" data-description="The agent's name, large and faint in its own colour, behind each agent pane's conversation, so which agent a pane belongs to is clear from across the screen. It shows in screenshots and recordings, so turn it off before a demo.">
+      <div data-stand="SegmentedControl" data-value="subtle" data-options="off,subtle,strong">
     <h3 data-stand="SectionHeader">
       "Pane hover-magnify"
     <div data-stand="SettingRow" data-id="appearance.magnified_opacity" data-indent="false" data-label="Magnified opacity" data-description="Background opacity of a pane while magnified (0–1)">

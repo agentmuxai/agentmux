@@ -74,6 +74,7 @@ vi.mock("./inject-resume-preflight", () => ({
     buildResumePreflightNode: (...a: unknown[]) => (h.fns.pass("buildResumePreflightNode", ...a), null),
     injectResumePreflight: (...a: unknown[]) => h.fns.pass("injectResumePreflight", ...a),
 }));
+vi.mock("./watermark/use-watermark", () => ({ useAgentWatermark: h.hook("useAgentWatermark", () => () => h.fns.watermark()) }));
 vi.mock("./virtualization/verbosity", () => ({ deriveDisplayNodes: (...a: unknown[]) => h.fns.pass("deriveDisplayNodes", ...a), isForcedRow: () => false }));
 vi.mock("./failure/failure-writer", () => ({ clearFailure: (...a: unknown[]) => h.fns.clearFailure(...a) }));
 vi.mock("./failure/resolved-auth-errors", () => ({ markResolvedAuthErrors: (...a: unknown[]) => h.fns.pass("markResolvedAuthErrors", ...a) }));
@@ -195,6 +196,7 @@ function freshFns() {
     Object.assign(corner, { visibility: "active", region: false, popoverOpen: false });
     lastUser = null;
     for (const k of Object.keys(seen)) delete seen[k];
+    h.fns.watermark = () => undefined;
     h.fns.copyMenu = vi.fn();
     h.fns.openHistory = vi.fn();
     h.fns.visibility = () => corner.visibility;
@@ -413,6 +415,21 @@ describe("AgentPresentationView wiring", () => {
         expect(seen.AgentBottomPanels.onStop).toBe(h.fns.commands.stopAgent);
         expect(seen.AgentBottomPanels.agentId).toBe("korp");
         expect(seen.AgentBottomPanels.agentName).toBe("Korp");
+    });
+
+    it("hands the watermark to the root as one custom property and draws no element for it", () => {
+        const off = mount();
+        const rootOff = off.container.querySelector(".agent-view") as HTMLElement;
+        const elementsOff = rootOff.querySelectorAll("*").length;
+        expect(rootOff.style.getPropertyValue("--agent-watermark")).toBe("");
+        expect(opts("useAgentWatermark")).toMatchObject({});
+        off.unmount();
+        h.fns.watermark = () => 'url("data:image/svg+xml,%3Csvg%2F%3E")';
+        const on = mount();
+        const rootOn = on.container.querySelector(".agent-view") as HTMLElement;
+        expect(rootOn.style.getPropertyValue("--agent-watermark")).toBe('url("data:image/svg+xml,%3Csvg%2F%3E")');
+        expect(rootOn.querySelectorAll("*").length, "the watermark adds no element to the pane").toBe(elementsOff);
+        expect(rootOn.children.length).toBe(rootOff.children.length);
     });
 
     it("right-click copies the selected text, and leaves the menu alone with none", () => {

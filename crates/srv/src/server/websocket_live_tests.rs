@@ -185,3 +185,114 @@ async fn a_message_that_is_not_json_does_not_end_the_connection() {
         }
     }
 }
+
+// ── the client's own frames: `bus:*` and the window's input commands ──
+
+/// An agent the srv knows, with the token it proves itself by.
+fn agent_with_token(state: &AppState, uid: &str, slug: &str) -> String {
+    let mut def = crate::backend::storage::agents::test_agent_def(uid, slug, "claude", "agent", 1, "");
+    def.slug = slug.to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.attach_token_index().unwrap();
+    state.mstore.agent_token_ensure(uid).unwrap()
+}
+
+impl Live {
+    /// Registers this connection as `slug`, with its token, and waits for the acknowledgement.
+    async fn register(&mut self, slug: &str, token: &str) -> serde_json::Value {
+        self.send_json(serde_json::json!({ "type": "bus:register", "agent_id": slug, "token": token })).await;
+        self.until("the registration", |f| f["type"] == "bus:registered" || f["type"] == "bus:error").await
+    }
+
+    /// Every frame the srv sends before it answers a client ping with a pong, the pong last.
+    async fn frames_until_pong(&mut self) -> Vec<serde_json::Value> {
+        self.send_json(serde_json::json!({ "type": "ping" })).await;
+        let mut seen = Vec::new();
+        loop {
+            let f = self.frame().await;
+            let done = f["type"] == "pong";
+            seen.push(f);
+            if done {
+                return seen;
+            }
+        }
+    }
+}
+
+fn bus_frames(frames: &[serde_json::Value]) -> Vec<&serde_json::Value> {
+    frames.iter().filter(|f| f["type"].as_str().is_some_and(|t| t.starts_with("bus:"))).collect()
+}
+
+#[tokio::test]
+async fn a_bus_frame_that_is_not_allowed_is_answered_with_an_error() {
+    let mut live = connect().await;
+    live.until("the srv info", |f| is_event(f, "srvinfo")).await;
+    live.send_json(serde_json::json!({ "type": "bus:register", "agent_id": "alpha" })).await;
+    let refused = live.until("the refusal", |f| f["type"] == "bus:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("needs the agent's token"), "{refused}");
+    live.send_json(serde_json::json!({ "type": "bus:send", "from": "alpha", "to": "beta", "payload": "hi" })).await;
+    let refused = live.until("the refusal", |f| f["type"] == "bus:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("register this connection"), "{refused}");
+}
+
+#[tokio::test]
+async fn registering_with_the_agents_token_is_acknowledged_and_lets_it_send_as_itself_only() {
+    let mut live = connect().await;
+    let token = agent_with_token(&live.state, "uid-ws-alpha", "ws-alpha");
+    let ack = live.register("ws-alpha", &token).await;
+    assert_eq!((ack["type"].as_str(), ack["agent_id"].as_str()), (Some("bus:registered"), Some("ws-alpha")), "{ack}");
+    live.send_json(serde_json::json!({ "type": "bus:send", "from": "ws-alpha", "to": "ws-beta", "payload": "hi", "priority": "high" })).await;
+    let sent = live.until("the send ack", |f| f["type"] == "bus:sent" || f["type"] == "bus:error").await;
+    assert_eq!(sent["type"], "bus:sent", "{sent}");
+    assert!(!sent["message_id"].as_str().unwrap_or("").is_empty(), "{sent}");
+    live.send_json(serde_json::json!({ "type": "bus:send", "from": "nobody-at-all", "to": "ws-beta", "payload": "hi" })).await;
+    let refused = live.until("the refusal", |f| f["type"] == "bus:error").await;
+    assert!(refused["error"].as_str().unwrap().contains("the sender must be the agent this connection registered as"), "{refused}");
+}
+
+#[tokio::test]
+async fn a_connection_registered_as_an_agent_cannot_type_into_a_block() {
+    let mut live = connect().await;
+    let token = agent_with_token(&live.state, "uid-ws-gamma", "ws-gamma");
+    live.register("ws-gamma", &token).await;
+    live.send_json(serde_json::json!({ "wscommand": "blockinput", "blockid": "blk-ws", "inputdata64": "aGk=" })).await;
+    let refused = live.until("the refusal", |f| f["type"] == "bus:error").await;
+    assert!(refused["error"].as_str().unwrap().starts_with("FORBIDDEN"), "{refused}");
+    live.send_json(serde_json::json!({ "wscommand": "setblocktermsize", "blockid": "blk-ws", "termsize": { "rows": 24, "cols": 80 } })).await;
+    let refused = live.until("the refusal", |f| f["type"] == "bus:error").await;
+    assert!(refused["error"].as_str().unwrap().starts_with("FORBIDDEN"), "{refused}");
+}
+
+#[tokio::test]
+async fn frames_that_are_incomplete_or_unknown_get_no_answer_and_do_not_end_the_connection() {
+    let mut live = connect().await;
+    let token = agent_with_token(&live.state, "uid-ws-delta", "ws-delta");
+    live.register("ws-delta", &token).await;
+    for frame in [
+        serde_json::json!({ "type": "bus:send", "from": "ws-delta", "to": "ws-x" }),
+        serde_json::json!({ "type": "bus:inject", "from": "ws-delta", "target": "ws-x" }),
+        serde_json::json!({ "type": "bus:broadcast", "from": "ws-delta" }),
+        serde_json::json!({ "type": "bus:broadcast", "from": "ws-delta", "payload": "to all" }),
+        serde_json::json!({ "type": "bus:something-new" }),
+        serde_json::json!({ "type": "pong", "stime": 1 }),
+        serde_json::json!({ "wscommand": "rpc" }),
+        serde_json::json!({ "wscommand": "no-such-command" }),
+        serde_json::json!({ "no": "type or command" }),
+    ] {
+        live.send_json(frame).await;
+    }
+    let seen = live.frames_until_pong().await;
+    assert!(bus_frames(&seen).is_empty(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn an_inject_to_nobody_is_reported_or_pushed_through_the_message_bus() {
+    let mut live = connect().await;
+    let token = agent_with_token(&live.state, "uid-ws-eps", "ws-eps");
+    live.register("ws-eps", &token).await;
+    live.send_json(serde_json::json!({ "type": "bus:inject", "from": "ws-eps", "target": "ws-nobody-home", "bus_message": "are you there" })).await;
+    let answer = live.until("the answer", |f| f["type"] == "bus:injected" || f["type"] == "bus:error").await;
+    assert_eq!(answer["type"], "bus:injected", "{answer}");
+    assert_eq!(answer["via"], "messagebus", "{answer}");
+    assert!(!answer["message_id"].as_str().unwrap_or("").is_empty(), "{answer}");
+}
