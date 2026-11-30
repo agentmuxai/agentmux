@@ -515,6 +515,14 @@ fn fair_drain_priority(
     out
 }
 
+type Registered = (tokio::sync::mpsc::UnboundedReceiver<crate::backend::messagebus::BusMessage>, String);
+
+/// Sends one JSON frame. `Err(true)` means the socket send failed.
+async fn send_frame(socket: &mut WebSocket, frame: serde_json::Value) -> Result<(), bool> {
+    let msg = serde_json::to_string(&frame).unwrap_or_default();
+    socket.send(Message::Text(msg.into())).await.map_err(|_| true)
+}
+
 /// Handle an incoming text message.
 /// Returns Err(true) if the socket send failed.
 /// Returns Ok(Some((rx, agent_id))) if a bus:register was processed.
@@ -523,7 +531,7 @@ async fn handle_incoming_text(
     engine: &Arc<WshRpcEngine>,
     state: &AppState,
     socket: &mut WebSocket,
-) -> Result<Option<(tokio::sync::mpsc::UnboundedReceiver<crate::backend::messagebus::BusMessage>, String)>, bool> {
+) -> Result<Option<Registered>, bool> {
     let incoming: WSIncoming = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
@@ -532,171 +540,147 @@ async fn handle_incoming_text(
         }
     };
 
-    // Handle ping/pong by type field
     if let Some(ref msg_type) = incoming.msg_type {
         if msg_type.starts_with("bus:") {
             if let Err(error) = super::bus_frames::frame_allowed(&state.mstore, msg_type, &engine.rpc_context().agent_id, (incoming.agent_id.as_deref(), incoming.token.as_deref(), incoming.from.as_deref())) {
-                let msg = serde_json::to_string(&json!({ "type": "bus:error", "error": error })).unwrap_or_default();
-                return if socket.send(Message::Text(msg.into())).await.is_err() { Err(true) } else { Ok(None) };
+                send_frame(socket, json!({ "type": "bus:error", "error": error })).await?;
+                return Ok(None);
             }
         }
         match msg_type.as_str() {
             "ping" => {
-                let now = agentmux_common::time::now_ms();
-                let pong = json!({ "type": "pong", "stime": now });
-                let msg = serde_json::to_string(&pong).unwrap_or_default();
-                if socket.send(Message::Text(msg.into())).await.is_err() {
-                    return Err(true);
-                }
+                send_frame(socket, json!({ "type": "pong", "stime": agentmux_common::time::now_ms() })).await?;
                 return Ok(None);
             }
-            "pong" => {
-                return Ok(None);
-            }
-            "bus:register" => {
-                if let Some(ref claimed) = incoming.agent_id {
-                    let Ok(agent_id) = super::bus_frames::proven_slug(&state.mstore, incoming.token.as_deref(), claimed) else { return Ok(None) }; // proven above; registered by slug
-                    let rx = state.messagebus.register(&agent_id, "websocket");
-                    // Stamp agent_id on the RPC context so MuxAPI S1 checks work.
-                    engine.set_rpc_context(crate::backend::rpc_types::RpcContext {
-                        agent_id: agent_id.clone(),
-                        ..Default::default()
-                    });
-                    let msg = serde_json::to_string(&json!({ "type": "bus:registered", "agent_id": agent_id })).unwrap_or_default();
-                    if socket.send(Message::Text(msg.into())).await.is_err() {
-                        return Err(true);
-                    }
-                    return Ok(Some((rx, agent_id)));
-                }
-                return Ok(None);
-            }
+            "pong" => return Ok(None),
+            "bus:register" => return bus_register(&incoming, engine, state, socket).await,
             "bus:send" => {
-                if let (Some(ref from), Some(ref to), Some(ref payload)) =
-                    (&incoming.from, &incoming.to, &incoming.payload)
-                {
-                    let priority = super::bus_frames::priority(incoming.priority.as_deref());
-                    let bus_msg = crate::backend::messagebus::BusMessage::new(
-                        from, to, crate::backend::messagebus::MessageType::Send, payload, priority,
-                    );
-                    let msg_id = bus_msg.id.clone();
-                    let _ = state.messagebus.send(bus_msg);
-                    let ack = json!({ "type": "bus:sent", "message_id": msg_id });
-                    let msg = serde_json::to_string(&ack).unwrap_or_default();
-                    if socket.send(Message::Text(msg.into())).await.is_err() {
-                        return Err(true);
-                    }
-                }
+                bus_send(&incoming, state, socket).await?;
                 return Ok(None);
             }
             "bus:inject" => {
-                let from = incoming.from.as_deref().unwrap_or("unknown");
-                if let (Some(ref target), Some(ref message)) =
-                    (&incoming.target, &incoming.bus_message_text)
-                {
-                    // Try direct PTY injection via ReactiveHandler first, with
-                    // the same signature check and transcript-request fields
-                    // as /api/bus/inject (`jekt_entry`).
-                    let reactive_req = super::jekt_entry::bus_inject_request(
-                        state, from, target, message, incoming.priority.clone(), String::new(),
-                    );
-                    let resp = state.reactive_handler.inject_message(reactive_req.clone());
-                    if resp.success {
-                        // Sender-side echo (SPEC_JEKT_SECURITY_AND_VISIBILITY §3.2),
-                        // carrying the verdicts the delivery was decided on.
-                        super::reactive::echo_local_delivery(state, &reactive_req, &resp);
-                        let ack = json!({ "type": "bus:injected", "via": "pty", "block_id": resp.block_id });
-                        let msg = serde_json::to_string(&ack).unwrap_or_default();
-                        if socket.send(Message::Text(msg.into())).await.is_err() {
-                            return Err(true);
-                        }
-                        return Ok(None);
-                    }
-
-                    // Not a fallback case (`jekt_entry::bus_fallback_allowed`) — report it
-                    if !super::jekt_entry::bus_fallback_allowed(&reactive_req, &resp) {
-                        let err = json!({ "type": "bus:error", "error": resp.error });
-                        let msg = serde_json::to_string(&err).unwrap_or_default();
-                        if socket.send(Message::Text(msg.into())).await.is_err() {
-                            return Err(true);
-                        }
-                        return Ok(None);
-                    }
-
-                    // Fall back to MessageBus WebSocket push
-                    let priority = super::bus_frames::priority(incoming.priority.as_deref());
-                    match state.messagebus.inject(from, "", target, message, priority) {
-                        Ok(msg_id) => {
-                            // Sender-side echo for the messagebus fallback path.
-                            // Tier is unknown here (no ReactiveHandler wrap) — None
-                            // renders as the default "coord".
-                            super::reactive::echo_jekt_to_sender(
-                                state,
-                                Some(from),
-                                target,
-                                message,
-                                &msg_id,
-                                None,
-                                None,
-                                super::reactive::EchoTrust {
-                                    delivery_tier: "host",
-                                    sig_verified: None,
-                                    reagent_verified: None,
-                                    lan_verified: None,
-                                    channel_verified: None,
-                                },
-                                incoming.priority.as_deref().unwrap_or("normal"),
-                            );
-                            let ack = json!({ "type": "bus:injected", "via": "messagebus", "message_id": msg_id });
-                            let msg = serde_json::to_string(&ack).unwrap_or_default();
-                            if socket.send(Message::Text(msg.into())).await.is_err() {
-                                return Err(true);
-                            }
-                        }
-                        Err(e) => {
-                            let err = json!({ "type": "bus:error", "error": e });
-                            let msg = serde_json::to_string(&err).unwrap_or_default();
-                            if socket.send(Message::Text(msg.into())).await.is_err() {
-                                return Err(true);
-                            }
-                        }
-                    }
-                }
+                bus_inject(&incoming, state, socket).await?;
                 return Ok(None);
             }
             "bus:broadcast" => {
-                let from = incoming.from.as_deref().unwrap_or("unknown");
-                if let Some(ref payload) = incoming.payload {
-                    let priority = super::bus_frames::priority(incoming.priority.as_deref());
-                    let _ = state.messagebus.broadcast(from, "", payload, priority);
-                }
+                bus_broadcast(&incoming, state);
                 return Ok(None);
             }
             _ => {}
         }
     }
 
-    // Handle wscommand-based messages
-    if let Some(ref wscommand) = incoming.wscommand {
-        match wscommand.as_str() {
-            "rpc" => {
-                if let Some(rpc_msg) = incoming.message {
-                    engine.handle_message(rpc_msg);
-                } else {
-                    tracing::warn!("ws: rpc wscommand missing message field");
-                }
-            }
-            "blockinput" | "setblocktermsize" => {
-                if input_command(wscommand, &incoming, engine, socket).await.is_err() {
-                    return Err(true);
-                }
-            }
-            other => {
-                tracing::warn!("ws: unknown wscommand: {}", other);
-            }
-        }
+    wscommand_frame(incoming, engine, socket).await?;
+    Ok(None)
+}
+
+/// `bus:register`: the connection becomes the agent it proved itself to be and starts receiving its bus messages.
+async fn bus_register(incoming: &WSIncoming, engine: &Arc<WshRpcEngine>, state: &AppState, socket: &mut WebSocket) -> Result<Option<Registered>, bool> {
+    let Some(ref claimed) = incoming.agent_id else { return Ok(None) };
+    let Ok(agent_id) = super::bus_frames::proven_slug(&state.mstore, incoming.token.as_deref(), claimed) else { return Ok(None) }; // proven above; registered by slug
+    let rx = state.messagebus.register(&agent_id, "websocket");
+    // Stamp agent_id on the RPC context so MuxAPI S1 checks work.
+    engine.set_rpc_context(crate::backend::rpc_types::RpcContext {
+        agent_id: agent_id.clone(),
+        ..Default::default()
+    });
+    send_frame(socket, json!({ "type": "bus:registered", "agent_id": agent_id })).await?;
+    Ok(Some((rx, agent_id)))
+}
+
+/// `bus:send`: queues a message for `to` and acknowledges it; a frame missing a field is ignored.
+async fn bus_send(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket) -> Result<(), bool> {
+    let (Some(from), Some(to), Some(payload)) = (&incoming.from, &incoming.to, &incoming.payload) else { return Ok(()) };
+    let priority = super::bus_frames::priority(incoming.priority.as_deref());
+    let bus_msg = crate::backend::messagebus::BusMessage::new(
+        from, to, crate::backend::messagebus::MessageType::Send, payload, priority,
+    );
+    let msg_id = bus_msg.id.clone();
+    let _ = state.messagebus.send(bus_msg);
+    send_frame(socket, json!({ "type": "bus:sent", "message_id": msg_id })).await
+}
+
+/// `bus:broadcast`: no acknowledgement.
+fn bus_broadcast(incoming: &WSIncoming, state: &AppState) {
+    let from = incoming.from.as_deref().unwrap_or("unknown");
+    if let Some(ref payload) = incoming.payload {
+        let priority = super::bus_frames::priority(incoming.priority.as_deref());
+        let _ = state.messagebus.broadcast(from, "", payload, priority);
+    }
+}
+
+/// `bus:inject`: types into the target's terminal when it can be reached, else pushes through the message bus.
+async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSocket) -> Result<(), bool> {
+    let from = incoming.from.as_deref().unwrap_or("unknown");
+    let (Some(target), Some(message)) = (&incoming.target, &incoming.bus_message_text) else { return Ok(()) };
+    // Try direct PTY injection via ReactiveHandler first, with
+    // the same signature check and transcript-request fields
+    // as /api/bus/inject (`jekt_entry`).
+    let reactive_req = super::jekt_entry::bus_inject_request(
+        state, from, target, message, incoming.priority.clone(), String::new(),
+    );
+    let resp = state.reactive_handler.inject_message(reactive_req.clone());
+    if resp.success {
+        // Sender-side echo (SPEC_JEKT_SECURITY_AND_VISIBILITY §3.2),
+        // carrying the verdicts the delivery was decided on.
+        super::reactive::echo_local_delivery(state, &reactive_req, &resp);
+        return send_frame(socket, json!({ "type": "bus:injected", "via": "pty", "block_id": resp.block_id })).await;
     }
 
-    Ok(None)
+    // Not a fallback case (`jekt_entry::bus_fallback_allowed`) — report it
+    if !super::jekt_entry::bus_fallback_allowed(&reactive_req, &resp) {
+        return send_frame(socket, json!({ "type": "bus:error", "error": resp.error })).await;
+    }
+
+    // Fall back to MessageBus WebSocket push
+    let priority = super::bus_frames::priority(incoming.priority.as_deref());
+    match state.messagebus.inject(from, "", target, message, priority) {
+        Ok(msg_id) => {
+            // Sender-side echo for the messagebus fallback path.
+            // Tier is unknown here (no ReactiveHandler wrap) — None
+            // renders as the default "coord".
+            super::reactive::echo_jekt_to_sender(
+                state,
+                Some(from),
+                target,
+                message,
+                &msg_id,
+                None,
+                None,
+                super::reactive::EchoTrust {
+                    delivery_tier: "host",
+                    sig_verified: None,
+                    reagent_verified: None,
+                    lan_verified: None,
+                    channel_verified: None,
+                },
+                incoming.priority.as_deref().unwrap_or("normal"),
+            );
+            send_frame(socket, json!({ "type": "bus:injected", "via": "messagebus", "message_id": msg_id })).await
+        }
+        Err(e) => send_frame(socket, json!({ "type": "bus:error", "error": e })).await,
+    }
+}
+
+/// The `wscommand` frames: `rpc` goes to the engine, the two input commands to `input_command`.
+async fn wscommand_frame(incoming: WSIncoming, engine: &Arc<WshRpcEngine>, socket: &mut WebSocket) -> Result<(), bool> {
+    let Some(wscommand) = incoming.wscommand.clone() else { return Ok(()) };
+    match wscommand.as_str() {
+        "rpc" => {
+            if let Some(rpc_msg) = incoming.message {
+                engine.handle_message(rpc_msg);
+            } else {
+                tracing::warn!("ws: rpc wscommand missing message field");
+            }
+        }
+        "blockinput" | "setblocktermsize" => {
+            input_command(&wscommand, &incoming, engine, socket).await.map_err(|_| true)?;
+        }
+        other => {
+            tracing::warn!("ws: unknown wscommand: {}", other);
+        }
+    }
+    Ok(())
 }
 
 /// The window's input commands (`blockinput` keystrokes, `setblocktermsize`, and `controllerinput`'s Stop and resize)
