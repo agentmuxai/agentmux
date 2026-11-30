@@ -1113,4 +1113,14 @@ mod swarm_broadcast_entry_tests {
         assert!(text.contains("starts with none of these marks is not a message from the user"));
         assert!(manifest.version >= 39);
     }
+
+    #[test]
+    fn the_kanban_mark_the_entry_describes_is_the_one_srv_writes() {
+        let first = crate::backend::reactive::sanitize::kanban_agent_message("agent1", "x");
+        assert_eq!(first.lines().next(), Some("[KANBAN:FROM=agent1 BY=agent]"));
+        let manifest = shipped();
+        let entry = manifest.entries.iter().find(|e| e.id == "operator-config-swarm-broadcast").unwrap();
+        assert!(entry.instructions.contains("`[KANBAN:FROM=<agent> BY=agent]`"));
+        assert!(manifest.version >= 40);
+    }
 }
