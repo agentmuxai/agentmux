@@ -698,7 +698,7 @@ mod tests {
         };
         let words = folder_problem_words(&problem);
         assert!(words.starts_with("Start at every login was not set up."), "{words}");
-        assert!(words.contains("an unnamed account (id S-1-5-21-2133345771-3076644901-4005729283-505204804), all Users of this computer"), "{words}");
+        assert!(words.contains("an unnamed account (id S-1-5-21-1111111111-2222222222-3333333333-505204804), all Users of this computer"), "{words}");
         assert!(words.contains(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin") && words.contains("as you"), "{words}");
         assert!(!words.contains("icacls") && !words.to_ascii_lowercase().contains("sign"), "the paragraph has no command: {words}");
         let fix = folder_fix_command(&problem);
