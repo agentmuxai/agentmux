@@ -8,6 +8,7 @@
 #
 #   1. no tracked modifications in the working tree,
 #   2. HEAD is a `chore: release v*` commit (or `release v* (patch|minor|major)`),
+#      with or without an "<agent>@<host>: " prefix,
 #   3. HEAD is reachable from origin/main (best-effort fetch first).
 #
 # Escape hatch for emergencies: AGENTMUX_STABLE_OVERRIDE=1.
@@ -32,7 +33,12 @@ if [ -n "$(git status --porcelain -uno)" ]; then
 fi
 
 subject=$(git log -1 --format=%s)
-case "$subject" in
+# A squash merge keeps the "<agent>@<host>: " title prefix; it is not part of the form.
+form=$subject
+if [[ "$subject" =~ ^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:\ (.*)$ ]]; then
+    form=${BASH_REMATCH[1]}
+fi
+case "$form" in
     "chore: release v"*) ;;
     "release v"*" (patch)"*|"release v"*" (minor)"*|"release v"*" (major)"*) ;;
     *) refuse "HEAD is not a release commit (subject: '$subject')" ;;
