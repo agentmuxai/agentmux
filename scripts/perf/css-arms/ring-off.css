@@ -1,0 +1,5 @@
+/* Lab arm, not shipped: the busy ring's rotating conic gradient (agent-view.scss .agent-pane-progress-bar--active::before) held still. */
+.agent-pane-progress-bar--active::before {
+  animation: none !important;
+  will-change: auto !important;
+}
