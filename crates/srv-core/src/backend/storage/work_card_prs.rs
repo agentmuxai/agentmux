@@ -599,6 +599,8 @@ pub enum FlowFact {
 /// repository only by its numeric id, and go to the pull request's own agent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowNote {
+    /// The relay message's id: a redelivery is the same notice, whatever time srv accepted it at.
+    pub id: String,
     pub agent: String,
     pub repo_id: u64,
     pub number: u64,
@@ -733,7 +735,8 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
 /// twice is one round.
 fn note_round(tx: &Transaction, work_id: &str, note: &FlowNote) -> Result<(), StoreError> {
     use super::work_waste::{round, round_in};
-    let key = |head: &Option<String>, by: &str| format!("{by}|{}|{}", note.number, head.as_deref().filter(|h| !h.is_empty()).map_or_else(|| note.at_ms.to_string(), |h| h.chars().take(12).collect()));
+    // By the commit it is about; a notice that names none is told apart by its own id, which a redelivery keeps.
+    let key = |head: &Option<String>, by: &str| format!("{by}|{}|{}", note.number, head.as_deref().filter(|h| !h.is_empty()).map_or_else(|| format!("id:{}", note.id), |h| h.chars().take(12).collect()));
     match &note.fact {
         FlowFact::Checks { state, head } if state == "failing" => round_in(tx, work_id, round::CI, &key(head, "ci"), note.at_ms)?,
         FlowFact::Review { by, head, .. } if by == "bot" || by == "codex" => round_in(tx, work_id, round::OUTSIDE_REVIEW, &key(head, by), note.at_ms)?,

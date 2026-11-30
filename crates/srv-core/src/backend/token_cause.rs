@@ -99,7 +99,10 @@ impl CauseState {
         for block in blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use")) {
             let (Some(id), Some(name)) = (block.get("id").and_then(Value::as_str), block.get("name").and_then(Value::as_str)) else { continue };
             let short = short_name(name).unwrap_or_default();
-            self.note_target(&short, block.get("input"));
+            // A record seen again (a replay) is the same tool call: it does not repeat a read.
+            if !self.uses.iter().any(|(i, _)| i == id) {
+                self.note_target(&short, block.get("input"));
+            }
             self.uses.retain(|(i, _)| i != id);
             self.uses.push((id.to_string(), short));
             if self.uses.len() > USES {

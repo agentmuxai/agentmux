@@ -465,7 +465,7 @@ fn a_read_again_with_the_same_target_is_a_repeat_unless_something_changed() {
         sized("m5", 100, 1, vec![edit]),
         sized("m6", 100, 1, vec![read_of("r5", "/a")]),
         // The same call again: a repeat.
-        sized("m7", 100, 1, vec![whole_b]),
+        sized("m7", 100, 1, vec![json!({ "type": "tool_use", "id": "r6", "name": "Read", "input": { "file_path": "/b" } })]),
     ]
     .concat();
     ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
@@ -541,4 +541,42 @@ fn a_second_compaction_with_only_tools_between_is_counted_and_a_boundary_with_it
     ledger.note(&s, "h", &same(), ZONE, batch.as_bytes(), 3000);
     ledger.flush(&s);
     assert_eq!(s.work_waste_of("t1").unwrap().compactions, 3);
+}
+
+#[test]
+fn a_released_task_keeps_its_figure_when_it_is_reopened_and_later_spend_is_after_release() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    ledger.note(&s, "h", &same(), ZONE, line("msg_1", 10, None).as_bytes(), 3000);
+    ledger.flush(&s);
+    let before = tokens(&s);
+    assert!(!before.is_final);
+    // The pull request merges and ships; the task is accepted.
+    s.work_pr_merged("t1", 4000, 4000).unwrap();
+    s.work_pr_released("t1", "v1.0", 5000, 5000).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'done' WHERE id = 't1'", []).unwrap();
+    ledger.note(&s, "h", &same(), ZONE, line("msg_2", 20, None).as_bytes(), 6000);
+    ledger.flush(&s);
+    let released = tokens(&s);
+    assert!(released.is_final);
+    assert_eq!((released.total, released.calls), (before.total, before.calls), "the figure at release does not move");
+    assert!(released.after_release.is_some_and(|n| n > 0));
+    // A fix after release: the task is reopened and its holder works on.
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'claimed' WHERE id = 't1'", []).unwrap();
+    ledger.note(&s, "h", &same(), ZONE, line("msg_3", 30, None).as_bytes(), 7000);
+    ledger.flush(&s);
+    let reopened = tokens(&s);
+    assert!(reopened.is_final, "a reopen does not undo the release");
+    assert_eq!((reopened.total, reopened.calls), (before.total, before.calls));
+    assert!(reopened.after_release > released.after_release);
+}
+
+#[test]
+fn a_replayed_record_does_not_repeat_a_read() {
+    let (_d, s) = store_with_task("claimed");
+    let ledger = Ledger::default();
+    let once = sized("m1", 100, 1, vec![read_of("r1", "/a")]);
+    ledger.note(&s, "h", &same(), ZONE, [once.clone(), once].concat().as_bytes(), 3000);
+    ledger.flush(&s);
+    assert_eq!(s.work_waste_of("t1").unwrap().repeated_reads, 0);
 }
