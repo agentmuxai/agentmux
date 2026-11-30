@@ -178,3 +178,23 @@ mod tests {
         assert!(window_open_names_a_tab(&stacked).is_ok());
     }
 }
+
+#[cfg(test)]
+mod pinned_tests {
+    use super::*;
+    use crate::backend::obj::{Block, Workspace};
+
+    #[test]
+    fn beside_a_pinned_pane_is_the_tab_that_is_showing() {
+        let store = Store::open_in_memory().unwrap();
+        let mut b = Block { oid: "own".into(), parentoref: "tab:shelf".into(), ..Default::default() };
+        store.insert(&mut b).unwrap();
+        for (id, blocks) in [("t1", vec![]), ("t2", vec![]), ("shelf", vec!["own".to_string()])] {
+            let mut t = Tab { oid: id.into(), blockids: blocks, ..Default::default() };
+            store.insert(&mut t).unwrap();
+        }
+        let mut ws = Workspace { oid: "ws1".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pinshelftabid: "shelf".into(), ..Default::default() };
+        store.insert(&mut ws).unwrap();
+        assert_eq!(resolve_open_tab(&store, None, Some("own"), None).unwrap(), "t2", "the tab showing, not the shelf");
+    }
+}
