@@ -50,7 +50,7 @@ fn filtered(line: &str) -> Option<String> {
     let suspect = body.contains(REINJECTION_SIGNATURE)
         || body.contains(BLOCK_OPEN)
         || body.contains("\"base64\"")
-        || agentmux_common::redact::redact_token_shapes(body) != body;
+        || may_hold_token(body);
     if !suspect {
         return None;
     }
@@ -65,6 +65,14 @@ fn filtered(line: &str) -> Option<String> {
     let mut changed = drop_inline_bytes(&mut record);
     changed |= scrub_strings(&mut record);
     changed.then(|| format!("{}{newline}", serde_json::to_string(&record).unwrap_or_default()))
+}
+
+/// Whether `body`, a line as written (JSON, with its escapes), may hold a secret-shaped string once decoded: a
+/// credential prefix or a PEM header anywhere in it. A substring test, not the word test of `redact_token_shapes`, so
+/// an escape before a token (`\nghp_…` in the JSON of a line break) can't hide it; the strings are then decoded and
+/// redacted one by one.
+fn may_hold_token(body: &str) -> bool {
+    body.contains("-----BEGIN") || agentmux_common::redact::SECRET_PREFIXES.iter().any(|p| body.contains(p))
 }
 
 /// Whether a string of `record` is a hidden memory re-delivery (what `is_hidden_reinjection_text` and the pane's
@@ -232,6 +240,17 @@ mod tests {
         assert!(!out.contains("canary") && out.contains("\"hi\""), "{out}");
         let tool = user(json!([{ "type": "tool_result", "tool_use_id": "t1", "content": [image] }]));
         assert_eq!(one(&tool), tool);
+    }
+
+    #[test]
+    fn a_token_right_after_a_line_break_or_a_tab_is_blanked_though_its_json_reads_nghp_() {
+        let token = ["ghp_", "canaryCANARYcanary0123456789"].concat();
+        for text in [format!("result:\n{token}"), format!("key\t{token}")] {
+            let line = user(json!([{ "type": "tool_result", "tool_use_id": "t1", "content": text }]));
+            assert!(line.contains("\\nghp_") || line.contains("\\tghp_"), "the escape sits before the token: {line}");
+            let out = one(&line);
+            assert!(!out.contains("canaryCANARY") && out.contains("[redacted secret]"), "{out}");
+        }
     }
 
     #[test]

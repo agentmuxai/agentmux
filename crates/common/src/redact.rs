@@ -18,7 +18,9 @@
 //! both are tested against the same `docs/specs/fixtures/redaction-vectors.json`
 //! so the two can't drift apart (§4.5).
 
-const SECRET_PREFIXES: &[&str] = &[
+/// The prefixes a credential-shaped token starts with. Public so a caller can tell cheaply, before decoding, that a text
+/// may hold one: a plain substring test, which no escaping of the text around a token can hide.
+pub const SECRET_PREFIXES: &[&str] = &[
     "github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "sk-", "xoxa-", "xoxb-", "xoxo-", "xoxp-", "xoxr-", "xoxs-",
     "AKIA",
 ];

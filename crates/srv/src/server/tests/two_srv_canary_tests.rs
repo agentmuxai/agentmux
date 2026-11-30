@@ -61,6 +61,9 @@ impl Canaries {
             .to_string(),
             json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": memory }] } }).to_string(),
             tool(format!("$ cat .env\nGH_TOKEN={}\n", self.token)),
+            // Right after a line break: in the line's JSON the token follows `\n`, which a word test would read as
+            // part of the word.
+            tool(format!("$ gh auth token\n{}\n", self.token)),
         ]
     }
 
