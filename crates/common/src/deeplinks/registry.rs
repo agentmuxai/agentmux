@@ -231,7 +231,7 @@ const VIEWS: &[View] = &[
                 segments: &[Segment::Lit("sound"), Segment::Var(Var { name: "sound", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
                 sections: false,
                 anchor: None,
-                params: &[],
+                params: &[Param { name: "event", kind: Kind::Id, label_key: "deeplinks.params.event", values: &[], min: None, max: None, only_with: None, agent_own: false }, Param { name: "at", kind: Kind::Id, label_key: "deeplinks.params.at", values: &[], min: None, max: None, only_with: None, agent_own: false }],
             },
             Place {
                 id: "message",
@@ -239,7 +239,7 @@ const VIEWS: &[View] = &[
                 segments: &[Segment::Lit("message"), Segment::Var(Var { name: "message", kind: Kind::Id, values: &[], min: None, max: None, agent_own: false })],
                 sections: false,
                 anchor: None,
-                params: &[],
+                params: &[Param { name: "at", kind: Kind::Id, label_key: "deeplinks.params.at", values: &[], min: None, max: None, only_with: None, agent_own: false }],
             },
             Place {
                 id: "section",

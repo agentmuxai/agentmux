@@ -19,6 +19,8 @@
         { "link": "agentmux://kanban/board/work/task/12", "ok": { "view": "kanban", "place": "board-task", "values": { "board": "work", "task": 12 }, "params": {}, "anchor": null } },
         { "link": "agentmux://swarm/supervisor", "ok": { "view": "swarm", "place": "section", "values": { "section": "supervisor" }, "params": {}, "anchor": null } },
         { "link": "agentmux://audit/agent/sorrel", "ok": { "view": "audit", "place": "agent", "values": { "agent": "sorrel" }, "params": {}, "anchor": null } },
+        { "link": "agentmux://audit/sound/blk-korp?event=agent.turn.complete&at=1794686210090", "ok": { "view": "audit", "place": "sound", "values": { "sound": "blk-korp" }, "params": { "event": "agent.turn.complete", "at": "1794686210090" }, "anchor": null } },
+        { "link": "agentmux://audit/message/1794686210090-123796-20?at=53000", "ok": { "view": "audit", "place": "message", "values": { "message": "1794686210090-123796-20" }, "params": { "at": "53000" }, "anchor": null } },
         { "link": "agentmux://help", "ok": { "view": "help", "place": null, "values": {}, "params": {}, "anchor": null } },
         { "link": "agentmux://editor/C%3A%2Fwork%2Fa.md?line=12", "ok": { "view": "editor", "place": "file", "values": { "path": "C:/work/a.md" }, "params": { "line": 12 }, "anchor": null } },
         { "link": "agentmux://editor/%2Fhome%2Fme%2Fnotes.md?line=3&offset=7", "ok": { "view": "editor", "place": "file", "values": { "path": "/home/me/notes.md" }, "params": { "line": 3, "offset": 7 }, "anchor": null } },
