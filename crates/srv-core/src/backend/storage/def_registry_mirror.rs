@@ -431,17 +431,12 @@ impl Store {
         }
     }
 
-    /// The hand-over mark of agent `id` (`handed_over` or `moved`), from its shared definition record. `None` when it is
-    /// not handed over, or has no shared record.
-    pub fn agent_handover_get(&self, id: &str) -> Option<crate::registry::Handover> {
-        let reg = self.shared_def_registry()?;
-        match reg.get(id) {
-            Ok(rec) => rec.and_then(|r| r.data.handover),
-            Err(e) => {
-                tracing::warn!(agent_id = %id, error = %e, "def registry: hand-over mark read failed");
-                None
-            }
-        }
+    /// The hand-over mark of agent `id` (`handed_over` or `moved`), from its shared definition record. `Ok(None)`: not
+    /// handed over, or no shared record. `Err`: the record could not be read, which a start must treat as a refusal,
+    /// never as permission.
+    pub fn agent_handover_get(&self, id: &str) -> Result<Option<crate::registry::Handover>, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(None) };
+        reg.handover_of(id).map_err(|e| StoreError::Other(format!("the shared definition record of agent {id} could not be read: {e}")))
     }
 
     /// Set (`Some`) or clear (`None`) agent `id`'s hand-over mark on its shared definition record, the only place it is

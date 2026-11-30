@@ -66,12 +66,12 @@ async fn a_move_by_file_marks_the_agent_and_bring_back_by_its_leader_clears_it()
     // An export that does not ask to hand over leaves the agent where it is.
     let (code, body) = export(&state, &lead, json!({ "agent": worker.slug })).await;
     assert_eq!((code, body["handed_over"].as_bool()), (StatusCode::OK, Some(false)), "{body}");
-    assert_eq!(state.mstore.agent_handover_get(&worker.id), None);
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
 
     let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
     assert_eq!(code, StatusCode::OK, "{body}");
     assert_eq!(body["handed_over"], json!(true));
-    let mark = state.mstore.agent_handover_get(&worker.id).expect("the agent is marked");
+    let mark = state.mstore.agent_handover_get(&worker.id).unwrap().expect("the agent is marked");
     assert_eq!((mark.state.as_str(), mark.to.as_str()), ("handed_over", "a file"));
     assert_eq!(mark.manifest_hash.len(), 64, "the mark names the manifest that was saved");
 
@@ -80,7 +80,7 @@ async fn a_move_by_file_marks_the_agent_and_bring_back_by_its_leader_clears_it()
 
     let (code, body) = bring_back(&state, &lead, json!({ "agent": worker.slug })).await;
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
-    assert_eq!(state.mstore.agent_handover_get(&worker.id), None);
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
 
     let (code, body) = bring_back(&state, &lead, json!({ "agent": worker.slug })).await;
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(false)), "a second bring_back has nothing to do: {body}");
@@ -99,7 +99,7 @@ async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stan
     assert_eq!(code, StatusCode::FORBIDDEN, "{body}");
     let (code, _) = status(&state, &stranger, json!({ "agent": me.slug })).await;
     assert_eq!(code, StatusCode::FORBIDDEN);
-    assert!(state.mstore.agent_handover_get(&me.id).is_some(), "a refused call clears nothing");
+    assert!(state.mstore.agent_handover_get(&me.id).unwrap().is_some(), "a refused call clears nothing");
 
     // The agent itself, with no name given.
     let (code, body) = status(&state, &me, json!({})).await;
@@ -119,9 +119,9 @@ async fn an_agent_that_moved_is_brought_back_only_on_force() {
     let (code, body) = bring_back(&state, &me, json!({})).await;
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
     assert!(body["error"].as_str().unwrap().contains("force: true"), "{body}");
-    assert!(state.mstore.agent_handover_get(&me.id).is_some());
+    assert!(state.mstore.agent_handover_get(&me.id).unwrap().is_some());
 
     let (code, body) = bring_back(&state, &me, json!({ "force": true })).await;
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
-    assert_eq!(state.mstore.agent_handover_get(&me.id), None);
+    assert_eq!(state.mstore.agent_handover_get(&me.id).unwrap(), None);
 }

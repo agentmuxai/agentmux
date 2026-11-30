@@ -778,7 +778,7 @@ pub fn handed_over_refusal(agent: &str, mark: &crate::registry::Handover) -> Str
     let agent = if agent.is_empty() { "This agent" } else { agent };
     let to = if mark.to.is_empty() { "another computer".to_string() } else { mark.to.clone() };
     if mark.state == crate::registry::Handover::MOVED {
-        format!("{agent} moved to {to} and lives there now. It does not start here. To have it here again, bring it back with Agents bring_back (it asks {to} first).")
+        format!("{agent} moved to {to} and lives there now. It does not start here. To start it here instead, Agents bring_back with force: true, which is safe only when it is not running on {to}.")
     } else {
         format!("{agent} is being moved to {to} and is stopped here until that finishes. To cancel the move and start it here, use Agents bring_back.")
     }

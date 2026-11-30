@@ -68,14 +68,14 @@ fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, action: &str
     Ok(target)
 }
 
-/// The mark of `target`, or why it has none.
-fn mark_of(state: &AppState, target: &AgentDefinition) -> Option<Handover> {
-    state.mstore.agent_handover_get(&target.id)
+/// The mark of `target`: none, or an error when its record cannot be read (never taken for "none").
+fn mark_of(state: &AppState, target: &AgentDefinition) -> Result<Option<Handover>, Refusal> {
+    state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))
 }
 
 fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
     let target = target_for(state, actor, req.agent.as_deref(), "bring_back")?;
-    let Some(mark) = mark_of(state, &target) else {
+    let Some(mark) = mark_of(state, &target)? else {
         return Ok(json!({ "agent": target.name, "agent_id": target.id, "brought_back": false, "note": "it is not handed over: nothing to bring back" }));
     };
     if mark.state == Handover::MOVED && !req.force {
@@ -104,7 +104,7 @@ fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<
 
 fn move_status(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
     let target = target_for(state, actor, req.agent.as_deref(), "move_status")?;
-    Ok(match mark_of(state, &target) {
+    Ok(match mark_of(state, &target)? {
         Some(mark) => json!({ "agent": target.name, "agent_id": target.id, "handed_over": true, "mark": describe(&mark) }),
         None => json!({ "agent": target.name, "agent_id": target.id, "handed_over": false, "note": "it is here, not handed over" }),
     })

@@ -315,6 +315,23 @@ impl DefinitionStore {
 }
 
 impl DefinitionStore {
+    /// Record `id`'s hand-over mark, read so that it fails closed: from the file's own JSON, whatever else in the record
+    /// this build can or cannot read (a newer schema, a field it does not know). `Ok(None)`: no record, or a record
+    /// with no mark. `Err`: the file could not be read or parsed, so nobody can say the agent is not handed over.
+    pub fn handover_of(&self, id: &str) -> Result<Option<Handover>, DefStoreError> {
+        let raw = match std::fs::read(self.active_path(id)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let value: Value = serde_json::from_slice(&raw)?;
+        let Some(mark) = value.pointer("/data/handover").filter(|m| !m.is_null()) else { return Ok(None) };
+        Ok(Some(match serde_json::from_value::<Handover>(mark.clone()) {
+            Ok(h) if !h.state.is_empty() => h,
+            _ => Handover { state: Handover::HANDED_OVER.to_string(), ..Handover::default() },
+        }))
+    }
+
     /// Set (`Some`) or remove (`None`) record `id`'s hand-over mark, leaving every other field as it is on disk. The one
     /// writer of `handover`: [`Self::upsert`] keeps the file's copy, so a mirror write can't clear it. `Ok(false)` when
     /// there is no active record.
@@ -724,6 +741,22 @@ mod tests {
 
         assert!(!s.set_seat("missing", Some(&seat("leader"))).unwrap(), "no record, nothing written");
         assert!(!s.root().join("missing.json").exists());
+    }
+
+    /// `handover_of` fails closed: a mark is found in a record this build cannot otherwise read (a newer schema), and a
+    /// record that cannot be read at all is an error, never "no mark".
+    #[test]
+    fn the_handover_read_fails_closed() {
+        let (_t, s) = store();
+        assert_eq!(s.handover_of("missing").unwrap(), None, "no record: nothing is marked");
+        let newer = r#"{"schema_version":99,"data":{"id":"bbb","name":"B","handover":{"state":"moved","to":"Starpower"}}}"#;
+        std::fs::write(s.root().join("bbb.json"), newer).unwrap();
+        assert_eq!(s.handover_of("bbb").unwrap().map(|h| h.state), Some("moved".to_string()));
+        let plain = r#"{"schema_version":99,"data":{"id":"ccc","name":"C"}}"#;
+        std::fs::write(s.root().join("ccc.json"), plain).unwrap();
+        assert_eq!(s.handover_of("ccc").unwrap(), None);
+        std::fs::write(s.root().join("ddd.json"), b"{ not json").unwrap();
+        assert!(s.handover_of("ddd").is_err(), "an unreadable record is not permission to start");
     }
 
     fn mark(state: &str) -> Handover {
