@@ -263,19 +263,58 @@ describe("MessageImageLightbox: videos", () => {
         expect(h.revoked).toContain(url);
     });
 
-    it("shows the poster frame at once while a video that was not played loads", async () => {
+    const cover = (c: HTMLElement) => c.querySelector<HTMLVideoElement>(".agent-attachment-lightbox__cover video");
+    const pending = (c: HTMLElement) => video(c).classList.contains("agent-attachment-lightbox__player--pending");
+
+    it("shows the poster frame at once while a video that was not played loads, and keeps it until the player has its frame", async () => {
         let finish: (b: Blob) => void = () => {};
         h.fetch.mockImplementation((path: string) =>
             path.endsWith(".mp4") ? new Promise<Blob>((r) => (finish = r)) : Promise.resolve(new Blob([path], { type: "image/png" }))
         );
         const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "poster"), "blob:poster", 99);
         const { container } = mount(1, media);
-        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe("blob:poster#t=0.1"));
-        expect(container.querySelector(".agent-attachment-lightbox__loading")).not.toBeNull();
-        expect(video(container).hasAttribute("controls")).toBe(false);
+        await waitFor(() => expect(cover(container)?.getAttribute("src")).toBe("blob:poster#t=0.1"));
+        // The player already stands in its place, unseen, with no file yet.
+        expect(pending(container)).toBe(true);
+        expect(video(container).hasAttribute("src")).toBe(false);
         finish(new Blob(["x"], { type: "video/mp4" }));
-        await waitFor(() => expect(video(container).hasAttribute("controls")).toBe(true));
+        await waitFor(() => expect(video(container).hasAttribute("src")).toBe(true));
         expect(video(container).getAttribute("src")).not.toContain("poster");
+        // Its file is here but it has drawn nothing yet: the poster stays, so there is no blank frame between them.
+        expect(cover(container)).not.toBeNull();
+        expect(pending(container)).toBe(true);
+        video(container).dispatchEvent(new Event("loadeddata"));
+        await waitFor(() => expect(cover(container)).toBeNull());
+        expect(pending(container)).toBe(false);
+        retire();
+    });
+
+    it("sizes the player before its file arrives to the video's own size, so the panel does not jump", async () => {
+        h.fetch.mockImplementation((path: string) => (path.endsWith(".mp4") ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob([path], { type: "image/png" }))));
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "poster"), "blob:poster", 99);
+        const { container } = mount(1, media);
+        await waitFor(() => expect(cover(container)).not.toBeNull());
+        const poster = cover(container)!;
+        Object.defineProperty(poster, "videoWidth", { value: 640, configurable: true });
+        Object.defineProperty(poster, "videoHeight", { value: 360, configurable: true });
+        poster.dispatchEvent(new Event("loadedmetadata"));
+        await waitFor(() => expect(video(container).style.width).toBe("640px"));
+        expect(video(container).style.aspectRatio.replace(/\s/g, "")).toBe("640/360");
+        retire();
+    });
+
+    it("shows a video sent to a time only at the frame of that time, not the one at 0", async () => {
+        const url = "blob:inline-file-3";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container } = mount(1, media, { path: "D:/p/clip.mp4", time: 42, muted: true, paused: true });
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        const el = video(container);
+        Object.defineProperty(el, "currentTime", { value: 0, writable: true, configurable: true });
+        el.dispatchEvent(new Event("loadedmetadata"));
+        el.dispatchEvent(new Event("loadeddata"));
+        expect(pending(container)).toBe(true);
+        el.dispatchEvent(new Event("seeked"));
+        await waitFor(() => expect(pending(container)).toBe(false));
         retire();
     });
 

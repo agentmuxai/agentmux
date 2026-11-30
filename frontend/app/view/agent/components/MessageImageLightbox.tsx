@@ -22,65 +22,77 @@ import { keyLabel } from "@/app/keybindings";
 
 const BLOCK = "agent-attachment-lightbox";
 
-function Picture(props: { s: MessageLightboxState }): JSX.Element {
+/** A video: the player stands in its box from the start, hidden, and the poster frame covers that same box until the player has its frame. */
+function VideoPicture(props: { s: MessageLightboxState }): JSX.Element {
     const s = props.s;
     const url = () => (s.entry()?.kind === "ready" ? (s.entry() as { url: string }).url : undefined);
-    // The poster frame of a video still loading, as the inline player showed it: the picture is there on the press.
     const poster = () => {
         const e = s.entry();
-        return s.isVideo() && e?.kind === "loading" ? e.poster : undefined;
+        return e?.kind === "loading" || e?.kind === "ready" ? e.poster : undefined;
+    };
+    const gone = () => s.entry()?.kind === "missing" || s.entry()?.kind === "too-large";
+    // Before it has its file the player is as big as the file will make it (a video's width is what a shrink-to-fit
+    // panel is sized from), so the panel and the picture stay as they are when the file arrives.
+    const pendingBox = (): JSX.CSSProperties | undefined => {
+        const b = s.videoBox();
+        return url() || !b ? undefined : { width: `${b.w}px`, height: "auto", "aspect-ratio": `${b.w} / ${b.h}` };
     };
     return (
-        <Show
-            when={url()}
-            fallback={
-                <div classList={{ [`${BLOCK}__loading`]: !!poster() }} style={{ display: poster() ? undefined : "contents" }}>
+        <Show when={!gone()} fallback={<span class={`${BLOCK}__missing`}>{t("mediaPreview.videoGone")}</span>}>
+            <video
+                ref={s.setVideo}
+                src={url()}
+                classList={{ [`${BLOCK}__player--pending`]: !s.videoShown(url()) }}
+                style={pendingBox()}
+                controls
+                controlslist={NATIVE_PLAYER_CONTROLS_LIST}
+                playsinline
+                aria-label={s.item()?.alt || s.item()?.name}
+                onContextMenu={(e) => {
+                    // Read now: by the time a menu item is picked the event is over and has no currentTarget.
+                    const video = e.currentTarget;
+                    const src = url();
+                    if (src) showMediaCopyMenu(e, sourceFromUrl(src, { kind: "video", path: s.item()?.path, element: () => video }));
+                }}
+                onLoadedMetadata={(e) => s.setSize(s.item()!.path, e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
+            />
+            <Show when={!s.videoShown(url())}>
+                <div class={`${BLOCK}__cover`}>
                     <Show when={poster()}>
                         {(p) => <video ref={s.setPoster} src={`${p()}#t=0.1`} preload="auto" muted playsinline aria-hidden="true" />}
                     </Show>
-                    <span class={`${BLOCK}__missing`}>
-                        {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large"
-                            ? s.isVideo()
-                                ? t("mediaPreview.videoGone")
-                                : t("mediaPreview.imageGone")
-                            : t("mediaPreview.loading")}
-                    </span>
+                    <span class={`${BLOCK}__missing`}>{t("mediaPreview.loading")}</span>
                 </div>
-            }
-        >
-            {(src) => (
-                <Show
-                    when={s.isVideo()}
-                    fallback={
-                        <img
-                            src={src()}
-                            alt={s.item()?.alt || s.item()?.name || ""}
-                            classList={{ "is-actual": s.actual() }}
-                            {...tip(s.actual() ? "Fit to the window (1)" : "Actual size (1)")}
-                            onClick={s.toggleActual}
-                            onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: s.item()?.path }))}
-                            onLoad={(e) => s.setSize(s.item()!.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-                        />
-                    }
-                >
-                    <video
-                        ref={s.setVideo}
+            </Show>
+        </Show>
+    );
+}
+
+function Picture(props: { s: MessageLightboxState }): JSX.Element {
+    const s = props.s;
+    const url = () => (s.entry()?.kind === "ready" ? (s.entry() as { url: string }).url : undefined);
+    return (
+        <Show when={!s.isVideo()} fallback={<VideoPicture s={s} />}>
+            <Show
+                when={url()}
+                fallback={
+                    <span class={`${BLOCK}__missing`}>
+                        {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large" ? t("mediaPreview.imageGone") : t("mediaPreview.loading")}
+                    </span>
+                }
+            >
+                {(src) => (
+                    <img
                         src={src()}
-                        controls
-                        controlslist={NATIVE_PLAYER_CONTROLS_LIST}
-                        playsinline
-                        aria-label={s.item()?.alt || s.item()?.name}
-                        onContextMenu={(e) => {
-                            // Read now: by the time a menu item is picked the event is over and has no currentTarget.
-                            const video = e.currentTarget;
-                            showMediaCopyMenu(e, sourceFromUrl(src(), { kind: "video", path: s.item()?.path, element: () => video }));
-                        }}
-                        onLoadedMetadata={(e) =>
-                            s.setSize(s.item()!.path, e.currentTarget.videoWidth, e.currentTarget.videoHeight)
-                        }
+                        alt={s.item()?.alt || s.item()?.name || ""}
+                        classList={{ "is-actual": s.actual() }}
+                        {...tip(s.actual() ? "Fit to the window (1)" : "Actual size (1)")}
+                        onClick={s.toggleActual}
+                        onContextMenu={(e) => showMediaCopyMenu(e, sourceFromUrl(src(), { path: s.item()?.path }))}
+                        onLoad={(e) => s.setSize(s.item()!.path, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
                     />
-                </Show>
-            )}
+                )}
+            </Show>
         </Show>
     );
 }

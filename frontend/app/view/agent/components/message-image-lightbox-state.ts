@@ -41,7 +41,16 @@ const isVideo = (item: MediaGalleryItem | undefined): boolean => item?.kind === 
 /** One file's load: a blob URL and what is known of it, or why there is none. */
 export type ImageEntry =
     | { kind: "loading"; /** A video's poster frame, from the inline player, to show while the file loads. */ poster?: string; release?: () => void }
-    | { kind: "ready"; url: string; bytes: number; /** Set when the URL is the inline player's: let go of, not revoked. */ release?: () => void }
+    | {
+          kind: "ready";
+          url: string;
+          bytes: number;
+          /** Set when the URL is the inline player's: let go of, not revoked. */
+          release?: () => void;
+          /** The poster frame kept over the player until it has drawn its own, and its hold. */
+          poster?: string;
+          releasePoster?: () => void;
+      }
     | { kind: "too-large" }
     | { kind: "missing" };
 
@@ -60,8 +69,10 @@ let lastLoad: { path: string; fetchMs: number; blobMs: number; bytes: number } |
 function createImageStore(abort: AbortController, videoPaths: () => Set<string>, blockId?: () => string | undefined) {
     const [entries, setEntries] = createSignal<Record<string, ImageEntry>>({});
     const revoke = (e: ImageEntry | undefined) => {
-        if (e?.kind === "ready") (e.release ?? (() => URL.revokeObjectURL(e.url)))();
-        else if (e?.kind === "loading") e.release?.();
+        if (e?.kind === "ready") {
+            (e.release ?? (() => URL.revokeObjectURL(e.url)))();
+            e.releasePoster?.();
+        } else if (e?.kind === "loading") e.release?.();
     };
     const put = (path: string, e: ImageEntry | undefined) =>
         setEntries((all) => {
@@ -97,10 +108,11 @@ function createImageStore(abort: AbortController, videoPaths: () => Set<string>,
             const t1 = performance.now();
             // Let go of a result nobody is waiting for: the entry was dropped while it loaded.
             if (abort.signal.aborted || entries()[path]?.kind !== "loading") return;
-            revoke(entries()[path]);
+            // Its poster stays, over the player, until the player has drawn its own frame.
+            const held = entries()[path] as Extract<ImageEntry, { kind: "loading" }>;
             const url = URL.createObjectURL(blob);
             lastLoad = { path, fetchMs: t1 - t0, blobMs: performance.now() - t1, bytes: blob.size };
-            put(path, { kind: "ready", url, bytes: blob.size });
+            put(path, { kind: "ready", url, bytes: blob.size, poster: held.poster, releasePoster: held.release });
         } catch (e) {
             if (abort.signal.aborted || entries()[path]?.kind !== "loading") return;
             put(path, { kind: e instanceof MediaTooLargeError ? "too-large" : "missing" });
@@ -189,19 +201,39 @@ function reportFirstFrame(video: HTMLVideoElement, path: string | undefined): vo
 
 /**
  * The enlarged player: the element on show, where an inline player left off (used once, for the file it was taken
- * from), and the keys' play, pause and skip.
+ * from), and the keys' play, pause and skip. The player stands in its box from the start, hidden: the poster frame
+ * is drawn over that same box until the player has the frame it will start on, so nothing jumps or flashes.
  */
 function createVideoPlayer(item: () => MediaGalleryItem | undefined, start: VideoHandoff | undefined) {
     let el: HTMLVideoElement | undefined;
     let handoff = start;
+    // The file the player has a frame for (the `src` it showed it from), and the poster's shape, for the box.
+    const [shownSrc, setShownSrc] = createSignal<string>();
+    const [shape, setShape] = createSignal<{ path?: string; w: number; h: number }>();
     return {
-        /** The poster frame of a video that is still loading just mounted. */
-        setPoster: reportPosterFrame,
+        /** The poster frame of a video that is still loading just mounted: its shape is the box the player will fill. */
+        setPoster: (video: HTMLVideoElement) => {
+            reportPosterFrame(video);
+            const path = item()?.path;
+            const take = () => video.videoWidth && setShape({ path, w: video.videoWidth, h: video.videoHeight });
+            if (video.readyState >= 1) take();
+            else video.addEventListener("loadedmetadata", take, { once: true });
+        },
+        /** True once the player has drawn the frame it starts on, for the file at `src`. */
+        shownFor: (src: string | undefined) => !!src && shownSrc() === src,
+        /** The shown video's own size, from its poster: the player's box before it has the file, the one it will have. */
+        box: () => (shape()?.path === item()?.path ? shape() : undefined),
         /** A video element just mounted for the shown item: it carries on from the inline player's time and sound. */
         setVideo: (video: HTMLVideoElement) => {
             el = video;
             video.muted = true;
             reportFirstFrame(video, item()?.path);
+            // Shown at its first frame, or, when it was sent to a time, at the frame of that time (not the one at 0).
+            let seeking = false;
+            const reveal = () => setShownSrc(video.getAttribute("src") ?? undefined);
+            video.addEventListener("loadeddata", () => !seeking && reveal());
+            video.addEventListener("seeked", () => seeking && ((seeking = false), reveal()));
+            video.addEventListener("error", reveal);
             const from = handoff;
             if (!from || from.path !== item()?.path) return;
             handoff = undefined;
@@ -209,6 +241,7 @@ function createVideoPlayer(item: () => MediaGalleryItem | undefined, start: Vide
             video.addEventListener(
                 "loadedmetadata",
                 () => {
+                    seeking = from.time > 0;
                     video.currentTime = from.time;
                     if (!from.paused) void video.play().catch(() => {});
                 },
@@ -287,6 +320,8 @@ export function createMessageLightbox(props: MessageImageLightboxProps) {
         isVideo: () => isVideo(item()),
         setVideo: player.setVideo,
         setPoster: player.setPoster,
+        videoShown: player.shownFor,
+        videoBox: player.box,
         close,
         label: () => {
             const here = item();

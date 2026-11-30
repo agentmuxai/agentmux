@@ -502,6 +502,7 @@ $gap: 6px;
     }
 
     &__image--fit {
+        position: relative;
         flex: 1 1 auto;
         flex-direction: column;
         min-height: 0;
@@ -554,14 +555,20 @@ $gap: 6px;
         @include mixins.sr-only;
     }
 
-    // A video still loading: its poster frame fills the picture and the word sits over its foot.
-    &__loading {
-        position: relative;
-        width: 100%;
-        height: 100%;
-        min-height: 0;
+    // A video's player stands in its box from the start but is not seen until it has the frame it starts on (opacity,
+    // not visibility: a video that is not drawn reports no frame). The poster frame covers the whole picture area in
+    // the meantime, in the same contain box the player fills, so the hand-over moves nothing.
+    &__player--pending {
+        opacity: 0;
+    }
+
+    &__cover {
+        position: absolute;
+        inset: 0;
 
         video {
+            position: absolute;
+            inset: 0;
             width: 100%;
             height: 100%;
             object-fit: contain;
