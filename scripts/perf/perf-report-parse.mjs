@@ -110,3 +110,36 @@ export function censusTop(run, n = 10) {
         .sort((a, b) => b.perKey - a.perKey)
         .slice(0, n);
 }
+
+/** One stall record (the flight recorder's dump around a stall) as `{ reason, side, host, worstKey }`, or null. */
+export function parseStallRecord(line) {
+    const at = line.indexOf("[perf] stall-record ");
+    if (at < 0) return null;
+    let rec;
+    try {
+        rec = JSON.parse(line.slice(at + "[perf] stall-record ".length));
+    } catch {
+        return null;
+    }
+    if (!rec || typeof rec !== "object") return null;
+    return {
+        reason: typeof rec.reason === "string" ? rec.reason : "unknown",
+        side: typeof rec.side === "string" ? rec.side : "unknown",
+        host: rec.host && typeof rec.host === "object" ? rec.host : null,
+        worstKey: Number(rec.keys?.worst ?? 0),
+    };
+}
+
+/** Add a stall record to a run: how many, by side and by what raised it, and the highest host load seen around one. */
+export function addStall(run, rec) {
+    const s = (run.stalls ??= { n: 0, bySide: {}, byReason: {}, hostPeak: 0, srvPeak: 0, cefPeak: 0, withHost: 0 });
+    s.n++;
+    s.bySide[rec.side] = (s.bySide[rec.side] ?? 0) + 1;
+    s.byReason[rec.reason] = (s.byReason[rec.reason] ?? 0) + 1;
+    if (rec.host) {
+        s.withHost++;
+        s.hostPeak = Math.max(s.hostPeak, Number(rec.host.peak ?? 0));
+        s.srvPeak = Math.max(s.srvPeak, Number(rec.host.srvPeak ?? 0));
+        s.cefPeak = Math.max(s.cefPeak, Number(rec.host.cefPeak ?? 0));
+    }
+}
