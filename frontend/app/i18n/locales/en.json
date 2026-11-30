@@ -2090,7 +2090,6 @@
     "accountsTab.providerViaCli": "{{provider}} (via {{cli}} CLI)",
     "accountsTab.section.secret": "Secret",
     "accountsTab.field.created": "Created",
-    "accountsTab.field.failover": "Failover on a usage limit",
     "accountsTab.field.provider": "Provider",
     "accountsTab.field.kind": "Kind",
     "accountsTab.field.backend": "Backend",

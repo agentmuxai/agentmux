@@ -23,6 +23,7 @@
  */
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { splitFrameNotes } from "./host-log-summary.mjs";
 
 const SWAP = /\[perf\] tab-switch-swap to=(\S+) kind=(\w+) swap=(\d+)ms longest-task=(\S+)(.*)$/;
 const SWITCH =
@@ -56,7 +57,7 @@ const orNull = (s) => (s && /^\d+/.test(s) ? Number.parseInt(s, 10) : null);
 /** The scripts of a long-frame line as [{ key, ms, forced }]; the key has no time and no position. */
 export function scriptsOf(rest) {
     const out = [];
-    for (const seg of rest.split("; ").slice(1)) {
+    for (const seg of splitFrameNotes(rest).body.split("; ").slice(1)) {
         const m = SCRIPT.exec(seg.trim());
         if (!m) continue;
         const key = m[2].replace(/:\d+$/, "").trim();
@@ -95,7 +96,10 @@ export async function readLog(paths) {
                 continue;
             }
             m = LONG_FRAME.exec(text);
-            if (m) frames.push({ at, ms: Number(m[1]), blocking: Number(m[2] ?? 0), scripts: scriptsOf(m[3]) });
+            if (m) {
+                const notes = splitFrameNotes(m[3]);
+                frames.push({ at, ms: Number(m[1]), blocking: Number(m[2] ?? 0), state: notes.state, notLogged: notes.notLogged, scripts: scriptsOf(m[3]) });
+            }
         }
     }
     return { swaps, switches, dirties, frames };
