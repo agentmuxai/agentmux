@@ -243,7 +243,7 @@ You can also rename an agent pane's tab. Nothing on disk moves — the working d
 
 ### Agent identity (accounts)
 
-Assign an agent its accounts (a GitHub sign-in, an AWS profile, an Anthropic API key, and so on) in **Connectors → Accounts**. An agent has at most one account per provider. Accounts survive renames. Switching an agent's account restarts that agent, so let its current turn finish first. AgentMux does not move an agent to another account when a provider's usage limit is hit unless you allow it: changing accounts to get round a limit can break a provider's terms of use. To allow it for an account, right-click the account in **Connectors → Accounts** and check **Fail over to this account**; an agent that hits its limit then moves, after its turn, to an allowed signed-in account of the same provider (`agent:accountfailover` is the master switch). Switching an agent's account yourself always works.
+Assign an agent its accounts (a GitHub sign-in, an AWS profile, an Anthropic API key, and so on) in **Connectors → Accounts**. An agent has at most one account per provider. Accounts survive renames. Switching an agent's account restarts that agent, so let its current turn finish first. When a provider's usage limit is hit, AgentMux can move an agent to another signed-in account of that provider and restart it (`agent:accountfailover`, on by default).
 
 When an agent has a GitHub identity of its own, AgentMux points its plain `gh` at an empty config, so it can't act on GitHub with your login by accident.
 

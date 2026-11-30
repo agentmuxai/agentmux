@@ -73,6 +73,11 @@
         @include mixins.truncate;
     }
 
+    // A store outside the total has no bar (a bar is a share of the total), so its label takes the room the bar would.
+    .history-usage-row-outside .history-usage-label {
+        flex: 1 1 auto;
+    }
+
     .history-usage-bar {
         @include popoverFrame.readout-bar;
         background: color-mix(in srgb, var(--border-color) 60%, transparent);

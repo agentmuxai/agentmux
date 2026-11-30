@@ -8,7 +8,7 @@
  */
 
 import { sectionKeyOf, type PaneSections } from "@/app/store/pane-sections";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openDestination } from "@/app/deeplinks/open";
 
 export const CONNECTORS_VIEW = "connectors";
 export const MEMORY_VIEW = "memory";
@@ -47,18 +47,18 @@ export const MEMORY_SECTIONS: PaneSections<MemorySection> = {
     ],
 };
 
-/** Opens Connectors, or focuses the one already in this tab, on `section`. */
-export function openConnectors(section: ConnectorsSection = "accounts"): Promise<void> {
-    const meta = { [CONNECTORS_SECTION_KEY]: section };
-    return openOrFocusPaneByView(CONNECTORS_VIEW, { meta: { view: CONNECTORS_VIEW, ...meta } }, meta);
+/** Opens Connectors at `section`, as the person's own open through the resolver (R15): the one already in this window is shown. */
+export async function openConnectors(section: ConnectorsSection = "accounts"): Promise<void> {
+    await openDestination({ view: CONNECTORS_VIEW, place: "section", values: { section } }, PERSON);
 }
 
 /**
- * Opens Memory, or focuses the one already in this tab, on `section`. With
- * `agentId` it shows that agent's Personal memory (the section is "personal").
+ * Opens Memory at `section`, the same way. With `agentId` it shows that agent's Personal memory (the section is
+ * "personal").
  */
-export function openMemory(section: MemorySection = "global", opts?: { agentId?: string }): Promise<void> {
-    const meta: Record<string, string> = { [MEMORY_SECTION_KEY]: section };
-    if (opts?.agentId) meta[MEMORY_AGENT_KEY] = opts.agentId;
-    return openOrFocusPaneByView(MEMORY_VIEW, { meta: { view: MEMORY_VIEW, ...meta } }, meta);
+export async function openMemory(section: MemorySection = "global", opts?: { agentId?: string }): Promise<void> {
+    const params = opts?.agentId ? { agent: opts.agentId } : undefined;
+    await openDestination({ view: MEMORY_VIEW, place: "section", values: { section }, params }, PERSON);
 }
+
+const PERSON = { source: { kind: "person", via: "click" } } as const;

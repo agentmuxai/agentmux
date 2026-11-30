@@ -1,46 +1,48 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
+// Connectors and Memory open at a section as the person's own open through the resolver (R15). Each request is also
+// read by the real parser, so a request the resolver would refuse fails here, though the resolver is mocked.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DestinationRequest } from "@/app/deeplinks/open-types";
+import { formatLink, parseLink } from "@/app/deeplinks/parse";
 
-vi.mock("@/app/store/block-component-registry", () => ({
-    openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
-}));
+const open = vi.hoisted(() => vi.fn(async (_req: unknown, _opts: unknown) => ({ outcome: "opened", label: "" })));
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: open }));
 
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
 import { openConnectors, openMemory } from "./section-panes";
 
-afterEach(() => vi.mocked(openOrFocusPaneByView).mockClear());
+const PERSON = { source: { kind: "person", via: "click" } };
+
+/** The link the last request is, as the resolver reads it. */
+function lastLink(): string {
+    const req = open.mock.calls.at(-1)?.[0] as DestinationRequest;
+    const read = parseLink(formatLink({ ...req, values: req.values ?? {}, params: req.params ?? {} }));
+    expect(read.ok).toBe(true);
+    return read.ok ? read.link.canonical : "";
+}
+
+afterEach(() => open.mockClear());
 
 describe("openConnectors / openMemory", () => {
-    it("open or focus the pane on the given section", async () => {
+    it("open the pane at the given section through the resolver", async () => {
         await openConnectors("mcp");
-        expect(openOrFocusPaneByView).toHaveBeenLastCalledWith(
-            "connectors",
-            { meta: { view: "connectors", "connectors:section": "mcp" } },
-            { "connectors:section": "mcp" }
-        );
+        expect(open).toHaveBeenLastCalledWith({ view: "connectors", place: "section", values: { section: "mcp" } }, PERSON);
+        expect(lastLink()).toBe("agentmux://connectors/mcp");
         await openMemory("bundles");
-        expect(openOrFocusPaneByView).toHaveBeenLastCalledWith(
-            "memory",
-            { meta: { view: "memory", "memory:section": "bundles" } },
-            { "memory:section": "bundles" }
-        );
+        expect(lastLink()).toBe("agentmux://memory/bundles");
     });
 
     it("names the agent when asked for one's Personal memory", async () => {
         await openMemory("personal", { agentId: "uid-x" });
-        expect(openOrFocusPaneByView).toHaveBeenLastCalledWith(
-            "memory",
-            { meta: { view: "memory", "memory:section": "personal", "memory:agent": "uid-x" } },
-            { "memory:section": "personal", "memory:agent": "uid-x" }
-        );
+        expect(open).toHaveBeenLastCalledWith({ view: "memory", place: "section", values: { section: "personal" }, params: { agent: "uid-x" } }, PERSON);
+        expect(lastLink()).toBe("agentmux://memory/personal?agent=uid-x");
     });
 
     it("default to Accounts and Global", async () => {
         await openConnectors();
-        expect(vi.mocked(openOrFocusPaneByView).mock.calls[0][2]).toEqual({ "connectors:section": "accounts" });
+        expect(lastLink()).toBe("agentmux://connectors/accounts");
         await openMemory();
-        expect(vi.mocked(openOrFocusPaneByView).mock.calls[1][2]).toEqual({ "memory:section": "global" });
+        expect(lastLink()).toBe("agentmux://memory/global");
     });
 });

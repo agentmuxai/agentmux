@@ -253,7 +253,6 @@
 109 crates/srv/src/server/app_api/memory.rs::memory_write_impl
 151 crates/srv/src/server/app_api/pane.rs::open_pane_floating
 116 crates/srv/src/server/browser_bypass_routes.rs::handle_ui_browser_request_bypass
-183 crates/srv/src/server/browser_vault_fill.rs::handle_vault_fill
 121 crates/srv/src/server/http_health.rs::handle_discovery
 147 crates/srv/src/server/http_shell.rs::try_attach_to_existing_shell
 146 crates/srv/src/server/http_viewer.rs::feed_stream
@@ -275,7 +274,6 @@
 129 crates/srv/src/server/shell_secrets.rs::inject
 135 crates/srv/src/server/system_install_handlers.rs::spawn_system_install_task
 107 crates/srv/src/server/ui_handlers.rs::handle_host_browser_popup
-188 crates/srv/src/server/vault_handlers.rs::handle_host_vault
 120 crates/srv/src/server/vault_rotate.rs::handle_vault_rotate
 180 crates/srv/src/server/websocket.rs::handle_incoming_text
 111 crates/srv/src/server/widget_agent_handlers.rs::handle_widgets_install
