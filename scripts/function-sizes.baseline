@@ -252,7 +252,6 @@
 109 crates/srv/src/server/app_api/memory.rs::memory_write_impl
 116 crates/srv/src/server/browser_bypass_routes.rs::handle_ui_browser_request_bypass
 121 crates/srv/src/server/http_health.rs::handle_discovery
-147 crates/srv/src/server/http_shell.rs::try_attach_to_existing_shell
 146 crates/srv/src/server/http_viewer.rs::feed_stream
 133 crates/srv/src/server/http_viewer_input.rs::handle_viewer_input
 104 crates/srv/src/server/jekt_hold.rs::hold_with_reason
