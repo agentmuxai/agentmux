@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::backend::rpc_types::{HistoryCompression, HistoryReclaim, HistoryUsage, HistoryUsageAgent, HistoryUsageKind, HistoryUsageStore};
+use crate::backend::rpc_types::{HistoryCompression, HistoryReclaim, HistoryUsage, HistoryUsageAgent, HistoryUsageKind, HistoryUsageProblem, HistoryUsageStore};
 use crate::backend::storage::filestore::FileStore;
 
 /// Where each store lives. Built from the machine's data roots, or from temp
@@ -126,9 +126,10 @@ pub fn compute(
     // trail and each version's recovery copy are listed, but they are not that history, so
     // they stay out of the total (the window groups them under "Not in the total").
     let total_bytes = stores.iter().filter(|s| s.key == PANE_HISTORY).map(|s| s.bytes).sum();
+    let mut problem = problem.or_else(|| waiting_problem(roots.transcripts_db.parent()));
     let kinds = match transcripts {
         Some(t) => kinds_of(t, total_bytes).unwrap_or_else(|e| {
-            problem.get_or_insert_with(|| format!("The breakdown could not be read: {e}"));
+            problem.get_or_insert_with(|| HistoryUsageProblem { key: "breakdown_unreadable".into(), detail: Some(e.to_string()) });
             Vec::new()
         }),
         None => Vec::new(),
@@ -150,13 +151,13 @@ pub fn compute(
 /// read. With the store open that is its pages in use (compressed frames, parts not yet framed,
 /// indexes; the WAL's pages are in the page count) and its free pages. Without it, the files'
 /// lengths, as before, and nothing reclaimable.
-fn pane_history(roots: &Roots, transcripts: Option<&FileStore>) -> ((u64, u64), u64, Option<String>) {
+fn pane_history(roots: &Roots, transcripts: Option<&FileStore>) -> ((u64, u64), u64, Option<HistoryUsageProblem>) {
     let mut problem = None;
     let stats = transcripts.and_then(|t| match t.page_stats() {
         Ok(s) => Some(s),
         Err(e) => {
             tracing::warn!(error = %e, "history.usage: couldn't read the transcript store's page counts");
-            problem = Some("The history store's size could not be read; the figure is the size of its files.".to_string());
+            problem = Some(HistoryUsageProblem { key: "store_unreadable".into(), detail: None });
             None
         }
     });
@@ -193,6 +194,26 @@ fn kinds_of(store: &FileStore, total: u64) -> Result<Vec<HistoryUsageKind>, crat
             bytes: if *k == Kind::Other { total.saturating_sub(named) } else { share(*k) },
         })
         .collect())
+}
+
+/// Compression held off by a running build that cannot read it: the one problem a person can act
+/// on (close that build). Only the srv that owns the store runs the framer and any srv may answer
+/// this, so it is checked here the way the framer checks it.
+fn waiting_problem(store_dir: Option<&Path>) -> Option<HistoryUsageProblem> {
+    use crate::backend::transcript::framer;
+    if !framer::enabled() {
+        return None;
+    }
+    store_dir
+        .and_then(framer::who_blocks)
+        .map(|who| HistoryUsageProblem { key: "compression_waiting".into(), detail: Some(who) })
+}
+
+/// [`waiting_problem`] for the shared store on this machine, for a cached answer: it can change
+/// any minute and costs little to read.
+pub fn waiting_now() -> Option<HistoryUsageProblem> {
+    let roots = Roots::on_this_machine()?;
+    waiting_problem(roots.transcripts_db.parent())
 }
 
 /// The shared store's compression as it is now, for a cached answer.

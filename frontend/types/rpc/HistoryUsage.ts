@@ -2,6 +2,7 @@
 import type { HistoryCompression } from "./HistoryCompression";
 import type { HistoryUsageAgent } from "./HistoryUsageAgent";
 import type { HistoryUsageKind } from "./HistoryUsageKind";
+import type { HistoryUsageProblem } from "./HistoryUsageProblem";
 import type { HistoryUsageStore } from "./HistoryUsageStore";
 
 /**
@@ -19,9 +20,9 @@ total_bytes: number, stores: Array<HistoryUsageStore>,
  */
 kinds: Array<HistoryUsageKind>, 
 /**
- * Why the total or its parts are missing or may be wrong, in words for the panel.
+ * The one thing a person could act on, if there is one.
  */
-problem?: string, 
+problem?: HistoryUsageProblem, 
 /**
  * The agents with the most pane history, largest first.
  */

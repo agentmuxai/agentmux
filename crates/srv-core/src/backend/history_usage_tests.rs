@@ -201,7 +201,7 @@ fn the_total_is_broken_into_kinds_that_add_up_to_it() {
     assert!(by("tool_results") > by("messages") * 2, "300 results against 100 messages");
     assert!(by("messages") > 0 && by("other") > 0);
     assert_eq!((by("jekts"), by("thinking"), by("tool_calls")), (0, 0, 0));
-    assert!(u.problem.is_none());
+    assert!(u.problem.as_ref().is_none_or(|p| p.key == "compression_waiting"), "a running build may be named, nothing else is wrong: {:?}", u.problem);
 }
 
 #[test]

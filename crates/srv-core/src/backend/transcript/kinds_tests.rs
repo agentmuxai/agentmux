@@ -150,6 +150,20 @@ fn counted_files_that_are_gone_leave_the_counts() {
     assert_eq!(totals(&fs).sum() as usize, conversation().len() + user("x").len());
 }
 
+#[test]
+fn a_zone_with_nothing_counted_left_loses_its_counts() {
+    let (_dir, fs) = open();
+    put(&fs, "agent:a:current", "output", &conversation());
+    put(&fs, "agent:b:current", "output", &conversation());
+    step(&fs, STEP_BYTES);
+    assert_eq!(totals(&fs).sum() as usize, conversation().len() * 2);
+    // The conversation is archived: `output` leaves the zone, the sidecar was not told.
+    fs.delete_files("agent:a:current", &["output"]).unwrap();
+    step(&fs, STEP_BYTES);
+    assert_eq!(totals(&fs).sum() as usize, conversation().len(), "the archived copy is not counted twice");
+    assert!(fs.stat("agent:a:current", SIDECAR).unwrap().is_none());
+}
+
 /// Hand-run on a COPY of a real store (never the live one): `KINDS_STORE=<copy of filestore.db>
 /// cargo test -p agentmux-srv-core --lib counting_a_copy -- --ignored --nocapture`.
 #[test]

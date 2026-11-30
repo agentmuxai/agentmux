@@ -315,6 +315,12 @@ pub fn step(store: &FileStore, budget: i64) -> StepReport {
         let Ok(files) = store.list_files(&zone) else { continue };
         let wanted: Vec<_> = files.iter().filter(|f| counts(&f.name)).collect();
         if wanted.is_empty() {
+            // Nothing is counted here any more (the conversation was archived): its counts go too.
+            if files.iter().any(|f| f.name == SIDECAR) {
+                if let Err(e) = store.delete_files(&zone, &[SIDECAR]) {
+                    tracing::warn!(zone = %zone, error = %e, "history kinds: couldn't remove the counts of a zone with nothing counted");
+                }
+            }
             continue;
         }
         let mut sidecar = read_zone(store, &zone);
