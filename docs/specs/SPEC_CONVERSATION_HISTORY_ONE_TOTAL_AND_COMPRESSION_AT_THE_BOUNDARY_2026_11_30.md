@@ -2,7 +2,7 @@
 
 **Area:** history store, status bar panel
 **Date:** 2026-11-30
-**Status:** decided by the operator's direction on 2026-11-30 (no review round); build is Kanban #48890, with #48888 folded in.
+**Status:** active — approved by direction on 2026-11-30 (no review round); built in parts, the first being the framer change for every stream (Kanban #48888, #48890).
 **Author:** Agent5 (history store). Panel look: Jory.
 **Task:** Kanban #48889 (this spec), #48890 (build), #48888 (raw streams).
 **Follows:** `SPEC_HISTORY_STORE_COMPRESSION_AND_COMPACTION_2026_10_21.md` (frames), `SPEC_HISTORY_STORE_RECLAIM_SPACE_2026_10_23.md` (reclaim), `SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` (one copy).
