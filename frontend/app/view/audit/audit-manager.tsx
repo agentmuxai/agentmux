@@ -38,7 +38,17 @@ const TYPING_PAUSE_MS = 250;
 /** The agent in a pane, by the name the status bar's last-sound line gives it. */
 const agentInPane = (blockId: string) => sharedAgentRuntime().rows().find((r) => r.block_id === blockId)?.name;
 
-export const AuditManager = (props: { paneBlockId: string; visible?: boolean; agent?: string; sound?: SoundRef; message?: MessageRef }): JSX.Element => {
+interface AuditManagerProps {
+    paneBlockId: string;
+    visible?: boolean;
+    agent?: string;
+    sound?: SoundRef;
+    message?: MessageRef;
+    /** The ask was the person's own click: the row it names takes focus when shown (G13). */
+    placeFocus?: boolean;
+}
+
+export const AuditManager = (props: AuditManagerProps): JSX.Element => {
     const [filter, setFilter] = createSignal<AuditFilter>(emptyFilter(props.agent ?? ""));
     // What is typed in the two text boxes shows at once; the filter (and so a query, which makes srv rescan the
     // file for totals) follows once typing pauses.
@@ -58,7 +68,7 @@ export const AuditManager = (props: { paneBlockId: string; visible?: boolean; ag
     const set = (patch: Partial<AuditFilter>) => setFilter({ ...filter(), ...patch });
     const sounds = createAuditSoundsAt(list.entries, now, () => newestAsk(soundAsk(props.sound), messageAsk(props.message)), {
         showKind: revealSoundRow(filter, setFilter, () => (setAgentText(""), setSearchText("")), list.showNewest),
-        body: () => body, reachBack: list.reachBack, agentIn: agentInPane,
+        body: () => body, reachBack: list.reachBack, agentIn: agentInPane, placeFocus: () => props.placeFocus === true,
     });
     const typed = () => {
         if (typing !== undefined) clearTimeout(typing);

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The status bar's "last sound" and the Messages panel's "Open in Audit" open the Audit at one row: the pane shows
-// the kind of row it is, finds the row once the list holds it, scrolls to it and keeps it lit for a few seconds.
+// the kind of row it is, finds the row once the list holds it, and marks it as a link's place (place-mark.ts): scrolled
+// to, outlined for 3 s, holding the pane's default focus so the agent filter does not take the caret
+// (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 4).
 
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor } from "solid-js";
 
+import { markPlace } from "@/app/deeplinks/place-mark";
 import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { rowOfMessage, type MessageRef } from "./audit-message";
 import { createAuditSounds, kindOfSound, MATCH_MS, rowOf, type SoundRef } from "./audit-sound";
@@ -121,14 +124,20 @@ export function createAuditSoundsAt(
         body: () => HTMLElement | undefined;
         reachBack?: (done: () => boolean) => Promise<void>;
         agentIn?: (blockId: string) => string | undefined;
+        /** The ask was the person's own click: the row takes focus. */
+        placeFocus?: () => boolean;
     }
 ) {
-    const focused = createRowFocus({
+    createRowFocus({
         request: askedRow(ask),
         entries,
         showKind: pane.showKind,
         reachBack: pane.reachBack,
-        scrollTo: (id) => pane.body()?.querySelector(`[data-row-id="${id}"]`)?.scrollIntoView?.({ block: "center" }),
+        scrollTo: (id) => {
+            const row = pane.body()?.querySelector<HTMLElement>(`[data-row-id="${id}"]`);
+            if (row) markPlace(row, { focus: pane.placeFocus?.() === true });
+        },
     });
-    return createAuditSounds(entries, now, focused, pane.agentIn);
+    // The asked row's own light is the place's mark; `lit` is the sound playing now.
+    return createAuditSounds(entries, now, () => undefined, pane.agentIn);
 }

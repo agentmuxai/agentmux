@@ -44,8 +44,9 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 <KanbanSection
                     visible={ctx.visibility() === "active"}
                     openRequest={open()}
+                    openFocus={ctx.meta()?.["deeplink:focus"] === true}
                     placeBlockId={ctx.blockId}
-                    onOpenHandled={() => void ctx.setMeta({ "kanban:open": null, "reviews:task": null })}
+                    onOpenHandled={() => void ctx.setMeta({ "kanban:open": null, "reviews:task": null, "deeplink:focus": null })}
                     waits={waits()}
                     onWaits={(w) => void ctx.setMeta({ "kanban:waits": w })}
                     onNeedsCount={setNeeds}

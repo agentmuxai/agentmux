@@ -25,10 +25,16 @@ export function markPlace(el: HTMLElement, opts: { focus?: boolean } = {}): void
         el,
         setTimeout(() => el.classList.remove(PLACE_MARK_CLASS), PLACE_MARK_MS)
     );
-    // Whoever focuses the pane while the place is marked focuses the place, not the pane's filter (link-focus.ts).
+    holdPlace(el, opts);
+}
+
+/**
+ * `el` holds its pane's default focus for as long as a mark (link-focus.ts F3): whoever focuses the pane meanwhile
+ * focuses `el`, not the pane's filter. With `focus` (a person's own open), focus moves to it now. For a place shown
+ * by another element than the one marked (a Kanban task: its card is marked, its drawer's heading holds the focus).
+ */
+export function holdPlace(el: HTMLElement, opts: { focus?: boolean } = {}): void {
     holdPaneFocus(el, PLACE_MARK_MS);
-    if (opts.focus) {
-        if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
-        el.focus({ preventScroll: true });
-    }
+    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+    if (opts.focus) el.focus({ preventScroll: true });
 }

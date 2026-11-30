@@ -211,7 +211,7 @@ export class Executor {
 
     private async openForPerson(plan: PanePlan, label: string, options: OpenOptions): Promise<OpenOutcome> {
         // G13: a person's click moves focus to the place it reveals; an agent's open never does.
-        if (plan.revealSetting !== undefined || plan.vaultEntry !== undefined) {
+        if (claimsFocus(plan)) {
             const focus = { [DEST_META.placeFocus]: true };
             plan = { ...plan, meta: { ...plan.meta, ...focus }, focusMeta: { ...plan.focusMeta, ...focus } };
         }

@@ -25,6 +25,7 @@ export default function AuditEventsSection(props: AuditSectionProps): JSX.Elemen
                     agent={agent()}
                     sound={parseSoundRef(props.meta?.[AUDIT_SOUND_META_KEY])}
                     message={parseMessageRef(props.meta?.[AUDIT_MESSAGE_META_KEY])}
+                    placeFocus={props.meta?.["deeplink:focus"] === true}
                 />
             </div>
         </div>

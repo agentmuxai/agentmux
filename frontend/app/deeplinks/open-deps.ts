@@ -77,10 +77,25 @@ function claimStampOf(blockId: string): number | undefined {
     return typeof at === "number" ? at : undefined;
 }
 
+/** The window reads the claim a link writes into a pane's meta (util/link-focus.ts F1). Before the first open of a place
+ *  in this window: the resolver's, and an opener of its own (the Audit's rows). */
+export function readPaneClaims(): void {
+    readClaimStamps(claimStampOf);
+}
+
+/**
+ * `meta`, the place a person's own click opens with an opener of its own (the Audit's rows, a Kanban task by its id),
+ * claiming the pane's default focus from the pane's first moment and asking the place to take focus once shown
+ * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
+ */
+export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+    readPaneClaims();
+    return { ...meta, [DEST_META.placeClaim]: Date.now(), [DEST_META.placeFocus]: true } as MetaType;
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
-    // Before the first open in this window: the pane it makes is claimed from its first moment.
-    readClaimStamps(claimStampOf);
+    readPaneClaims();
     return {
         now: () => performance.now(),
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
