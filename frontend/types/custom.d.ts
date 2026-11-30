@@ -439,6 +439,8 @@ declare global {
         /** Tack / untack a floating pane: "Always on top" within this instance.
          *  The host also records `pane:floating_ontop` on the block. */
         setFloatingAlwaysOnTop(windowLabel: string, blockId: string, on: boolean): Promise<void>;
+        /** A tab- or window-level modal is open in this window (or not any more): tacked floaters step down under it. */
+        setModalOpen(windowLabel: string, open: boolean): Promise<void>;
         /** Where a floating pane dragged over `windowLabel` would re-dock. */
         getFloatingRedockTarget(windowLabel: string): Promise<{ block_id?: string; dir?: number }>;
         updateFloatingRedockHover(args: {
