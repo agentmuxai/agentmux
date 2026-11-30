@@ -15,8 +15,8 @@
 //! later call must come from that pair. **Restart safety.** The state is a file and each chunk is a file written once, so a
 //! restart resumes at the same place and a chunk sent again changes nothing.
 //!
-//! The area is keyed by move id; an attempt is part of the move's record, and a new attempt of a move is a new offer
-//! that replaces the earlier attempt's chunks.
+//! The area is keyed by move id; an attempt is part of the move's record, and a new, higher attempt of a move by the same
+//! counterpart is a new offer that replaces the earlier attempt's chunks (an attempt that was aborted can be followed too).
 
 use std::fs;
 use std::io::Write;
@@ -253,16 +253,23 @@ impl Staging {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.sweep_locked(now_ms);
         check_offer(offer)?;
+        // A move id already filed: the same offer again is accepted; a higher attempt by the same counterpart replaces the
+        // earlier attempt (its chunks go once the new offer is accepted); anything else is refused.
+        let mut replacing = false;
         if let Ok(existing) = self.read(&offer.move_id) {
-            return if existing.counterpart == offer.counterpart && existing.manifest_hash == offer.manifest_hash && existing.attempt == offer.attempt && existing.total_chunks == offer.total_chunks && existing.total_bytes == offer.total_bytes && existing.state.is_live() {
-                Ok(())
-            } else if existing.counterpart != offer.counterpart {
-                Err(StageError::NotYours)
-            } else {
-                Err(StageError::BadOffer("a move with this id is already filed with other numbers"))
-            };
+            if existing.counterpart != offer.counterpart {
+                return Err(StageError::NotYours);
+            }
+            let same = existing.manifest_hash == offer.manifest_hash && existing.attempt == offer.attempt && existing.total_chunks == offer.total_chunks && existing.total_bytes == offer.total_bytes;
+            if same && existing.state.is_live() {
+                return Ok(());
+            }
+            if offer.attempt <= existing.attempt || existing.state == MoveState::Committed {
+                return Err(StageError::BadOffer("a move with this id is already filed with other numbers"));
+            }
+            replacing = true;
         }
-        let live: Vec<Record> = self.records().into_iter().filter(|r| r.state.is_live()).collect();
+        let live: Vec<Record> = self.records().into_iter().filter(|r| r.state.is_live() && r.move_id != offer.move_id).collect();
         if live.len() >= self.quotas.max_moves {
             return Err(StageError::Busy("too many moves are under way"));
         }
@@ -273,6 +280,9 @@ impl Staging {
         let held: u64 = from_source.iter().map(|r| r.total_bytes).sum();
         if held.saturating_add(offer.total_bytes) > self.quotas.max_bytes_per_source {
             return Err(StageError::Busy("this computer's staging quota for the source is used up"));
+        }
+        if replacing {
+            let _ = fs::remove_dir_all(self.dir(&offer.move_id));
         }
         fs::create_dir_all(self.dir(&offer.move_id).join(CHUNKS_DIR)).map_err(io)?;
         self.write(&Record {
@@ -319,6 +329,12 @@ impl Staging {
     }
 
     fn status_of(&self, rec: &Record) -> Status {
+        // An ended move keeps no chunks, which is not a reason to send them again: nothing is missing.
+        match rec.state {
+            MoveState::Committed => return Status { state: rec.state, attempt: rec.attempt, total_chunks: rec.total_chunks, received: rec.total_chunks, missing: Vec::new() },
+            MoveState::Aborted => return Status { state: rec.state, attempt: rec.attempt, total_chunks: rec.total_chunks, received: 0, missing: Vec::new() },
+            _ => {}
+        }
         let present = self.present(rec);
         Status {
             state: rec.state,

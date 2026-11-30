@@ -188,3 +188,52 @@ fn an_offer_with_no_chunk_expires_and_old_staging_is_removed() {
     assert_eq!(st.status("m2", &mine()), Err(StageError::Unknown));
     assert!(!keep.path().join("staging").join("m2").exists());
 }
+
+#[test]
+fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_followed() {
+    let (st, keep) = area();
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
+
+    // The same or a lower attempt with other numbers is refused; so is another computer's.
+    let mut changed = offer("m1", &mine(), 200);
+    assert!(matches!(st.offer(&changed, 2), Err(StageError::BadOffer(_))));
+    changed.attempt = 2;
+    assert_eq!(st.offer(&Offer { counterpart: who("install-b", "agent-x"), ..changed.clone() }, 2), Err(StageError::NotYours));
+
+    // Attempt 2: the earlier attempt's chunks are gone and the bitmap starts empty.
+    st.offer(&changed, 2).unwrap();
+    let status = st.status("m1", &mine()).unwrap();
+    assert_eq!((status.attempt, status.state, status.received, status.missing.len()), (2, MoveState::Offered, 0, 1));
+    assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 200, 1), 3), Err(StageError::WrongAttempt { staged: 2 }));
+    st.put_chunk("m1", &mine(), 2, 0, &sealed(0, 200, 9), 3).unwrap();
+
+    // An aborted attempt does not burn the move id.
+    st.abort("m1", &mine()).unwrap();
+    let third = Offer { attempt: 3, ..changed };
+    st.offer(&third, 4).unwrap();
+    assert_eq!(st.status("m1", &mine()).unwrap().attempt, 3);
+    assert!(keep.path().join("staging").join("m1").join("chunks").is_dir());
+
+    // A registered move is final.
+    st.put_chunk("m1", &mine(), 3, 0, &sealed(0, 200, 1), 5).unwrap();
+    st.mark_staged("m1", &mine()).unwrap();
+    st.mark_committed("m1", &mine()).unwrap();
+    assert!(matches!(st.offer(&Offer { attempt: 4, ..third }, 6), Err(StageError::BadOffer(_))));
+}
+
+#[test]
+fn an_ended_move_reports_nothing_missing() {
+    let (st, _keep) = area();
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
+    st.mark_staged("m1", &mine()).unwrap();
+    st.mark_committed("m1", &mine()).unwrap();
+    let done = st.status("m1", &mine()).unwrap();
+    assert_eq!((done.state, done.received, done.missing.len()), (MoveState::Committed, 1, 0));
+
+    st.offer(&offer("m2", &mine(), 100), 2).unwrap();
+    st.abort("m2", &mine()).unwrap();
+    let ended = st.status("m2", &mine()).unwrap();
+    assert_eq!((ended.state, ended.received, ended.missing.len()), (MoveState::Aborted, 0, 0), "an aborted move is not asking for its chunks");
+}
