@@ -31,9 +31,6 @@ pub const WITHHELD_TYPE: &str = "amx_withheld";
 /// How a hidden turn opens.
 const SYSTEM_REMINDER: &str = "<system-reminder>";
 
-/// Keys whose string values are encoded bytes or signatures, never words: the secret-shape pass leaves them alone.
-const OPAQUE_KEYS: &[&str] = &["data", "sig", "signature"];
-
 /// Each line of `lines` as a paired device may be shown it.
 pub fn for_viewer(lines: &mut [String]) {
     for line in lines.iter_mut() {
@@ -103,8 +100,26 @@ fn drop_inline_bytes(record: &mut Value) -> bool {
 }
 
 /// Cuts attachment paths and blanks secret-shaped strings in every text of `value`, skipping `amx` (srv's own stamp)
-/// and the [`OPAQUE_KEYS`]. Whether anything changed.
+/// and the encoded values of [`is_opaque`]. Whether anything changed.
 fn scrub_strings(value: &mut Value) -> bool {
+    match value {
+        // srv's stamp is skipped where srv writes it, at the top of a record; an `amx` deeper down is the agent's.
+        Value::Object(map) => map
+            .iter_mut()
+            .filter(|(key, _)| key.as_str() != "amx")
+            .fold(false, |changed, (_, item)| scrub(item) | changed),
+        other => scrub(other),
+    }
+}
+
+/// Whether `key` of an object whose `type` is `kind` holds encoded bytes, never words: a base64 source's `data`, a
+/// thinking block's `signature`, a redacted thinking block's `data`. A key of the same name anywhere else (a tool's
+/// input, a structured result) is text like any other.
+fn is_opaque(kind: Option<&str>, key: &str) -> bool {
+    matches!((kind, key), (Some("base64" | "redacted_thinking"), "data") | (Some("thinking"), "signature"))
+}
+
+fn scrub(value: &mut Value) -> bool {
     match value {
         Value::String(s) => {
             let mut out = if s.contains(BLOCK_OPEN) { attachment_names(s) } else { s.clone() };
@@ -113,11 +128,13 @@ fn scrub_strings(value: &mut Value) -> bool {
             *s = out;
             changed
         }
-        Value::Array(items) => items.iter_mut().fold(false, |changed, item| scrub_strings(item) | changed),
-        Value::Object(map) => map
-            .iter_mut()
-            .filter(|(key, _)| key.as_str() != "amx" && !OPAQUE_KEYS.contains(&key.as_str()))
-            .fold(false, |changed, (_, item)| scrub_strings(item) | changed),
+        Value::Array(items) => items.iter_mut().fold(false, |changed, item| scrub(item) | changed),
+        Value::Object(map) => {
+            let kind = map.get("type").and_then(Value::as_str).map(str::to_string);
+            map.iter_mut()
+                .filter(|(key, _)| !is_opaque(kind.as_deref(), key))
+                .fold(false, |changed, (_, item)| scrub(item) | changed)
+        }
         _ => false,
     }
 }
@@ -129,12 +146,24 @@ fn attachment_file() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"[\\/](named[\\/])?[0-9a-f]{64}").expect("a valid pattern"))
 }
 
-/// `text` with every path inside its `<attached_files>` block cut to the attachment's own name.
+/// `text` with every path inside each of its `<attached_files>` blocks cut to the attachment's own name. Every block,
+/// not only the first: a message may quote a list before the one the writer appends (`attachments::prompt`).
 fn attachment_names(text: &str) -> String {
-    let Some(open) = text.find(BLOCK_OPEN) else { return text.to_string() };
-    let close = text[open..].find(BLOCK_CLOSE).map_or(text.len(), |at| open + at);
-    let block: Vec<String> = text[open..close].split('\n').map(cut_paths).collect();
-    format!("{}{}{}", &text[..open], block.join("\n"), &text[close..])
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(BLOCK_OPEN) {
+        let close = rest[open..].find(BLOCK_CLOSE).map_or(rest.len(), |at| open + at);
+        let block: Vec<String> = rest[open..close].split('\n').map(cut_paths).collect();
+        out.push_str(&rest[..open]);
+        out.push_str(&block.join("\n"));
+        rest = &rest[close..];
+        // Past this block's close, so the next search starts after it.
+        let past = rest.len().min(BLOCK_CLOSE.len());
+        out.push_str(&rest[..past]);
+        rest = &rest[past..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// One line of the list with each attachment path cut: `C:\…\derived\ab\<id>.send.png` becomes `<id>.send.png`,
@@ -228,6 +257,16 @@ mod tests {
     }
 
     #[test]
+    fn every_attachment_list_is_cut_also_the_real_one_after_a_quoted_example() {
+        let list = |folder: &str| format!("{BLOCK_OPEN}\n1. a.png — /home/{folder}/attachments/derived/ab/{ID}.send.png\n{BLOCK_CLOSE}");
+        let text = format!("like this:\n{}\nthanks\n{}", list("quoted"), list("real"));
+        let out = one(&user(json!(text)));
+        assert!(!out.contains("/home/"), "{out}");
+        assert_eq!(out.matches(&format!("1. a.png — {ID}.send.png")).count(), 2, "{out}");
+        assert!(out.contains("thanks"));
+    }
+
+    #[test]
     fn a_path_outside_the_list_is_left_as_the_hosts_pane_shows_it() {
         let line = user(json!(format!("see /home/me/{ID}.txt")));
         assert_eq!(one(&line), line);
@@ -251,6 +290,35 @@ mod tests {
             let out = one(&line);
             assert!(!out.contains("canaryCANARY") && out.contains("[redacted secret]"), "{out}");
         }
+    }
+
+    #[test]
+    fn a_token_under_a_key_named_data_signature_or_amx_in_a_tools_input_is_blanked() {
+        let token = ["ghp_", "canaryCANARYcanary0123456789"].concat();
+        let line = json!({
+            "type": "assistant",
+            "message": { "content": [{ "type": "tool_use", "id": "t1", "name": "post", "input": {
+                "data": token, "signature": token, "sig": token, "amx": { "note": token },
+            } }] },
+        })
+        .to_string();
+        let out = one(&line);
+        assert!(!out.contains("canaryCANARY"), "{out}");
+    }
+
+    #[test]
+    fn encoded_bytes_where_they_really_are_are_kept() {
+        let looks_like_a_token = ["AKIA", "ABCDEFGHIJKLMNOPQRST"].concat();
+        let line = json!({
+            "type": "assistant",
+            "message": { "content": [
+                { "type": "thinking", "thinking": "hm", "signature": looks_like_a_token },
+                { "type": "redacted_thinking", "data": looks_like_a_token },
+                { "type": "tool_result", "content": [{ "type": "image", "source": { "type": "base64", "data": looks_like_a_token } }] },
+            ] },
+        })
+        .to_string();
+        assert_eq!(one(&line), line);
     }
 
     #[test]
