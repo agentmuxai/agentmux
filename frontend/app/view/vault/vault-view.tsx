@@ -38,6 +38,7 @@ import {
 
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
+import { releasePaneFocus } from "@/app/deeplinks/link-focus";
 import { markPlace } from "@/app/deeplinks/place-mark";
 
 /** What may ask the person while they use the Vault, said before it does. */
@@ -109,7 +110,8 @@ function revealLinkedEntry(model: VaultViewModel, setSection: (id: VaultPaneSect
             looked = 0;
             const focus = model.entryLinkFocusAtom();
             model.setMeta({ "vault:entry-link": null, "deeplink:focus": null });
-            if (!entry) return;
+            // A link to an entry no longer here: the pane's default focus is as before (link-focus.ts F5).
+            if (!entry) return releasePaneFocus(model.blockId);
             setSection(entry.section as VaultPaneSection);
             requestAnimationFrame(() => {
                 const row = root.current?.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry.id)}"]`);

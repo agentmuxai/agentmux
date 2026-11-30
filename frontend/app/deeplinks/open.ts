@@ -28,6 +28,7 @@ import type {
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
 import { destinationLabel, deepLinkView } from "./registry";
 import { DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
+import { claimPaneFocus } from "./link-focus";
 
 /** What a pane is, for the replace rules (R5). */
 export interface PaneFacts {
@@ -193,6 +194,8 @@ export class Executor {
 
     private async placeOutcome(plan: PanePlan, label: string, blockId: string | undefined, reused: boolean): Promise<OpenOutcome> {
         if (!blockId) return { outcome: "refused", label, reason: { code: "not_open", text: "The pane couldn't be opened." } };
+        // F1: a place inside the pane claims its default focus until the view shows it (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
+        if (plan.revealSetting !== undefined || plan.vaultEntry !== undefined) claimPaneFocus(blockId);
         const missing =
             plan.missing !== undefined ||
             (plan.revealSetting !== undefined && !(await this.deps.settingExists(plan.revealSetting))) ||

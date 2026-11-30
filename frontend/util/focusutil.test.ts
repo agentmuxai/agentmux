@@ -5,6 +5,7 @@
 // pane-selection focus path consults before moving the caret.
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { holdPaneFocus } from "@/app/deeplinks/link-focus";
 import { eventBelongsToBlock, eventBelongsToPaneOf, focusOnOpen, focusWhenRendered, isEditableTarget, userCaretInBlock } from "./focusutil";
 
 function mountBlock(blockId: string, inner: string): HTMLElement {
@@ -181,6 +182,20 @@ describe("focusOnOpen", () => {
         expect(document.activeElement).toBe(input);
         expect(focus).toHaveBeenCalledWith({ preventScroll: true });
         input.remove();
+    });
+
+    it("waits while a link's place claims the pane's focus, and focuses the place's own field (link-focus.ts F4)", async () => {
+        document.body.innerHTML = `<div data-blockid="b1"><input id="filter" /><div id="place"><input id="inside" /></div></div>`;
+        const [filter, place, inside] = ["filter", "place", "inside"].map((id) => document.getElementById(id) as HTMLElement);
+        holdPaneFocus(place);
+        focusOnOpen(filter);
+        await Promise.resolve();
+        expect(document.activeElement).not.toBe(filter);
+        focusOnOpen(inside);
+        await Promise.resolve();
+        expect(document.activeElement).toBe(inside);
+        document.dispatchEvent(new KeyboardEvent("keydown"));
+        document.body.innerHTML = "";
     });
 
     it("selects the existing text when asked (rename fields)", async () => {

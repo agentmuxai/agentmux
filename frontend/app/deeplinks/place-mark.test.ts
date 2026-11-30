@@ -5,6 +5,7 @@
 // The mark on an opened place (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md D10, G13).
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { focusOnOpen } from "@/util/focusutil";
 import { markPlace } from "./place-mark";
 
 function pane(): { row: HTMLElement; search: HTMLInputElement } {
@@ -14,6 +15,7 @@ function pane(): { row: HTMLElement; search: HTMLInputElement } {
 
 afterEach(() => {
     vi.useRealTimers();
+    document.dispatchEvent(new KeyboardEvent("keydown"));
     document.body.innerHTML = "";
 });
 
@@ -29,32 +31,33 @@ describe("markPlace", () => {
         expect(row.classList.contains("deeplink-place-mark")).toBe(false);
     });
 
-    it("takes focus only when asked, and keeps it when the pane's own focus lands in its first field a moment later", () => {
-        vi.useFakeTimers();
+    it("takes focus only when asked, and keeps it when the pane's own field asks to focus a moment later", async () => {
         const { row, search } = pane();
         markPlace(row);
         expect(document.activeElement).not.toBe(row);
         markPlace(row, { focus: true });
         expect(document.activeElement).toBe(row);
-        search.focus();
+        focusOnOpen(search);
+        await Promise.resolve();
         expect(document.activeElement).toBe(row);
     });
 
-    it("lets the person move focus at once: a press ends the hold", () => {
-        vi.useFakeTimers();
+    it("lets the person move focus at once: a press on a field ends the hold", async () => {
         const { row, search } = pane();
         markPlace(row, { focus: true });
-        document.dispatchEvent(new Event("pointerdown"));
-        search.focus();
+        search.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        focusOnOpen(search);
+        await Promise.resolve();
         expect(document.activeElement).toBe(search);
     });
 
-    it("lets focus go where it will after the hold", () => {
+    it("lets focus go where it will once the mark ends", async () => {
         vi.useFakeTimers();
         const { row, search } = pane();
         markPlace(row, { focus: true });
-        vi.advanceTimersByTime(1600);
-        search.focus();
+        vi.advanceTimersByTime(3000);
+        focusOnOpen(search);
+        await Promise.resolve();
         expect(document.activeElement).toBe(search);
     });
 });

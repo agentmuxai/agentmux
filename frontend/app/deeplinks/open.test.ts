@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import type { PanePlan } from "./destination-meta";
+import { focusHeldPlace, releasePaneFocus } from "./link-focus";
 import { DEEPLINKS, deepLinkView } from "./registry";
 import {
     AGENT_PANES_PER_TAB,
@@ -155,6 +156,21 @@ describe("openDestination: outcomes", () => {
         expect(w.panes.get(plain.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
         const theirs = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
         expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
+    });
+
+    it("claims the pane's default focus for a place inside it, a person's open and an agent's alike (SPEC_DEEP_LINK_FOCUS F1)", async () => {
+        const w = fakeWindow();
+        const ex = new Executor(w.deps);
+        const row = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
+        expect(focusHeldPlace(row.blockId!)).toBe(true);
+        releasePaneFocus(row.blockId!);
+        w.tick(1000);
+        const entry = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
+        expect(focusHeldPlace(entry.blockId!)).toBe(true);
+        releasePaneFocus(entry.blockId!);
+        w.tick(1000);
+        const section = await ex.open("agentmux://settings/sounds", { source: PERSON });
+        expect(focusHeldPlace(section.blockId!)).toBe(false);
     });
 });
 

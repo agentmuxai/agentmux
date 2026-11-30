@@ -2,28 +2,33 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A place a link just opened holds its pane's default focus (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md
- * D10, G13). While the place is marked, or until the person presses a key or presses on a control, a pane being focused
- * (the focus manager's `giveBlockFocus`, a view's focus on mount) focuses the place, not the pane's first field: a
- * filter or search box that a pane focuses when it opens does not take the caret from the place, and an agent's open
- * of a row never leaves the person typing into the pane's filter.
+ * A link's claim on its pane's default focus (docs/specs/SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1 to F7). A link that
+ * names a place in a pane claims the pane's default focus from the moment the resolver has the pane: pending until the
+ * view shows the place, then held by the place for as long as its mark (D10). Whatever focuses the pane in that time
+ * (the focus manager's `giveBlockFocus`, a view's focus on mount, `focusOnOpen` and so every `autofocus`) focuses the
+ * place, or while pending the pane itself, never a field of the pane: a filter or search box a pane focuses when it
+ * opens does not take the caret from the place.
  *
  * It decides nothing about whether a pane is focused: an agent's open still takes no focus, and a pane nobody focuses
- * stays as it is. It only answers "what in this pane gets the focus it is given".
+ * stays as it is. It only answers "what in this pane gets the focus it is given". Any key, or a press on a control,
+ * ends every claim: what the person does next is theirs.
  */
 
 /** As long as the mark is shown (place-mark.ts). */
 export const LINK_FOCUS_HOLD_MS = 3000;
+/** A pending claim no view resolves ends after this (D2). */
+export const LINK_FOCUS_PENDING_MS = 2000;
 
-const holds = new Map<string, { el: HTMLElement; until: number }>();
+/** `el` null: pending, the place not shown yet. */
+const claims = new Map<string, { el: HTMLElement | null; until: number }>();
 let listening = false;
 
-/** What the person does next is theirs: any key ends every hold, and so does a press on a control (a field, a button,
- *  a link, anything focusable). A press on a pane's header or empty space only selects the pane, so the place keeps it. */
-function endHolds(): void {
-    holds.clear();
+/** Any key ends every claim, and so does a press on a control (a field, a button, a link, anything focusable). A press
+ *  on a pane's header or empty space only selects the pane, so the claim stays. */
+function endClaims(): void {
+    claims.clear();
     document.removeEventListener("pointerdown", onPress, true);
-    document.removeEventListener("keydown", endHolds, true);
+    document.removeEventListener("keydown", endClaims, true);
     listening = false;
 }
 
@@ -31,37 +36,74 @@ const CONTROL = 'input, textarea, select, button, a[href], [contenteditable=""],
 
 function onPress(e: Event): void {
     const control = e.target instanceof Element ? e.target.closest(CONTROL) : null;
-    if (control && ![...holds.values()].some((h) => h.el === control)) endHolds();
+    if (control && ![...claims.values()].some((c) => c.el === control)) endClaims();
 }
 
-/** The place `el` holds its pane's default focus for `ms`. */
-export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
-    const blockId = el.closest<HTMLElement>("[data-blockid]")?.dataset.blockid;
-    if (!blockId) return;
-    holds.set(blockId, { el, until: Date.now() + ms });
-    if (listening) return;
+function listen(): void {
+    if (listening || typeof document === "undefined") return;
     listening = true;
     document.addEventListener("pointerdown", onPress, true);
-    document.addEventListener("keydown", endHolds, true);
+    document.addEventListener("keydown", endClaims, true);
 }
 
-/** The place holding `blockId`'s default focus now, if one is. */
-export function heldPaneFocus(blockId: string): HTMLElement | null {
-    const hold = holds.get(blockId);
-    if (!hold) return null;
-    if (Date.now() >= hold.until || !hold.el.isConnected) {
-        holds.delete(blockId);
-        return null;
+function paneOf(el: Element): string | undefined {
+    return el.closest<HTMLElement>("[data-blockid]")?.dataset.blockid;
+}
+
+/** The live claim on `blockId`, if any. */
+function claimOf(blockId: string): { el: HTMLElement | null; until: number } | undefined {
+    const claim = claims.get(blockId);
+    if (!claim) return undefined;
+    if (Date.now() >= claim.until || (claim.el && !claim.el.isConnected)) {
+        claims.delete(blockId);
+        return undefined;
     }
-    return hold.el;
+    return claim;
 }
 
-/** Gives `blockId`'s default focus to the place holding it, if one does: true then, and the pane's own first field is
- *  left alone even if the place could not take it. */
+/** F1, F2: the link the resolver just opened in `blockId` names a place there; until the view shows it, the pane's
+ *  default focus is the pane itself. A place already shown keeps its hold. */
+export function claimPaneFocus(blockId: string, ms = LINK_FOCUS_PENDING_MS): void {
+    if (claimOf(blockId)?.el) return;
+    claims.set(blockId, { el: null, until: Date.now() + ms });
+    listen();
+}
+
+/** F3: the place `el` is shown, and holds its pane's default focus for `ms`. */
+export function holdPaneFocus(el: HTMLElement, ms = LINK_FOCUS_HOLD_MS): void {
+    const blockId = paneOf(el);
+    if (!blockId) return;
+    claims.set(blockId, { el, until: Date.now() + ms });
+    listen();
+}
+
+/** F3, F5: the view resolved the link without a place to hold (the place is missing, or the place is a form that
+ *  focuses its own field): the pane's default focus is as before. */
+export function releasePaneFocus(blockId: string): void {
+    claims.delete(blockId);
+}
+
+/** The place holding `blockId`'s default focus now, if one is shown. */
+export function heldPaneFocus(blockId: string): HTMLElement | null {
+    return claimOf(blockId)?.el ?? null;
+}
+
+/** F4: gives `blockId`'s default focus to its claim, if it has one: the place, or while pending the pane's own hidden
+ *  input. True then, and the pane's own first field is left alone even if the place could not take it. */
 export function focusHeldPlace(blockId: string): boolean {
-    const el = heldPaneFocus(blockId);
-    if (!el) return false;
-    if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
-    el.focus({ preventScroll: true });
+    const claim = claimOf(blockId);
+    if (!claim) return false;
+    const el = claim.el ?? (typeof document === "undefined" ? null : document.getElementById(`${blockId}-dummy-focus`));
+    if (el && claim.el && !el.hasAttribute("tabindex")) el.setAttribute("tabindex", "-1");
+    el?.focus({ preventScroll: true });
     return true;
+}
+
+/** F4: whether a field focusing itself on open (`focusOnOpen`, `autofocus`) must leave the focus alone: its pane has a
+ *  live claim and the field is not the claim's place. */
+export function focusClaimedAway(el: Element): boolean {
+    const blockId = paneOf(el);
+    const claim = blockId ? claimOf(blockId) : undefined;
+    if (!claim) return false;
+    return !(claim.el && (claim.el === el || claim.el.contains(el)));
 }
