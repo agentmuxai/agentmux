@@ -14,6 +14,7 @@ import {
     INLINE_IMAGE_MAX_BYTES,
     MediaTooLargeError,
 } from "@/app/element/local-media";
+import { borrowMediaBlob, mediaShareKey } from "@/app/element/media-blob-share";
 import type { MediaGalleryItem, VideoHandoff } from "@/app/element/markdown-media";
 import { markEnd } from "@/perf";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
@@ -39,8 +40,8 @@ const isVideo = (item: MediaGalleryItem | undefined): boolean => item?.kind === 
 
 /** One file's load: a blob URL and what is known of it, or why there is none. */
 export type ImageEntry =
-    | { kind: "loading" }
-    | { kind: "ready"; url: string; bytes: number }
+    | { kind: "loading"; /** A video's poster frame, from the inline player, to show while the file loads. */ poster?: string; release?: () => void }
+    | { kind: "ready"; url: string; bytes: number; /** Set when the URL is the inline player's: let go of, not revoked. */ release?: () => void }
     | { kind: "too-large" }
     | { kind: "missing" };
 
@@ -59,7 +60,8 @@ let lastLoad: { path: string; fetchMs: number; blobMs: number; bytes: number } |
 function createImageStore(abort: AbortController, videoPaths: () => Set<string>, blockId?: () => string | undefined) {
     const [entries, setEntries] = createSignal<Record<string, ImageEntry>>({});
     const revoke = (e: ImageEntry | undefined) => {
-        if (e?.kind === "ready") URL.revokeObjectURL(e.url);
+        if (e?.kind === "ready") (e.release ?? (() => URL.revokeObjectURL(e.url)))();
+        else if (e?.kind === "loading") e.release?.();
     };
     const put = (path: string, e: ImageEntry | undefined) =>
         setEntries((all) => {
@@ -70,7 +72,20 @@ function createImageStore(abort: AbortController, videoPaths: () => Set<string>,
         });
     const load = async (path: string): Promise<void> => {
         if (entries()[path]) return;
-        put(path, { kind: "loading" });
+        if (videoPaths().has(path)) {
+            // A video the inline player has already read is shown from its bytes: no second read of up to 200 MB. One it has
+            // not played shows its poster frame at once while the file loads.
+            const held = borrowMediaBlob(mediaShareKey(path, blockId?.(), "file"));
+            if (held) {
+                lastLoad = { path, fetchMs: 0, blobMs: 0, bytes: held.bytes };
+                put(path, { kind: "ready", url: held.url, bytes: held.bytes, release: held.release });
+                return;
+            }
+            const poster = borrowMediaBlob(mediaShareKey(path, blockId?.(), "poster"));
+            put(path, { kind: "loading", poster: poster?.url, release: poster?.release });
+        } else {
+            put(path, { kind: "loading" });
+        }
         try {
             const t0 = performance.now();
             const blob = await fetchMediaBlob(path, {
@@ -82,6 +97,7 @@ function createImageStore(abort: AbortController, videoPaths: () => Set<string>,
             const t1 = performance.now();
             // Let go of a result nobody is waiting for: the entry was dropped while it loaded.
             if (abort.signal.aborted || entries()[path]?.kind !== "loading") return;
+            revoke(entries()[path]);
             const url = URL.createObjectURL(blob);
             lastLoad = { path, fetchMs: t1 - t0, blobMs: performance.now() - t1, bytes: blob.size };
             put(path, { kind: "ready", url, bytes: blob.size });
@@ -148,6 +164,15 @@ function previewKeys(k: {
     };
 }
 
+/** Says, once the poster frame shown while a video loads is on screen, how long the press took to get there. */
+function reportPosterFrame(video: HTMLVideoElement): void {
+    if (typeof video.requestVideoFrameCallback !== "function") return;
+    video.requestVideoFrameCallback(() => {
+        const ms = markEnd("video-enlarge-poster", "painted");
+        if (ms != null) console.info(`[perf] video-enlarge poster-frame ms=${Math.round(ms)}`);
+    });
+}
+
 /** Says, once the enlarged video has drawn its first frame, how long the press took to get there and where it went. */
 function reportFirstFrame(video: HTMLVideoElement, path: string | undefined): void {
     if (typeof video.requestVideoFrameCallback !== "function") return;
@@ -170,6 +195,8 @@ function createVideoPlayer(item: () => MediaGalleryItem | undefined, start: Vide
     let el: HTMLVideoElement | undefined;
     let handoff = start;
     return {
+        /** The poster frame of a video that is still loading just mounted. */
+        setPoster: reportPosterFrame,
         /** A video element just mounted for the shown item: it carries on from the inline player's time and sound. */
         setVideo: (video: HTMLVideoElement) => {
             el = video;
@@ -259,6 +286,7 @@ export function createMessageLightbox(props: MessageImageLightboxProps) {
         toggleActual: () => !isVideo(item()) && setActual((a) => !a),
         isVideo: () => isVideo(item()),
         setVideo: player.setVideo,
+        setPoster: player.setPoster,
         close,
         label: () => {
             const here = item();

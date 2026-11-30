@@ -23,6 +23,7 @@ vi.mock("@/app/element/local-media", async (orig) => ({
 }));
 
 import type { MediaGalleryItem, VideoHandoff } from "@/app/element/markdown-media";
+import { mediaShareKey, shareMediaBlob } from "@/app/element/media-blob-share";
 import { MessageImageLightbox } from "./MessageImageLightbox";
 
 const items = ["a.png", "b.png", "c.png"].map((name) => ({ path: `D:/p/${name}`, name, alt: "" }));
@@ -236,6 +237,46 @@ describe("MessageImageLightbox: videos", () => {
         await waitFor(() => expect(h.fetch).toHaveBeenCalledWith("D:/p/clip.mp4"));
         key(container, "ArrowRight");
         await waitFor(() => expect(h.revoked.length).toBeGreaterThan(0));
+    });
+
+    it("shows a video the inline player has already read from its bytes: no second read, and its URL is not revoked here", async () => {
+        const url = "blob:inline-file";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 1234);
+        const { container, unmount } = mount(1, media);
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        expect(h.fetch.mock.calls.map((c) => c[0])).not.toContain("D:/p/clip.mp4");
+        unmount();
+        // The enlarged player let go of it; the inline player still owns it, so it is not revoked until that one is done.
+        expect(h.revoked).not.toContain(url);
+        retire();
+        expect(h.revoked).toContain(url);
+    });
+
+    it("keeps a shared video's URL open while the preview shows it, even after the inline player is gone", async () => {
+        const url = "blob:inline-file-2";
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "file"), url, 10);
+        const { container, unmount } = mount(1, media);
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe(url));
+        retire();
+        expect(h.revoked).not.toContain(url);
+        unmount();
+        expect(h.revoked).toContain(url);
+    });
+
+    it("shows the poster frame at once while a video that was not played loads", async () => {
+        let finish: (b: Blob) => void = () => {};
+        h.fetch.mockImplementation((path: string) =>
+            path.endsWith(".mp4") ? new Promise<Blob>((r) => (finish = r)) : Promise.resolve(new Blob([path], { type: "image/png" }))
+        );
+        const retire = shareMediaBlob(mediaShareKey("D:/p/clip.mp4", undefined, "poster"), "blob:poster", 99);
+        const { container } = mount(1, media);
+        await waitFor(() => expect(video(container)?.getAttribute("src")).toBe("blob:poster#t=0.1"));
+        expect(container.querySelector(".agent-attachment-lightbox__loading")).not.toBeNull();
+        expect(video(container).hasAttribute("controls")).toBe(false);
+        finish(new Blob(["x"], { type: "video/mp4" }));
+        await waitFor(() => expect(video(container).hasAttribute("controls")).toBe(true));
+        expect(video(container).getAttribute("src")).not.toContain("poster");
+        retire();
     });
 
     it("starts from the inline player's time and sound, and plays on when it was playing", async () => {

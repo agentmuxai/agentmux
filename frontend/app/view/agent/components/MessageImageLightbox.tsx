@@ -25,17 +25,27 @@ const BLOCK = "agent-attachment-lightbox";
 function Picture(props: { s: MessageLightboxState }): JSX.Element {
     const s = props.s;
     const url = () => (s.entry()?.kind === "ready" ? (s.entry() as { url: string }).url : undefined);
+    // The poster frame of a video still loading, as the inline player showed it: the picture is there on the press.
+    const poster = () => {
+        const e = s.entry();
+        return s.isVideo() && e?.kind === "loading" ? e.poster : undefined;
+    };
     return (
         <Show
             when={url()}
             fallback={
-                <span class={`${BLOCK}__missing`}>
-                    {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large"
-                        ? s.isVideo()
-                            ? t("mediaPreview.videoGone")
-                            : t("mediaPreview.imageGone")
-                        : t("mediaPreview.loading")}
-                </span>
+                <div classList={{ [`${BLOCK}__loading`]: !!poster() }} style={{ display: poster() ? undefined : "contents" }}>
+                    <Show when={poster()}>
+                        {(p) => <video ref={s.setPoster} src={`${p()}#t=0.1`} preload="auto" muted playsinline aria-hidden="true" />}
+                    </Show>
+                    <span class={`${BLOCK}__missing`}>
+                        {s.entry()?.kind === "missing" || s.entry()?.kind === "too-large"
+                            ? s.isVideo()
+                                ? t("mediaPreview.videoGone")
+                                : t("mediaPreview.imageGone")
+                            : t("mediaPreview.loading")}
+                    </span>
+                </div>
             }
         >
             {(src) => (

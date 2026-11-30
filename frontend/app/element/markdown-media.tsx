@@ -372,6 +372,7 @@ function enlargeVideo(stage: HTMLElement | undefined, path: string, openGallery:
     const figure = stage?.closest<HTMLElement>("figure[data-am-media-path]");
     if (!figure) return;
     markStart("video-enlarge");
+    markStart("video-enlarge-poster");
     const gallery = messageGallery(figure);
     if (gallery.index < 0) return;
     const inline = inlineVideos.get(path);
