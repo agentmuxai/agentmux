@@ -8,6 +8,46 @@
 
 use super::two_srv::{start_host, start_viewer, Next};
 
+/// Replaces the agent's transcript on the host, as a rewrite does (a new generation, then a fresh snapshot to feeds).
+fn replace_transcript(host: &super::two_srv::Host, agent: &super::two_srv::Seeded, content: &[u8]) {
+    let state = &host.state;
+    crate::backend::transcript::append::with_transcript_order(&agent.block_id, || {
+        state.filestore.write_file(&agent.block_id, "output", content).unwrap();
+        crate::backend::transcript::append::publish_transcript_changed(
+            &state.broker,
+            &agent.block_id,
+            crate::backend::mps::FILE_OP_REPLACE,
+            &state.filestore,
+            &state.mstore,
+        );
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rewrite_after_the_person_stops_allowing_computers_sends_the_computer_no_fresh_snapshot() {
+    let host = start_host();
+    let viewer = start_viewer(&host);
+    let agent = host.seed_agent("two-srv-computer-rewrite");
+    host.append(&agent, &user_line("before"));
+    host.allow_computers(true);
+    let device = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
+    let mut feed = viewer.open_feed(&device, &agent.name).await.unwrap();
+    assert_eq!(feed.next_event().await.expect("the snapshot").0, "snapshot");
+
+    host.allow_computers(false);
+    replace_transcript(&host, &agent, b"{\"secret_after\":1}\n");
+    loop {
+        match feed.next().await {
+            Next::Event(name, _, data) => {
+                assert_ne!(name, "snapshot", "no fresh snapshot reaches a shut-out computer: {data}");
+                assert!(!data.to_string().contains("secret_after"), "{data}");
+            }
+            Next::Ended => break,
+            Next::Failed(why) => panic!("the host should end the feed: {why}"),
+        }
+    }
+}
+
 fn user_line(text: &str) -> String {
     serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string()
 }

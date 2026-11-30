@@ -882,6 +882,11 @@ pub(crate) fn feed_stream(
                 }
             }
             if let Some(reason) = resync {
+                // A fresh snapshot is new content too: checked as an append is.
+                if (probe.hidden)(&source.block_id) {
+                    yield Ok(reset_event("hidden"));
+                    break;
+                }
                 tracing::info!(block = %source.block_id, %reason, "viewer feed: reset; sending a fresh snapshot");
                 yield Ok(reset_event(&reason));
                 match source.snapshot().await {
