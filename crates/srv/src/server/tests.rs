@@ -16,6 +16,7 @@ mod listener_itest;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
+mod two_srv_canary_tests;
 mod two_srv_tests;
 
 /// A token for the agent whose slug is `name`, creating its row on first use:
