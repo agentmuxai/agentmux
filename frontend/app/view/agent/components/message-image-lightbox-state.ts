@@ -15,6 +15,7 @@ import {
     MediaTooLargeError,
 } from "@/app/element/local-media";
 import type { MediaGalleryItem, VideoHandoff } from "@/app/element/markdown-media";
+import { markEnd } from "@/perf";
 import { createEffect, createSignal, on, onCleanup } from "solid-js";
 
 /** Where an enlarged video ended: the inline player for the same file carries on from here (paused). */
@@ -51,6 +52,9 @@ export function ringDistance(a: number, b: number, n: number): number {
     return Math.min(d, n - d);
 }
 
+/** What the last load cost, for the enlarge's timing line (frontend/perf/marks.ts, `video-enlarge`). */
+let lastLoad: { path: string; fetchMs: number; blobMs: number; bytes: number } | undefined;
+
 /** The files loaded so far, by path: each one's blob URL or why there is none. */
 function createImageStore(abort: AbortController, videoPaths: () => Set<string>, blockId?: () => string | undefined) {
     const [entries, setEntries] = createSignal<Record<string, ImageEntry>>({});
@@ -68,15 +72,19 @@ function createImageStore(abort: AbortController, videoPaths: () => Set<string>,
         if (entries()[path]) return;
         put(path, { kind: "loading" });
         try {
+            const t0 = performance.now();
             const blob = await fetchMediaBlob(path, {
                 maxBytes: videoPaths().has(path) ? INLINE_AV_MAX_BYTES : INLINE_IMAGE_MAX_BYTES,
                 type: extOf(path) === "svg" ? "image/svg+xml" : undefined,
                 signal: abort.signal,
                 blockId: blockId?.(),
             });
+            const t1 = performance.now();
             // Let go of a result nobody is waiting for: the entry was dropped while it loaded.
             if (abort.signal.aborted || entries()[path]?.kind !== "loading") return;
-            put(path, { kind: "ready", url: URL.createObjectURL(blob), bytes: blob.size });
+            const url = URL.createObjectURL(blob);
+            lastLoad = { path, fetchMs: t1 - t0, blobMs: performance.now() - t1, bytes: blob.size };
+            put(path, { kind: "ready", url, bytes: blob.size });
         } catch (e) {
             if (abort.signal.aborted || entries()[path]?.kind !== "loading") return;
             put(path, { kind: e instanceof MediaTooLargeError ? "too-large" : "missing" });
@@ -140,6 +148,20 @@ function previewKeys(k: {
     };
 }
 
+/** Says, once the enlarged video has drawn its first frame, how long the press took to get there and where it went. */
+function reportFirstFrame(video: HTMLVideoElement, path: string | undefined): void {
+    if (typeof video.requestVideoFrameCallback !== "function") return;
+    video.requestVideoFrameCallback(() => {
+        const ms = markEnd("video-enlarge", "first-frame");
+        if (ms == null) return;
+        const load = lastLoad?.path === path ? lastLoad : undefined;
+        console.info(
+            `[perf] video-enlarge first-frame ms=${Math.round(ms)} fetch-ms=${Math.round(load?.fetchMs ?? 0)}` +
+                ` blob-ms=${Math.round(load?.blobMs ?? 0)} bytes=${load?.bytes ?? 0}`
+        );
+    });
+}
+
 /**
  * The enlarged player: the element on show, where an inline player left off (used once, for the file it was taken
  * from), and the keys' play, pause and skip.
@@ -152,6 +174,7 @@ function createVideoPlayer(item: () => MediaGalleryItem | undefined, start: Vide
         setVideo: (video: HTMLVideoElement) => {
             el = video;
             video.muted = true;
+            reportFirstFrame(video, item()?.path);
             const from = handoff;
             if (!from || from.path !== item()?.path) return;
             handoff = undefined;

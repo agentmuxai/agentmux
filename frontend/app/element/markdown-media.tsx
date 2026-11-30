@@ -21,6 +21,7 @@ import { formatBytes } from "@/util/format-bytes";
 import { MarkdownContentBlockType } from "@/app/element/markdown-util";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { openLink } from "@/app/store/global";
+import { markStart } from "@/perf";
 import { withHeightContinuity } from "@/app/motion/resize-contract";
 import { openInEditorPaneOnScreen } from "@/app/util/editor-open";
 import { Button, IconButton } from "@/element/ui";
@@ -370,6 +371,7 @@ function AudioCard(props: { s: LocalAvState; path: string }): JSX.Element {
 function enlargeVideo(stage: HTMLElement | undefined, path: string, openGallery: (g: MediaGallery) => void): void {
     const figure = stage?.closest<HTMLElement>("figure[data-am-media-path]");
     if (!figure) return;
+    markStart("video-enlarge");
     const gallery = messageGallery(figure);
     if (gallery.index < 0) return;
     const inline = inlineVideos.get(path);
