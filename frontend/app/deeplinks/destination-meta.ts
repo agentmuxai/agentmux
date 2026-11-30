@@ -152,7 +152,8 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     }
 
     // F1: a place inside the pane claims its default focus from the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
-    if (revealSetting !== undefined || vaultEntry !== undefined) focus[DEST_META.placeClaim] = now;
+    const kanbanTask = link.view === "kanban" && (link.place === "task" || link.place === "board-task");
+    if (revealSetting !== undefined || vaultEntry !== undefined || kanbanTask) focus[DEST_META.placeClaim] = now;
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });

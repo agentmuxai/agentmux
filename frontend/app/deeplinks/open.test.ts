@@ -152,7 +152,11 @@ describe("openDestination: outcomes", () => {
         const ex = new Executor(w.deps);
         const mine = await ex.open("agentmux://settings/recording#recording.engine", { source: PERSON });
         expect(w.panes.get(mine.blockId!)?.meta["deeplink:focus"]).toBe(true);
-        const plain = await ex.open("agentmux://kanban/task/3", { source: PERSON });
+        // A Kanban task's drawer is a place too (SPEC_DEEP_LINK_FOCUS step 3); a board is not.
+        const task = await ex.open("agentmux://kanban/task/3", { source: PERSON });
+        expect(w.panes.get(task.blockId!)?.meta["deeplink:focus"]).toBe(true);
+        expect(typeof w.panes.get(task.blockId!)?.meta["deeplink:claim"]).toBe("number");
+        const plain = await ex.open("agentmux://memory/personal?agent=sorrel", { source: PERSON });
         expect(w.panes.get(plain.blockId!)?.meta["deeplink:focus"]).toBeUndefined();
         const theirs = await ex.open("agentmux://vault/entry/e_ab12cd34", { source: AGENT });
         expect(w.panes.get(theirs.blockId!)?.meta["deeplink:focus"]).toBeUndefined();

@@ -160,6 +160,9 @@ export function createKanbanSection(props: SectionProps) {
     // The panel that creates and manages boards (a panel, never a modal).
     const [managing, setManaging] = createSignal<false | "new" | "manage" | "prs">(false);
     const [openId, setOpenId] = createSignal<string | null>(null);
+    // The task a link opened, until its drawer shows it (kanban-drawer.tsx): its card is marked and its heading holds
+    // the pane's focus (SPEC_DEEP_LINK_FOCUS_2026_11_30.md, step 3).
+    const [linked, setLinked] = createSignal<{ id: string; focus: boolean } | null>(null);
     const [ownLanes, setOwnLanes] = createSignal(false);
     const lanes = () => props.lanes ?? ownLanes();
     const setLanes = (on: boolean) => (props.onLanes ? props.onLanes(on) : setOwnLanes(on));
@@ -177,6 +180,7 @@ export function createKanbanSection(props: SectionProps) {
         if (!task) return;
         select(boardSlugOf(task, defaultSlugOf(everything)));
         setOpenId(task.id);
+        setLinked({ id: task.id, focus: props.openFocus === true });
         props.onOpenHandled?.();
     });
 
@@ -224,6 +228,7 @@ export function createKanbanSection(props: SectionProps) {
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, setOpenId, lanes, setLanes, collapsed, toggleColumn, folded, fold, reviewLimit,
         board, agents, repos, tasks, openTask, holding, untracked, laneList, reviewTotal, open, openAgent,
+        linked, setLinked,
     };
 }
 

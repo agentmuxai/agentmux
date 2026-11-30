@@ -266,6 +266,8 @@ export function OpenDrawer(props: Part): JSX.Element {
                     onClose={() => s.setOpenId(null)}
                     onOpenAgent={s.openAgent}
                     onOpenTask={(id) => s.setOpenId(id)}
+                    place={s.linked()?.id === t().id ? s.linked() : null}
+                    onPlaced={() => s.setLinked(null)}
                 />
             )}
         </Show>
