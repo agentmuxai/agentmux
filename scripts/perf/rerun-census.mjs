@@ -93,6 +93,18 @@ export const CENSUS_INIT = `(() => {
     }
     return { selector, count: document.querySelectorAll(selector).length, first: out };
   };
+  // ResizeObserver: which elements are reported resized, by tag and first class (an element that resizes on every key is the source of a callback per key).
+  try {
+    const RO = window.ResizeObserver;
+    if (RO) window.ResizeObserver = class extends RO {
+      constructor(cb) {
+        super((entries, obs) => {
+          for (const e of entries) { const t = e.target; c.bump("ro", t.tagName.toLowerCase() + (typeof t.className === "string" && t.className.trim() ? "." + t.className.trim().split(/\\s+/)[0] : "")); }
+          return cb(entries, obs);
+        });
+      }
+    };
+  } catch {}
   const klass = (n) => {
     const el = n && n.nodeType === 1 ? n : n && n.parentElement;
     if (!el) return "(detached)";
@@ -117,7 +129,7 @@ export const CENSUS_INIT = `(() => {
 export function censusRows(raw, phase, { keys, panes }) {
   const groups = raw?.counts?.[phase] ?? {};
   const rows = [];
-  for (const group of ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style"]) {
+  for (const group of ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style", "ro"]) {
     for (const [key, count] of Object.entries(groups[group] ?? {})) {
       if (!(count > 0)) continue;
       const perKey = keys > 0 ? count / keys : 0;
@@ -143,7 +155,7 @@ export function summarizeCensus(raw, phase, { keys, panes, metrics }) {
     frames,
     top: rows.slice(0, 10).map((r) => ({ group: r.group, key: r.key, count: r.count, perKey: round(r.perKey), perKeyPane: round(r.perKeyPane), suspect: r.suspect })),
     suspects: rows.filter((r) => r.suspect).length,
-    notCounted: ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style"].filter((g) => !have.has(g)),
+    notCounted: ["solidRerun", "solidWrite", "raf", "ws", "read", "mut", "style", "ro"].filter((g) => !have.has(g)),
     perKey: metrics && keys > 0 ? { styleRecalcs: round(metrics.styleRecalcs / keys), layouts: round(metrics.layouts / keys) } : null,
     perFrame: frames > 0 ? { raf: round(rows.filter((r) => r.group === "raf").reduce((n, r) => n + r.count, 0) / frames) } : null,
     panesMutated: Object.entries(groupsOf(raw, phase).pane ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 8),
@@ -161,4 +173,23 @@ export function formatCensus(s) {
   if (s.notCounted.length) out.push(`  census: not counted (no hook in the page or the tree): ${s.notCounted.join(", ")}`);
   for (const r of s.top) out.push(`  census ${r.suspect ? "SUSPECT" : "       "} ${String(r.count).padStart(8)}  ${String(r.perKey).padStart(7)}/key  ${String(r.perKeyPane).padStart(7)}/key/pane  [${r.group}] ${r.key}`);
   return out;
+}
+
+/**
+ * The page's composited layers, from the DevTools LayerTree domain: `layers` is [{ width, height, reasons: [..], node: "div.class" }]. Every
+ * layer is paint work the compositor re-plans each frame (the trace's Layerize), so the count and what promotes them (a scroller, a mask, will-change,
+ * an animation) say where it comes from. Returns the layer count, the count by compositing reason, and the biggest layers by area.
+ */
+export function summarizeLayers(layers, top = 12) {
+  const byReason = {};
+  for (const l of layers) for (const r of l.reasons?.length ? l.reasons : ["(none reported)"]) byReason[r] = (byReason[r] ?? 0) + 1;
+  const area = (l) => (l.width ?? 0) * (l.height ?? 0);
+  const byNode = {};
+  for (const l of layers) byNode[l.node ?? "(no node)"] = (byNode[l.node ?? "(no node)"] ?? 0) + 1;
+  return {
+    count: layers.length,
+    byReason: Object.entries(byReason).sort((a, b) => b[1] - a[1]).slice(0, 12),
+    byNode: Object.entries(byNode).sort((a, b) => b[1] - a[1]).slice(0, top),
+    biggest: [...layers].sort((a, b) => area(b) - area(a)).slice(0, top).map((l) => ({ size: `${Math.round(l.width ?? 0)}x${Math.round(l.height ?? 0)}`, node: l.node ?? "(no node)", reasons: l.reasons ?? [] })),
+  };
 }

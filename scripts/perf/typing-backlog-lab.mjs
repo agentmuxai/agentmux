@@ -33,7 +33,7 @@ import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
 import { DEFAULT_KEYS_PER_SEC, typeAtRate, typeHeld } from "./type-into-pane.mjs";
-import { CENSUS_INIT, formatCensus, summarizeCensus } from "./rerun-census.mjs";
+import { CENSUS_INIT, formatCensus, summarizeCensus, summarizeLayers } from "./rerun-census.mjs";
 import { generateConversation } from "./memory-lab/lib/conversation.mjs";
 import { connect, installScript, layoutFor } from "./memory-lab/lib/driver.mjs";
 import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-click-lab.mjs";
@@ -298,6 +298,33 @@ export function topOf(map, n, by) {
   return [...map.entries()].map(([key, v]) => (typeof v === "number" ? { key, count: v } : { key, ...v, ms: Math.round(v.ms) })).sort((a, b) => (by(b) - by(a))).slice(0, n);
 }
 
+/** The page's composited layers right now (DevTools LayerTree): size, what promoted each, and its element. Empty when the browser does not answer. */
+async function layerInventory(d) {
+  const layers = await new Promise((resolve) => {
+    const done = (v) => { d.session.off("LayerTree.layerTreeDidChange", on); resolve(v); };
+    const on = (p) => { if (Array.isArray(p.layers)) done(p.layers); };
+    d.session.on("LayerTree.layerTreeDidChange", on);
+    d.session.send("LayerTree.enable").catch(() => done([]));
+    setTimeout(() => done([]), 8000);
+  });
+  const out = [];
+  for (const l of layers.slice(0, 600)) {
+    let reasons = [];
+    let node;
+    try { reasons = (await d.session.send("LayerTree.compositingReasons", { layerId: l.layerId })).compositingReasons ?? []; } catch {}
+    try {
+      if (l.backendNodeId) {
+        const n = (await d.session.send("DOM.describeNode", { backendNodeId: l.backendNodeId })).node;
+        const cls = (n.attributes ?? []).find((x, i, a) => a[i - 1] === "class");
+        node = n.nodeName.toLowerCase() + (cls ? "." + cls.trim().split(/s+/)[0] : "");
+      }
+    } catch {}
+    out.push({ width: l.width, height: l.height, reasons, node });
+  }
+  await d.session.send("LayerTree.disable").catch(() => {});
+  return out;
+}
+
 /** Records a DevTools trace of the timeline while `work` runs and returns `summarizeTrace` of it (events are summed as they arrive, not kept). */
 async function traceWhile(d, work, deep = false) {
   const events = [];
@@ -360,6 +387,7 @@ function parseArgs(argv) {
     idleAbortMs: Number(get("--idle-abort-ms", 5000)),
     traceVisible: argv.includes("--trace-visible"),
     noStream: argv.includes("--no-stream"),
+    layers: argv.includes("--layers"),
   };
 }
 
@@ -486,6 +514,12 @@ async function holdTrial(d, args, css = null) {
         await sleep(500);
       }
       console.log("  all panes idle for 10 s: typing starts");
+    }
+    if (args.layers) {
+      const inv = summarizeLayers(await layerInventory(d));
+      console.log(`  layers: ${inv.count} composited layers; by reason: ${inv.byReason.map(([r, n]) => `${r} ${n}`).join(", ")}`);
+      console.log(`  layers by element: ${inv.byNode.map(([k, n]) => `${k} ${n}`).join("; ")}`);
+      for (const b of inv.biggest) console.log(`    ${b.size}  ${b.node}  ${b.reasons.join(",")}`);
     }
     if (visible) {
       const out = { keys: {}, proof: {}, scripts: {} };

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
-import { CENSUS_INIT, censusRows, formatCensus, summarizeCensus } from "./rerun-census.mjs";
+import { CENSUS_INIT, censusRows, formatCensus, summarizeCensus, summarizeLayers } from "./rerun-census.mjs";
 import { withImport, withoutImport } from "./census/install.mjs";
 
 const raw = {
@@ -36,7 +36,7 @@ test("rows are ranked by count and a thing that ran more than once per key per p
 test("the summary keeps ten, says what was not counted, and gives the browser's counters per key", () => {
   const s = summarizeCensus(raw, "visible", { keys: 12000, panes: 6, metrics: { styleRecalcs: 24000, layouts: 6000 } });
   assert.equal(s.top.length, 6);
-  assert.deepEqual(s.notCounted, ["ws", "style"]);
+  assert.deepEqual(s.notCounted, ["ws", "style", "ro"]);
   assert.deepEqual(s.perKey, { styleRecalcs: 2, layouts: 0.5 });
   assert.equal(s.perFrame.raf, 2);
   assert.equal(s.panesMutated[0][0], "p1");
@@ -115,4 +115,19 @@ test("install puts the census import first, once, and takes it out again", () =>
   assert.equal(on, 'import "./lab-census";\n' + text);
   assert.equal(withImport(on), on);
   assert.equal(withoutImport(on), text);
+});
+
+test("the layer inventory counts layers, by what promoted them and by element, and lists the biggest", () => {
+  const layers = [
+    { width: 800, height: 600, reasons: ["scroller", "will-change:transform"], node: "div.agent-pane" },
+    { width: 100, height: 20, reasons: ["scroller"], node: "div.agent-pane" },
+    { width: 50, height: 50, reasons: [], node: undefined },
+  ];
+  const s = summarizeLayers(layers, 2);
+  assert.equal(s.count, 3);
+  assert.deepEqual(s.byReason[0], ["scroller", 2]);
+  assert.ok(s.byReason.some(([r]) => r === "(none reported)"));
+  assert.deepEqual(s.byNode[0], ["div.agent-pane", 2]);
+  assert.equal(s.biggest.length, 2);
+  assert.equal(s.biggest[0].size, "800x600");
 });
