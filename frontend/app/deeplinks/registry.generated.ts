@@ -581,7 +581,19 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                 "desktop"
             ],
             group: "views",
-            places: []
+            places: [
+                {
+                    id: "graph",
+                    labelKey: "deeplinks.places.drone.graph",
+                    segments: [
+                        "graph",
+                        {
+                            var: "drone",
+                            kind: "id"
+                        }
+                    ]
+                }
+            ]
         },
         {
             id: "toolchain",

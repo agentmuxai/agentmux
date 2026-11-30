@@ -2538,6 +2538,7 @@
     "deeplinks.places.vault.entry": "Entry",
     "deeplinks.places.vault.request": "Request",
     "deeplinks.places.vault.waiting": "Waiting for you",
+    "deeplinks.places.drone.graph": "Graph",
     "deeplinks.places.connectors.accounts": "Accounts",
     "deeplinks.places.connectors.mcp": "MCP servers",
     "deeplinks.places.connectors.remotes": "Remotes",

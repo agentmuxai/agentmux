@@ -294,7 +294,9 @@
             ]
         },
         { "id": "atlas", "label": "deeplinks.views.atlas", "icon": "map", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
-        { "id": "drone", "label": "deeplinks.views.drone", "icon": "diagram-project", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
+        { "id": "drone", "label": "deeplinks.views.drone", "icon": "diagram-project", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [
+            { "id": "graph", "label": "deeplinks.places.drone.graph", "segments": ["graph", { "var": "drone", "kind": "id" }] }
+        ] },
         { "id": "toolchain", "label": "deeplinks.views.toolchain", "icon": "wrench", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
         { "id": "tower", "label": "deeplinks.views.tower", "icon": "tower-observation", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
         { "id": "help", "label": "deeplinks.views.help", "icon": "circle-question", "build": 1, "effect": "none", "sensitivity": "public", "agent": "yes", "surfaces": ["desktop"], "group": "views", "places": [] },
