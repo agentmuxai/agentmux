@@ -19,9 +19,11 @@
 @use "../mixins.scss";
 
 .status-bar {
-    // One row at any width or zoom. When the left and right groups can't share it, the bar
-    // sheds its lowest-priority items (element/width-fit.ts sets `data-fit`; the tier rules are
-    // at the end of this block) instead of wrapping onto a second row.
+    // One row while the left and right groups can share it. When they can't, the bar goes onto rows
+    // (element/width-fit.ts sets `data-fit`, "rows" first) and wraps between its items, up to three rows; only
+    // a bar still too tall after that sheds its lowest-priority items (the tier rules are further down). The
+    // bar is latched: it stays on rows until the window's width or the chrome zoom changes, so a value whose
+    // length changes right at the border cannot flip it between one row and two.
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
@@ -75,6 +77,27 @@
         flex: 0 1 auto;
         min-height: 22px;
         margin-left: auto;
+    }
+
+    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The groups wrap between their items (each
+    // item stays on one line, `white-space: nowrap` above and on `.status-bar-item`), the right group goes under
+    // the left when they can't share a row, and the bar's height is capped at three rows: more is `barOverrun`.
+    &[data-fit] {
+        flex-wrap: wrap;
+        max-height: calc(3 * 22px + 4px);
+
+        .status-bar-left,
+        .status-bar-right {
+            flex-wrap: wrap;
+        }
+
+        .status-bar-right {
+            justify-content: flex-end;
+        }
+
+        .status-bar-center {
+            display: none;
+        }
     }
 
     // An item and the separator before it, shown or hidden together.
