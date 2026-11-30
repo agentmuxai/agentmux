@@ -279,7 +279,7 @@ pub(crate) fn guard(req: &OpenLinkRequest, who: &CallerFacts, pane_tab: impl Fn(
     let (target, note) = resolve_target(req.target.as_deref(), who, pane_tab)?;
     check_path(&mut link)?;
     check_rate(&who.agent_id)?;
-    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref());
+    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref(), link.host.as_deref());
     Ok((link, target, note))
 }
 
