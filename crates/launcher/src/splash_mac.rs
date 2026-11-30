@@ -481,6 +481,10 @@ unsafe extern "C" fn open_urls(_self: id, _cmd: SEL, _app: id, urls: id) {
             continue;
         }
         let link = std::ffi::CStr::from_ptr(raw).to_string_lossy().into_owned();
+        if !crate::launch_link::is_link(link.trim()) {
+            crate::log("open-urls: not an agentmux:// link (or too long), left");
+            continue;
+        }
         match crate::launch_link::from_os(&link) {
             Some(link) => forward_link(link),
             // The link itself is never logged: it can name a private place.
