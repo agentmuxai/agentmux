@@ -1,0 +1,142 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::HashMap;
+use std::io::Cursor;
+
+use serde_json::json;
+
+use super::build::{build, Inputs, Options};
+use super::definition::PortableDefinition;
+use super::{ArchiveReader, Limits, SignatureState};
+use crate::backend::agent_session::OUTPUT_FILE;
+use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+use crate::backend::storage::store::Store;
+use crate::backend::storage::AgentDefinition;
+
+const KEY: &str = "ghp_a1B2c3D4e5F6g7H8i9J0";
+
+fn put(fs: &FileStore, zone: &str, name: &str, body: &str) {
+    let meta: FileMeta = HashMap::new();
+    fs.make_file(zone, name, meta, FileOpts::default()).unwrap();
+    fs.write_file(zone, name, body.as_bytes()).unwrap();
+}
+
+fn line(kind: &str, text: &str) -> String {
+    json!({ "type": kind, "session_id": "s", "message": { "id": "m", "role": kind, "content": if kind == "user" { json!(text) } else { json!([{ "type": "text", "text": text }]) } } }).to_string()
+}
+
+fn signer(bytes: &[u8]) -> Option<([u8; 32], [u8; 64])> {
+    let key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+    Some((key.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&key, bytes).to_bytes()))
+}
+
+struct World {
+    mstore: Store,
+    id_store: Store,
+    transcripts: FileStore,
+    def: AgentDefinition,
+    _dir: tempfile::TempDir,
+}
+
+fn world() -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let mstore = Store::open_in_memory().unwrap();
+    let id_store = Store::open_in_memory().unwrap();
+    let mut def: AgentDefinition = serde_json::from_value(json!({
+        "id": "agent-tester-1", "name": "Tester", "icon": "tools", "provider": "claude", "description": "tests the archive", "created_at": 1,
+        "working_directory": dir.path().to_string_lossy(),
+        // None of these may reach the archive.
+        "shell": "powershell", "provider_flags": "--dangerously-skip-permissions", "environment": "SECRET_MODE=1", "accounts": "[\"acct\"]",
+    }))
+    .unwrap();
+    mstore.agent_def_insert(&mut def).unwrap();
+    let transcripts = FileStore::open_in_memory().unwrap();
+    World { mstore, id_store, transcripts, def, _dir: dir }
+}
+
+fn opts(history: bool, scrub_shape: bool) -> Options {
+    Options { memory: true, history, scrub_shape, app_version: "0.60.48".into(), instance_id: "inst".into(), host_hint: "narko".into() }
+}
+
+fn read_all(bytes: Vec<u8>) -> (ArchiveReader<Cursor<Vec<u8>>>, Vec<String>) {
+    let mut r = ArchiveReader::open(Cursor::new(bytes), Limits::default()).unwrap();
+    r.verify_all().unwrap();
+    let paths = r.manifest().parts.iter().map(|p| p.path.clone()).collect();
+    (r, paths)
+}
+
+#[test]
+fn an_agent_is_written_with_its_definition_memory_and_conversation_and_read_back() {
+    let w = world();
+    let id = w.def.id.clone();
+    w.id_store.agent_native_memory_upsert(&id, "notes.md", "remember the plan", None, "", 17, 1).unwrap();
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &format!("{}\n{}\n", line("user", "fix the build"), line("assistant", "on it")));
+    put(&w.transcripts, &format!("agent:{id}:archive:100"), OUTPUT_FILE, &format!("{}\n", line("user", "an older session")));
+
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let (report, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, true), Limits::default(), Some(&signer)).unwrap();
+    assert_eq!((report.memory_files, report.sessions), (1, 2), "{:?}", report.warnings);
+
+    let (mut r, paths) = read_all(out.into_inner());
+    for want in ["agent.json", "memory/notes.md", "history/current.jsonl", "history/archive-100.jsonl", "history/transcript.md"] {
+        assert!(paths.iter().any(|p| p == want), "{want} in {paths:?}");
+    }
+    assert!(matches!(r.signature(), SignatureState::Valid { .. }));
+    assert_eq!(r.manifest().agent.uid, id);
+
+    let parsed = PortableDefinition::parse(&r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+    assert_eq!(parsed.definition.uid, id);
+    assert_eq!(parsed.definition.harness, "claude");
+    assert!(parsed.dropped.is_empty(), "the writer only writes allowlisted keys: {:?}", parsed.dropped);
+    let json = String::from_utf8(r.read_part_bytes("agent.json", 1 << 20).unwrap()).unwrap();
+    for never in ["powershell", "dangerously", "SECRET_MODE", "acct"] {
+        assert!(!json.contains(never), "{never} is not carried: {json}");
+    }
+
+    assert_eq!(r.read_part_bytes("memory/notes.md", 1 << 20).unwrap(), b"remember the plan");
+    let md = String::from_utf8(r.read_part_bytes("history/transcript.md", 1 << 20).unwrap()).unwrap();
+    assert!(md.contains("fix the build") && md.contains("on it") && md.contains("an older session"), "{md}");
+    assert!(md.find("an older session").unwrap() < md.find("fix the build").unwrap(), "oldest first: {md}");
+}
+
+#[test]
+fn a_value_srv_holds_secret_and_a_key_shape_are_withheld_from_every_part() {
+    let w = world();
+    let id = w.def.id.clone();
+    let held = "archive-canary-5512-QwErTy";
+    crate::backend::transcript::withhold::register(held);
+    w.id_store.agent_native_memory_upsert(&id, "keys.md", &format!("token {KEY} and {held}"), None, "", 40, 1).unwrap();
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &format!("{}\n", line("user", &format!("use {KEY} and {held}"))));
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, true), Limits::default(), None).unwrap();
+    let (mut r, paths) = read_all(out.into_inner());
+    for path in &paths {
+        let text = String::from_utf8_lossy(&r.read_part_bytes(path, 1 << 20).unwrap()).to_string();
+        assert!(!text.contains(held) && !text.contains(KEY), "{path}: {text}");
+    }
+
+    // A move would not run the shape pass: the key shape stays, the held value still does not.
+    let (_, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(true, false), Limits::default(), None).unwrap();
+    let (mut r, _) = read_all(out.into_inner());
+    let text = String::from_utf8_lossy(&r.read_part_bytes("history/current.jsonl", 1 << 20).unwrap()).to_string();
+    assert!(text.contains(KEY) && !text.contains(held), "{text}");
+}
+
+#[test]
+fn history_off_leaves_the_conversation_out_and_an_agent_without_one_still_exports() {
+    let w = world();
+    let id = w.def.id.clone();
+    put(&w.transcripts, &format!("agent:{id}:current"), OUTPUT_FILE, &format!("{}\n", line("user", "hello")));
+    let inputs = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: Some(&w.transcripts) };
+    let (report, out) = build(Cursor::new(Vec::new()), &w.def, &inputs, &opts(false, true), Limits::default(), None).unwrap();
+    assert_eq!(report.sessions, 0);
+    let (r, paths) = read_all(out.into_inner());
+    assert_eq!(paths, ["agent.json"]);
+    assert_eq!(r.signature(), &SignatureState::Unsigned);
+
+    let bare = Inputs { mstore: &w.mstore, id_store: &w.id_store, transcripts: None };
+    let (report, _) = build(Cursor::new(Vec::new()), &w.def, &bare, &opts(true, true), Limits::default(), None).unwrap();
+    assert!(report.warnings.iter().any(|w| w.contains("no history store")), "{:?}", report.warnings);
+}
