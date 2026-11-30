@@ -771,6 +771,19 @@ pub fn hold_after_handover(uid: &str, to: &str) {
         .insert(uid.to_string(), (std::time::Instant::now() + HANDOVER_HOLD, to.to_string()));
 }
 
+/// The refusal for an agent whose shared record says it was handed to another computer (spec: move an agent): it names
+/// where it went and the way back. It is persistent, unlike [`hold_after_handover`]'s short hold, and it holds on every
+/// instance that shares the record.
+pub fn handed_over_refusal(agent: &str, mark: &crate::registry::Handover) -> String {
+    let agent = if agent.is_empty() { "This agent" } else { agent };
+    let to = if mark.to.is_empty() { "another computer".to_string() } else { mark.to.clone() };
+    if mark.state == crate::registry::Handover::MOVED {
+        format!("{agent} moved to {to} and lives there now. It does not start here. To have it here again, bring it back with Agents bring_back (it asks {to} first).")
+    } else {
+        format!("{agent} is being moved to {to} and is stopped here until that finishes. To cancel the move and start it here, use Agents bring_back.")
+    }
+}
+
 /// Drop any handover hold on `uid` — the user is taking it back.
 pub fn clear_handover_hold(uid: &str) {
     HANDOVER_HOLDS.lock().unwrap_or_else(|e| e.into_inner()).remove(uid);

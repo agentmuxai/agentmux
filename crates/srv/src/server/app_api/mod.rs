@@ -58,6 +58,7 @@ pub(crate) mod agent_migrate_ids;
 pub(crate) mod agent_rotate_token;
 pub(crate) mod agent_seats;
 pub(crate) mod agent_export;
+pub(crate) mod agent_handover;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;

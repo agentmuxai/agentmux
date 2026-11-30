@@ -361,6 +361,7 @@ fn read_user_definitions(db: &Path) -> Result<Vec<(DefinitionRecord, i64)>, rusq
                 use_ambient_login: row.get(25)?,
                 former_slugs: Vec::new(),
                 seat: None,
+                handover: None,
                 content: Vec::new(),
                 skills: Vec::new(),
             })

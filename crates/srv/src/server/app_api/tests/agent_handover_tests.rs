@@ -1,0 +1,127 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The hand-over state through the handlers: a move by file (`Agents export` with `hand_over`) marks the agent,
+//! `Agents move_status` reads the mark and `Agents bring_back` clears it, for the agent itself or its leader only.
+
+use super::*;
+use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::AgentDefinition;
+use crate::registry::{AgentSeat, DefinitionStore, Handover};
+use crate::server::app_api::agent_export::{handle_agent_export, ExportRequest};
+use crate::server::tests::test_state;
+use std::sync::Arc;
+
+fn seated_state() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+fn agent(state: &AppState, name: &str, workdir: &std::path::Path) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, name, "claude", "host", 1, "");
+    def.working_directory = workdir.to_string_lossy().to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+async fn read(resp: Response) -> (StatusCode, Value) {
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn who(d: &AgentDefinition) -> Option<Extension<Caller>> {
+    Some(Extension(Caller::Agent { uid: d.id.clone() }))
+}
+
+async fn export(state: &AppState, by: &AgentDefinition, body: Value) -> (StatusCode, Value) {
+    let req: ExportRequest = serde_json::from_value(body).unwrap();
+    read(handle_agent_export(State(state.clone()), who(by), Json(req)).await).await
+}
+
+async fn bring_back(state: &AppState, by: &AgentDefinition, body: Value) -> (StatusCode, Value) {
+    let req: HandoverRequest = serde_json::from_value(body).unwrap();
+    read(handle_agent_bring_back(State(state.clone()), who(by), Json(req)).await).await
+}
+
+async fn status(state: &AppState, by: &AgentDefinition, body: Value) -> (StatusCode, Value) {
+    let req: HandoverRequest = serde_json::from_value(body).unwrap();
+    read(handle_agent_move_status(State(state.clone()), who(by), Json(req)).await).await
+}
+
+#[tokio::test]
+async fn a_move_by_file_marks_the_agent_and_bring_back_by_its_leader_clears_it() {
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+
+    let (code, body) = status(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!((code, body["handed_over"].as_bool()), (StatusCode::OK, Some(false)), "{body}");
+
+    // An export that does not ask to hand over leaves the agent where it is.
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!((code, body["handed_over"].as_bool()), (StatusCode::OK, Some(false)), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id), None);
+
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true })).await;
+    assert_eq!(code, StatusCode::OK, "{body}");
+    assert_eq!(body["handed_over"], json!(true));
+    let mark = state.mstore.agent_handover_get(&worker.id).expect("the agent is marked");
+    assert_eq!((mark.state.as_str(), mark.to.as_str()), ("handed_over", "a file"));
+    assert_eq!(mark.manifest_hash.len(), 64, "the mark names the manifest that was saved");
+
+    let (code, body) = status(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!((code, body["handed_over"].as_bool(), body["mark"]["to"].as_str()), (StatusCode::OK, Some(true), Some("a file")), "{body}");
+
+    let (code, body) = bring_back(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id), None);
+
+    let (code, body) = bring_back(&state, &lead, json!({ "agent": worker.slug })).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(false)), "a second bring_back has nothing to do: {body}");
+}
+
+#[tokio::test]
+async fn only_the_agent_itself_or_its_leader_may_bring_back_or_ask_where_it_stands() {
+    let (state, _keep) = seated_state();
+    let (w_a, w_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let me = agent(&state, "Me", w_a.path());
+    let stranger = agent(&state, "Stranger", w_b.path());
+    let mark = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&mark)).unwrap();
+
+    let (code, body) = bring_back(&state, &stranger, json!({ "agent": me.slug })).await;
+    assert_eq!(code, StatusCode::FORBIDDEN, "{body}");
+    let (code, _) = status(&state, &stranger, json!({ "agent": me.slug })).await;
+    assert_eq!(code, StatusCode::FORBIDDEN);
+    assert!(state.mstore.agent_handover_get(&me.id).is_some(), "a refused call clears nothing");
+
+    // The agent itself, with no name given.
+    let (code, body) = status(&state, &me, json!({})).await;
+    assert_eq!((code, body["handed_over"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+}
+
+#[tokio::test]
+async fn an_agent_that_moved_is_brought_back_only_on_force() {
+    let (state, _keep) = seated_state();
+    let w = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Gone", w.path());
+    let moved = Handover { state: "moved".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    state.mstore.agent_handover_set(&me.id, Some(&moved)).unwrap();
+
+    let (code, body) = bring_back(&state, &me, json!({})).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("force: true"), "{body}");
+    assert!(state.mstore.agent_handover_get(&me.id).is_some());
+
+    let (code, body) = bring_back(&state, &me, json!({ "force": true })).await;
+    assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&me.id), None);
+}

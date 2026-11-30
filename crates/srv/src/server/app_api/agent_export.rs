@@ -46,6 +46,10 @@ pub(crate) struct ExportRequest {
     /// Where to write it, under the caller's working folder (default: `exports/<slug>-<time>.abf` there).
     #[serde(default)]
     to: Option<String>,
+    /// A move by file: stop the agent here and mark it handed over once the file is written, so it starts nowhere here
+    /// until `Agents bring_back` (the file is then imported on the other computer, as a move).
+    #[serde(default)]
+    hand_over: bool,
 }
 
 pub(crate) async fn handle_agent_export(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<ExportRequest>) -> Response {
@@ -112,6 +116,9 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
         ));
     }
 
+    if req.hand_over {
+        quiesce(state, actor, &target).await?;
+    }
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
     let file = resolve_output(&base, req.to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
@@ -124,6 +131,7 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
     let out_path = file.clone();
+    let build_target = target.clone();
     let (report, bytes) = tokio::task::spawn_blocking(move || -> Result<_, String> {
         let handle = std::fs::OpenOptions::new().write(true).create_new(true).open(&out_path).map_err(|e| format!("cannot create {}: {e}", out_path.display()))?;
         let inputs = Inputs { mstore: &mstore, id_store: &id_store, transcripts: transcripts.as_deref() };
@@ -133,7 +141,7 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
             Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()))
         };
         let signer: Option<&dyn Fn(&[u8]) -> Option<([u8; 32], [u8; 64])>> = Some(&sign);
-        let built = build::build(BufWriter::new(handle), &target, &inputs, &opts, Limits::default(), signer);
+        let built = build::build(BufWriter::new(handle), &build_target, &inputs, &opts, Limits::default(), signer);
         match built {
             Ok((report, out)) => {
                 let file = out.into_inner().map_err(|e| e.to_string())?;
@@ -152,7 +160,15 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
     .map_err(internal)?;
 
     let signed = report.manifest.signature.is_some();
+    let handed_over = if req.hand_over {
+        let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
+        super::agent_handover::mark_handed_over(state, &target, "a file", &hash).map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
+        true
+    } else {
+        false
+    };
     Ok(json!({
+        "handed_over": handed_over,
         "path": file.to_string_lossy().replace('\\', "/"),
         "bytes": bytes,
         "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
@@ -164,6 +180,22 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
         "warnings": report.warnings,
         "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
     }))
+}
+
+/// A move by file stops the agent through the normal stop path first, so nothing writes to its conversation after the
+/// file is made. An agent that exports itself keeps running until its own turn ends: the mark keeps it from starting again.
+async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
+    if target.id == actor.uid() {
+        return Ok(());
+    }
+    let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
+    if stopped.get("pending").is_some_and(|p| !p.is_null()) {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
+        ));
+    }
+    Ok(())
 }
 
 fn parse_include(include: Option<&[String]>) -> Result<(bool, bool), Refusal> {
