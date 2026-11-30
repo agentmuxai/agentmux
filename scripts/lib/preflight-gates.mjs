@@ -92,6 +92,7 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/vite-port.test.sh",
         "scripts/dev-vite.test.sh",
         "scripts/linux-package-deps.test.sh",
+        "scripts/install-linux-desktop.test.sh",
         "scripts/prune-dev-builds.test.sh",
         "scripts/ensure-ninja.test.sh",
         "scripts/cef-build/verify-cef-runtime-windows.test.sh",

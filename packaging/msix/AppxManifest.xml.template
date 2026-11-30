@@ -10,6 +10,7 @@
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
   IgnorableNamespaces="rescap">
 
@@ -62,6 +63,14 @@
         <desktop:Extension Category="windows.startupTask" Executable="agentmux.exe" EntryPoint="Windows.FullTrustApplication">
           <desktop:StartupTask TaskId="AgentMuxStartup" Enabled="false" DisplayName="AgentMux" />
         </desktop:Extension>
+        <!-- agentmux:// links open in AgentMux (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18). The link
+             goes after the double-dash separator, as in the installer (packaging/windows/agentmux.iss): the launcher
+             reads nothing after it but the link (crates/launcher/src/launch_link.rs). -->
+        <uap3:Extension Category="windows.protocol">
+          <uap3:Protocol Name="agentmux" Parameters="-- &quot;%1&quot;">
+            <uap:DisplayName>AgentMux link</uap:DisplayName>
+          </uap3:Protocol>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

@@ -10,6 +10,10 @@
 //!   launcher restarts later does not open it again.
 //!
 //! The host passes it to srv, whose guard decides what a link from another program may show.
+//!
+//! The operating system's registrations put the link after `--` (`agentmux.exe -- "%1"` on Windows, `-- %u` in the
+//! Linux desktop entry): nothing after it is ever read as the launcher's own flag or passed on, so a link that carries
+//! a quote (Windows quotes `%1` but doesn't escape one inside it) can't add a flag such as `--verify-update`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -28,10 +32,23 @@ pub(crate) fn is_link(arg: &str) -> bool {
     arg.get(..11).is_some_and(|s| s.eq_ignore_ascii_case("agentmux://")) && arg.len() <= MAX_LINK && !arg.chars().any(char::is_control)
 }
 
-/// `args` without the deep link, and the link (the first one; the operating system passes one).
+/// Ends the launcher's own arguments; what follows is a link the operating system passes, and only that.
+const SEPARATOR: &str = "--";
+
+/// This process's arguments up to `--` (the program's name first): the only ones its own flags are read from.
+pub(crate) fn own_args() -> Vec<String> {
+    before_separator(std::env::args().collect())
+}
+
+fn before_separator(args: Vec<String>) -> Vec<String> {
+    args.into_iter().take_while(|a| a != SEPARATOR).collect()
+}
+
+/// `args` without the deep link and without anything after `--`, and the link (the first one, before or after `--`;
+/// the operating system passes one).
 pub(crate) fn split(args: Vec<String>) -> (Vec<String>, Option<String>) {
     let link = args.iter().find(|a| is_link(a)).cloned();
-    (args.into_iter().filter(|a| !is_link(a)).collect(), link)
+    (before_separator(args).into_iter().filter(|a| !is_link(a)).collect(), link)
 }
 
 /// `args` without the deep link, which is kept for [`link`]: it is handed over on its own, never passed on as an
@@ -75,6 +92,17 @@ mod tests {
         assert_eq!(link.as_deref(), Some("agentmux://settings/recording"));
         let (rest, link) = split(args(&["--x"]));
         assert_eq!((rest, link), (args(&["--x"]), None));
+    }
+
+    #[test]
+    fn nothing_after_the_separator_is_an_argument_but_the_link() {
+        // `agentmux.exe -- "%1"` with a link that closes the quote: Windows splits the rest into arguments.
+        let (rest, link) = split(args(&["--background", "--", "agentmux://help", "--verify-update", "1.0.0", "C:/x", "f"]));
+        assert_eq!(rest, args(&["--background"]));
+        assert_eq!(link.as_deref(), Some("agentmux://help"));
+        let (rest, link) = split(args(&["--", "--verify-update", "1.0.0"]));
+        assert_eq!((rest, link), (vec![], None));
+        assert_eq!(before_separator(args(&["agentmux", "--", "agentmux://x", "--background"])), args(&["agentmux"]));
     }
 
     #[test]

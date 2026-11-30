@@ -112,6 +112,10 @@ sed -i 's|^Exec=.*|Exec=/usr/bin/agentmux %F|' "$PKGROOT/usr/share/applications/
 # (RELEASE_CHANNEL=stable) actually bakes "stable".
 BUILD_CHANNEL="${AGENTMUX_BUILD_CHANNEL_DEFAULT:-stable}"
 sed -i "s|__WMCLASS__|agentmux-${BUILD_CHANNEL}-${VERSION}|" "$PKGROOT/usr/share/applications/agentmux.desktop"
+# agentmux:// links (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18): a hidden entry that declares the
+# scheme, the link after "--" (the launcher reads nothing after it but the link). The system's desktop database
+# trigger picks it up.
+sed 's|__EXEC__|/usr/bin/agentmux|' assets/linux/agentmux-links.desktop > "$PKGROOT/usr/share/applications/agentmux-links.desktop"
 
 for size in 16 32 48 64 128 256 512; do
     src="assets/linux/icons/hicolor/${size}x${size}/apps/agentmux.png"

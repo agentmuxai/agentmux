@@ -231,7 +231,7 @@ pub(crate) async fn run_windows(
                 "pipe bind failed (already_running={}): {} pipe={}",
                 already_running, e, pipe_path
             ));
-            if already_running && !crate::autostart::second_instance_opens_window(&std::env::args().collect::<Vec<_>>()) {
+            if already_running && !crate::autostart::second_instance_opens_window(&crate::launch_link::own_args()) {
                 // A login entry fired while AgentMux is already running: it is
                 // up, which is all a login start asks for. No window
                 // (SPEC_START_WITH_OS_2026_09_25.md §3.6).
