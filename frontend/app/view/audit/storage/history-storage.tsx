@@ -85,7 +85,7 @@ export const HistoryStorage = (props: { visible: boolean }): JSX.Element => {
                         <KindsTable usage={u()} />
                         <Show when={problemText(u().problem)}>
                             {(text) => (
-                                <div class="warden-manager-dim" role="note" data-problem={u().problem?.key}>
+                                <div class="warden-history-problem" role="note" data-problem={u().problem?.key}>
                                     {text()}
                                 </div>
                             )}

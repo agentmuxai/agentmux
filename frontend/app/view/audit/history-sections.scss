@@ -124,6 +124,14 @@ tr[data-deleted] td {
 .warden-history-share-fill {
     @include popoverFrame.readout-bar-fill;
     background: var(--accent-color);
+    // A small kind (a few jekts in a large store) still shows as a bar, not as nothing.
+    min-width: 2px;
+}
+
+// What a person can act on (compression held off by a running build): the warning colour, as in the status-bar panel.
+.warden-history-problem {
+    color: var(--warning-text-color);
+    overflow-wrap: anywhere;
 }
 
 .warden-history-retention {

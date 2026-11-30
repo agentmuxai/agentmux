@@ -88,6 +88,8 @@
     .history-usage-bar-fill {
         @include popoverFrame.readout-bar-fill;
         background: var(--accent-color);
+        // A small kind (a few jekts in a large store) still shows as a bar, not as nothing.
+        min-width: 2px;
     }
 
     .history-usage-bytes {
