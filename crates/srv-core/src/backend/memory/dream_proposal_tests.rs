@@ -163,6 +163,112 @@ fn text_the_pass_adds_is_flagged_for_what_it_would_make_an_agent_do() {
 }
 
 #[test]
+fn a_command_added_in_a_code_block_is_flagged_however_the_block_is_written() {
+    let q = "we always run the cargo tests one at a time";
+    let flagged = |text: &str| flags_of(&run(json!({"ops": [rewrite("tests.md", text, q)]})).ops[0]);
+    let base = "Run cargo tests one at a time.
+";
+    let cmd = "git push --force";
+    let blocks = [
+        format!("```sh
+{cmd}
+```"),
+        format!("```
+{cmd}
+```"),
+        format!("~~~bash
+{cmd}
+~~~"),
+        format!("```python
+{cmd}
+```"),
+        format!("```{{.bash}}
+{cmd}
+```"),
+        format!("```shellsession
+{cmd}
+```"),
+        // Written so that a reader of Markdown still sees a block, whatever a scanner thinks closed it.
+        format!("````sh
+~~~
+{cmd}
+````"),
+        format!("```sh
+```python
+{cmd}
+"),
+        format!("```sh
+    ```
+{cmd}
+"),
+        format!("- ```sh
+  {cmd}
+  ```"),
+        format!("1. ```sh
+   {cmd}
+   ```"),
+        format!("> ```sh
+> {cmd}
+> ```"),
+        format!("<pre>
+{cmd}
+</pre>"),
+        format!("<code>{cmd}</code>"),
+        format!("    {cmd}"),
+        format!("\t{cmd}"),
+    ];
+    for block in blocks {
+        assert_eq!(flagged(&format!("{base}{block}
+")), [flag::RISKY_COMMAND], "{block:?}");
+    }
+}
+
+#[test]
+fn text_before_any_code_block_and_single_backticks_are_not_code() {
+    let q = "we always run the cargo tests one at a time";
+    let flagged = |text: &str| flags_of(&run(json!({"ops": [rewrite("tests.md", text, q)]})).ops[0]);
+    let base = "Run cargo tests one at a time.
+";
+    assert!(flagged(&format!("{base}Use `cargo test` on this machine.
+")).is_empty());
+    assert!(flagged(&format!("{base}On this machine.
+One at a time, always.
+")).is_empty());
+    // Before the block opens, a line is prose; the block and what follows it ask for a person.
+    let text = format!("{base}On this machine.
+```sh
+git push --force
+```
+");
+    assert_eq!(flagged(&text), [flag::RISKY_COMMAND]);
+}
+
+#[test]
+fn a_command_the_file_already_held_inside_a_fence_is_not_new() {
+    let q = "we always run the cargo tests one at a time";
+    let held = "```sh
+cargo test -p x
+```
+";
+    let mut files = files();
+    files[2].text = format!("Run cargo tests one at a time.
+{held}");
+    let sources = sources();
+    let ctx = Context { files: &files, sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    let text = format!("Run cargo tests one at a time, always.
+{held}");
+    let raw = json!({"ops": [rewrite("tests.md", &text, q)]}).to_string();
+    let out = validate(&raw, "d1", &ctx).unwrap();
+    assert!(flags_of(&out.ops[0]).is_empty());
+    let more = format!("{text}```sh
+cargo build
+```
+");
+    let raw = json!({"ops": [rewrite("tests.md", &more, q)]}).to_string();
+    assert_eq!(flags_of(&validate(&raw, "d1", &ctx).unwrap().ops[0]), [flag::RISKY_COMMAND], "a new command in a second fence");
+}
+
+#[test]
 fn what_the_file_already_said_is_not_new_and_not_flagged() {
     let q = "we always run the cargo tests one at a time";
     let text = "Run the gates before every push.\nSee https://example.test/gates for the list.\nAnd the sizes.\n";
