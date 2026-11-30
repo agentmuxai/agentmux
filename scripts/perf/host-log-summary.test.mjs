@@ -13,6 +13,7 @@ import {
     newBucket,
     percentile,
     slowestScript,
+    splitFrameNotes,
     stat,
     summarize,
     versionOf,
@@ -115,5 +116,18 @@ describe("host-log-summary", () => {
         const bucket = newBucket();
         bucket.values.set("flush.ms", list);
         expect(stat(bucket, "flush.ms")).toBe("300000/284999/299999");
+    });
+    it("takes the page-state and not-logged notes off a long-frame line before it names the slowest script", () => {
+        const notes = " [window not focused] (+3 long frames not logged)";
+        expect(splitFrameNotes("scripts 90ms; 90ms event-listener onclick W @ web.js:12251" + notes)).toEqual({
+            body: "scripts 90ms; 90ms event-listener onclick W @ web.js:12251",
+            notLogged: 3,
+            state: "window not focused",
+        });
+        expect(splitFrameNotes("scripts 9ms; 9ms a b @ c.js:1 [page hidden]").state).toBe("page hidden");
+        expect(splitFrameNotes("scripts 9ms; 9ms a b @ c.js:1")).toEqual({ body: "scripts 9ms; 9ms a b @ c.js:1", notLogged: 0, state: "" });
+        const one = " scripts 300ms; 300ms event-listener onclick W @ web.js:12251 (forced layout 250ms)";
+        expect(slowestScript(one + notes)).toBe("event-listener onclick W @ web.js");
+        expect(slowestScript(one)).toBe("event-listener onclick W @ web.js");
     });
 });
