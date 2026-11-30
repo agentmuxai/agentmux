@@ -90,10 +90,14 @@ pub(crate) async fn close_due(state: &AppState) {
 /// The sessions the last run left close: a session is not restored.
 pub(crate) fn close_left_by_the_last_run(state: &AppState) {
     let state = state.clone();
+    // The ones left now: a session an agent opens while srv is starting is this run's, and stays.
+    let left = background_sessions();
     tokio::spawn(async move {
         tokio::time::sleep(RESTART_CLOSE_DELAY).await;
-        for s in background_sessions() {
-            close_one(&state, &s, "the app restarted").await;
+        for s in left {
+            if crate::server::pane_openers::is_background(&s.pane) {
+                close_one(&state, &s, "the app restarted").await;
+            }
         }
     });
 }
