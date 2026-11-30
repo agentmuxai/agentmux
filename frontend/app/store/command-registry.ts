@@ -6,6 +6,7 @@
 
 import { atoms, getApi } from "@/app/store/global";
 import { togglePin } from "@/app/store/pin-actions";
+import { focusedPaneBlockId } from "@/app/store/pin-focus";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
@@ -462,7 +463,7 @@ function registerPaneCommands(): void {
         icon: "thumbtack",
         // Keeps the focused pane on screen in every tab of the window, or leaves it in the tab that is showing.
         execute: () => {
-            const blockId = getLayoutModelForStaticTab().focusedNode?.()?.data?.blockId;
+            const blockId = focusedPaneBlockId();
             if (blockId) void togglePin(blockId);
         },
     });
