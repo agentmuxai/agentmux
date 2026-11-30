@@ -55,17 +55,15 @@ const StoreLists = (props: { usage: HistoryUsage }): JSX.Element => {
                 <div class="history-usage-list" role="group" aria-label={t("historyUsage.notInTotal")}>
                     <For each={groups().outside}>
                         {(s) => (
-                            <div class="history-usage-row" data-store={s.key}>
+                            <div class="history-usage-row history-usage-row-outside" data-store={s.key}>
                                 <span class="history-usage-label">{s.label}</span>
-                                <span class="history-usage-bar" aria-hidden="true" />
                                 <span class="history-usage-bytes">{formatBytes(s.bytes)}</span>
                             </div>
                         )}
                     </For>
                     <Show when={(props.usage.reclaimable_bytes ?? 0) > 0}>
-                        <div class="history-usage-row" data-store="reclaimable">
+                        <div class="history-usage-row history-usage-row-outside" data-store="reclaimable">
                             <span class="history-usage-label">{t("historyUsage.reclaimable")}</span>
-                            <span class="history-usage-bar" aria-hidden="true" />
                             <span class="history-usage-bytes">{formatBytes(props.usage.reclaimable_bytes)}</span>
                         </div>
                     </Show>

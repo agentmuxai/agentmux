@@ -888,7 +888,7 @@
     "zoom.part.fileTree": "File tree",
     "zoom.part.places": "Places",
     "zoom.part.files": "Files",
-    "historyUsage.reclaimable": "Free space in the history file, reclaimable",
+    "historyUsage.reclaimable": "Reclaimable free space",
     "historyUsage.notInTotal": "Not in the total",
     "historyUsage.indicatorAria": "Compacted conversation history on this machine, click for details",
     "historyUsage.indicatorTip": "Compacted conversation history on this machine",

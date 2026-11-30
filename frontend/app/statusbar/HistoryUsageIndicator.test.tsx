@@ -107,6 +107,7 @@ describe("HistoryUsageIndicator", () => {
         expect(dialog.querySelector('[data-group="not-in-total"]')).toHaveTextContent("Not in the total");
         expect(outside.querySelector('[data-store="provider-files"]')).toHaveTextContent("2.0 GB");
         expect(outside.querySelector('[data-store="provider-files"] .history-usage-bar-fill')).toBeNull();
+        expect(outside.querySelector(".history-usage-bar"), "no bar track at all outside the total").toBeNull();
         expect(outside.querySelector('[data-store="pane-history"]'), "the counted store is not in that group").toBeNull();
         expect(dialog.querySelector('[data-store="pane-history"] .history-usage-bar-fill')).not.toBeNull();
     });
@@ -119,6 +120,7 @@ describe("HistoryUsageIndicator", () => {
         const dialog = await screen.findByRole("dialog");
         expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("11.0 GB");
         expect(dialog.querySelector('[role="group"] [data-store="reclaimable"]'), "listed under Not in the total").not.toBeNull();
+        expect(dialog.querySelector('[data-store="reclaimable"]')).toHaveTextContent("Reclaimable free space");
     });
 
     it("draws no share bar for the old copies, which are not in the total", async () => {
@@ -149,6 +151,16 @@ describe("HistoryUsageIndicator", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it("shows no Not in the total heading when nothing is outside the total and there is no free space", async () => {
+        historyUsageCommand.mockResolvedValue({ ...usage, stores: [usage.stores[1]] });
+        render(() => <HistoryUsageIndicator />);
+        await waitFor(() => expect(screen.getByRole("button")).toHaveTextContent("1.0 GB"));
+        fireEvent.click(screen.getByRole("button", { name: /Compacted conversation history on this machine/ }));
+        const dialog = await screen.findByRole("dialog");
+        expect(dialog.querySelector('[data-group="not-in-total"]')).toBeNull();
+        expect(dialog.querySelector('[data-store="pane-history"]')).not.toBeNull();
     });
 
     it("leaves the reclaimable row out when there is nothing to give back", async () => {
