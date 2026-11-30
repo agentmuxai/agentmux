@@ -15,9 +15,9 @@ use std::collections::HashMap;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 /// The key for this server's CPU, in percent of the whole machine (the scale of the machine's own `cpu`).
-pub const KEY_SRV_CPU: &str = "proc:srv:cpu";
+pub const SRV_CPU_SERIES: &str = "proc:srv:cpu";
 /// The key for the desktop host's CPU, in the same scale.
-pub const KEY_CEF_CPU: &str = "proc:cef:cpu";
+pub const CEF_CPU_SERIES: &str = "proc:cef:cpu";
 
 /// The parent of this server is the desktop host only when it is one of ours: a server started from a shell
 /// (a dev run, a test) has a shell for a parent, which is not reported as the host.
@@ -67,10 +67,10 @@ impl OwnProcesses {
         pids.extend(self.host);
         self.sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), true, kind);
         if let Some(p) = self.sys.process(self.srv) {
-            values.insert(KEY_SRV_CPU.to_string(), machine_percent(p.cpu_usage(), cpus));
+            values.insert(SRV_CPU_SERIES.to_string(), machine_percent(p.cpu_usage(), cpus));
         }
         if let Some(p) = self.host.and_then(|h| self.sys.process(h)) {
-            values.insert(KEY_CEF_CPU.to_string(), machine_percent(p.cpu_usage(), cpus));
+            values.insert(CEF_CPU_SERIES.to_string(), machine_percent(p.cpu_usage(), cpus));
         }
     }
 }
@@ -123,7 +123,7 @@ mod tests {
         }
         let mut second = HashMap::new();
         own.sample(4, &mut second);
-        let srv = second.get(KEY_SRV_CPU).copied().expect("the server's own CPU is reported");
+        let srv = second.get(SRV_CPU_SERIES).copied().expect("the server's own CPU is reported");
         assert!((0.0..=100.0).contains(&srv), "{srv}");
         for key in second.keys() {
             assert!(key.starts_with("proc:"), "{key}");
