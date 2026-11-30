@@ -12,8 +12,9 @@
 //! - A view whose sensitivity is not `public` (the Vault, Memory, the Audit) opens with no place in it: the pane only,
 //!   with no entry or row selected.
 //! - Five opens a minute, refused over it.
-//! - It lands in the window the host names (the one the person used last), replaces nothing, takes no field's focus,
-//!   and waits for the app to finish starting (`sagas::deeplink_open`).
+//! - It lands in the window the person used last (or the one the host names), replaces nothing, takes no field's
+//!   focus, waits for the app to finish starting (`sagas::deeplink_open`), and its answer says which window it used,
+//!   for the host to raise.
 //! - Every open is recorded in the Audit with its source, refused ones too.
 
 use std::sync::OnceLock;
@@ -33,8 +34,8 @@ pub(crate) const OS_RATE_LIMIT: usize = 5;
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct OsOpenRequest {
     pub link: String,
-    /// The window to open it in: the one the person used last, as the host knows it. Absent, the window that has the
-    /// focus takes it.
+    /// The window to open it in. Absent, the one the person used last (`notify::router::Router::last_window`); with
+    /// no window open, the first window to start takes it.
     #[serde(default)]
     pub window_id: Option<String>,
 }
@@ -81,7 +82,8 @@ fn record(state: &AppState, request_id: &str, link: &str, outcome: &DeepLinkOutc
 }
 
 /// `POST /api/v1/host/deeplink_open`: the host hands over a link another program opened. Answers the outcome of R3
-/// (200) for every open it decided, refused ones included, each recorded; 403 for any caller but the host.
+/// (200) for every open it decided, refused ones included, each recorded, with the `window_id` it opened in when it
+/// chose one; 403 for any caller but the host.
 pub(super) async fn handle_os_open_link(State(state): State<AppState>, headers: axum::http::HeaderMap, Json(req): Json<OsOpenRequest>) -> impl IntoResponse {
     if !super::ui_handlers::from_host(&state, &headers).await {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "only the AgentMux host hands over a link from another program; an agent opens one with Pane open" }))).into_response();
@@ -95,6 +97,7 @@ pub(super) async fn handle_os_open_link(State(state): State<AppState>, headers: 
             return (StatusCode::OK, Json(json!(outcome))).into_response();
         }
     };
+    let window = req.window_id.filter(|w| !w.is_empty()).or_else(|| crate::backend::notify::router::get(&state.broker).and_then(|r| r.last_window()));
     let event = crate::backend::mps_events::DeepLinkOpenEvent {
         request_id: request_id.clone(),
         link: link.canonical.clone(),
@@ -102,7 +105,7 @@ pub(super) async fn handle_os_open_link(State(state): State<AppState>, headers: 
         source: Some("os".into()),
         caller_block_id: None,
         tab_id: None,
-        window_id: req.window_id.filter(|w| !w.is_empty()),
+        window_id: window.clone(),
         target: "beside".into(),
         expires_at_ms: agentmux_common::time::now_ms() + deeplink_open::KEEP_FOR.as_millis() as i64,
     };
@@ -118,6 +121,9 @@ pub(super) async fn handle_os_open_link(State(state): State<AppState>, headers: 
     record(&state, &request_id, &link.canonical, &outcome);
     let mut body = json!(outcome);
     body["link"] = json!(link.canonical);
+    if let Some(w) = window {
+        body["window_id"] = json!(w);
+    }
     (StatusCode::OK, Json(body)).into_response()
 }
 

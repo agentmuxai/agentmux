@@ -50,6 +50,7 @@ mod other_instances;
 mod reducer;
 mod saga;
 mod second_instance;
+mod launch_link;
 mod supervisor;
 mod teardown_backstop;
 mod tray;
@@ -388,7 +389,7 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
     }
     log("SetDllDirectoryW done");
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = launch_link::take(std::env::args().skip(1).collect());
 
     // LSD-3 — `agentmux.exe --diag sagas` is OFFLINE: it reads the
     // launcher saga SQLite log directly, with no IPC and no running

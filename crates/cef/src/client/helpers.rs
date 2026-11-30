@@ -466,6 +466,15 @@ pub(crate) fn backend_browser_permission(
         .ok_or_else(|| "srv's answer has no decision".to_string())
 }
 
+/// Hand srv a deep link another program opened (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R18, G4e):
+/// `POST /api/v1/host/deeplink_open`. srv waits up to 13 s for the window to carry it out, so this waits 20. Returns
+/// srv's answer: the outcome, and the `window_id` it opened in. Blocking: run it off the UI thread.
+pub(crate) fn backend_deeplink_open(web_endpoint: &str, auth_key: &str, ipc_token: &str, link: &str) -> Result<serde_json::Value, String> {
+    let body = serde_json::json!({ "link": link });
+    let raw = post_as_host_within(web_endpoint, auth_key, ipc_token, "/api/v1/host/deeplink_open", &body, std::time::Duration::from_secs(20))?;
+    serde_json::from_str(&raw).map_err(|e| format!("srv answered something that isn't JSON: {e}"))
+}
+
 /// POST `body` to srv's `path` as the host: `X-Host-Token` carries this
 /// host's IPC token, which srv checks against the one we registered and
 /// agents never see. Returns the response body on a 200, else an error with

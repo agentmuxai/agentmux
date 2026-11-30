@@ -24,6 +24,12 @@ fn set_start_hidden(cmd: &mut tokio::process::Command) {
     }
 }
 
+/// What this launch asks of the host it starts: to start hidden, and the deep link it was started with.
+fn set_launch_env(cmd: &mut tokio::process::Command) {
+    set_start_hidden(cmd);
+    crate::launch_link::set_host_env(cmd);
+}
+
 /// Set once the first host has been spawned, hidden or not.
 static FIRST_HOST_SPAWNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -127,7 +133,7 @@ pub(crate) fn spawn_host_supervised(
         .creation_flags(CREATE_SUSPENDED)
         .kill_on_drop(false); // J0 handles cleanup.
     drop_background_if_no_tray(&mut host_cmd, crate::tray::unavailable());
-    set_start_hidden(&mut host_cmd);
+    set_launch_env(&mut host_cmd);
     if let Some(dir) = host_runtime_dir {
         host_cmd.env("AGENTMUX_HOME", dir);
     }
@@ -242,7 +248,7 @@ pub(crate) fn spawn_host_unix(
         // its Job Object.
         .process_group(0);
     drop_background_if_no_tray(&mut host_cmd, crate::tray::unavailable());
-    set_start_hidden(&mut host_cmd);
+    set_launch_env(&mut host_cmd);
     if disable_gpu {
         host_cmd.arg("--disable-gpu");
     }
