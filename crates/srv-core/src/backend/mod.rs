@@ -33,6 +33,7 @@ pub mod reserved_names;
 pub mod identity_spawn;
 pub mod work_store_handle;
 pub mod agent_archive;
+pub mod agent_move;
 pub mod agent_session;
 pub mod blockcontroller;
 pub mod bash_background;
