@@ -282,6 +282,7 @@ describe("the tile guides draw", () => {
         expect(container.querySelector("details")).toBeNull();
         expect(screen.getByText("Kimi Code signs in inside the agent")).toBeTruthy();
         expect(screen.getByText(/open a Kimi agent and run \/login/)).toBeTruthy();
+        expect(screen.getByText(/a Kimi Code login is for interactive use. For unattended work, use an API key/)).toBeTruthy();
         screen.getByRole("button", { name: "Kimi API Platform docs" }).click();
         expect(openLink).toHaveBeenCalledWith("https://platform.kimi.ai/docs/overview");
     });
