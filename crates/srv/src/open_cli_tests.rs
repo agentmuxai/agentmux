@@ -115,7 +115,7 @@ async fn confirming_signs_the_browser_in() {
     let phrase = server.entered.lock().unwrap()[0].phrase.clone();
     assert!(t.asked[0].contains(&format!("\"{phrase}\"")) && t.asked[0].ends_with("[y/N] "), "{:?}", t.asked);
     assert_eq!(server.store.session_count(Instant::now()), 1);
-    assert!(t.said.last().unwrap().starts_with("Signed in"));
+    assert!(t.said.last().unwrap().starts_with("Done."));
 }
 
 #[tokio::test]
@@ -405,7 +405,7 @@ async fn open_begins_again_once_when_its_first_request_is_refused() {
     assert_eq!(hellos.load(std::sync::atomic::Ordering::SeqCst), 2, "one more hello, no more");
 }
 
-/// `sessions` proves the key like `open` and asks how many browsers are signed in.
+/// `sessions` proves the key like `open` and asks how many browsers are open.
 #[tokio::test]
 async fn sessions_asks_how_many_browsers_are_signed_in() {
     let (port, _) = flooded_srv(0).await;

@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `agentmux-srv open`: sign a browser in to a headless srv that serves its own UI.
+//! `agentmux-srv open`: open a browser at a headless srv that serves its own UI.
 //! SPEC_HEADLESS_SERVER_PACKAGE_AND_LOCAL_WEB_UI §3.
 //!
 //! It reads the key file (owner-only) and finds the server's port beside it, asks the server to prove
@@ -11,7 +11,7 @@
 //! it shows the check phrase of the session that code made and asks `[y/N]`. Only the session of
 //! the code it minted can be confirmed, and there is no flag that answers for the person.
 //!
-//! Exit codes: 0 signed in, 1 not signed in (declined, expired, or nothing entered), 2 bad use,
+//! Exit codes: 0 opened, 1 not opened (declined, expired, or nothing entered), 2 bad use,
 //! 3 could not do it (no terminal, srv not reachable, key refused).
 
 use std::io::IsTerminal;
@@ -58,7 +58,7 @@ async fn logout(server: &HttpServer) -> i32 {
     match server.post("/auth/logout", serde_json::json!({})).await {
         Ok(v) => {
             let n = v["revoked"].as_u64().unwrap_or(0);
-            println!("Signed out {n} browser session{}.", if n == 1 { "" } else { "s" });
+            println!("Disconnected {n} browser{}.", if n == 1 { "" } else { "s" });
             0
         }
         Err(e) => {
@@ -68,7 +68,7 @@ async fn logout(server: &HttpServer) -> i32 {
     }
 }
 
-/// How many browsers are signed in (`sessions`): prints the number, then a line for each recent confirm (`confirm <unix ms>
+/// How many browsers are open (`sessions`): prints the number, then a line for each recent confirm (`confirm <unix ms>
 /// <session> <how>`). 0 done, 3 could not.
 async fn sessions(server: &HttpServer) -> i32 {
     match server.post("/auth/sessions", serde_json::json!({})).await {
@@ -137,7 +137,7 @@ pub(crate) fn sign_in_url(origin: &str, code: &str) -> String {
     format!("{}/auth/enter#{code}", origin.trim_end_matches('/'))
 }
 
-/// A narrow terminal wraps the long line above and a copy of it breaks: the same sign-in by a short address and the code on its own
+/// A narrow terminal wraps the long line above and a copy of it breaks: the same page by a short address and the code on its own
 /// line, pasted into the page.
 fn say_short_form<T: Terminal>(terminal: &mut T, origin: &str, code: &str) {
     terminal.say(&format!("If the line wraps and will not copy, open {}/auth/enter in your own browser and paste this code there:", origin.trim_end_matches('/')));
@@ -176,7 +176,7 @@ pub(crate) trait Terminal {
 
 pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print: bool, terminal: &mut T) -> i32 {
     if !terminal.is_terminal() {
-        terminal.say("agentmux-srv open: it needs a terminal, because you confirm the sign-in there.");
+        terminal.say("agentmux-srv open: it needs a terminal, because you confirm the page there.");
         return 3;
     }
     let code = match server.mint_code().await {
@@ -221,7 +221,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
     let accept = answer.as_deref().is_some_and(is_yes);
     match server.answer(&code, accept).await {
         Ok(true) if accept => {
-            terminal.say("Signed in. The browser is open to AgentMux.");
+            terminal.say("Done. The browser is open to AgentMux.");
             0
         }
         Ok(true) => {
@@ -229,7 +229,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
             1
         }
         Ok(false) => {
-            terminal.say("That sign-in was no longer waiting. Run it again.");
+            terminal.say("That page was no longer waiting. Run it again.");
             1
         }
         Err(e) => {

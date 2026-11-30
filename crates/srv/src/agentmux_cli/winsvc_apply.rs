@@ -113,7 +113,7 @@ fn manage(channel: &str, action: Action, a: &ApplyArgs, service: &Service, layou
                     return Ok(());
                 }
                 purge(&layout.data_root).map_err(|e| format!("cannot remove {}: {e}", layout.data_root.display()))?;
-                report.say(&format!("{} is deleted: the service's data, its keys and its sign-ins are gone.", layout.data_root.display()));
+                report.say(&format!("{} is deleted: the service's data, its keys and the access it gave your browsers are gone.", layout.data_root.display()));
             }
             Ok(())
         }

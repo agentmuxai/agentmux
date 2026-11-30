@@ -8,7 +8,7 @@
 //! its own data folder, lock and ports, so it can run beside a desktop AgentMux of the same person.
 //! This command starts nothing of the server's own logic: `run` prepares the channel's data for this
 //! version (`agentmux-srv migrate --prepare`) and becomes `agentmux-srv --headless`; `start` runs
-//! `run` in the background; `stop` asks the server to shut down; `open` and `logout` are the sign-in
+//! `run` in the background; `stop` asks the server to shut down; `open` and `logout` are the browser
 //! client of the server (`agentmux-srv open`, `agentmux-srv logout`), run for the server of this channel.
 //!
 //! Exit codes: 0 done, 1 the thing asked is not so (not running), 2 bad use, 3 could not do it.
@@ -144,7 +144,7 @@ enum Cmd {
     },
     /// Stop, then start.
     Restart(ServerArgs),
-    /// The first-run choices: port, where secrets live, a service that starts it at login; then start it and sign in.
+    /// The first-run choices: port, where secrets live, a service that starts it at login; then start it and open it in your browser.
     Setup(setup::SetupArgs),
     /// Check this machine for AgentMux Headless, and say what to do about each problem.
     Doctor {
@@ -160,7 +160,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Sign a browser in: opens it at AgentMux Headless's address, then asks you to confirm in this terminal.
+    /// Open AgentMux in your browser: opens it at this server's address, then asks you to confirm in this terminal that it is the page you opened.
     Open {
         /// Print the one-time line for your own browser instead of opening one.
         #[arg(long)]
@@ -169,7 +169,7 @@ enum Cmd {
         #[arg(long)]
         origin: Option<String>,
     },
-    /// Sign every browser out.
+    /// Disconnect every browser from this server; `open` connects one again.
     Logout,
     /// The log of AgentMux Headless.
     Logs {
@@ -663,7 +663,7 @@ fn wait_for_server(paths: &DataPaths, mut child: Option<std::process::Child>) ->
         if let Some(s) = mine {
             if process::health_ok(s.web_port) {
                 println!("AgentMux is running: {}", s.url());
-                tell!("Sign in with: `agentmux open`");
+                tell!("Open it in your browser with: `agentmux open`");
                 return 0;
             }
         }
@@ -902,11 +902,13 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
+    println!("Checking this computer");
     let checks = said(doctor::evaluate(&facts(paths, args.port.unwrap_or(current.port), args.srv_bin.as_deref(), args.web_dir.as_deref())));
     for line in doctor::lines(&checks) {
-        println!("{line}");
+        println!("  {}", line.replace('\n', "\n  "));
     }
     if doctor::failed(&checks) {
+        println!();
         warn!("fix the failures above, then run `agentmux setup` again.");
         return 1;
     }
@@ -914,15 +916,23 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&refusal);
     }
     let service_installed = service_here(paths).is_some();
+    let asking = setup::asks(args);
+    if asking {
+        println!("\nA few questions. Press Enter to take the answer in brackets.");
+    }
     let plan = match setup::plan(args, &current, service::manager().is_some(), service_installed, &mut setup::Terminal) {
         Ok(p) => p,
         Err(e) => {
+            println!();
             warn!("setup: {e}");
             return 2;
         }
     };
-    // The server stops first, so the new choices and the service take effect at its next start.
-    if plan.start {
+    println!("\nSetting up");
+    // The server stops first, so the new choices and the service take effect at its next start. With none running there is
+    // nothing to say.
+    if plan.start && state::read(&paths.instance_dir).is_some() {
+        println!("  Stopping the running server first, so the new choices take effect.");
         let code = cmd_stop(paths, false);
         if code != 0 {
             return code;
@@ -931,50 +941,112 @@ fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if let Err(e) = settings::write(&paths.instance_dir, &plan.settings) {
         return fail(&format!("cannot write the settings: {e}"));
     }
-    println!("Port {}, secrets in the {} store.", plan.settings.port, plan.settings.secret_store.flag());
+    println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
     };
+    // What did not go as asked, which the server's start does not stop: the exit code says so after everything else is done.
+    let mut left_undone = false;
     if plan.service {
-        let installed = stable_exe().and_then(|exe| service::install(&home, &exe, &paths.channel, &state::log_path(&paths.instance_dir), data_home_override().as_deref()));
-        match installed {
-            Ok(file) => {
-                println!("The service is installed ({}): AgentMux starts at every login.", file.display());
+        match set_up_service(paths, &home, asking) {
+            Ok(Some(file)) => {
+                println!("  The service is installed ({}): AgentMux starts at every login.", file.display());
                 if cfg!(target_os = "linux") {
-                    println!("To keep it running with no one logged in: loginctl enable-linger $USER");
+                    println!("  To keep it running with no one logged in: loginctl enable-linger $USER");
+                }
+                // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with
+                // --no-start the agent is unloaded again (its file stays, so the next login loads it).
+                if !plan.start && cfg!(target_os = "macos") {
+                    let _ = service::control(&home, &paths.channel, "stop");
                 }
             }
+            Ok(None) => left_undone = args.service,
             Err(e) => return fail(&e),
-        }
-        // launchd starts an agent as it loads it (RunAtLoad), where systemd's enable leaves the unit stopped: with
-        // --no-start the agent is unloaded again (its file stays, so the next login loads it).
-        if !plan.start && cfg!(target_os = "macos") {
-            let _ = service::control(&home, &paths.channel, "stop");
         }
     } else {
         match service::remove(&home, &paths.channel) {
-            Ok(Some(file)) => println!("The service is removed ({}): AgentMux no longer starts at login.", file.display()),
+            Ok(Some(file)) => println!("  The service is removed ({}): AgentMux no longer starts at login.", file.display()),
             Ok(None) => {}
             Err(e) => return fail(&e),
         }
     }
+    let mut open_code = 0;
     if plan.start {
+        println!();
         let start = setup_server_args(args);
         let code = cmd_start(paths, &start);
         if code != 0 {
             return code;
         }
         if plan.open {
-            return cmd_client(paths, "open", &[]);
+            println!();
+            open_code = cmd_client(paths, "open", &[]);
         }
     }
-    // A start has already said how to sign in.
-    let sign_in = if plan.start { "" } else { "Start it with `agentmux start`, and sign in with `agentmux open`. " };
-    tell!("{sign_in}Models sign in where their command-line tools do: run the tool (for example `claude`) in a terminal pane once.");
-    println!("This server's settings, log, workspaces and windows are in {}.", paths.instance_dir.display());
-    tell!("Your agents, their memory, tasks, accounts and history are in the shared folder of {}, common to every AgentMux on this machine. To keep this server apart from them, run it with `agentmux --home <folder> setup`.", paths.home_dir.display());
-    0
+    println!("\nWhat happens next");
+    if !plan.start {
+        tell!("  Start it with `agentmux start`, then open it in your browser with `agentmux open`.");
+    } else if !plan.open {
+        tell!("  Open it in your browser any time with `agentmux open`.");
+    } else {
+        tell!("  To open it in your browser again, run `agentmux open`.");
+    }
+    tell!("  Models sign in where their command-line tools do: run the tool (for example `claude`) in a terminal pane once.");
+    println!("  This server's settings, log, workspaces and windows are in:\n    {}", paths.instance_dir.display());
+    tell!(
+        "  Your agents, their memory, tasks, accounts and history are in the shared folder:\n    {}\n  It is common to every AgentMux on this machine. To keep this server apart from them, run it with `agentmux --home <folder> setup`.",
+        paths.home_dir.display()
+    );
+    if open_code != 0 {
+        open_code
+    } else if left_undone {
+        1
+    } else {
+        0
+    }
+}
+
+/// Install the start-at-login service. `Ok(Some(file))`: it is installed. `Ok(None)`: it was not, the person has been told why and
+/// how to put it right, and setup goes on without it (the server still starts). `Err`: something that stops setup.
+fn set_up_service(paths: &DataPaths, home: &Path, asking: bool) -> Result<Option<PathBuf>, String> {
+    let exe = stable_exe()?;
+    // On Windows the login task runs the program as the person, so a folder others can change is refused. A profile can carry an
+    // entry for an account that no longer exists, which every folder inside it then inherits: offer to fix this folder.
+    if let Some(problem) = service::folder_problem(&exe) {
+        println!("\n{}", service::folder_problem_words(&problem));
+        let fixed = asking && {
+            let mut terminal = setup::Terminal;
+            setup::Ask::yes_no(&mut terminal, "Fix the folder's permissions now?\n  Only you, the system and the administrators will be able to use it. Nothing else changes.", true)
+                && match service::fix_program_folder(&exe) {
+                    Ok(()) if service::folder_problem(&exe).is_none() => {
+                        println!("\n  The folder's permissions are fixed.\n");
+                        true
+                    }
+                    Ok(()) => {
+                        println!("\n  The permissions were changed, but another account can still open the folder.");
+                        false
+                    }
+                    Err(e) => {
+                        println!("\n  The permissions could not be changed: {e}");
+                        false
+                    }
+                }
+        };
+        if !fixed {
+            println!("\nTo fix the folder yourself, run this in a terminal, then run `agentmux setup` again:\n  {}", service::folder_fix_command(&problem));
+            println!("\nGoing on without start at login. The server still starts now.");
+            return Ok(None);
+        }
+    }
+    match service::install(home, &exe, &paths.channel, &state::log_path(&paths.instance_dir), data_home_override().as_deref()) {
+        Ok(file) => Ok(Some(file)),
+        Err(e) => {
+            // Whatever stopped the install, the server still starts: setup does not end with a one-line error and nothing running.
+            println!("\nStart at every login was not set up.\n  {e}\n\nGoing on without it. The server still starts now.");
+            Ok(None)
+        }
+    }
 }
 
 /// The flags of `setup` that name where the server's parts are.

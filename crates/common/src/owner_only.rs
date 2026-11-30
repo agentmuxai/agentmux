@@ -70,6 +70,11 @@ pub fn others_with_access(sddl: &str, user_sid: &str) -> Vec<Other> {
     out
 }
 
+/// What a person reads for an account Windows has no name for (one that was deleted, say), with the id that removes it.
+pub fn unnamed_account(sid: &str) -> String {
+    format!("an unnamed account (id {sid})")
+}
+
 /// The access list as SDDL text, which the user is `user_sid`: only the user and the system, nothing inherited.
 /// `folder` adds the rights to everything made inside it.
 pub fn private_sddl(user_sid: &str, folder: bool) -> String {
@@ -77,8 +82,14 @@ pub fn private_sddl(user_sid: &str, folder: bool) -> String {
     format!("D:P(A;{inherit};FA;;;{user_sid})(A;{inherit};FA;;;SY)")
 }
 
+/// The list of a program folder the person's own login task runs from: the user, the system and the administrators, with
+/// nothing inherited from above (a profile can carry an entry for an account that no longer exists).
+pub fn program_folder_sddl(user_sid: &str) -> String {
+    format!("{}(A;OICI;FA;;;BA)", private_sddl(user_sid, true))
+}
+
 /// [`private_sddl`] for a file that also names `readers` (SIDs) with read rights: the one file a service writes and a person
-/// who is not its account must read (the key `agentmux open` signs a browser in with).
+/// who is not its account must read (the key `agentmux open` proves itself to the server with).
 pub fn private_sddl_with_readers(user_sid: &str, folder: bool, readers: &[String]) -> String {
     let mut out = private_sddl(user_sid, folder);
     let inherit = if folder { "OICI" } else { "" };
@@ -89,7 +100,7 @@ pub fn private_sddl_with_readers(user_sid: &str, folder: bool, readers: &[String
 }
 
 /// The accounts, besides the server's own, that may read its key file: the Windows service's installing person
-/// (`agentmux service install` names them, `service run` passes them on in this variable), who signs a browser in with
+/// (`agentmux service install` names them, `service run` passes them on in this variable), who opens the browser with
 /// `agentmux open` from their own terminal.
 pub const KEY_READERS_ENV: &str = "AGENTMUX_KEY_READER_SIDS";
 
@@ -297,6 +308,13 @@ mod windows {
         apply_sddl(path, &super::private_sddl_with_readers(&user, path.is_dir(), readers))
     }
 
+    /// Give a program folder the list of [`super::program_folder_sddl`]: only the user, the system and the administrators, nothing
+    /// inherited; what is inside it that inherits follows.
+    pub fn make_program_folder_private(path: &Path) -> Result<(), String> {
+        let user = user_sid().ok_or_else(|| "cannot find your Windows account".to_string())?;
+        apply_sddl(path, &super::program_folder_sddl(&user))
+    }
+
     /// Replace a file or folder's access list with `sddl` (its DACL part), protected: nothing is inherited from above.
     pub fn apply_sddl(path: &Path, sddl: &str) -> Result<(), String> {
         let sddl: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
@@ -452,15 +470,50 @@ mod windows {
         }
     }
 
-    /// Who besides the user, the system and the administrators may open this file or folder.
+    /// The name Windows gives an account, as `DOMAIN\name`; `None` for a SID it cannot name (an account that was deleted, or one
+    /// of another computer's).
+    pub fn account_name(sid: &str) -> Option<String> {
+        use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+        use windows_sys::Win32::Security::LookupAccountSidW;
+        let text: Vec<u16> = sid.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: a NUL-terminated text that outlives the calls; the SID Windows allocates is freed here on every path; the name
+        // buffers are the sizes the first call asked for.
+        unsafe {
+            let mut raw: *mut std::ffi::c_void = null_mut();
+            if ConvertStringSidToSidW(text.as_ptr(), &mut raw) == 0 || raw.is_null() {
+                return None;
+            }
+            let (mut name_len, mut domain_len, mut kind) = (0u32, 0u32, 0i32);
+            LookupAccountSidW(null_mut(), raw, null_mut(), &mut name_len, null_mut(), &mut domain_len, &mut kind);
+            let mut name = vec![0u16; name_len.max(1) as usize];
+            let mut domain = vec![0u16; domain_len.max(1) as usize];
+            let found = LookupAccountSidW(null_mut(), raw, name.as_mut_ptr(), &mut name_len, domain.as_mut_ptr(), &mut domain_len, &mut kind) != 0;
+            LocalFree(raw);
+            if !found {
+                return None;
+            }
+            let name = String::from_utf16_lossy(&name[..name_len as usize]);
+            let domain = String::from_utf16_lossy(&domain[..domain_len as usize]);
+            Some(if domain.is_empty() { name } else { format!("{domain}\\{name}") })
+        }
+    }
+
+    /// Who besides the user, the system and the administrators may open this file or folder, each by the name Windows gives the
+    /// account, or as an unnamed account with its id when Windows has none.
     pub fn others_who_can_open(path: &Path) -> Result<Vec<super::Other>, String> {
         let user = user_sid().ok_or_else(|| "cannot find your Windows account".to_string())?;
-        Ok(super::others_with_access(&sddl_of(path)?, &user))
+        let mut others = super::others_with_access(&sddl_of(path)?, &user);
+        for other in &mut others {
+            if other.name == other.sid && other.sid.starts_with("S-1-") {
+                other.name = account_name(&other.sid).unwrap_or_else(|| super::unnamed_account(&other.sid));
+            }
+        }
+        Ok(others)
     }
 }
 
 #[cfg(windows)]
-pub use windows::{account_sid, apply_sddl, create_dir_with_sddl, is_elevated, sid_is_user, take_over, others_who_can_open, owner_and_sddl_of, restrict_to_user, restrict_to_user_and_readers, sddl_of, user_sid};
+pub use windows::{account_name, account_sid, apply_sddl, make_program_folder_private, create_dir_with_sddl, is_elevated, sid_is_user, take_over, others_who_can_open, owner_and_sddl_of, restrict_to_user, restrict_to_user_and_readers, sddl_of, user_sid};
 
 #[cfg(test)]
 mod tests {
@@ -511,6 +564,17 @@ mod tests {
         assert_eq!(private_sddl_with_readers(USER, false, &readers), format!("D:P(A;;FA;;;{USER})(A;;FA;;;SY)(A;;FR;;;S-1-5-21-9-9-9-1001)"));
         assert_eq!(private_sddl_with_readers(USER, true, &readers), format!("D:P(A;OICI;FA;;;{USER})(A;OICI;FA;;;SY)(A;OICI;0x1200a9;;;S-1-5-21-9-9-9-1001)"));
         assert_eq!(private_sddl_with_readers(USER, false, &[]), private_sddl(USER, false));
+    }
+
+    #[test]
+    fn a_program_folder_list_is_the_user_the_system_and_the_administrators_and_nothing_inherited() {
+        let sddl = program_folder_sddl(USER);
+        assert_eq!(sddl, format!("D:P(A;OICI;FA;;;{USER})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"));
+        assert!(others_with_access(&sddl, USER).is_empty(), "nobody else is in it");
+        // The profile's own list, with an entry for an account that no longer exists, is what it replaces.
+        let profile = format!("D:AI(A;OICIID;0x1200a9;;;S-1-5-21-1-2-3-505204804)(A;OICIID;FA;;;{USER})(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)");
+        assert_eq!(others_with_access(&profile, USER).len(), 1);
+        assert_eq!(unnamed_account("S-1-5-21-1-2-3-505204804"), "an unnamed account (id S-1-5-21-1-2-3-505204804)");
     }
 
     #[test]

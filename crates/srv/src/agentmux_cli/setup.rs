@@ -34,7 +34,7 @@ pub struct SetupArgs {
     /// Do not start the server now.
     #[arg(long)]
     pub no_start: bool,
-    /// Do not offer to sign a browser in.
+    /// Do not open AgentMux in your browser at the end.
     #[arg(long)]
     pub no_open: bool,
     /// The server program (default: `agentmux-srv` beside this command).
@@ -63,6 +63,23 @@ pub trait Ask {
     fn line(&mut self, question: &str, default: &str) -> String;
 }
 
+// The questions. The first line is the question; the lines under it say what each answer means. A terminal shows the default
+// after the first line.
+const PORT_QUESTION: &str = "Web port
+  The address you open in your browser uses this port, and the next one is used too.";
+const SECRETS_QUESTION: &str = "Where should secrets (API keys and connected accounts) be kept?
+  file      owner-only files in this server's folder, for a server with no keychain
+  keychain  this machine's keychain, where the desktop app keeps them";
+const SERVICE_QUESTION: &str = "Start AgentMux at every login?
+  It runs as you, with no administrator or root rights.";
+const OPEN_QUESTION: &str = "Open AgentMux in your browser now?
+  This opens your browser at this server's address. The page shows a short phrase, and you confirm it here in the terminal.";
+
+/// Will setup ask questions on this terminal? Not with `--yes`, and not with no terminal.
+pub fn asks(args: &SetupArgs) -> bool {
+    Terminal.interactive() && !args.yes
+}
+
 /// What setup would do, from the flags, the current settings and the answers.
 pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, service_installed: bool, ask: &mut impl Ask) -> Result<Plan, String> {
     if !ask.interactive() && !args.yes {
@@ -73,7 +90,7 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
     let port = match (args.port, asking) {
         (Some(p), _) => p,
         (None, false) => current.port,
-        (None, true) => parse_port(&ask.line(&format!("Web port for the browser's address (the next one is used too) [{}]", current.port), &current.port.to_string()))?,
+        (None, true) => parse_port(&ask.line(PORT_QUESTION, &current.port.to_string()))?,
     };
     check_port(port)?;
 
@@ -81,11 +98,7 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
         (Some(s), _) => s,
         (None, false) => current.secret_store,
         (None, true) => {
-            let default = current.secret_store.flag();
-            let answer = ask.line(
-                &format!("Where should secrets (API keys, connected accounts) live? `file`: owner-only files, for a server with no keychain. `keychain`: this machine's keychain, where the desktop app keeps them [{default}]"),
-                default,
-            );
+            let answer = ask.line(SECRETS_QUESTION, current.secret_store.flag());
             match answer.trim() {
                 "file" => SecretStore::File,
                 "keychain" => SecretStore::Keychain,
@@ -103,14 +116,14 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
     } else if args.service {
         true
     } else if asking {
-        ask.yes_no("Start AgentMux at every login (it runs as you, with no administrator or root rights)?", true)
+        ask.yes_no(SERVICE_QUESTION, true)
     } else {
         // Not named and not asked: the service stays as it is, so a rerun changes only what it is told to.
         service_installed
     };
     let start = !args.no_start;
-    // Signing in needs the person at a terminal to confirm; a script is told the command instead.
-    let open = start && !args.no_open && ask.interactive() && (!asking || ask.yes_no("Sign a browser in now?", true));
+    // Opening the browser needs the person at a terminal to confirm the page; a script is told the command instead.
+    let open = start && !args.no_open && ask.interactive() && (!asking || ask.yes_no(OPEN_QUESTION, true));
     Ok(Plan { settings: Settings { port, secret_store, public_origin }, service, start, open })
 }
 
@@ -134,7 +147,7 @@ impl Ask for Terminal {
     }
 
     fn yes_no(&mut self, question: &str, default: bool) -> bool {
-        let answer = self.line(&format!("{question} [{}]", if default { "Y/n" } else { "y/N" }), "");
+        let answer = self.line_with(question, if default { "Y/n" } else { "y/N" }, "");
         match answer.trim().to_ascii_lowercase().as_str() {
             "" => default,
             "y" | "yes" => true,
@@ -143,8 +156,15 @@ impl Ask for Terminal {
     }
 
     fn line(&mut self, question: &str, default: &str) -> String {
+        self.line_with(question, default, default)
+    }
+}
+
+impl Terminal {
+    /// A blank line, the question with its choice in brackets after the first line, then a prompt on a line of its own.
+    fn line_with(&mut self, question: &str, shown: &str, default: &str) -> String {
         use std::io::Write;
-        print!("{question}: ");
+        print!("{}", format_question(question, shown));
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         match std::io::stdin().read_line(&mut line) {
@@ -154,9 +174,39 @@ impl Ask for Terminal {
     }
 }
 
+/// How a question looks on the terminal: a blank line before it, the first line of the question followed by what Enter takes
+/// (when that is known), the lines that explain the answers as they were written, and `> ` to type after.
+fn format_question(question: &str, shown: &str) -> String {
+    let (first, rest) = question.split_once('\n').unwrap_or((question, ""));
+    let choice = if shown.is_empty() { String::new() } else { format!(" [{shown}]") };
+    let rest = if rest.is_empty() { String::new() } else { format!("{rest}\n") };
+    format!("\n{first}{choice}\n{rest}> ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_question_is_a_line_with_its_default_the_lines_that_explain_it_and_a_prompt() {
+        let text = format_question(SECRETS_QUESTION, "keychain");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "", "a blank line first");
+        assert_eq!(lines[1], "Where should secrets (API keys and connected accounts) be kept? [keychain]");
+        assert!(lines[2].starts_with("  file ") && lines[3].starts_with("  keychain "), "one line for each answer: {lines:?}");
+        assert_eq!(lines[4], "> ");
+        assert_eq!(format_question("Name", ""), "\nName\n> ", "no default, no brackets");
+        assert!(format_question(OPEN_QUESTION, "Y/n").contains("Open AgentMux in your browser now? [Y/n]\n  This opens"));
+    }
+
+    #[test]
+    fn no_question_speaks_of_signing_in_to_agentmux() {
+        for q in [PORT_QUESTION, SECRETS_QUESTION, SERVICE_QUESTION, OPEN_QUESTION] {
+            assert!(!q.to_ascii_lowercase().contains("sign"), "{q}");
+            assert!(q.lines().next().unwrap().len() < 80, "the question is a short line: {q}");
+        }
+        assert!(OPEN_QUESTION.contains("browser") && OPEN_QUESTION.contains("confirm"), "it says what it does");
+    }
 
     /// Answers in order; a question asked more often than answers were given is a test failure.
     struct Script {
@@ -246,8 +296,8 @@ mod tests {
         assert_eq!(p.settings.port, 7400);
         assert_eq!(p.settings.secret_store, SecretStore::Keychain);
         assert!(!p.service, "the person said no to the service");
-        assert!(p.open, "the person took the default: sign in now");
-        assert_eq!(ask.asked.len(), 3, "secret store, service, sign-in: {:?}", ask.asked);
+        assert!(p.open, "the person took the default: open the browser now");
+        assert_eq!(ask.asked.len(), 3, "secret store, service, open the browser: {:?}", ask.asked);
         assert!(ask.asked.iter().all(|q| !q.contains("Web port")), "the port had a flag");
     }
 
@@ -305,7 +355,7 @@ mod tests {
     }
 
     #[test]
-    fn no_start_means_no_sign_in_offer_and_no_open_means_none_either() {
+    fn no_start_means_no_browser_offer_and_no_open_means_none_either() {
         let p = plan(&flags(|a| {
             a.yes = true;
             a.no_start = true;

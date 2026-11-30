@@ -47,11 +47,37 @@ impl Default for Settings {
     }
 }
 
+impl Settings {
+    /// The choices of a first run on this machine: the defaults, with secrets in the keychain where the machine has one.
+    pub fn first_run() -> Settings {
+        Settings { secret_store: default_secret_store(has_keychain()), ..Settings::default() }
+    }
+}
+
+/// Where secrets go when nobody chose: the keychain on a machine that has one, owner-only files on a server that has none.
+pub fn default_secret_store(keychain: bool) -> SecretStore {
+    if keychain { SecretStore::Keychain } else { SecretStore::File }
+}
+
+/// Does this machine have a keychain the server can use? Windows has the Credential Manager and macOS the Keychain. Linux has
+/// one only on a desktop: a keyring service on the person's session bus, which a login on a server over ssh does not have.
+fn has_keychain() -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        return true;
+    }
+    cfg!(target_os = "linux") && linux_desktop_keyring(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+}
+
+/// A Linux session with a session bus and a screen, which is where a desktop keyring runs; `set` says whether a variable is set.
+fn linux_desktop_keyring(set: impl Fn(&str) -> bool) -> bool {
+    set("DBUS_SESSION_BUS_ADDRESS") && (set("DISPLAY") || set("WAYLAND_DISPLAY"))
+}
+
 pub fn settings_path(channel_dir: &Path) -> PathBuf {
     channel_dir.join(SETTINGS_FILE)
 }
 
-/// The kept settings: the defaults when there is no file, an error when the file is there and does not read.
+/// The kept settings: the first run's choices when there is no file, an error when the file is there and does not read.
 pub fn read(channel_dir: &Path) -> Result<Settings, String> {
     let path = settings_path(channel_dir);
     match std::fs::read_to_string(&path) {
@@ -60,7 +86,7 @@ pub fn read(channel_dir: &Path) -> Result<Settings, String> {
             check_port(settings.port).map_err(|e| format!("{}: {e}; fix it or run `agentmux setup`", path.display()))?;
             Ok(settings)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Settings::first_run()),
         Err(e) => Err(format!("cannot read {}: {e}", path.display())),
     }
 }
@@ -95,7 +121,7 @@ mod tests {
     #[test]
     fn no_file_is_the_defaults_and_a_written_file_is_read_back() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read(dir.path()).unwrap(), Settings::default());
+        assert_eq!(read(dir.path()).unwrap(), Settings::first_run());
         assert_eq!(Settings::default().port, 7380);
         let chosen = Settings { port: 7500, secret_store: SecretStore::Keychain, public_origin: Some("http://127.0.0.1:8080".into()) };
         write(dir.path(), &chosen).unwrap();
@@ -124,6 +150,22 @@ mod tests {
     fn the_port_pair_has_to_fit() {
         assert!(check_port(7380).is_ok() && check_port(1024).is_ok() && check_port(65534).is_ok());
         assert!(check_port(1023).is_err() && check_port(65535).is_err() && check_port(0).is_err());
+    }
+
+    #[test]
+    fn a_first_run_keeps_secrets_in_the_keychain_where_there_is_one_and_in_files_where_there_is_not() {
+        assert_eq!(default_secret_store(true), SecretStore::Keychain);
+        assert_eq!(default_secret_store(false), SecretStore::File);
+        let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
+        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"])));
+        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "DISPLAY"])));
+        assert!(!linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS"])), "a bus with no screen is a server");
+        assert!(!linux_desktop_keyring(has(&["DISPLAY"])), "a screen with no session bus has no keyring");
+        assert!(!linux_desktop_keyring(has(&[])));
+        // A choice an earlier run kept is read back as it is, whatever the machine has.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "file" }"#).unwrap();
+        assert_eq!(read(dir.path()).unwrap().secret_store, SecretStore::File);
     }
 
     #[test]

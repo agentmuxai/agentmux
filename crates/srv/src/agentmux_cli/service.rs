@@ -85,7 +85,7 @@ pub fn inside_profile(program: &Path, home: &Path) -> bool {
     !home.is_empty() && !program.split('\\').any(|part| part == "..") && program.strip_prefix(home).is_some_and(|rest| rest.starts_with('\\'))
 }
 
-/// The task's registration. It runs as the person who made it, only while they are signed in (`InteractiveToken`), with
+/// The task's registration. It runs as the person who made it, only while they are logged in (`InteractiveToken`), with
 /// the least privilege and no stored password, starts `program --channel <channel>` once at their logon (with
 /// `--home <folder>` when the server keeps its data in a folder of its own), and is not ended by the scheduler's own
 /// time limit; a failed server is started again.
@@ -95,7 +95,7 @@ pub fn render_task_xml(program: &Path, channel: &str, user: Option<&str>, data_h
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Starts AgentMux Headless (channel {channel}) when you sign in. Created by `agentmux setup`; remove it with `agentmux setup --no-service`, or: schtasks /Delete /TN "{name}" /F</Description>
+    <Description>Starts AgentMux Headless (channel {channel}) when you log in. Created by `agentmux setup`; remove it with `agentmux setup --no-service`, or: schtasks /Delete /TN "{name}" /F</Description>
     <URI>\{name}</URI>
   </RegistrationInfo>
   <Triggers>
@@ -172,15 +172,12 @@ fn install_task(user_home: &Path, exe: &Path, channel: &str, data_home: Option<&
     }
     let program = task_program(&plain_path(exe));
     if !program.is_file() {
-        return Err(format!("{} is not there: it starts the server with no window at sign-in, and comes in the package beside `agentmux` (install the package again)", program.display()));
+        return Err(format!("{} is not there: it starts the server with no window at login, and comes in the package beside `agentmux` (install the package again)", program.display()));
     }
     if !inside_profile(&program, user_home) {
         return Err(format!("{} is not inside your own profile folder ({}): the logon task only runs a program there. Install AgentMux Headless for your own account, which puts it under %LOCALAPPDATA%", program.display(), user_home.display()));
     }
-    let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
-        (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => Some(format!("{domain}\\{name}")),
-        _ => None,
-    };
+    let user = task_user();
     program_folder_is_theirs(&program, user.as_deref().unwrap_or("%USERNAME%"))?;
     let path = file_path(Manager::Task, user_home, channel);
     let dir = path.parent().unwrap_or(user_home);
@@ -194,22 +191,96 @@ fn install_task(user_home: &Path, exe: &Path, channel: &str, data_home: Option<&
     Ok(path)
 }
 
-/// The logon task runs `program` as the person, so anyone who can change the folder it is in, or the file, could have
-/// their own program run as the person. On Windows a folder's access list says who: it must name no one besides the
-/// person, the system and the administrators, or the task is not registered, and the words say how to fix it.
-fn program_folder_is_theirs(program: &Path, user: &str) -> Result<(), String> {
+/// Why the start-at-login task cannot be installed for a program: who else can open the folder it is in, or the program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderProblem {
+    /// The folder, or the program, that others can open.
+    pub folder: PathBuf,
+    pub others: Vec<agentmux_common::owner_only::Other>,
+    /// The person, as the login task names them: the computer or domain, a backslash, the account name.
+    pub user: String,
+}
+
+/// The person as the login task names them.
+fn task_user() -> Option<String> {
+    match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+        (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => Some(format!("{domain}\\{name}")),
+        _ => None,
+    }
+}
+
+/// The first folder or program of the login task of `exe` that someone besides the person, the system and the
+/// administrators can open: what stops the task from being installed. `None` where nobody else can (and always off Windows,
+/// where a mode says it).
+pub fn folder_problem(exe: &Path) -> Option<FolderProblem> {
+    let program = task_program(&plain_path(exe));
+    program_folder_problem(&program, task_user().as_deref().unwrap_or("%USERNAME%")).ok().flatten()
+}
+
+fn program_folder_problem(program: &Path, user: &str) -> Result<Option<FolderProblem>, String> {
     #[cfg(windows)]
     {
         use agentmux_common::owner_only;
         for path in [program.parent(), Some(program)].into_iter().flatten() {
             let others = owner_only::others_who_can_open(path)?;
             if !others.is_empty() {
-                return Err(owner_only::refusal_because(path, &others, user, "The sign-in task runs this program as you, so anyone who can change it could have their own program run as you"));
+                return Ok(Some(FolderProblem { folder: path.to_path_buf(), others, user: user.to_string() }));
             }
         }
     }
     #[cfg(not(windows))]
     let _ = (program, user);
+    Ok(None)
+}
+
+/// The login task runs `program` as the person, so anyone who can change the folder it is in, or the file, could have
+/// their own program run as the person. On Windows a folder's access list says who: it must name no one besides the
+/// person, the system and the administrators, or the task is not registered, and the words say how to fix it.
+fn program_folder_is_theirs(program: &Path, user: &str) -> Result<(), String> {
+    match program_folder_problem(program, user)? {
+        Some(p) => Err(agentmux_common::owner_only::refusal_because(&p.folder, &p.others, user, "The start-at-login task runs this program as you, so anyone who can change it could have their own program run as you")),
+        None => Ok(()),
+    }
+}
+
+/// The plain words for a person whose program folder others can open: that start at login was not set up, who can open it,
+/// and why it matters. A short paragraph, no ids but the one of an account Windows has no name for.
+pub fn folder_problem_words(problem: &FolderProblem) -> String {
+    let who: Vec<&str> = problem.others.iter().map(|o| o.name.as_str()).collect();
+    format!(
+        "Start at every login was not set up.\nBesides you, {} can open and change this folder, which AgentMux starts from:\n  {}\nThe login task runs that program as you, so anyone who can change it could have their own program run as you.",
+        who.join(", "),
+        problem.folder.display()
+    )
+}
+
+/// The command a person runs to fix the folder by hand: nobody inherited, no one named but the person, the system and the
+/// administrators, and the accounts found removed by id.
+pub fn folder_fix_command(problem: &FolderProblem) -> String {
+    let removals: String = problem.others.iter().filter(|o| o.sid.starts_with("S-1-")).map(|o| format!(" /remove:g \"*{}\"", o.sid)).collect();
+    format!(
+        "icacls \"{}\" /inheritance:r{removals} /grant:r \"{}:(OI)(CI)F\" /grant:r \"SYSTEM:(OI)(CI)F\" /grant:r \"Administrators:(OI)(CI)F\"",
+        problem.folder.display(),
+        problem.user
+    )
+}
+
+/// Give the program's folder (and the program, if it has a list of its own) only the person, the system and the
+/// administrators, with nothing inherited from above. The same as the command in [`folder_fix_command`], without a shell.
+pub fn fix_program_folder(exe: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use agentmux_common::owner_only;
+        let program = task_program(&plain_path(exe));
+        for path in [program.parent(), Some(program.as_path())].into_iter().flatten() {
+            if owner_only::others_who_can_open(path)?.is_empty() {
+                continue;
+            }
+            if path.is_dir() { owner_only::make_program_folder_private(path)? } else { owner_only::restrict_to_user(path)? }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = exe;
     Ok(())
 }
 
@@ -616,6 +687,49 @@ mod tests {
         assert_eq!(read_text(&path).as_deref(), Some("plain utf-8"));
     }
 
+    #[test]
+    fn a_folder_others_can_open_is_told_in_plain_words_with_the_fix_to_run_by_hand() {
+        use agentmux_common::owner_only::{unnamed_account, Other};
+        let sid = "S-1-5-21-2133345771-3076644901-4005729283-505204804";
+        let problem = FolderProblem {
+            folder: PathBuf::from(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin"),
+            others: vec![Other { name: unnamed_account(sid), sid: sid.to_string() }, Other { name: "all Users of this computer".into(), sid: "S-1-5-32-545".into() }],
+            user: r"PC\sam".into(),
+        };
+        let words = folder_problem_words(&problem);
+        assert!(words.starts_with("Start at every login was not set up."), "{words}");
+        assert!(words.contains("an unnamed account (id S-1-5-21-2133345771-3076644901-4005729283-505204804), all Users of this computer"), "{words}");
+        assert!(words.contains(r"C:\Users\sam\AppData\Local\AgentMux\Headless\current\bin") && words.contains("as you"), "{words}");
+        assert!(!words.contains("icacls") && !words.to_ascii_lowercase().contains("sign"), "the paragraph has no command: {words}");
+        let fix = folder_fix_command(&problem);
+        assert!(fix.starts_with(r#"icacls "C:\Users\sam"#) && fix.contains("/inheritance:r"), "{fix}");
+        assert!(fix.contains(&format!(r#"/remove:g "*{sid}""#)) && fix.contains(r#"/grant:r "PC\sam:(OI)(CI)F""#), "{fix}");
+        assert!(fix.contains(r#""SYSTEM:(OI)(CI)F""#) && fix.contains(r#""Administrators:(OI)(CI)F""#), "{fix}");
+    }
+
+    /// What happened on a real machine: the profile lists an account that no longer exists, a folder made inside it inherits that, and the
+    /// login task was refused. The offered fix finds that account by its id, and after it nothing is left.
+    #[cfg(windows)]
+    #[test]
+    fn an_account_windows_cannot_name_is_found_in_a_program_folder_and_the_fix_removes_it() {
+        use agentmux_common::owner_only;
+        let own = tempfile::tempdir().unwrap();
+        let exe = own.path().join("agentmuxw.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let user = owner_only::user_sid().unwrap();
+        let gone = "S-1-5-21-1111111111-2222222222-3333333333-505204804";
+        owner_only::apply_sddl(own.path(), &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;{gone})")).unwrap();
+        let problem = folder_problem(&exe).expect("the account that is not the person's is found");
+        assert_eq!(problem.folder, own.path());
+        assert_eq!(problem.others.len(), 1);
+        assert_eq!(problem.others[0].sid, gone);
+        assert!(problem.others[0].name.starts_with("an unnamed account") && problem.others[0].name.contains(gone), "{:?}", problem.others);
+        assert!(folder_problem_words(&problem).contains(gone));
+        fix_program_folder(&exe).unwrap();
+        assert!(folder_problem(&exe).is_none(), "{:?}", folder_problem(&exe));
+        assert!(owner_only::others_who_can_open(&exe).unwrap().is_empty(), "the program inside has the same list");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_program_in_a_shared_folder_is_refused_and_one_in_the_persons_own_is_not() {
@@ -626,7 +740,12 @@ mod tests {
         let own = tempfile::tempdir().unwrap();
         let exe = own.path().join("agentmuxw.exe");
         std::fs::write(&exe, b"x").unwrap();
+        // A temp folder inherits what the profile above it lists, which can include an account that no longer exists (it does on
+        // some machines): the fix `setup` offers is what makes the folder the person's own, and it reaches the program inside.
+        agentmux_common::owner_only::make_program_folder_private(own.path()).unwrap();
         assert_eq!(program_folder_is_theirs(&exe, r"PC\sam"), Ok(()));
+        assert!(folder_problem(&exe).is_none(), "nothing is left to fix");
+        assert!(fix_program_folder(&exe).is_ok(), "fixing a folder that needs nothing is not an error");
     }
 
     #[test]
