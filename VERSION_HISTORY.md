@@ -1,5 +1,48 @@
 # AgentMux Version History
 
+## 0.60.48 — 2026-11-29
+
+- Deep links: a place link an agent writes in a reply opens that place, and shows where it really goes when its words say otherwise
+- Deep links: text in AgentMux that names a place now links to it, and a check keeps new text that way
+- An agent can open a background browser session on macOS too (Browser open with visible: false), as on Windows
+- Dreams, the groundwork: srv keeps a record of memory-organizer passes and the file changes each one proposes (nothing runs or shows yet)
+- Fix a flaky pane-select test: the guard's staged attribute changes depend on a 6 ms time budget, so the test now holds the clock
+- AgentMux keeps the startup files it writes for an agent out of the commits of the git repository the agent works in
+- A memory write cannot record a label only AgentMux assigns, and a start removes the old signing keys left in agents' start files
+- Dreams: the Memory pane's two read commands for the record of memory-organizer passes (window only), and paging that skips none
+- An agent can put a floating browser pane back in the background (Browser hide), and a background session's open, show and hide are in the Audit
+- Memory has a Dreams section: a read-only list of the passes that tidy what agents remember, each opening to what it proposes per file (#48767)
+- A browser pane reports the Google Chrome brand like Chrome does, and a sign-in provider's page a click opens as a tab gets a real popup window with its opener
+- A burst of notification tones can no longer clip: a limiter after the master volume, at most three event tones at once, and one log line per sound naming its window
+- The page logs how long each typed key takes to reach a painted frame, per surface, once a minute, and names what filled the slow ones (#48810)
+- The window no longer stops for half a second or more about every 10 minutes: the idle garbage collection runs only in a minimized window, or once in a window left unused for 10 minutes (#48863)
+- The typing probe times a key pressed between a frame callback and its rendering against the next frame (#48864)
+- Antigravity is no longer offered as a harness: Google's terms do not allow third-party tools to use its login. Agents that used it stay, with their history, and show as unavailable and do not start.
+- Saga recovery on startup: recover_saga is split into small steps, with tests for each way an unresolved saga ends
+- The release tag detector also accepts the bump-form release title, so a release PR without the chore prefix is still tagged
+- A window's one idle garbage collection is no longer used up when recycling is off or a dialog is open (#48865)
+- The record of memory passes can be read: its tables are created in every store the server reads it through, not only the identity store
+- A memory pass's proposed changes are checked before they are recorded: names, protected files, quotes that must be in the text read, and added text that looks like a command, a link, a credential or a rule that widens what an agent may do
+- A memory pass's proposal that adds a command inside a shell code block now needs a person to apply it
+- Vault pane route: handle_host_vault is split into one function per operation, with tests for the operations nothing covered
+- The status bar's history number is now only the compacted conversation history; the other stores are listed under Not in the total
+- An agent's pane open reaches only panes in its own window tab: a pane in another tab named to open beside or stack onto is not reached, and the open goes beside the agent's own pane
+- The tab-switch swap log line also says how long the first frame took to arrive, and the tab-switch log reader prints it (#48725)
+- A source-tree dev instance starts with notification sounds off until its own settings turn them on; the installed app is unchanged
+- A check keeps places opened through the deep-link resolver: a new ad-hoc pane opener or hand-written section meta outside the framework fails it
+- The Dreams section's content starts at the same inset as the other Memory sections
+- Account failover stays on by default: an agent whose account is out of quota moves to another signed-in account of the same provider, as before; the setting agent:accountfailover turns it off.
+- Settings opened from the status bar, a LAN peer row, a missing widget and other buttons goes through the deep-link resolver, so it reuses the Settings pane already open in the window
+- Browser vault fill: handle_vault_fill is split into small steps, with tests for the page reformatting the value and for a request that names no entry or both
+- Settings > Messaging now says a Discord bridge should use a plan or API key whose provider does not train on inputs.
+- The Kimi sign-in guide now says a Kimi Code login is for interactive use and an API key is for unattended work.
+- Connectors and Memory opened from buttons, menus and notices go through the deep-link resolver
+- The perf log readers keep a long frame's last script and its forced layout when the line ends with a page-state or not-logged note (#48876)
+- The synthetic typing capture script defaults to 100 keys a second
+- A Vault entry a link opens keeps the pane's focus while it is marked: the Vault's filter no longer takes the caret from it
+- The page keeps the last 15 seconds of what it was doing and writes one record when a stall of 250 ms or more happens
+- The Vault at a section and the Audit at a section open through the deep-link resolver
+
 ## 0.60.47 — 2026-11-29
 
 - The "Earlier conversations preserved" row label follows the theme colour, so it reads in the light theme
