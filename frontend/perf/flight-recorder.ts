@@ -144,6 +144,24 @@ export function buildRecord(entries: readonly FlightEntry[], counts: ReadonlyMap
     return `${PERF_LOG_PREFIX} stall-record ${json}`;
 }
 
+/** The entries at or after `cutoff` (they are in time order). */
+function keepFrom<T extends { t: number }>(list: T[], cutoff: number): T[] {
+    let i = 0;
+    while (i < list.length && list[i].t < cutoff) i++;
+    return i > 0 ? list.slice(i) : list;
+}
+
+/** A slow IPC call's entry, with where its time went when the host said. */
+function ipcEntry(t: number, command: string, ms: number, split?: IpcSplit): FlightEntry {
+    const e: FlightEntry = { t, k: "ipc", ms: round(ms), command };
+    if (split) {
+        if (split.to != null) e.to = round(split.to);
+        e.host = round(split.host);
+        if (split.back != null) e.back = round(split.back);
+    }
+    return e;
+}
+
 export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorder {
     const now = opts.now ?? (() => performance.now());
     const later = opts.later ?? ((fn, ms) => setTimeout(fn, ms));
@@ -158,13 +176,9 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
 
     const trim = (): void => {
         const cutoff = now() - WINDOW_MS;
-        let i = 0;
-        while (i < entries.length && entries[i].t < cutoff) i++;
-        if (i > 0) entries = entries.slice(i);
+        entries = keepFrom(entries, cutoff);
         if (entries.length > MAX_ENTRIES) entries = entries.slice(entries.length - MAX_ENTRIES);
-        let h = 0;
-        while (h < hostSamples.length && hostSamples[h].t < cutoff) h++;
-        if (h > 0) hostSamples = hostSamples.slice(h);
+        hostSamples = keepFrom(hostSamples, cutoff);
         const oldest = Math.floor(cutoff / 1000);
         for (const s of counts.keys()) if (s < oldest) counts.delete(s);
     };
@@ -211,14 +225,7 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
         },
         ipc(command, ms, split) {
             // Only the slow ones are kept: a fast call is not what a stall is about.
-            if (ms < 16) return;
-            const e: FlightEntry = { t: now(), k: "ipc", ms: round(ms), command };
-            if (split) {
-                if (split.to != null) e.to = round(split.to);
-                e.host = round(split.host);
-                if (split.back != null) e.back = round(split.back);
-            }
-            add(e);
+            if (ms >= 16) add(ipcEntry(now(), command, ms, split));
         },
         host(cpu) {
             hostSamples.push({ t: now(), cpu });
