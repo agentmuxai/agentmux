@@ -21,6 +21,7 @@ import "@/app/element/shiki-themed.scss";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js";
 import { highlightDoc, type CodeToken } from "../preview-text/highlight";
+import { carryTokens, reuseTokens, type KeptTokens } from "../preview-text/keep-tokens";
 import type { PreviewDoc, PreviewLine, PreviewMode } from "../preview-text/types";
 import { OutputHiddenMarker } from "./OutputHiddenMarker";
 
@@ -46,14 +47,25 @@ interface PreviewLinesProps {
 
 export function PreviewLines(props: PreviewLinesProps): JSX.Element {
     const [tokens, setTokens] = createSignal<(CodeToken[] | null)[] | null>(null);
+    // A streamed preview is a new doc on every flush and almost all of it is last flush's lines: lines whose text did
+    // not change keep their tokens (the same arrays), so only the lines that did change are rebuilt.
+    let kept: KeptTokens | null = null;
     createEffect(() => {
         const doc = props.doc;
-        setTokens(null);
-        if (doc.kind !== "code" && doc.kind !== "diff") return;
+        if (doc.kind !== "code" && doc.kind !== "diff") {
+            kept = null;
+            setTokens(null);
+            return;
+        }
+        const carried = carryTokens(kept, doc);
+        setTokens(carried);
         let cancelled = false;
         onCleanup(() => (cancelled = true));
         void highlightDoc(doc).then((t) => {
-            if (!cancelled) setTokens(t);
+            if (cancelled) return;
+            const next = reuseTokens(carried, t);
+            kept = next ? { kind: doc.kind, lang: doc.lang, lines: doc.lines, tokens: next } : null;
+            setTokens(next);
         });
     });
 
