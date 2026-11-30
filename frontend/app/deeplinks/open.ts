@@ -186,7 +186,8 @@ export class Executor {
             return p;
         }
         if (options.source.kind === "agent") return this.openForAgent(link, plan, label, options);
-        // The OS handler (build 4) and widgets (build 3) have no opens yet.
+        if (options.source.kind === "os") return this.openForOs(link, plan, label);
+        // Widgets (build 3) have no opens yet.
         return refused("not_yet", label);
     }
 
@@ -225,6 +226,26 @@ export class Executor {
         if (before && claimsFocus(plan)) claimPaneFocus(before);
         const blockId = await this.deps.openForPerson(plan, { newPane, floating });
         return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
+    }
+
+    /**
+     * G4e: a link another program handed over (srv's guard has refused a path destination and taken the place out of a
+     * view that is not public, and holds it to five a minute). It navigates and nothing more: in this window, never in
+     * a new or floating pane, replacing nothing, the pane brought forward and the place revealed without taking a
+     * field's focus, as one step of the trail.
+     */
+    private async openForOs(link: ParsedDeepLink, plan: PanePlan, label: string): Promise<OpenOutcome> {
+        if (deepLinkView(link.view)?.sensitivity === "path") return refused("not_allowed", label);
+        // No field's focus: a person's ask left in a pane it reuses is cleared with its place.
+        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null } };
+        const run = async () => {
+            const before = await this.deps.findPane(plan);
+            if (before && claimsFocus(plan)) claimPaneFocus(before);
+            const blockId = await this.deps.openForPerson(plan, { newPane: false, floating: false });
+            if (blockId) this.deps.announce(`Opened ${label} from a link in another program`);
+            return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
+        };
+        return this.deps.gesture ? this.deps.gesture(run) : run();
     }
 
     /** Unused panes agents opened, in `tabId` and in all (the caps). A pane that is gone or that the person used no longer counts. */
@@ -378,6 +399,11 @@ export interface AgentOpenRequest {
     target?: OpenTarget;
     source: Extract<OpenSource, { kind: "agent" }>;
     requestId: string;
+}
+
+/** The window's side of a link another program handed over, after srv's guard (G4e). */
+export async function handleOsOpen(link: string): Promise<OpenOutcome> {
+    return openDestination(link, { source: { kind: "os" } });
 }
 
 /** The window's side of an agent's open: what srv carries to the app, answered with the outcome. */

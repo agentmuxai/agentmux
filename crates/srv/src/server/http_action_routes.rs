@@ -92,6 +92,8 @@ pub(super) const HANDLER: &[&str] = &[
     "POST /api/v1/agent/unhide", "POST /api/v1/agent/folder-overlap-ask", "POST /api/v1/agent/pin-ask",
     // Every open it decides, refused and queued ones too, with the link and the reason (deeplink_guard::record, G9).
     "POST /api/v1/pane/open_link",
+    // The same for a link another program handed over, recorded with its source (deeplink_os::record).
+    "POST /api/v1/deeplink/os_open",
 ];
 
 /// Answers a question or carries a stream; nothing it changes is kept.

@@ -342,6 +342,46 @@ describe("person opens", () => {
     });
 });
 
+describe("opens from another program (G4e)", () => {
+    const OS: OpenSource = { kind: "os" };
+
+    it("bring the view's pane forward in this window, or make one, and say where it went", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const ex = new Executor(w.deps);
+        const out = await ex.open("agentmux://settings/recording", { source: OS });
+        expect(out).toMatchObject({ outcome: "reused", blockId: "s1" });
+        expect(w.panes.get("s1")!.meta["settings:section"]).toBe("recording");
+        const made = await ex.open("agentmux://help", { source: OS });
+        expect(made.outcome).toBe("opened");
+        expect(w.calls.announced).toEqual(["Opened Settings › Recording from a link in another program", expect.stringContaining("from a link in another program")]);
+    });
+
+    it("take no field's focus, and clear a person's ask left in the pane", async () => {
+        const w = fakeWindow({ k1: { view: "kanban" } });
+        w.panes.get("k1")!.meta["deeplink:focus"] = true;
+        const ex = new Executor(w.deps);
+        await ex.open("agentmux://kanban/task/12", { source: OS });
+        const meta = w.panes.get("k1")!.meta;
+        expect(meta["kanban:open"]).toBe("12");
+        expect(meta["deeplink:focus"]).toBeNull();
+    });
+
+    it("never make a new or floating pane, whatever the options say, and never go through the agent path", async () => {
+        const w = fakeWindow({ s1: { view: "settings" } });
+        const ex = new Executor(w.deps);
+        const out = await ex.open("agentmux://settings", { source: OS, newPane: true, floating: true, target: { kind: "new" } });
+        expect(out).toMatchObject({ outcome: "reused", blockId: "s1" });
+        expect(w.calls.withoutFocus + w.calls.stack).toBe(0);
+    });
+
+    it("refuse a destination shown by path, which srv's guard refuses first", async () => {
+        const w = fakeWindow();
+        const out = await new Executor(w.deps).open("agentmux://files/%2Fhome%2Fme", { source: OS });
+        expect(out.reason?.code).toBe("not_allowed");
+        expect(w.calls.person).toBe(0);
+    });
+});
+
 describe("G1: opening a first-build destination changes nothing and runs nothing", () => {
     // Every first-build view at its plain form: the open writes pane meta, and nothing else the window does is called.
     const links = DEEPLINKS.views.filter((v) => v.build <= DEEPLINKS.build && !v.requiresPlace).map((v) => `agentmux://${v.id}`);
