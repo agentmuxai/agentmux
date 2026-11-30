@@ -18,6 +18,8 @@ use std::sync::{Arc, LazyLock, OnceLock};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::backend::usage_of::{CallKind, Source};
+
 /// `agent:compacthints`: the turn-end hint (§3.5), on unless `false`.
 pub const SETTING_HINTS: &str = "agent:compacthints";
 /// `agent:compacthintat`: the context size, in tokens, from which the hint
@@ -170,25 +172,16 @@ pub fn observe_claude_frame(block_id: &str, frame: &Value) {
         }
         return;
     }
-    if frame.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
-        return; // a subagent's call: its own context, often its own model
+    // The one reading of a call's usage (`usage_of`); a subagent's call has its own context, often its own model.
+    let Some(call) = crate::backend::usage_of::usage_of_value(frame) else { return };
+    if call.source != Source::Claude || call.kind == CallKind::Subagent {
+        return;
     }
-    let message = match kind {
-        Some("assistant") => frame.get("message"),
-        Some("stream_event") if frame.pointer("/event/type").and_then(Value::as_str) == Some("message_start") => {
-            frame.pointer("/event/message")
-        }
-        _ => None,
-    };
-    let Some(message) = message else { return };
-    let Some(usage) = message.get("usage") else { return };
-    let n = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-    let tokens = n("input_tokens") + n("cache_creation_input_tokens") + n("cache_read_input_tokens");
+    let tokens = call.buckets.prompt();
     if tokens == 0 {
         return;
     }
-    let id = message.get("id").and_then(Value::as_str).map(str::to_string);
-    let model = message.get("model").and_then(Value::as_str).map(str::to_string);
+    let (id, model) = (call.message_id, call.model);
     with(block_id, |r| {
         // One call is reported by its message_start and its assistant frames:
         // count it once.

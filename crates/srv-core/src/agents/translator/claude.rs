@@ -372,18 +372,11 @@ fn field<'a>(obj: &'a Value, snake: &str, camel: &str) -> Option<&'a Value> {
 }
 
 pub(crate) fn parse_usage(usage: Option<&Value>) -> TokenCounts {
-    let Some(usage) = usage.and_then(|v| v.as_object()) else {
+    // The one reading of a usage object (`backend::usage_of`); a shape it does not know is the empty count here.
+    let Some((b, _)) = usage.and_then(crate::backend::usage_of::buckets_of) else {
         return TokenCounts::default();
     };
-    let take = |m: &Map<String, Value>, k: &str| -> u64 {
-        m.get(k).and_then(|v| v.as_u64()).unwrap_or(0)
-    };
-    TokenCounts {
-        input: take(usage, "input_tokens"),
-        output: take(usage, "output_tokens"),
-        cache_creation: take(usage, "cache_creation_input_tokens"),
-        cache_read: take(usage, "cache_read_input_tokens"),
-    }
+    TokenCounts { input: b.uncached_input, output: b.output + b.reasoning, cache_creation: b.cache_write(), cache_read: b.cache_read }
 }
 
 use agentmux_common::time::now_ms;

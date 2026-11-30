@@ -64,12 +64,12 @@ fn turn_end(line: &Value) -> Parsed {
     let outcome = if failed { if subtype == "success" { "error" } else { subtype } } else { "success" };
     let ms = line.get("duration_ms").and_then(Value::as_u64);
     let secs = ms.map(|m| format!(" in {:.1} s", m as f64 / 1000.0)).unwrap_or_default();
-    let usage = line.get("usage");
-    let count = |name: &str| usage.and_then(|u| u.get(name)).and_then(Value::as_u64).unwrap_or(0);
-    let cost = usage.map(|_| AuditCost {
-        input: count("input_tokens") + count("cache_creation_input_tokens"),
-        cache_read: count("cache_read_input_tokens"),
-        output: count("output_tokens"),
+    // The turn's sum, read as the ledger reads a call; a shape it does not know is no cost, not a zero one.
+    let cost = crate::backend::usage_of::turn_total(line).map(|b| AuditCost {
+        input: b.uncached_input + b.cache_write(),
+        cache_read: b.cache_read,
+        output: b.output + b.reasoning,
+        cache_write: Some(b.cache_write()),
         usd: line.get("total_cost_usd").and_then(Value::as_f64),
         basis: "measured".to_string(),
     });
