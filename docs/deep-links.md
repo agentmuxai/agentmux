@@ -19,7 +19,7 @@ agentmux://view[/place][?key=value&…][#anchor]
 
 ## Settings (`settings`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -28,7 +28,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Vault (`vault`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -40,7 +40,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Connectors (`connectors`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -49,7 +49,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Memory (`memory`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -58,7 +58,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Kanban (`kanban`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -70,7 +70,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Swarm (`swarm`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -79,7 +79,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Audit (`audit`)
 
-Agents: its own place only. Surfaces: desktop.
+Agents: its own place only. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -91,7 +91,7 @@ Agents: its own place only. Surfaces: desktop.
 
 ## Atlas (`atlas`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -99,7 +99,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Drone (`drone`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -108,7 +108,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Toolchain (`toolchain`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -116,7 +116,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Tower (`tower`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -124,7 +124,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Help (`help`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -132,7 +132,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Shortcuts (`shortcuts`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -140,7 +140,7 @@ Agents: yes. Surfaces: desktop.
 
 ## System Info (`sysinfo`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -148,7 +148,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Editor (`editor`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -157,7 +157,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Media (`media`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -166,7 +166,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Files (`files`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|

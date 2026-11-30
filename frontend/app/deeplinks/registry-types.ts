@@ -73,6 +73,8 @@ export interface DeepLinkView {
     sensitivity: DeepLinkSensitivity;
     agent: DeepLinkAgentRule;
     surfaces: DeepLinkSurface[];
+    /** What a surface it is not on offers instead; absent, the registry's `fallback`. */
+    fallback?: string;
     /** The palette's command id, which is also its keybinding id (§4.1). */
     command?: string;
     keywords?: string[];
@@ -98,6 +100,8 @@ export interface DeepLinkRegistry {
     build: number;
     maxBytes: number;
     separator: string;
+    /** What a surface that lacks a view offers instead (R10, R18), unless the view says its own. */
+    fallback: string;
     errors: Record<string, string>;
     views: DeepLinkView[];
     aliases: DeepLinkAlias[];
