@@ -125,3 +125,29 @@ async fn an_agent_that_moved_is_brought_back_only_on_force() {
     assert_eq!((code, body["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{body}");
     assert_eq!(state.mstore.agent_handover_get(&me.id).unwrap(), None);
 }
+
+#[tokio::test]
+async fn an_agent_cannot_hand_itself_over_and_a_failed_hand_over_leaves_no_mark() {
+    let (state, _keep) = seated_state();
+    let (w_lead, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let lead = agent(&state, "Lead", w_lead.path());
+    let worker = agent(&state, "Worker", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+
+    // It would keep running and receiving messages, so it would be alive here as well once the file is imported elsewhere.
+    let (code, body) = export(&state, &worker, json!({ "hand_over": true })).await;
+    assert_eq!(code, StatusCode::CONFLICT, "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "a refused hand-over marks nothing");
+
+    // The fence goes up before the file is built; a build that fails takes it down again.
+    let (code, body) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true, "to": "../outside.abf" })).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "a failed export leaves the agent where it was");
+
+    // A mark it already had survives a failed export.
+    let earlier = Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: "ab".repeat(32) };
+    state.mstore.agent_handover_set(&worker.id, Some(&earlier)).unwrap();
+    let (code, _) = export(&state, &lead, json!({ "agent": worker.slug, "hand_over": true, "to": "../outside.abf" })).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), Some(earlier));
+}

@@ -46,8 +46,9 @@ pub(crate) struct ExportRequest {
     /// Where to write it, under the caller's working folder (default: `exports/<slug>-<time>.abf` there).
     #[serde(default)]
     to: Option<String>,
-    /// A move by file: stop the agent here and mark it handed over once the file is written, so it starts nowhere here
-    /// until `Agents bring_back` (the file is then imported on the other computer, as a move).
+    /// A move by file: mark the agent handed over, stop it here and write the file, so it starts nowhere here until
+    /// `Agents bring_back` (the file is then imported on the other computer, as a move). Not for an agent's own export:
+    /// it would keep running; its leader or a person does it. A failed export puts the mark back as it was.
     #[serde(default)]
     hand_over: bool,
 }
@@ -116,18 +117,67 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
         ));
     }
 
-    if req.hand_over {
-        quiesce(state, actor, &target).await?;
+    if req.hand_over && target.id == actor.uid() {
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
+        ));
     }
+    // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
+    let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
+    let written = write_archive(state, &target, &caller_def, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let (file, report, bytes) = match written {
+        Ok(w) => w,
+        Err(r) => {
+            if let Some(prior) = prior {
+                let _ = state.mstore.agent_handover_set(&target.id, prior.as_ref());
+            }
+            return Err(r);
+        }
+    };
+
+    let signed = report.manifest.signature.is_some();
+    let handed_over = if req.hand_over {
+        let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
+        super::agent_handover::mark_handed_over(state, &target, "a file", &hash).map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
+        true
+    } else {
+        false
+    };
+    Ok(json!({
+        "handed_over": handed_over,
+        "path": file.to_string_lossy().replace('\\', "/"),
+        "bytes": bytes,
+        "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
+        "parts": report.manifest.parts.iter().map(|p| json!({ "path": p.path, "bytes": p.size })).collect::<Vec<_>>(),
+        "memory_files": report.memory_files,
+        "sessions": report.sessions,
+        "signed": signed,
+        "key_shapes_withheld": scrub_shape,
+        "warnings": report.warnings,
+        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
+    }))
+}
+
+/// Builds and writes the file: under the caller's working folder, from a frozen read of the agent's stores.
+async fn write_archive(
+    state: &AppState,
+    target: &crate::backend::storage::AgentDefinition,
+    caller_def: &crate::backend::storage::AgentDefinition,
+    to: Option<&str>,
+    (memory, history, scrub_shape): (bool, bool, bool),
+) -> Result<(PathBuf, build::Report, u64), Refusal> {
+    let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&caller_def.working_directory, &caller_def.name));
     let stamp = agentmux_common::time::now_ms();
-    let file = resolve_output(&base, req.to.as_deref(), &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
+    let file = resolve_output(&base, to, &format!("{}-{stamp}.{EXTENSION}", target.slug))?;
 
     let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };
     let opts = Options { memory, history, scrub_shape, app_version: env!("CARGO_PKG_VERSION").to_string(), instance_id, host_hint };
+    let mstore = state.mstore.clone();
     let id_store = state.id_store.clone();
     let transcripts = state.global_transcript_store.clone();
     let out_path = file.clone();
@@ -158,36 +208,23 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
     .await
     .map_err(|e| internal(e.to_string()))?
     .map_err(internal)?;
-
-    let signed = report.manifest.signature.is_some();
-    let handed_over = if req.hand_over {
-        let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
-        super::agent_handover::mark_handed_over(state, &target, "a file", &hash).map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
-        true
-    } else {
-        false
-    };
-    Ok(json!({
-        "handed_over": handed_over,
-        "path": file.to_string_lossy().replace('\\', "/"),
-        "bytes": bytes,
-        "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
-        "parts": report.manifest.parts.iter().map(|p| json!({ "path": p.path, "bytes": p.size })).collect::<Vec<_>>(),
-        "memory_files": report.memory_files,
-        "sessions": report.sessions,
-        "signed": signed,
-        "key_shapes_withheld": scrub_shape,
-        "warnings": report.warnings,
-        "not_in_it": "Vault values and grants, API keys and account sign-ins, the agent's keys, its browser sign-ins, Global Memory, other agents, its working folder's files and the provider's own session file. The history is carried as it is: a secret someone pasted into the conversation that is not a value AgentMux holds is in the file.",
-    }))
+    Ok((file, report, bytes))
 }
 
-/// A move by file stops the agent through the normal stop path first, so nothing writes to its conversation after the
-/// file is made. An agent that exports itself keeps running until its own turn ends: the mark keeps it from starting again.
-async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
-    if target.id == actor.uid() {
-        return Ok(());
+/// A move by file marks the agent handed over first, then stops it through the normal stop path, so nothing can start it or
+/// reach a live process between the stop and the file, and nothing writes to its conversation after the file is made.
+/// Returns the mark it had before, to put back if the export fails. A refusal puts it back too.
+async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<Option<crate::registry::Handover>, Refusal> {
+    let prior = state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}")))?;
+    super::agent_handover::mark_handed_over(state, target, "a file", "").map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: the agent could not be marked as handed over: {e}")))?;
+    if let Err(r) = quiesce(state, actor, target).await {
+        let _ = state.mstore.agent_handover_set(&target.id, prior.as_ref());
+        return Err(r);
     }
+    Ok(prior)
+}
+
+async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
         return Err(refuse(
