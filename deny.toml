@@ -24,4 +24,5 @@ ignore = [
     { id = "RUSTSEC-2026-0548", reason = "no patched release is published; review by 2027-02-20" },
     { id = "RUSTSEC-2026-0555", reason = "no replacement chosen yet; review by 2027-02-20" },
     { id = "RUSTSEC-2026-0592", reason = "no patched release is published; review by 2027-02-20" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 (via age, x25519 only) has no patched 4.x release, and its AVX-512 backend needs a nightly compiler that we never use (stable 1.99.1 is pinned); the 5.x copy is updated to the fixed 5.1.0; review by 2027-02-20" },
 ]
