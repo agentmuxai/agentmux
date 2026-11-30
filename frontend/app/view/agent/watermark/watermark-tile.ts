@@ -8,9 +8,6 @@
  * docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md §4.
  */
 
-/** The tile's size in CSS px. The SVG is drawn at this size and the background repeats it at the same size. */
-export const TILE_W = 360;
-export const TILE_H = 240;
 /** The rotation of the name, degrees: up and to the right. */
 export const TILE_ANGLE = -30;
 /** A name over this many characters is cut with an ellipsis. */
@@ -18,12 +15,17 @@ export const NAME_MAX = 16;
 
 /** The glyphs come from the OS: an SVG used as an image cannot load the app's web fonts. */
 const FONT_STACK = "-apple-system, Segoe UI, SF Pro Display, system-ui, DejaVu Sans, Cantarell, Helvetica Neue, Arial, sans-serif";
-/** The widest a rotated name may run along its line, so its horizontal reach is about 90% of the tile's width. */
-const MAX_RUN = (TILE_W * 0.9) / Math.cos((Math.abs(TILE_ANGLE) * Math.PI) / 180);
+const COS = Math.cos((Math.abs(TILE_ANGLE) * Math.PI) / 180);
+const SIN = Math.sin((Math.abs(TILE_ANGLE) * Math.PI) / 180);
+/** The longest a rotated name runs along its line, so a long name is not larger than a pane is wide. */
+const MAX_RUN = 330 / COS;
 /** A bold sans glyph is about this wide, in ems, on average. */
 const GLYPH_EM = 0.62;
 const MAX_FONT_PX = 64;
 const MIN_FONT_PX = 14;
+/** The space between a name and the next one along its line, and between two lines, in font sizes. */
+const GAP_EM = 1.6;
+const LINE_EM = 2.1;
 
 /** A control character or a line or paragraph separator: shown as a space, never as itself. */
 function isBlankOrControl(ch: string): boolean {
@@ -50,6 +52,73 @@ export function fontSizeFor(length: number): number {
     return Math.round(Math.min(MAX_FONT_PX, Math.max(MIN_FONT_PX, fitted)) * 10) / 10;
 }
 
+/** Where the copies of a name fall: the tile's size and, for each of its two names, the centres of every copy that touches the tile. */
+export interface TileGeometry {
+    width: number;
+    height: number;
+    /** The centres of the copies to draw: the two names of the brick, and the neighbours that cross the tile's edge. */
+    copies: Array<{ x: number; y: number }>;
+}
+
+/**
+ * Whether two copies of a name whose centres are `(vx, vy)` apart touch: they lie along the same rotated line (closer to it than
+ * `minPerp`) and overlap along it (nearer than `run` plus the gap).
+ */
+export function copiesTouch(vx: number, vy: number, run: number, size: number): boolean {
+    const along = vx * COS - vy * SIN;
+    const perp = -vx * SIN - vy * COS;
+    return Math.abs(perp) < size * LINE_EM && Math.abs(along) < run + size * GAP_EM;
+}
+
+const geometries = new Map<string, TileGeometry>();
+
+/**
+ * The smallest tile (by area, in steps of 10 px) in which no copy of a name touches another, for a name that runs `run` px along its
+ * line at font size `size`. The tile repeats in a brick: its second name is half a tile along and half a tile down from its first.
+ * Every copy that touches the tile is in `copies`, so a name crossing the tile's edge comes in from the next tile and no seam shows.
+ */
+export function tileGeometry(run: number, size: number): TileGeometry {
+    const key = `${Math.round(run)}:${size}`;
+    const known = geometries.get(key);
+    if (known) return known;
+    const reachX = run * COS + size * SIN;
+    let best: { w: number; h: number } | undefined;
+    for (let w = 80; w <= Math.max(400, reachX * 3) && w <= 1600; w += 10) {
+        for (let h = 60; h <= 900; h += 10) {
+            if (best && w * h >= best.w * best.h) continue;
+            let clear = true;
+            for (let i = -6; i <= 6 && clear; i++) {
+                for (let j = -6; j <= 6 && clear; j++) {
+                    for (const [ox, oy] of [[0, 0], [w / 2, h / 2]]) {
+                        if ((i === 0 && j === 0 && ox === 0) || (i === 0 && j === 0 && oy === 0 && ox === 0)) continue;
+                        if (copiesTouch(i * w + ox, j * h + oy, run, size)) {
+                            clear = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (clear) best = { w, h };
+        }
+    }
+    const { w, h } = best ?? { w: 400, h: 400 };
+    const hx = (run / 2) * COS + (size / 2) * SIN;
+    const hy = (run / 2) * SIN + (size / 2) * COS;
+    const copies: Array<{ x: number; y: number }> = [];
+    for (const [cx, cy] of [[w / 4, h / 4], [(3 * w) / 4, (3 * h) / 4]]) {
+        for (let i = -4; i <= 4; i++) {
+            for (let j = -8; j <= 8; j++) {
+                const x = cx + i * w;
+                const y = cy + j * h;
+                if (x + hx > 0 && x - hx < w && y + hy > 0 && y - hy < h) copies.push({ x, y });
+            }
+        }
+    }
+    const geometry = { width: w, height: h, copies };
+    geometries.set(key, geometry);
+    return geometry;
+}
+
 /** The SVG of one tile, or undefined when there is no name to show. `color` is `#rrggbb`; `alpha` is the ink's opacity, 0 to 1. */
 export function watermarkSvg(rawName: string | undefined | null, color: string, alpha: number): string | undefined {
     const name = watermarkName(rawName);
@@ -59,23 +128,14 @@ export function watermarkSvg(rawName: string | undefined | null, color: string, 
     const size = fontSizeFor(length);
     const run = Math.min(MAX_RUN, length * GLYPH_EM * size);
     const text = escapeXml(name);
-    // Two names per tile, half a tile apart, each also drawn one tile over in every direction, so the part of a name that
-    // crosses the tile's edge comes in from the next tile and there is no seam.
-    const places: Array<[number, number]> = [
-        [TILE_W * 0.25, TILE_H * 0.25],
-        [TILE_W * 0.75, TILE_H * 0.75],
-    ];
-    const names: string[] = [];
-    for (const [x, y] of places) {
-        for (const dx of [-TILE_W, 0, TILE_W]) {
-            for (const dy of [-TILE_H, 0, TILE_H]) {
-                names.push(`<text transform="translate(${x + dx} ${y + dy}) rotate(${TILE_ANGLE})" textLength="${Math.round(run)}" lengthAdjust="spacingAndGlyphs">${text}</text>`);
-            }
-        }
-    }
+    const { width, height, copies } = tileGeometry(run, size);
+    // Each name carries a `textLength`, so it runs the same length whatever font the OS gives it: the geometry above holds for it.
+    const names = copies.map(
+        ({ x, y }) => `<text transform="translate(${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}) rotate(${TILE_ANGLE})" textLength="${Math.round(run)}" lengthAdjust="spacingAndGlyphs">${text}</text>`,
+    );
     const a = Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000;
     return (
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE_W}" height="${TILE_H}" viewBox="0 0 ${TILE_W} ${TILE_H}">` +
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">` +
         `<g fill="${color}" fill-opacity="${a}" font-family="${FONT_STACK}" font-weight="700" font-size="${size}" text-anchor="middle" dominant-baseline="central">` +
         names.join("") +
         `</g></svg>`

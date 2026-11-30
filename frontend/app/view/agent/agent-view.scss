@@ -435,9 +435,9 @@
     // The agent's name, faint, repeated (watermark/): ONE background image set on this element as `--agent-watermark`, with
     // no element, text node or pseudo-element of its own and no animation. It sits on a root that does not scroll (the
     // transcript scrolls inside it), so scrolling does not repaint it; the opaque surfaces over the pane simply cover it.
-    // 360 x 240 is the tile's own size (watermark-tile.ts: TILE_W, TILE_H).
+    // The tile has its own size (the SVG's width and height; watermark-tile.ts works it out from the name), so none is set here.
     background-image: var(--agent-watermark, none);
-    background-size: 360px 240px;
+    background-size: auto;
     background-repeat: repeat;
     color: var(--main-text-color);
     font-family: var(--font-mono);

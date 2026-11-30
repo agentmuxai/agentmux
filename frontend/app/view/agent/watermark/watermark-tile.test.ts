@@ -5,7 +5,7 @@
 /** The tile is one SVG, with the name as text only (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md §4, §6). */
 
 import { describe, expect, it } from "vitest";
-import { escapeXml, fontSizeFor, NAME_MAX, TILE_H, TILE_W, watermarkName, watermarkSvg, watermarkUrl } from "./watermark-tile";
+import { copiesTouch, escapeXml, fontSizeFor, NAME_MAX, tileGeometry, watermarkName, watermarkSvg, watermarkUrl } from "./watermark-tile";
 
 const parse = (svg: string) => new DOMParser().parseFromString(svg, "image/svg+xml");
 const texts = (svg: string) => Array.from(parse(svg).querySelectorAll("text"));
@@ -35,14 +35,16 @@ describe("the name on the tile", () => {
 });
 
 describe("the tile", () => {
-    it("draws the name twice per tile, each also one tile over in every direction so no seam shows", () => {
+    it("draws the name once for each copy that touches the tile, and gives the tile the size of its geometry", () => {
         const svg = watermarkSvg("Korp", "#00aa88", 0.05)!;
         const found = texts(svg);
-        expect(found).toHaveLength(2 * 9);
+        expect(found.length).toBeGreaterThanOrEqual(2);
         expect(found.every((t) => t.textContent === "Korp")).toBe(true);
+        const geo = tileGeometry(Number(found[0].getAttribute("textLength")), fontSizeFor(4));
+        expect(found).toHaveLength(geo.copies.length);
         const root = parse(svg).documentElement;
-        expect(root.getAttribute("width")).toBe(String(TILE_W));
-        expect(root.getAttribute("height")).toBe(String(TILE_H));
+        expect(root.getAttribute("width")).toBe(String(geo.width));
+        expect(root.getAttribute("height")).toBe(String(geo.height));
     });
 
     it("carries the colour and the opacity, rounded, and a bold system sans stack", () => {
@@ -61,13 +63,58 @@ describe("the tile", () => {
         expect(watermarkSvg("Korp", 'url(javascript:alert(1))"', 0.05)).toBeUndefined();
     });
 
-    it("sizes the name by its length: the longest fills the tile, short ones are capped, none is tiny", () => {
+    it("sizes the name by its length: the longest is the smallest, short ones are capped, none is tiny", () => {
         expect(fontSizeFor(16)).toBeLessThan(fontSizeFor(8));
         expect(fontSizeFor(1)).toBeLessThanOrEqual(64);
         expect(fontSizeFor(200)).toBeGreaterThanOrEqual(14);
-        const run = (name: string) => Number(texts(watermarkSvg(name, "#000000", 0.05)!)[0].getAttribute("textLength"));
-        // A rotated name's horizontal reach (run x cos 30) stays inside about 90% of the tile.
-        expect(run("x".repeat(16)) * Math.cos((30 * Math.PI) / 180)).toBeLessThanOrEqual(TILE_W * 0.9 + 1);
+    });
+});
+
+describe("the tile's geometry: no copy of a name overlaps another, and none is missing at an edge", () => {
+    const COS = Math.cos((30 * Math.PI) / 180);
+    const SIN = Math.sin((30 * Math.PI) / 180);
+    const runOf = (name: string) => Number(texts(watermarkSvg(name, "#000000", 0.05)!)[0].getAttribute("textLength"));
+
+    for (const length of [1, 2, 4, 6, 8, 11, 14, 16]) {
+        it(`a name of ${length} characters: every copy in the repeat is clear of every other, and every one that touches the tile is drawn`, () => {
+            const name = "W".repeat(length);
+            const run = runOf(name);
+            const size = fontSizeFor(length);
+            const { width, height, copies } = tileGeometry(run, size);
+            expect(width).toBeLessThanOrEqual(1600);
+            expect(height).toBeLessThanOrEqual(900);
+            // The whole repeat, wider than the search looked: the two names of the brick, over a block of tiles.
+            const centres: Array<[number, number]> = [];
+            for (let i = -10; i <= 10; i++) {
+                for (let j = -10; j <= 10; j++) {
+                    centres.push([i * width + width / 4, j * height + height / 4], [i * width + (3 * width) / 4, j * height + (3 * height) / 4]);
+                }
+            }
+            const nearOrigin = centres.filter(([x, y]) => Math.hypot(x - width / 4, y - height / 4) < 1200);
+            for (const [x, y] of nearOrigin) {
+                if (x === width / 4 && y === height / 4) continue;
+                expect(copiesTouch(x - width / 4, y - height / 4, run, size), `${length} chars, copy at ${x - width / 4},${y - height / 4}`).toBe(false);
+            }
+            // Every copy of the repeat that touches the tile is among those drawn.
+            const hx = (run / 2) * COS + (size / 2) * SIN;
+            const hy = (run / 2) * SIN + (size / 2) * COS;
+            const drawn = new Set(copies.map((c) => `${Math.round(c.x * 10)},${Math.round(c.y * 10)}`));
+            for (const [x, y] of centres) {
+                if (x + hx > 0 && x - hx < width && y + hy > 0 && y - hy < height) expect(drawn.has(`${Math.round(x * 10)},${Math.round(y * 10)}`), `${x},${y}`).toBe(true);
+            }
+        });
+    }
+
+    it("is the same object for the same name length (one search per size)", () => {
+        expect(tileGeometry(200, 24)).toBe(tileGeometry(200, 24));
+    });
+
+    it("tells touching copies from clear ones", () => {
+        // Along the line, near and far; and off it.
+        const run = 300;
+        expect(copiesTouch(250 * COS, -250 * SIN, run, 20)).toBe(true);
+        expect(copiesTouch(400 * COS, -400 * SIN, run, 20)).toBe(false);
+        expect(copiesTouch(-SIN * 100, -COS * 100, run, 20)).toBe(false);
     });
 });
 

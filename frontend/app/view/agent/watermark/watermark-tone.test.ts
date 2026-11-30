@@ -136,6 +136,9 @@ describe("rgbToHex", () => {
         expect(rgbToHex("rgba(34, 34, 34, 1)")).toBe("#222222");
         expect(rgbToHex("rgb(246 246 247)")).toBe("#f6f6f7");
         expect(rgbToHex("rgba(10,12,22,0.5)")).toBe("#0a0c16");
+        expect(rgbToHex("#1A1A1A")).toBe("#1a1a1a");
+        expect(rgbToHex(" #fff ")).toBe("#ffffff");
+        expect(rgbToHex("#12345")).toBeUndefined();
         expect(rgbToHex("var(--x)")).toBeUndefined();
         expect(rgbToHex(undefined)).toBeUndefined();
     });

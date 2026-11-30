@@ -44,9 +44,12 @@ export const FALLBACK_INK = { dark: "#a3a3a3", light: "#5b6270" } as const;
 // colour: fixed (the default themes' surfaces, read from the theme files by the test)
 export const REFERENCE_SURFACE = { dark: "#222222", light: "#f6f6f7" } as const;
 
-/** A computed `rgb(...)` or `rgba(...)` colour as `#rrggbb`, or undefined for anything else (alpha is ignored). */
+/** A computed `rgb(...)` or `rgba(...)` colour, or a `#rrggbb` or `#rgb` one, as `#rrggbb`; undefined for anything else (alpha is ignored). */
 export function rgbToHex(value: string | undefined): string | undefined {
-    const m = value?.match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/);
+    const v = value?.trim();
+    const hex = v?.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) return `#${(hex[1].length === 3 ? [...hex[1]].map((c) => c + c).join("") : hex[1]).toLowerCase()}`;
+    const m = v?.match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/);
     return m ? `#${[m[1], m[2], m[3]].map((x) => Math.min(255, Number(x)).toString(16).padStart(2, "0")).join("")}` : undefined;
 }
 
