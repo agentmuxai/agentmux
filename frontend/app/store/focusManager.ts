@@ -6,6 +6,7 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import { atoms } from "@/app/store/global";
+import { inPinBand } from "@/app/store/pin-region";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
 import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
@@ -37,7 +38,7 @@ export const WINDOW_FOCUS_SETTLE_MS = 100;
 function caretLayoutModel(changed?: unknown) {
     const shelfTabId = atoms.workspace?.()?.pinshelftabid;
     const band = shelfTabId ? getLayoutModelForTabById(shelfTabId) : undefined;
-    const inBand = changed === band || document.activeElement?.closest?.("[data-pin-band]") != null;
+    const inBand = changed === band || inPinBand();
     return (band && inBand && band) || getLayoutModelForStaticTab();
 }
 
