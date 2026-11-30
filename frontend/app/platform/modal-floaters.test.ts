@@ -3,10 +3,15 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ setModalOpen: vi.fn(() => Promise.resolve()), windows: true, floatCap: true }));
+const h = vi.hoisted(() => ({
+    setModalOpen: vi.fn(() => Promise.resolve()),
+    getWindowLabel: vi.fn(() => Promise.resolve("main")),
+    windows: true,
+    floatCap: true,
+}));
 
 vi.mock("@/util/app-api", () => ({
-    getApi: () => ({ getWindowLabel: () => Promise.resolve("main"), windows: { setModalOpen: h.setModalOpen } }),
+    getApi: () => ({ getWindowLabel: h.getWindowLabel, windows: { setModalOpen: h.setModalOpen } }),
 }));
 vi.mock("@/util/host-caps", () => ({ hostHas: () => h.floatCap }));
 vi.mock("@/util/platformutil", () => ({ isWindows: () => h.windows }));
@@ -43,6 +48,21 @@ describe("holdFloatersBelowModal", () => {
         b();
         await flush();
         expect(h.setModalOpen.mock.calls).toEqual([["main", true], ["main", false]]);
+    });
+
+    it("asks for the window label again after a lookup failed", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        // A fresh copy of the module: the other tests already cached the label.
+        vi.resetModules();
+        const fresh = await import("./modal-floaters");
+        h.getWindowLabel.mockImplementationOnce(() => Promise.reject(new Error("not yet")));
+        fresh.holdFloatersBelowModal()();
+        await flush();
+        expect(h.setModalOpen).not.toHaveBeenCalled();
+        fresh.holdFloatersBelowModal()();
+        await flush();
+        expect(h.setModalOpen.mock.calls).toEqual([["main", true], ["main", false]]);
+        error.mockRestore();
     });
 
     it("says nothing where a floater cannot be set to stay on top", async () => {

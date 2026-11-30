@@ -647,6 +647,16 @@ mod always_on_top_tests {
     }
 
     #[test]
+    fn a_page_that_reloads_clears_the_modal_its_old_page_left() {
+        let mut windows = HashSet::new();
+        assert_eq!(modal_change(&mut windows, "main", true), ModalChange::Opened);
+        // The old page is gone without saying so; the new page starts with no modal.
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::AllClosed);
+        // A first load, where nothing was open, changes nothing.
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::None);
+    }
+
+    #[test]
     fn restack_goes_bottom_first_so_the_order_survives() {
         // z-order, topmost first: A(tacked) main B(tacked) other C(tacked)
         let (a, main, b, other, c) = (1, 2, 3, 4, 5);
