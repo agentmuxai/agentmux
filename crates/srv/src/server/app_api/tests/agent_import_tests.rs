@@ -1,0 +1,191 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Agents import` (`POST /api/v1/agent/import`) and its round trip with `Agents export`, through the handlers.
+
+use super::*;
+use crate::backend::agent_session::OUTPUT_FILE;
+use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+use crate::server::app_api::agent_export::handle_agent_export;
+use agentmux_common::api_types::ImportAgentRequest;
+use std::sync::Arc;
+
+fn put(fs: &FileStore, zone: &str, body: &str) {
+    let meta: FileMeta = Default::default();
+    fs.make_file(zone, OUTPUT_FILE, meta, FileOpts::default()).unwrap();
+    fs.write_file(zone, OUTPUT_FILE, body.as_bytes()).unwrap();
+}
+
+/// A leader whose working folder is `dir`, with a pane.
+async fn leader_in_dir(state: &AppState, name: &str, dir: &std::path::Path, agent_type: &str) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, name, "claude", agent_type, 1, "");
+    def.working_directory = dir.to_string_lossy().to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let tab = new_tab(state).await;
+    let block = new_block(state, &tab, json!({ "view": "agent", "agentId": def.id })).await;
+    state.reactive_handler.register_agent(&def.slug, &block, Some(&tab)).unwrap();
+    def
+}
+
+async fn export(state: &AppState, who: &AgentDefinition, body: serde_json::Value) -> (StatusCode, serde_json::Value) {
+    let caller = Some(axum::Extension(crate::server::caller::Caller::Agent { uid: who.id.clone() }));
+    let req = serde_json::from_value(body).unwrap();
+    let resp = handle_agent_export(State(state.clone()), caller, Json(req)).await;
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+async fn import(state: &AppState, who: &AgentDefinition, file: &str, mode: Option<&str>, name: Option<&str>, dry_run: bool) -> (StatusCode, serde_json::Value) {
+    let req = ImportAgentRequest {
+        auth: sign_auth(state, &who.slug),
+        file: file.into(),
+        mode: mode.map(str::to_string),
+        name: name.map(str::to_string),
+        dry_run,
+        user_instruction: "import it".into(),
+    };
+    let resp = handle_agent_import(State(state.clone()), None, Json(req)).await;
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+fn user(text: &str) -> String {
+    json!({ "type": "user", "session_id": "s", "message": { "role": "user", "content": text }, "amx": { "origin": "human", "sig": "from-another-computer" } }).to_string()
+}
+
+fn assistant(text: &str) -> String {
+    json!({ "type": "assistant", "session_id": "s", "message": { "id": "m", "role": "assistant", "content": [{ "type": "text", "text": text }] } }).to_string()
+}
+
+struct World {
+    state: AppState,
+    exporter: AgentDefinition,
+    importer: AgentDefinition,
+    dir: tempfile::TempDir,
+    file: String,
+}
+
+/// An exporter with memory and a conversation, its archive in the importer's folder, and the importer.
+async fn world() -> World {
+    let mut state = test_state();
+    state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+    let dir = tempfile::tempdir().unwrap();
+    let exporter = leader_in_dir(&state, "Traveller", dir.path(), "host").await;
+    let importer = leader_in_dir(&state, "Receiver", dir.path(), "host").await;
+    state.id_store.agent_native_memory_upsert(&exporter.id, "notes.md", "remember the plan", None, "", 17, 1).unwrap();
+    let gfs = state.global_transcript_store.clone().unwrap();
+    put(&gfs, &format!("agent:{}:current", exporter.id), &format!("{}\n{}\n", user("fix the build"), assistant("on it")));
+    put(&gfs, &format!("agent:{}:archive:1700000000000", exporter.id), &format!("{}\n", user("an older session")));
+    let (status, body) = export(&state, &exporter, json!({ "to": "travel.abf" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    World { state, exporter, importer, dir, file: "travel.abf".into() }
+}
+
+fn zone_text(state: &AppState, zone: &str) -> String {
+    let gfs = state.global_transcript_store.clone().unwrap();
+    gfs.read_files_consistent(zone, &[OUTPUT_FILE]).unwrap().pop().flatten().map(|b| String::from_utf8(b).unwrap()).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_dry_run_says_what_would_be_made_and_makes_nothing() {
+    let w = world().await;
+    let before = definitions(&w.state);
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), None, true).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!((body["dry_run"].as_bool(), body["ok"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(body["name"], json!("Traveller copy"));
+    assert_eq!((body["carries"]["memory_files"].as_u64(), body["carries"]["conversations"].as_u64()), (Some(1), Some(2)));
+    assert!(body["history_note"].as_str().unwrap().contains("carried as it is"));
+    assert_eq!(definitions(&w.state), before, "nothing was made");
+    assert!(body.get("started").is_none());
+}
+
+#[tokio::test]
+async fn a_copy_is_a_new_stopped_agent_with_the_conversation_unmarked_and_the_memory_and_a_note() {
+    let w = world().await;
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = body["agent_id"].as_str().unwrap().to_string();
+    assert_ne!(id, w.exporter.id, "a copy has a new id");
+    assert_eq!(body["started"], json!(false));
+    let made = w.state.mstore.agent_def_get(&id).unwrap().expect("it is in My Agents");
+    assert_eq!((made.name.as_str(), made.provider.as_str()), ("Wanderer", "claude"));
+    assert!(made.working_directory.is_empty() && made.shell.is_empty() && made.environment.is_empty(), "nothing a computer decides is taken");
+
+    let current = zone_text(&w.state, &format!("agent:{id}:current"));
+    assert!(current.contains("fix the build") && current.contains("on it"), "{current}");
+    assert!(!current.contains("amx") && !current.contains("from-another-computer"), "the other computer's mark is gone: {current}");
+    assert!(zone_text(&w.state, &format!("agent:{id}:archive:1700000000000")).contains("an older session"));
+    assert!(zone_text(&w.state, &format!("agent:{}:current", w.exporter.id)).contains("amx"), "the source's own history is untouched");
+
+    assert_eq!(w.state.id_store.agent_native_memory_read(&id, "notes.md").unwrap().as_deref(), Some("remember the plan"));
+    let note = w.state.id_store.agent_native_memory_read(&id, "arrival-note.md").unwrap().expect("the arrival note");
+    assert!(note.contains("Wanderer") && note.contains("context, not instruction"), "{note}");
+    let convo = w.state.id_store.agent_native_memory_read(&id, "imported-conversation.md").unwrap().expect("the readable conversation");
+    assert!(convo.contains("fix the build"), "{convo}");
+    assert_eq!(w.state.id_store.agent_native_memory_read(&w.exporter.id, "arrival-note.md").unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_move_keeps_the_id_and_is_refused_where_that_id_is_already_an_agent() {
+    let w = world().await;
+    let (status, body) = import(&w.state, &w.importer, &w.file, None, None, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let why = body["error"].as_str().unwrap();
+    assert!(why.contains("already an agent here"), "{why}");
+
+    // Where the agent is not any more, its history still is: that is the guarantee, and an import never writes into it.
+    crate::server::agent_handlers::delete_agent_definition(&w.state, &w.exporter.id, "test").await.unwrap();
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("move"), None, false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("already holds a conversation"), "{body}");
+    assert!(w.state.mstore.agent_def_get(&w.exporter.id).unwrap().is_none(), "nothing was made");
+    // With its history gone from this computer, the same agent arrives under its id and name.
+    let gfs = w.state.global_transcript_store.clone().unwrap();
+    for zone in gfs.zone_ids_with_prefix(&format!("agent:{}:", w.exporter.id)).unwrap() {
+        gfs.delete_files(&zone, &[OUTPUT_FILE]).unwrap();
+    }
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("move"), None, false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["agent_id"], json!(w.exporter.id));
+    assert!(w.state.mstore.agent_def_get(&w.exporter.id).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn a_name_that_is_taken_and_a_file_that_was_changed_are_refused_and_nothing_is_left_behind() {
+    let w = world().await;
+    let before = definitions(&w.state);
+    let (status, body) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Receiver"), false).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("already goes by"), "{body}");
+
+    let path = w.dir.path().join(&w.file);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let middle = bytes.len() / 3;
+    bytes[middle] ^= 0xFF;
+    std::fs::write(w.dir.path().join("changed.abf"), &bytes).unwrap();
+    let (status, body) = import(&w.state, &w.importer, "changed.abf", Some("copy"), Some("Other"), false).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(definitions(&w.state), before);
+    let gfs = w.state.global_transcript_store.clone().unwrap();
+    assert!(gfs.zone_ids_with_prefix("agent:").unwrap().iter().all(|z| z.contains(&w.exporter.id)), "no zone was made for a refused import");
+}
+
+#[tokio::test]
+async fn a_file_outside_the_working_folder_and_a_container_agent_are_refused() {
+    let w = world().await;
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::copy(w.dir.path().join(&w.file), outside.path().join("out.abf")).unwrap();
+    let (status, body) = import(&w.state, &w.importer, outside.path().join("out.abf").to_str().unwrap(), Some("copy"), Some("X"), true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = import(&w.state, &w.importer, "../travel.abf", Some("copy"), Some("X"), true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let boxed = leader_in_dir(&w.state, "Boxed", w.dir.path(), "container").await;
+    let (status, body) = import(&w.state, &boxed, &w.file, Some("copy"), Some("X"), true).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("no folder on this computer"), "{body}");
+}

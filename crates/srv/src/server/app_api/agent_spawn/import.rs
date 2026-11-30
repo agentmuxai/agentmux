@@ -1,0 +1,408 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `POST /api/v1/agent/import`, the `Agents` tool's `import`: an agent archive (`.abf`, kind `agent`, written by
+//! `Agents export`) put in My Agents (SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER section 4 and 7, step B of the build).
+//!
+//! The archive is read without trust: every part is checked against the manifest before anything is made, the definition
+//! comes through the allowlist (a field that widens what the agent may do is dropped and said), and an archive whose
+//! signature does not verify is refused. The agent arrives **stopped**: nothing in the archive starts it. It asks the user as
+//! `Agents create` does, unless the user's own turn asked for it. The agent is registered last, so a failure before that
+//! leaves nothing behind.
+//!
+//! Imported lines are never the person's: their marks are stripped (`agent_archive::place`). The conversation is placed as
+//! history, Personal Memory goes into the record, and a note the agent reads at its first start says where it came from.
+//! `dry_run` reads and checks and answers what would be made, asking no one.
+
+use std::path::PathBuf;
+
+use agentmux_common::api_types::ImportAgentRequest;
+
+use super::*;
+use crate::backend::agent_archive::definition::{ParsedDefinition, PortableDefinition};
+use crate::backend::agent_archive::manifest::Manifest;
+use crate::backend::agent_archive::place::{self, NoteFacts};
+use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
+
+/// The audit entry's action.
+const AUDIT_ACTION: &str = "agent.import";
+/// The names of the notes the agent is given, in its Personal Memory.
+const NOTE_FILE: &str = "arrival-note.md";
+const CONVERSATION_FILE: &str = "imported-conversation.md";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Move,
+    Copy,
+}
+
+pub(crate) async fn handle_agent_import(
+    State(state): State<AppState>,
+    caller: Option<axum::Extension<crate::server::caller::Caller>>,
+    Json(req): Json<ImportAgentRequest>,
+) -> Response {
+    match import(&state, caller.as_deref(), req).await {
+        Ok(body) => Json(body).into_response(),
+        Err(e) => (e.status, Json(json!({ "error": e.message }))).into_response(),
+    }
+}
+
+/// What reading the archive found: no part is kept, only what a plan and an answer need.
+struct Loaded {
+    manifest: Manifest,
+    signature: SignatureState,
+    parsed: ParsedDefinition,
+}
+
+/// What an import would make here.
+struct Plan {
+    mode: Mode,
+    uid: String,
+    name: String,
+    definition: PortableDefinition,
+    blockers: Vec<String>,
+    warnings: Vec<String>,
+    memory: Vec<(String, u64)>,
+    sessions: Vec<(String, u64)>,
+}
+
+fn signature_line(s: &SignatureState) -> &'static str {
+    match s {
+        SignatureState::Unsigned => "not signed",
+        SignatureState::Valid { .. } => "signed by the computer that wrote it",
+        SignatureState::Invalid => "its signature does not verify",
+    }
+}
+
+async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>, req: ImportAgentRequest) -> Result<serde_json::Value, SpawnError> {
+    let leader = leader_of(state, caller, &req.auth)?;
+    let mode = match req.mode.as_deref().map(str::trim) {
+        None | Some("") | Some("move") => Mode::Move,
+        Some("copy") => Mode::Copy,
+        Some(other) => return Err(refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: mode {other:?}: move (the same agent arrives, keeping its id) or copy (a new agent with a new id)"))),
+    };
+    if leader.def.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            "a container agent has no folder on this computer to read the file from; importing from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
+        ));
+    }
+    let base = PathBuf::from(crate::backend::project_instructions::effective_working_dir(&leader.def.working_directory, &leader.def.name));
+    let file = super::super::agent_export::resolve_input(&base, &req.file).map_err(|(status, message)| refuse(status, message))?;
+
+    let st = state.clone();
+    let path = file.clone();
+    let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
+        let loaded = load(&path)?;
+        let plan = make_plan(&st, &loaded, mode, req.name.as_deref())?;
+        Ok((loaded, plan))
+    })
+    .await
+    .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))??;
+
+    if req.dry_run {
+        return Ok(report(&loaded, &plan, true, None));
+    }
+    if !plan.blockers.is_empty() {
+        audit(state, &leader, &plan.name, false, Some(&plan.blockers.join("; ")), "refused");
+        return Err(refuse(StatusCode::CONFLICT, format!("Agents import: {}", plan.blockers.join("; "))));
+    }
+
+    let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
+    let headline = format!("{} is importing an agent, {}", one_line(&leader.def.name, 60), one_line(&plan.name, 60));
+    let body = format!(
+        "From an archive written on {} ({}), {} signed. It adds {} memory files and {} conversations ({} MiB) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
+        one_line(&loaded.manifest.source.host_hint, 40),
+        one_line(&loaded.manifest.source.os, 12),
+        signature_line(&loaded.signature),
+        plan.memory.len(),
+        plan.sessions.len(),
+        (size >> 20).max(1),
+        one_line(&plan.name, 60),
+    );
+    announce_start(state, &leader, &req.user_instruction, false, headline, body, "").await?;
+
+    let st = state.clone();
+    let path = file;
+    let name = plan.name.clone();
+    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan))
+        .await
+        .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
+    match outcome {
+        Ok((loaded, plan, extra)) => {
+            audit(state, &leader, &plan.name, true, None, &format!("imported {} ({} memory files, {} conversations)", plan.uid, plan.memory.len(), plan.sessions.len()));
+            Ok(report(&loaded, &plan, false, Some(extra)))
+        }
+        Err(e) => {
+            audit(state, &leader, &name, false, Some(&e.message), "failed");
+            Err(e)
+        }
+    }
+}
+
+fn audit(state: &AppState, leader: &Leader, target: &str, ok: bool, error: Option<&str>, note: &str) {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let reason = format!("{} (uid {}): {note}", leader.def.slug, leader.def.id);
+    state.reactive_handler.log_fleet_action_audit(Some(&leader.def.slug), target, &leader.block_id, AUDIT_ACTION, ok, error, &request_id, Some(&reason));
+}
+
+/// Opens the archive, checks every part against its manifest and reads the definition through the allowlist.
+fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
+    let bad = |e: String| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: {e}"));
+    let file = std::fs::File::open(path).map_err(|e| bad(format!("cannot open the file: {e}")))?;
+    let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| bad(e.to_string()))?;
+    // Every part before any is used: a changed archive is refused whole, not placed up to the part that was changed.
+    reader.verify_all().map_err(|e| bad(e.to_string()))?;
+    let json = reader.read_part_bytes("agent.json", 1 << 20).map_err(|e| bad(e.to_string()))?;
+    let parsed = PortableDefinition::parse(&json).map_err(|e| bad(e.to_string()))?;
+    Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
+}
+
+fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&str>) -> Result<Plan, SpawnError> {
+    let definition = loaded.parsed.definition.clone();
+    let mut blockers = Vec::new();
+    let mut warnings = Vec::new();
+
+    let uid = match mode {
+        Mode::Move => definition.uid.clone(),
+        Mode::Copy => uuid::Uuid::new_v4().to_string(),
+    };
+    let name = match asked_name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.to_string(),
+        None if mode == Mode::Copy => format!("{} copy", definition.name),
+        None => definition.name.clone(),
+    };
+    if name.chars().count() > 64 || name.chars().any(char::is_control) {
+        blockers.push("the name is longer than 64 characters or not on one line".to_string());
+    } else if let Err(e) = crate::backend::reserved_names::check_all(&[name.as_str()]) {
+        blockers.push(e.to_string());
+    } else if !crate::server::agent_handlers::name_available(&state.mstore, &name) {
+        blockers.push(format!("an agent here already goes by {name:?}; give the agent another name with name"));
+    }
+    if mode == Mode::Move && state.mstore.agent_def_get(&uid).ok().flatten().is_some() {
+        blockers.push(format!("{uid} is already an agent here, so this one cannot arrive under its id; import it as a copy (mode copy) to make a new agent of it"));
+    }
+    if crate::backend::runtime_adapter::RuntimeKind::of_agent_type(&definition.agent_type) != crate::backend::runtime_adapter::RuntimeKind::Host {
+        blockers.push("this is a container agent; importing one arrives with the container step of the move build".to_string());
+    }
+    match &loaded.signature {
+        SignatureState::Invalid => blockers.push("the archive's signature does not verify: it was changed after it was written, or not written by the computer it names".to_string()),
+        SignatureState::Unsigned => warnings.push("the archive is not signed, so nothing says which computer wrote it".to_string()),
+        SignatureState::Valid { .. } => {}
+    }
+    if !loaded.parsed.dropped.is_empty() {
+        warnings.push(format!("settings in the archive that were not taken (they arrive at this computer's defaults): {}", loaded.parsed.dropped.join(", ")));
+    }
+    if let Some(role) = &loaded.parsed.seat_role_dropped {
+        warnings.push(format!("the seat role {role:?} is not carried: it is given here, by its own route"));
+    }
+    if let Some(r) = &definition.route {
+        if let Err(e) = crate::backend::model_gateway::catalog::validate(&definition.harness, &r.route, &r.model) {
+            warnings.push(format!("its route {}/{} is not available here ({e}); it will use its harness's own sign-in until a route is chosen", r.route, r.model));
+        }
+    }
+    if state.global_transcript_store.is_none() {
+        warnings.push("this computer has no history store, so the conversation is not placed".to_string());
+    }
+    if !definition.parent_id.is_empty() {
+        warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
+    }
+    if definition.seat.as_ref().and_then(|s| s.lead.as_ref()).is_some() {
+        warnings.push("its seat's lead is not carried: the lead is another agent, who may not be here".to_string());
+    }
+
+    let mut memory = Vec::new();
+    let mut sessions = Vec::new();
+    for part in &loaded.manifest.parts {
+        if let Some(name) = part.path.strip_prefix("memory/") {
+            memory.push((name.to_string(), part.size));
+        } else if let Some(zone) = place::session_zone(&uid, &part.path) {
+            // A conversation is never written into, over or between another: this computer keeps the history of an agent
+            // that was deleted here, so the same id may already have one.
+            let held = state.global_transcript_store.as_deref().and_then(|g| g.stat(&zone, crate::backend::agent_session::OUTPUT_FILE).ok().flatten()).is_some_and(|f| f.size > 0);
+            if held {
+                blockers.push(format!("this computer already holds a conversation for {uid} (the history of an agent that was deleted here is kept); import it as a copy (mode copy) to make a new agent of it"));
+                break;
+            }
+            sessions.push((part.path.clone(), part.size));
+        }
+    }
+    Ok(Plan { mode, uid, name, definition, blockers, warnings, memory, sessions })
+}
+
+/// What `apply` made beyond the plan.
+struct Extra {
+    memory_placed: Vec<String>,
+    memory_skipped: Vec<String>,
+    sessions_placed: usize,
+    route: Option<(String, String)>,
+    seat: bool,
+    slug: String,
+    warnings: Vec<String>,
+}
+
+type Applied = (Loaded, Plan, Extra);
+
+/// Makes the agent: its conversation, its memory, then the definition, last. A failure takes back what was put.
+fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan) -> Result<Applied, SpawnError> {
+    let fail = |m: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {m}"));
+    let file = std::fs::File::open(path).map_err(|e| fail(format!("cannot open the file again: {e}")))?;
+    let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| fail(e.to_string()))?;
+    if reader.manifest() != &loaded.manifest {
+        return Err(fail("the file changed while it was being imported; nothing was made".to_string()));
+    }
+    let mut extra = Extra { memory_placed: Vec::new(), memory_skipped: Vec::new(), sessions_placed: 0, route: None, seat: false, slug: String::new(), warnings: Vec::new() };
+
+    let mut zones: Vec<String> = Vec::new();
+    let undo = |zones: &[String], memory: &[String]| {
+        if let Some(gfs) = state.global_transcript_store.as_deref() {
+            zones.iter().for_each(|z| place::remove_session(gfs, z));
+        }
+        place::remove_memory(&state.id_store, &plan.uid, memory);
+    };
+
+    if let Some(gfs) = state.global_transcript_store.as_deref() {
+        for (part, _) in &plan.sessions {
+            let Some(zone) = place::session_zone(&plan.uid, part) else { continue };
+            let mut bytes = Vec::new();
+            if let Err(e) = reader.read_part(part, &mut bytes) {
+                undo(&zones, &[]);
+                return Err(fail(e.to_string()));
+            }
+            if let Err(e) = place::place_session(gfs, &zone, &place::strip_foreign_marks(&bytes)) {
+                undo(&zones, &[]);
+                return Err(fail(format!("{part}: {e}")));
+            }
+            zones.push(zone);
+        }
+        extra.sessions_placed = zones.len();
+    }
+
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for (name, size) in &plan.memory {
+        match reader.read_part_bytes(&format!("memory/{name}"), place::MAX_MEMORY_FILE_BYTES as u64) {
+            Ok(bytes) => files.push((name.clone(), bytes)),
+            Err(e) => extra.memory_skipped.push(format!("{name} ({size} bytes): {e}")),
+        }
+    }
+    let facts = NoteFacts {
+        name: plan.name.clone(),
+        host_hint: loaded.manifest.source.host_hint.clone(),
+        os: loaded.manifest.source.os.clone(),
+        app_version: loaded.manifest.source.app_version.clone(),
+        signature: signature_line(&loaded.signature).to_string(),
+        dropped: loaded.parsed.dropped.clone(),
+        memory_files: plan.memory.len(),
+        sessions: plan.sessions.len(),
+    };
+    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
+    if !taken.contains(&NOTE_FILE) {
+        notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
+    } else {
+        extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
+    }
+    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
+        if !taken.contains(&CONVERSATION_FILE) {
+            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
+        }
+    }
+    files.extend(notes);
+    let done = place::place_memory(&state.id_store, &plan.uid, &files);
+    extra.memory_skipped.extend(done.skipped);
+    extra.memory_placed = done.placed;
+
+    // The agent is made last: it is only then in My Agents.
+    let mut def = definition_of(&plan);
+    if let Err(e) = state.mstore.agent_def_insert(&mut def) {
+        undo(&zones, &extra.memory_placed);
+        return Err(fail(format!("the agent could not be made: {e}")));
+    }
+    extra.slug = def.slug.clone();
+    if let Some(r) = &plan.definition.route {
+        match crate::backend::model_gateway::launch::set_choice(&state.mstore, &plan.uid, &plan.definition.harness, &r.route, &r.model) {
+            Ok(c) => extra.route = Some((c.route, c.model)),
+            Err(e) => extra.warnings.push(format!("its route {}/{} was not set: {e}", r.route, r.model)),
+        }
+    }
+    if let Some(seat) = &plan.definition.seat {
+        let mut seat = seat.clone();
+        seat.lead = None;
+        if !crate::backend::agent_seat::is_role(&seat.role) {
+            extra.warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
+        } else if let Err(e) = state.mstore.agent_seat_set(&plan.uid, Some(&seat)) {
+            extra.warnings.push(format!("its seat was not set: {e}"));
+        } else {
+            extra.seat = true;
+        }
+    }
+    Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// The definition this import makes: the archive's allowlisted fields, and nothing a computer decides (no working folder,
+/// accounts, shell, flags, environment, container image or ambient login).
+fn definition_of(plan: &Plan) -> AgentDefinition {
+    let d = &plan.definition;
+    let slug = match plan.mode {
+        Mode::Move => d.slug.clone(),
+        Mode::Copy => agentmux_common::slug::definition_slug(&plan.name),
+    };
+    let now = agentmux_common::time::now_ms();
+    serde_json::from_value(json!({
+        "id": plan.uid,
+        "slug": slug,
+        "name": plan.name,
+        "icon": d.icon,
+        "provider": d.harness,
+        "description": d.description,
+        "created_at": now,
+        "updated_at": now,
+        "auto_start": d.auto_start,
+        "restart_on_crash": d.restart_on_crash,
+        "idle_timeout_minutes": d.idle_timeout_minutes,
+        "agent_type": d.agent_type,
+        "branch_label": d.branch_label,
+        "conversation_visibility": d.conversation_visibility,
+        "is_seeded": 0,
+        "user_hidden": 0,
+    }))
+    .expect("a definition from allowlisted, checked fields")
+}
+
+fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> serde_json::Value {
+    let sum = |v: &[(String, u64)]| v.iter().map(|(_, n)| n).sum::<u64>();
+    let mut warnings = plan.warnings.clone();
+    if let Some(e) = &extra {
+        warnings.extend(e.warnings.clone());
+        warnings.extend(e.memory_skipped.iter().map(|s| format!("memory file skipped: {s}")));
+    }
+    let mut out = json!({
+        "dry_run": dry_run,
+        "ok": plan.blockers.is_empty(),
+        "mode": if plan.mode == Mode::Move { "move" } else { "copy" },
+        "agent_id": plan.uid,
+        "name": plan.name,
+        "source": {
+            "computer": loaded.manifest.source.host_hint,
+            "os": loaded.manifest.source.os,
+            "app_version": loaded.manifest.source.app_version,
+            "written_at": loaded.manifest.created_at,
+            "signature": signature_line(&loaded.signature),
+        },
+        "carries": { "memory_files": plan.memory.len(), "memory_bytes": sum(&plan.memory), "conversations": plan.sessions.len(), "conversation_bytes": sum(&plan.sessions) },
+        "dropped_settings": loaded.parsed.dropped,
+        "blockers": plan.blockers,
+        "warnings": warnings,
+        "history_note": "The history is carried as it is: a secret that was pasted into a conversation and is not a value AgentMux holds is in it.",
+    });
+    if let Some(e) = extra {
+        out["started"] = json!(false);
+        out["slug"] = json!(e.slug);
+        out["memory_placed"] = json!(e.memory_placed);
+        out["conversations_placed"] = json!(e.sessions_placed);
+        out["route"] = json!(e.route.map(|(r, m)| format!("{r}/{m}")));
+        out["seat"] = json!(e.seat);
+        out["next"] = json!("It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory.");
+    }
+    out
+}

@@ -1,0 +1,71 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use serde_json::{json, Value};
+
+use super::place::*;
+use crate::backend::agent_session::OUTPUT_FILE;
+use crate::backend::storage::filestore::FileStore;
+use crate::backend::storage::store::Store;
+
+#[test]
+fn a_session_part_names_its_zone_and_nothing_else_does() {
+    assert_eq!(session_zone("a1", "history/current.jsonl").as_deref(), Some("agent:a1:current"));
+    assert_eq!(session_zone("a1", "history/archive-1700000000000.jsonl").as_deref(), Some("agent:a1:archive:1700000000000"));
+    for no in ["history/transcript.md", "history/archive-x.jsonl", "history/archive-1.jsonl.bak", "memory/a.md", "../history/current.jsonl", "agent.json"] {
+        assert_eq!(session_zone("a1", no), None, "{no}");
+    }
+    assert_eq!(session_zone("a:b", "history/current.jsonl"), None, "an id that is not an id names no zone");
+}
+
+#[test]
+fn the_mark_of_another_computer_is_taken_off_every_line_and_nothing_else_changes() {
+    let signed = json!({ "type": "user", "message": { "content": "do it" }, "amx": { "origin": "human", "sig": "abc" } }).to_string();
+    let plain = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "an \"amx\" word" }] } }).to_string();
+    let not_json = "not json \"amx\" here";
+    let input = format!("{signed}\n{plain}\n{not_json}\n{signed}");
+    let out = String::from_utf8(strip_foreign_marks(input.as_bytes())).unwrap();
+    let lines: Vec<&str> = out.split('\n').collect();
+    assert_eq!(lines.len(), 4);
+    for i in [0, 3] {
+        let v: Value = serde_json::from_str(lines[i]).unwrap();
+        assert!(v.get("amx").is_none() && v["message"]["content"] == "do it", "{}", lines[i]);
+    }
+    assert_eq!(lines[1], plain, "a line with no mark is byte for byte what it was, even if it names the word");
+    assert_eq!(lines[2], not_json);
+    assert!(!out.ends_with('\n'), "the last line's end is kept as it was");
+}
+
+#[test]
+fn a_session_is_placed_once_and_never_into_a_conversation() {
+    let fs = FileStore::open_in_memory().unwrap();
+    let zone = "agent:a1:current";
+    place_session(&fs, zone, b"{\"type\":\"user\"}\n").unwrap();
+    assert_eq!(fs.stat(zone, OUTPUT_FILE).unwrap().unwrap().size, 16);
+    let err = place_session(&fs, zone, b"{\"type\":\"user\"}\n").unwrap_err();
+    assert!(err.contains("already holds a conversation"), "{err}");
+    assert_eq!(fs.stat(zone, OUTPUT_FILE).unwrap().unwrap().size, 16, "the first is untouched");
+    remove_session(&fs, zone);
+    assert!(fs.stat(zone, OUTPUT_FILE).unwrap().is_none_or(|f| f.size == 0));
+    place_session(&fs, zone, b"{\"type\":\"user\"}\n").expect("after a take-back the zone is free again");
+}
+
+#[test]
+fn memory_files_go_into_the_record_and_a_bad_one_is_skipped_and_said() {
+    let id_store = Store::open_in_memory().unwrap();
+    let big = vec![b'a'; MAX_MEMORY_FILE_BYTES + 1];
+    let files = vec![
+        ("notes.md".to_string(), b"remember".to_vec()),
+        ("../evil.md".to_string(), b"x".to_vec()),
+        ("no_extension".to_string(), b"x".to_vec()),
+        ("binary.md".to_string(), vec![0xff, 0xfe, 0x00]),
+        ("big.md".to_string(), big),
+    ];
+    let done = place_memory(&id_store, "a1", &files);
+    assert_eq!(done.placed, ["notes.md"]);
+    assert_eq!(done.skipped.len(), 4, "{:?}", done.skipped);
+    assert!(done.skipped.iter().any(|s| s.starts_with("binary.md") && s.contains("not text")));
+    assert_eq!(id_store.agent_native_memory_read("a1", "notes.md").unwrap().as_deref(), Some("remember"));
+    remove_memory(&id_store, "a1", &done.placed);
+    assert_eq!(id_store.agent_native_memory_read("a1", "notes.md").unwrap(), None);
+}
