@@ -27,7 +27,7 @@ import type {
 } from "./open-types";
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
 import { destinationLabel, deepLinkView } from "./registry";
-import { DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
+import { clearSelectionMeta, DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
 import { claimPaneFocus } from "@/util/link-focus";
 
 /** What a pane is, for the replace rules (R5). */
@@ -87,6 +87,8 @@ export interface ExecutorDeps {
     stackOnto(plan: PanePlan, blockId: string): Promise<string | undefined>;
     paneFacts(blockId: string): PaneFacts | undefined;
     tabOf(blockId: string): string | undefined;
+    /** The tab this window shows. */
+    shownTab(): string | undefined;
     tabExists(tabId: string): boolean;
     /** Whether a setting with this id is in this version's Settings. */
     settingExists(id: string): Promise<boolean>;
@@ -231,19 +233,28 @@ export class Executor {
     /**
      * G4e: a link another program handed over (srv's guard has refused a path destination and taken the place out of a
      * view that is not public, and holds it to five a minute). It navigates and nothing more: in this window, never in
-     * a new or floating pane, replacing nothing, the pane brought forward and the place revealed without taking a
-     * field's focus, as one step of the trail.
+     * a new or floating pane, replacing nothing, the pane brought forward and the place revealed without taking
+     * focus (no field takes the caret, the pane's default one included), in a view that is not public with nothing
+     * selected, as one step of the trail.
      */
     private async openForOs(link: ParsedDeepLink, plan: PanePlan, label: string): Promise<OpenOutcome> {
-        if (deepLinkView(link.view)?.sensitivity === "path") return refused("not_allowed", label);
-        // No field's focus: a person's ask left in a pane it reuses is cleared with its place.
-        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null } };
+        const sensitivity = deepLinkView(link.view)?.sensitivity;
+        if (sensitivity === "path") return refused("not_allowed", label);
+        // A person's ask left in a pane it reuses is cleared with its place; in a view that is not public, so is what
+        // the pane has selected (srv took the link's own place out).
+        const clear = sensitivity === "public" ? {} : clearSelectionMeta(plan.view, this.deps.now());
+        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null, ...clear } };
+        // No field's focus, the pane's default field included: shown or made the way an agent's open is, never through
+        // the person's opener, which focuses the pane.
         const run = async () => {
-            const before = await this.deps.findPane(plan);
-            if (before && claimsFocus(plan)) claimPaneFocus(before);
-            const blockId = await this.deps.openForPerson(plan, { newPane: false, floating: false });
-            if (blockId) this.deps.announce(`Opened ${label} from a link in another program`);
-            return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
+            const found = await this.deps.findPane(plan);
+            if (found) await this.reveal(found, plan);
+            const blockId = found ?? (await this.deps.openWithoutFocus(plan, { tabId: this.deps.shownTab() }));
+            if (blockId) {
+                this.deps.locate(blockId);
+                this.deps.announce(`Opened ${label} from a link in another program`);
+            }
+            return this.placeOutcome(plan, label, blockId, !!found);
         };
         return this.deps.gesture ? this.deps.gesture(run) : run();
     }

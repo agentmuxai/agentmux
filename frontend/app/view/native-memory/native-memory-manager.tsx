@@ -48,6 +48,7 @@ import {
     createMemo,
     createSignal,
     For,
+    on,
     onCleanup,
     Show,
     untrack,
@@ -81,6 +82,8 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 
+/** `DEST_META.selectionReset` (deeplinks/destination-meta.ts): an open from another program asks the pane to drop its selection. */
+const SELECTION_RESET_KEY = "deeplink:reset";
 const MEMORY_SORT_STORAGE_KEY = "nativeMemory:sortBy";
 
 /** "name" is only the fallback for a never-set preference — once a sort has
@@ -428,6 +431,7 @@ export function NativeMemoryManager(props: { pane?: NativeMemoryPane }): JSX.Ele
     const s = createManagerState(props);
     const confirm = createConfirm();
     watchPaneRequest(s, confirm);
+    watchSelectionReset(s);
     subscribeToChanges(s);
     watchAgentSet(s);
     watchSelectedAgentFiles(s);
@@ -473,6 +477,21 @@ function showLinkedAgent(s: ManagerState): void {
         if (header) markPlace(header, { focus });
         else releasePaneFocus(blockId);
     });
+}
+
+/** A link from another program opened Memory (deep links G4e): the pane goes back to the agents' list, unless the open
+ *  file has unsaved edits, which are the person's own work. */
+function watchSelectionReset(s: ManagerState): void {
+    createEffect(
+        on(
+            () => s.props.pane?.meta()?.[SELECTION_RESET_KEY],
+            (at) => {
+                if (typeof at !== "number") return;
+                s.props.pane?.setMeta({ [SELECTION_RESET_KEY]: null });
+                if (!untrack(s.detailDirty)) setSelectedAgent(s, null);
+            }
+        )
+    );
 }
 
 function watchPaneRequest(s: ManagerState, confirm: PaneConfirm): void {

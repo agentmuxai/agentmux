@@ -1323,4 +1323,17 @@ describe("NativeMemoryManager — the agent named by the pane", () => {
         fireEvent.click(await screen.findByText("← All agents"));
         expect(setMeta).toHaveBeenLastCalledWith({ "memory:agent": null });
     });
+
+    test("goes back to the agents when a link from another program opens it (deep links G4e)", async () => {
+        const [meta, setPaneMeta] = createSignal<MetaType>({ "memory:agent": "a2" } as MetaType);
+        const setMeta = vi.fn();
+        render(() => <NativeMemoryManager pane={{ meta, setMeta }} />);
+        await waitFor(() => expect(openAgentName()).toBe("AgentY"));
+
+        setPaneMeta({ "deeplink:reset": 1_000 } as MetaType);
+        await waitFor(() => expect(openAgentName()).toBeUndefined());
+        expect(setMeta).toHaveBeenCalledWith({ "deeplink:reset": null });
+        expect(setMeta).toHaveBeenLastCalledWith({ "memory:agent": null });
+        expect(await screen.findByText("Manoz")).toBeInTheDocument();
+    });
 });
