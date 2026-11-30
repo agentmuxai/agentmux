@@ -27,6 +27,7 @@ const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
 import { setPlatform } from "@/util/platformutil";
+import { focusHeldPlace } from "@/app/deeplinks/link-focus";
 import { VaultViewModel } from "./vault-model";
 import { VaultView } from "./vault-view";
 
@@ -238,6 +239,35 @@ describe("the Vault pane", () => {
         });
         expect(document.activeElement).toBe(row);
         expect(blockMeta()["deeplink:focus"]).toBeNull();
+    });
+
+    it("keeps an agent's linked row against the pane's filter: whoever focuses the pane while it is marked focuses the row (#48887)", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef" });
+        const { container } = render(() => {
+            model = new VaultViewModel({ blockId: "vault-block", meta: blockMeta as any, setMeta, isFocused: () => false, visibility } as any);
+            return (
+                <div data-blockid="vault-block">
+                    <VaultView model={model} />
+                </div>
+            );
+        });
+        const row = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        const filter = container.querySelector<HTMLInputElement>("input[data-pane-focus]");
+        expect(filter).not.toBeNull();
+        // An agent's open takes no focus by itself.
+        expect(document.activeElement).not.toBe(row);
+        // The focus manager's pane focus (giveBlockFocus, a view's focus on mount) asks this first.
+        expect(focusHeldPlace("vault-block")).toBe(true);
+        expect(document.activeElement).toBe(row);
+        expect(document.activeElement).not.toBe(filter);
+        // The person's next key is theirs: the pane's own first field gets its focus again.
+        fireEvent.keyDown(document.body, { key: "a" });
+        expect(focusHeldPlace("vault-block")).toBe(false);
     });
 
     it("leaves the Vault as it is for a link id no entry has, once a fresh list lacks it too", async () => {

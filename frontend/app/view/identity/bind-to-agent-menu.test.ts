@@ -56,19 +56,16 @@ describe("buildAccountRowMenu — Copy account ID and Delete account… (SPEC_AR
 });
 
 describe("buildAccountRowMenu — Fail over to this account", () => {
-    it("is a checkbox, unchecked by default with the reason it is off, and a click asks for the opposite", () => {
+    it("is a checkbox, checked unless the account is marked, and a click asks for the opposite", () => {
         const onSetFailover = vi.fn();
         const item = (a: Account) => buildAccountRowMenu(a, undefined, onSetFailover).find((m) => m.label === "Fail over to this account")!;
-        const off = item(mkAccount());
-        expect(off.checked).toBe(false);
-        expect(off.sublabel).toContain("terms of use");
-        off.click?.();
-        expect(onSetFailover).toHaveBeenLastCalledWith(true);
-        const on = item(mkAccount({ context: { failover_ok: true } }));
-        expect(on.checked).toBe(true);
-        expect(on.sublabel).toBeUndefined();
-        on.click?.();
+        expect(item(mkAccount()).checked).toBe(true);
+        item(mkAccount()).click?.();
         expect(onSetFailover).toHaveBeenLastCalledWith(false);
+        const marked = item(mkAccount({ context: { never_failover: true } }));
+        expect(marked.checked).toBe(false);
+        marked.click?.();
+        expect(onSetFailover).toHaveBeenLastCalledWith(true);
     });
 
     it("has no item without a handler", () => {

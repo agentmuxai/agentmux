@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { PlayedSound } from "@/app/notification/sound/sound-history";
+import { openDestination } from "@/app/deeplinks/open";
 import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
 import { sectionKeyOf } from "@/app/store/pane-sections";
 import type { AuditSection } from "./audit-sections";
@@ -22,8 +23,8 @@ export function openAuditAtMessage(msgId: string, at: number): Promise<void> {
     return openOrFocusPaneByView("audit", { meta: { view: "audit", ...meta } }, meta);
 }
 
-/** Opens the Audit, or switches the one already in this tab, to `section` (the status bar's disk notice opens Storage). */
-export function openAuditSection(section: AuditSection): Promise<void> {
-    const meta: Record<string, string> = { [sectionKeyOf("audit")]: section };
-    return openOrFocusPaneByView("audit", { meta: { view: "audit", ...meta } }, meta);
+/** Opens the Audit, or switches the one already in this tab, to `section` (the status bar's disk notice opens Storage),
+ *  through the resolver (R15). */
+export async function openAuditSection(section: AuditSection): Promise<void> {
+    await openDestination({ view: "audit", place: "section", values: { section } }, { source: { kind: "person", via: "click" } });
 }

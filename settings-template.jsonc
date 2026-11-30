@@ -171,6 +171,13 @@
     // (cream + cyan/blue), gruvbox-light (retro warm cream + orange)
     // "window:theme": "default",
 
+    // The agent's name, large and faint in the agent's own colour, repeated behind each agent
+    // pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5
+    // percent) or strong (10 percent), so which agent a pane belongs to is clear from across
+    // the screen. It shows in screenshots and recordings, so turn it off before a demo.
+    // Default: subtle.
+    // "agent:watermark": "subtle",
+
     // -- Panes and tabs --
 
     // Color per widget type, keyed by view ("term", "agent", "browser", ...): a palette color
@@ -589,6 +596,12 @@
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "history:sessionfilesweep": false,
 
+    // Write a table beside the history store that lists the Claude session files no segment log
+    // names, with each one's size and age and why it can or cannot be removed, and log the
+    // totals. It removes nothing and changes nothing. See
+    // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.3.
+    // "history:sessionfilereport": false,
+
     // Rewrite each agent's saved conversation into its compact form in the background (the
     // streaming fragments are removed; every other line is kept byte for byte), one file at a
     // time, never editing the old file in place. Off until the history changes have soaked. See
@@ -690,12 +703,10 @@
     // docked. See docs/specs/SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md.
     // "agent:floatbrowsers": false,
 
-    // The master switch for moving an agent to another account when it hits a usage limit; set
-    // false to turn it off for every account. Nothing moves by default: an agent only moves,
-    // after its turn, to a signed-in account of the same provider that has quota and that you
-    // allowed (right-click an account in Connectors, then Fail over to this account), because
-    // changing accounts to get round a usage limit can break a provider's terms of use.
-    // Switching an agent's account yourself always works. See
+    // On by default; set false to turn it off. When an agent hits its usage limit, AgentMux
+    // moves it, after its turn, to another signed-in account of the same provider that has
+    // quota, and tells the agent and its lead in one note. It never picks a signed-out account
+    // or one marked "never fail over to this" (right-click an account in Connectors). See
     // docs/specs/SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md section 4.4.
     // "agent:accountfailover": true,
 
@@ -1163,7 +1174,7 @@
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
     // messaging:discord:target: Agent ID that receives Discord messages. Unset: they are
-    // logged, not forwarded.
+    // logged, not forwarded. Use a plan or API key whose provider does not train on inputs.
     // messaging:discord:guild: Guild ID for guild-scoped slash commands.
     // messaging:telegram:default_chat: Chat ID that outbound sends go to when a request names
     // none.

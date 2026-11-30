@@ -145,6 +145,120 @@ fn segment_logs_readable(fs: &FileStore) -> bool {
     })
 }
 
+/// One orphan session as the report-only pass saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub sid: String,
+    /// The project folder's name (a working folder with its separators turned to dashes).
+    pub project: String,
+    pub files: usize,
+    pub bytes: u64,
+    /// Whole days since anything in the session was written.
+    pub idle_days: i64,
+    /// Why it is or is not removable: one of the `WHY_*` words.
+    pub why: &'static str,
+    pub records: usize,
+    pub matched: usize,
+    pub unmatched: usize,
+}
+
+/// Every record is in the store: removable as it is.
+pub const WHY_MATCHED: &str = "matched";
+/// The store holds some of it: an end would import what it lacks into the agent's own zone, then remove the files.
+pub const WHY_NEEDS_IMPORT: &str = "needs-import";
+/// No line in the store carries the session's id: nothing proves whose it is, so removing it loses it.
+pub const WHY_NOT_IN_STORE: &str = "not-in-store";
+/// Several agents' zones hold lines of it (a fork copies lines).
+pub const WHY_SEVERAL: &str = "several-agents";
+/// A definition two agents ran from: no single owner.
+pub const WHY_TEMPLATE: &str = "agent-from-a-template";
+/// Written to in the last hour.
+pub const WHY_RECENT: &str = "written-in-the-last-hour";
+/// The agent's newest session, idle for less than the limit.
+pub const WHY_NEWEST: &str = "newest-session-idle-limit";
+/// A zone of the store could not be read in full: no owner is proven.
+pub const WHY_UNREADABLE: &str = "agent-record-unreadable";
+/// The proof could not be made (an unsafe file, secret matching closed, a read failed).
+pub const WHY_PROOF_FAILED: &str = "proof-failed";
+
+/// The report-only twin of [`sweep_orphans`]: the same finding, the same owner test and the same proof, for every
+/// session file no segment log names, and nothing is written, imported, removed or locked (no lease is taken, so an
+/// agent that runs is not told apart: the real sweep skips it). `Err` names why the files could not be listed.
+pub(super) fn report_orphans(fs: &FileStore, roots: &Roots, idle_days: u32, now_ms: i64, records: &AgentRecords) -> Result<Vec<Line>, &'static str> {
+    if !segment_logs_readable(fs) {
+        return Err("a segment log could not be read");
+    }
+    let known: HashSet<String> = agent_uids(fs).iter().flat_map(|uid| segs::segments(fs, uid)).filter_map(|s| s.start.provider_session_id).collect();
+    let orphans = find(roots, &known);
+    let want: HashSet<&str> = orphans.iter().map(|o| o.sid.as_str()).collect();
+    let (owners, unreadable) = owners(fs, records, &want);
+    let uids = uids_by_definition(fs);
+    let mut out = Vec::new();
+    for o in orphans {
+        let Some(files) = SessionFiles::at(&o.project_dir, &o.sid) else { continue };
+        let written = newest_modified_ms(&files).unwrap_or(now_ms);
+        let idle = now_ms - written;
+        // A session whose folder holds a link or a special file, or cannot be walked, is kept in the report as a
+        // proof that could not be made, sized by its session file alone: the files that stay are not hidden.
+        let (count, bytes, measured) = match measure(&files) {
+            Ok((count, bytes)) => (count, bytes, true),
+            Err(_) => (1, std::fs::metadata(&files.jsonl).map(|m| m.len()).unwrap_or(0), false),
+        };
+        let mut line = Line {
+            sid: o.sid.clone(),
+            project: o.project_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            files: count,
+            bytes,
+            idle_days: idle.max(0) / DAY_MS,
+            why: WHY_PROOF_FAILED,
+            records: 0,
+            matched: 0,
+            unmatched: 0,
+        };
+        if !measured {
+            out.push(line);
+            continue;
+        }
+        let (definition_id, newest) = match owners.get(&o.sid) {
+            _ if unreadable => {
+                line.why = WHY_UNREADABLE;
+                out.push(line);
+                continue;
+            }
+            Some(Owner::One { definition_id, newest }) => (definition_id.clone(), *newest),
+            Some(Owner::Several) => {
+                line.why = WHY_SEVERAL;
+                out.push(line);
+                continue;
+            }
+            None => {
+                line.why = WHY_NOT_IN_STORE;
+                out.push(line);
+                continue;
+            }
+        };
+        if !matches!(uids.get(&definition_id).map(Vec::len), None | Some(1)) {
+            line.why = WHY_TEMPLATE;
+        } else if idle < GRACE_MS {
+            line.why = WHY_RECENT;
+        } else if newest && idle < i64::from(idle_days) * DAY_MS {
+            line.why = WHY_NEWEST;
+        } else {
+            let zone_names = conversation_zones(fs, &definition_id);
+            let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
+            let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
+            if let Ok(p) = prove_session(&files, &read) {
+                line.records = p.records;
+                line.matched = p.matched;
+                line.unmatched = p.unmatched + p.whole_files;
+                line.why = if line.unmatched == 0 { WHY_MATCHED } else { WHY_NEEDS_IMPORT };
+            }
+        }
+        out.push(line);
+    }
+    Ok(out)
+}
+
 /// End the session files no segment log names, whose owner the store knows. Does nothing while the switch is off.
 pub(super) fn sweep_orphans(fs: &FileStore, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, records: &AgentRecords) -> Report {
     let mut report = Report::default();

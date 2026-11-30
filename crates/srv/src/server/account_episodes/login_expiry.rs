@@ -7,9 +7,9 @@
 //! An account whose sign-in status is `expired`, `needs_reauth` or `invalid` can't run an agent. The
 //! agents on it:
 //! - move to another valid login of the same account first (the same stable id, so the same plan
-//!   and quota), else to another signed-in account of the provider that can run (only one the person
-//!   allowed with "Fail over to this account"; `agent:accountfailover` turns it all off), as
-//!   `agent.account.switch` does, once their turn is over;
+//!   and quota), else to another signed-in account of the provider that can run (never one marked
+//!   "never fail over to this"; `agent:accountfailover` turns it all off), as `agent.account.switch`
+//!   does, once their turn is over;
 //! - get one note that says so; one whose turn died on the expired login gets, as the note, a turn
 //!   of its own: "your last step may not have finished: check git status and your PR first", so it
 //!   carries on instead of sitting idle (a compaction that failed on the login is a turn that
@@ -71,15 +71,15 @@ pub(super) fn choose<'a>(
     from: &IdentityAccount,
 ) -> Option<&'a IdentityAccount> {
     let provider = canonical(&from.provider);
-    let can_run = |a: &&IdentityAccount| a.id != from.id && canonical(&a.provider) == provider && signed_in(&a.status) && !blocked.contains_key(&a.id) && !left(&a.id);
+    let usable = |a: &&IdentityAccount| {
+        a.id != from.id && canonical(&a.provider) == provider && signed_in(&a.status) && !failover::is_never(a) && !blocked.contains_key(&a.id) && !left(&a.id)
+    };
     let oldest = |a: &&IdentityAccount| (a.created_at, a.id.clone());
     let same_account = stable_account_id(from);
-    // Another login of the same account is the person's own account: no permission is needed. Any
-    // other account is only chosen if they allowed it.
     same_account
         .as_ref()
-        .and_then(|sid| accounts.iter().filter(can_run).filter(|a| stable_account_id(a).as_ref() == Some(sid)).min_by_key(oldest))
-        .or_else(|| accounts.iter().filter(can_run).filter(|a| failover::is_opted_in(a)).min_by_key(oldest))
+        .and_then(|sid| accounts.iter().filter(usable).filter(|a| stable_account_id(a).as_ref() == Some(sid)).min_by_key(oldest))
+        .or_else(|| accounts.iter().filter(usable).min_by_key(oldest))
 }
 
 /// What the agent whose turn was cut off is told, as the turn it starts.

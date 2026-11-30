@@ -15,8 +15,8 @@ import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
-const openOrFocus = vi.fn(async () => {});
-vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: (...a: unknown[]) => openOrFocus(...(a as [])) }));
+const openOrFocus = vi.fn(async (_dest: unknown, _opts: unknown) => ({ outcome: "opened", label: "" }));
+vi.mock("@/app/deeplinks/open", () => ({ openDestination: (...a: unknown[]) => openOrFocus(...(a as [unknown, unknown])) }));
 
 let entries: VaultEntryInfo[] = [];
 let activity: VaultActivity[] = [];
@@ -211,9 +211,7 @@ describe("Secrets in the Vault's Audit section", () => {
         render(() => <VaultSecrets />);
         fireEvent.click(await screen.findByRole("button", { name: "Open the Vault" }));
         await waitFor(() => expect(openOrFocus).toHaveBeenCalled());
-        const args = openOrFocus.mock.calls[0] as unknown as [string, { meta: Record<string, string> }, Record<string, string>];
-        expect(args[0]).toBe("vault");
-        expect(args[2]).toEqual({ "vault:section": "activity" });
+        expect(openOrFocus.mock.calls[0][0]).toEqual({ view: "vault", place: "section", values: { section: "activity" } });
     });
 
     it("says so when no agent has used a secret", async () => {

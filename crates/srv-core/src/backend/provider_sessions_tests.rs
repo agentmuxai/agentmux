@@ -616,6 +616,146 @@ fn an_unreadable_segment_log_leaves_every_orphan_alone() {
     assert_eq!(orphan_sweep(&e, 7, later()).removed_files, 2);
 }
 
+const SID3: &str = "cccccccc-1111-2222-3333-444444444444";
+const SID4: &str = "dddddddd-1111-2222-3333-444444444444";
+
+fn report(e: &Env, days: u32, at: i64) -> Vec<orphans::Line> {
+    let records = AgentRecords::new(None);
+    orphans::report_orphans(&e.fs, &e.roots, days, at, &records).unwrap()
+}
+
+fn why(lines: &[orphans::Line], sid: &str) -> &'static str {
+    lines.iter().find(|l| l.sid == sid).unwrap().why
+}
+
+/// A second record in the provider's file that the store does not hold.
+fn put_more(e: &Env, sid: &str, text: &str) {
+    use std::io::Write;
+    let line = json!({ "type": "user", "sessionId": sid, "uuid": "u2", "message": { "role": "user", "content": text } });
+    let mut f = std::fs::OpenOptions::new().append(true).open(e.file(sid)).unwrap();
+    writeln!(f, "{line}").unwrap();
+}
+
+#[test]
+fn the_report_says_why_each_orphan_can_or_cannot_go() {
+    let e = Env::new();
+    let zone = format!("agent:{DEF}:current");
+    e.put(SID1, "the store holds all of it");
+    e.put(SID2, "the store holds the first of two");
+    put_more(&e, SID2, "only the provider has this");
+    e.put(SID3, "no zone of the store has this session");
+    e.put(SID4, "a fork copied it");
+    e.store(&zone, SID1, "the store holds all of it");
+    e.store(&zone, SID2, "the store holds the first of two");
+    e.store(&zone, SID4, "a fork copied it");
+    e.store("agent:def-fork:current", SID4, "a fork copied it");
+    let lines = report(&e, 7, later());
+    assert_eq!(lines.len(), 4);
+    assert_eq!(why(&lines, SID1), orphans::WHY_MATCHED);
+    assert_eq!(why(&lines, SID2), orphans::WHY_NEEDS_IMPORT);
+    assert_eq!(why(&lines, SID3), orphans::WHY_NOT_IN_STORE);
+    assert_eq!(why(&lines, SID4), orphans::WHY_SEVERAL);
+    let two = lines.iter().find(|l| l.sid == SID2).unwrap();
+    assert_eq!((two.records, two.matched, two.unmatched), (2, 1, 1));
+    assert!(two.bytes > 0 && two.files == 1 && two.idle_days >= 39);
+}
+
+#[test]
+fn the_report_keeps_the_recent_and_the_newest_session_out_of_the_removable() {
+    let e = Env::new();
+    let zone = format!("agent:{DEF}:current");
+    e.put(SID1, "older");
+    e.put(SID2, "newest");
+    e.store(&zone, SID1, "older");
+    e.store(&zone, SID2, "newest");
+    let lines = report(&e, 7, now());
+    assert_eq!((why(&lines, SID1), why(&lines, SID2)), (orphans::WHY_RECENT, orphans::WHY_RECENT), "written just now");
+    let lines = report(&e, 7, now() + 2 * DAY_MS);
+    assert_eq!(why(&lines, SID1), orphans::WHY_MATCHED);
+    assert_eq!(why(&lines, SID2), orphans::WHY_NEWEST, "the agent may be in its newest session until the idle limit");
+}
+
+#[test]
+fn the_report_removes_imports_and_writes_nothing_to_the_store_or_the_files() {
+    let e = Env::new();
+    let zone = format!("agent:{DEF}:current");
+    e.put(SID1, "matched");
+    e.put(SID2, "has more");
+    put_more(&e, SID2, "only the provider has this");
+    e.store(&zone, SID1, "matched");
+    e.store(&zone, SID2, "has more");
+    let before = (std::fs::read(e.file(SID1)).unwrap(), std::fs::read(e.file(SID2)).unwrap());
+    let sizes = |e: &Env| e.fs.zone_ids_with_prefix("").unwrap().len();
+    let zones = sizes(&e);
+    let lines = report(&e, 7, later());
+    assert_eq!(lines.len(), 2);
+    assert_eq!((std::fs::read(e.file(SID1)).unwrap(), std::fs::read(e.file(SID2)).unwrap()), before, "no file is touched");
+    assert_eq!(sizes(&e), zones, "no zone is made");
+    assert!(!zone_has_files(&e, &provider_zone(UID).unwrap()), "nothing is imported");
+    let running = e.leases.claim(UID, &Arc::from("a-live-process"), "pane-1", None);
+    assert!(running.is_ok(), "no lease is left held by the report");
+}
+
+#[test]
+fn the_report_is_a_table_beside_the_store_and_totals_by_why() {
+    let e = Env::new();
+    let zone = format!("agent:{DEF}:current");
+    e.put(SID1, "matched");
+    e.put(SID2, "has more");
+    put_more(&e, SID2, "only the provider has this");
+    e.put(SID3, "nobody's");
+    e.store(&zone, SID1, "matched");
+    e.store(&zone, SID2, "has more");
+    let out = e.dir.path().join("store");
+    std::fs::create_dir_all(&out).unwrap();
+    let records = AgentRecords::new(None);
+    let totals = report_to(&e.fs, &e.roots, 7, later(), &records, Some(&out)).unwrap();
+    assert_eq!(totals.sessions, 3);
+    assert_eq!(totals.by_why[orphans::WHY_MATCHED].0, 1);
+    assert_eq!(totals.by_why[orphans::WHY_NEEDS_IMPORT].0, 1);
+    assert_eq!(totals.by_why[orphans::WHY_NOT_IN_STORE].0, 1);
+    assert_eq!(totals.removable_bytes(), totals.by_why[orphans::WHY_MATCHED].1 + totals.by_why[orphans::WHY_NEEDS_IMPORT].1);
+    assert!(totals.removable_bytes() < totals.bytes, "the session the store does not hold is not removable");
+    let table = std::fs::read_to_string(out.join("provider-session-report.tsv")).unwrap();
+    let rows: Vec<&str> = table.lines().collect();
+    assert_eq!(rows[0], "session\tproject\tfiles\tbytes\tidle_days\twhy\trecords\tmatched\tunmatched");
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().any(|r| r.starts_with(SID3) && r.contains("not-in-store")));
+    assert!(!table.contains("nobody's") && !table.contains("only the provider has this"), "names and counts only, no conversation text");
+    assert!(!out.join("provider-session-report.tsv.tmp").exists());
+}
+
+#[test]
+fn a_session_whose_files_cannot_be_measured_stays_in_the_report_as_a_proof_that_failed() {
+    let e = Env::new();
+    e.put(SID1, "has a companion that is not a folder");
+    e.put(SID2, "fine");
+    e.store(&format!("agent:{DEF}:current"), SID1, "has a companion that is not a folder");
+    e.store(&format!("agent:{DEF}:current"), SID2, "fine");
+    // `<id>` beside `<id>.jsonl` must be a folder; a plain file there makes the session unsafe to read.
+    std::fs::write(e.file(SID1).with_extension(""), "not a folder").unwrap();
+    let lines = report(&e, 7, later());
+    assert_eq!(lines.len(), 2, "no session is dropped");
+    assert_eq!(why(&lines, SID1), orphans::WHY_PROOF_FAILED);
+    assert!(lines.iter().find(|l| l.sid == SID1).unwrap().bytes > 0, "sized by its session file");
+    assert_eq!(why(&lines, SID2), orphans::WHY_MATCHED);
+}
+
+#[test]
+fn the_report_runs_only_when_asked_for() {
+    let mut extra = HashMap::new();
+    assert!(!report_enabled(&extra));
+    extra.insert(KEY_REPORT.to_string(), json!("yes"));
+    assert!(!report_enabled(&extra), "a mistyped value is off");
+    extra.insert(KEY_REPORT.to_string(), json!(true));
+    assert!(report_enabled(&extra));
+    // The sweep's own switch does not turn it on, and it does not turn the sweep on.
+    let mut sweep_only = HashMap::new();
+    sweep_only.insert(KEY_SWEEP.to_string(), json!(true));
+    assert!(!report_enabled(&sweep_only));
+    assert!(!Policy::from_extra(&extra).enabled);
+}
+
 #[test]
 fn only_a_real_folder_is_a_provider_home_to_look_in() {
     let e = Env::new();

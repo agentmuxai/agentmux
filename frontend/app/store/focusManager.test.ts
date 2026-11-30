@@ -84,6 +84,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
 import { FOCUS_RETRY_FRAMES, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { holdPaneFocus } from "@/app/deeplinks/link-focus";
 
 describe("focusManager", () => {
     beforeEach(() => {
@@ -374,6 +375,20 @@ describe("focusManager", () => {
             focusManager.ensureSelectionFocused("selection");
 
             expect(document.activeElement).toBe(input);
+        });
+
+        it("gives the pane's focus to a place a link just opened in it, not to its data-pane-focus filter (#48887)", () => {
+            bcmForBlockId = { "block-1": { viewModel: {} } };
+            document.body.innerHTML = `<div data-blockid="block-1"><input id="filter" data-pane-focus /><div id="row">entry</div></div>`;
+            const input = document.body.querySelector<HTMLInputElement>("#filter")!;
+            input.checkVisibility = () => true;
+            const row = document.getElementById("row")!;
+            holdPaneFocus(row);
+
+            focusManager.ensureSelectionFocused("selection");
+
+            expect(document.activeElement).toBe(row);
+            document.dispatchEvent(new KeyboardEvent("keydown"));
         });
 
         it("selects what the data-pane-focus input still holds, so typing replaces it", () => {

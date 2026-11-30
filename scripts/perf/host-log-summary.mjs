@@ -38,12 +38,35 @@ const VERSION_IN_PATH = /v?(\d+\.\d+\.\d+)/;
 const DAY_IN_NAME = /(\d{4}-\d{2}-\d{2})/;
 const DAY_IN_LINE = /^\[?(\d{4}-\d{2}-\d{2})/;
 /**
+ * A long-frame line's trailing notes, taken off its body: ` [page hidden]` or ` [window not focused]` (when the page
+ * was not in view) and then ` (+N long frames not logged)` (frames the rate limit dropped). Left on the last script's
+ * segment they would hide its `(forced layout n ms)` and split one script into two keys.
+ */
+export function splitFrameNotes(rest) {
+    let body = rest;
+    let notLogged = 0;
+    let state = "";
+    for (;;) {
+        const skipped = /\s*\(\+(\d+) long frames not logged\)\s*$/.exec(body);
+        if (skipped) {
+            notLogged += Number(skipped[1]);
+            body = body.slice(0, skipped.index);
+            continue;
+        }
+        const note = /\s*\[(page hidden|window not focused)\]\s*$/.exec(body);
+        if (!note) return { body, notLogged, state };
+        state = note[1];
+        body = body.slice(0, note.index);
+    }
+}
+
+/**
  * The slowest script of a long-frame line, as `<invoker type> <invoker> <function> @ <file>`, without its time or
  * position. A released build is minified, so the stream scheduler's frame callback reads as `user-callback
  * FrameRequestCallback <short name> @ <bundle>`: the name is only comparable inside one version.
  */
 export function slowestScript(rest) {
-    const segments = rest.split("; ");
+    const segments = splitFrameNotes(rest).body.split("; ");
     const seg = segments[1];
     if (!seg || !/^\d+ms /.test(seg)) return null;
     return seg
