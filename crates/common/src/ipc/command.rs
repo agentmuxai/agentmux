@@ -471,6 +471,32 @@ pub enum Command {
         dst_tab_id: String,
         dst_index: u32,
     },
+    /// Pin a pane to its window: move `block_id` out of `src_tab_id` into the workspace's pin shelf tab (made
+    /// from `Ctx::new_id` when the workspace has none) and add its pin. The layout node goes separately. Refused
+    /// past the limits of `agentmux_common::pin`.
+    PinBlock {
+        workspace_id: String,
+        block_id: String,
+        src_tab_id: String,
+        edge: crate::pin::PinEdge,
+        /// A fraction of the content area; clamped.
+        size: f64,
+    },
+    /// Unpin a pane: move `block_id` from the shelf into `dst_tab_id` (at `dst_index`, clamped) and drop its pin.
+    /// The layout node goes separately.
+    UnpinBlock {
+        workspace_id: String,
+        block_id: String,
+        dst_tab_id: String,
+        dst_index: u32,
+    },
+    /// Move a pin to another edge and/or change its band's thickness.
+    SetPin {
+        workspace_id: String,
+        block_id: String,
+        edge: crate::pin::PinEdge,
+        size: f64,
+    },
     /// Phase E.3 — create a block inside an existing tab, append it to
     /// the tab's `block_ids`, and emit `Event::BlockCreated`. Its
     /// `block_id` is minted by the dispatcher (srv's

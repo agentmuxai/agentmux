@@ -31,6 +31,7 @@ pub mod block;
 pub mod layout;
 pub(crate) use layout::heal_loaded_layout;
 pub mod lifecycle;
+pub mod pin;
 pub mod snapshot;
 pub mod tab;
 #[cfg(any(test, feature = "test-support"))]
@@ -252,6 +253,7 @@ pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Vec<Event> {
             dst_tab_id,
             dst_index,
         } => block::handle_move_block(state, block_id, src_tab_id, dst_tab_id, dst_index),
+        pin_cmd @ (Command::PinBlock { .. } | Command::UnpinBlock { .. } | Command::SetPin { .. }) => pin::handle(state, ctx, pin_cmd),
         Command::ParkBlock { tab_id, block_id } => block::handle_park_block(state, tab_id, block_id),
         Command::AttachBlock { block_id, dst_tab_id, dst_index } => {
             block::handle_attach_block(state, block_id, dst_tab_id, dst_index)

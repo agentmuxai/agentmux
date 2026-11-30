@@ -100,13 +100,13 @@
 106 crates/launcher/src/host_pipe/mod.rs::HostPipe::send_frame
 123 crates/launcher/src/host_spawn.rs::spawn_host_supervised
 150 crates/launcher/src/ipc/mod.rs::ensure_ipc_socket_dir
-282 crates/launcher/src/ipc/server.rs::enforce_register_first
+283 crates/launcher/src/ipc/server.rs::enforce_register_first
 489 crates/launcher/src/ipc/server.rs::handle_connection
 163 crates/launcher/src/main.rs::launcher_main
 112 crates/launcher/src/main.rs::main
 141 crates/launcher/src/notify/linux.rs::run
 109 crates/launcher/src/notify/mod.rs::session
-307 crates/launcher/src/reducer/mod.rs::update
+308 crates/launcher/src/reducer/mod.rs::update
 133 crates/launcher/src/reducer/window.rs::handle_report_window_opened
 145 crates/launcher/src/saga/mod.rs::SagaCoordinator::apply_action
 126 crates/launcher/src/saga/mod.rs::SagaCoordinator::spawn_saga
@@ -222,8 +222,8 @@
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
 177 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
 205 crates/srv-core/src/persist.rs::bootstrap_state_from_mstore
-159 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
-176 crates/srv-core/src/reducer.rs::update
+160 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
+177 crates/srv-core/src/reducer.rs::update
 108 crates/srv-core/src/reducer/tab.rs::handle_move_tab
 154 crates/srv-core/src/registry/def_migrate.rs::migrate_definitions_global_once
 109 crates/srv-core/src/registry/migrate.rs::backfill_source_bases_once

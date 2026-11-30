@@ -27,6 +27,8 @@ use crate::backend::obj::{Block, Tab, Window, Workspace};
 use crate::backend::storage::store::Store;
 use crate::state::{BlockRecord, State, TabRecord, WindowRecord, WorkspaceRecord};
 
+mod pins;
+
 /// A block `Command::ParkBlock` left in no tab, which boot keeps (see `PARKED_META_KEY`).
 fn is_parked(block: &Block) -> bool {
     crate::backend::obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
@@ -137,11 +139,9 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
         };
         state.workspaces.insert(
             ws.oid.clone(),
-            WorkspaceRecord {
-                workspace_id: ws.oid.clone(),
-                name: ws.name.clone(),
-                tab_ids,
-                active_tab_id,
+            {
+                let (pin_shelf_tab_id, pins) = pins::shelf_and_pins(ws, &tabs);
+                WorkspaceRecord { tab_ids, active_tab_id, pin_shelf_tab_id, pins, ..WorkspaceRecord::new(ws.oid.clone(), ws.name.clone()) }
             },
         );
     }
@@ -158,6 +158,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
                     .iter()
                     .chain(ws.pinnedtabids.iter())
                     .any(|tid| tid == &tab.oid)
+                    || ws.pinshelftabid == tab.oid
             })
             .map(|ws| ws.oid.clone())
         else {
@@ -238,6 +239,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
             },
         );
     }
+    pins::reconcile(&mut state, mstore);
     // Phase E.5 — load Window→Workspace mappings. Used by sagas
     // (TearOff/Restore/CreateWindow/CloseWindow) that coordinate
     // window+workspace lifecycle. Skip windows whose `workspaceid`
