@@ -173,9 +173,12 @@ describe("a link's place holds its pane's default focus", () => {
             readClaimStamps(() => undefined);
         });
         /** A pane a link has just made, with the time of the ask in its meta, before the resolver knows its id. */
+        // Each new pane's ask at a time of its own: two tests started in the same millisecond would give the second the
+        // stamp the first already settled.
+        let askedAt = Date.now() + 60_000;
         function newPane(): { row: HTMLElement; filter: HTMLInputElement } {
             vi.useFakeTimers();
-            vi.advanceTimersByTime(1);
+            vi.setSystemTime((askedAt += 60_000));
             readClaimStamps((id) => stamps.get(id));
             stamps.set("b1", Date.now());
             return pane();

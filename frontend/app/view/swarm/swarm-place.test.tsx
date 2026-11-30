@@ -3,10 +3,12 @@
 // @vitest-environment jsdom
 // The Swarm's section places (SPEC_DEEP_LINK_FOCUS_2026_11_30.md step 7, D3): read by the pane, shown as a link's place.
 
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
+import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
 import { claimPaneFocus, focusClaimedAway, focusHeldPlace } from "@/util/link-focus";
-import { showSwarmPlace, swarmPlaceElement } from "./swarm-place";
+import { showSwarmPlace, swarmPlaceElement, watchSwarmPlace } from "./swarm-place";
 
 function swarm(withToolbar = true): { filter: HTMLInputElement; supervise: HTMLButtonElement | null; box: HTMLTextAreaElement } {
     document.body.innerHTML = `
@@ -52,6 +54,37 @@ describe("the Swarm's section places", () => {
         expect(document.activeElement).toBe(before);
         expect(focusHeldPlace("sw")).toBe(true);
         expect(document.activeElement).toBe(supervise);
+    });
+
+    it("names Select all for the supervisor while nothing is selected (the Mode control shows only with a selection)", () => {
+        swarm(false);
+        document.querySelector("[data-blockid]")!.insertAdjacentHTML("beforeend", '<div class="swarm-select-toggle"><button class="swarm-select-toggle__btn">Select all</button></div>');
+        const selectAll = document.querySelector<HTMLElement>(".swarm-select-toggle__btn");
+        expect(swarmPlaceElement(document, "supervisor")).toBe(selectAll);
+        claimPaneFocus("sw");
+        showSwarmPlace("sw", "supervisor", true);
+        expect(selectAll?.classList.contains("deeplink-place-mark")).toBe(true);
+        expect(document.activeElement).toBe(selectAll);
+    });
+
+    it("waits for a new pane to draw the place, while the link's claim lasts", async () => {
+        document.body.innerHTML = `<div data-blockid="sw"><input id="sw-dummy-focus" /><input class="swarm-filter" data-pane-focus /></div>`;
+        claimPaneFocus("sw");
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({ "swarm:section": "broadcast", "deeplink:focus": true });
+        const ctx = { blockId: "sw", meta: () => meta() as MetaType, setMeta: async (patch: Record<string, unknown>) => void setMeta({ ...meta(), ...patch }) };
+        const dispose = createRoot((d) => {
+            watchSwarmPlace(ctx as unknown as PaneTabHostContext);
+            return d;
+        });
+        const frames = (n: number) => new Promise<void>((r) => (n <= 0 ? r() : requestAnimationFrame(() => void frames(n - 1).then(r))));
+        await frames(5);
+        expect(meta()["swarm:section"]).toBeNull();
+        document.querySelector("[data-blockid]")!.insertAdjacentHTML("beforeend", '<div class="swarm-broadcast-dock"><textarea></textarea></div>');
+        await frames(3);
+        const box = document.querySelector("textarea")!;
+        expect(box.classList.contains("deeplink-place-mark")).toBe(true);
+        expect(document.activeElement).toBe(box);
+        dispose();
     });
 
     it("releases the claim when the pane has no such control now", () => {

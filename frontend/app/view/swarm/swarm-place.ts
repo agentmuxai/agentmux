@@ -10,24 +10,39 @@ import { createEffect, on, untrack } from "solid-js";
 
 import { markPlace } from "@/app/deeplinks/place-mark";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
-import { afterTwoFrames } from "@/app/util/after-two-frames";
 import { paneClaimed, releasePaneFocus } from "@/util/link-focus";
 
 export type SwarmPlace = "supervisor" | "broadcast";
 
-/** The control a section place names, in the pane `root`: the fleet's supervise control, or the broadcast box. */
+/**
+ * The control a section place names, in the pane `root`: the broadcast box; for the supervisor, the fleet's supervise
+ * (Mode) control, which acts on the selection and so shows only once agents are selected, else the Select all that
+ * selects them, the step before it.
+ */
 export function swarmPlaceElement(root: ParentNode, place: SwarmPlace): HTMLElement | null {
     if (place === "broadcast") return root.querySelector<HTMLElement>(".swarm-broadcast-dock textarea");
-    return root.querySelector<HTMLElement>(".fa-user-shield")?.closest<HTMLElement>("button") ?? null;
+    const supervise = root.querySelector<HTMLElement>(".fa-user-shield")?.closest<HTMLElement>("button");
+    return supervise ?? root.querySelector<HTMLElement>(".swarm-select-toggle__btn");
 }
 
 /** Shows the place `section` names in pane `blockId`, or releases the link's claim when the pane has no such control
- *  now (the fleet toolbar shows only with agents). */
+ *  now (a fleet with no agents). */
 export function showSwarmPlace(blockId: string, place: SwarmPlace, focus: boolean): void {
-    const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(blockId)}"]`);
-    const el = root ? swarmPlaceElement(root, place) : null;
+    const el = placeIn(blockId, place);
     if (el) markPlace(el, { focus });
     else releasePaneFocus(blockId);
+}
+
+function placeIn(blockId: string, place: SwarmPlace): HTMLElement | null {
+    const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(blockId)}"]`);
+    return root ? swarmPlaceElement(root, place) : null;
+}
+
+/** Shows the place once the pane has drawn it: a new pane draws its list and the broadcast box after the agents are
+ *  read, so it is looked for on each frame while the link's claim waits (at most the 2 s of D2). */
+function showWhenDrawn(blockId: string, place: SwarmPlace, focus: boolean): void {
+    if (placeIn(blockId, place) || !paneClaimed(blockId)) return showSwarmPlace(blockId, place, focus);
+    requestAnimationFrame(() => showWhenDrawn(blockId, place, focus));
 }
 
 /** The pane reads `swarm:section` from its meta, once per ask, and only while a link's claim is live: a pane saved on a
@@ -41,7 +56,7 @@ export function watchSwarmPlace(ctx: PaneTabHostContext): void {
                 const focus = untrack(ctx.meta)?.["deeplink:focus"] === true;
                 void ctx.setMeta({ "swarm:section": null, "deeplink:focus": null });
                 // After the list and its toolbar are drawn.
-                afterTwoFrames(() => showSwarmPlace(ctx.blockId, section, focus));
+                requestAnimationFrame(() => showWhenDrawn(ctx.blockId, section, focus));
             }
         )
     );

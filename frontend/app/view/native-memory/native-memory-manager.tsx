@@ -74,7 +74,7 @@ import { NativeMemoryCreate } from "./NativeMemoryCreate";
 import { MEMORY_AGENT_KEY } from "@/app/store/section-panes";
 import { markPlace } from "@/app/deeplinks/place-mark";
 import { afterTwoFrames } from "@/app/util/after-two-frames";
-import { paneClaimed, releasePaneFocus } from "@/util/link-focus";
+import { heldPaneFocus, paneClaimed, releasePaneFocus } from "@/util/link-focus";
 import "./native-memory-manager.scss";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { Button } from "@/app/element/ui";
@@ -463,11 +463,13 @@ function setSortBy(s: ManagerState, sort: MemoryAgentSortOption): void {
 function showLinkedAgent(s: ManagerState): void {
     const pane = s.props.pane;
     const blockId = pane?.blockId;
-    if (!pane || !blockId || !paneClaimed(blockId)) return;
+    // Shown once per ask: the agents' list refreshing re-runs the request, and a second mark would restart the 3 s.
+    if (!pane || !blockId || !paneClaimed(blockId) || heldPaneFocus(blockId)) return;
     const focus = untrack(pane.meta)?.["deeplink:focus"] === true;
     if (focus) pane.setMeta({ "deeplink:focus": null });
     afterTwoFrames(() => {
         const header = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(blockId)}"] .native-memory-manager-header`);
+        if (header && heldPaneFocus(blockId) === header) return;
         if (header) markPlace(header, { focus });
         else releasePaneFocus(blockId);
     });
