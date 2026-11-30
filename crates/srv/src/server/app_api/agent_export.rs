@@ -230,6 +230,21 @@ async fn raise_fence(state: &AppState, actor: &Actor, target: &crate::backend::s
     Ok(prior)
 }
 
+/// How long a stopped agent is given to finish shutting down before the export is refused.
+const TEARDOWN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Waits until no pane of this process holds agent `uid`'s lease, which its process releases as the last step of its teardown.
+pub(super) async fn wait_for_teardown(uid: &str, limit: std::time::Duration) -> Result<(), ()> {
+    let deadline = std::time::Instant::now() + limit;
+    while crate::backend::blockcontroller::persistent::lifecycle::local_holder_of(uid, "").is_some() {
+        if std::time::Instant::now() >= deadline {
+            return Err(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    Ok(())
+}
+
 async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::storage::AgentDefinition) -> Result<(), Refusal> {
     let stopped = super::agent_lifecycle::stop(state, actor, &super::agent_lifecycle::LifecycleRequest::of(&target.id)).await?;
     if stopped.get("pending").is_some_and(|p| !p.is_null()) {
@@ -238,6 +253,11 @@ async fn quiesce(state: &AppState, actor: &Actor, target: &crate::backend::stora
             format!("{} has not stopped yet: its user has 30 seconds to keep it running. Try again once it has stopped; nothing was written.", target.name),
         ));
     }
+    // The stop returns when the kill is sent. The pane lets go of the agent's lease only once the process is gone, its output
+    // read to the end and the conversation's last segment closed, so the file is not built before then.
+    wait_for_teardown(&target.id, TEARDOWN_WAIT).await.map_err(|_| {
+        refuse(StatusCode::CONFLICT, format!("{} is still shutting down. Nothing was written; try again in a few seconds.", target.name))
+    })?;
     // The stop above reaches this AgentMux's own panes only. An agent that runs in another AgentMux on this computer holds
     // the host-wide lease; a file made now would leave it running there, so the export waits until it has stopped there.
     crate::backend::agent_admission::check_before_spawn(

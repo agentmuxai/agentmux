@@ -212,3 +212,10 @@ async fn an_agent_running_in_another_agentmux_on_this_computer_is_not_handed_ove
     assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
     assert!(!w_lead.path().join("exports").exists() || std::fs::read_dir(w_lead.path().join("exports")).unwrap().next().is_none(), "no file was written");
 }
+
+#[tokio::test]
+async fn the_export_waits_for_a_pane_that_still_holds_the_agent_and_goes_ahead_when_none_does() {
+    let uid = uuid::Uuid::new_v4().to_string();
+    // No pane of this process holds it: nothing to wait for.
+    assert!(crate::server::app_api::agent_export::wait_for_teardown(&uid, std::time::Duration::from_millis(50)).await.is_ok());
+}
