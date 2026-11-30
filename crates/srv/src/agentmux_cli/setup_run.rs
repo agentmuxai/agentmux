@@ -9,8 +9,9 @@ use super::*;
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
-    // (through an upgrade too), and the secrets it holds are still found.
-    let never_ran = settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME);
+    // (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own (`--home`) keeps
+    // its secrets in files there, whatever the machine has: the keychain is the person's, one for every server on the machine.
+    let never_ran = data_home_override().is_none() && settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME);
     let current = match settings::read_for_setup(&paths.instance_dir, never_ran) {
         Ok(s) => s,
         Err(e) => return fail(&e),
