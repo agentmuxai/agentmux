@@ -289,6 +289,21 @@ pub(crate) fn modal_change(windows: &mut std::collections::HashSet<String>, labe
     }
 }
 
+/// A top-level window was created: remember its HWND (a tab or window modal in it puts tacked floaters under it,
+/// `set_modal_open`), and, for an approval page, keep it above them.
+pub(crate) fn register_window(label: String, hwnd: isize, approval: bool) {
+    if approval {
+        register_keep_above_floaters(label.clone(), hwnd);
+    }
+    register_window_hwnd(label, hwnd);
+}
+
+/// A top-level window is closing: forget everything registered for it.
+pub(crate) fn window_closed(label: &str) {
+    unregister_keep_above_floaters(label);
+    forget_window(label);
+}
+
 /// A window's top-level HWND, for `set_window_modal_open`.
 pub(crate) fn register_window_hwnd(label: String, hwnd: isize) {
     if let Ok(mut m) = WINDOW_HWNDS.lock() {
