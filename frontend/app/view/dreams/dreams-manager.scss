@@ -6,11 +6,15 @@
 
 .dreams-manager {
     min-height: 0;
+    // The same inset as the Global section's content (its grid view is padded by --space-3), so the header,
+    // the explainer, the empty state and the rows start where the other Memory sections' content starts.
+    padding-inline: var(--space-3);
 }
 
 .dreams-explainer {
     margin: 0;
-    padding: var(--space-1-5) var(--space-2);
+    padding-block: var(--space-1-5);
+    padding-inline: 0;
     color: var(--secondary-text-color);
     font-size: var(--text-sm);
 }
@@ -34,7 +38,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-1-5) var(--space-2);
+    padding: var(--space-1-5);
 }
 
 .dreams-row-when {
