@@ -1,6 +1,6 @@
 # Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance
 
-**Status:** active - approved by the operator, decisions D1 to D6 taken at the recommendations. Part 1 (the `Zoom` tool with get, set, reset and undo for a pane and the chrome in the caller's own tab and window) is the first build PR; fit and check (parts 2), browser panes (3) and another instance (4) remain.
+**Status:** active - approved by the operator, decisions D1 to D6 taken at the recommendations. Part 1 (the `Zoom` tool with get, set, reset and undo for a pane and the chrome in the caller's own tab and window) is PR #8658; fit and check (part 2), browser panes (3) and another instance (4) remain.
 **Author:** Jory@narko, 2026-11-24. Read against `origin/main` `a7648060`. Re-checked 2026-11-30 against `origin/main` `c44f17fb`: the zoom code (`store/zoom.ts`, `chrome-zoom.ts`, `zoom-factor.ts`), `set_zoom_factor` and `window:zoom` are as described in section 2; since then others have added a `Pane layout` action and background browser sessions (#48508, #48772), which the layout seam in section 9 should now name as built, not planned. The build re-reads section 2 against its own base.
 **Related:** `SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md` (pinned panes), the layout spec #48591 (pane rectangles), presentation mode #48589, recording #48593, demo seed #30225 (seams only, section 9).
 
