@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { createEffect, createSignal, on } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
@@ -59,6 +60,9 @@ export interface SettingEntrySpec {
     devOnly?: boolean;
 }
 
+/** Each setting's description key, by the setting's id: SettingRow draws a description's place links from it. */
+export const DESCRIPTION_KEYS = new Map<string, string>();
+
 /**
  * A `SettingsIndexEntry` whose label, description and group are read from the dictionary each time they are read,
  * so a row and a search result follow the language: both are read inside the view, where a language change re-runs
@@ -66,13 +70,15 @@ export interface SettingEntrySpec {
  */
 export function settingEntry(spec: SettingEntrySpec): SettingsIndexEntry {
     const { labelKey, descriptionKey, groupKey, ...rest } = spec;
+    if (descriptionKey) DESCRIPTION_KEYS.set(spec.id, descriptionKey);
     return {
         ...rest,
         get label() {
             return t(labelKey);
         },
         get description() {
-            return descriptionKey ? t(descriptionKey) : undefined;
+            // A place in it is its words here, for the search; the row draws it as a link (SettingRow).
+            return descriptionKey ? placeText(descriptionKey) : undefined;
         },
         get group() {
             return groupKey ? t(groupKey) : undefined;
