@@ -16,11 +16,13 @@
 //!   the other LAN listeners (`lan::listeners`), on its own port of the LAN
 //!   port range.
 //! - the feed itself: an agent's transcript, a bounded snapshot then live
-//!   appends (`feed`, the route in `server::http_viewer`).
+//!   appends (`feed`, the route in `server::http_viewer`), with what a device
+//!   is never shown from it taken out on the host (`filter`).
 
 pub mod cert;
 pub mod client;
 pub mod feed;
+pub mod filter;
 pub mod origin;
 pub mod pairing;
 pub mod panes;
