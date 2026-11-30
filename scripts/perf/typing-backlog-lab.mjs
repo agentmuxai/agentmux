@@ -33,6 +33,7 @@ import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { findInstancePort } from "../dev-seed.mjs";
 import { DEFAULT_KEYS_PER_SEC, typeAtRate, typeHeld } from "./type-into-pane.mjs";
+import { CENSUS_INIT, formatCensus, summarizeCensus } from "./rerun-census.mjs";
 import { generateConversation } from "./memory-lab/lib/conversation.mjs";
 import { connect, installScript, layoutFor } from "./memory-lab/lib/driver.mjs";
 import { fillTranscripts, git, pageReady, startStreaming } from "./minimize-click-lab.mjs";
@@ -355,6 +356,7 @@ function parseArgs(argv) {
     probeRates: get("--probe-rates", "").split(",").map(Number).filter((n) => n > 0),
     revealSecs: Number(get("--reveal-secs", 15)),
     keysPerSec: Number(get("--keys-per-sec", DEFAULT_KEYS_PER_SEC)),
+    census: argv.includes("--census"),
   };
 }
 
@@ -437,6 +439,7 @@ async function holdTrial(d, args, css = null) {
   const all = d.agents.map((a) => a.blockId);
   await d.session.send("Page.enable");
   const { identifier } = await d.session.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT });
+  const censusScript = args.census ? (await d.session.send("Page.addScriptToEvaluateOnNewDocument", { source: CENSUS_INIT })).identifier : null;
   await d.eval(`location.reload()`).catch(() => {});
   await sleep(1500);
   await d.reconnect();
@@ -473,8 +476,22 @@ async function holdTrial(d, args, css = null) {
       if (args.visibleSecs > 0) {
         await d.eval(`window.__typeLab.setPhase("visible")`);
         const proof = { chars: [], shot: join(args.out, `typing-${Date.now()}.png`) };
+        const counters = async () => {
+          const { metrics } = await d.session.send("Performance.getMetrics");
+          const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
+          return { styleRecalcs: m.RecalcStyleCount ?? 0, layouts: m.LayoutCount ?? 0 };
+        };
+        if (args.census) await d.session.send("Performance.enable");
+        const before = args.census ? await counters() : null;
         const keys = await typeFor(d, shown.blockId, args.visibleSecs, args.keysPerSec, 5000, proof);
+        const after = args.census ? await counters() : null;
         const raw = await d.eval(`window.__typeLab.read()`);
+        if (args.census) {
+          const census = await d.eval(`JSON.stringify(window.__census ?? null)`).then((j) => JSON.parse(j));
+          const sum = summarizeCensus(census, "visible", { keys, panes: d.agents.length, metrics: { styleRecalcs: after.styleRecalcs - before.styleRecalcs, layouts: after.layouts - before.layouts } });
+          for (const line of formatCensus(sum)) console.log(line);
+          writeFileSync(join(args.out, `census-${Date.now()}.json`), JSON.stringify({ census, summary: sum }, null, 1));
+        }
         const grew = proof.chars.length > 1 && proof.chars.at(-1).chars > proof.chars[0].chars ? 1 : 0;
         const received = (raw.keysBusy ?? []).filter((k) => k.phase === "visible").length;
         if (proof.rate) {
@@ -567,6 +584,7 @@ async function holdTrial(d, args, css = null) {
     streaming = false;
     await streamer;
     await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
+    if (censusScript) await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: censusScript }).catch(() => {});
   }
 }
 
