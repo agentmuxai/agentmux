@@ -5,6 +5,8 @@
 //! section 4.9): the one line `Tasks get` shows (about 40 tokens), and the detail `Tasks tokens` returns on request, never
 //! added to the answers an agent gets anyway. Counts only: nothing here can show a prompt, a message or a value.
 
+use std::collections::HashMap;
+
 use rusqlite::params;
 use serde::Serialize;
 
@@ -62,6 +64,49 @@ impl Store {
             agents: parts("agent || ' ' || CASE WHEN model = '' THEN 'unknown model' ELSE model END")?,
             waste,
         }))
+    }
+}
+
+/// Whether srv counts the tokens of an agent of this provider. Claude is read from its transcript wherever it runs (a
+/// container, a model route); Codex from its own session files, which only a native agent has on this machine.
+/// Any other provider reports no usage srv reads, so its tokens are not counted, which is not the same as none.
+pub fn is_measured(provider: &str, agent_type: &str) -> bool {
+    match crate::backend::providers::resolve_provider_alias(provider) {
+        "claude" => true,
+        "codex" => agent_type != "container",
+        _ => false,
+    }
+}
+
+impl Store {
+    /// The agents that held each of `work_ids`, by the name the board's history gives them (an agent that claimed
+    /// the task, or that the board started on it or tracked), in the order they took it. A task whose history is gone
+    /// (kept 30 days after it finishes) has none.
+    pub fn work_holders(&self, work_ids: &[String]) -> Result<HashMap<String, Vec<String>>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for chunk in work_ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let sql = format!(
+                "SELECT work_id, kind, actor, body FROM db_work_events
+                  WHERE kind IN ('claimed', 'started', 'tracked') AND work_id IN ({marks}) ORDER BY at, id"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))?;
+            for row in rows {
+                let (id, kind, actor, body) = row?;
+                let name = match kind.as_str() {
+                    "claimed" => actor,
+                    "started" => body.strip_prefix("on ").unwrap_or_default().to_string(),
+                    _ => body.strip_suffix("'s work").unwrap_or_default().to_string(),
+                };
+                let held = out.entry(id).or_default();
+                if !name.is_empty() && !held.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
+                    held.push(name);
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
