@@ -62,7 +62,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         WriteEditorFileCommand: vi.fn(async (_c: unknown, req: { path: string; content: string }) => void h.files.set(canon(req.path), req.content)),
         WatchEditorFileCommand: vi.fn(async (_c: unknown, req: { path: string }) => void h.watched.push(req.path)),
         UnwatchEditorFileCommand: vi.fn(async (_c: unknown, req: { path: string }) => void h.unwatched.push(req.path)),
-        ListEditorDirCommand: vi.fn(async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: [] })),
+        FsListCommand: vi.fn(async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: [] })),
         // As srv's `fs.rename`: never over an existing name, the new path in the system's own
         // spelling, and one `fs:renamed` event to every window.
         FsRenameCommand: vi.fn(async (_c: unknown, req: { path: string; new_name: string; connection?: string; block_id?: string }) => {

@@ -11,8 +11,7 @@
  */
 
 import { AUDIO_EXTENSIONS, basenameOf, dirnameOf, extOf, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from "@/app/element/local-media";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
+import { listDir } from "@/app/fs/list-dir";
 import { createSignal } from "solid-js";
 import { droppedViewerOptions, viewerOptions, type FileProbe, type ViewerId } from "./viewer-choice";
 
@@ -109,7 +108,7 @@ export async function neighbourInFolder(path: string, viewer: ViewerId, delta: -
     const dir = dirnameOf(path);
     if (!dir) return null;
     const exts = viewer === "image" ? IMAGE_EXTENSIONS : [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS];
-    const listing = await RpcApi.ListEditorDirCommand(TabRpcClient, { path: dir });
+    const listing = await listDir(dir);
     const names = listing.entries
         .filter((e) => !e.is_dir && exts.includes(extOf(e.name)))
         .map((e) => e.name)
