@@ -1,12 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { For, Show, createEffect, createSignal, type JSX } from "solid-js";
+import { For, Show, createSignal, type JSX } from "solid-js";
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { createViewingNotices } from "./viewing-notices";
 import { createViewing, type Viewer, type ViewingState } from "./viewing-state";
 
 /** The kind of a device, as the panel names it. */
@@ -77,9 +76,6 @@ function ViewingPanel(props: { v: ViewingState; anchor: HTMLElement | undefined;
  */
 export function ViewingStatus(): JSX.Element {
     const v = createViewing();
-    // Mounted once per window, so the notices are this window's (viewing-notices.ts).
-    const notices = createViewingNotices();
-    createEffect(() => notices(v.loaded() ? v.viewers() : null));
     const [open, setOpen] = createSignal(false);
     let trigger: HTMLDivElement | undefined;
     const count = () => v.viewers().length;

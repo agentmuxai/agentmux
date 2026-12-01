@@ -7,10 +7,21 @@
 
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/global";
-import type { Viewer } from "./viewing-state";
+import { createEffect } from "solid-js";
+import { createViewing, type Viewer } from "./viewing-state";
 
 const WATCHING_NOTICE_MS = 8_000;
 const DRIVING_NOTICE_MS = 12_000;
+
+/**
+ * Tell the person of new viewers and drivers for as long as the calling owner lives: the window's workspace, which is
+ * always there, so notices come and their history lasts while the status bar (which can be hidden) is not shown.
+ */
+export function startViewingNotices(notify?: (n: NotificationType) => void): void {
+    const v = createViewing();
+    const notices = createViewingNotices(notify);
+    createEffect(() => notices(v.loaded() ? v.viewers() : null));
+}
 
 /** What tells the person, given the viewers each time they change (`null` until they are first loaded). */
 export function createViewingNotices(notify: (n: NotificationType) => void = pushNotification) {
@@ -42,7 +53,10 @@ export function createViewingNotices(notify: (n: NotificationType) => void = pus
             }
             if (v.driving && !drove.has(v.device_id)) {
                 drove.add(v.device_id);
-                const agents = v.agents.filter((a) => a.driving).map((a) => a.agent).join(", ");
+                const agents = v.agents
+                    .filter((a) => a.driving)
+                    .map((a) => a.agent)
+                    .join(", ");
                 notify({
                     icon: "fa-keyboard",
                     title: t("viewing.notice.drivingTitle", { name }),
