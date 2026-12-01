@@ -109,6 +109,12 @@ impl Pairing {
         (code, CODE_TTL)
     }
 
+    /// Whether a code is shown now (the person started pairing and it hasn't expired or been used).
+    pub fn showing(&self) -> bool {
+        let now = Instant::now();
+        self.inner.lock().codes.iter().any(|(_, until)| *until > now)
+    }
+
     /// Present `code` from `from` (`None` when the source is unknown, which
     /// counts as one address).
     pub fn redeem(&self, code: &str, from: Option<IpAddr>) -> Redeem {
@@ -269,5 +275,15 @@ mod tests {
         p.redeem_at("CCCCCCCCCC", addr(101), t0);
         assert_eq!(p.outstanding(), 1, "the run started over");
         assert_eq!(p.redeem_at(&code, addr(102), t0), Redeem::Accepted);
+    }
+
+    #[test]
+    fn a_code_is_showing_from_its_start_until_it_is_used() {
+        let p = Pairing::new();
+        assert!(!p.showing());
+        let (code, _) = p.start();
+        assert!(p.showing());
+        assert_eq!(p.redeem(&code, addr(1)), Redeem::Accepted);
+        assert!(!p.showing());
     }
 }

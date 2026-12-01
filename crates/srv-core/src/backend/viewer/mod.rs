@@ -19,6 +19,7 @@
 //!   appends (`feed`, the route in `server::http_viewer`), with what a device
 //!   is never shown from it taken out on the host (`filter`).
 
+pub mod audit;
 pub mod cert;
 pub mod client;
 pub mod feed;
@@ -96,10 +97,23 @@ pub struct FeedLease {
     device_id: String,
     id: u64,
     pub token: CancellationToken,
+    /// Run once when the feed closes (its Audit row, set by `audit::feed_opened`).
+    on_close: Option<Box<dyn FnOnce() + Send + Sync>>,
+}
+
+impl FeedLease {
+    /// Run `f` when this feed closes, however it ends (the device went away, it was revoked or stopped).
+    pub fn on_close(mut self, f: impl FnOnce() + Send + Sync + 'static) -> Self {
+        self.on_close = Some(Box::new(f));
+        self
+    }
 }
 
 impl Drop for FeedLease {
     fn drop(&mut self) {
+        if let Some(f) = self.on_close.take() {
+            f();
+        }
         let mut reg = self.registry.lock();
         let mut watched = false;
         if let Some(list) = reg.by_device.get_mut(&self.device_id) {
@@ -282,7 +296,7 @@ impl ViewerService {
         if let Some(hook) = hook {
             hook();
         }
-        Ok(FeedLease { registry: Arc::clone(&self.feeds), device_id: device_id.to_string(), id, token })
+        Ok(FeedLease { registry: Arc::clone(&self.feeds), device_id: device_id.to_string(), id, token, on_close: None })
     }
 
     /// Close every open feed of `device_id` (it was revoked, or the host's person stopped its viewing). Returns

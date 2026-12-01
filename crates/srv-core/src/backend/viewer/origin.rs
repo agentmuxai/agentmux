@@ -40,6 +40,9 @@ pub struct DeviceOrigin {
     pub device: String,
     /// The phone's id for the message.
     pub message_id: String,
+    /// Who sent it and to which agent, for its Audit row once its line is stored (`audit::note_landed`). A
+    /// computer's person, when it names one, is stored beside the device (`amx.user`), as its claim.
+    pub sender: Option<(super::audit::ViewerActor, String)>,
 }
 
 struct Expected {
@@ -72,11 +75,13 @@ pub fn expect(block_id: &str, text: &str, origin: DeviceOrigin) {
     WAITING.store(list.len(), Ordering::Release);
 }
 
-/// Delivery failed: nothing will be stored for this message.
-pub fn forget(block_id: &str, message_id: &str) {
+/// Delivery failed: nothing will be stored for this message. Returns its origin, if it was still waiting.
+pub fn forget(block_id: &str, message_id: &str) -> Option<DeviceOrigin> {
     let mut list = expected().lock();
-    list.retain(|e| !(e.block_id == block_id && e.origin.message_id == message_id));
+    let at = list.iter().position(|e| e.block_id == block_id && e.origin.message_id == message_id);
+    let origin = at.map(|at| list.remove(at).origin);
     WAITING.store(list.len(), Ordering::Release);
+    origin
 }
 
 /// The line to store for user record `line` (one NDJSON line, a trailing
@@ -102,9 +107,15 @@ pub fn stamp(block_id: &str, line: &[u8]) -> Option<Vec<u8>> {
     };
     record["amx"] = serde_json::json!({
         "via": "viewer",
-        "device": origin.device,
-        "message_id": origin.message_id,
+        "device": &origin.device,
+        "message_id": &origin.message_id,
     });
+    if let Some((actor, agent)) = origin.sender {
+        if let Some(user) = &actor.user {
+            record["amx"]["user"] = serde_json::json!(user);
+        }
+        super::audit::expect_landing(&origin.message_id, actor, &agent);
+    }
     let mut out = serde_json::to_vec(&record).ok()?;
     if line.ends_with(b"\n") {
         out.push(b'\n');
@@ -125,7 +136,7 @@ mod tests {
     }
 
     fn origin(id: &str) -> DeviceOrigin {
-        DeviceOrigin { device: "Pixel 9".into(), message_id: id.into() }
+        DeviceOrigin { device: "Pixel 9".into(), message_id: id.into(), sender: None }
     }
 
     // One test, so parallel tests never share the global list mid-check.
