@@ -17,6 +17,7 @@ import { Rich } from "@/app/i18n/rich";
 import { ensureBrowserProfiles } from "@/app/view/browser/browser-profiles";
 import type { ImportPreview } from "@/types/rpc/ImportPreview";
 import type { ImportResult } from "@/types/rpc/ImportResult";
+import { createAsyncAction, errorText, type AsyncAction } from "./vault-action";
 import { SECTION_LABELS, VAULT_KINDS, vaultKind } from "./vault-kinds";
 import { profileRows } from "./vault-signin-vaults";
 import {
@@ -81,7 +82,7 @@ function DuplicatesChoice(props: { count: number; links: number; value: Duplicat
 type Step<K extends ImportStep["kind"]> = Extract<ImportStep, { kind: K }>;
 
 /** The dialog's signals, the column choices for a CSV no reader knows, and the token srv holds the file by. */
-interface ImportState {
+interface ImportState extends AsyncAction {
     onClose: () => void;
     step: Accessor<ImportStep | null>;
     setStep: Setter<ImportStep | null>;
@@ -94,10 +95,6 @@ interface ImportState {
     /** The browser profile a browser export's logins belong to. */
     profile: Accessor<string>;
     setProfile: Setter<string>;
-    busy: Accessor<boolean>;
-    setBusy: Setter<boolean>;
-    error: Accessor<string | null>;
-    setError: Setter<string | null>;
     result: Accessor<ImportResult | null>;
     setResult: Setter<ImportResult | null>;
     deleted: Accessor<boolean>;
@@ -121,8 +118,6 @@ function createImportState(props: { onClose: () => void; into?: string }): Impor
     const [duplicates, setDuplicates] = createSignal<Duplicates>("skip");
     const [into, setInto] = createSignal(props.into || "personal");
     const [profile, setProfile] = createSignal("personal");
-    const [busy, setBusy] = createSignal(true);
-    const [error, setError] = createSignal<string | null>(null);
     const [result, setResult] = createSignal<ImportResult | null>(null);
     const [deleted, setDeleted] = createSignal(false);
     // The column choices for a CSV no reader knows.
@@ -143,10 +138,8 @@ function createImportState(props: { onClose: () => void; into?: string }): Impor
         setInto,
         profile,
         setProfile,
-        busy,
-        setBusy,
-        error,
-        setError,
+        // Locked from the start: opening the dialog asks which file.
+        ...createAsyncAction({ busy: true }),
         result,
         setResult,
         deleted,
@@ -171,8 +164,6 @@ function stepOf<K extends ImportStep["kind"]>(s: ImportState, kind: K): Step<K> 
     return cur?.kind === kind ? (cur as Step<K>) : null;
 }
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
 function applyStep(s: ImportState, next: ImportStep | null) {
     if (next === null) {
         // The person closed the file dialog.
@@ -183,17 +174,7 @@ function applyStep(s: ImportState, next: ImportStep | null) {
     if (next.kind === "preview") s.token = next.preview.token;
 }
 
-async function run(s: ImportState, what: () => Promise<ImportStep | null>) {
-    s.setBusy(true);
-    s.setError(null);
-    try {
-        applyStep(s, await what());
-    } catch (e) {
-        s.setError(errorText(e));
-    } finally {
-        s.setBusy(false);
-    }
-}
+const run = (s: ImportState, what: () => Promise<ImportStep | null>) => s.run(async () => applyStep(s, await what()));
 
 function unlock(s: ImportState) {
     const cur = stepOf(s, "needs_passphrase");
@@ -231,10 +212,8 @@ async function removeFile(s: ImportState) {
     }
 }
 
-async function commit(s: ImportState, preview: ImportPreview) {
-    s.setBusy(true);
-    s.setError(null);
-    try {
+const commit = (s: ImportState, preview: ImportPreview) =>
+    s.run(async () =>
         s.setResult(
             await commitImport(
                 preview.token,
@@ -242,13 +221,8 @@ async function commit(s: ImportState, preview: ImportPreview) {
                 s.into(),
                 preview.browser_signins > 0 ? s.profile() : undefined
             )
-        );
-    } catch (e) {
-        s.setError(errorText(e));
-    } finally {
-        s.setBusy(false);
-    }
-}
+        )
+    );
 
 function title(s: ImportState): string {
     const cur = s.step();

@@ -13,6 +13,7 @@ import { Button, CloseButton, Field, IconButton, Select, type SelectOption } fro
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+import { createAsyncAction, errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { loadShares, shareLogin, unshareLogin } from "./vault-store";
 import { siteOf } from "./vault-use-question";
@@ -53,8 +54,7 @@ function ShareNote(props: { entry: VaultEntryInfo; every: boolean }): JSX.Elemen
 export function VaultShareDialog(props: { entry: VaultEntryInfo; onClose: () => void }): JSX.Element {
     const [data] = createResource(() => props.entry.id, loadShares);
     const [pick, setPick] = createSignal("");
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
     const options = createMemo<SelectOption[]>(() => {
         const list = data()?.agents ?? [];
         const everyone = (data()?.shares ?? []).some((s) => s.agent === EVERY_AGENT);
@@ -64,16 +64,11 @@ export function VaultShareDialog(props: { entry: VaultEntryInfo; onClose: () => 
             ...list.map((a) => ({ value: a.uid, label: a.name })),
         ];
     });
-    const share = async () => {
-        setBusy(true);
-        try {
+    const share = () =>
+        run(async () => {
             await shareLogin(props.entry.id, pick());
             props.onClose();
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setBusy(false);
-        }
-    };
+        });
     return (
         <Modal open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
             <ModalHeader title={t("vault.share.title", { label: props.entry.label })} description={t("vault.share.description")} />
@@ -138,7 +133,7 @@ export function EntryShares(props: { entry: VaultEntryInfo }): JSX.Element {
             setProblem(null);
             void refetch();
         } catch (e) {
-            setProblem(e instanceof Error ? e.message : String(e));
+            setProblem(errorText(e));
         }
     };
     return (

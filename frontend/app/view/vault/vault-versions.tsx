@@ -12,6 +12,7 @@ import { ModalBody, ModalFooter, ModalHeader } from "@/app/element/modal-parts";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+import { errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { loadVersions, restoreVersion } from "./vault-store";
 
@@ -37,7 +38,7 @@ export function VaultVersionsDialog(props: { entry: VaultEntryInfo; onClose: () 
             setError(null);
             await refetch();
         } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
+            setError(errorText(err));
         } finally {
             setBusy(null);
         }
