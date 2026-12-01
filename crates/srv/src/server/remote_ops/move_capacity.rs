@@ -41,6 +41,40 @@ pub(super) fn free_on(path: &Path, volumes: &[(PathBuf, u64)]) -> Option<u64> {
     volumes.iter().filter(|(mount, _)| path.starts_with(mount)).max_by_key(|(mount, _)| mount.components().count()).map(|(_, free)| *free)
 }
 
+/// `path` as the filesystem resolves it, so it can be matched against the volumes' mount points: a link in it (the data directory, or
+/// a parent of it, pointing to another volume) is followed, and Windows' verbatim prefix is dropped, as the mount points have none.
+/// The folder may not exist yet: the nearest one that does is resolved and the rest put back after it.
+pub(super) fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            let mut out = without_verbatim_prefix(real);
+            out.extend(rest.iter().rev());
+            return out;
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// `\\?\C:\x` as `C:\x` and `\\?\UNC\host\share` as `\\host\share`; anything else as it is.
+pub(super) fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy().into_owned();
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{unc}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(plain) => PathBuf::from(plain),
+        None => path,
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     /// What a test says this computer has; without it a test machine has plenty, whatever it really has.
@@ -60,7 +94,7 @@ pub(super) fn measure(state: &AppState) -> Capacity {
 
 #[cfg(not(test))]
 fn measure_here(state: &AppState) -> Capacity {
-    let staging = crate::backend::base::get_mux_data_dir().join("move-staging");
+    let staging = resolved(&crate::backend::base::get_mux_data_dir().join("move-staging"));
     let disks = sysinfo::Disks::new_with_refreshed_list();
     let volumes: Vec<(PathBuf, u64)> = disks.list().iter().map(|d| (d.mount_point().to_path_buf(), d.available_space())).collect();
     let mut sys = sysinfo::System::new();
