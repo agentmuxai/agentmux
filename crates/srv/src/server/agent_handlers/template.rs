@@ -406,30 +406,9 @@ pub(crate) fn copy_definition(
     // has a fresh id/slug and records the lineage. Seed-bit is
     // cleared — forks are always user-owned, not built-in.
     let now = agentmux_common::time::now_ms();
-
-    // branch_label is the fork's full display name when provided.
-    // When empty, auto-generate a flat, lineage-wide "Name #N"
-    // (see suggest_fork_name's doc comment).
     let root = fork_lineage_root(&all_defs, &source);
-    let fork_name = if branch_label.is_empty() {
-        let root_former = mstore.agent_former_names(&root.id).unwrap_or_default();
-        // A number whose fork slug is a former slug is skipped too.
-        suggest_fork_name(&all_defs, &mstore.retired_agent_names().unwrap_or_default(), &root_former, &source, |n| {
-            name_in_use(mstore, &all_defs, n)
-                || (as_fork && mstore.former_name_reserved(&agentmux_common::slug::fork_slug(&root.slug, &root.name, n)))
-        })
-    } else {
-        branch_label.to_string()
-    };
-    if !branch_label.is_empty() { crate::backend::reserved_names::check_all(&[&fork_name]).map_err(|e| format!("forkagentdefinition: {e}"))?; }
-    let label = if branch_label.is_empty() {
-        fork_name.clone()
-    } else {
-        branch_label.to_string()
-    };
-    if !branch_label.is_empty() && name_in_use(mstore, &all_defs, &fork_name) {
-        return Err(format!("forkagentdefinition: an agent named {fork_name:?} already exists"));
-    }
+    let fork_name = copy_name(mstore, &all_defs, &source, root, branch_label, as_fork)?;
+    let label = if branch_label.is_empty() { fork_name.clone() } else { branch_label.to_string() };
     // The root's slug and this fork's label: never the source's
     // slug, which chained every generation (`loap-loap-2-loap-3`).
     // Not a fork: empty, so `agent_def_insert` derives it from the name.
@@ -437,7 +416,62 @@ pub(crate) fn copy_definition(
     // Source's EFFECTIVE provider, from the shared resolver
     // (#2594; same as the create-from-template clone site).
     let effective_provider = id_store.resolve_effective_provider_id(&source);
-    let mut fork = AgentDefinition {
+    let mut fork = copied_row(&source, effective_provider, fork_name, fork_slug, (as_fork, &label), now);
+    mstore
+        .agent_def_insert(&mut fork)
+        .map_err(|e| format!("forkagentdefinition: {e}"))?;
+    // Before the fork is returned, so its first spawn already
+    // finds the account (see the function's doc comment). A new agent's
+    // caller links the account it chose.
+    if as_fork {
+        inherit_source_account_links(mstore, identity_store, &source, &fork);
+    }
+    copy_content_and_skills(mstore, &source, &fork, now)?;
+    Ok(fork)
+}
+
+/// The new definition's name: the label it was given (checked against the reserved and taken names), or the next
+/// free lineage-wide "Name #N" when none was.
+///
+/// `branch_label` is the fork's full display name when provided. When empty, auto-generate a flat, lineage-wide
+/// "Name #N" (see suggest_fork_name's doc comment).
+fn copy_name(
+    mstore: &Store,
+    all_defs: &[AgentDefinition],
+    source: &AgentDefinition,
+    root: &AgentDefinition,
+    branch_label: &str,
+    as_fork: bool,
+) -> Result<String, String> {
+    let fork_name = if branch_label.is_empty() {
+        let root_former = mstore.agent_former_names(&root.id).unwrap_or_default();
+        // A number whose fork slug is a former slug is skipped too.
+        suggest_fork_name(all_defs, &mstore.retired_agent_names().unwrap_or_default(), &root_former, source, |n| {
+            name_in_use(mstore, all_defs, n)
+                || (as_fork && mstore.former_name_reserved(&agentmux_common::slug::fork_slug(&root.slug, &root.name, n)))
+        })
+    } else {
+        branch_label.to_string()
+    };
+    if !branch_label.is_empty() { crate::backend::reserved_names::check_all(&[&fork_name]).map_err(|e| format!("forkagentdefinition: {e}"))?; }
+    if !branch_label.is_empty() && name_in_use(mstore, all_defs, &fork_name) {
+        return Err(format!("forkagentdefinition: an agent named {fork_name:?} already exists"));
+    }
+    Ok(fork_name)
+}
+
+/// The copy's row before it is inserted: what the source keeps, a fresh id, and the opt-in settings reset.
+/// `lineage` is whether it is a fork, and its label.
+fn copied_row(
+    source: &AgentDefinition,
+    effective_provider: String,
+    fork_name: String,
+    fork_slug: String,
+    lineage: (bool, &str),
+    now: i64,
+) -> AgentDefinition {
+    let (as_fork, label) = lineage;
+    AgentDefinition {
         id: uuid::Uuid::new_v4().to_string(),
         slug: fork_slug,
         name: fork_name,
@@ -457,7 +491,7 @@ pub(crate) fn copy_definition(
         is_seeded: 0,
         accounts: String::new(),
         parent_id: if as_fork { source.id.clone() } else { String::new() },
-        branch_label: if as_fork { label.clone() } else { String::new() },
+        branch_label: if as_fork { label.to_string() } else { String::new() },
         updated_at: now,
         user_hidden: 0,
         // Forks inherit container config from source so forked container agents
@@ -475,20 +509,12 @@ pub(crate) fn copy_definition(
         // and model vendor IS inherited).
         seat: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-    };
-    mstore
-        .agent_def_insert(&mut fork)
-        .map_err(|e| format!("forkagentdefinition: {e}"))?;
-    // Before the fork is returned, so its first spawn already
-    // finds the account (see the function's doc comment). A new agent's
-    // caller links the account it chose.
-    if as_fork {
-        inherit_source_account_links(mstore, identity_store, &source, &fork);
     }
+}
 
-    // Deep-copy content blobs + skills from source. Cascade foreign
-    // keys on the source are unaffected — we're copying out, not
-    // moving.
+/// Deep-copy content blobs + skills from source. Cascade foreign keys on the source are unaffected — we're
+/// copying out, not moving.
+fn copy_content_and_skills(mstore: &Store, source: &AgentDefinition, fork: &AgentDefinition, now: i64) -> Result<(), String> {
     let source_contents = mstore
         .agent_content_get_all(&source.id)
         .map_err(|e| format!("forkagentdefinition content: {e}"))?;
@@ -522,7 +548,7 @@ pub(crate) fn copy_definition(
             .agent_skill_insert(&new_skill)
             .map_err(|e| format!("forkagentdefinition skill: {e}"))?;
     }
-    Ok(fork)
+    Ok(())
 }
 
 #[cfg(test)]
