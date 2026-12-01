@@ -50,7 +50,7 @@ import { BlockFrame } from "./blockframe";
 import { bodyHoldVars, usePaneBodyHold } from "./pane-body-hold";
 import { blockViewToIcon, blockViewToName } from "./blockutil";
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { PaneRequestModals } from "@/app/view/agent/pane-requests/PaneRequestDock";
 import { useSubagentBackfillGate } from "@/app/view/agent/hooks/useSubagentBackfillGate";
 import { ModalLayer } from "@/element/ModalLayer";
@@ -216,8 +216,9 @@ function getViewElem(
  * A pane in the shared zoom has its level as `--pane-zoom`, for a view that scales only part of itself (Sysinfo: its
  * text, not its charts) and for a dialog over it that follows the pane's zoom (the agent pane's sign-in).
  */
-function paneZoomLevelOf(meta: { view?: string } | null | undefined): string | undefined {
-    return paneTabCapability(meta?.view, "paneZoom") ? String(readZoom(meta)) : undefined;
+function paneZoomLevelOf(blockId: string, meta: { view?: string } | null | undefined): string | undefined {
+    // Through the held level, so a zoom `Zoom fit` is trying reaches a view that takes only this variable (Atlas, Sysinfo's plots).
+    return paneTabCapability(meta?.view, "paneZoom") ? String(paneZoom(blockId, meta)) : undefined;
 }
 
 /**
@@ -297,7 +298,7 @@ function BlockFull({ nodeModel, viewModel, covered }: FullBlockProps): JSX.Eleme
     const [blockContentOffset, setBlockContentOffset] = createSignal<Dimensions>(null);
 
     const bodyHold = usePaneBodyHold(() => (nodeModel.isSplitterDragging?.() ?? false) && (nodeModel.isSplitterHeld?.() ?? true), () => contentRef.current, () => blockData()?.meta?.view);
-    const paneZoomLevel = createMemo(() => paneZoomLevelOf(blockData()?.meta));
+    const paneZoomLevel = createMemo(() => paneZoomLevelOf(nodeModel.blockId, blockData()?.meta));
     const blockContentStyle = createMemo<JSX.CSSProperties>(() => {
         const retVal: JSX.CSSProperties = {
             "pointer-events": disablePointerEvents() ? "none" : undefined, ...bodyHoldVars(bodyHold()),
