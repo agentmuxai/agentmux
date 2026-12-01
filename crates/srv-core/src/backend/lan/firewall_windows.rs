@@ -374,9 +374,9 @@ mod tests {
             .filter(|r| r.program.as_deref().is_some_and(|p| super::super::firewall::same_path(p, &exe)))
             .count();
         println!("rules naming this test binary: {mine}");
-        let report = super::super::firewall::report(&snap, &exe, &super::super::firewall::lan_needs(web, ws));
+        let report = super::super::firewall::report(&snap, &exe, &super::super::firewall::lan_needs(web, ws, None));
         println!("status for this binary: {}", report.status.wire());
-        for need in super::super::firewall::lan_needs(web, ws) {
+        for need in super::super::firewall::lan_needs(web, ws, None) {
             for (allow, label) in [(true, "allow"), (false, "BLOCK")] {
                 let ips: Vec<std::net::Ipv4Addr> = snap.adapters.iter().flat_map(|a| a.ipv4.clone()).collect();
                 let hits = super::super::firewall::matching_rules(
