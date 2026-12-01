@@ -12,6 +12,9 @@ import { InlineInput } from "./file-tree-inline-input";
 import { isOpenFile, type TreeRow } from "./tree-keyboard";
 import { tip } from "@/app/element/tip";
 
+/** How long a new entry's box holds on to the focus after it appears (the menu that opened it is closing). */
+const NEW_ENTRY_KEEP_FOCUS_MS = 400;
+
 /** What every row of the tree reads: the tree's model and callbacks, the same for each row. */
 export interface TreeNodeProps {
     model: FileTreeModel;
@@ -147,6 +150,7 @@ function NewEntryRow(props: { p: TreeNodeProps; depth: number }): JSX.Element {
             <InlineInput
                 initialValue=""
                 placeholder={p.newEntry?.kind === "dir" ? "folder name" : "file name"}
+                keepFocusMs={NEW_ENTRY_KEEP_FOCUS_MS}
                 onConfirm={(v) => {
                     if (p.newEntry) {
                         p.onNewEntryConfirm?.(p.newEntry.parentPath, v, p.newEntry.kind);

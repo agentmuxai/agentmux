@@ -10,11 +10,18 @@ interface InlineInputProps {
     placeholder?: string;
     onConfirm: (value: string) => void;
     onCancel: () => void;
+    /**
+     * A new entry's box: for this long after it appears, a blur with no name typed is not the person leaving (the
+     * context menu that opened it is closing and focus is on its way elsewhere): the box takes the focus back and
+     * stays. After it, or once something is typed, a blur ends the box as ever.
+     */
+    keepFocusMs?: number;
 }
 
 export function InlineInput(props: InlineInputProps): JSX.Element {
     const [value, setValue] = createSignal(props.initialValue);
     let inputRef: HTMLInputElement | undefined;
+    const shownAt = performance.now();
 
     createEffect(() => {
         // Auto-focus and select-all on mount.
@@ -56,7 +63,14 @@ export function InlineInput(props: InlineInputProps): JSX.Element {
                 if (e.key === "Enter") confirm();
                 if (e.key === "Escape") cancel();
             }}
-            onBlur={confirm}
+            onBlur={() => {
+                const early = props.keepFocusMs != null && performance.now() - shownAt < props.keepFocusMs;
+                if (early && !committed && !value().trim()) {
+                    setTimeout(() => inputRef?.isConnected && !committed && inputRef.focus(), 0);
+                    return;
+                }
+                confirm();
+            }}
             onClick={(e) => e.stopPropagation()}
         />
     );
