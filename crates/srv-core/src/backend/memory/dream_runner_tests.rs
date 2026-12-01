@@ -179,7 +179,7 @@ async fn a_failed_call_fails_the_dream_with_the_reason() {
     let s = store(&dir);
     queue(&s, "d1");
     let fs = files();
-    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err("timed out".to_string()) }).await.unwrap();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err("timed out".to_string().into()) }).await.unwrap();
     assert!(matches!(&end, End::Failed(w) if w.contains("timed out")), "{end:?}");
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!(d.state, state::FAILED);
@@ -217,4 +217,51 @@ async fn an_untrusted_session_label_fails_the_dream_and_sends_nothing() {
     .unwrap();
     assert!(matches!(end, End::Failed(_)));
     assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_call_that_failed_after_it_was_billed_keeps_its_spend() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let mut spent = answer(json!([]));
+    spent.text = String::new();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent) }) })
+        .await
+        .unwrap();
+    assert!(matches!(&end, End::Failed(w) if w.contains("cut off")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.input_tokens, d.output_tokens, d.cost_known), (state::FAILED, 700, 90, true));
+}
+
+#[tokio::test]
+async fn a_store_error_after_the_call_does_not_leave_the_dream_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    // The proposal is written once per dream: an operation already there makes the pass's own write fail.
+    let mut already = crate::backend::storage::dreams::DreamOp {
+        id: "d1-op0".into(),
+        dream_id: String::new(),
+        seq: 0,
+        op: "remove".into(),
+        filename: "x.md".into(),
+        merged_from: "[]".into(),
+        base_hash: "h".into(),
+        base_text: String::new(),
+        new_text: String::new(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+    };
+    already.id = "d1-prior".into();
+    s.dream_ops_insert("d1", &[already]).unwrap();
+    let fs = files();
+    let r = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }).await;
+    assert!(r.is_err(), "{r:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::FAILED);
+    assert!(d.error.contains("could not be written"), "{}", d.error);
 }

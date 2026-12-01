@@ -37,6 +37,20 @@ pub struct ModelAnswer {
     pub cost_usd: Option<f64>,
 }
 
+/// A model call that failed. When the call was made and billed before it failed (a timeout after the reply started, a
+/// refused reply), `spent` carries what it used, so the entry still shows the spend; its `text` is ignored.
+#[derive(Debug, Clone, Default)]
+pub struct CallFailed {
+    pub reason: String,
+    pub spent: Option<ModelAnswer>,
+}
+
+impl From<String> for CallFailed {
+    fn from(reason: String) -> Self {
+        Self { reason, spent: None }
+    }
+}
+
 /// What the pass reads and the limits it works under.
 pub struct Pass<'a> {
     pub dream_id: &'a str,
@@ -76,21 +90,54 @@ fn read_set_json(built: &Built) -> String {
     serde_json::Value::Array(rows).to_string()
 }
 
+/// What the pass read and what the call used, written when the call ends. An unknown dream is an error, not a no-op.
+fn record_result(store: &Store, dream_id: &str, built: &Built, caps_hit: &[String], used: &ModelAnswer) -> Result<(), String> {
+    let result = DreamResult {
+        model: used.model.clone(),
+        account_id: used.account_id.clone(),
+        read_set: read_set_json(built),
+        caps_hit: serde_json::json!(caps_hit).to_string(),
+        input_tokens: used.input_tokens as i64,
+        output_tokens: used.output_tokens as i64,
+        cost: used.cost_usd,
+    };
+    if store.dream_set_result(dream_id, &result).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err(format!("dream {dream_id} is not in the record"))
+    }
+}
+
 fn finish(store: &Store, dream_id: &str, to: &str, detail: &str, now_ms: i64) -> Result<(), String> {
     let moved = store.dream_move(dream_id, state::RUNNING, to, detail, "", now_ms).map_err(|e| e.to_string())?;
     if moved { Ok(()) } else { Err(format!("dream {dream_id} was not running when it ended")) }
 }
 
 /// Run one queued dream. `call` receives the prompt and makes the model call; it is not called when a rule holds the
-/// pass back. An `Err` is a store failure the caller should log: the dream is left as the store had it.
+/// pass back. An `Err` is a store failure the caller should log: the dream is moved to `failed` on a best effort, so
+/// it does not stay `running` (nothing moves a running dream back to the queue).
 pub async fn run<F, Fut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F) -> Result<End, String>
 where
     F: FnOnce(String) -> Fut,
-    Fut: Future<Output = Result<ModelAnswer, String>>,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
     if !store.dream_move(pass.dream_id, state::QUEUED, state::RUNNING, "", "", now_ms).map_err(|e| e.to_string())? {
         return Ok(End::NotQueued);
     }
+    let ended = run_started(store, pass, now_ms, call).await;
+    if let Err(why) = &ended {
+        // Best effort: if the store is what failed, this may fail too, and the caller has the error to log.
+        let _ = finish(store, pass.dream_id, state::FAILED, &format!("the record could not be written: {why}"), now_ms);
+    }
+    ended
+}
+
+/// The dream is `running`.
+async fn run_started<F, Fut>(store: &Store, pass: &Pass<'_>, now_ms: i64, call: F) -> Result<End, String>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
+{
     let input = Input {
         dream_id: pass.dream_id,
         memory_kind: pass.memory_kind,
@@ -120,7 +167,10 @@ where
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
         Err(e) => {
-            let why = format!("the model call failed: {e}");
+            let why = format!("the model call failed: {}", e.reason);
+            if let Some(spent) = &e.spent {
+                record_result(store, pass.dream_id, &built, &built.caps_hit, spent)?;
+            }
             finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
             return Ok(End::Failed(why));
         }
@@ -138,16 +188,7 @@ where
     if let Ok(o) = &checked {
         caps_hit.extend(o.dropped.iter().map(|d| format!("operation {} dropped: {}", d.index, d.why)));
     }
-    let result = DreamResult {
-        model: answer.model.clone(),
-        account_id: answer.account_id.clone(),
-        read_set: read_set_json(&built),
-        caps_hit: serde_json::json!(caps_hit).to_string(),
-        input_tokens: answer.input_tokens as i64,
-        output_tokens: answer.output_tokens as i64,
-        cost: answer.cost_usd,
-    };
-    store.dream_set_result(pass.dream_id, &result).map_err(|e| e.to_string())?;
+    record_result(store, pass.dream_id, &built, &caps_hit, &answer)?;
 
     match checked {
         Err(why) => {
