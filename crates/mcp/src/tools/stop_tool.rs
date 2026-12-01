@@ -25,7 +25,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             // QuitSelf's quote check; here ending your own session is `self`.
             // (Closing a pane you are in, by id, waits for the user's window
             // in srv like any other pane.)
-            if act.action == "pane" && str_arg(&args, "block_id").is_none() {
+            if act.action == "pane" && arg_str(&args, "block_id").is_none() {
                 anyhow::bail!("Stop pane needs block_id (from Pane layout); to end your own session, use action \"self\"");
             }
             // `self` reaches only the caller's own block: a target is a
@@ -41,11 +41,6 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         }
         _ => Err(not_in_family()),
     }
-}
-
-/// `key`'s value, if it is a non-empty string.
-fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
-    args.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]

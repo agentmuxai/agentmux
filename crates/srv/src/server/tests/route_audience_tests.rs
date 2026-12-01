@@ -1,12 +1,16 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The route audience table against the routes `routes.rs` registers. These tests read the server's own route
-//! list, so they live in the server layer; the table and its other tests stay in `backend/route_audience.rs`.
+//! The route audience table against the routes the main router serves. These tests read the server's own route
+//! table, so they live in the server layer; the audiences and their other tests stay in `backend/route_audience.rs`.
 
 use crate::backend::audience::Audience;
 use crate::backend::route_audience::*;
-use super::route_scan::registered_routes;
+
+/// The path of every route the main router serves, as declared.
+fn served_paths() -> Vec<&'static str> {
+    crate::server::route_table::declared().map(|route| route.path).collect()
+}
 
 /// A route as a request would carry it: `:name` and `*name` filled in.
 fn sample(route: &str) -> String {
@@ -19,16 +23,16 @@ const ELSEWHERE: [&str; 5] = ["/agentmux/jobs/stop-run", "/.well-known/", "/agen
 
 #[test]
 fn every_registered_route_has_an_audience() {
-    let routes = registered_routes();
-    assert!(routes.len() > 200, "the parser found {} routes", routes.len());
-    let unclaimed: Vec<_> = routes.iter().map(|r| &r.path).filter(|p| audience_of(&sample(p)).is_none()).collect();
+    let routes = served_paths();
+    assert!(routes.len() > 200, "the table has {} routes", routes.len());
+    let unclaimed: Vec<_> = routes.iter().filter(|p| audience_of(&sample(p)).is_none()).collect();
     assert!(unclaimed.is_empty(), "routes with no audience in backend/route_audience.rs (add an entry; Everyone is the normal answer): {unclaimed:?}");
 }
 
 /// An entry that names a route srv does not have is a typo, or stale.
 #[test]
 fn every_entry_names_a_route_srv_serves() {
-    let registered: Vec<String> = registered_routes().into_iter().map(|r| r.path).collect();
+    let registered = served_paths();
     for (m, _) in ROUTES {
         let named = match m {
             Match::Exact(p) | Match::Prefix(p) => {
@@ -90,7 +94,7 @@ fn todays_refusal(path: &str) -> Option<&'static str> {
 #[test]
 fn the_refused_set_is_the_one_before_audiences() {
     // Every route srv registers, and the paths the refusals name, answer as they did.
-    let mut paths: Vec<String> = registered_routes().iter().map(|r| sample(&r.path)).collect();
+    let mut paths: Vec<String> = served_paths().into_iter().map(sample).collect();
     for (m, _) in todays_refused() {
         match m {
             Match::Exact(p) => paths.push(p.to_string()),

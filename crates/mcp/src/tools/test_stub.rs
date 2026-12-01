@@ -11,9 +11,11 @@ use std::sync::{Arc, Mutex};
 pub(super) struct StubSrv {
     pub(super) url: String,
     pub(super) seen: Arc<Mutex<Vec<(String, Value)>>>,
+    /// Each request's request line and headers, lowercased.
+    pub(super) heads: Arc<Mutex<Vec<String>>>,
 }
 
-fn read_request(conn: &mut std::net::TcpStream) -> (String, Value) {
+fn read_request(conn: &mut std::net::TcpStream) -> (String, Value, String) {
     let mut raw = Vec::new();
     let mut buf = [0u8; 4096];
     let head_end = loop {
@@ -36,23 +38,30 @@ fn read_request(conn: &mut std::net::TcpStream) -> (String, Value) {
         assert!(n > 0, "connection closed before the body ended");
         raw.extend_from_slice(&buf[..n]);
     }
-    (path, serde_json::from_slice(&raw[head_end..]).unwrap_or(Value::Null))
+    (path, serde_json::from_slice(&raw[head_end..]).unwrap_or(Value::Null), head.to_ascii_lowercase())
 }
 
 /// A srv that answers every request with `status` (e.g. `"200 OK"`) and `reply`.
 pub(super) fn stub_srv(status: &'static str, reply: Value) -> StubSrv {
+    stub_srv_saying(status, reply.to_string())
+}
+
+/// A srv that answers every request with `status` and the body `answer`, which need not be JSON.
+pub(super) fn stub_srv_saying(status: &'static str, answer: String) -> StubSrv {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
+    let heads = Arc::new(Mutex::new(Vec::new()));
+    let (log, head_log) = (seen.clone(), heads.clone());
     std::thread::spawn(move || {
         for conn in listener.incoming() {
             let mut conn = conn.unwrap();
-            let log = log.clone();
-            let answer = reply.to_string();
+            let (log, head_log) = (log.clone(), head_log.clone());
+            let answer = answer.clone();
             std::thread::spawn(move || {
-                let request = read_request(&mut conn);
-                log.lock().unwrap().push(request);
+                let (path, body, head) = read_request(&mut conn);
+                log.lock().unwrap().push((path, body));
+                head_log.lock().unwrap().push(head);
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
@@ -61,7 +70,14 @@ pub(super) fn stub_srv(status: &'static str, reply: Value) -> StubSrv {
             });
         }
     });
-    StubSrv { url, seen }
+    StubSrv { url, seen, heads }
+}
+
+/// A srv nobody answers at: the address of a listener that has closed.
+pub(super) fn no_srv() -> StubSrv {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    StubSrv { url, seen: Default::default(), heads: Default::default() }
 }
 
 /// A tool context pointed at the stub, as an agent in a container pane (block `blk`, agent

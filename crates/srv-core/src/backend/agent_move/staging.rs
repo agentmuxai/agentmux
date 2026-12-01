@@ -109,6 +109,9 @@ pub struct Offer {
     /// The verified, signed summary of the offer (as the caller kept it), which the consent text and the later
     /// verification are built from. Kept with the move; never read back from the wire.
     pub summary: String,
+    /// What the person was shown about the route the offer names, word for word, empty when it names none: a route is kept at
+    /// the commit only when it still comes to exactly this, so something that changed after the person decided is not billed.
+    pub route_shown: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +129,8 @@ struct Record {
     consent: Consent,
     #[serde(default)]
     summary: String,
+    #[serde(default)]
+    route_shown: String,
 }
 
 /// What a caller is told about a move: its state and which chunks it still needs.
@@ -324,6 +329,7 @@ impl Staging {
             first_chunk_ms: None,
             consent: Consent::Pending,
             summary: offer.summary.clone(),
+            route_shown: offer.route_shown.clone(),
         })
     }
 
@@ -376,6 +382,12 @@ impl Staging {
             received: present.iter().filter(|p| **p).count() as u64,
             missing: present.iter().enumerate().filter(|(_, p)| !**p).map(|(i, _)| i as u64).collect(),
         }
+    }
+
+    /// What the person was shown about the route, as the offer was filed.
+    pub fn route_shown_of(&self, move_id: &str, who: &Counterpart) -> Result<String, StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(self.owned(move_id, who)?.route_shown)
     }
 
     /// The signed summary the offer was filed with.

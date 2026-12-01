@@ -60,6 +60,7 @@ fn summary() -> OfferSummary {
         dest_install: "dest".into(),
         issued_at_ms: NOW,
         sealed_key: "sealed-key".into(),
+        route: None,
     }
 }
 

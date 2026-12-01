@@ -476,11 +476,6 @@ fn contains_arg(args: &Value) -> Option<String> {
     args.get("contains").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_string)
 }
 
-/// `key`'s value, if it is a non-empty string.
-pub(super) fn str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 pub(super) fn s<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }

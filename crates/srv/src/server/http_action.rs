@@ -7,8 +7,8 @@
 //! RPC has the same record (`backend::rpc::action_record`); both end in the same audit line.
 //!
 //! It is made in one place, a layer under the authentication layers, so a handler cannot forget it
-//! and a route nobody decided is recorded ([`super::http_action_routes`], with a test that every
-//! registered route is decided). The caller is whoever the request's agent token names
+//! and a route nobody decided is recorded ([`super::route_table`]: a write route does not compile
+//! without its decision). The caller is whoever the request's agent token names
 //! (`Caller::Agent`); a request without one is `unproven`, never the operator: nothing on an HTTP
 //! request proves the window made it. A request's contents are never recorded; the one body read is
 //! the service call's `service` and `method` names.
@@ -27,7 +27,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use super::caller::Caller;
-use super::http_action_routes::{policy, Policy};
+use super::route_table::{policy, Policy};
 use super::AppState;
 use crate::backend::rpc::action_record::{ActionRecord, Target};
 use crate::backend::rpc::actor::Actor;

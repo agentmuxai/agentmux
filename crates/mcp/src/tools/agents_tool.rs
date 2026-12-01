@@ -166,11 +166,6 @@ async fn remote_agents(cx: &ToolCtx<'_>, action: &str, args: &Value, host: &str)
     }
 }
 
-/// `key`'s value, if it is a non-empty string.
-fn str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 /// How long `spawn` waits for srv: the person's 30 s countdown in the
 /// pane (srv's `agent_notice`), then an `agent.open` that may
 /// install the worker's CLI (150 s), with room to spare. A wait that ran out
