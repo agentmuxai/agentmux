@@ -16,12 +16,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{fail, isolated_context, unauthorized};
+use super::act::{fail, isolated_context};
 use super::cdp::CdpSession;
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -138,12 +138,8 @@ async fn look(cdp: &mut CdpSession, focus: bool) -> Result<Value, String> {
 /// page, which site's frame holds it, and what rows does it show.
 pub async fn terminal_state(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<TerminalStateReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "terminal").await
     {
         Ok(c) => c,
@@ -160,12 +156,8 @@ pub async fn terminal_state(
 /// to it as real key events. Answers how many were sent.
 pub async fn terminal_keys(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<TerminalKeysReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     if req.keys.len() > MAX_KEYS_PER_CALL {
         return fail(format!(
             "terminal_keys: at most {MAX_KEYS_PER_CALL} keys per call"

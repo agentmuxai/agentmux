@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -723,12 +723,8 @@ async fn page_nodes(cdp: &mut CdpSession, tree: &Value, include_hidden: bool) ->
 /// `POST /agentmux/browser/snapshot`.
 pub async fn snapshot_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<SnapshotReq>,
 ) -> (StatusCode, Json<ApiResponse<SnapshotData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     if req.scope.is_some() && req.scope_match.is_some() {
         return fail("give scope as a reference or as a role and name, not both");
     }
@@ -843,12 +839,8 @@ const MAX_FIND_DESCRIBES: usize = snapshot::MAX_FIND_MATCHES * 3;
 /// needn't be read whole to click one button. Top frame only.
 pub async fn find_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FindReq>,
 ) -> (StatusCode, Json<ApiResponse<FindData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let q = &req.query;
     if q.name.trim().is_empty() && q.role.as_deref().unwrap_or("").trim().is_empty() {
         return fail("find needs a name (part of the element's accessible name), a role, or both");
@@ -906,12 +898,8 @@ pub async fn find_route(
 /// `POST /agentmux/browser/act`.
 pub async fn act_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ActReq>,
 ) -> (StatusCode, Json<ApiResponse<ActData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let Some((table, epoch)) = state.browser_api.ref_tables.get_at(&req.block_id) else {
         return fail("no snapshot of this pane yet: take one with Browser's snapshot action first, or find the element");
     };
@@ -1418,12 +1406,8 @@ pub(super) const FILES_READ_BACK: &str = r#"function () {
 /// `POST /agentmux/browser/set_files`.
 pub async fn set_files_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<SetFilesReq>,
 ) -> (StatusCode, Json<ApiResponse<ActData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     if req.files.is_empty() {
         return fail("no files given");
     }

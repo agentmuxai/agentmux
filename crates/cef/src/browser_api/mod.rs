@@ -23,6 +23,9 @@
 
 use std::sync::Arc;
 
+use axum::extract::{Request, State};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
 
@@ -135,13 +138,26 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/set_shortcut", post(shortcuts::set_shortcut))
         .route("/agentmux/browser/reset_shortcuts", post(shortcuts::reset_shortcuts))
         .route("/agentmux/browser/zoom_op", post(zoom_bridge::zoom_op))
-        .layer(axum::middleware::from_fn_with_state(state, typed_value::withhold_typed));
+        .layer(axum::middleware::from_fn_with_state(state.clone(), typed_value::withhold_typed));
     // Uploads carry the files' bytes (base64 in JSON): up to 25 MB of files, past axum's 2 MiB default body limit, and
     // an answer that holds none of a page's text.
-    router
-        .merge(guarded)
+    let api = guarded
         .route("/agentmux/browser/set_files", post(act::set_files_route).layer(act::set_files_body_limit()))
         .route("/agentmux/browser/chooser_files", post(chooser_files::chooser_files_route).layer(act::set_files_body_limit()))
+        // The token check, over every route above. Added last, so it is the outermost layer: a request without
+        // the token is refused before its body is read and before any handler or other layer runs.
+        .layer(axum::middleware::from_fn_with_state(state, require_token));
+    router.merge(api)
+}
+
+/// The door of every `/agentmux/browser/*` route: a request must carry `Authorization: Bearer <ipc_token>`.
+/// It is a layer over the whole route table and not a check inside each handler, so a route cannot be
+/// registered here without it.
+async fn require_token(State(state): State<Arc<AppState>>, request: Request, next: Next) -> Response {
+    if !routes::authorized_pub(request.headers(), &state.ipc_token) {
+        return act::unauthorized::<()>().into_response();
+    }
+    next.run(request).await
 }
 
 /// Shared state for the browser API — primarily the resolver's
@@ -174,5 +190,94 @@ impl BrowserApiState {
 impl Default for BrowserApiState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod token_layer_tests {
+    use super::*;
+
+    /// Every path `register_routes` registers, read from this file's own text: a route added to the table is
+    /// tested here with no line added.
+    fn registered_paths() -> Vec<String> {
+        let source = include_str!("mod.rs");
+        let from = source.find("pub fn register_routes").expect("the route table");
+        let table = &source[from..from + source[from..].find("async fn require_token").expect("the end of the route table")];
+        let paths: Vec<String> = table
+            .split(".route(\"")
+            .skip(1)
+            .map(|rest| rest[..rest.find('"').expect("a closing quote")].to_string())
+            .collect();
+        assert!(paths.len() >= 46, "the route table was not read: {} paths", paths.len());
+        assert!(paths.iter().all(|p| p.starts_with("/agentmux/browser/")), "{paths:?}");
+        let unique: std::collections::HashSet<&String> = paths.iter().collect();
+        assert_eq!(unique.len(), paths.len(), "a path is registered twice");
+        paths
+    }
+
+    /// The routes, served on a local port with a state that has no browser. A refused request never reaches a
+    /// handler, so none is needed.
+    async fn serve() -> (std::net::SocketAddr, Arc<AppState>) {
+        let state = Arc::new(AppState::default());
+        let app = register_routes(Router::new(), state.clone()).with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (addr, state)
+    }
+
+    /// POST `body` to `path`, with `bearer` as the token when there is one: the status code and the answer's body.
+    async fn post_to(addr: std::net::SocketAddr, path: &str, bearer: Option<&str>, body: &str) -> (u16, String) {
+        let auth = bearer.map(|b| format!("Authorization: Bearer {b}\r\n")).unwrap_or_default();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n{auth}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        tokio::task::spawn_blocking(move || {
+            use std::io::{Read, Write};
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.write_all(request.as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            let status = out.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+            let answer = out.split_once("\r\n\r\n").map(|(_, b)| b.to_string()).unwrap_or_default();
+            (status, answer)
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn every_registered_route_refuses_a_request_without_the_token() {
+        let (addr, state) = serve().await;
+        let wrong = format!("{}x", state.ipc_token);
+        for path in registered_paths() {
+            for bearer in [None, Some("guess"), Some(wrong.as_str()), Some("")] {
+                let (status, answer) = post_to(addr, &path, bearer, "{}").await;
+                assert_eq!(status, 401, "{path} with {bearer:?}");
+                assert!(answer.contains("unauthorized: missing or invalid bearer token"), "{path}: {answer}");
+            }
+        }
+    }
+
+    // The check comes before anything reads the body: a body that is not JSON, or that would not parse as the
+    // route's request, is still answered 401 and not with what the parser thought of it.
+    #[tokio::test]
+    async fn a_request_without_the_token_is_refused_before_its_body_is_read() {
+        let (addr, _state) = serve().await;
+        for path in registered_paths() {
+            let (status, _) = post_to(addr, &path, None, "this is not json").await;
+            assert_eq!(status, 401, "{path}");
+        }
+    }
+
+    // With the token a request passes the door and reaches the route: an empty object is not `query`'s request,
+    // so the route's own parser answers (422), which only a request that got past the layer can be told.
+    #[tokio::test]
+    async fn the_token_gets_a_request_past_the_door() {
+        let (addr, state) = serve().await;
+        let (status, answer) = post_to(addr, "/agentmux/browser/query", Some(&state.ipc_token), "{}").await;
+        assert_eq!(status, 422, "{answer}");
+        assert!(!answer.contains("unauthorized"), "{answer}");
     }
 }

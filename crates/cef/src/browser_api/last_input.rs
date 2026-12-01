@@ -8,19 +8,16 @@
 //! on the pane's chrome (address bar, buttons) is the app's, so neither is the person using the page.
 
 use std::collections::HashMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::act::unauthorized;
 use super::types::ApiResponse;
-use crate::state::AppState;
 
 /// Panes kept before the oldest entries are dropped: an entry only matters for a minute.
 const KEPT: usize = 256;
@@ -52,14 +49,7 @@ pub struct LastInputReq {
 
 /// `POST /agentmux/browser/last_input` — `{ idle_secs }` for a pane: seconds since the person last used its page, or
 /// null when they have not.
-pub async fn last_input_route(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<LastInputReq>,
-) -> (StatusCode, Json<ApiResponse<serde_json::Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn last_input_route(Json(req): Json<LastInputReq>) -> (StatusCode, Json<ApiResponse<serde_json::Value>>) {
     (StatusCode::OK, Json(ApiResponse::ok(json!({ "idle_secs": idle_secs(&req.block_id) }))))
 }
 

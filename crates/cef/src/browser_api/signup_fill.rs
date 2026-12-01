@@ -17,11 +17,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::act::{fail, unauthorized};
+use super::act::fail;
 use super::cdp::CdpSession;
 use super::signin_fill::{call_on_object, focused_element, frames_for, give_back_focus, object, type_into, VISIBLE};
 use super::types::ApiResponse;
@@ -115,10 +115,7 @@ fn confirm_for() -> String {
 }
 
 /// `POST /agentmux/browser/signup_fill`.
-pub async fn signup_fill_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SignupFillReq>) -> (StatusCode, Json<ApiResponse<SignupFillData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn signup_fill_route(State(state): State<Arc<AppState>>, Json(req): Json<SignupFillReq>) -> (StatusCode, Json<ApiResponse<SignupFillData>>) {
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "signup-fill").await {
         Ok(c) => c,
         Err(e) => return fail(e),

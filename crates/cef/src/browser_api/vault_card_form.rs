@@ -17,11 +17,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Serialize;
 
-use super::act::{call_on, describe, describe_markup, fail, isolated_context, resolve, unauthorized};
+use super::act::{call_on, describe, describe_markup, fail, isolated_context, resolve};
 use super::frames::{self, FrameRef};
 use super::snapshot;
 use super::types::ApiResponse;
@@ -93,10 +93,7 @@ fn order_of(r: &str) -> (usize, String) {
 }
 
 /// `POST /agentmux/browser/card_form`.
-pub async fn card_form_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<FieldReq>) -> (StatusCode, Json<ApiResponse<CardForm>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn card_form_route(State(state): State<Arc<AppState>>, Json(req): Json<FieldReq>) -> (StatusCode, Json<ApiResponse<CardForm>>) {
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-card-form").await {
         Ok(c) => c,
         Err(e) => return fail(e),
