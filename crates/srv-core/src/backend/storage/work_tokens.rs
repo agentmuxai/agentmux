@@ -73,7 +73,7 @@ impl Store {
 pub fn is_measured(provider: &str, agent_type: &str) -> bool {
     match crate::backend::providers::resolve_provider_alias(provider) {
         "claude" => true,
-        "codex" => agent_type != "container",
+        "codex" => !crate::backend::runtime_adapter::RuntimeKind::of_agent_type(agent_type).is_container(),
         _ => false,
     }
 }
