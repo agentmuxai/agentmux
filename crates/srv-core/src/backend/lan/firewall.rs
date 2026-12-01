@@ -282,15 +282,20 @@ pub struct Need {
 /// The inbound traffic a LAN peer needs: our web and ws ports (TCP), the mDNS
 /// port (UDP 5353) and the UDP broadcast-probe responder that mobile clients
 /// use when mDNS is filtered (`discovery::UDP_DISCOVERY_PORT`, spec 4.1 puts
-/// it in the same rule as 5353; Codex P2 on #4151).
-pub fn lan_needs(web_port: u16, ws_port: u16) -> Vec<Need> {
-    vec![
+/// it in the same rule as 5353; Codex P2 on #4151). While a viewer listener is up
+/// (`viewer_port`), the port a paired phone or computer connects to is a need too:
+/// it is TCP, and it is the one the other machine is dropped on when no rule names it.
+pub fn lan_needs(web_port: u16, ws_port: u16, viewer_port: Option<u16>) -> Vec<Need> {
+    let mut needs = vec![
         Need { proto: Proto::Tcp, port: web_port },
         Need { proto: Proto::Tcp, port: ws_port },
         Need { proto: Proto::Udp, port: 5353 },
         Need { proto: Proto::Udp, port: super::discovery::UDP_DISCOVERY_PORT },
         Need { proto: Proto::Udp, port: super::discovery::DESKTOP_DISCOVERY_PORT },
-    ]
+    ];
+    // The viewer shares the web port when it is the only listener there; one need per port.
+    needs.extend(viewer_port.filter(|p| *p != web_port && *p != ws_port).map(|port| Need { proto: Proto::Tcp, port }));
+    needs
 }
 
 /// Does a rule apply to `need` on this adapter? Three answers, not two.
@@ -753,7 +758,8 @@ pub fn spawn_watcher(
                     continue;
                 }
             };
-            let report = report(&snapshot, &exe, &lan_needs(web_port, ws_port));
+            // The viewer's port is read every tick: it comes and goes with the viewer listener.
+            let report = report(&snapshot, &exe, &lan_needs(web_port, ws_port, super::super::viewer::advertised_viewer_port()));
             let wire = report.status.wire().to_string();
             let changed = last.as_deref() != Some(wire.as_str());
             if changed && report.status != FirewallStatus::Ok {
@@ -792,7 +798,7 @@ mod tests {
     const OLD_EXE: &str = r"C:\Users\user\Desktop\agentmux-0.58.2\runtime\agentmux-srv-0.58.2-windows.x64.exe";
 
     fn needs() -> Vec<Need> {
-        lan_needs(29700, 29701)
+        lan_needs(29700, 29701, None)
     }
 
     fn rule(name: &str) -> FwRule {
@@ -945,8 +951,37 @@ mod tests {
         // The OS-chosen fallback port when the fixed range is exhausted.
         let tcp = FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29799"), ..rule("t") };
         let udp = FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353"), ..rule("u") };
-        let outside = lan_needs(51234, 51235);
+        let outside = lan_needs(51234, 51235, None);
         assert_eq!(coverage(&[tcp, udp], EXE, &outside, Category::Private), Coverage::Missing);
+    }
+
+    #[test]
+    fn the_viewer_port_is_a_need_of_its_own_only_when_it_is_up_and_not_already_one() {
+        let tcp_ports = |needs: &[Need]| needs.iter().filter(|n| n.proto == Proto::Tcp).map(|n| n.port).collect::<Vec<_>>();
+        assert_eq!(tcp_ports(&lan_needs(29700, 29701, None)), vec![29700, 29701]);
+        assert_eq!(tcp_ports(&lan_needs(29700, 29701, Some(29702))), vec![29700, 29701, 29702]);
+        // One need per port: a viewer that shares the web or ws port adds nothing.
+        assert_eq!(tcp_ports(&lan_needs(29700, 29701, Some(29701))), vec![29700, 29701]);
+    }
+
+    #[test]
+    fn a_rule_that_names_the_web_and_ws_ports_but_not_the_viewer_port_is_not_enough() {
+        // Found on Area54, 2026-12-01: the viewer listened on a LAN address, no rule named its port, and the other
+        // machine's connect was dropped while the firewall check said everything was fine.
+        let tcp = FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29701"), ..rule("t") };
+        let udp = FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("u") };
+        let rules = vec![tcp, udp];
+        assert_eq!(coverage(&rules, EXE, &lan_needs(29700, 29701, None), Category::Private), Coverage::Covered);
+        assert_eq!(coverage(&rules, EXE, &lan_needs(29700, 29701, Some(29705)), Category::Private), Coverage::Missing);
+    }
+
+    #[test]
+    fn the_spec_port_rule_covers_a_viewer_port_in_the_range_and_not_one_outside_it() {
+        let tcp = FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29799"), remote: Remote::LocalSubnet, ..rule("AgentMux LAN (TCP)") };
+        let udp = FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), remote: Remote::LocalSubnet, ..rule("AgentMux LAN (UDP)") };
+        let rules = vec![tcp, udp];
+        assert_eq!(coverage(&rules, EXE, &lan_needs(29700, 29701, Some(29705)), Category::Private), Coverage::Covered);
+        assert_eq!(coverage(&rules, EXE, &lan_needs(29700, 29701, Some(51234)), Category::Private), Coverage::Missing);
     }
 
     // ---- what must not count
