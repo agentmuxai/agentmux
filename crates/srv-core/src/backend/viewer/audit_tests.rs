@@ -105,7 +105,7 @@ fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
         StreamPos { stream: "b:blk".into(), gen: "g1".into(), line: 4, lines: 6 },
         StreamPos { stream: "g:korp".into(), gen: "g7".into(), line: 40, lines: 42 },
     ];
-    note_landed("blk", records.as_bytes(), &pos);
+    note_landed("blk", records.as_bytes(), &pos, true);
     let rows = rows_of("dev-send-1");
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -114,7 +114,7 @@ fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
     assert!(reason.contains("line g7:41 of g:korp"), "the agent's zone, the second line of the run: {reason}");
     assert!(!format!("{row:?}").contains("secret plan"), "never the text");
     // Stored once: a later write of the same bytes records nothing more.
-    note_landed("blk", records.as_bytes(), &pos);
+    note_landed("blk", records.as_bytes(), &pos, true);
     assert_eq!(rows_of("dev-send-1").len(), 1);
 }
 
@@ -125,7 +125,7 @@ fn a_message_that_quotes_the_field_in_its_text_is_not_taken_for_the_sent_one() {
     expect_landing("blk", "Pixel 9", id, actor, "korp");
     let text = format!("\"message_id\":\"{id}\"");
     let line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string() + "\n";
-    note_landed("blk", line.as_bytes(), &[]);
+    note_landed("blk", line.as_bytes(), &[], true);
     assert!(rows_of("dev-send-2").is_empty(), "the text's quotes are escaped in the record");
 }
 
@@ -148,12 +148,12 @@ fn two_devices_with_the_same_message_id_each_get_their_own_lines_row() {
     expect_landing("blk-a", "Pixel 9", id, phone, "korp");
     expect_landing("blk-b", "laptop", id, laptop, "opaz");
     // The laptop's line lands first, in its own block: only its row is written, at its line.
-    note_landed("blk-b", stored("laptop", id).as_bytes(), &at("g:opaz", 7));
+    note_landed("blk-b", stored("laptop", id).as_bytes(), &at("g:opaz", 7), true);
     assert!(rows_of("dev-same-id-phone").is_empty(), "the phone's message has not landed");
     let laptop_row = &rows_of("dev-same-id-laptop")[0];
     assert_eq!(laptop_row.target_agent, "opaz");
     assert!(laptop_row.reason.as_deref().unwrap().contains("line g1:7 of g:opaz"));
-    note_landed("blk-a", stored("Pixel 9", id).as_bytes(), &at("g:korp", 3));
+    note_landed("blk-a", stored("Pixel 9", id).as_bytes(), &at("g:korp", 3), true);
     let phone_row = &rows_of("dev-same-id-phone")[0];
     assert_eq!(phone_row.target_agent, "korp");
     assert!(phone_row.reason.as_deref().unwrap().contains("line g1:3 of g:korp"));
@@ -164,9 +164,21 @@ fn a_message_stored_nowhere_is_recorded_as_not_stored() {
     let id = "6f1c1b8e-0000-4000-8000-000000000004";
     let actor = ViewerActor::of(&device("dev-not-stored", "Pixel 9", DeviceKind::Phone), None);
     expect_landing("blk", "Pixel 9", id, actor, "korp");
-    // Both the agent's zone and the block's copy failed: no position.
-    note_landed("blk", stored("Pixel 9", id).as_bytes(), &[]);
+    // Both the agent's zone and the block's copy failed: nothing was written.
+    note_landed("blk", stored("Pixel 9", id).as_bytes(), &[], false);
     let row = &rows_of("dev-not-stored")[0];
     assert!(!row.success);
     assert_eq!(row.error_message.as_deref(), Some("delivered, but its line was not stored"));
+}
+
+#[test]
+fn a_message_stored_in_an_uncounted_file_is_recorded_as_sent_with_no_position() {
+    let id = "6f1c1b8e-0000-4000-8000-000000000005";
+    let actor = ViewerActor::of(&device("dev-uncounted", "Pixel 9", DeviceKind::Phone), None);
+    expect_landing("blk", "Pixel 9", id, actor, "korp");
+    // Written, but to a file whose lines aren't counted: stored, with no position to name.
+    note_landed("blk", stored("Pixel 9", id).as_bytes(), &[], true);
+    let row = &rows_of("dev-uncounted")[0];
+    assert!(row.success, "{row:?}");
+    assert!(row.reason.as_deref().unwrap().contains("its line's position is not known"));
 }

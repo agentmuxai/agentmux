@@ -192,11 +192,12 @@ fn sent_by(line: &[u8]) -> Option<(String, String)> {
     Some((amx.get("device")?.as_str()?.to_string(), amx.get("message_id")?.as_str()?.to_string()))
 }
 
-/// `records` (complete NDJSON lines) of `block_id` were written, landing at `pos` (empty: stored nowhere). A
-/// device's message among them gets its row, naming the line's position, never its text; one stored nowhere is
-/// recorded as not stored. A line is matched to its send by block, device and message id: an id is the device's
-/// own, so two devices may use the same one.
-pub fn note_landed(block_id: &str, records: &[u8], pos: &[StreamPos]) {
+/// `records` (complete NDJSON lines) of `block_id` were handed to the transcript: `stored` says whether any copy was
+/// written, `pos` where the counted ones landed (empty when none is counted). A device's message among them gets
+/// its row, naming the line's position, never its text; one stored nowhere is recorded as not stored. A line is
+/// matched to its send by block, device and message id: an id is the device's own, so two devices may use the
+/// same one.
+pub fn note_landed(block_id: &str, records: &[u8], pos: &[StreamPos], stored: bool) {
     if WAITING.load(Ordering::Acquire) == 0 {
         return;
     }
@@ -216,6 +217,7 @@ pub fn note_landed(block_id: &str, records: &[u8], pos: &[StreamPos]) {
     for (actor, agent, at) in landed {
         match at {
             Some(at) => record(&actor, "send", &agent, Proof::Signed, Some(&at), None),
+            None if stored => record(&actor, "send", &agent, Proof::Signed, Some("its line's position is not known"), None),
             None => record(&actor, "send", &agent, Proof::Signed, None, Some("delivered, but its line was not stored")),
         }
     }
