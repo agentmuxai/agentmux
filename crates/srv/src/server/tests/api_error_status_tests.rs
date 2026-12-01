@@ -67,6 +67,8 @@ const PHRASES: &[(&str, StatusCode)] = &[
     ("memory.read: filename must end with .md, got: notes.txt", INTERNAL),
     ("memory.write: filename must not contain path separators: a/b.md", INTERNAL),
     ("memory.diff: one or both versions do not belong to agent-1", INTERNAL),
+    ("memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs notes.md)", INTERNAL),
+    ("memory.revert: version 12 does not belong to agent-1/notes.md", INTERNAL),
     ("globalmemory.write: name is required", INTERNAL),
     ("globalmemory: reach must be \"fleet\" or \"machine\", not \"lan\"", INTERNAL),
     ("globalmemory.write: cannot mutate the blank Bundle singleton", INTERNAL),
