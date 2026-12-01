@@ -19,6 +19,7 @@ import { moveEntries } from "./kanban-board-picker";
 import { refOf } from "./kanban-boards";
 import { DrawerMedia } from "./kanban-media";
 import { DrawerPrs } from "./kanban-prs";
+import { stagesOfBoard, type KanbanStage } from "./kanban-stages";
 import { DrawerTokens } from "./kanban-tokens";
 import { Linkified } from "@/app/links/linkified";
 import { holdPlace, markPlace } from "@/app/deeplinks/place-mark";
@@ -139,6 +140,8 @@ interface DrawerState {
     cancelBuild: Accessor<boolean>;
     setCancelBuild: Setter<boolean>;
     openFollowers: () => KanbanAfter[];
+    /** The stage set of the board the task is on: the names the token bar speaks in. */
+    stages: () => KanbanStage[];
     docs: () => { label: string; path: string }[];
     column: () => ReturnType<typeof columnOf>;
     heldByAgent: () => boolean;
@@ -162,7 +165,8 @@ function createDrawerState(props: DrawerProps): DrawerState {
     // A string, so an equal task after a refresh is the same source and isn't fetched again.
     const [fetched, setFetched] = createSignal<KanbanTaskDetail | null>(null);
     let asked = 0;
-    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}`);
+    // The token counts move without the task changing, so they are part of the key: the breakdown follows them.
+    const key = createMemo(() => `${t().id}|${t().updated_at}|${t().card.updated_at}|${t().card.tokens?.calls ?? 0}`);
     createEffect(
         on(
             key,
@@ -179,6 +183,10 @@ function createDrawerState(props: DrawerProps): DrawerState {
     const detail = () => {
         const d = fetched();
         return d && d.task.id === t().id ? d : null;
+    };
+    const stages = () => {
+        const board = t().card.board;
+        return stagesOfBoard(props.boards?.find((b) => b.slug === board || b.id === t().card.board_id));
     };
     const [text, setText] = createSignal("");
     const [startOn, setStartOn] = createSignal("");
@@ -248,7 +256,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
     return {
         props, t, detail, text, setText, startOn, setStartOn, busy, confirming, setConfirming, giveTo, setGiveTo,
         cancelBuild, setCancelBuild, openFollowers, docs, column, heldByAgent, otherAgents, specUnlocks,
-        runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard,
+        runningAgents, act, prAct, takeBack, moving, setMoving, moveToBoard, stages,
     };
 }
 
@@ -288,7 +296,7 @@ function DrawerFacts(props: { m: DrawerState }): JSX.Element {
                 )}
             </Show>
             <DrawerPrs card={t().card} now={m.props.now} act={m.prAct} />
-            <DrawerTokens card={t().card} detail={m.detail()?.tokens_detail} />
+            <DrawerTokens card={t().card} detail={m.detail()?.tokens_detail} stages={m.stages()} />
         </div>
     );
 }

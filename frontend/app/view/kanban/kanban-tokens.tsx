@@ -11,7 +11,8 @@ import { tip } from "@/app/element/tip";
 import { Tabs, tabId, tabPanelId } from "@/app/element/ui";
 import { formatTokens } from "@/app/view/audit/audit-shared";
 
-import { COLUMNS } from "./kanban-columns";
+import { COLUMNS, type ColumnId } from "./kanban-columns";
+import { stageOfSource, type KanbanStage } from "./kanban-stages";
 import type { KanbanCardFields, KanbanCardTokens, KanbanTokenPart, KanbanTokensDetail } from "./kanban-types";
 import "./kanban-tokens.scss";
 
@@ -36,8 +37,9 @@ export function tokenLine(card: KanbanCardFields): TokenLineView | null {
     if (k.after_release) notes.push(tr("kanban.tokens.afterRelease", { n: formatTokens(k.after_release) }));
     if (k.not_measured?.length) notes.push(tr("kanban.tokens.notMeasured", { who: k.not_measured.join(", ") }));
     if (k.lower_bound) notes.push(tr("kanban.tokens.lowerBound"));
-    notes.push(tr("kanban.tokens.overhead"));
-    if (k.outside_review_rounds) notes.push(tr("kanban.tokens.outsideReview", { n: String(k.outside_review_rounds) }));
+    // A task with no spend says only that: the lines about what is left out are for a figure that exists.
+    if (k.calls > 0) notes.push(tr("kanban.tokens.overhead"));
+    if (k.outside_review_rounds) notes.push(tr("kanban.tokens.outsideReview", { count: k.outside_review_rounds }));
     if (k.calls === 0) {
         return { total: tr("kanban.tokens.none"), kinds: [], cacheHit: "", notes, empty: true, final: k.final };
     }
@@ -80,8 +82,14 @@ export function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) 
     return live.map((p) => ({ key: p.name, label: label(p.name), total: p.total, pct: percentOf(p.total, whole) }));
 }
 
-/** A stage's source id in the board's words ("progress" is "In progress"); an unknown id stays as srv sent it. */
-export const stageWords = (id: string): string => COLUMNS.find((c) => c.id === id)?.label ?? id;
+/** A stage's source id in the board's own words: the name of the stage that shows it ("progress" is "In progress" on
+ *  the default board, "Doing" on a board that renamed it); without the board's stages, the built-in column names. An
+ *  unknown id stays as srv sent it. */
+export function stageWords(id: string, stages?: readonly KanbanStage[]): string {
+    const column = COLUMNS.find((c) => c.id === id);
+    if (!column) return id;
+    return stages?.length ? stageOfSource(stages, column.id as ColumnId).name : column.label;
+}
 
 const CAUSES: Record<string, string> = {
     user: "kanban.tokens.cause.user",
@@ -107,13 +115,13 @@ export function causeWords(name: string): string {
 }
 
 /** The stacked bar's segments, one per stage that took tokens, in the board's stage order. */
-export function stageBar(detail: KanbanTokensDetail): TokenRow[] {
+export function stageBar(detail: KanbanTokensDetail, stages?: readonly KanbanStage[]): TokenRow[] {
     const order = COLUMNS.map((c) => c.id as string);
     const rank = (n: string) => {
         const i = order.indexOf(n);
         return i < 0 ? order.length : i;
     };
-    return rowsOf([...detail.stages].sort((a, b) => rank(a.name) - rank(b.name)), stageWords);
+    return rowsOf([...detail.stages].sort((a, b) => rank(a.name) - rank(b.name)), (id) => stageWords(id, stages));
 }
 
 /** The "by kind" rows, from the card's own buckets. */
@@ -134,11 +142,11 @@ export function kindRows(k: KanbanCardTokens): TokenRow[] {
 export function worthALook(detail: KanbanTokensDetail): string[] {
     const w = detail.waste;
     const out: string[] = [];
-    if (w.rework_rounds > 0) out.push(tr("kanban.tokens.look.rework", { n: String(w.rework_rounds) }));
-    if (w.ci_rounds > 0) out.push(tr("kanban.tokens.look.ci", { n: String(w.ci_rounds) }));
-    if (w.repeated_reads > 0) out.push(tr("kanban.tokens.look.repeated", { n: String(w.repeated_reads) }));
+    if (w.rework_rounds > 0) out.push(tr("kanban.tokens.look.rework", { count: w.rework_rounds }));
+    if (w.ci_rounds > 0) out.push(tr("kanban.tokens.look.ci", { count: w.ci_rounds }));
+    if (w.repeated_reads > 0) out.push(tr("kanban.tokens.look.repeated", { count: w.repeated_reads }));
     if (w.compactions > 0) {
-        out.push(tr("kanban.tokens.look.compactions", { n: String(w.compactions), pct: String(percentOf(w.rebuilt_tokens, w.total_tokens)) }));
+        out.push(tr("kanban.tokens.look.compactions", { count: w.compactions, pct: String(percentOf(w.rebuilt_tokens, w.total_tokens)) }));
     }
     const big = [...w.tools].filter((t) => t.largest > 0).sort((a, b) => b.largest - a.largest).slice(0, 3);
     if (big.length) out.push(tr("kanban.tokens.look.tools", { list: big.map((t) => `${t.tool} ${formatTokens(t.largest)}`).join(", ") }));
@@ -151,7 +159,7 @@ const TAB_IDS: TokenTab[] = ["agents", "kinds", "causes"];
 /** The drawer's Tokens section: the total, the kinds and the named notes; with the task's detail, the stage bar, the
  *  three breakdowns and the short list worth a look. */
 
-export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTokensDetail | null }): JSX.Element {
+export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTokensDetail | null; stages?: readonly KanbanStage[] }): JSX.Element {
     const [tab, setTab] = createSignal<TokenTab>("agents");
     const tabsId = `kanban-tokens-${createUniqueId()}`;
     const rows = (): TokenRow[] => {
@@ -181,9 +189,9 @@ export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTok
                     <Show when={props.detail && !v().empty ? props.detail : null}>
                         {(d) => (
                             <>
-                                <Show when={stageBar(d()).length > 0}>
+                                <Show when={stageBar(d(), props.stages).length > 0}>
                                     <div class="kanban-tokens__bar" role="img" aria-label={tr("kanban.tokens.byStage")}>
-                                        <For each={stageBar(d())}>
+                                        <For each={stageBar(d(), props.stages)}>
                                             {(seg) => (
                                                 <span
                                                     class={`kanban-tokens__seg kanban-tokens__seg--${seg.key}`}
@@ -194,7 +202,7 @@ export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTok
                                         </For>
                                     </div>
                                     <div class="kanban-tokens__legend">
-                                        <For each={stageBar(d())}>
+                                        <For each={stageBar(d(), props.stages)}>
                                             {(seg) => (
                                                 <span>
                                                     <span class={`kanban-tokens__dot kanban-tokens__seg--${seg.key}`} /> {seg.label} {seg.pct}%
