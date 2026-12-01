@@ -5,7 +5,8 @@
 import type { PaneTabHostContext, PaneTabManifest } from "@/app/store/pane-tab-registry";
 import { QuickTips } from "@/app/element/quicktips";
 import { FilterInput } from "@/app/element/ui";
-import { paneZoomPatch, readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
+import { paneZoomPatch } from "@/app/store/zoom-factor";
 import { createMemo, createSignal, onMount, type JSX } from "solid-js";
 
 /**
@@ -30,7 +31,7 @@ export const helpPaneTab: PaneTabManifest = {
 function HelpView(props: { ctx: PaneTabHostContext }): JSX.Element {
     const ctx = props.ctx;
     const [filter, setFilter] = createSignal("");
-    const zoom = createMemo(() => readZoom(ctx.meta()));
+    const zoom = createMemo(() => paneZoom(ctx.blockId, ctx.meta()));
 
     // Help kept its zoom in its own `help:zoom` until it joined the shared zoom:
     // move a saved level across once, so nobody's Help zoom is lost.

@@ -28,7 +28,7 @@ import { blockDefFromSource, SHORTCUTS_FROM_META } from "@/app/store/shortcuts-f
 import { orderByRecent } from "@/app/store/shortcuts-recent";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { moveOpenPaneHere } from "./move-singleton-here";
 import "./shortcuts.scss";
 
@@ -416,7 +416,7 @@ export const shortcutsPaneTab: PaneTabManifest = {
     create: (ctx) => {
         const model = new ShortcutsViewModel(ctx.blockId);
         return {
-            component: () => <ShortcutsView model={model} zoom={() => readZoom(ctx.meta())} />,
+            component: () => <ShortcutsView model={model} zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
             liveTitle: () => ({ text: "Shortcuts" }),
             focus: () => model.giveFocus(),
             onKeyDown: (e) => model.keyDownHandler(e),

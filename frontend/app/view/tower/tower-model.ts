@@ -18,7 +18,7 @@ import {
 import type { RemoteRecord } from "@/app/store/rpc-api/remotes";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { towerTitle } from "./tower-title";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { settingsAtom } from "@/store/global";
 import { type Accessor, createEffect, createMemo, createSignal, on, onCleanup, type Setter } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
@@ -154,7 +154,7 @@ export class TowerViewModel {
     constructor(ctx: PaneTabHostContext) {
         this.blockId = ctx.blockId;
         this.setMeta = (patch) => void ctx.setMeta(patch);
-        this.zoom = createMemo(() => readZoom(ctx.meta()));
+        this.zoom = createMemo(() => paneZoom(ctx.blockId, ctx.meta()));
         // "host" is what the Processes view was called until 2026-10-10.
         this.view = createMemo<TowerView>(() => {
             const v = ctx.meta()?.["tower:view"];

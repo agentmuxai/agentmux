@@ -27,7 +27,10 @@ import {
     type ZoomRefusal,
     type ZoomTarget,
 } from "./zoom-agent-core";
-import { DEFAULT_ZOOM, zoomMaxOf } from "./zoom-factor";
+import { DEFAULT_ZOOM, MIN_ZOOM, zoomMaxOf } from "./zoom-factor";
+import { DEFAULT_MIN_TEXT_PX, fitsMeasure, floorToHundredth, overflowFree, searchFit, type Measure } from "./zoom-fit-core";
+import { FIT_IGNORE_VIEWS, measurePane } from "./zoom-fit-dom";
+import { holdPaneZoom, settlePaneZoom } from "./pane-zoom-local";
 import { splitSubject, zoomSubjectsOf } from "./zoom-parts";
 
 const ledger = new UndoLedger();
@@ -180,7 +183,97 @@ export function zoomUndo(req: UndoReq): Record<string, unknown> {
     return { ok: true, ...undoNow(req.agent, changes, scope ? (c) => c.target === "chrome" || scope.has(splitSubject(c.block ?? "").blockId) : undefined) };
 }
 
+export type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number };
+export type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean };
+
+/** `CSS.escape`, which a test DOM may not have. */
+const cssString = (v: string): string => (globalThis.CSS?.escape ? CSS.escape(v) : v.replace(/["\\]/g, "\\$&"));
+
+/** The pane's body as laid out, or why it can't be measured (a hidden tab, a minimized pane). */
+function bodyOf(block: string): Element | ZoomRefusal {
+    const el = document.querySelector(`[data-blockid="${cssString(block)}"]:not(.block-preview) .block-content`);
+    if (!el) return refusal("tab_not_visible", "the pane is not laid out: its tab is not showing. Bring the tab forward (that is the person's to do); this tool never does");
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return refusal("pane_minimized", "the pane has no size on screen (minimized or hidden): restore it, then try again");
+    return el;
+}
+
+const measureOpts = (block: string, axis: "x" | "y" | "both" | undefined, minTextPx: number | undefined) => ({
+    axis: axis ?? "x",
+    minTextPx: minTextPx ?? DEFAULT_MIN_TEXT_PX,
+    view: viewOf(block),
+});
+
+/** `check`: what is cut off or out of view in each pane, at the zoom it shows now. Changes nothing. */
+export function zoomCheck(req: CheckReq): Record<string, unknown> {
+    const panes = req.blocks.map((block) => {
+        const problem = paneProblem(block);
+        if (problem) return { block, view: viewOf(block), fits: false, ...problem };
+        const body = bodyOf(block);
+        if (!(body instanceof Element)) return { block, view: viewOf(block), fits: false, ...body };
+        const zoom = getBlockZoom(block) ?? DEFAULT_ZOOM;
+        if (FIT_IGNORE_VIEWS.has(viewOf(block) ?? "")) return { block, view: viewOf(block), zoom, chrome: chromeZoomAtom(), fits: true, reflows: true, clipped: [], out_of_view: [] };
+        const m = measurePane(body, measureOpts(block, req.axis, req.minTextPx));
+        return { block, view: viewOf(block), zoom, chrome: chromeZoomAtom(), fits: fitsMeasure(m), ...m };
+    });
+    return { ok: panes.every((p) => p.fits === true), panes };
+}
+
+/** One pane fitted: the largest zoom at which it is clean, measured without a paint, then applied unless `apply` is false. */
+function fitOne(block: string, req: FitReq, changes: ZoomChange[]): Record<string, unknown> {
+    const body = bodyOf(block);
+    if (!(body instanceof Element)) return { block, applied: false, ...body };
+    const before = getBlockZoom(block) ?? DEFAULT_ZOOM;
+    const view = viewOf(block);
+    if (FIT_IGNORE_VIEWS.has(view ?? "")) return { block, view, before, after: before, fits: true, applied: false, reflows: true };
+    const opts = measureOpts(block, req.axis, req.minTextPx);
+    const top = zoomMaxOf(block);
+    // Down to a hundredth, never up: a pane at 0.835 is searched from 0.83, so fit never makes a pane larger than it was or than `max`.
+    const ceiling = floorToHundredth(Math.min(req.max ?? before, top));
+    // Every level tried is shown and read in this one task, so the browser paints none of them.
+    let seq = 0;
+    const measureAt = (z: number): Measure => {
+        seq = holdPaneZoom(block, z);
+        return measurePane(body, opts);
+    };
+    // The search is on overflow alone (monotone in the zoom); the text floor is read at the zoom it finds.
+    const found = searchFit({ ceiling, floor: MIN_ZOOM, clean: (z) => overflowFree(measureAt(z)) });
+    const at = found.value ?? MIN_ZOOM;
+    const m = measureAt(at);
+    settlePaneZoom(block, seq, true);
+    if (found.value === null) {
+        const limiting = m.clipped[0] ?? m.out_of_view[0];
+        return { block, view, before, error: "too_narrow", floor: MIN_ZOOM, limiting, message: `even at ${MIN_ZOOM * 100}% something is cut off: the pane is too narrow for its content` };
+    }
+    if (m.smallest_text?.below_floor) {
+        // Any zoom with room for the content is smaller than this one, so its text is smaller still.
+        return { block, view, before, error: "text_too_small", at: found.value, smallest_text: m.smallest_text, message: `the content fits only at ${Math.round(found.value * 100)}%, where its smallest text is ${m.smallest_text.effective_px}px, under ${req.minTextPx ?? DEFAULT_MIN_TEXT_PX}px: lower min_text_px, or give the pane more room` };
+    }
+    const apply = req.apply !== false;
+    if (apply && Math.abs(found.value - before) >= 0.005) {
+        writeValue("pane", block, found.value);
+        changes.push({ target: "pane", block, before, after: found.value });
+    }
+    return { block, view, before, after: found.value, fits: true, applied: apply && Math.abs(found.value - before) >= 0.005, ...(m.smallest_text ? { smallest_text: m.smallest_text } : {}), measures: found.measures };
+}
+
+/** `fit`: each pane's zoom set to the largest value at which its content is not cut off; one notice and one undo token for the call. */
+export function zoomFit(req: FitReq): Record<string, unknown> {
+    const named = req.blocks.filter((b) => !paneProblem(b));
+    const skipped = req.blocks.filter((b) => paneProblem(b)).map((b) => ({ block: b, ...paneProblem(b) }));
+    const apply = req.apply !== false;
+    const refuse = apply ? promptRefusal() : null;
+    if (refuse) return refuse;
+    const changes: ZoomChange[] = [];
+    const results = named.map((block) => fitOne(block, req, changes));
+    const refused = [...skipped, ...results.filter((r) => typeof r.error === "string")];
+    const done = results.filter((r) => typeof r.error !== "string");
+    const out: Record<string, unknown> = { ok: refused.length === 0, results: done, refused };
+    // `out` last: the notice and undo token are added, and `ok` stays false when a pane was refused.
+    return changes.length > 0 ? { ...made(req.agent, changes), ...out } : out;
+}
+
 /** Publishes the API to the host as `window.__agentmux_zoom` (crates/cef `browser_api/zoom_bridge.rs` calls it). */
 export function installZoomApi(): void {
-    (window as unknown as { __agentmux_zoom: unknown }).__agentmux_zoom = { get: zoomGet, set: zoomSet, reset: zoomReset, undo: zoomUndo };
+    (window as unknown as { __agentmux_zoom: unknown }).__agentmux_zoom = { get: zoomGet, set: zoomSet, reset: zoomReset, undo: zoomUndo, check: zoomCheck, fit: zoomFit };
 }
