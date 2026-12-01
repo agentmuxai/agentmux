@@ -30,10 +30,10 @@ const AUDIT_STATUS: &str = "agent.move_status";
 pub(crate) struct HandoverRequest {
     /// The agent's id, slug or name (default: the caller's own).
     #[serde(default)]
-    agent: Option<String>,
+    pub(super) agent: Option<String>,
     /// `bring_back` of an agent marked `moved`: start it here although it may be live where it went.
     #[serde(default)]
-    force: bool,
+    pub(super) force: bool,
 }
 
 /// What a person reads about a mark: where it stands and the way out.
@@ -53,7 +53,7 @@ fn describe(mark: &Handover) -> Value {
 }
 
 /// The agent named (default: the caller), when the caller is it or leads it.
-fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, action: &str) -> Result<AgentDefinition, Refusal> {
+pub(super) fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, action: &str) -> Result<AgentDefinition, Refusal> {
     let asked = named.map(str::trim).filter(|n| !n.is_empty()).unwrap_or_else(|| actor.uid());
     let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, asked).map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{asked}' on this machine: {e}")))?;
     let target = state
@@ -73,11 +73,11 @@ fn mark_of(state: &AppState, target: &AgentDefinition) -> Result<Option<Handover
     state.mstore.agent_handover_get(&target.id).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("{e}")))
 }
 
-fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
+pub(super) fn bring_back(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result<Value, Refusal> {
     let target = target_for(state, actor, req.agent.as_deref(), "bring_back")?;
     // Clearing the mark under an export that is still stopping the agent and building its file would let the agent start
     // again and the export report a success: wait for it to finish (or fail), then bring back.
-    if super::agent_export::hand_over_in_flight(&target.id) {
+    if super::agent_export::hand_over_in_flight(&target.id) || super::agent_move::move_in_flight(&target.id) {
         return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
     }
     let Some(mark) = mark_of(state, &target)? else {
@@ -115,6 +115,20 @@ fn move_status(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result
     })
 }
 
+/// Marks `target` as moved to `to`: the destination answered that it is registered there. Final: the agent starts nowhere here
+/// until `Agents bring_back` with `force`.
+pub(super) fn mark_moved(state: &AppState, target: &AgentDefinition, to: &str, manifest_hash: &str) -> Result<(), String> {
+    let mark = Handover { state: Handover::MOVED.to_string(), to: to.to_string(), at_ms: agentmux_common::time::now_ms(), manifest_hash: manifest_hash.to_string() };
+    state.mstore.agent_handover_set(&target.id, Some(&mark)).map_err(|e| e.to_string())?;
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    Ok(())
+}
+
+/// The mark on `target`, if any.
+pub(super) fn current_mark(state: &AppState, target: &AgentDefinition) -> Result<Option<Handover>, Refusal> {
+    mark_of(state, target)
+}
+
 /// Marks `target` handed over to `to` (a computer's name, or `a file`), with the hash of the manifest that was saved.
 /// Called by `Agents export` with `hand_over: true`, after the file is written and verified.
 pub(super) fn mark_handed_over(state: &AppState, target: &AgentDefinition, to: &str, manifest_hash: &str) -> Result<(), String> {
@@ -135,9 +149,12 @@ async fn run(state: AppState, caller: Option<Caller>, action: &'static str, req:
     let actor = actor_of(&state, caller.as_ref(), action)?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     let audit_action = if action == "bring_back" { AUDIT_BRING_BACK } else { AUDIT_STATUS };
+    // A move that stopped may have been registered at the destination with only its answer lost: the destination is asked to
+    // end that move, and the agent comes back only if it says it did.
+    let kept = if action == "bring_back" { super::agent_move::release_kept_move(&state, &actor, &req).await } else { Ok(()) };
     let st = state.clone();
     let who = actor.clone();
-    let outcome = tokio::task::spawn_blocking(move || if action == "bring_back" { bring_back(&st, &who, &req) } else { move_status(&st, &who, &req) })
+    let outcome = tokio::task::spawn_blocking(move || if let Err(r) = kept { Err(r) } else if action == "bring_back" { bring_back(&st, &who, &req) } else { move_status(&st, &who, &req) })
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?;
     match outcome {

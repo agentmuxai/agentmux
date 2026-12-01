@@ -234,6 +234,7 @@ pub(super) const HANDLER: &[&str] = &[
     "POST /api/v1/agent/hide",
     "POST /api/v1/agent/import",
     "POST /api/v1/agent/migrate-ids",
+    "POST /api/v1/agent/move",
     "POST /api/v1/agent/move_status",
     "POST /api/v1/agent/pin-ask",
     "POST /api/v1/agent/rename",
