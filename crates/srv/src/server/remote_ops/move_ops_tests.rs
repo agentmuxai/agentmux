@@ -450,3 +450,22 @@ async fn a_commit_that_was_interrupted_after_placing_the_conversation_can_be_ask
     assert_eq!(answer["status"], "registered", "{answer}");
     assert!(state.mstore.agent_def_get(&uid).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn a_recovered_commit_that_finds_the_name_taken_is_not_left_reserved() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-taken");
+    let sent = staged_move(&state, &caller, ("uid-taken", "Taken-name"), archive_of("uid-taken", "Taken-name", SOURCE_SEED)).await;
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    let staging = state.move_staging.as_ref().unwrap();
+    staging.mark_staged(&sent.move_id, &who, 1).unwrap();
+    staging.begin_commit(&sent.move_id, &who, 1).unwrap();
+    // After the restart and before the source asks again, another agent took the name.
+    let mut other = crate::backend::storage::agents::test_agent_def("uid-someone-else", "Taken-name", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut other).unwrap();
+    let params = json!({ "move_id": sent.move_id, "attempt": 1 });
+    assert_eq!(commit(&state, &caller, params).await.unwrap_err().code, "blocked");
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("staged"));
+    // So the source can end it.
+    assert_eq!(abort(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["aborted"], json!(true));
+}
