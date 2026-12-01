@@ -13,6 +13,8 @@ on:
       - '.github/workflows/publish-linux-repo-manual.yml'
       - 'scripts/build-linux-repo.sh'
       - 'scripts/build-linux-repo.test.sh'
+      - 'scripts/linux-repo-prune.sh'
+      - 'scripts/linux-repo-prune.test.sh'
   workflow_dispatch:
 
 permissions:
@@ -27,3 +29,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Test
         run: scripts/build-linux-repo.test.sh
+      - name: Test which versions are kept
+        run: scripts/linux-repo-prune.test.sh
