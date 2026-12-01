@@ -135,6 +135,8 @@ export interface MyAgentsListProps {
     onViewHistory?: (row: RecentSessionRow) => void;
     /** The agent's runtime state (store/agent-runtime.ts), for the chip on its row. */
     runtimeOf?: (definitionId: string) => AgentRuntime | undefined;
+    /** This computer's name for the chip on each tile, once another computer is on the LAN (my-agents-computer.ts); none before. */
+    computerName?: Accessor<string | undefined>;
     /**
      * Called when the user clicks an agent that runs with no pane shown anywhere: it attaches to the
      * process that is running, where `onReattach` would start another one.

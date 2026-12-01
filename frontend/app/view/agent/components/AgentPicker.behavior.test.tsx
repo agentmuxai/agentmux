@@ -39,6 +39,7 @@ vi.mock("./agent-definition-hooks", () => ({
     useOpenDefinitionMap: () => ({}),
     useInstanceOpenDefinitions: () => (log("useInstanceOpenDefinitions"), [h.fake.openDefinitions, () => log("refreshOpenDefinitions"), h.fake.openLocations, (...a: unknown[]) => log(`resolveOpenDefinitions ${JSON.stringify(a)}`)]),
 }));
+vi.mock("./my-agents-computer-live", () => ({ createComputerChipName: () => () => undefined }));
 vi.mock("./agent-picker-sort", () => ({ loadStoredSort: () => (log("loadStoredSort"), "recent"), storeSort: (s: string) => log(`storeSort ${s}`) }));
 vi.mock("./agent-picker-readiness", () => ({
     usePickerReadiness: (blockId: string) => {
