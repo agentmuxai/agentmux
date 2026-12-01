@@ -1116,7 +1116,7 @@ pub(crate) unsafe fn install_window_close_routing_hook(
 ) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowLongPtrW, GWLP_WNDPROC};
 
-    if !label.starts_with("window-") {
+    if !crate::browser_pane::window_label::classify(label).is_window() {
         tracing::warn!(
             "[close-routing] refusing to install on non-window-* label={} — caller gate broken?",
             label,
