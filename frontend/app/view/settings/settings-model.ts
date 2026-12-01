@@ -7,6 +7,7 @@ import { createEffect, createSignal, on } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { sectionKeyOf, sectionOf, type PaneSections } from "@/app/store/pane-sections";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { readZoom } from "@/app/store/zoom-factor";
 
 export type SettingsSection =
@@ -189,7 +190,7 @@ export class SettingsViewModel {
      *  sectioned pane's, so Browser's Manage profiles… or a widget-bar entry can open it on one, an
      *  open Settings follows when asked for another, and the section survives a remount. Without it
      *  (tests), the section is local state. */
-    constructor(block?: Pick<PaneTabHostContext, "meta" | "setMeta">) {
+    constructor(block?: Pick<PaneTabHostContext, "meta" | "setMeta"> & { blockId?: string }) {
         if (block) {
             // Shown at once, then saved: a search result in another section looks for its row
             // right after switching, before the meta write comes back. A change from outside
@@ -208,7 +209,8 @@ export class SettingsViewModel {
             this.setSection = setSection;
         }
         this.viewName = () => SETTINGS_SECTION_LABELS[this.activeSection()];
-        this.zoom = () => readZoom(block?.meta());
+        // Through the held level when the pane has an id, so `Zoom fit` can try a zoom here without a write.
+        this.zoom = () => (block?.blockId ? paneZoom(block.blockId, block.meta()) : readZoom(block?.meta()));
         this.kanbanAsk = () => {
             const ask = block?.meta()?.["settings:kanban-ask"];
             return typeof ask === "number" ? ask : 0;
