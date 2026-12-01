@@ -189,35 +189,59 @@ async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> R
     Err("something else covers that point of the canvas (a dialog or a bar over it), so nothing was done: close it or scroll the page, then ask again".to_string())
 }
 
-/// The click or the drag, the canvas scrolled into view and the points taken from where it is now.
-async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
+/// Is the viewport point `v` inside a viewport of `client`?
+pub fn in_view(v: (f64, f64), client: (f64, f64)) -> bool {
+    v.0 >= 0.0 && v.1 >= 0.0 && v.0 <= client.0 && v.1 <= client.1
+}
+
+/// The points of `g` as points of the viewport, the canvas scrolled into view first, or why one is not in view.
+async fn placed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
     let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend })).await;
     let seen = canvas_clip::target(cdp, backend, name).await?;
     let r = &seen.region;
     let rect = (r.x, r.y, r.width, r.height);
     let (_, client) = view(cdp).await?;
-    let at = |p: (f64, f64)| {
-        let v = viewport_point(rect, drawn, p);
-        if v.0 >= 0.0 && v.1 >= 0.0 && v.0 <= client.0 && v.1 <= client.1 {
-            Ok(v)
-        } else {
-            Err("that point of the canvas is outside the visible part of the pane: scroll the page so it shows, or make the pane larger".to_string())
+    g.points()
+        .into_iter()
+        .map(|p| {
+            let v = viewport_point(rect, drawn, p);
+            if in_view(v, client) {
+                Ok(v)
+            } else {
+                Err(NOT_IN_VIEW.to_string())
+            }
+        })
+        .collect()
+}
+
+const NOT_IN_VIEW: &str = "that point of the canvas is outside the visible part of the pane: scroll the page so it shows, or make the pane larger";
+/// The card the person answered is taken down as the call that follows their approval starts, and the page has the room it
+/// gave up to it back a moment later: a point that is not in view is looked for again this often, this far apart.
+const SETTLE_TRIES: u32 = 10;
+const SETTLE_PAUSE: Duration = Duration::from_millis(200);
+
+/// The click or the drag, the canvas scrolled into view and the points taken from where it is now.
+async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
+    let mut tries = 0;
+    let at = loop {
+        match placed(cdp, backend, name, g, drawn).await {
+            Err(e) if e == NOT_IN_VIEW && tries < SETTLE_TRIES => {
+                tries += 1;
+                tokio::time::sleep(SETTLE_PAUSE).await;
+            }
+            done => break done?,
         }
     };
+    for v in &at {
+        reaches_canvas(cdp, backend, *v).await?;
+    }
     match g {
-        Gesture::Click(p) => {
-            let v = at(p)?;
-            reaches_canvas(cdp, backend, v).await?;
-            mouse(cdp, "mouseMoved", v, false).await?;
-            mouse(cdp, "mousePressed", v, true).await?;
-            mouse(cdp, "mouseReleased", v, false).await
+        Gesture::Click(_) => {
+            mouse(cdp, "mouseMoved", at[0], false).await?;
+            mouse(cdp, "mousePressed", at[0], true).await?;
+            mouse(cdp, "mouseReleased", at[0], false).await
         }
-        Gesture::Drag(a, b) => {
-            let (from, to) = (at(a)?, at(b)?);
-            reaches_canvas(cdp, backend, from).await?;
-            reaches_canvas(cdp, backend, to).await?;
-            drag(cdp, from, to).await
-        }
+        Gesture::Drag(..) => drag(cdp, at[0], at[1]).await,
     }
 }
 
@@ -328,6 +352,13 @@ mod tests {
         // Drawn 2000 x 1000 and shown 500 x 250 at (100, 300) of the viewport.
         assert_eq!(viewport_point((100.0, 300.0, 500.0, 250.0), DRAWN, (1000.0, 500.0)), (350.0, 425.0));
         assert_eq!(viewport_point((100.0, 300.0, 500.0, 250.0), DRAWN, (0.0, 0.0)), (100.0, 300.0));
+    }
+
+    #[test]
+    fn a_point_is_in_view_inside_the_viewport_only() {
+        assert!(in_view((10.0, 20.0), (800.0, 400.0)));
+        assert!(!in_view((10.0, 401.0), (800.0, 400.0)), "below the viewport, as when a card still takes the room");
+        assert!(!in_view((-1.0, 20.0), (800.0, 400.0)));
     }
 
     #[test]
