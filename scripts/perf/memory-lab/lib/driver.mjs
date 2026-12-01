@@ -302,6 +302,16 @@ export async function connect(port, home, workDir) {
             }
         },
 
+        /**
+         * The panes already open in the active tab (an earlier lab start on this home opened and filled them) taken as the
+         * lab's agents, instead of opening new ones: how many. Their transcripts are in the home, so the fill is not done again.
+         */
+        async adoptPanes(prefix) {
+            const tabId = await activeTab();
+            const blocks = (await ev(`[...document.querySelectorAll('[data-role="pane"][data-blockid]')].map((e) => e.getAttribute("data-blockid"))`)) ?? [];
+            for (const blockId of blocks) agents.push({ name: `${prefix}-${agents.length + 1}`, id: null, blockId, tabId });
+            return blocks.length;
+        },
         /** `n` scripted Claude agents, opened in the active tab. */
         async addAgents(n, prefix) {
             const tabId = await activeTab();
