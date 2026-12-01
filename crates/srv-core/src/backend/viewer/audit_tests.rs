@@ -94,7 +94,7 @@ fn a_feed_records_its_close_when_its_lease_drops() {
 #[test]
 fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
     let actor = ViewerActor::of(&device("dev-send-1", "laptop", DeviceKind::Computer), Some("alice"));
-    expect_landing("6f1c1b8e-0000-4000-8000-000000000001", actor, "korp");
+    expect_landing("blk", "laptop", "6f1c1b8e-0000-4000-8000-000000000001", actor, "korp");
     // Another device's message with no row waiting, then the stored record (as `origin::stamp` writes it).
     let records = concat!(
         "{\"type\":\"assistant\",\"message\":{\"content\":\"hi\"}}\n",
@@ -105,7 +105,7 @@ fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
         StreamPos { stream: "b:blk".into(), gen: "g1".into(), line: 4, lines: 6 },
         StreamPos { stream: "g:korp".into(), gen: "g7".into(), line: 40, lines: 42 },
     ];
-    note_landed(records.as_bytes(), &pos);
+    note_landed("blk", records.as_bytes(), &pos);
     let rows = rows_of("dev-send-1");
     assert_eq!(rows.len(), 1);
     let row = &rows[0];
@@ -114,7 +114,7 @@ fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
     assert!(reason.contains("line g7:41 of g:korp"), "the agent's zone, the second line of the run: {reason}");
     assert!(!format!("{row:?}").contains("secret plan"), "never the text");
     // Stored once: a later write of the same bytes records nothing more.
-    note_landed(records.as_bytes(), &pos);
+    note_landed("blk", records.as_bytes(), &pos);
     assert_eq!(rows_of("dev-send-1").len(), 1);
 }
 
@@ -122,9 +122,51 @@ fn a_sent_message_is_recorded_where_its_line_landed_never_its_text() {
 fn a_message_that_quotes_the_field_in_its_text_is_not_taken_for_the_sent_one() {
     let actor = ViewerActor::of(&device("dev-send-2", "Pixel 9", DeviceKind::Phone), None);
     let id = "6f1c1b8e-0000-4000-8000-000000000002";
-    expect_landing(id, actor, "korp");
+    expect_landing("blk", "Pixel 9", id, actor, "korp");
     let text = format!("\"message_id\":\"{id}\"");
     let line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string() + "\n";
-    note_landed(line.as_bytes(), &[]);
+    note_landed("blk", line.as_bytes(), &[]);
     assert!(rows_of("dev-send-2").is_empty(), "the text's quotes are escaped in the record");
+}
+
+/// The record `origin::stamp` stores for `device`'s message `id`.
+fn stored(device: &str, id: &str) -> String {
+    let amx = serde_json::json!({ "via": "viewer", "device": device, "message_id": id });
+    serde_json::json!({ "type": "user", "message": { "role": "user", "content": "hi" }, "amx": amx }).to_string() + "\n"
+}
+
+fn at(stream: &str, line: u64) -> [StreamPos; 1] {
+    [StreamPos { stream: stream.into(), gen: "g1".into(), line, lines: line + 1 }]
+}
+
+#[test]
+fn two_devices_with_the_same_message_id_each_get_their_own_lines_row() {
+    // A message id is the device's own: two devices may send the same one, to the same agent or another.
+    let id = "6f1c1b8e-0000-4000-8000-000000000003";
+    let phone = ViewerActor::of(&device("dev-same-id-phone", "Pixel 9", DeviceKind::Phone), None);
+    let laptop = ViewerActor::of(&device("dev-same-id-laptop", "laptop", DeviceKind::Computer), None);
+    expect_landing("blk-a", "Pixel 9", id, phone, "korp");
+    expect_landing("blk-b", "laptop", id, laptop, "opaz");
+    // The laptop's line lands first, in its own block: only its row is written, at its line.
+    note_landed("blk-b", stored("laptop", id).as_bytes(), &at("g:opaz", 7));
+    assert!(rows_of("dev-same-id-phone").is_empty(), "the phone's message has not landed");
+    let laptop_row = &rows_of("dev-same-id-laptop")[0];
+    assert_eq!(laptop_row.target_agent, "opaz");
+    assert!(laptop_row.reason.as_deref().unwrap().contains("line g1:7 of g:opaz"));
+    note_landed("blk-a", stored("Pixel 9", id).as_bytes(), &at("g:korp", 3));
+    let phone_row = &rows_of("dev-same-id-phone")[0];
+    assert_eq!(phone_row.target_agent, "korp");
+    assert!(phone_row.reason.as_deref().unwrap().contains("line g1:3 of g:korp"));
+}
+
+#[test]
+fn a_message_stored_nowhere_is_recorded_as_not_stored() {
+    let id = "6f1c1b8e-0000-4000-8000-000000000004";
+    let actor = ViewerActor::of(&device("dev-not-stored", "Pixel 9", DeviceKind::Phone), None);
+    expect_landing("blk", "Pixel 9", id, actor, "korp");
+    // Both the agent's zone and the block's copy failed: no position.
+    note_landed("blk", stored("Pixel 9", id).as_bytes(), &[]);
+    let row = &rows_of("dev-not-stored")[0];
+    assert!(!row.success);
+    assert_eq!(row.error_message.as_deref(), Some("delivered, but its line was not stored"));
 }

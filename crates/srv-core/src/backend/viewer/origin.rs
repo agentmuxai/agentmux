@@ -114,7 +114,7 @@ pub fn stamp(block_id: &str, line: &[u8]) -> Option<Vec<u8>> {
         if let Some(user) = &actor.user {
             record["amx"]["user"] = serde_json::json!(user);
         }
-        super::audit::expect_landing(&origin.message_id, actor, &agent);
+        super::audit::expect_landing(block_id, &origin.device, &origin.message_id, actor, &agent);
     }
     let mut out = serde_json::to_vec(&record).ok()?;
     if line.ends_with(b"\n") {

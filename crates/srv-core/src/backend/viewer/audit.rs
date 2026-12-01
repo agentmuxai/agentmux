@@ -141,6 +141,9 @@ pub fn feed_opened(actor: ViewerActor, agent: &str, proof: Proof, lease: super::
 
 /// A device's message whose record was stored with its sender (`origin::stamp`) and waits for its position.
 struct Landing {
+    block_id: String,
+    /// The device's name, as stored in the line's `amx`.
+    device: String,
     message_id: String,
     actor: ViewerActor,
     agent: String,
@@ -155,13 +158,21 @@ fn landing() -> &'static parking_lot::Mutex<Vec<Landing>> {
     LANDING.get_or_init(|| parking_lot::Mutex::new(Vec::new()))
 }
 
-/// The record of `message_id`, sent by `actor` to `agent`, is about to be stored: its row is written once the
-/// line lands ([`note_landed`]).
-pub(super) fn expect_landing(message_id: &str, actor: ViewerActor, agent: &str) {
+/// The record of `message_id`, sent by `actor` (stored as `device`) to `agent` in `block_id`, is about to be stored:
+/// its row is written once the line lands ([`note_landed`]).
+pub(super) fn expect_landing(block_id: &str, device: &str, message_id: &str, actor: ViewerActor, agent: &str) {
     let mut list = landing().lock();
     let now = Instant::now();
     list.retain(|l| now.duration_since(l.at) < super::origin::KEEP);
-    list.push(Landing { message_id: message_id.to_string(), actor, agent: agent.to_string(), at: now });
+    let landing = Landing {
+        block_id: block_id.to_string(),
+        device: device.to_string(),
+        message_id: message_id.to_string(),
+        actor,
+        agent: agent.to_string(),
+        at: now,
+    };
+    list.push(landing);
     WAITING.store(list.len(), Ordering::Release);
 }
 
@@ -171,28 +182,42 @@ fn position(pos: &[StreamPos], n: u64) -> Option<String> {
     Some(format!("line {}:{} of {}", p.gen, p.line + n, p.stream))
 }
 
-/// `records` (complete NDJSON lines) were stored at `pos`: a device's message among them gets its row, naming
-/// the line's position, never its text.
-pub fn note_landed(records: &[u8], pos: &[StreamPos]) {
+/// The sender srv stored with line `line` (`amx`: device and message id), if a device sent it.
+fn sent_by(line: &[u8]) -> Option<(String, String)> {
+    // Cheap first: only a line that names a viewer is parsed.
+    find(line, b"\"via\":\"viewer\"")?;
+    let record: serde_json::Value = serde_json::from_slice(line).ok()?;
+    let amx = record.get("amx")?;
+    (amx.get("via")?.as_str()? == "viewer").then_some(())?;
+    Some((amx.get("device")?.as_str()?.to_string(), amx.get("message_id")?.as_str()?.to_string()))
+}
+
+/// `records` (complete NDJSON lines) of `block_id` were written, landing at `pos` (empty: stored nowhere). A
+/// device's message among them gets its row, naming the line's position, never its text; one stored nowhere is
+/// recorded as not stored. A line is matched to its send by block, device and message id: an id is the device's
+/// own, so two devices may use the same one.
+pub fn note_landed(block_id: &str, records: &[u8], pos: &[StreamPos]) {
     if WAITING.load(Ordering::Acquire) == 0 {
         return;
     }
     let mut landed = Vec::new();
     {
         let mut list = landing().lock();
-        list.retain(|l| {
-            // The `amx` field srv wrote: in a message's own text the quotes are escaped, so it can't match.
-            let needle = format!("\"message_id\":{}", serde_json::Value::String(l.message_id.clone()));
-            let Some(at) = find(records, needle.as_bytes()) else { return true };
-            let n = records[..at].iter().filter(|b| **b == b'\n').count() as u64;
-            landed.push((l.actor.clone(), l.agent.clone(), position(pos, n)));
-            false
-        });
+        for (n, line) in records.split(|b| *b == b'\n').enumerate() {
+            let Some((device, message_id)) = sent_by(line) else { continue };
+            let Some(at) = list.iter().position(|l| l.block_id == block_id && l.device == device && l.message_id == message_id) else {
+                continue;
+            };
+            let l = list.remove(at);
+            landed.push((l.actor, l.agent, position(pos, n as u64)));
+        }
         WAITING.store(list.len(), Ordering::Release);
     }
     for (actor, agent, at) in landed {
-        let at = at.unwrap_or_else(|| "its line's position is not known".to_string());
-        record(&actor, "send", &agent, Proof::Signed, Some(&at), None);
+        match at {
+            Some(at) => record(&actor, "send", &agent, Proof::Signed, Some(&at), None),
+            None => record(&actor, "send", &agent, Proof::Signed, None, Some("delivered, but its line was not stored")),
+        }
     }
 }
 
