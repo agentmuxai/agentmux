@@ -477,6 +477,11 @@ pub mod test_support {
         }
     }
 
+    /// Keeps `peer` as pairing would, without its secrets.
+    pub fn keep(peers: &Peers, peer: Peer) {
+        peers.put(peer).unwrap();
+    }
+
     /// Peers for one test, kept for the test binary's life (`pair` and
     /// `sample` take `'static`, as the app's `Peers::global()` is).
     pub fn peers_in(dir: &std::path::Path) -> (&'static Peers, std::sync::Arc<MemTokens>) {

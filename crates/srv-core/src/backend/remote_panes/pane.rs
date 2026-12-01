@@ -178,6 +178,7 @@ fn ending(refusal: &Refusal) -> Option<Connection> {
     let (reason, message) = match refusal {
         Refusal::Unreachable(_) => return None,
         Refusal::Outdated => ("outdated".to_string(), "That computer's AgentMux is too old to show its agents here: update it.".to_string()),
+        Refusal::Refused { status: 401, reason, error } if reason == "forgotten" => (reason.clone(), error.clone()),
         Refusal::Refused { status: 401, .. } => ("unpaired".into(), "That computer no longer accepts this one (it was unpaired there). Pair again.".into()),
         Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
             let reason = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
@@ -196,80 +197,111 @@ fn why(refusal: &Refusal) -> String {
     }
 }
 
+/// The first wait before trying a host again.
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+
+/// How long to wait before the next try, and the wait after that: a feed that brought lines before it was lost
+/// starts the backoff over; one that brought none (a host that opens the feed and ends it at once) keeps doubling.
+fn next_wait(backoff: Duration, brought_lines: bool) -> (Duration, Duration) {
+    let wait = if brought_lines { FIRST_BACKOFF } else { backoff };
+    (wait, (wait * 2).min(MAX_BACKOFF))
+}
+
+/// How one open feed ended.
+enum Lost {
+    /// Try again: why, whether it brought lines first, and whether to resume from where the ring stands.
+    Retry { why: String, brought_lines: bool, resume: bool },
+    Stopped,
+    Ended(Connection),
+}
+
+/// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
+async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
+    if !peers.computers().iter().any(|p| p.id == pane.peer_id) {
+        let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
+        return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
+    }
+    // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
+    let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
+    host.hello().await?;
+    let last = if resume { pane.ring.lock().event_id() } else { None };
+    host.open_feed(&pane.agent, last.as_deref()).await
+}
+
+/// Reads an open feed into the pane until it is lost, stopped or ended.
+async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
+    let mut parser = SseParser::default();
+    let mut brought_lines = false;
+    loop {
+        let chunk = tokio::select! {
+            _ = pane.stop.cancelled() => return Lost::Stopped,
+            c = feed.chunk() => c,
+        };
+        let why = match chunk {
+            Ok(Some(chunk)) => match parser.push(&chunk) {
+                Ok(events) => {
+                    for event in &events {
+                        match pane.apply(event) {
+                            Step::Continue => brought_lines |= matches!(event.name.as_str(), "snapshot" | "append"),
+                            Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false },
+                            Step::End(reason) => {
+                                let message = "That agent is no longer shown to other computers.".to_string();
+                                return Lost::Ended(Connection::Ended { reason, message });
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Err(e) => e,
+            },
+            Ok(None) => "the host closed the feed".to_string(),
+            Err(e) if e.is_timeout() => "the host went quiet".to_string(),
+            Err(_) => "the connection dropped".to_string(),
+        };
+        return Lost::Retry { why, brought_lines, resume: true };
+    }
+}
+
 /// Runs `pane`'s feed until it is stopped or the host refuses.
 async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
-    let mut backoff = Duration::from_secs(1);
+    let mut backoff = FIRST_BACKOFF;
     let mut resume = true;
     pane.tell(Change::Connection(Connection::Connecting));
     loop {
-        let attempt = async {
-            let host = Host::connect(peers, &pane.peer_id).await.map_err(|e| {
-                // The pairing is gone here, or its secrets can't be read: nothing to retry.
-                Refusal::Refused { status: 401, reason: "unpaired".into(), error: e }
-            })?;
-            host.hello().await?;
-            let last = if resume { pane.ring.lock().event_id() } else { None };
-            host.open_feed(&pane.agent, last.as_deref()).await
-        };
-        let feed = tokio::select! {
+        let opened = tokio::select! {
             _ = pane.stop.cancelled() => return,
-            r = attempt => r,
+            r = open(&pane, peers, resume) => r,
         };
-        let mut feed = match feed {
-            Ok(feed) => feed,
+        let (why, brought_lines) = match opened {
+            Ok(feed) => {
+                pane.tell(Change::Connection(Connection::Live));
+                match follow(&pane, feed).await {
+                    Lost::Stopped => return,
+                    Lost::Ended(end) => {
+                        pane.tell(Change::Connection(end));
+                        return;
+                    }
+                    Lost::Retry { why, brought_lines, resume: from_ring } => {
+                        resume = from_ring;
+                        (why, brought_lines)
+                    }
+                }
+            }
             Err(refusal) => {
                 if let Some(end) = ending(&refusal) {
                     pane.tell(Change::Connection(end));
                     return;
                 }
-                pane.tell(Change::Connection(Connection::Reconnecting { why: why(&refusal) }));
-                tokio::select! {
-                    _ = pane.stop.cancelled() => return,
-                    _ = tokio::time::sleep(backoff) => {}
-                }
-                backoff = (backoff * 2).min(MAX_BACKOFF);
-                continue;
+                (why(&refusal), false)
             }
         };
-        pane.tell(Change::Connection(Connection::Live));
-        backoff = Duration::from_secs(1);
-        resume = true;
-        let mut parser = SseParser::default();
-        let lost = loop {
-            let chunk = tokio::select! {
-                _ = pane.stop.cancelled() => return,
-                c = feed.chunk() => c,
-            };
-            let chunk = match chunk {
-                Ok(Some(chunk)) => chunk,
-                Ok(None) => break "the host closed the feed".to_string(),
-                Err(e) => break if e.is_timeout() { "the host went quiet".to_string() } else { "the connection dropped".to_string() },
-            };
-            let events = match parser.push(&chunk) {
-                Ok(events) => events,
-                Err(e) => break e,
-            };
-            let mut step = Step::Continue;
-            for event in &events {
-                step = pane.apply(event);
-                if step != Step::Continue {
-                    break;
-                }
-            }
-            match step {
-                Step::Continue => {}
-                Step::Resync => {
-                    resume = false;
-                    break "the feed lost its place".to_string();
-                }
-                Step::End(reason) => {
-                    let message = "That agent is no longer shown to other computers.".to_string();
-                    pane.tell(Change::Connection(Connection::Ended { reason, message }));
-                    return;
-                }
-            }
-        };
-        pane.tell(Change::Connection(Connection::Reconnecting { why: lost }));
+        pane.tell(Change::Connection(Connection::Reconnecting { why }));
+        let (wait, next) = next_wait(backoff, brought_lines);
+        backoff = next;
+        tokio::select! {
+            _ = pane.stop.cancelled() => return,
+            _ = tokio::time::sleep(wait) => {}
+        }
     }
 }
 
@@ -376,5 +408,45 @@ mod tests {
         assert_eq!(ended(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "off".into() }), "computers_off");
         assert_eq!(ended(Refusal::Refused { status: 404, reason: String::new(), error: String::new() }), "not_found");
         assert_eq!(ended(Refusal::Outdated), "outdated");
+        assert_eq!(ended(Refusal::Refused { status: 401, reason: "forgotten".into(), error: "pair again".into() }), "forgotten");
+    }
+
+    #[test]
+    fn a_feed_lost_before_it_brought_lines_waits_longer_each_time() {
+        let mut backoff = FIRST_BACKOFF;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            let (wait, next) = next_wait(backoff, false);
+            waits.push(wait.as_secs());
+            backoff = next;
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30], "a host that opens and ends the feed at once is not hammered");
+        assert_eq!(next_wait(backoff, true), (FIRST_BACKOFF, FIRST_BACKOFF * 2), "a feed that brought lines starts over");
+    }
+
+    /// A pairing forgotten here ends the feed with its own words; one whose secrets can't be read now is tried again.
+    #[tokio::test]
+    async fn a_pairing_gone_here_ends_the_feed_and_an_unreadable_one_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
+        let pane = RemotePane::new("gone", "demo");
+        let refusal = open(&pane, peers, true).await.unwrap_err();
+        assert!(matches!(ending(&refusal), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Pair again")));
+
+        // Kept on disk, but with no secrets to read (a keychain that refuses): not the end of it.
+        let peer = crate::backend::tower::peers::Peer {
+            id: "kept".into(),
+            hostname: "studio".into(),
+            host: "127.0.0.1".into(),
+            port: 9,
+            fingerprint: crate::backend::tower::peers::test_support::FP.into(),
+            device_id: "d".into(),
+            paired_ms: 1,
+            computer: true,
+        };
+        crate::backend::tower::peers::test_support::keep(peers, peer);
+        let refusal = open(&RemotePane::new("kept", "demo"), peers, true).await.unwrap_err();
+        assert!(matches!(refusal, Refusal::Unreachable(_)), "{refusal:?}");
+        assert_eq!(ending(&refusal), None);
     }
 }
