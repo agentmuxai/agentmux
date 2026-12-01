@@ -183,8 +183,15 @@ export function zoomUndo(req: UndoReq): Record<string, unknown> {
     return { ok: true, ...undoNow(req.agent, changes, scope ? (c) => c.target === "chrome" || scope.has(splitSubject(c.block ?? "").blockId) : undefined) };
 }
 
-export type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number };
-export type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean };
+/** `all`: the panes are the whole tab (none was named), so a pane with no pane zoom is listed apart, not counted against `ok`. */
+export type CheckReq = { blocks: string[]; axis?: "x" | "y" | "both"; minTextPx?: number; all?: boolean };
+export type FitReq = { agent: string; blocks: string[]; max?: number; minTextPx?: number; axis?: "x" | "y" | "both"; apply?: boolean; all?: boolean };
+
+/** The panes a whole-tab call looks at, and the ones with no pane zoom (a browser, a widget) that it leaves out. A named pane is never left out. */
+function zoomablePanes(req: { blocks: string[]; all?: boolean }): { blocks: string[]; not_zoomable: { block: string; view?: string }[] } {
+    const out = (b: string): boolean => !!req.all && !!getBlockComponentModel(splitSubject(b).blockId) && !supported(b);
+    return { blocks: req.blocks.filter((b) => !out(b)), not_zoomable: req.blocks.filter(out).map((block) => ({ block, view: viewOf(block) })) };
+}
 
 /** `CSS.escape`, which a test DOM may not have. */
 const cssString = (v: string): string => (globalThis.CSS?.escape ? CSS.escape(v) : v.replace(/["\\]/g, "\\$&"));
@@ -206,7 +213,8 @@ const measureOpts = (block: string, axis: "x" | "y" | "both" | undefined, minTex
 
 /** `check`: what is cut off or out of view in each pane, at the zoom it shows now. Changes nothing. */
 export function zoomCheck(req: CheckReq): Record<string, unknown> {
-    const panes = req.blocks.map((block) => {
+    const { blocks, not_zoomable } = zoomablePanes(req);
+    const panes = blocks.map((block) => {
         const problem = paneProblem(block);
         if (problem) return { block, view: viewOf(block), fits: false, ...problem };
         const body = bodyOf(block);
@@ -216,7 +224,7 @@ export function zoomCheck(req: CheckReq): Record<string, unknown> {
         const m = measurePane(body, measureOpts(block, req.axis, req.minTextPx));
         return { block, view: viewOf(block), zoom, chrome: chromeZoomAtom(), fits: fitsMeasure(m), ...m };
     });
-    return { ok: panes.every((p) => p.fits === true), panes };
+    return { ok: panes.every((p) => p.fits === true), panes, ...(not_zoomable.length > 0 ? { not_zoomable } : {}) };
 }
 
 /** One pane fitted: the largest zoom at which it is clean, measured without a paint, then applied unless `apply` is false. */
@@ -259,8 +267,9 @@ function fitOne(block: string, req: FitReq, changes: ZoomChange[]): Record<strin
 
 /** `fit`: each pane's zoom set to the largest value at which its content is not cut off; one notice and one undo token for the call. */
 export function zoomFit(req: FitReq): Record<string, unknown> {
-    const named = req.blocks.filter((b) => !paneProblem(b));
-    const skipped = req.blocks.filter((b) => paneProblem(b)).map((b) => ({ block: b, ...paneProblem(b) }));
+    const { blocks, not_zoomable } = zoomablePanes(req);
+    const named = blocks.filter((b) => !paneProblem(b));
+    const skipped = blocks.filter((b) => paneProblem(b)).map((b) => ({ block: b, ...paneProblem(b) }));
     const apply = req.apply !== false;
     const refuse = apply ? promptRefusal() : null;
     if (refuse) return refuse;
@@ -268,7 +277,7 @@ export function zoomFit(req: FitReq): Record<string, unknown> {
     const results = named.map((block) => fitOne(block, req, changes));
     const refused = [...skipped, ...results.filter((r) => typeof r.error === "string")];
     const done = results.filter((r) => typeof r.error !== "string");
-    const out: Record<string, unknown> = { ok: refused.length === 0, results: done, refused };
+    const out: Record<string, unknown> = { ok: refused.length === 0, results: done, refused, ...(not_zoomable.length > 0 ? { not_zoomable } : {}) };
     // `out` last: the notice and undo token are added, and `ok` stays false when a pane was refused.
     return changes.length > 0 ? { ...made(req.agent, changes), ...out } : out;
 }
