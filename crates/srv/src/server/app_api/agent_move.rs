@@ -26,7 +26,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::agent_lifecycle::{actor_of, refuse, Actor, Refusal};
+use super::agent_lifecycle::{acting, refuse, Actor, Refusal};
 use crate::backend::agent_archive::manifest::CHUNK_BYTES;
 use crate::backend::agent_move::seal::{self, ContentKey, MoveBinding, Sealer};
 use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
@@ -134,7 +134,7 @@ fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<
 }
 
 async fn run(state: &AppState, caller: Option<&Caller>, req: MoveRequest) -> Result<Value, Refusal> {
-    let actor = actor_of(state, caller, "move")?;
+    let actor = acting(state, caller, "move", req.agent.as_deref())?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     match move_agent(state, &actor, &req).await {
         Ok(body) => {
@@ -407,7 +407,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
 
 async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Result<Value, Refusal> {
     let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "move")?;
-    if target.id == actor.uid() {
+    if !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(StatusCode::CONFLICT, "an agent cannot move itself: it keeps running until it is stopped. Ask the agent that leads it, or the person in My Agents."));
     }
     let host = req.host.trim().to_string();
@@ -445,14 +445,17 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         agent_uid: target.id.clone(),
         agent_name: target.name.clone(),
         runtime: "native".to_string(),
-        requester: actor.slug().to_string(),
-        asker_kind: "agent".to_string(),
+        // Who asked, as the destination's person reads it: a person here, or the agent that asked.
+        requester: if actor.is_person() { "a person at the source computer".to_string() } else { actor.slug().to_string() },
+        asker_kind: if actor.is_person() { "person" } else { "agent" }.to_string(),
         operator: operator.clone(),
         contents: journal.contents.clone(),
         source_install: me.instance_id.clone(),
         dest_install: dest.install_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
+        route: crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id)
+            .map(|c| crate::backend::agent_move::signed::RouteRef { harness: target.provider.clone(), route: c.route, model: c.model }),
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.

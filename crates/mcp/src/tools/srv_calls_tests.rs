@@ -1,0 +1,137 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! How each tool that asks srv over HTTP words a failure, call by call: srv refusing, srv
+//! answering something that is not JSON, and no srv at all. An agent reads these words and acts
+//! on them, so they are pinned to the letter here before the calls move to one client, and the
+//! client has to say the same.
+
+use super::test_stub::{no_srv, stub_srv, stub_srv_saying, Fixture, StubSrv};
+use super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Family {
+    Memory,
+    GlobalMemory,
+    Accounts,
+    Presets,
+    History,
+}
+
+/// One call: its tool and arguments, the name its failure carries, the mark between the status
+/// and srv's words, and whether it reads srv's answer when the call went through.
+struct Call {
+    family: Family,
+    tool: &'static str,
+    args: Value,
+    label: &'static str,
+    mark: &'static str,
+    reads_the_answer: bool,
+}
+
+fn calls() -> Vec<Call> {
+    use Family::*;
+    let c = |family, tool, args, label, reads_the_answer| Call { family, tool, args, label, mark: "—", reads_the_answer };
+    vec![
+        c(Memory, "MemoryList", json!({}), "memory/list", true),
+        c(Memory, "MemoryRead", json!({ "filename": "a.md" }), "memory/read", true),
+        c(Memory, "MemoryWrite", json!({ "filename": "a.md", "content": "x" }), "memory/write", false),
+        c(Memory, "MemoryHistory", json!({ "filename": "a.md" }), "memory/history", true),
+        c(Memory, "MemoryDiff", json!({ "from_version_id": "v1", "to_version_id": "v2" }), "memory/diff", true),
+        c(Memory, "MemoryRevert", json!({ "filename": "a.md", "target_version_id": "v1" }), "memory/revert", false),
+        c(GlobalMemory, "GlobalMemoryList", json!({}), "globalmemory/list", true),
+        c(GlobalMemory, "GlobalMemoryRead", json!({ "id": "e" }), "globalmemory/read", true),
+        c(GlobalMemory, "GlobalMemoryWrite", json!({ "name": "N", "content": "C" }), "globalmemory/write", true),
+        c(GlobalMemory, "GlobalMemoryReach", json!({ "id": "e", "reach": "fleet" }), "globalmemory/reach", false),
+        c(GlobalMemory, "GlobalMemoryRemove", json!({ "id": "e" }), "globalmemory/remove", false),
+        c(GlobalMemory, "GlobalMemoryHistory", json!({ "id": "e" }), "globalmemory/history", true),
+        c(GlobalMemory, "GlobalMemoryDiff", json!({ "id": "e", "from_version_id": "a", "to_version_id": "b" }), "globalmemory/diff", true),
+        c(GlobalMemory, "GlobalMemoryRevert", json!({ "id": "e", "version_id": "v" }), "globalmemory/revert", false),
+        c(Accounts, "IdentityAccounts", json!({}), "identity/accounts", true),
+        c(Accounts, "IdentityValidate", json!({ "account_id": "a" }), "identity/validate", true),
+        c(Accounts, "IdentitySwitch", json!({ "account": "a" }), "identity/switch", true),
+        // This one has always had a hyphen where the others have a dash.
+        Call { mark: "-", ..c(Accounts, "IdentityCheckLimits", json!({}), "identity/check-limits", true) },
+        c(Presets, "PresetList", json!({}), "preset/list", true),
+        c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
+        c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
+        c(History, "ListConversations", json!({}), "conversations fetch", true),
+    ]
+}
+
+async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
+    let fx = Fixture::new(srv);
+    let cx = fx.cx();
+    match call.family {
+        Family::Memory => memory::call(call.tool, &call.args, &cx).await,
+        Family::GlobalMemory => global_memory::call(call.tool, &call.args, &cx).await,
+        Family::Accounts => accounts::call(call.tool, &call.args, &cx).await,
+        Family::Presets => presets::call(call.tool, &call.args, &cx).await,
+        Family::History => history::call(call.tool, &call.args, &cx).await,
+    }
+}
+
+/// Srv's refusal: the call's name, the status as HTTP words it, the mark, and srv's body as it
+/// came, whole and untrimmed.
+#[tokio::test]
+async fn a_refusal_from_srv_is_worded_as_it_always_was() {
+    for call in calls() {
+        let srv = stub_srv_saying("403 Forbidden", "  {\"error\": \"FORBIDDEN: not yours\"}\n".to_string());
+        let err = run(&call, &srv).await.expect_err(call.tool).to_string();
+        assert_eq!(err, format!("{} failed: HTTP 403 Forbidden {} {}", call.label, call.mark, "  {\"error\": \"FORBIDDEN: not yours\"}\n"), "{}", call.tool);
+        // One request, to this agent's srv, with the instance key.
+        let heads = srv.heads.lock().unwrap().clone();
+        assert_eq!(heads.len(), 1, "{}", call.tool);
+        assert!(heads[0].contains("\r\nx-authkey: key\r\n"), "{}: {}", call.tool, heads[0]);
+    }
+}
+
+/// An answer that is not JSON: a call that reads the answer says it could not, and a call that
+/// only needs srv's yes goes through.
+#[tokio::test]
+async fn an_answer_that_is_not_json_fails_only_a_call_that_reads_it() {
+    for call in calls() {
+        let srv = stub_srv_saying("200 OK", "not json".to_string());
+        let said = run(&call, &srv).await;
+        if call.reads_the_answer {
+            let err = said.expect_err(call.tool).to_string();
+            assert!(err.starts_with("response parse failed: error decoding response body"), "{}: {err}", call.tool);
+        } else {
+            assert!(said.is_ok(), "{}: {said:?}", call.tool);
+        }
+    }
+}
+
+/// No srv at the address: the plain transport words, not the longer ones other tools use.
+#[tokio::test]
+async fn no_srv_at_all_is_a_failed_request_in_plain_words() {
+    for call in calls() {
+        let err = run(&call, &no_srv()).await.expect_err(call.tool).to_string();
+        assert!(err.starts_with("request failed: error sending request"), "{}: {err}", call.tool);
+        assert!(!err.contains("AgentMux"), "{}: {err}", call.tool);
+    }
+}
+
+/// A JSON string as the refusal's body keeps its quotes, as the other tests of these tools pin.
+#[tokio::test]
+async fn a_refusal_whose_body_is_a_json_string_keeps_its_quotes() {
+    let call = &calls()[0];
+    let err = run(call, &stub_srv("500 Internal Server Error", json!("boom"))).await.unwrap_err().to_string();
+    assert_eq!(err, "memory/list failed: HTTP 500 Internal Server Error — \"boom\"");
+}
+
+/// The two preset calls have no other test: what they ask srv and what they say back.
+#[tokio::test]
+async fn the_preset_calls_ask_what_they_did_and_say_what_srv_said() {
+    for (tool, args, path) in [
+        ("PresetList", json!({}), "/api/v1/agent/preset/list"),
+        ("PresetGet", json!({}), "/api/v1/agent/preset/get?agent_id=tester"),
+        ("PresetGet", json!({ "id": "i", "name": "p" }), "/api/v1/agent/preset/get?agent_id=tester&id=i&name=p"),
+    ] {
+        let srv = stub_srv("200 OK", json!({ "presets": ["a"] }));
+        let fx = Fixture::new(&srv);
+        let said = presets::call(tool, &args, &fx.cx()).await.unwrap();
+        assert_eq!(said, "{\n  \"presets\": [\n    \"a\"\n  ]\n}", "{tool}");
+        assert_eq!(srv.seen.lock().unwrap().clone(), vec![(path.to_string(), Value::Null)], "{tool}");
+    }
+}

@@ -17,7 +17,7 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::agent_lifecycle::{actor_of, refuse, Actor, Refusal};
+use super::agent_lifecycle::{acting, refuse, Actor, Refusal};
 use crate::backend::storage::AgentDefinition;
 use crate::registry::Handover;
 use crate::server::caller::Caller;
@@ -62,7 +62,7 @@ pub(super) fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, a
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     let leads = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() == Some(actor.uid());
-    if target.id != actor.uid() && !leads {
+    if !actor.is_person() && target.id != actor.uid() && !leads {
         return Err(refuse(StatusCode::FORBIDDEN, format!("Agents {action} is for your own agent or one you lead; {} is neither.", target.name)));
     }
     Ok(target)
@@ -146,7 +146,7 @@ fn audit(state: &AppState, actor: &Actor, action: &str, target: &str, ok: bool, 
 }
 
 async fn run(state: AppState, caller: Option<Caller>, action: &'static str, req: HandoverRequest) -> Result<Value, Refusal> {
-    let actor = actor_of(&state, caller.as_ref(), action)?;
+    let actor = acting(&state, caller.as_ref(), action, req.agent.as_deref())?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     let audit_action = if action == "bring_back" { AUDIT_BRING_BACK } else { AUDIT_STATUS };
     // A move that stopped may have been registered at the destination with only its answer lost: the destination is asked to

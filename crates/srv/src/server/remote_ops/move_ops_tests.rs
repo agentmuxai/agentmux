@@ -82,6 +82,7 @@ fn make_offer_of(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &s
         dest_install: dest.instance_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
+        route: None,
     };
     Sent { move_id, signed: SignedOffer::sign(&SOURCE_SEED, &summary).unwrap(), sealer: Sealer::new(key, binding) }
 }
@@ -306,7 +307,7 @@ async fn a_move_whose_request_ended_is_still_ended_when_another_offer_is_filed_b
     let mut other: OfferSummary = serde_json::from_str(&sent.signed.summary).unwrap();
     (other.move_id, other.agent_name) = ("fedcba9876543210fedcba9876543210".to_string(), "Next-mover".to_string());
     let who = Counterpart { source_install: "another-install".into(), requester: second.slug.clone() };
-    super::super::move_consent::ask(&state, &second, &who, &other).await.unwrap();
+    super::super::move_consent::ask(&state, &second, &who, &other, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None).await.unwrap();
 
     let st = status(&state, &first, json!({ "move_id": sent.move_id })).await.unwrap();
     assert_eq!((st["consent"].as_str(), st["state"].as_str()), (Some("refused"), Some("aborted")), "{st}");
@@ -322,7 +323,7 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
     // The offer files attempt 1; attempt 2 then arrives with every word the person was shown unchanged but the attempt.
     offer(&state, &caller, offer_params(&sent)).await.unwrap();
-    super::super::move_consent::ask(&state, &caller, &who, &second).await.unwrap();
+    super::super::move_consent::ask(&state, &caller, &who, &second, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None).await.unwrap();
     let owner = format!("{}{}", crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX, caller.actor());
     let mut asked: Vec<_> = crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().filter(|r| r.facts.get("agent").is_some_and(|a| a == "Attempts-mover")).collect();
     asked.sort_by(|a, b| a.facts["move"].cmp(&b.facts["move"]));
@@ -487,4 +488,22 @@ async fn an_offer_this_computer_cannot_hold_is_refused_with_the_numbers_and_a_ro
     // Room again: the same offer goes through.
     PRETEND.with(|p| *p.borrow_mut() = None);
     assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_paid_route_the_offer_names_is_shown_to_the_person_and_kept_only_when_this_computer_has_it_and_its_key() {
+    use crate::backend::agent_move::signed::RouteRef;
+    use crate::server::app_api::agent_spawn::import::moved::{route_call, RouteCall};
+    let (state, _keep) = with_identity();
+    // No route named: nothing to say.
+    assert_eq!(route_call(&state, None), RouteCall::None);
+    // A route the catalog does not know is dropped, with why.
+    let unknown = RouteRef { harness: "claude".into(), route: "no-such-route".into(), model: "x".into() };
+    let RouteCall::Drop(why) = route_call(&state, Some(&unknown)) else { panic!("an unknown route is dropped") };
+    assert!(why.contains("not available here"), "{why}");
+    // A route of the catalog whose key this computer does not hold is dropped and names the key to add.
+    let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
+    let named = RouteRef { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string() };
+    let RouteCall::Drop(why) = route_call(&state, Some(&named)) else { panic!("a route without its key is dropped") };
+    assert!(why.contains(first.key_label), "the key to add is named: {why}");
 }

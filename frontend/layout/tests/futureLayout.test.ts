@@ -15,7 +15,15 @@ import { pillStandIn } from "@/layout/lib/paneBodyDrop";
 import { applyLayoutAction } from "@/layout/lib/layoutIntentActions";
 import { computeMoveNode } from "@/layout/lib/layoutTree";
 import { walkNodes } from "@/layout/lib/layoutNode";
-import { DropDirection, FlexDirection, LayoutTreeActionType, type LayoutNode } from "@/layout/lib/types";
+import {
+    DropDirection,
+    FlexDirection,
+    LayoutTreeActionType,
+    type LayoutNode,
+    type LayoutTreeMoveNodeAction,
+    type LayoutTreeSetPendingAction,
+} from "@/layout/lib/types";
+import { setTransform } from "@/layout/lib/utils";
 import type { SignalAtom } from "@/util/util";
 
 const rows = new Map<string, SignalAtom<LayoutState>>();
@@ -67,6 +75,19 @@ const TREES: Record<string, () => LayoutNode> = {
             col("c2", 10, leaf("d"), leaf("e")),
             row("r2", 13, leaf("f"), col("c3", 10, leaf("g"), leaf("h")))
         ),
+};
+
+/** A minimized pane: it is shown as a chip. */
+const chip = (id: string): LayoutNode => ({ ...leaf(id), minimized: true }) as LayoutNode;
+
+/** Trees with minimized panes: a dragged chip's ghost comes from the same preview as any pane's. */
+const CHIP_TREES: Record<string, () => LayoutNode> = {
+    "a chip between two panes in a column": () => col("r", 10, leaf("a"), chip("b"), leaf("c")),
+    "a chip between two panes in a row": () => row("r", 10, leaf("a"), chip("b"), leaf("c")),
+    "a pane and two chips in a row": () => row("r", 10, leaf("a"), chip("b"), chip("c")),
+    "two chips stacked beside two panes": () => row("r", 10, leaf("a"), col("col", 10, chip("b"), chip("c")), leaf("d")),
+    "a chip in a nested column and one at the row's end": () =>
+        row("r", 10, leaf("a", 6), col("col", 12, leaf("b"), chip("c"), leaf("d")), chip("e")),
 };
 
 function modelOf(tree: LayoutNode): LayoutModel {
@@ -124,7 +145,7 @@ function drops(tree: LayoutNode) {
 describe("the drop preview is the drop", () => {
     beforeEach(() => rows.clear());
 
-    for (const [name, make] of Object.entries(TREES)) {
+    for (const [name, make] of Object.entries({ ...TREES, ...CHIP_TREES })) {
         it(`${name}: the ghost and every pane's wireframe equal the layout after the drop`, () => {
             const cases = drops(make());
             expect(cases.length).toBeGreaterThan(6);
@@ -156,6 +177,35 @@ describe("the drop preview is the drop", () => {
             expect(wrong).toEqual([]);
         });
     }
+});
+
+describe("the ghost is the preview's rect of the moved pane, for every drop", () => {
+    beforeEach(() => rows.clear());
+
+    for (const [name, make] of Object.entries({ ...TREES, ...CHIP_TREES })) {
+        it(`${name}: a staged drop shows the ghost where the preview puts the pane`, () => {
+            const wrong: string[] = [];
+            for (const { name: zone, dragged, action } of drops(make())) {
+                const model = modelOf(make());
+                const rect = futureLayoutOf(model, action!)?.rects[dragged];
+                model.treeReducer({ type: LayoutTreeActionType.SetPendingAction, action } as LayoutTreeSetPendingAction);
+                const ghost = model.placeholderTransform();
+                if (!rect || !ghost || JSON.stringify(ghost) !== JSON.stringify(setTransform(rect))) wrong.push(zone);
+                model.dispose();
+            }
+            expect(wrong).toEqual([]);
+        });
+    }
+
+    it("is not shown for a drop the preview cannot be computed for", () => {
+        const model = modelOf(TREES["a pane beside a stack of two"]());
+        // A move that names no pane: nothing to lay out. It used to get half of the pane before its place.
+        const action = { type: LayoutTreeActionType.Move, parentId: "r", index: 1 } as LayoutTreeMoveNodeAction;
+        model.treeReducer({ type: LayoutTreeActionType.SetPendingAction, action } as LayoutTreeSetPendingAction);
+        expect(model.futureLayout()).toBeUndefined();
+        expect(model.placeholderTransform()).toBeUndefined();
+        model.dispose();
+    });
 });
 
 /**

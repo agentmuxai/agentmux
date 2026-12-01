@@ -352,6 +352,8 @@ const HALF_SIZE = 1.5 * DefaultNodeSize;
  * - one row of columns, or one pane: the band is above (or below) the rest, which becomes the rest of a new column;
  * - across the middle of a row of columns: its first half above the band, the others below it.
  * Nothing changes where the rest is one pane and the band is asked for the middle. The pane's own place closes.
+ * A column down the left or right side is the same turned: one more column of a row of columns, first or last; else the
+ * rest (a column of rows, or one pane) is wrapped in a new row beside it.
  * The middle of a column is after half of its rows, rounded up.
  * srv applies the same (`move_to_edge`, crates/srv-core/src/backend/layout/intent.rs).
  */
@@ -378,8 +380,15 @@ export function moveToEdge(layoutState: LayoutTreeState, action: LayoutTreeMoveT
     while (rest.children?.length === 1 && rest.children[0].children?.length) rest = rest.children[0];
     node.size = BAND_SIZE;
     const inColumn = rest.flexDirection === FlexDirection.Column && !!rest.children?.length;
+    const inRow = rest.flexDirection === FlexDirection.Row && !!rest.children?.length;
     let placed: LayoutNode;
-    if (inColumn && edge !== "middle") {
+    if ((edge === "left" || edge === "right") && inRow) {
+        addChildAt(rest, edge === "left" ? 0 : rest.children.length, node);
+        placed = rest;
+    } else if (edge === "left" || edge === "right") {
+        rest.size = BESIDE_BAND_SIZE;
+        placed = newLayoutNode(FlexDirection.Row, DefaultNodeSize, edge === "left" ? [node, rest] : [rest, node]);
+    } else if (inColumn && edge !== "middle") {
         addChildAt(rest, edge === "top" ? 0 : rest.children.length, node);
         placed = rest;
     } else if (inColumn) {

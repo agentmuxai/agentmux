@@ -244,21 +244,11 @@ function removeCatchUp(run: CatchUp): void {
     if (clockFrame !== undefined) cancelAnimationFrame(clockFrame);
     clockFrame = undefined;
     round = null;
-    const held = [...afterDrag];
-    afterDrag.clear();
-    for (const cb of held) cb();
 }
 
 /** Whether a splitter drag is on in this window: for what only needs to keep up with the page while none is. */
 export function splitterDragActive(): boolean {
     return catchUps.size > 0;
-}
-
-const afterDrag = new Set<() => void>();
-/** Runs `cb` once, when the splitter drag that is on ends (at once when none is): for work a drag held back. */
-export function afterSplitterDrag(cb: () => void): void {
-    if (catchUps.size === 0) return cb();
-    afterDrag.add(cb);
 }
 
 // A pane's body size is kept up to date by a ResizeObserver, so a drag never has to ask the page for a layout (reading
@@ -294,6 +284,11 @@ function bodySize(el: HTMLElement): BodyHold | null {
 
 const sameHold = (a: BodyHold | null, b: BodyHold | null): boolean =>
     a === b || (a !== null && b !== null && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1);
+
+/** Whether a splitter drag is changing this pane's size now: the layout is dragging, and the pane is one it holds. */
+export function paneHeldByDrag(nodeModel: { isSplitterDragging?: Accessor<boolean>; isSplitterHeld?: Accessor<boolean> }): boolean {
+    return (nodeModel.isSplitterDragging?.() ?? false) && (nodeModel.isSplitterHeld?.() ?? true);
+}
 
 /**
  * The size this pane's body holds, or null: measured when a splitter drag begins, kept while the drag goes on

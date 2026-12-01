@@ -15,6 +15,7 @@ import { isWindows } from "@/util/platformutil";
 import { monitorForElements, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { clearCrossTabDrop, getLayoutModelForTabById } from "@/layout/index";
 import { tabItemType, tileItemType } from "@/app/drag/drag-types";
+import { dragRect } from "@/app/drag/drag-rects";
 import { onSessionEnded, session } from "@/app/drag/drag-session";
 import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
@@ -26,7 +27,7 @@ import { WorkspaceService } from "../store/services";
 import {
     insertionPoint,
     setInsertionPoint,
-    setBouncingTabId,
+    markTabLanded,
     computeInsertionPoint,
     InsertionPoint,
     dragActivatedTabIds,
@@ -114,7 +115,7 @@ export function useTabDragAndDrop(
         if (isWindows()) {
             const onTearOffDragOver = (e: DragEvent) => {
                 if (draggedWindowTabId() == null) return; // not a tab drag
-                const rect = tabBarScrollRef()?.getBoundingClientRect();
+                const rect = dragRect(tabBarScrollRef());
                 const overStrip =
                     rect != null &&
                     e.clientX >= rect.left && e.clientX <= rect.right &&
@@ -264,8 +265,7 @@ export function useTabDragAndDrop(
                     executeReorder(ip, draggedTabId, tabs, wsId);
 
                     // Trigger bounce on the dragged tab at its new position
-                    setBouncingTabId(draggedTabId);
-                    setTimeout(() => setBouncingTabId(null), 400);
+                    markTabLanded(draggedTabId);
 
                     Logger.info("dnd", "tab drop", {
                         draggedTabId,

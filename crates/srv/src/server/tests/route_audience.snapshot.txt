@@ -317,6 +317,7 @@
 /api/v1/ui/browser/request	everyone	open
 /api/v1/ui/browser/request_bypass	everyone	open
 /api/v1/ui/browser/retake	everyone	open
+/api/v1/ui/browser/scroll	everyone	open
 /api/v1/ui/browser/set_files	everyone	open
 /api/v1/ui/browser/show	everyone	open
 /api/v1/ui/browser/signin	everyone	open

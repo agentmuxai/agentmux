@@ -1,9 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
+    insertionPoint,
+    setInsertionPoint,
+    bouncingTabId,
+    markTabLanded,
     computeInsertionPoint,
+    gapGlideMs,
     insertionPointToIndex,
     tabWrapperRefs,
     startWindowTabDrag,
@@ -14,6 +19,9 @@ import {
     TEAR_PAST_PX,
 } from "./tabbar-dnd";
 import { beginDrag, endDrag, session } from "@/app/drag/drag-session";
+import { MEASURE_FADE, measureTask } from "@/app/element/measure-scheduler";
+import { LANDING_BOUNCE_MS } from "@/app/element/pane-tab-landing";
+import { setAnimationSettings } from "@/app/motion/motion";
 
 // Tests use fake HTMLDivElements with mocked getBoundingClientRect.
 
@@ -244,5 +252,232 @@ describe("window-tab drag session", () => {
         startWindowTabDrag("tab-a", "ws-1", true);
         beginDrag("tile", { nodeId: "n1" });
         expect(draggedWindowTabId()).toBeNull();
+    });
+});
+
+// ── the tab rects of a drag ───────────────────────────────────────────────────
+//
+// A window-tab drag asks for the insertion point on every pointer move, and each ask read every tab's rect.
+// The rects are kept for the drag (app/drag/drag-rects.ts) and read again only when the strip's layout may
+// have changed.
+
+describe("the tab rects of a window-tab drag", () => {
+    let reads = 0;
+    /** A tab at `left`, `width` wide, that counts how often its rect is read; `move` puts it elsewhere. */
+    function countedTab(id: string, left: number, width: number) {
+        const at = { left };
+        const el = document.createElement("div");
+        el.getBoundingClientRect = () => {
+            reads++;
+            return { left: at.left, width, right: at.left + width, top: 0, bottom: 30, height: 30, x: at.left, y: 0, toJSON: () => {} };
+        };
+        tabWrapperRefs.set(id, el);
+        return { move: (to: number) => void (at.left = to) };
+    }
+    /** `n` pointer moves across the strip. */
+    const moves = (n: number) => {
+        for (let i = 0; i < n; i++) computeInsertionPoint(10 + i * 3);
+    };
+
+    beforeEach(() => {
+        reads = 0;
+        tabWrapperRefs.clear();
+        setInsertionPoint(null);
+    });
+    afterEach(() => {
+        endDrag("cancel");
+        tabWrapperRefs.clear();
+        setInsertionPoint(null);
+        vi.useRealTimers();
+        setAnimationSettings({});
+    });
+
+    test("are read once for the drag, however many pointer moves ask", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        countedTab("c", 200, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(50);
+        expect(reads).toBe(3);
+    });
+
+    test("give the same insertion points as fresh reads do", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        const fresh = [20, 60, 120, 180, 260].map((x) => computeInsertionPoint(x));
+        beginDrag("window-tab", { tabId: "dragged" });
+        expect([20, 60, 120, 180, 260].map((x) => computeInsertionPoint(x))).toEqual(fresh);
+    });
+
+    test("are read every time when no drag is in progress, and again after a drag has ended", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        moves(5);
+        expect(reads).toBe(10);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(5);
+        expect(reads).toBe(12);
+        endDrag("drop");
+        moves(1);
+        expect(reads).toBe(14);
+    });
+
+    test("are read again when the strip scrolls or the window is resized", () => {
+        const a = countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        expect(computeInsertionPoint(60)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        // The strip scrolled: the tabs are elsewhere now.
+        a.move(80);
+        document.dispatchEvent(new Event("scroll"));
+        expect(reads).toBe(2);
+        computeInsertionPoint(60);
+        expect(reads).toBe(4);
+        window.dispatchEvent(new Event("resize"));
+        computeInsertionPoint(60);
+        expect(reads).toBe(6);
+    });
+
+    test("are read on every move while a new insertion point glides its gap open, and kept once it is open", () => {
+        vi.useFakeTimers();
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        // The first place: its gap opens, and the tabs move for as long as it glides.
+        setInsertionPoint(computeInsertionPoint(20));
+        expect(reads).toBe(2);
+        setInsertionPoint(computeInsertionPoint(25));
+        setInsertionPoint(computeInsertionPoint(30));
+        expect(reads).toBe(6);
+        vi.advanceTimersByTime(gapGlideMs() - 1);
+        setInsertionPoint(computeInsertionPoint(31));
+        expect(reads).toBe(8);
+        // The gap is open: the tabs are read where they came to rest, and kept. The same place, a new object each move.
+        vi.advanceTimersByTime(1);
+        setInsertionPoint(computeInsertionPoint(35));
+        setInsertionPoint(computeInsertionPoint(40));
+        expect(reads).toBe(10);
+        // Past the first tab's centre: the gap opens elsewhere, and glides again.
+        setInsertionPoint(computeInsertionPoint(60));
+        expect(insertionPoint()).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        expect(reads).toBe(10);
+        computeInsertionPoint(61);
+        computeInsertionPoint(61);
+        expect(reads).toBe(14);
+        vi.advanceTimersByTime(gapGlideMs());
+        computeInsertionPoint(61);
+        computeInsertionPoint(61);
+        expect(reads).toBe(16);
+        // No place at all: the gap closes, and the tabs glide back.
+        setInsertionPoint(null);
+        computeInsertionPoint(61);
+        computeInsertionPoint(61);
+        expect(reads).toBe(20);
+    });
+
+    test("give the place the tabs at rest give, not the place they had part of the way through the glide", () => {
+        vi.useFakeTimers();
+        countedTab("a", 0, 100);
+        const b = countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        // The gap opens before "a", and "b" glides to the right of where it was.
+        setInsertionPoint(computeInsertionPoint(20));
+        b.move(104);
+        // A pointer move part of the way: "b" is centred on 154.
+        expect(computeInsertionPoint(156)).toEqual({ beforeTabId: "b", afterTabId: null });
+        b.move(124);
+        vi.advanceTimersByTime(gapGlideMs());
+        // At rest it is centred on 174, so the same pointer is before it.
+        expect(computeInsertionPoint(156)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        expect(computeInsertionPoint(160)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+    });
+
+    test("wait for the glide as long as it takes at the window's Animations setting", () => {
+        vi.useFakeTimers();
+        const base = gapGlideMs();
+        setAnimationSettings({ "animation:preset": "slow" });
+        expect(gapGlideMs()).toBeGreaterThan(base);
+        countedTab("a", 0, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        setInsertionPoint(computeInsertionPoint(20));
+        expect(reads).toBe(1);
+        vi.advanceTimersByTime(base);
+        moves(2);
+        expect(reads).toBe(3);
+        vi.advanceTimersByTime(gapGlideMs() - base);
+        moves(3);
+        expect(reads).toBe(4);
+    });
+
+    test("are read again after a look at the layout has run: a tab came, went or changed its width", async () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(3);
+        expect(reads).toBe(2);
+        const look = measureTask(MEASURE_FADE, () => {});
+        look.request();
+        await new Promise((r) => requestAnimationFrame(r));
+        moves(3);
+        expect(reads).toBe(4);
+    });
+});
+
+// ── markTabLanded ─────────────────────────────────────────────────────────────
+//
+// The tab that just landed is marked (and bounces) for as long as the bounce lasts at this window's Animations
+// setting, as a pane tab is. It was 400 ms whatever the setting said.
+
+describe("markTabLanded", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+        setAnimationSettings({});
+    });
+
+    test("marks the tab for the bounce's designed time at the default setting", () => {
+        markTabLanded("t1");
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 1);
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("follows the Animations setting: half the time at Quick, half as long again at Slow", () => {
+        setAnimationSettings({ "animation:preset": "quick" });
+        markTabLanded("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS / 2 - 1);
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+
+        setAnimationSettings({ "animation:preset": "slow" });
+        markTabLanded("t2");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS * 1.5 - 1);
+        expect(bouncingTabId()).toBe("t2");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("is over at once with animations off", () => {
+        setAnimationSettings({ "animation:preset": "off" });
+        markTabLanded("t1");
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(0);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("a second landing starts the time again: the first one's end does not cut it short", () => {
+        markTabLanded("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 100);
+        markTabLanded("t2");
+        vi.advanceTimersByTime(100);
+        expect(bouncingTabId()).toBe("t2");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 100);
+        expect(bouncingTabId()).toBeNull();
     });
 });

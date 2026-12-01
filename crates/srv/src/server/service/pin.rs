@@ -8,7 +8,7 @@
 //! pane back where it was.
 
 use agentmux_common::ipc::{Command, Event};
-use agentmux_common::PinEdge;
+use agentmux_common::{LayoutEdge, PinEdge};
 
 use crate::backend::obj::*;
 use crate::backend::service::{self, WebCallType, WebReturnType};
@@ -60,6 +60,26 @@ pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id:
     let root = s.tabs.get(ws.pin_shelf_tab_id.as_deref()?)?.rootnode.as_ref()?;
     let members = crate::backend::layout::leaf_members(crate::backend::layout::find_leaf_containing_block(root, block_id)?.data.as_ref()?);
     ws.pins.iter().find(|p| members.contains(&p.block_id)).cloned()
+}
+
+/// A pane that is about to float is never pinned (spec 6 h): when `block_id` is in its workspace's pin shelf, unpin it
+/// into the tab that is showing, whole, and answer that tab: the float is torn off from there, as of any docked pane.
+/// Any other block answers `source_tab_id`, the tab it was asked to float from.
+pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, block_id: &str, source_tab_id: String) -> Result<String, String> {
+    let showing = {
+        let s = state.srv_state.lock().await;
+        let Some(ws) = s.workspaces.get(workspace_id) else { return Ok(source_tab_id) };
+        let on_shelf = ws.pin_shelf_tab_id.as_deref().is_some_and(|shelf| s.blocks.get(block_id).is_some_and(|b| b.tab_id == shelf));
+        if !on_shelf || pin_holding(&s, workspace_id, block_id).is_none() {
+            return Ok(source_tab_id);
+        }
+        ws.active_tab_id.clone().unwrap_or_default()
+    };
+    if showing.is_empty() {
+        return Err("Open a tab before floating a pinned pane.".into());
+    }
+    unpin_block(state, workspace_id, block_id, &showing).await?;
+    Ok(showing)
 }
 
 /// The rest of a stack, in order, as tabs of the pane `stack[0]` that is already in `tab_id`'s layout; `active` shows.
@@ -204,7 +224,19 @@ pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: 
             }
         }
         super::layout_intents::place_block(state, dst_tab_id, &stack[0], Placement::Append { focused: true }).await?;
-        stack_into_tab(state, dst_tab_id, &stack, &active).await
+        stack_into_tab(state, dst_tab_id, &stack, &active).await?;
+        // Back on the edge it was pinned to, as a band the length of that edge (spec 5.4). A tab with no other pane
+        // refuses (the pane is the whole tab), which is already where it should be.
+        if let Some(pin) = &pin {
+            let edge = match pin.edge {
+                PinEdge::Left => LayoutEdge::Left,
+                PinEdge::Right => LayoutEdge::Right,
+                PinEdge::Top => LayoutEdge::Top,
+                PinEdge::Bottom => LayoutEdge::Bottom,
+            };
+            super::layout_intents::move_block_to_edge(state, dst_tab_id, &stack[0], edge).await?;
+        }
+        Ok::<(), String>(())
     }
     .await;
     if let Err(e) = step {
@@ -424,6 +456,37 @@ mod tests {
         let s = state.srv_state.lock().await;
         assert!(s.workspaces[&ws].pins.is_empty());
         assert!(back.iter().all(|b| s.blocks[b].tab_id == tabs[3]));
+    }
+
+    /// Unpinned, a pane goes back to the edge it was pinned to, not to the first free slot.
+    #[tokio::test]
+    async fn an_unpinned_pane_returns_to_the_edge_it_was_pinned_to() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap();
+        unpin_block(&state, &ws, &blocks[0], &tabs[1]).await.unwrap();
+        assert_eq!(leaf_blocks(&state, &tabs[1]).await, vec![blocks[0].clone(), blocks[1].clone()], "on the left, before the pane that was there");
+
+        pin_block(&state, &ws, &blocks[0], &tabs[1], PinEdge::Right, 0.3).await.unwrap();
+        unpin_block(&state, &ws, &blocks[0], &tabs[1]).await.unwrap();
+        assert_eq!(leaf_blocks(&state, &tabs[1]).await, vec![blocks[1].clone(), blocks[0].clone()], "on the right, after it");
+    }
+
+    /// A pinned pane that floats is unpinned first, into the tab that is showing; any other pane is left alone.
+    #[tokio::test]
+    async fn a_pinned_pane_is_unpinned_into_the_showing_tab_before_it_floats() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        assert_eq!(unpin_before_float(&state, &ws, &blocks[1], tabs[1].clone()).await.unwrap(), tabs[1], "a docked pane is not touched");
+
+        pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap();
+        let showing = state.srv_state.lock().await.workspaces[&ws].active_tab_id.clone().expect("a tab is showing");
+        let came_to = unpin_before_float(&state, &ws, &blocks[0], "the shelf".into()).await.unwrap();
+        assert_eq!(came_to, showing);
+        assert!(leaf_blocks(&state, &showing).await.contains(&blocks[0]), "it is a pane of the showing tab");
+        let s = state.srv_state.lock().await;
+        assert!(s.workspaces[&ws].pins.is_empty(), "the pin is gone");
+        assert_eq!(s.blocks[&blocks[0]].tab_id, showing);
     }
 
     #[tokio::test]
