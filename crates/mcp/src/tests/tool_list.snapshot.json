@@ -2119,7 +2119,8 @@
             "export",
             "import",
             "bring_back",
-            "move_status"
+            "move_status",
+            "move"
           ],
           "type": "string"
         },
@@ -2224,7 +2225,7 @@
           "type": "string"
         },
         "dry_run": {
-          "description": "import: read and check the archive, say what would be made, and make nothing",
+          "description": "import: read and check the archive, say what would be made, and make nothing. move: ask the destination and say what would be sent; stop there",
           "type": "boolean"
         },
         "effort": {
@@ -2287,7 +2288,7 @@
           "type": "string"
         },
         "host": {
-          "description": "list, status: a LAN peer's name, or all for this machine and every peer. start, open, stop, set_seat, rename, update (model and effort), env_get, env_set: another machine, by the name Agents list shows, to run it there instead of here; agent (or seats) then names agents on that machine. An open there goes in a tab of its own named for you, made if missing, without focus: it never uses the person's tab, and tab_id, focus and split settings are not used. Named on each call, never remembered; it must be a LAN peer that has pinned your key and whose install this machine trusts. The answer says which machine gave it; a stop of an agent there still waits for its user's keep-running window. Absent means this machine; the other actions refuse it.",
+          "description": "move: the computer to move the agent to, by the name Agents list shows (srv asks that computer; nothing runs there as a result of host alone). list, status: a LAN peer's name, or all for this machine and every peer. start, open, stop, set_seat, rename, update (model and effort), env_get, env_set: another machine, by the name Agents list shows, to run it there instead of here; agent (or seats) then names agents on that machine. An open there goes in a tab of its own named for you, made if missing, without focus: it never uses the person's tab, and tab_id, focus and split settings are not used. Named on each call, never remembered; it must be a LAN peer that has pinned your key and whose install this machine trusts. The answer says which machine gave it; a stop of an agent there still waits for its user's keep-running window. Absent means this machine; the other actions refuse it.",
           "type": "string"
         },
         "host_agent": {
@@ -2418,6 +2419,10 @@
         },
         "restart_on_crash": {
           "description": "update: start it again when it crashes",
+          "type": "boolean"
+        },
+        "resume": {
+          "description": "move: continue a move that stopped after the agent was handed over, as a new attempt",
           "type": "boolean"
         },
         "role": {
