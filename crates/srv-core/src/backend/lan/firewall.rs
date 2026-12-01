@@ -966,8 +966,8 @@ mod tests {
 
     #[test]
     fn a_rule_that_names_the_web_and_ws_ports_but_not_the_viewer_port_is_not_enough() {
-        // Found on Area54, 2026-12-01: the viewer listened on a LAN address, no rule named its port, and the other
-        // machine's connect was dropped while the firewall check said everything was fine.
+        // The viewer listens on a LAN address, no rule names its port, and a paired computer's connect is dropped
+        // while the check says everything is fine.
         let tcp = FwRule { proto: Proto::Tcp, local_ports: PortSpec::parse("29700-29701"), ..rule("t") };
         let udp = FwRule { proto: Proto::Udp, local_ports: PortSpec::parse("5353,29700,47891"), ..rule("u") };
         let rules = vec![tcp, udp];
