@@ -32,7 +32,7 @@
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { onCleanup } from "solid-js";
 import { scrollTranscriptBy } from "../scroll/one-way-flow";
-import { planPanelWheel } from "./panel-wheel";
+import { canMove, hasRoom, planPanelWheel } from "./panel-wheel";
 
 /** A continuous gesture (trackpad, high-res wheel) at the edge is absorbed
  *  until this long passes between two of its events: momentum arrives every
@@ -250,10 +250,9 @@ export function attachScrollHandoff(el: HTMLElement, opts: ScrollHandoffOptions 
         if (!pane) return;
         watchPane(pane);
         const dir = e.deltaY < 0 ? -1 : 1;
-        // 1 px slack: fractional layout at non-100% zoom leaves a true bottom
-        // a hair short of scrollHeight.
-        const overflows = el.scrollHeight - el.clientHeight > 1;
-        const atEdge = dir < 0 ? el.scrollTop <= 0 : el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+        // The panel's own readings of "overflows" and "at its edge" (panel-wheel.ts), slack included.
+        const overflows = hasRoom(el, "y");
+        const atEdge = !canMove(el, "y", dir);
         const { state, action } = nextSkid(skids.get(pane) ?? SKID_IDLE, {
             box: el,
             dir,
