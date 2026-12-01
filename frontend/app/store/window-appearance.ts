@@ -28,6 +28,12 @@ export function themeFor(windowMeta: Meta, settings: Meta): string {
     return typeof dflt === "string" && dflt ? dflt : "default";
 }
 
+/** Whether a window has a theme of its own (its `window:theme`), which wins over the channel default. */
+export function hasOwnTheme(windowMeta: Meta): boolean {
+    const own = windowMeta?.["window:theme"];
+    return typeof own === "string" && own !== "";
+}
+
 /**
  * A window's opacity: its own, else the channel default. The default is what
  * every window showed before windows had their own: `window:opacity` (0.8
@@ -54,6 +60,9 @@ function getMemos(): { theme: () => string; opacity: () => number } {
 
 /** The theme this window resolves to. Reactive. */
 export const currentWindowTheme = (): string => getMemos().theme();
+
+/** Whether this window has a theme of its own, rather than the default. Reactive. */
+export const windowHasOwnTheme = (): boolean => hasOwnTheme(muxWindow()?.meta);
 
 /** The opacity this window resolves to (its committed value, not a drag in progress). Reactive. */
 export const currentWindowOpacity = (): number => getMemos().opacity();
