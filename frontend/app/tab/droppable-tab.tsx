@@ -11,7 +11,7 @@ import type { JSX } from "solid-js";
 import clsx from "clsx";
 import { Tab } from "./tab";
 import { usePulseWhen } from "@/app/motion/solid";
-import { paneTabItemType, tabItemType, tileItemType } from "@/app/drag/drag-types";
+import { multiIdsOf, paneTabItemType, tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { windowTabDragData } from "@/app/drag/foreign-drop";
 import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import {
@@ -50,8 +50,7 @@ function tileMove(payload: { sourceTabId?: string; node: { data?: TabLayoutData 
 /** What dropping a pane-tab pill takes: just that tab, or the picked tabs together. */
 function pillMove(data: Record<string | symbol, unknown>) {
     const blockId = typeof data.blockId === "string" ? data.blockId : "";
-    const picked = Array.isArray(data.blockIds) ? (data.blockIds as unknown[]).filter((id): id is string => typeof id === "string") : [];
-    const blockIds = picked.length > 1 ? picked : blockId ? [blockId] : [];
+    const blockIds = multiIdsOf(data) ?? (blockId ? [blockId] : []);
     const sourceTabId = typeof data.sourceTabId === "string" ? data.sourceTabId : "";
     if (!sourceTabId || blockIds.length === 0) return null;
     return { sourceTabId, blockIds, activeBlockId: blockIds.includes(blockId) ? blockId : blockIds[0] };
