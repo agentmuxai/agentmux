@@ -1,7 +1,7 @@
 # SPEC: LAN that works on a fresh install, with no manual firewall steps
 
 **Date:** 2026-10-01
-**Status:** active — partly built: the read-only detection (B1) and the viewer port in the check are in; the elevated helper `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall` (4.1), the installer's "Allow LAN access" task and its uninstall step (4.5) are built in the change that adds this line; not built: the first-enable request and the listener gating (4.2), Public-network consent (4.4), the Settings verdict. Nothing has run the helper yet. Replaces the "keep LAN off to avoid the prompt" stance of [`windows-firewall-fix.md`](windows-firewall-fix.md), which is now marked historical; the opt-in default itself is unchanged.
+**Status:** active — shipped: the read-only detection (B1, #4151), the viewer port in the check (#8802), the elevated helper `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall` (4.1) with the installer's "Allow LAN access" task and its uninstall step (4.5) (#8804, never run yet); remains: the first-enable request and the listener gating (4.2), Public-network consent (4.4), the verdict and button in Settings.
 **Author:** AgentX (narko), at the owner's request
 **Affects:** [`crates/srv/src/backend/lan/listeners.rs`](../../crates/srv/src/backend/lan/listeners.rs), `lan_discovery.rs`, [`crates/srv/src/bootstrap/network.rs`](../../crates/srv/src/bootstrap/network.rs), the status-bar LAN indicator and HostPopover, [`packaging/windows/agentmux.iss`](../../packaging/windows/agentmux.iss).
 
