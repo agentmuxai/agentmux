@@ -38,6 +38,7 @@ export interface FileTreeProps {
 }
 
 export type FileTreeState = {
+    rows: Accessor<TreeRow[]>;
     tabStop: Accessor<string | null>;
     setTreeRef: (el: HTMLDivElement) => void;
     registerRow: (path: string, el: HTMLElement, mounted: boolean) => void;
@@ -136,6 +137,7 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
     };
 
     return {
+        rows,
         tabStop,
         setTreeRef: (el) => {
             treeRef = el;
