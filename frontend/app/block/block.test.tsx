@@ -24,6 +24,7 @@ import { PANE_REVEAL_BOUND_MS } from "@/app/store/pane-readiness";
 import type { NodeModel } from "@/layout/index";
 import { registerPaneTab, type PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { useModalLayer } from "@/element/modal-layer";
+import { deferToAfterPaint } from "@/layout/lib/controls/controlPath";
 
 const blockMetaSignals = new Map<string, ReturnType<typeof createSignal<{ meta?: { view?: string } }>>>();
 function setBlockView(blockId: string, view: string | undefined) {
@@ -293,6 +294,22 @@ describe("Block — a ViewModel's own reactive state outlives meta changes", () 
         expect(memoVmDisposals).toEqual([]);
         unmount();
         expect(memoVmDisposals).toEqual(["m2"]);
+    });
+
+    it("the pane unmounts in the click and its ViewModel is disposed after the frame, one to a task", async () => {
+        vi.useFakeTimers();
+        try {
+            setMeta("m3", { view: "memo", plot: "CPU" });
+            const Block = await loadBlock();
+            const { unmount } = render(() => <Block nodeModel={makeNodeModel({ blockId: "m3" })} preview={false} />);
+            expect(memoVmDisposals).toEqual([]);
+            deferToAfterPaint(() => unmount());
+            expect(memoVmDisposals).toEqual([]); // gone from the screen, teardown not yet run
+            await vi.advanceTimersByTimeAsync(300);
+            expect(memoVmDisposals).toEqual(["m3"]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 
