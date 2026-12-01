@@ -38,6 +38,15 @@ fn the_actor_is_user_at_computer_and_a_name_with_its_kind_otherwise() {
 }
 
 #[test]
+fn a_computers_person_is_kept_tidy_since_it_is_stored_beside_the_message() {
+    let laptop = device("d1", "laptop", DeviceKind::Computer);
+    assert_eq!(ViewerActor::of(&laptop, Some(" al\u{1}ice\n ")).user.as_deref(), Some("alice"));
+    let long = "x".repeat(64 * 1024);
+    assert_eq!(ViewerActor::of(&laptop, Some(&long)).user.map(|u| u.chars().count()), Some(MAX_NAME));
+    assert_eq!(ViewerActor::of(&laptop, Some("\u{7}")).user, None);
+}
+
+#[test]
 fn no_name_reads_as_an_agent_the_operator_or_the_person() {
     for name in ["agent:korp", "operator", "you", "unproven", "korp"] {
         let label = ViewerActor::of(&device("d", name, DeviceKind::Computer), None).label();

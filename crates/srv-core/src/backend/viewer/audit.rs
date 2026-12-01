@@ -58,18 +58,24 @@ pub struct ViewerActor {
     pub user: Option<String>,
 }
 
+/// `text` without control characters, trimmed, at most [`MAX_NAME`] characters.
+fn tidy(text: &str) -> String {
+    let kept: String = text.chars().filter(|c| !c.is_control()).collect();
+    kept.trim().chars().take(MAX_NAME).collect::<String>().trim_end().to_string()
+}
+
+/// A name part of a row's actor: [`tidy`], with a `:` shown as `-`.
 fn clean(text: &str) -> String {
-    let kept: String = text.chars().filter(|c| !c.is_control()).map(|c| if c == ':' { '-' } else { c }).collect();
-    let kept = kept.trim();
-    let kept: String = kept.chars().take(MAX_NAME).collect();
+    let kept = tidy(text).replace(':', "-");
     if kept.is_empty() { "unnamed".to_string() } else { kept }
 }
 
 impl ViewerActor {
-    /// `device`, with the person its request named (`user`), kept only for a computer.
+    /// `device`, with the person its request named (`user`), kept only for a computer, tidied (it is stored beside
+    /// the message too, `amx.user`).
     pub fn of(device: &ViewerDevice, user: Option<&str>) -> Self {
-        let user = user.filter(|_| device.kind == DeviceKind::Computer).map(str::trim).filter(|u| !u.is_empty());
-        Self { device_id: device.device_id.clone(), name: device.device_name.clone(), kind: device.kind, user: user.map(str::to_string) }
+        let user = user.filter(|_| device.kind == DeviceKind::Computer).map(tidy).filter(|u| !u.is_empty());
+        Self { device_id: device.device_id.clone(), name: device.device_name.clone(), kind: device.kind, user }
     }
 
     /// The row's actor: `<user>@<computer>`, `<name> (computer)` or `<name> (phone)`.
@@ -106,6 +112,23 @@ pub fn record(actor: &ViewerActor, act: &str, agent: &str, proof: Proof, detail:
         refused,
         "",
         Some(&reason),
+    );
+}
+
+/// A device answered the code this computer shows with a wrong one. Nothing about it is proven: its name and kind
+/// are its own words.
+pub fn wrong_pairing_code(name: &str, kind: DeviceKind) {
+    let label = format!("{} ({})", clean(name), kind.as_str());
+    let reason = "an unpaired device answered the pairing code shown on this computer with a wrong one; its name and kind are its own words";
+    crate::backend::reactive::get_global_handler().log_fleet_action_audit(
+        Some(&label),
+        "",
+        "",
+        "viewer.pair",
+        false,
+        Some("a wrong pairing code"),
+        "",
+        Some(reason),
     );
 }
 

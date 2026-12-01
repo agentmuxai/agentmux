@@ -97,7 +97,7 @@ pub struct FeedLease {
     device_id: String,
     id: u64,
     pub token: CancellationToken,
-    /// Run once when the feed closes (its Audit row, `audit::FeedAudit`).
+    /// Run once when the feed closes (its Audit row, set by `audit::feed_opened`).
     on_close: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
 

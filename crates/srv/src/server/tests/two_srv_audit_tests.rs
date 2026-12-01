@@ -75,19 +75,30 @@ async fn the_host_records_a_computers_pairing_feed_and_sends_by_name_and_never_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_wrong_pairing_code_is_recorded_under_the_name_it_gave() {
+async fn a_wrong_code_is_recorded_only_while_a_code_is_shown_under_the_name_it_gave() {
     let host = start_host();
-    let body = serde_json::json!({ "code": "000000", "device_name": "audit-wrong-code" }).to_string();
+    // No pairing under way: a guess at the route is refused and not recorded, so a peer can't fill the Audit.
+    assert_eq!(present(&host, "AAAAAAAAAA", "audit-wrong-code").await, StatusCode::UNAUTHORIZED);
+    assert!(rows_about("audit-wrong-code").is_empty());
+
+    let _shown = host.new_pairing_code();
+    assert_eq!(present(&host, "AAAAAAAAAA", "audit-wrong-code").await, StatusCode::UNAUTHORIZED);
+    let rows = rows_about("audit-wrong-code");
+    assert_eq!(acts(&rows), [("viewer.pair".to_string(), false)]);
+    assert_eq!(rows[0].source_agent.as_deref(), Some("audit-wrong-code (phone)"));
+    assert_eq!(rows[0].error_message.as_deref(), Some("a wrong pairing code"));
+    let reason = rows[0].reason.as_deref().unwrap();
+    assert!(reason.contains("unpaired device") && !reason.contains("paired phone"), "{reason}");
+}
+
+/// Presents `code` under the name `device_name` to `host`'s pair route.
+async fn present(host: &super::two_srv::Host, code: &str, device_name: &str) -> StatusCode {
+    let body = serde_json::json!({ "code": code, "device_name": device_name }).to_string();
     let req = Request::builder()
         .method(Method::POST)
         .uri("/agentmux/viewer/pair")
         .header("Content-Type", "application/json")
         .body(Body::from(body))
         .unwrap();
-    let resp = crate::server::http_viewer::build_viewer_router(host.state.clone()).oneshot(req).await.unwrap();
-    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
-    let rows = rows_about("audit-wrong-code");
-    assert_eq!(acts(&rows), [("viewer.pair".to_string(), false)]);
-    assert_eq!(rows[0].source_agent.as_deref(), Some("audit-wrong-code (phone)"));
-    assert_eq!(rows[0].error_message.as_deref(), Some("a wrong or expired pairing code"));
+    crate::server::http_viewer::build_viewer_router(host.state.clone()).oneshot(req).await.unwrap().status()
 }

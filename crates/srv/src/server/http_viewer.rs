@@ -200,11 +200,12 @@ async fn handle_viewer_pair(
         return super::http_viewer_computers::refused();
     }
     let from = peer.map(|Extension(ConnectInfo(addr))| addr.ip());
-    let paired_as = |device_id: &str| ViewerActor { device_id: device_id.to_string(), name: device_name.clone(), kind, user: None };
+    // A wrong code is recorded only while a code is shown: then someone answered the person's pairing wrongly. The
+    // shown code is cancelled after a few wrong ones, so a peer looping on this route can't fill the Audit.
+    let showing = state.viewer.pairing.showing();
     let redeemed = state.viewer.pairing.redeem(&body.code, from);
-    if redeemed != pairing::Redeem::Accepted {
-        let why = if redeemed == pairing::Redeem::RateLimited { "too many wrong pairing codes" } else { "a wrong or expired pairing code" };
-        audit::record(&paired_as("(none)"), "pair", "", Proof::Code, None, Some(why));
+    if showing && redeemed == pairing::Redeem::Refused {
+        audit::wrong_pairing_code(&device_name, kind);
     }
     match redeemed {
         pairing::Redeem::Accepted => {}
@@ -225,7 +226,8 @@ async fn handle_viewer_pair(
             .into_response();
     }
     tracing::info!(%device_id, %device_name, kind = kind.as_str(), "viewer: device paired");
-    audit::record(&paired_as(&device_id), "pair", "", Proof::Code, None, None);
+    let actor = ViewerActor { device_id: device_id.clone(), name: device_name.clone(), kind, user: None };
+    audit::record(&actor, "pair", "", Proof::Code, None, None);
     // The desktop shows a toast and closes the QR (frontend `viewer:paired`).
     let paired = crate::backend::mps_events::ViewerPairedEvent { device_id: device_id.to_string(), device_name: device_name.to_string() };
     state.event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::ViewerPaired>(&paired, String::new()));
