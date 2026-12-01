@@ -228,7 +228,7 @@ async fn a_call_that_failed_after_it_was_billed_keeps_its_spend() {
     let fs = files();
     let mut spent = answer(json!([]));
     spent.text = String::new();
-    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent) }) })
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent), skip: false }) })
         .await
         .unwrap();
     assert!(matches!(&end, End::Failed(w) if w.contains("cut off")), "{end:?}");
@@ -308,4 +308,23 @@ async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
         "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
     let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
     assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+}
+
+#[tokio::test]
+async fn a_skipped_pass_is_held_with_its_reason_and_borrows_no_other_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Err(CallFailed { reason: "the account is signed out".into(), spent: None, skip: true }) }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(&end, End::Held(w) if w == "skipped: the account is signed out"), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "one call, on the one account");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (state::HELD, "skipped: the account is signed out"));
 }

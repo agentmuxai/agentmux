@@ -43,11 +43,14 @@ pub struct ModelAnswer {
 pub struct CallFailed {
     pub reason: String,
     pub spent: Option<ModelAnswer>,
+    /// The pass cannot run on the account it was given (signed out, at its usage limit) and must not borrow another:
+    /// it is held with this reason, not failed, and a later trigger tries again.
+    pub skip: bool,
 }
 
 impl From<String> for CallFailed {
     fn from(reason: String) -> Self {
-        Self { reason, spent: None }
+        Self { reason, spent: None, skip: false }
     }
 }
 
@@ -167,10 +170,15 @@ where
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
         Err(e) => {
-            let why = format!("the model call failed: {}", e.reason);
             if let Some(spent) = &e.spent {
                 record_result(store, pass.dream_id, &built, &built.caps_hit, spent)?;
             }
+            if e.skip {
+                let why = format!("skipped: {}", e.reason);
+                finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                return Ok(End::Held(why));
+            }
+            let why = format!("the model call failed: {}", e.reason);
             finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
             return Ok(End::Failed(why));
         }
