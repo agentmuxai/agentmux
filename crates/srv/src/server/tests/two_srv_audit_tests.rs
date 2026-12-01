@@ -3,15 +3,14 @@
 
 //! The host's Audit rows for what a paired computer does, over the real pinned listener
 //! (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §5.5): its pairing, a
-//! wrong pairing code, its feed, and its sends, refused or not delivered, each naming the computer and how the host
-//! knows it, and never a message's text. (A delivered message's row, with its line's position, is tested where the
-//! line is stored: `viewer::audit`.)
+//! wrong pairing code, its feed, and its sends, refused, not delivered or delivered to a running agent (with its
+//! line's position), each naming the computer and how the host knows it, and never a message's text.
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use tower::ServiceExt;
 
-use super::two_srv::{start_host, start_viewer};
+use super::two_srv::{start_host, start_viewer, start_viewer_pinned_to};
 use crate::backend::reactive::get_global_handler;
 use crate::backend::reactive::types::AuditLogEntry;
 
@@ -89,6 +88,51 @@ async fn a_wrong_code_is_recorded_only_while_a_code_is_shown_under_the_name_it_g
     assert_eq!(rows[0].error_message.as_deref(), Some("a wrong pairing code"));
     let reason = rows[0].reason.as_deref().unwrap();
     assert!(reason.contains("unpaired device") && !reason.contains("paired phone"), "{reason}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_send_outcome_writes_exactly_its_one_row_and_a_delivered_one_names_its_line() {
+    let host = start_host();
+    let viewer = start_viewer(&host);
+    let agent = host.seed_agent("two-srv-audit-sends");
+    let _stdin = host.run(&agent);
+    host.allow_computers(true);
+    let device = viewer.pair_as(&host, "audit-sender", Some("computer")).await.unwrap();
+    let sends = || -> Vec<(bool, String)> {
+        let rows = rows_about(&device.device_id);
+        let sends = rows.iter().filter(|r| r.outcome.as_deref() == Some("viewer.send"));
+        sends.map(|r| (r.success, r.error_message.clone().unwrap_or_default())).collect()
+    };
+
+    // Refused (403): one failed row.
+    let (status, _) = viewer.send(&device, &agent.name, "the secret plan", true).await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(sends(), [(false, "sending is off for this device".to_string())]);
+
+    // Delivered (202) to a running agent: one row, when its line is stored, naming the line and not the text.
+    host.allow_send(&device);
+    let (status, body) = viewer.send(&device, &agent.name, "the secret plan", true).await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "delivered");
+    let rows = rows_about(&device.device_id);
+    let delivered: Vec<_> = rows.iter().filter(|r| r.outcome.as_deref() == Some("viewer.send") && r.success).collect();
+    assert_eq!(delivered.len(), 1, "{rows:?}");
+    let reason = delivered[0].reason.as_deref().unwrap();
+    assert!(reason.contains("signed by its paired key"), "{reason}");
+    assert!(reason.contains("line ") || reason.contains("position is not known"), "{reason}");
+    assert_eq!((delivered[0].source_agent.as_deref(), delivered[0].target_agent.as_str()), (Some("audit-sender (computer)"), agent.name.as_str()));
+    assert!(!format!("{rows:?}").contains("secret plan"), "never a message's text");
+
+    // A device pinned to another certificate refuses the host before sending anything: no row here.
+    let wrong_pin = start_viewer_pinned_to(&host, &"0".repeat(64));
+    assert!(wrong_pin.send(&device, &agent.name, "the secret plan", true).await.is_err());
+    // Revoked (401): its token proves no device any more, so no row (an unproven request recorded would let anyone
+    // fill the Audit).
+    host.revoke(&device);
+    let (status, _) = viewer.send(&device, &agent.name, "the secret plan", true).await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::UNAUTHORIZED);
+
+    assert_eq!(sends(), [(true, String::new()), (false, "sending is off for this device".to_string())]);
 }
 
 /// Presents `code` under the name `device_name` to `host`'s pair route.
