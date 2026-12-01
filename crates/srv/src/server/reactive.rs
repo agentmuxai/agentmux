@@ -1398,7 +1398,7 @@ pub(super) async fn handle_reactive_history_search(
         Ok(row) => row,
         Err(e) => {
             // A gone row is the caller's problem; a store fault is ours.
-            let status = if e.starts_with("store:") {
+            let status = if e.to_string().starts_with("store:") {
                 StatusCode::INTERNAL_SERVER_ERROR
             } else {
                 StatusCode::BAD_REQUEST

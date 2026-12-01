@@ -33,6 +33,7 @@ fn state_with_agents(agents: &[(&str, &std::path::Path)]) -> AppState {
 }
 
 /// The status and the words a route answers this error with.
+#[track_caller]
 pub(super) fn answer<T: std::fmt::Debug>(result: Result<T, impl Into<ApiError>>) -> (StatusCode, String) {
     let error: ApiError = result.map(|_| ()).unwrap_err().into();
     (error.status(), error.to_string())

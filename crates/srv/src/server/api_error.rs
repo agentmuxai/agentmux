@@ -90,6 +90,12 @@ impl ApiError {
         ApiError { kind: ErrorKind::Internal, message: message.into() }
     }
 
+    /// This error under the name of the call that met it: `<call>: <message>`. The kind is the
+    /// same, so an error passed up keeps its status whatever is written before its words.
+    pub(crate) fn under(self, call: &str) -> Self {
+        ApiError { kind: self.kind, message: format!("{call}: {}", self.message) }
+    }
+
     pub(crate) fn status(&self) -> StatusCode {
         self.kind.status()
     }
@@ -130,6 +136,7 @@ mod tests {
             (ApiError::not_found("FORBIDDEN: no"), StatusCode::NOT_FOUND),
             (ApiError::bad_request("database is locked"), StatusCode::BAD_REQUEST),
             (ApiError::internal("memory.diff: version 12 not found"), StatusCode::INTERNAL_SERVER_ERROR),
+            (ApiError::not_found("calling agent uid-1 has no row").under("memory.list"), StatusCode::NOT_FOUND),
             (ApiError::from("database is locked".to_string()), StatusCode::INTERNAL_SERVER_ERROR),
         ];
         for (error, status) in cases {

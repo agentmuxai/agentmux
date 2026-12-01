@@ -63,12 +63,18 @@ async fn memory_write_for_a_registry_only_agent_without_a_spawn_is_refused() {
         .unwrap();
 
     let state = crate::server::tests::test_state();
-    let err = memory_write_impl(&state, "regonly", "MEMORY.md", "x", None).unwrap_err().to_string();
+    let (status, err) = super::memory_error_kind_tests::answer(memory_write_impl(&state, "regonly", "MEMORY.md", "x", None));
     match prev {
         Some(v) => std::env::set_var("AGENTMUX_SHARED_DIR", v),
         None => std::env::remove_var("AGENTMUX_SHARED_DIR"),
     }
-    assert!(err.contains("no local row and no spawn on record"), "{err}");
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "memory.write: memory: agent regonly has no local row and no spawn on record, so its memory directory can't be verified for a write"
+        )
+    );
     assert!(!tmp.path().join("identities").join("stale-account").exists(), "nothing written under the stale account");
 }
 

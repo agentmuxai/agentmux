@@ -69,6 +69,7 @@ const PHRASES: &[(&str, StatusCode)] = &[
     ("memory.read: notes.md: No such file or directory (os error 2)", INTERNAL),
     ("memory.read: filename must end with .md, got: notes.txt", INTERNAL),
     ("memory.write: filename must not contain path separators: a/b.md", INTERNAL),
+    ("memory.write: memory: agent agent-1 has no local row and no spawn on record, so its memory directory can't be verified for a write", INTERNAL),
     ("memory.diff: one or both versions do not belong to agent-1", INTERNAL),
     ("memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs notes.md)", INTERNAL),
     ("memory.revert: version 12 does not belong to agent-1/notes.md", INTERNAL),
