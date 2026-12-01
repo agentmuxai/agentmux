@@ -87,10 +87,15 @@ describe("the choices it offers", () => {
         expect((container.querySelector(".status-bar-item") as HTMLElement).getAttribute("aria-expanded")).toBe("true");
     });
 
-    it("opens from the keyboard too", () => {
+    it("opens from the keyboard too: the chip is a real button, which Tab reaches and Enter or Space presses", () => {
         h.state = createSignal<Stop>(pending());
         const { container } = render(() => <WorkspaceStopStatus />);
-        fireEvent.keyDown(container.querySelector(".status-bar-item")!, { key: "Enter" });
+        const chip = container.querySelector(".status-bar-item") as HTMLButtonElement;
+        expect(chip.tagName).toBe("BUTTON");
+        chip.focus();
+        expect(document.activeElement).toBe(chip);
+        // The browser turns Enter and Space on a button into a click; jsdom doesn't, so the test clicks.
+        fireEvent.click(chip);
         expect(screen.getByRole("dialog")).toBeTruthy();
     });
 
@@ -106,7 +111,7 @@ describe("the choices it offers", () => {
         openPanel();
         const reach = agentReach();
         for (const name of ["Keep running", "Stop now"]) expect(reach.allowed(screen.getByRole("button", { name }))).toBe(false);
-        expect(reach.click("button")).toMatchObject({ operatorOnly: true });
+        expect(reach.click("[role=dialog] button")).toMatchObject({ operatorOnly: true });
         expect(h.keep).not.toHaveBeenCalled();
         expect(h.stop).not.toHaveBeenCalled();
     });

@@ -7,6 +7,7 @@ import { t } from "@/app/i18n/i18n";
 import { clockTime, countdown, startWorkspaceStop, workspaceStop } from "@/app/store/workspace-stop";
 import { keepRunning, stopNow, type StopActionResult } from "@/app/store/workspace-stop-actions";
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { StatusChip } from "./StatusChip";
 
 const POPOVER_WIDTH = 300;
 
@@ -26,7 +27,7 @@ const WorkspaceStopStatus = (): JSX.Element => {
     });
     const [open, setOpen] = createSignal(false);
     const [problem, setProblem] = createSignal("");
-    let chip: HTMLDivElement | undefined;
+    let chip: HTMLButtonElement | undefined;
     let actions: HTMLDivElement | undefined;
 
     const toggle = () => {
@@ -47,28 +48,19 @@ const WorkspaceStopStatus = (): JSX.Element => {
                 const tip = () => t("workspaceStop.tip", { time: clockTime(stop().stopAtMs), reason: stop().reason });
                 return (
                     <>
-                        <div
+                        <StatusChip
                             ref={(el) => {
                                 chip = el;
                             }}
-                            class="status-bar-item clickable"
-                            role="button"
-                            tabindex="0"
                             data-tip={tip()}
                             aria-label={tip()}
                             aria-haspopup="dialog"
                             aria-expanded={open()}
                             onClick={toggle}
-                            onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                    e.preventDefault();
-                                    toggle();
-                                }
-                            }}
                         >
                             <i class="fa-solid fa-power-off status-icon" style={{ color: "var(--warning-text-color)" }} />
                             <span style={{ color: "var(--warning-text-color)" }}>{t("workspaceStop.chip", { left: countdown(stop().stopAtMs, now()) })}</span>
-                        </div>
+                        </StatusChip>
                         <Show when={open()}>
                             <AnchoredPopover
                                 anchor={chip}
