@@ -4,8 +4,8 @@
 import { Logger } from "@/util/logger";
 import { guardControlPress } from "@/app/util/press-on-control";
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { preventUnhandled } from "@atlaskit/pragmatic-drag-and-drop/prevent-unhandled";
 import { isWindows } from "@/util/platformutil";
+import { snapBack } from "@/app/drag/tab-drag-helpers";
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import clsx from "clsx";
@@ -214,7 +214,7 @@ export function DroppableTab(props: DroppableTabProps): JSX.Element {
                 // the existing behavior, and the move cursor there isn't fixed
                 // by PR #1175 (darwin/linux only). In-window tab reorder still
                 // works via pragmatic-dnd's own drop targets.
-                if (!isWindows()) preventUnhandled.start();
+                snapBack.suppress();
                 startWindowTabDrag(props.tabId, props.workspaceId, !isLoneTabDrag());
                 setInsertionPoint(null);
                 // Lone-tab drags carry NO cross-window payload: the HTML5
@@ -249,7 +249,7 @@ export function DroppableTab(props: DroppableTabProps): JSX.Element {
                 });
             },
             onDrop: () => {
-                if (!isWindows()) preventUnhandled.stop();
+                snapBack.restore();
                 releaseWindowTabDrag();
                 // Belt-and-suspenders hook teardown. Ordinarily the hook
                 // self-uninstalled on the WM_LBUTTONUP that produced this
