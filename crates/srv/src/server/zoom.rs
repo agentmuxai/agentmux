@@ -109,14 +109,21 @@ pub(crate) async fn handle_zoom(State(state): State<AppState>, caller: Option<ax
     act(&state, &uid, &slug, &action, &body).await
 }
 
+/// Whether a `get`, `set` or `reset` selects the one pane in `block`: a `get` of the window (`scope: "window"`), a `set` or
+/// `reset` of the chrome or of `all` panes name more than a pane, so a browser block beside them does not take the call over.
+fn names_one_pane(action: &str, body: &Value) -> bool {
+    match action {
+        "get" => text(body, "scope") != "window",
+        "set" | "reset" => text(body, "target") == "pane",
+        _ => false,
+    }
+}
+
 /// A browser pane the caller drives is zoomed by emulation, whichever tab it is in (spec 4.2): `Some(answer)` when the
 /// call names one, `None` for every other call.
 async fn browser_pane_call(state: &AppState, own_id: &str, slug: &str, action: &str, body: &Value) -> Option<Response> {
     let named = text(body, "block");
-    let is_browser = !named.is_empty()
-        && body.get("target").and_then(Value::as_str) != Some("chrome")
-        && matches!(action, "get" | "set" | "reset")
-        && super::zoom_browser::is_browser_pane(state, &named);
+    let is_browser = !named.is_empty() && names_one_pane(action, body) && super::zoom_browser::is_browser_pane(state, &named);
     if !is_browser {
         return None;
     }
@@ -270,6 +277,20 @@ mod tests {
         let (tab, panes) = tab_panes(&store, "shelf");
         assert_eq!(tab, "t2");
         assert_eq!(panes, vec!["b".to_string(), "p".to_string()], "the tab showing, and the pinned panes once");
+    }
+
+    #[test]
+    fn a_browser_block_takes_a_call_over_only_when_the_call_selects_that_pane() {
+        assert!(names_one_pane("get", &json!({ "block": "b" })));
+        assert!(names_one_pane("get", &json!({ "block": "b", "scope": "tab" })));
+        assert!(!names_one_pane("get", &json!({ "block": "b", "scope": "window" })));
+        assert!(names_one_pane("set", &json!({ "block": "b", "target": "pane", "value": 1 })));
+        assert!(names_one_pane("reset", &json!({ "block": "b", "target": "pane" })));
+        for target in ["all", "chrome", ""] {
+            assert!(!names_one_pane("reset", &json!({ "block": "b", "target": target, "chrome": true })), "{target}");
+            assert!(!names_one_pane("set", &json!({ "block": "b", "target": target })), "{target}");
+        }
+        assert!(!names_one_pane("undo", &json!({ "block": "b", "target": "pane" })));
     }
 
     #[test]
