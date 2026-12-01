@@ -15,6 +15,7 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     let agent = host.seed_agent("two-srv-watching");
     let device = viewer.pair(&host, "Pixel").await.unwrap();
     assert!(watching_impl(&host.state).unwrap().watching.is_empty());
+    assert!(stop_watching_impl(&host.state, "not-a-paired-device", false).is_err(), "only a paired device is stopped");
 
     let mut feed = viewer.open_feed(&device, &agent.name).await.unwrap();
     assert_eq!(feed.next_event().await.expect("the snapshot").0, "snapshot");
@@ -28,7 +29,7 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     host.state.viewer.note_sent(&device.device_id, &agent.name, 42);
     assert_eq!(watching_impl(&host.state).unwrap().watching[0].last_sent_ms, Some(42), "it drove the agent");
 
-    assert_eq!(stop_watching_impl(&host.state, &device.device_id, false).feeds_closed, 1);
+    assert_eq!(stop_watching_impl(&host.state, &device.device_id, false).unwrap().feeds_closed, 1);
     loop {
         match feed.next().await {
             Next::Event(..) => {}
@@ -42,7 +43,7 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     assert_eq!(body["reason"], "stopped_by_host");
     assert!(watching_impl(&host.state).unwrap().watching.is_empty());
 
-    stop_watching_impl(&host.state, &device.device_id, true);
+    stop_watching_impl(&host.state, &device.device_id, true).unwrap();
     let mut again = viewer.open_feed(&device, &agent.name).await.expect("allowed again");
     assert_eq!(again.next_event().await.expect("the snapshot").0, "snapshot");
 }
@@ -62,7 +63,7 @@ async fn a_stopped_device_reads_and_sends_nothing_but_hello_until_allowed_again(
     let attachment = format!("/agentmux/viewer/agents/{}/attachments/{}?at={gen}:0", agent.name, "c0ffee00".repeat(8));
     assert_eq!(viewer.get(&device, &history).await.unwrap().status().as_u16(), 200, "before the stop");
 
-    stop_watching_impl(&host.state, &device.device_id, false);
+    stop_watching_impl(&host.state, &device.device_id, false).unwrap();
     for path in ["/agentmux/viewer/agents", history.as_str(), attachment.as_str()] {
         let resp = viewer.get(&device, path).await.unwrap();
         assert_eq!(resp.status().as_u16(), 403, "{path}");
@@ -72,6 +73,6 @@ async fn a_stopped_device_reads_and_sends_nothing_but_hello_until_allowed_again(
     assert_eq!((status.as_u16(), body["reason"].as_str()), (403, Some("stopped_by_host")), "a send");
     assert_eq!(viewer.get(&device, "/agentmux/viewer/hello").await.unwrap().status().as_u16(), 200, "hello still answers");
 
-    stop_watching_impl(&host.state, &device.device_id, true);
+    stop_watching_impl(&host.state, &device.device_id, true).unwrap();
     assert_eq!(viewer.get(&device, &history).await.unwrap().status().as_u16(), 200, "allowed again");
 }

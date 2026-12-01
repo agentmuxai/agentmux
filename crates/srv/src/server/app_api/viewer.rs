@@ -58,8 +58,15 @@ fn register_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 /// "Stop viewing": end the device's open feeds now, and refuse its next ones (`stopped_by_host`) until the person
-/// lets it watch again (`resume`). Its pairing and grants stay.
-pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool) -> ViewerStopWatchingResult {
+/// lets it watch again (`resume`). Its pairing and grants stay. Only a paired device can be stopped (the hold is
+/// cleared on revoke, so one for an unknown id would never be).
+pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool) -> Result<ViewerStopWatchingResult, String> {
+    if !resume {
+        let devices = state.mstore.viewer_device_list().map_err(|e| format!("viewer.stop-watching: {e}"))?;
+        if !devices.iter().any(|d| d.device_id == device_id) {
+            return Err(format!("viewer.stop-watching: no paired device {device_id}"));
+        }
+    }
     let feeds_closed = if resume {
         state.viewer.allow_viewing(device_id);
         0
@@ -68,14 +75,14 @@ pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool
     };
     tracing::info!(%device_id, resume, feeds_closed, "viewer: the person stopped or allowed a device's viewing");
     state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
-    ViewerStopWatchingResult { feeds_closed }
+    Ok(ViewerStopWatchingResult { feeds_closed })
 }
 
 fn register_stop_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, _ctx| {
         let state = state.clone();
-        async move { Ok::<_, String>(stop_watching_impl(&state, &cmd.device_id, cmd.resume.unwrap_or(false))) }
+        async move { stop_watching_impl(&state, &cmd.device_id, cmd.resume.unwrap_or(false)) }
     });
 }
 

@@ -68,8 +68,6 @@ fn delivery_refusal(error: &str) -> Response {
     refuse(StatusCode::CONFLICT, Some(reason), error)
 }
 
-/// Deliver `text` to `block_id` as the user's turn, the way a Swarm
-/// broadcast is (`app_api::fleet::deliver_broadcast_turn`).
 /// After a delivery from `device` to `agent`: the send ledger learns how it went (a failed one may be retried); a
 /// delivered one shows the device as driving the agent on the host, and a failed one's origin is forgotten.
 fn settle(state: &AppState, (device_id, agent): (&str, &str), block_id: &str, message_id: &str, sent: Option<Sent>) {
@@ -80,6 +78,8 @@ fn settle(state: &AppState, (device_id, agent): (&str, &str), block_id: &str, me
     }
 }
 
+/// Deliver `text` to `block_id` as the user's turn, the way a Swarm
+/// broadcast is (`app_api::fleet::deliver_broadcast_turn`).
 async fn deliver(state: &AppState, block_id: &str, text: &str) -> Result<Sent, Response> {
     let input = TurnInput { from: MessageOrigin::user(), text: text.to_string(), joins_turn: None };
     match crate::bootstrap::route_agent_message_from(block_id, text, Some(input), MessageOrigin::user(), &[], None) {
