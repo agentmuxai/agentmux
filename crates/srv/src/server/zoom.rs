@@ -179,10 +179,36 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
         return answer;
     }
     let own_tab = own.tab_id.clone().unwrap_or_default();
-    let (tab, panes) = tab_panes(&state.mstore, &own_tab);
+    let scope = Scope { own_id: &own_id, own_tab: &own_tab, agent: super::ui_shortcuts::agent_name(slug), rate_key: slug, per_minute: WRITES_PER_MINUTE, remote: false };
+    run_in_tab(state, &scope, action, body).await
+}
+
+/// Whose call it is and where: the pane that routes it to a window, that pane's tab, the name the notice shows, and the
+/// write limit. A remote caller has no pane here: `own_id` is only a pane of the tab it was told it was zooming.
+pub(super) struct Scope<'a> {
+    pub own_id: &'a str,
+    pub own_tab: &'a str,
+    pub agent: String,
+    pub rate_key: &'a str,
+    pub per_minute: usize,
+    pub remote: bool,
+}
+
+/// An action on the panes of `scope.own_tab`, as `scope.agent`.
+pub(super) async fn run_in_tab(state: &AppState, scope: &Scope<'_>, action: &str, body: &Value) -> Response {
+    let own_id = scope.own_id.to_string();
+    let (tab, panes) = tab_panes(&state.mstore, scope.own_tab);
     let in_tab = |b: &str| panes.iter().any(|p| p == b);
     let not_in_tab = |b: &str| refuse("not_in_your_tab", format!("{b} is not in your tab: ask the agent that is in that tab, or have the pane moved into yours"), json!({ "tab": tab }));
-    let agent = super::ui_shortcuts::agent_name(slug);
+    let agent = scope.agent.clone();
+    // A remote caller names its pane: it has none here to default to.
+    let own_default = |what: &str| -> Result<String, Response> {
+        match (text(body, "block"), scope.remote) {
+            (b, _) if !b.is_empty() => Ok(b),
+            (_, true) => Err(refuse("not_found", format!("{what} over host needs `block`: a block id from a Zoom get of that machine"), json!({}))),
+            _ => Ok(own_id.clone()),
+        }
+    };
     // fit with `apply: false` only measures, so it is not a write.
     let write = matches!(action, "set" | "reset") || (action == "fit" && body.get("apply").and_then(Value::as_bool) != Some(false));
 
@@ -203,7 +229,11 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
         }
         "set" => {
             let target = text(body, "target");
-            let block = Some(text(body, "block")).filter(|b| !b.is_empty()).unwrap_or_else(|| own_id.clone());
+            let block = match own_default("set") {
+                Ok(b) => b,
+                Err(e) if target == "pane" => return e,
+                Err(_) => String::new(),
+            };
             match target.as_str() {
                 "pane" if !in_tab(&block) => return not_in_tab(&block),
                 "pane" | "chrome" => {}
@@ -213,7 +243,11 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
         }
         "reset" => {
             let target = text(body, "target");
-            let block = Some(text(body, "block")).filter(|b| !b.is_empty()).unwrap_or_else(|| own_id.clone());
+            let block = match own_default("reset") {
+                Ok(b) => b,
+                Err(e) if target == "pane" => return e,
+                Err(_) => String::new(),
+            };
             match target.as_str() {
                 "pane" if !in_tab(&block) => return not_in_tab(&block),
                 "pane" | "chrome" | "all" => {}
@@ -247,21 +281,27 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
         _ => ("undo", json!({ "agent": agent, "token": body.get("token"), "panes": panes })),
     };
 
+    send_to_window(state, scope, action, (op, args), write, &tab).await
+}
+
+/// Counts a write against the caller's limit, then has the window that holds the scope's pane do `op`.
+async fn send_to_window(state: &AppState, scope: &Scope<'_>, action: &str, (op, args): (&str, Value), write: bool, tab: &str) -> Response {
+    let (own_id, slug) = (scope.own_id, scope.rate_key);
     if write {
         let now = Instant::now();
         let mut log = WRITES.lock().unwrap_or_else(|e| e.into_inner());
-        if let Err(retry_ms) = take_write(log.get_or_insert_with(HashMap::new), slug, now, WRITES_PER_MINUTE) {
-            return refuse("rate_limited", format!("at most {WRITES_PER_MINUTE} zoom changes a minute: wait and try again"), json!({ "retry_after_ms": retry_ms }));
+        if let Err(retry_ms) = take_write(log.get_or_insert_with(HashMap::new), slug, now, scope.per_minute) {
+            return refuse("rate_limited", format!("at most {} zoom changes a minute: wait and try again", scope.per_minute), json!({ "retry_after_ms": retry_ms }));
         }
     }
-    tracing::info!(agent_id = %slug, block_id = %own_id, action, "[zoom] agent zoom call");
+    tracing::info!(agent_id = %slug, block_id = %own_id, action, remote = scope.remote, "[zoom] agent zoom call");
     let mut answer = match super::ui_handlers::proxy_value(state, "zoom_op", json!({ "block_id": own_id, "op": op, "args": args }), Duration::from_secs(10)).await {
         Ok(v) => v,
         Err((_, e)) => return refuse("window_unreachable", format!("the window that holds your pane did not answer: {e}"), json!({})),
     };
     if action == "get" {
         if let Some(a) = answer.as_object_mut() {
-            a.insert("tab".into(), json!({ "id": tab, "own_pane": own_id }));
+            a.insert("tab".into(), if scope.remote { json!({ "id": tab }) } else { json!({ "id": tab, "own_pane": own_id }) });
         }
     }
     Json(answer).into_response()

@@ -35,6 +35,7 @@ pub(crate) mod signin_ops;
 pub(crate) mod sync_loop;
 mod sync_ops;
 pub(crate) mod tasks;
+mod zoom_ops;
 
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -229,6 +230,14 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "app.upgrade" => Op::write(|state, caller, params| Box::pin(upgrade_op::upgrade(state, caller, params))),
         // Files the `disk_cleanup` sensitive request here: its super agent decides and the person can veto the countdown.
         "app.disk.cleanup" => Op::write(|state, caller, params| Box::pin(disk_cleanup_op::disk_cleanup(state, caller, params))),
+        // Zoom on the window the person last used. A `get` and a `check` return which panes are open and text from the
+        // screen (labels), so they take a certificate from an approved install like the logs do; a change needs it too.
+        "zoom.get" => Op::read_personal(|state, caller, params| Box::pin(zoom_ops::get(state, caller, params))),
+        "zoom.check" => Op::read_personal(|state, caller, params| Box::pin(zoom_ops::check(state, caller, params))),
+        "zoom.set" => Op::write(|state, caller, params| Box::pin(zoom_ops::set(state, caller, params))),
+        "zoom.fit" => Op::write(|state, caller, params| Box::pin(zoom_ops::fit(state, caller, params))),
+        "zoom.reset" => Op::write(|state, caller, params| Box::pin(zoom_ops::reset(state, caller, params))),
+        "zoom.undo" => Op::write(|state, caller, params| Box::pin(zoom_ops::undo(state, caller, params))),
         #[cfg(test)]
         "test.change" => Op::write(|_, caller, _| Box::pin(async move { Ok(serde_json::json!({ "changed_by": caller.actor() })) })),
         _ => return None,
