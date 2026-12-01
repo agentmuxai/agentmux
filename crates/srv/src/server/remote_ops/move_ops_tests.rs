@@ -332,6 +332,7 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.unwrap();
     assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("granted"));
     assert!(super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.is_err(), "used once");
+}
 
 /// A signed archive of an agent `name` as the source would write it, and what its offer must say: the manifest's hash and
 /// the file's bytes. `signer_seed` is the install key that signs it.
