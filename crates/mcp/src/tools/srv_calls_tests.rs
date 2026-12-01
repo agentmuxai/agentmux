@@ -18,6 +18,7 @@ enum Family {
     History,
     PtyShell,
     Shell,
+    Ui,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -68,6 +69,10 @@ fn calls() -> Vec<Call> {
         c(Shell, "ShellStop", json!({ "shell_id": "s" }), "shell/stop", true),
         c(Shell, "ShellInput", json!({ "shell_id": "s", "text": "y" }), "shell/input", true),
         c(Shell, "ShellStatus", json!({ "shell_id": "s" }), "shell/status", true),
+        c(Ui, "UIScreenshot", json!({}), "screenshot", true),
+        c(Ui, "UIRecord", json!({ "op": "start" }), "record", true),
+        c(Ui, "UIClick", json!({ "selector": "#go" }), "click", false),
+        c(Ui, "UIQuery", json!({ "selector": "#go" }), "query", true),
     ]
 }
 
@@ -82,6 +87,7 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::History => history::call(call.tool, &call.args, &cx).await,
         Family::PtyShell => pty_shell::call(call.tool, &call.args, &cx).await,
         Family::Shell => shell::call(call.tool, &call.args, &cx).await,
+        Family::Ui => ui::call(call.tool, &call.args, &cx).await,
     }
 }
 
