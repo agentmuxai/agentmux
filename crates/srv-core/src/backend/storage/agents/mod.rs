@@ -416,6 +416,30 @@ pub fn test_agent_def(
     }
 }
 
+/// Shared test fixture: a running `AgentInstance` of `definition_id` on `block_id`, started and
+/// created at `started_at`, with every other field empty. A test names only the fields it is about:
+/// `AgentInstance { session_id: "s".to_string(), ..test_agent_instance("i", "def", "block", 1000) }`.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_agent_instance(id: &str, definition_id: &str, block_id: &str, started_at: i64) -> AgentInstance {
+    AgentInstance {
+        id: id.to_string(),
+        definition_id: definition_id.to_string(),
+        parent_instance_id: String::new(),
+        block_id: block_id.to_string(),
+        session_id: String::new(),
+        status: InstanceStatus::Running.as_str().to_string(),
+        github_context: String::new(),
+        started_at,
+        ended_at: 0,
+        created_at: started_at,
+        identity_id: String::new(),
+        memory_id: String::new(),
+        instance_name: String::new(),
+        working_directory: String::new(),
+        display_hidden: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,21 +478,9 @@ mod tests {
 
     fn instance(id: &str, definition_id: &str) -> AgentInstance {
         AgentInstance {
-            id: id.to_string(),
-            definition_id: definition_id.to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
             status: "init".to_string(),
-            github_context: String::new(),
-            started_at: 1,
-            ended_at: 0,
-            created_at: 1,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: id.to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(id, definition_id, "", 1)
         }
     }
 
