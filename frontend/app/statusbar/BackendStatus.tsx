@@ -17,6 +17,7 @@ import { RecentIncidents } from "./RecentIncidents";
 import { hasOpenIncident } from "@/app/init/incidents";
 import { t } from "@/app/i18n/i18n";
 import { statusDotColor, statusDotTip } from "./backend-dot";
+import { StatusChip } from "./StatusChip";
 
 function gpuColor(c: ReturnType<typeof getGpuInfo>["classification"]): string {
     switch (c) {
@@ -210,7 +211,7 @@ const BackendStatus = (): JSX.Element => {
     const [startedAt, setStartedAt] = createSignal<number | null>(null);
     const [uptimeSecs, setUptimeSecs] = createSignal(0);
     const [backendInfo, setBackendInfo] = createSignal<BackendInfo | null>(null);
-    let triggerRef: HTMLDivElement | undefined;
+    let triggerRef: HTMLButtonElement | undefined;
     const gpu = getGpuInfo(); // WebGL/GPU capability — static for the renderer process
 
     // Fetch started_at when backend becomes running
@@ -281,11 +282,12 @@ const BackendStatus = (): JSX.Element => {
 
     return (
         <Show when={backendStatus() !== null && icon() !== null}>
-            <div
+            <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                class="status-bar-item clickable"
                 data-tip={statusDotTip(tipLabels())}
                 aria-label={statusDotTip(tipLabels())}
+                aria-haspopup="dialog"
+                aria-expanded={popoverOpen()}
                 onClick={handleClick}
             >
                 {/* Says a new signal aloud, as the old banner did; nothing visible. */}
@@ -311,7 +313,7 @@ const BackendStatus = (): JSX.Element => {
                 <Show when={backendStatus() === "crashed"}>
                     <span style={{ color: color() }}>{t("backendStatus.offline")}</span>
                 </Show>
-            </div>
+            </StatusChip>
             <Show when={popoverOpen()}>
                 <BackendStatusPanel
                     anchor={triggerRef}

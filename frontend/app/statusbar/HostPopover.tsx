@@ -19,6 +19,7 @@ import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import { PairDevicePanel } from "./PairDevicePanel";
+import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { createHostPanel, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 
@@ -80,7 +81,7 @@ HostPopoverPanel.displayName = "HostPopoverPanel";
 const HostPopover = (): JSX.Element => {
     const [popoverOpen, setPopoverOpen] = createSignal(false);
     const [hostInfo, setHostInfo] = createSignal<HostInfo | null>(null);
-    let triggerRef: HTMLDivElement | undefined;
+    let triggerRef: HTMLButtonElement | undefined;
     const muxbus = useMuxBusStatus();
 
     // `statusbar:showmuxbuscloud`: only an explicit false hides MuxBus Cloud (the
@@ -162,11 +163,12 @@ const HostPopover = (): JSX.Element => {
 
     return (
         <Show when={getHostName() && getHostName() !== "unknown"}>
-            <div
+            <StatusChip
                 ref={(el) => { triggerRef = el; }}
-                class="status-bar-item clickable"
                 data-tip="Host info, click for details"
                 aria-label="Host info"
+                aria-haspopup="dialog"
+                aria-expanded={popoverOpen()}
                 onClick={handleClick}
             >
                 <span class="status-hostname">
@@ -196,7 +198,7 @@ const HostPopover = (): JSX.Element => {
                         aria-label={muxbusOk() ? "MuxBus connected" : "MuxBus not connected"}
                     />
                 </Show>
-            </div>
+            </StatusChip>
             <Show when={popoverOpen()}>
                 <HostPopoverPanel
                     anchor={triggerRef}

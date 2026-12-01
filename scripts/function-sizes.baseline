@@ -299,9 +299,9 @@
 108 frontend/app/platform/pane-overlay.ts::flushClip
 175 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
-139 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
+140 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 128 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel
-140 frontend/app/statusbar/HostPopover.tsx::HostPopover
+141 frontend/app/statusbar/HostPopover.tsx::HostPopover
 258 frontend/app/store/agent-pane-state-store.ts::dispatch
 118 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionBoundary
 103 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionStarted

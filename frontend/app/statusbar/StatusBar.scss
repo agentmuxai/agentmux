@@ -222,8 +222,9 @@
         height: 100%;
     }
 
-    // The kit's quiet Button, drawn as a status readout: the bar's height, no frame, the bar's own padding.
-    .status-bar-item.floater-chip {
+    // A chip that acts (StatusChip.tsx): the kit's quiet Button, drawn as a status readout: the bar's height, no
+    // frame, the bar's own padding. A real button, so Tab reaches it and Enter or Space presses it.
+    .status-bar-item.status-chip {
         --ui-pad-y: 0;
         position: relative;
         height: 100%;
@@ -236,11 +237,11 @@
         &:hover {
             background: var(--hover-bg-color);
         }
+    }
 
-        // The icon stands a little larger than a readout's: it is the whole item.
-        .status-icon {
-            font-size: var(--text-2xs);
-        }
+    // A floating pane's icon stands a little larger than a readout's: it is the whole item.
+    .status-bar-item.floater-chip .status-icon {
+        font-size: var(--text-2xs);
     }
 
     .floater-chip-count {
