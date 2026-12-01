@@ -23,6 +23,7 @@ pub(crate) fn settle_all(state: &AppState) {
             Settled::Taken(choice) => {
                 tracing::info!(agent = %def.id, route = %choice.route, "a moved agent took its route: its key is here");
                 taken = true;
+                relaunch(state, &def.id);
             }
             Settled::Dropped => taken = true,
             Settled::Waiting(_) | Settled::Nothing => {}
@@ -31,6 +32,18 @@ pub(crate) fn settle_all(state: &AppState) {
     if taken {
         state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     }
+}
+
+/// A pane of the agent that runs already is on its harness's own sign-in: the route's gateway environment is installed only when a
+/// pane starts (`launch::carry_for_block`), so saving the choice would leave it there until someone restarted it. Each such pane is
+/// restarted at the end of its turn, as for any change of route, and the relaunch gives it the route. A pane that is not running, or
+/// is a one-shot (a container agent's), reads the route when it starts.
+fn relaunch(state: &AppState, def_id: &str) {
+    let (restarted, next_turn, failed) = crate::server::account_episodes::restart_panes_of(state, def_id);
+    for why in &failed {
+        tracing::warn!(agent = %def_id, %why, "a moved agent took its route, but a pane could not be restarted onto it");
+    }
+    tracing::info!(agent = %def_id, restarted, next_turn, failed = failed.len(), "a moved agent's panes were sent to its new route");
 }
 
 #[cfg(test)]
@@ -49,6 +62,15 @@ mod tests {
         settle_all(&state);
         assert_eq!(pending_route::pending_of(&state.mstore, "needs-key-1"), Some(pending), "no key here: it keeps waiting");
         assert!(crate::backend::model_gateway::launch::choice_of(&state.mstore, "needs-key-1").is_none());
+    }
+
+    #[tokio::test]
+    async fn taking_a_route_with_no_pane_open_has_nothing_to_restart() {
+        let state = crate::server::tests::test_state();
+        let mut def = crate::backend::storage::agents::test_agent_def("needs-key-3", "Paneless", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        assert_eq!(crate::server::account_episodes::restart_panes_of(&state, "needs-key-3"), (0, 0, Vec::new()));
+        relaunch(&state, "needs-key-3");
     }
 
     #[tokio::test]
