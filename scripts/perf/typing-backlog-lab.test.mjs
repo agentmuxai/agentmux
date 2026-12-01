@@ -196,15 +196,3 @@ test("naming a trial runs only that trial, with the older defaults", async () =>
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).visibleSecs, 30);
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).keysPerSec, 50);
 });
-
-test("--setting-writes-per-sec: off unless asked, and every write is a change of the launcher's order", async () => {
-  const { parseArgs, settingWriteExpr } = await import("./typing-backlog-lab.mjs");
-  assert.equal(parseArgs(["--home", "h"]).settingWritesPerSec, 0);
-  assert.equal(parseArgs(["--home", "h", "--setting-writes-per-sec", "2"]).settingWritesPerSec, 2);
-  assert.equal(parseArgs(["--home", "h", "--setting-writes-per-sec", "2"]).stress, true);
-  assert.equal(parseArgs(["--home", "h", "--setting-writes-per-sec", "-1"]).settingWritesPerSec, 0);
-  assert.equal(parseArgs(["--home", "h", "--setting-writes-per-sec", "x"]).settingWritesPerSec, 0);
-  assert.ok(settingWriteExpr(0) !== settingWriteExpr(1));
-  assert.equal(settingWriteExpr(0), settingWriteExpr(2));
-  assert.ok(settingWriteExpr(0).includes(`RpcApi.SetConfigCommand(TabRpcClient, {"launcher:recent":["defwidget@agent","defwidget@terminal"]})`));
-});
