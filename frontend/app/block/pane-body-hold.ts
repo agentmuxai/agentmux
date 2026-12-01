@@ -244,21 +244,11 @@ function removeCatchUp(run: CatchUp): void {
     if (clockFrame !== undefined) cancelAnimationFrame(clockFrame);
     clockFrame = undefined;
     round = null;
-    const held = [...afterDrag];
-    afterDrag.clear();
-    for (const cb of held) cb();
 }
 
 /** Whether a splitter drag is on in this window: for what only needs to keep up with the page while none is. */
 export function splitterDragActive(): boolean {
     return catchUps.size > 0;
-}
-
-const afterDrag = new Set<() => void>();
-/** Runs `cb` once, when the splitter drag that is on ends (at once when none is): for work a drag held back. */
-export function afterSplitterDrag(cb: () => void): void {
-    if (catchUps.size === 0) return cb();
-    afterDrag.add(cb);
 }
 
 // A pane's body size is kept up to date by a ResizeObserver, so a drag never has to ask the page for a layout (reading

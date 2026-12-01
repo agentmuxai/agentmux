@@ -115,13 +115,22 @@ class StripModel {
 let frames = new Map<number, FrameRequestCallback>();
 let nextFrame = 1;
 let clock = 0;
-/** Runs the pending frames, a round at a time, the clock 40 ms further each round: a tween (160 ms) takes about six. */
+/** The frames of the round that is running, still to run. */
+let round = new Map<number, FrameRequestCallback>();
+/**
+ * Runs the pending frames, a round at a time, the clock 40 ms further each round: a tween (160 ms) takes about six.
+ * As in the browser, a frame cancelled by an earlier one of its round does not run.
+ */
 function flush(max = 24): void {
     for (let i = 0; i < max && frames.size; i++) {
-        const batch = [...frames.values()];
+        round = frames;
         frames = new Map();
         clock += 40;
-        for (const cb of batch) cb(clock);
+        for (const id of [...round.keys()]) {
+            const cb = round.get(id);
+            round.delete(id);
+            cb?.(clock);
+        }
     }
 }
 
@@ -158,7 +167,7 @@ beforeEach(() => {
         frames.set(nextFrame, cb);
         return nextFrame++;
     });
-    vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => void (frames.delete(id), round.delete(id)));
     vi.stubGlobal("ResizeObserver", FakeResizeObserver);
     rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         const own = models.get(this);
