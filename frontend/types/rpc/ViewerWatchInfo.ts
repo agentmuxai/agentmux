@@ -13,6 +13,10 @@ device_kind: string,
  */
 agent: string, 
 /**
+ * The agent's pane here, so the pane can say it is being viewed; absent when the agent is no longer registered.
+ */
+block_id?: string, 
+/**
  * When its feed of the agent opened (unix ms).
  */
 since_ms: number, 

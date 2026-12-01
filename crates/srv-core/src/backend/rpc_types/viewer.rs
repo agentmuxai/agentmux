@@ -48,6 +48,10 @@ pub struct ViewerWatchInfo {
     pub device_kind: String,
     /// The agent's name.
     pub agent: String,
+    /// The agent's pane here, so the pane can say it is being viewed; absent when the agent is no longer registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub block_id: Option<String>,
     /// When its feed of the agent opened (unix ms).
     #[ts(type = "number")]
     pub since_ms: i64,
