@@ -205,7 +205,6 @@ pub async fn wait_for_route(
         Err(e) => return fail(e),
     };
     if gone.is_some() && !state.browser_api.ref_tables.still_at(&req.block_id, table_epoch) {
-        let _ = cdp.close().await;
         return fail("the page closed while this was starting; take a new snapshot");
     }
     let mut worlds = Worlds::new();
@@ -246,11 +245,9 @@ pub async fn wait_for_route(
         };
         let waited_ms = started.elapsed().as_millis() as u64;
         if met {
-            let _ = cdp.close().await;
             return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame })));
         }
         if started.elapsed() >= timeout {
-            let _ = cdp.close().await;
             return fail(still_waiting(timeout.as_secs_f64(), &url, crate::browser_pane::open_timing::in_flight(&req.block_id)));
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;

@@ -381,7 +381,6 @@ pub async fn zoom_route(
             Ok(None)
         }
     };
-    let _ = cdp.close().await;
     match result {
         Ok(Some(p)) => (StatusCode::OK, Json(ApiResponse::ok(zoomed_json(&p)))),
         Ok(None) => (

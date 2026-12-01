@@ -907,3 +907,7 @@ pub(crate) fn tools_for(services: &[String]) -> Vec<serde_json::Value> {
     }
     tools
 }
+
+#[cfg(test)]
+#[path = "tests/tool_schemas_tests.rs"]
+mod tests;

@@ -171,7 +171,6 @@ pub async fn field_info_route(
         Err(e) => return fail(e),
     };
     let located = locate(&state, &req.block_id, &req.ref_, &mut cdp).await;
-    let _ = cdp.close().await;
     match located {
         Ok((l, _, _)) => (
             StatusCode::OK,
@@ -267,7 +266,6 @@ pub async fn vault_fill_route(
         Err(e) => return fail(e),
     };
     let result = fill(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

@@ -81,7 +81,6 @@ pub async fn capture_download_route(
         Err(e) => return fail(e),
     };
     let result = download(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),
