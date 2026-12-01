@@ -45,7 +45,7 @@ async fn home(state: &AppState, target: &str) -> Option<(String, String, bool)> 
 /// The pin record of `target` in `ws`, as the answer says it.
 async fn record_of(state: &AppState, ws: &str, target: &str) -> serde_json::Value {
     let s = state.srv_state.lock().await;
-    let pin = s.workspaces.get(ws).and_then(|w| w.pins.iter().find(|p| p.block_id == target).cloned());
+    let pin = super::service::pin::pin_holding(&s, ws, target);
     match pin {
         Some(p) => json!({ "pane": target, "pinned": true, "edge": p.edge, "size": p.size, "order": p.order }),
         None => json!({ "pane": target, "pinned": false }),

@@ -35,7 +35,47 @@ async fn run_command(state: &AppState, cmd: Command) -> Result<Vec<Event>, Strin
     Ok(events)
 }
 
-/// Pin `block_id` (a pane of `src_tab_id`) to the window of workspace `workspace_id`.
+/// The tabs of the pane that holds `block_id` in tab `tab_id`'s layout, in order, and the one showing. A pane with no
+/// stack (or a block the tree does not hold) is just itself.
+async fn stack_in(state: &AppState, tab_id: &str, block_id: &str) -> (Vec<String>, String) {
+    let s = state.srv_state.lock().await;
+    let leaf = s.tabs.get(tab_id).and_then(|t| t.rootnode.as_ref()).and_then(|root| crate::backend::layout::find_leaf_containing_block(root, block_id));
+    match leaf.and_then(|n| n.data.as_ref()) {
+        Some(data) => {
+            let members = crate::backend::layout::leaf_members(data);
+            let active = if data.active_block_id.is_empty() { data.block_id.clone() } else { data.active_block_id.clone() };
+            (members, active)
+        }
+        None => (vec![block_id.to_string()], block_id.to_string()),
+    }
+}
+
+/// The pin of the pane that holds `block_id` in workspace `workspace_id`'s shelf: the pin of `block_id` itself, or of
+/// the tab of its stack that has one (only one tab of a pinned pane does).
+pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id: &str) -> Option<agentmux_common::PinRecord> {
+    let ws = s.workspaces.get(workspace_id)?;
+    if let Some(p) = ws.pins.iter().find(|p| p.block_id == block_id) {
+        return Some(p.clone());
+    }
+    let root = s.tabs.get(ws.pin_shelf_tab_id.as_deref()?)?.rootnode.as_ref()?;
+    let members = crate::backend::layout::leaf_members(crate::backend::layout::find_leaf_containing_block(root, block_id)?.data.as_ref()?);
+    ws.pins.iter().find(|p| members.contains(&p.block_id)).cloned()
+}
+
+/// The rest of a stack, in order, as tabs of the pane `stack[0]` that is already in `tab_id`'s layout; `active` shows.
+async fn stack_into_tab(state: &AppState, tab_id: &str, stack: &[String], active: &str) -> Result<(), String> {
+    let Some(first) = stack.first() else { return Ok(()) };
+    for member in &stack[1..] {
+        super::tear_off::redock_as_tab(state, tab_id, member, first, false).await?;
+    }
+    if active != first.as_str() && stack.iter().any(|m| m == active) {
+        super::tear_off::redock_as_tab(state, tab_id, active, first, true).await?;
+    }
+    Ok(())
+}
+
+/// Pin `block_id` (a pane of `src_tab_id`) to the window of workspace `workspace_id`, with the rest of its stack of
+/// pane tabs: they move together, in order, with the same tab showing.
 pub(crate) async fn pin_block(
     state: &AppState,
     workspace_id: &str,
@@ -44,12 +84,14 @@ pub(crate) async fn pin_block(
     edge: PinEdge,
     size: f64,
 ) -> Result<(), String> {
+    let (stack, active) = stack_in(state, src_tab_id, block_id).await;
     let cmd = Command::PinBlock {
         workspace_id: workspace_id.into(),
         block_id: block_id.into(),
         src_tab_id: src_tab_id.into(),
         edge,
         size,
+        members: stack.iter().filter(|m| m.as_str() != block_id).cloned().collect(),
     };
     let events = run_command(state, cmd).await?;
     let (shelf, pins) = events
@@ -59,47 +101,57 @@ pub(crate) async fn pin_block(
             _ => None,
         })
         .ok_or("PinBlock: no BlockPinned event")?;
-    // The block is in the shelf now. Take its leaf out of the tab it left: a failure below must never leave that tab
-    // showing a block it no longer owns. Then put it in the shelf's layout, the pin band.
-    let step = match queue_source_layout_delete(state, src_tab_id, block_id).await {
-        Ok(()) => place_in_shelf(state, &shelf, block_id, &pins).await,
-        Err(e) => Err(e),
-    };
+    // The tabs are in the shelf now. Take them out of the tab they left, so a failure below never leaves that tab
+    // showing a block it no longer owns (the leaf goes with its last tab), then put the pane in the shelf's layout,
+    // the pin band.
+    let step = async {
+        for member in &stack {
+            queue_source_layout_delete(state, src_tab_id, member).await?;
+        }
+        place_in_shelf(state, &shelf, (&stack[0], block_id), &pins).await?;
+        stack_into_tab(state, &shelf, &stack, &active).await
+    }
+    .await;
     if let Err(e) = step {
         tracing::error!(src_tab = %src_tab_id, "PinBlockToWindow: layout step failed; unpinning: {e}");
-        put_back(state, workspace_id, block_id, &shelf, src_tab_id).await;
+        put_back(state, workspace_id, block_id, &shelf, src_tab_id, (&stack, &active)).await;
         return Err(format!("pin layout failed: {e}"));
     }
     Ok(())
 }
 
-/// Put `block_id` into the shelf's layout: the first pin is the tree's one leaf; a pane pinned after it goes beside the
-/// first one, stacked down a left or right band and side by side along a top or bottom band.
-async fn place_in_shelf(state: &AppState, shelf: &str, block_id: &str, pins: &[agentmux_common::PinRecord]) -> Result<(), String> {
-    let placement = match pins.iter().find(|p| p.block_id != block_id) {
+/// Put the pane (`first`, a tab of the pin `pin_block_id`) into the shelf's layout: the first pin is the tree's one leaf;
+/// a pane pinned after it goes beside the first one, stacked down a left or right band and side by side along a top or
+/// bottom band.
+async fn place_in_shelf(state: &AppState, shelf: &str, (first, pin_block_id): (&str, &str), pins: &[agentmux_common::PinRecord]) -> Result<(), String> {
+    let placement = match pins.iter().find(|p| p.block_id != pin_block_id) {
         None => Placement::Append { focused: false },
-        Some(first) => Placement::Split {
-            target_block_id: first.block_id.clone(),
-            horizontal: !first.edge.is_horizontal_axis(),
+        Some(other) => Placement::Split {
+            target_block_id: other.block_id.clone(),
+            horizontal: !other.edge.is_horizontal_axis(),
             position: SplitPosition::After,
             size_fraction: None,
             focused: false,
         },
     };
-    super::layout_intents::place_block(state, shelf, block_id, placement).await
+    super::layout_intents::place_block(state, shelf, first, placement).await
 }
 
-/// Undo a pin whose layout step failed: the block goes back to `tab_id` and into its layout. Best effort; the caller is
+/// Undo a pin whose layout step failed: the pane goes back to `tab_id` and into its layout. Best effort; the caller is
 /// already returning the original error.
-async fn put_back(state: &AppState, workspace_id: &str, block_id: &str, shelf: &str, tab_id: &str) {
-    let back = Command::UnpinBlock { workspace_id: workspace_id.into(), block_id: block_id.into(), dst_tab_id: tab_id.into(), dst_index: u32::MAX };
+async fn put_back(state: &AppState, workspace_id: &str, block_id: &str, shelf: &str, tab_id: &str, (stack, active): (&[String], &str)) {
+    let members = stack.iter().filter(|m| m.as_str() != block_id).cloned().collect();
+    let back = Command::UnpinBlock { workspace_id: workspace_id.into(), block_id: block_id.into(), dst_tab_id: tab_id.into(), dst_index: u32::MAX, members };
     if let Err(e) = run_command(state, back).await {
         tracing::error!(block = %block_id, "pin: putting the block back failed: {e}");
         return;
     }
-    if let Err(e) = super::layout_intents::remove_block_from_layout(state, shelf, block_id).await {
-        tracing::error!(block = %block_id, "pin: taking the block out of the shelf layout failed: {e}");
+    for member in stack {
+        if let Err(e) = super::layout_intents::remove_block_from_layout(state, shelf, member).await {
+            tracing::error!(block = %member, "pin: taking the block out of the shelf layout failed: {e}");
+        }
     }
+    let first = stack.first().map_or(block_id, String::as_str);
     let placed = state
         .srv_state
         .lock()
@@ -107,31 +159,37 @@ async fn put_back(state: &AppState, workspace_id: &str, block_id: &str, shelf: &
         .tabs
         .get(tab_id)
         .and_then(|t| t.rootnode.as_ref())
-        .is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, block_id).is_some());
+        .is_some_and(|root| crate::backend::layout::find_leaf_containing_block(root, first).is_some());
     if !placed {
-        if let Err(e) = super::layout_helpers::queue_target_layout_insert(state, tab_id, block_id).await {
-            tracing::error!(block = %block_id, "pin: putting the block back in its layout failed: {e}");
+        if let Err(e) = super::layout_helpers::queue_target_layout_insert(state, tab_id, first).await {
+            tracing::error!(block = %first, "pin: putting the block back in its layout failed: {e}");
+            return;
         }
+    }
+    if let Err(e) = stack_into_tab(state, tab_id, stack, active).await {
+        tracing::error!(block = %block_id, "pin: putting its tabs back failed: {e}");
     }
 }
 
-/// Unpin `block_id`: it becomes a pane of `dst_tab_id`, the tab that is showing.
+/// Unpin the pane that holds `block_id`: it, and all of its stack of pane tabs, become a pane of `dst_tab_id`, the tab
+/// that is showing.
 pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: &str, dst_tab_id: &str) -> Result<(), String> {
     if dst_tab_id.is_empty() {
         return Err("Open a tab to unpin into.".into());
     }
-    let pin = state
-        .srv_state
-        .lock()
-        .await
-        .workspaces
-        .get(workspace_id)
-        .and_then(|w| w.pins.iter().find(|p| p.block_id == block_id).cloned());
+    let (pin, shelf) = {
+        let s = state.srv_state.lock().await;
+        (pin_holding(&s, workspace_id, block_id), s.workspaces.get(workspace_id).and_then(|w| w.pin_shelf_tab_id.clone()).unwrap_or_default())
+    };
+    // The pin belongs to one tab of the pane: the command names it, and the rest of the stack goes with it.
+    let head = pin.as_ref().map_or(block_id, |p| p.block_id.as_str()).to_string();
+    let (stack, active) = stack_in(state, &shelf, &head).await;
     let cmd = Command::UnpinBlock {
         workspace_id: workspace_id.into(),
-        block_id: block_id.into(),
+        block_id: head.clone(),
         dst_tab_id: dst_tab_id.into(),
         dst_index: u32::MAX,
+        members: stack.iter().filter(|m| **m != head).cloned().collect(),
     };
     let events = run_command(state, cmd).await?;
     let shelf = events.iter().find_map(|e| match e {
@@ -139,19 +197,21 @@ pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: 
         _ => None,
     });
     // Out of the shelf's layout, into the tab's.
-    let step = match &shelf {
-        Some(shelf) => queue_source_layout_delete(state, shelf, block_id).await,
-        None => Ok(()),
-    };
-    let step = match step {
-        Ok(()) => super::layout_intents::place_block(state, dst_tab_id, block_id, Placement::Append { focused: true }).await,
-        Err(e) => Err(e),
-    };
+    let step = async {
+        if let Some(shelf) = &shelf {
+            for member in &stack {
+                queue_source_layout_delete(state, shelf, member).await?;
+            }
+        }
+        super::layout_intents::place_block(state, dst_tab_id, &stack[0], Placement::Append { focused: true }).await?;
+        stack_into_tab(state, dst_tab_id, &stack, &active).await
+    }
+    .await;
     if let Err(e) = step {
         tracing::error!(dst_tab = %dst_tab_id, "UnpinBlockFromWindow: layout step failed; pinning again: {e}");
         if let Some(pin) = pin {
-            if let Err(e) = pin_block(state, workspace_id, block_id, dst_tab_id, pin.edge, pin.size).await {
-                tracing::error!(block = %block_id, "UnpinBlockFromWindow: pinning it again failed: {e}");
+            if let Err(e) = pin_block(state, workspace_id, &head, dst_tab_id, pin.edge, pin.size).await {
+                tracing::error!(block = %head, "UnpinBlockFromWindow: pinning it again failed: {e}");
             }
         }
         return Err(format!("unpin layout failed: {e}"));
@@ -236,6 +296,8 @@ pub(crate) async fn handle_set_pin(state: &AppState, call: &WebCallType) -> WebR
         Ok(v) => v,
         Err(e) => return WebReturnType::error(e),
     };
+    // The pin is one tab of the pane's stack: any tab of a pinned pane names it.
+    let block_id = pin_holding(&*state.srv_state.lock().await, &ws_id, &block_id).map_or(block_id, |p| p.block_id);
     let cmd = Command::SetPin { workspace_id: ws_id.clone(), block_id, edge, size };
     if let Err(e) = run_command(state, cmd).await {
         return WebReturnType::error(e);
@@ -322,6 +384,46 @@ mod tests {
         let s = state.srv_state.lock().await;
         assert_eq!(s.blocks[&blocks[0]].tab_id, tabs[3]);
         assert!(s.workspaces[&ws].pins.is_empty());
+    }
+
+    /// A pane with a second pane tab: it is pinned whole, shows the same tab, and unpins whole.
+    #[tokio::test]
+    async fn a_pane_with_several_tabs_pins_and_unpins_whole() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        let second = dispatch_apply(&state, Command::CreateBlock { tab_id: tabs[0].clone(), meta: serde_json::Value::Null })
+            .await
+            .iter()
+            .find_map(|e| match e {
+                Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+                _ => None,
+            })
+            .unwrap();
+        super::super::tear_off::redock_as_tab(&state, &tabs[0], &second, &blocks[0], true).await.unwrap();
+        let (before, active) = stack_in(&state, &tabs[0], &blocks[0]).await;
+        assert_eq!((before.len(), active.as_str()), (2, second.as_str()), "the pane has two tabs and the second shows");
+
+        // Named by the tab that shows: the pin is of that block, and the other tab goes with it.
+        pin_block(&state, &ws, &second, &tabs[0], PinEdge::Left, 0.3).await.unwrap();
+        assert!(stack_in(&state, &tabs[0], &blocks[0]).await.0.len() <= 1 && leaf_blocks(&state, &tabs[0]).await.is_empty(), "no tab of it is left behind");
+        let shelf = shelf_of(&state, &ws).await;
+        let (on_shelf, shown) = stack_in(&state, &shelf, &second).await;
+        assert_eq!((on_shelf.len(), shown.as_str()), (2, second.as_str()), "both tabs are one pane in the shelf, the same one showing");
+        {
+            let s = state.srv_state.lock().await;
+            assert_eq!(s.workspaces[&ws].pins.len(), 1, "one pin for the pane");
+            assert_eq!(pin_holding(&s, &ws, &blocks[0]).map(|p| p.block_id), Some(second.clone()), "the other tab finds the pane's pin");
+            assert!(on_shelf.iter().all(|b| s.blocks[b].tab_id == shelf));
+        }
+
+        // Unpinning by the tab that has no pin of its own still unpins the pane, whole.
+        unpin_block(&state, &ws, &blocks[0], &tabs[3]).await.unwrap();
+        let (back, shown) = stack_in(&state, &tabs[3], &second).await;
+        assert_eq!((back.len(), shown.as_str()), (2, second.as_str()));
+        assert!(leaf_blocks(&state, &shelf).await.is_empty());
+        let s = state.srv_state.lock().await;
+        assert!(s.workspaces[&ws].pins.is_empty());
+        assert!(back.iter().all(|b| s.blocks[b].tab_id == tabs[3]));
     }
 
     #[tokio::test]
