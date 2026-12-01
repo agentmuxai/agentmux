@@ -41,7 +41,17 @@ pub struct PageClip {
 
 /// Does the request ask for more than the viewport?
 pub fn asked(req: &ScreenshotReq) -> bool {
-    req.full_page == Some(true) || req.region.is_some()
+    req.full_page == Some(true) || req.region.is_some() || req.canvas.is_some() || req.scale.is_some()
+}
+
+/// Which one part of the page is asked for: the whole page, a region or a canvas, and not two of them.
+fn check_asked(req: &ScreenshotReq) -> Result<(), String> {
+    let kinds = [req.full_page == Some(true), req.region.is_some(), req.canvas.is_some()];
+    match kinds.iter().filter(|k| **k).count() {
+        1 => Ok(()),
+        0 => Err("scale goes with full_page, a region or a canvas".to_string()),
+        _ => Err("give one of full_page, a region or a canvas, not several".to_string()),
+    }
 }
 
 /// The clip for `req` on a page whose content is `content` (width, height) CSS pixels.
@@ -139,7 +149,7 @@ async fn at_the_top(cdp: &mut CdpSession) -> bool {
 }
 
 /// The capture, in the view made for it. The view is put back by the caller.
-async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq) -> Result<ScreenshotData, String> {
+async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq, canvas: Option<(i64, &str)>) -> Result<ScreenshotData, String> {
     let before = metrics(cdp).await?;
     let width = before.client.0;
     let mut height = viewport_height(before.content.1, before.client.1);
@@ -157,11 +167,24 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
     if now.scroll != (0.0, 0.0) {
         return Err("the page would not show from its top for the capture".to_string());
     }
-    let clip = plan_for(req, &now)?;
+    // A canvas is a region of the page (its box, as the view lays it out now), taken at the scale it was drawn at.
+    let (planned, scale, canvas_note) = match canvas {
+        Some((backend, name)) => {
+            let t = super::canvas_clip::target(cdp, backend, name).await?;
+            let (scale, note) = super::canvas_clip::canvas_scale(t.drawn, (t.region.width, t.region.height), req.scale)?;
+            (ScreenshotReq { region: Some(t.region), ..req.clone() }, scale, Some(note))
+        }
+        None => (req.clone(), super::canvas_clip::checked_scale(req.scale.unwrap_or(1.0))?, None),
+    };
+    let clip = plan_for(&planned, &now)?;
+    super::canvas_clip::within_pixels(clip.width, clip.height, scale)?;
+    // Without a scale asked for (and no canvas) the image is at the screen's own density, as every screenshot is. With
+    // one, `scale` is the image's pixels per CSS pixel, and the capture's own scale is relative to the screen's density.
+    let clip_scale = if canvas.is_none() && req.scale.is_none() { 1.0 } else { scale / device_pixel_ratio(cdp).await? };
     let params = json!({
         "format": "png",
         "fromSurface": true,
-        "clip": { "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": 1.0 },
+        "clip": { "x": clip.x, "y": clip.y, "width": clip.width, "height": clip.height, "scale": clip_scale },
     });
     let typed = super::typed_value::TypedFilter::of(state, cdp, &req.block_id).await;
     let (mut secrets, mut cap) = (None, Value::Null);
@@ -190,8 +213,32 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
         secrets_unchecked: !scan.complete,
         crop: None,
         viewport_width: None,
-        note: clip.cut,
+        note: join_notes([clip.cut, canvas_note]),
     })
+}
+
+/// The screen's density: device pixels for each CSS pixel of the page (the pane's display scale).
+async fn device_pixel_ratio(cdp: &mut CdpSession) -> Result<f64, String> {
+    let v = cdp.call("Runtime.evaluate", json!({ "expression": "window.devicePixelRatio", "returnByValue": true })).await;
+    v.ok().and_then(|v| v.pointer("/result/value").and_then(Value::as_f64)).filter(|r| r.is_finite() && *r > 0.0).ok_or_else(|| "the page's display scale is unknown".to_string())
+}
+
+/// The notes there are, as one.
+fn join_notes(notes: [Option<String>; 2]) -> Option<String> {
+    let all: Vec<String> = notes.into_iter().flatten().collect();
+    (!all.is_empty()).then(|| all.join(" "))
+}
+
+/// The node of the canvas `name` in the pane's last snapshot, for a page that is still the one it was taken of.
+fn canvas_node(state: &Arc<AppState>, block_id: &str, name: &str) -> Result<(i64, u64), String> {
+    let Some((table, epoch)) = state.browser_api.ref_tables.get_at(block_id) else {
+        return Err("no snapshot of this pane yet: take one with Browser's snapshot action first, or find the canvas".to_string());
+    };
+    if table.frames.contains_key(name) {
+        return Err("that canvas is inside a frame: ask for a region of the page instead".to_string());
+    }
+    let backend = table.refs.get(name).copied().ok_or_else(|| format!("unknown reference {name:?}; take a new snapshot"))?;
+    Ok((backend, epoch))
 }
 
 /// A screenshot of the whole page or a region of it. Refused while the pane is zoomed (its view is already
@@ -200,9 +247,17 @@ pub async fn capture(state: &Arc<AppState>, cdp: &mut CdpSession, req: &Screensh
     if super::zoom::input_scale(cdp.label()) != 1.0 {
         return Err("this pane is zoomed: reset the zoom (Browser zoom reset) before asking for the whole page or a region".to_string());
     }
+    check_asked(req)?;
+    let canvas = req.canvas.as_deref().map(|name| canvas_node(state, &req.block_id, name).map(|(backend, epoch)| (backend, epoch, name))).transpose()?;
+    // A reference is a node of the page it was noted for: a page that closed since is not that page.
+    if let Some((_, epoch, _)) = canvas {
+        if !state.browser_api.ref_tables.still_at(&req.block_id, epoch) {
+            return Err("the page closed while this was starting; take a new snapshot".to_string());
+        }
+    }
     let own = metrics(cdp).await?;
     let (scroll, own_height) = (own.scroll, own.client.1);
-    let result = captured(state, cdp, req).await;
+    let result = captured(state, cdp, req, canvas.map(|(backend, _, name)| (backend, name))).await;
     // Whatever came of it, the view is the pane's own again, scrolled where it was. The page takes a moment to show
     // its own size once the emulation is cleared, and a scroll before that is held to the taller view.
     let _ = cdp.call("Emulation.clearDeviceMetricsOverride", json!({})).await;
@@ -228,6 +283,8 @@ mod tests {
             whole_viewport: None,
             full_page: full.then_some(true),
             region: region.map(|(x, y, width, height)| ScreenshotRegion { x, y, width, height }),
+            canvas: None,
+            scale: None,
         }
     }
 
@@ -272,6 +329,26 @@ mod tests {
     #[test]
     fn a_scroll_is_instant_whatever_the_page_asks() {
         assert_eq!(scroll_to(0.0, 1500.0), "window.scrollTo({ left: 0, top: 1500, behavior: 'instant' })");
+    }
+
+    #[test]
+    fn one_part_of_the_page_is_asked_for_not_none_and_not_several() {
+        let mut r = req(false, None);
+        assert!(!asked(&r));
+        r.scale = Some(2.0);
+        assert!(asked(&r), "a scale alone is a question");
+        assert!(check_asked(&r).is_err(), "and one that names no part of the page");
+        r.canvas = Some("e5".to_string());
+        assert!(check_asked(&r).is_ok());
+        r.full_page = Some(true);
+        assert!(check_asked(&r).is_err());
+        assert!(check_asked(&req(false, Some((0.0, 0.0, 10.0, 10.0)))).is_ok());
+    }
+
+    #[test]
+    fn the_notes_of_a_capture_are_one_note() {
+        assert_eq!(join_notes([None, None]), None);
+        assert_eq!(join_notes([Some("a".into()), Some("b".into())]), Some("a b".to_string()));
     }
 
     #[test]

@@ -423,10 +423,12 @@ fn is_transparent(node: &Value, role: &str, name: &str, hide_text: bool, parent_
         || role.is_empty()
 }
 
-/// The role a line shows: `text` for text, `file input` for a file input.
+/// The role a line shows: `text` for text, `canvas` for a canvas, `file input` for a file input.
 fn shown_role<'a>(role: &'a str, fact: Option<&DomFacts>) -> &'a str {
     if role == "StaticText" {
         "text"
+    } else if super::canvas_clip::is_canvas_role(role) {
+        "canvas"
     } else if fact.is_some_and(DomFacts::is_file_input) {
         "file input"
     } else {
@@ -437,7 +439,7 @@ fn shown_role<'a>(role: &'a str, fact: Option<&DomFacts>) -> &'a str {
 /// Does this node get a reference: something an agent can act on.
 fn takes_ref(role: &str, backend: Option<i64>, facts: &HashMap<i64, DomFacts>) -> bool {
     let Some(b) = backend else { return false };
-    INTERACTIVE_ROLES.contains(&role) || facts.get(&b).is_some_and(DomFacts::is_file_input)
+    INTERACTIVE_ROLES.contains(&role) || super::canvas_clip::is_canvas_role(role) || facts.get(&b).is_some_and(DomFacts::is_file_input)
 }
 
 /// Whether an agent can act on a node of this role.

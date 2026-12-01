@@ -24,6 +24,12 @@ pub struct UiScreenshotRequest {
     /// Only this part of a browser pane's page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<ScreenshotRegion>,
+    /// One canvas of a browser pane's page, by its reference from the last snapshot, at the size it was drawn at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<String>,
+    /// Pixels of the image for each CSS pixel of the page, for `full_page`, `region` or `canvas`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
 }
 
 /// A part of a page, in CSS pixels from its top left.
