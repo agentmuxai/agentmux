@@ -1,5 +1,128 @@
 # AgentMux Version History
 
+## 0.60.50 — 2026-12-01
+
+- Screen mode: the virtual screen follows the pane's size, and the browser's window follows the screen
+- Scrolling a transcript no longer re-measures every overlay on each frame: the overlay sweep runs only when the scrolled element holds an overlay
+- A background browser session closes by itself when its agent is stopped, after an hour of the agent doing nothing, and when the app restarts
+- An agent saved to move is marked handed over and starts nowhere on this computer until Agents bring_back clears it; Agents move_status says where it stands (#48546, step C)
+- A paired device's feed of an agent no longer carries its memory re-delivery, the host's attachment folders, a picture's bytes in a message, or a token-shaped string in a tool's output
+- Another computer can pair with this one as a computer only while its person allows it (viewer:allowcomputers, off by default), and then reaches only the agents
+- Token analysis per task: a released task keeps its final figure when reopened, and two replay fixes in the waste counts
+- An agent's open next to or onto a pinned pane lands in the tab that is showing in that pane's window, and reuses that tab's Editor pane
+- A paired device's feed blanks a token under any field name in a tool's input, and cuts host paths in every attachment list of a message
+- A new Zoom tool lets an agent read and set zoom by value for the panes of its own tab and its own window's chrome, with a notice and Undo for the person (#48588, part 1)
+- A computer's feed open must be signed for this host, fresh and used once
+- A move of an agent has its sealed chunk stream and the destination's staging area, the base of the transfer between computers (#48546, step D1)
+- A paired device can page back through an agent's older history, filtered like the feed
+- A paired device can fetch a picture or text a person attached, when the feed names it
+- Tasks get shows one line of a task's tokens and Tasks tokens gives the detail: by stage, cause and agent, the tool answers and the waste counts
+- A paired device's feed says who the agent is and what waits in it
+- An agent's Zoom undo notice now expires after 60 seconds, reset also resets a pane's independent parts, undo leaves a pane that moved to another tab, and a chrome zoom set by value settles before it answers (#48916, #48917, #48918, #48920)
+- A computer can receive an agent moved to it over the LAN: the destination's preflight, offer, chunk, status and abort operations, waiting for the person's decision (#48546, step D2)
+- Zoom fit sets a pane to the largest zoom at which its content is not cut off, and Zoom check lists the text cut off and the columns out of view, with labels (#48588, part 2)
+- The host knows which paired device watches which agent, and its person can stop a device's viewing
+- The Kanban task answer carries where a task's tokens went (by stage, cause and agent, and the waste counts) beside the card's figure
+- Zoom on a browser pane the agent drives goes through the page-zoom emulation, with its own range, in the same answer shape
+- The Kanban card's token section shows where a task's tokens went: a bar by stage, breakdowns by agent, kind and cause, and a short list worth a look
+- The Kanban card names the agents on a task whose tokens srv does not count (not_measured), so a total that leaves them out is not read as the whole
+- An agent moved to this computer over the LAN waits for the person: a banner names the agent, where it comes from, who asked and what it carries, and nothing is taken until the countdown ends unvetoed
+- A cancelled or failed task's token figure closes like a released one's, tagged closed_as so a roll-up leaves it out of the cost per merged pull request
+- A config event that repeats what the window already has no longer wakes every reader of the config; only the parts that changed are published
+- the browser address bar's suggestion list reads no layout in the task that mounts it
+- a composer draft is stored on a pause in the typing, not every 300 ms while the keys come
+- Zoom check and fit: a whole-tab call lists panes with no pane zoom apart, and refuses an unusable max, axis or min_text_px
+- a slow Response.json continuation is logged with the request it answered
+- Settings > Paired devices: an 'Allow other computers to watch agents here' switch, each device shown as a phone or a computer, and a computer's Can drive turned on only after a confirm in its row that says what driving lets it do
+- While a pane or tab is dragged (tear-off included), no hover panel opens, so the drop guides stay visible
+- Status bar: a '<n> viewing' chip while other computers or phones watch agents here, 'driving' while one sends, and a panel with Stop viewing for each
+- A task closed without a release words its later token spend as after it was cancelled or after it failed
+- A new kanban.tokens read gives a board's token roll-up for a range: the median and 90th percentile per merged task, by kind, by stage, the cache hit rate, and the tasks that ended without merging apart
+- A config entry whose key is __proto__ stays a key when the config changes
+- macOS release build: raise the unsigned-app job limit to 330 minutes (the srv link swaps on a short-memory runner, 20 to 210 min) and log the runner's size
+- A computer receiving an agent moved over the LAN opens the staged archive, checks it against what the source signed, and registers the agent stopped, with its memory and history
+- A tooltip opened by keyboard focus places itself in the next frame instead of measuring in the focus task
+- Agent pane: a 'Being viewed by' strip while another computer or a phone watches the agent, saying first what a device driving it can do here, and a notice when a device first watches or drives
+- The Browser tool's zoom width is now called layout_width, so width means only a floating window's width and agents see both described
+- A pane border drag and a Shift window-edge resize lay the panes out once per pointer move, not twice
+- The Editor's file tree draws through a shared TreeList in the UI kit (a flat ARIA tree), with no change to how it looks
+- Zoom check and fit: see text clipped inside a wrapper's child elements and text clipped at the bottom
+- The pane tab strip's props are declared once: a pill takes a subset of them and a pane's header passes them through
+- Internal: the HTTP route and RPC command decision lists are one entry per line, in order (no behaviour change)
+- The Backdrop menu says when backdrops are off (High Contrast on the window or the app, or Windows contrast colors) instead of looking like it does nothing
+- The payload of a drag in progress has one holder for every platform's cross-window monitor, and the pane and pane-tab drags share one window-exit watch
+- The layout read probe also names the code that forces a layout inside a key or focus event handler
+- macOS release: the frontend's source maps leave the app and ship as a separate macos-frontend-maps archive, as on Windows (about 53 MB smaller app)
+- macOS app: no second copy of the GL libraries next to the host exe and in the helper apps (about 48 MB smaller; Chromium loads the framework's own)
+- macOS app: one CEF helper app instead of five (the four per-type copies were never started; about 38 MB smaller)
+- Internal: opening a pane creates its block and tells the windows through one shared function each (no behaviour change)
+- The perf labs give each scripted agent a folder of its own instead of one shared folder
+- The Linux package repository keeps the newest five versions of each package kind: the publish workflow prints a plan of the older ones and removes them only when the repository variable LINUX_REPO_PRUNE is set to delete
+- Zoom set and reset on a browser pane are refused with person_prompt_showing while a prompt for the person is open, like any other pane
+- A background browser session's navigations, clicks and fills are written to the Audit with the agent, the step, how it went and the site
+- Internal: the storage tests build agent definitions with the shared test constructor (test code only)
+- Internal: the other srv-core tests build agent definitions with the shared test constructor (test code only)
+- Agents move: an agent's leader moves it to another computer on the LAN in one step, with its memory and history; the person there decides, and the agent is marked moved here only after the other computer says it is registered
+- The host's four card pages (crash recovery, crash loop, low memory, broken install) share one style sheet and every host page one data-address function, with no change to how any page looks
+- The browser API's sessions have no close step: the function did nothing and its 82 calls are gone; five routes and six helper injections use the shared functions
+- Internal: the srv tests build agent definitions with the shared test constructor (test code only)
+- Internal: the MCP tool list is held by a snapshot test, and a tool schema that names a key twice fails a test
+- Internal: the srv tests share one dispatch_apply helper instead of 35 local copies
+- Internal: the storage tests build agent instances with a shared test constructor
+- A committing click in a background browser session that cannot be shown to the person is refused at once instead of waiting unseen
+- The perf lab fills a dev home once, with each agent in its own folder and a shorter settle wait, and --reuse-panes takes a filled home's panes
+- Zoom takes host: get, check, set, fit, reset and undo on another machine you are trusted by, on the window the person used last
+- Internal: the other srv-core and srv tests build agent instances with the shared test constructor
+- macOS packaging: the GL-library guard checks the framework's public Libraries path, so a flat framework still packages
+- Moving an agent: the computer it left tells the other computers on the LAN that its name moved, so peers that pinned it follow the new key; a resume goes only to the computer the move was offered to
+- Tearing a pane out of a window is one sequence shared by the three platforms, with one retry rule for opening the floating window
+- Internal: the tool list snapshot includes the Agents move action
+- The agent pane's ask cards are one ask feed, and the rule that an event outdates the first fetch is written once for every request feed
+- Remote panes: another computer is shown an attachment as the copy its message was sent, even after the image size setting changed
+- A drag reads the layout's container from one measure taken when it began: a pane tab's drag holds it as a pane's drag does, and every pointer handler reads it through one accessor
+- The host's browser API checks the caller's token in one layer over its whole route table, before a request's body is read, instead of inside each of its 46 handlers
+- A spawn into an agent's folder no longer holds the .mcp.json lock while it ensures the agent's keys, and takes no lock when the file already names the agent
+- Remote panes: a device that reconnects is told what waits in the agent now, so a question answered while it was away no longer shows as pending
+- Internal: the MuxAPI zoom spec's Status names the pull request of each part
+- Pinned panes stay pinned when the saved panes could not be read at start-up
+- Internal: an HTTP route can be declared once with its audit policy (the Vault routes first)
+- UI screenshot takes full_page or a region to capture a browser pane's whole page or part of it beyond the viewport, secret fields blacked out
+- The layout read probe keeps the enclosing key or message window open when a focus move nests inside it
+- The Vault's dialogs share one busy lock and one error line (no change in behaviour)
+- The agent pane's footer props take the composer's four callbacks from their one declaration (types only)
+- My Agents: a tile names the computer the agent runs on once another computer is on the LAN, and says Moved to <computer> for an agent that was moved or handed over
+- Status bar: every chip that acts is a real button, so the keyboard reaches it with Tab and presses it with Enter or Space
+- Internal: ten more HTTP route groups are declared with their audit policy
+- The split a drop on a pane's side makes is listed once, for the server and for the page's preview of the drop, with the server's trees as shared test vectors
+- Window-tab and pane-tab drags share one helper for Escape and for the drag picture's snap-back
+- Split the agent copy and fork core into name, row and content steps, with direct tests for what a copy keeps, resets and refuses
+- Moving an agent: the destination reports its free disk, memory and running agents in the preflight, and refuses an archive it cannot hold with the numbers
+- The tab strips share one tab lookup and one reading of a multi-tab drag; two unused reorder helpers are gone
+- The Editor's file tree and its next-image lookup list folders through fs.list, the one listing path
+- Pinning a pane with several pane tabs pins and unpins all of them
+- The layout's server-action handler looks a pane up one way, its two split cases are one, and closing a pane or a tab asks through one function
+- The Vault's text helpers have a file of their own, so a file that needs one no longer loads the question's components and stylesheet
+- A card's expiry is chosen through one pair of selects, in the card an agent asks for and in the entry form
+- The linkify speed test checks that the work grows with the text instead of timing it on a shared runner
+- A new file or folder box in the Editor tree stays open when it is opened by a mouse click on the menu
+- The composer strip's pure layout functions live with the rest of the row layout, out of the component file
+- The wheel over a hover panel and its hand-off to the transcript read a box's overflow and edge one way
+- The host reads what a window label says its browser was made as in one place; the first three prefix tests use it
+- Minimize, Maximize and Close paint first: the layout's send to srv and the caret move wait until after the frame that shows the result
+- Internal: the last ten HTTP route groups are declared with their audit policy
+- The tear-off events ask whether the cursor is over the tab strip through one function
+- history: a reply whose complete line matches no longer stays as fragments because of an unnamed event kind, server-tool, citation and whole-result blocks are rebuilt, and the migration log names the zones and the kinds it keeps
+- Remote panes: the host's Audit records each paired device's pairing (and wrong codes), feed open and close, and sends (refused, undelivered, or stored with the line's position, never the text), naming a computer as <user>@<computer> with the person as its claim; a send-grant change is recorded with the device
+- The Vault question drops a focus prop no caller turned on and a modal attribute nothing reads
+- The wheel hand-off reads its skid setting once per gesture; a change applies from the next gesture
+- Internal: one SQL statement writes a bundle row per tier, and one inserts an agent definition row
+- A closed pane's view is torn down after the frame that shows it gone, so Close paints sooner
+- Moving an agent: a paid model route is kept when the person was shown who pays and this computer has the route and its key, and is otherwise dropped with the reason
+- Internal: an HTTP error carries its kind, which decides the status; the token guards and naming routes use it
+- Internal: every route of the main router is declared in the route table; the policy lists and the source scan are removed
+- Floating a pinned pane unpins it first, into the tab that is showing
+- The Editor tree's new file box stays open after a mouse click on the menu, by holding the focus while that press is down instead of for a fixed time
+
 ## 0.60.49 — 2026-11-30
 
 - A floating pane has an icon in the status bar after the network indicators, in the icon and colour of the tab it has selected; clicking it brings the floater to the front
