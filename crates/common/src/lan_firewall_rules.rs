@@ -51,6 +51,15 @@ pub struct Existing {
     pub protocol: i32,
     pub local_ports: String,
     pub remote: String,
+    /// The rule's local addresses; empty or `*` for any.
+    pub local_addresses: String,
+    /// The rule names adapters (`Interfaces`).
+    pub interfaces_named: bool,
+    /// The rule's interface types: empty or `All` for every kind of adapter.
+    pub interface_types: String,
+    /// The rule is bound to something besides a port and a program: a service, a Store app, particular users or machines,
+    /// or secure traffic only. A restriction that could not be read counts as one.
+    pub bound: bool,
     /// The program file is still on disk. Meaningless when `program` is empty.
     pub program_exists: bool,
 }
@@ -88,12 +97,27 @@ fn same_ports(a: &str, b: &str) -> bool {
     !a.trim().is_empty() && norm(a) == norm(b)
 }
 
+/// A local address list that names no address: empty or `*`.
+fn any_address(s: &str) -> bool {
+    matches!(s.trim(), "" | "*")
+}
+
+/// An interface-type list that names no kind: empty or `All`.
+fn any_interface_type(s: &str) -> bool {
+    s.trim().is_empty() || s.trim().eq_ignore_ascii_case("all")
+}
+
 /// Whether `rules` already hold `spec`, once and exactly: enabled, inbound, Allow, Private and Domain only, any
-/// program, our ports, the local subnet. One that differs in any way (a widened profile, another port list) is not it.
+/// program, our ports, the local subnet, and no narrowing to an address, an adapter, a kind of adapter, a service, an app
+/// package or a user. One that differs in any way (a widened profile, another port list, one address) is not it.
 fn satisfied(spec: &Spec, rules: &[&Existing]) -> bool {
     match rules {
         [r] => {
-            r.enabled
+            any_address(&r.local_addresses)
+                && !r.interfaces_named
+                && any_interface_type(&r.interface_types)
+                && !r.bound
+                && r.enabled
                 && r.inbound
                 && r.allow
                 && r.profiles == PROFILES_PRIVATE_DOMAIN
@@ -103,6 +127,29 @@ fn satisfied(spec: &Spec, rules: &[&Existing]) -> bool {
                 && r.remote.trim().eq_ignore_ascii_case(REMOTE_LOCAL_SUBNET)
         }
         _ => false,
+    }
+}
+
+/// How a run ended, once it has looked at the machine again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    /// Nothing is left to change and every rule could be read.
+    Done,
+    /// Nothing is left to change, but `unreadable` rules could not be read, so it cannot be said that none of them blocks
+    /// AgentMux (or, when removing, is one of ours). Never an unqualified success.
+    Unverifiable { unreadable: u32 },
+    /// The plan still has work after the change was made: it did not take.
+    Differs,
+}
+
+/// What a run came to: `left` is the plan made from the machine as it is now, `unreadable` the rules that could not be read.
+pub fn settled(left: &[Op], unreadable: u32) -> Settled {
+    if !left.is_empty() {
+        Settled::Differs
+    } else if unreadable > 0 {
+        Settled::Unverifiable { unreadable }
+    } else {
+        Settled::Done
     }
 }
 
@@ -159,6 +206,10 @@ mod tests {
             protocol: spec.protocol,
             local_ports: spec.local_ports.into(),
             remote: REMOTE_LOCAL_SUBNET.into(),
+            local_addresses: "*".into(),
+            interfaces_named: false,
+            interface_types: "All".into(),
+            bound: false,
             program_exists: false,
         }
     }
@@ -178,6 +229,10 @@ mod tests {
             protocol: 256,
             local_ports: "*".into(),
             remote: "*".into(),
+            local_addresses: "*".into(),
+            interfaces_named: false,
+            interface_types: "All".into(),
+            bound: false,
             program_exists: exists,
         }
     }
@@ -234,6 +289,10 @@ mod tests {
             ("other ports", Box::new(|e| e.local_ports = "29700-29710".into())),
             ("any remote", Box::new(|e| e.remote = "*".into())),
             ("other protocol", Box::new(|e| e.protocol = 256)),
+            ("one local address", Box::new(|e| e.local_addresses = "198.51.100.7".into())),
+            ("a named adapter", Box::new(|e| e.interfaces_named = true)),
+            ("one kind of adapter", Box::new(|e| e.interface_types = "Wireless".into())),
+            ("a service, package or user", Box::new(|e| e.bound = true)),
         ];
         for (what, change) in wrong {
             let mut rules = both();
@@ -243,6 +302,25 @@ mod tests {
             assert!(!ops.iter().any(|o| matches!(o, Op::Add(s) if s.name == UDP_RULE_NAME)), "{what}: the other rule is right");
             assert_eq!(plan(Mode::Configure, &apply(rules, &ops)), Vec::new(), "{what}: not idempotent");
         }
+    }
+
+    #[test]
+    fn the_spellings_of_any_are_any() {
+        for (address, kind) in [("", ""), ("*", "All"), (" * ", "all"), ("", "ALL")] {
+            let mut rules = both();
+            rules[0].local_addresses = address.into();
+            rules[0].interface_types = kind.into();
+            assert_eq!(plan(Mode::Configure, &rules), Vec::new(), "{address:?} {kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_is_done_only_when_nothing_is_left_and_nothing_was_unreadable() {
+        assert_eq!(settled(&[], 0), Settled::Done);
+        assert_eq!(settled(&[], 3), Settled::Unverifiable { unreadable: 3 });
+        let left = vec![Op::RemoveNamed(TCP_RULE_NAME)];
+        assert_eq!(settled(&left, 0), Settled::Differs);
+        assert_eq!(settled(&left, 3), Settled::Differs, "a change that did not take is the worse news");
     }
 
     #[test]

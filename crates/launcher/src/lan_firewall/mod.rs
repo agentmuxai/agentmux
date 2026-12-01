@@ -34,6 +34,10 @@ pub const EXIT_CANCELLED: i32 = 1223;
 pub const EXIT_MANAGED: i32 = 2;
 /// Anything else; the reason is on stderr.
 pub const EXIT_FAILED: i32 = 3;
+/// The rules are as asked, but some of the firewall's rules could not be read, so it cannot be said that none of them
+/// blocks AgentMux (or, when removing, is one of ours). Not a success: the count is on stderr.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub const EXIT_UNVERIFIED: i32 = 4;
 
 /// The mode the arguments ask for, if either flag is there. Configure wins when both are.
 fn requested_mode(args: &[String]) -> Option<Mode> {
@@ -87,7 +91,7 @@ mod tests {
 
     #[test]
     fn the_exit_codes_are_distinct_and_the_cancel_is_windows_own() {
-        let codes = [EXIT_OK, EXIT_CANCELLED, EXIT_MANAGED, EXIT_FAILED];
+        let codes = [EXIT_OK, EXIT_CANCELLED, EXIT_MANAGED, EXIT_FAILED, EXIT_UNVERIFIED];
         for (i, a) in codes.iter().enumerate() {
             assert!(codes[i + 1..].iter().all(|b| a != b));
         }
