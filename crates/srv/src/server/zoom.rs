@@ -46,7 +46,7 @@ fn take_write(log: &mut HashMap<String, VecDeque<Instant>>, agent: &str, now: In
 }
 
 /// A refusal: HTTP 200 with the spec's `{ok:false, error, message}` shape, so the agent reads it as an answer.
-fn refuse(error: &str, message: impl Into<String>, extra: Value) -> Response {
+pub(super) fn refuse(error: &str, message: impl Into<String>, extra: Value) -> Response {
     let mut v = json!({ "ok": false, "error": error, "message": message.into() });
     if let (Some(v), Some(extra)) = (v.as_object_mut(), extra.as_object()) {
         v.extend(extra.clone());
@@ -54,7 +54,7 @@ fn refuse(error: &str, message: impl Into<String>, extra: Value) -> Response {
     Json(v).into_response()
 }
 
-fn text(body: &Value, key: &str) -> String {
+pub(super) fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
@@ -109,6 +109,26 @@ pub(crate) async fn handle_zoom(State(state): State<AppState>, caller: Option<ax
     act(&state, &uid, &slug, &action, &body).await
 }
 
+/// A browser pane the caller drives is zoomed by emulation, whichever tab it is in (spec 4.2): `Some(answer)` when the
+/// call names one, `None` for every other call.
+async fn browser_pane_call(state: &AppState, own_id: &str, slug: &str, action: &str, body: &Value) -> Option<Response> {
+    let named = text(body, "block");
+    let is_browser = !named.is_empty()
+        && body.get("target").and_then(Value::as_str) != Some("chrome")
+        && matches!(action, "get" | "set" | "reset")
+        && super::zoom_browser::is_browser_pane(state, &named);
+    if !is_browser {
+        return None;
+    }
+    if matches!(action, "set" | "reset") {
+        let mut log = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(retry_ms) = take_write(log.get_or_insert_with(HashMap::new), slug, Instant::now(), WRITES_PER_MINUTE) {
+            return Some(refuse("rate_limited", format!("at most {WRITES_PER_MINUTE} zoom changes a minute: wait and try again"), json!({ "retry_after_ms": retry_ms })));
+        }
+    }
+    Some(super::zoom_browser::run(state, own_id, slug, action, body).await)
+}
+
 async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value) -> Response {
     if !["get", "set", "reset", "undo", "fit", "check"].contains(&action) {
         return refuse("not_found", format!("Zoom has no action {action:?}; use get, set, reset, undo, fit or check"), json!({}));
@@ -118,6 +138,9 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
         _ => return refuse("not_found", "you have no pane in a window, so there is no tab or window to zoom", json!({})),
     };
     let own_id = own.block.oid.clone();
+    if let Some(answer) = browser_pane_call(state, &own_id, slug, action, body).await {
+        return answer;
+    }
     let own_tab = own.tab_id.clone().unwrap_or_default();
     let (tab, panes) = tab_panes(&state.mstore, &own_tab);
     let in_tab = |b: &str| panes.iter().any(|p| p == b);
@@ -179,12 +202,8 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
                     w
                 }
             };
-            let opts = json!({ "axis": body.get("axis"), "minTextPx": body.get("min_text_px") });
-            if action == "check" {
-                ("check", json!({ "blocks": blocks, "axis": opts["axis"], "minTextPx": opts["minTextPx"] }))
-            } else {
-                ("fit", json!({ "agent": agent, "blocks": blocks, "max": body.get("max"), "axis": opts["axis"], "minTextPx": opts["minTextPx"], "apply": body.get("apply") }))
-            }
+            // `check` reads only blocks, axis and minTextPx; the rest is for `fit`.
+            (action, json!({ "agent": agent, "blocks": blocks, "max": body.get("max"), "axis": body.get("axis"), "minTextPx": body.get("min_text_px"), "apply": body.get("apply") }))
         }
         // The panes in the caller's tab now: a pane that has moved to another tab since is left alone.
         _ => ("undo", json!({ "agent": agent, "token": body.get("token"), "panes": panes })),
