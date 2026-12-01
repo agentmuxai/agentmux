@@ -19,7 +19,7 @@ use super::shortcuts::{eval, js_str, open_app_window, reply, unauthorized, Reply
 use crate::state::AppState;
 
 /// What the page's zoom API does; anything else is refused before a page is touched.
-const OPS: &[&str] = &["get", "set", "reset", "undo", "check", "fit"];
+const OPS: &[&str] = &["get", "set", "reset", "undo", "check", "fit", "prompt"];
 
 #[derive(Deserialize)]
 pub struct ZoomOpReq {
@@ -71,7 +71,7 @@ mod tests {
             assert!(call_expr(op, &json!({})).is_ok());
         }
         // The two the Zoom tool sends for fit and check must be let through, or every such call fails in the window.
-        for op in ["fit", "check"] {
+        for op in ["fit", "check", "prompt"] {
             assert!(call_expr(op, &json!({})).is_ok(), "{op}");
         }
         assert!(call_expr("constructor", &json!({})).is_err());
