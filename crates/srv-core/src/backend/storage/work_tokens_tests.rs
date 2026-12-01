@@ -113,3 +113,16 @@ fn the_kanban_answer_carries_the_splits_and_waste_without_repeating_the_card_fig
         assert!(v["waste"].get(k).is_some(), "waste has {k}: {v}");
     }
 }
+
+#[test]
+fn a_cancelled_task_reads_as_final_and_says_what_came_after_it_was_cancelled() {
+    let (_d, s) = store_with_task();
+    spend(&s, "progress", "user", "loap", 2, 100, 800, 100);
+    spend(&s, AFTER_RELEASE, "user", "loap", 1, 0, 0, 40);
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'cancelled' WHERE id = 't1'", []).unwrap();
+    let d = s.work_tokens_detail("t1").unwrap().unwrap();
+    assert!(d.line().contains("+40 after it was cancelled"), "{}", d.line());
+    let text = d.text("task #1");
+    assert!(text.contains("final, cancelled"), "{text}");
+    assert!(text.contains("After the task was cancelled: +40 tokens"), "{text}");
+}

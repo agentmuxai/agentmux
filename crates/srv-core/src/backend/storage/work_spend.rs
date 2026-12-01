@@ -45,7 +45,12 @@ pub(crate) const SCHEMA: &str = "
         at   INTEGER NOT NULL,
         PRIMARY KEY (zone, id)
     );
-    CREATE INDEX IF NOT EXISTS idx_ids_work_spend_calls_at ON db_work_spend_calls(at);";
+    CREATE INDEX IF NOT EXISTS idx_ids_work_spend_calls_at ON db_work_spend_calls(at);
+    CREATE TABLE IF NOT EXISTS db_work_closed (
+        work_id TEXT PRIMARY KEY,
+        how     TEXT NOT NULL,
+        at      INTEGER NOT NULL
+    );";
 
 /// Columns of the calls table that its first build did not have: where a call was counted (a [`SpendKey`]) and what
 /// has been counted for it, so a call that grows after many others arrived still adds its growth to the same row.
@@ -145,6 +150,10 @@ pub struct CardTokens {
     pub lower_bound: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside_review_rounds: Option<u64>,
+    /// `cancelled` or `failed` once the task ended that way: the figure is final like a released task's, and a
+    /// roll-up leaves it out of the cost per merged pull request. Omitted for any other task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_as: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -303,15 +312,40 @@ pub(crate) fn attach_tokens(conn: &rusqlite::Connection, tasks: &mut [super::wor
     let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();
     let mut sums = sums_in(conn, &ids)?;
     let outside = super::work_waste::outside_rounds_in(conn, &ids)?;
+    let closed = note_closed(conn, tasks)?;
     for t in tasks {
         let (calls, counted, late) = sums.remove(&t.item.id).unwrap_or_default();
         // Released once is final for good: a task reopened afterwards (a fix after release) keeps its figure.
-        let released = is_released(t);
-        let mut tokens = CardTokens::from_counts(calls, &counted, &late, released);
+        // So is one cancelled or failed: the spend was real, and a retry is the person's decision, not a new tally.
+        let closed_as = closed.get(&t.item.id).cloned();
+        let mut tokens = CardTokens::from_counts(calls, &counted, &late, is_released(t) || closed_as.is_some());
         tokens.outside_review_rounds = outside.get(&t.item.id).copied().filter(|n| *n > 0);
+        tokens.closed_as = closed_as;
         t.card.tokens = Some(tokens);
     }
     Ok(())
+}
+
+/// How each task that has ended without a release ended (`cancelled` or `failed`), as first seen: a task in either
+/// state is recorded once, and stays closed if it is retried or reopened. A task released is closed by its release.
+fn note_closed(conn: &rusqlite::Connection, tasks: &[super::work_board::BoardTask]) -> Result<HashMap<String, String>, StoreError> {
+    use super::work_queue::work_state as s;
+    let mut out = HashMap::new();
+    for chunk in tasks.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn.prepare(&format!("SELECT work_id, how FROM db_work_closed WHERE work_id IN ({marks})"))?;
+        for row in stmt.query_map(params_from_iter(chunk.iter().map(|t| &t.item.id)), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, how) = row?;
+            out.insert(id, how);
+        }
+    }
+    let ended: Vec<&super::work_board::BoardTask> =
+        tasks.iter().filter(|t| !out.contains_key(&t.item.id) && !is_released(t) && matches!(t.item.state.as_str(), s::CANCELLED | s::FAILED)).collect();
+    for t in ended {
+        conn.execute("INSERT OR IGNORE INTO db_work_closed (work_id, how, at) VALUES (?1, ?2, ?3)", params![t.item.id, t.item.state, t.item.updated_at])?;
+        out.insert(t.item.id.clone(), t.item.state.clone());
+    }
+    Ok(out)
 }
 
 /// Whether the task's pull request has shipped in a release. That is recorded once and never undone, so it holds
@@ -332,7 +366,7 @@ pub fn stage_of(t: &super::work_board::BoardTask) -> &'static str {
         after.iter().any(|a| research(&a.kind)) && after.iter().all(|a| a.state == s::DONE || a.state == s::CANCELLED) && after.iter().any(|a| research(&a.kind) && a.state == s::DONE)
     };
     let merged = t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some());
-    if is_released(t) {
+    if is_released(t) || t.card.tokens.as_ref().is_some_and(|k| k.closed_as.is_some()) {
         return AFTER_RELEASE;
     }
     match t.item.state.as_str() {

@@ -118,7 +118,8 @@ impl TokenDetail {
             out.push_str(&format!(", rework {}", self.waste.rework_rounds));
         }
         if let Some(late) = t.after_release {
-            out.push_str(&format!(", +{} after release", short(late)));
+            let when = t.closed_as.as_deref().map_or("release".to_string(), |how| format!("it was {how}"));
+            out.push_str(&format!(", +{} after {when}", short(late)));
         }
         out
     }
@@ -126,7 +127,7 @@ impl TokenDetail {
     /// What `Tasks tokens` answers: the whole tally and where it went, in lines an agent can read at a glance.
     pub fn text(&self, name: &str) -> String {
         let t = &self.tokens;
-        let mut out = vec![format!("{name}: {} tokens ({}), {} calls", short(t.total), if t.is_final { "final, released" } else { "so far" }, t.calls)];
+        let mut out = vec![format!("{name}: {} tokens ({}), {} calls", short(t.total), match (t.is_final, t.closed_as.as_deref()) { (true, Some(how)) => format!("final, {how}"), (true, None) => "final, released".to_string(), _ => "so far".to_string() }, t.calls)];
         if t.calls == 0 && t.after_release.is_none() {
             out.push("Nothing counted for this task yet. AgentMux counts tokens for you: do not count or report your own.".to_string());
             return out.join("\n");
@@ -160,7 +161,8 @@ impl TokenDetail {
             out.push(format!("Outside review: {} rounds, tokens not counted (the review bot and Codex report no usage)", w.outside_review_rounds));
         }
         if let Some(late) = t.after_release {
-            out.push(format!("After release: +{} tokens, not part of the final figure", short(late)));
+            let after = t.closed_as.as_deref().map_or("release".to_string(), |how| format!("the task was {how}"));
+            out.push(format!("After {after}: +{} tokens, not part of the final figure", short(late)));
         }
         out.join("\n")
     }
