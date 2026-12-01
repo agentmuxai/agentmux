@@ -336,40 +336,29 @@ pub async fn screenshot(
     let mut clip = serde_json::Value::Null;
     let mut crop = None;
     if scope_to_block {
-        if let Err(e) = inject_query_helper(&mut cdp).await {
-            return ok_body(ApiResponse::err(e));
-        }
-        let block_id_js = serde_json::to_string(&req.block_id).unwrap_or_else(|_| "\"\"".to_string());
-        let rect_expr = format!("__amq_rect_of({block_id_js})");
-        let rect_reply = cdp
-            .call(
-                "Runtime.evaluate",
-                json!({ "expression": rect_expr, "returnByValue": true }),
-            )
-            .await;
-        let rect = rect_reply
-            .ok()
-            .and_then(|v| v.get("result").and_then(|r| r.get("value")).cloned())
-            .filter(|v| !v.is_null());
-        match rect {
-            Some(r) => {
-                let x = r.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let y = r.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let width = r.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let height = r.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                clip = json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 });
-                if req.whole_viewport == Some(true) {
-                    crop = Some([x, y, width, height]);
-                } else {
+        match pane_clip(&mut cdp, &req.block_id, req.whole_viewport == Some(true)).await {
+            Ok(pc) => {
+                (clip, crop, clip_width) = (pc.clip, pc.crop, Some(pc.width));
+                if crop.is_none() {
                     params["clip"] = clip.clone();
                 }
-                clip_width = Some(width);
             }
-            None => {
-                return ok_body(ApiResponse::err(format!(
-                    "pane not found: no [data-blockid=\"{}\"] element on this page",
-                    req.block_id
-                )));
+            Err(e) => {
+                return ok_body(ApiResponse::err(e));
+            }
+        }
+    }
+    // The whole page or a region of it (a browser pane's own page only).
+    let mut page = None;
+    if super::page_clip::asked(&req) {
+        let planned = if scope_to_block { Err("full_page and region are for a browser pane".to_string()) } else { super::page_clip::resolve(&mut cdp, &req).await };
+        match planned {
+            Ok(c) => {
+                super::page_clip::apply(&mut params, &c);
+                page = Some(c);
+            }
+            Err(e) => {
+                return ok_body(ApiResponse::err(e));
             }
         }
     }
@@ -420,6 +409,10 @@ pub async fn screenshot(
         }
     }
 
+    if let (Some(c), Some(scan)) = (&page, secrets.as_mut()) {
+        let after = super::page_clip::scroll_now(&mut cdp).await;
+        super::page_clip::place_scan(scan, c, after);
+    }
     // A whole-viewport capture is scaled to the page by its width.
     let viewport_width = if crop.is_some() {
         cdp.call("Runtime.evaluate", json!({ "expression": "window.innerWidth", "returnByValue": true }))
@@ -445,7 +438,35 @@ pub async fn screenshot(
     };
     // Without the viewport's width a whole-viewport image can't be cropped: it is unusable, and srv refuses it.
     let secrets_unchecked = secrets_unchecked || (crop.is_some() && viewport_width.is_none());
-    ok_body(ApiResponse::ok(ScreenshotData { png_base64: data, secret_boxes, css_width, secrets_unchecked, crop, viewport_width }))
+    let note = page.and_then(|c| c.cut);
+    ok_body(ApiResponse::ok(ScreenshotData { png_base64: data, secret_boxes, css_width, secrets_unchecked, crop, viewport_width, note }))
+}
+
+/// Where a pane of a shared page is in it: its clip, the crop for a whole-viewport capture and its width.
+struct PaneClip {
+    clip: serde_json::Value,
+    crop: Option<[f64; 4]>,
+    width: f64,
+}
+
+/// Find the pane's rectangle in the shared page `cdp` is attached to. A capture is clipped to it so it can't read
+/// another pane's on-screen content.
+async fn pane_clip(cdp: &mut CdpSession, block_id: &str, whole_viewport: bool) -> Result<PaneClip, String> {
+    let helper = include_str!("scripts/query.js");
+    cdp.call("Runtime.evaluate", json!({ "expression": helper, "returnByValue": false })).await.map_err(|e| format!("CDP inject helper: {e}"))?;
+    let block_id_js = serde_json::to_string(block_id).unwrap_or_else(|_| "\"\"".to_string());
+    let rect_reply = cdp.call("Runtime.evaluate", json!({ "expression": format!("__amq_rect_of({block_id_js})"), "returnByValue": true })).await;
+    let rect = rect_reply.ok().and_then(|v| v.get("result").and_then(|r| r.get("value")).cloned()).filter(|v| !v.is_null());
+    let Some(r) = rect else {
+        return Err(format!("pane not found: no [data-blockid=\"{block_id}\"] element on this page"));
+    };
+    let num = |k: &str| r.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let (x, y, width, height) = (num("x"), num("y"), num("width"), num("height"));
+    Ok(PaneClip {
+        clip: json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 }),
+        crop: whole_viewport.then_some([x, y, width, height]),
+        width,
+    })
 }
 
 /// The boxes of what agents may never capture (`[data-agent-hidden]`, the

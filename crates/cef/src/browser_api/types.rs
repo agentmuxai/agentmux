@@ -128,6 +128,21 @@ pub struct ScreenshotReq {
     /// crop before the image goes anywhere (the whole viewport shows other panes).
     #[serde(default)]
     pub whole_viewport: Option<bool>,
+    /// The whole page, beyond the viewport (a browser pane only; see `page_clip`).
+    #[serde(default)]
+    pub full_page: Option<bool>,
+    /// Only this part of the page, in the page's CSS pixels (a browser pane only).
+    #[serde(default)]
+    pub region: Option<ScreenshotRegion>,
+}
+
+/// A part of the page, in CSS pixels from its top left.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScreenshotRegion {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -153,6 +168,9 @@ pub struct ScreenshotData {
     /// With `whole_viewport`: the viewport's width in CSS pixels, to scale `crop` to the image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub viewport_width: Option<f64>,
+    /// Something the agent should know about the image (a page cut at the size limit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// `dispatch_key`'s answer: what has focus after the keys, so an agent can

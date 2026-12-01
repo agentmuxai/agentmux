@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 pub use crate::file_rename_types::FileRenameRequest;
 pub use crate::ui_record_types::{UiRecordRequest, UiRecordResponse};
+pub use crate::ui_screenshot_types::{ScreenshotRegion, UiScreenshotRequest, UiScreenshotResponse};
 pub use crate::agent_create_types::{ContainerAsk, CreateAgentRequest, ImportAgentRequest, RouteAsk, SpawnAgentRequest, SpawnManyRequest, SpawnWorkerSpec};
 pub use crate::browser_control_types::{
     UiBrowserHandoffStatusRequest, UiBrowserReleaseRequest, UiBrowserRequestRequest, UiBrowserRetakeRequest,
@@ -698,28 +699,6 @@ pub struct UiAutomationAuth {
     pub agent_id: String,
     pub ts_secs: i64,
     pub sig: String,
-}
-
-/// `POST /api/v1/ui/screenshot`
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UiScreenshotRequest {
-    #[serde(flatten)]
-    pub auth: UiAutomationAuth,
-    /// Target a browser pane this agent opened with `OpenBrowser`
-    /// (SPEC_AGENT_DRIVEN_BROWSER_PANES_2026_10_07.md §3). srv checks it
-    /// against its owner map; absent = the caller's own pane, as before.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane: Option<String>,
-}
-
-/// Response for `POST /api/v1/ui/screenshot`. `path` is a file already
-/// written to disk (openable in the Editor, `Pane` open); `png_base64` is the
-/// same image inline, for a caller that can render an MCP `ImageContent`
-/// block directly without a second round trip.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UiScreenshotResponse {
-    pub path: String,
-    pub png_base64: String,
 }
 
 /// `POST /api/v1/ui/click`
