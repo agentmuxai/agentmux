@@ -16,6 +16,7 @@
  */
 
 import { startFrameSampler } from "./frame-sample";
+import { createSlowJsonLogger } from "./json-continuations";
 import { startLongFrameObserver, subscribeLongFrames } from "./long-frames";
 import { startCensus } from "./census";
 import { flightRecorder, startFlightRecorder } from "./flight-recorder";
@@ -120,7 +121,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus()].filter(
+    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus()].filter(
         (f): f is () => void => f != null,
     );
     return () => {
