@@ -20,6 +20,22 @@ pub(crate) const FORCE_ENV: &str = "AGENTMUX_PUBLISH_PRESENCE";
 /// (the srv integration tests) counts too.
 pub(crate) const TEST_HARNESS_ENV: &str = "AGENTMUX_TEST_HARNESS";
 
+/// Set when this process was started on an isolated home, before the variable that says so is removed
+/// (a headless srv drops `AGENTMUX_HOME_OVERRIDE` once its paths are resolved; see [`note_isolated_home`]).
+static HOME_WAS_ISOLATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remember that this process runs on an isolated home, when `home_override` (the value of
+/// `AGENTMUX_HOME_OVERRIDE`) names one. Call it before removing the variable: [`Install::from_env`] reads it later.
+pub fn note_isolated_home(home_override: Option<&std::ffi::OsStr>) {
+    note_isolated_into(&HOME_WAS_ISOLATED, home_override);
+}
+
+fn note_isolated_into(flag: &std::sync::atomic::AtomicBool, home_override: Option<&std::ffi::OsStr>) {
+    if home_override.is_some_and(|v| !v.is_empty()) {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// The facts about this install that decide whether it publishes by default,
 /// read once at start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,9 +49,11 @@ pub(crate) struct Install {
 impl Install {
     /// This process's install.
     pub(crate) fn from_env() -> Self {
-        Self::from_vars(crate::backend::reactive::registry::local_channel_id(), |name| {
+        let mut install = Self::from_vars(crate::backend::reactive::registry::local_channel_id(), |name| {
             std::env::var(name).ok()
-        })
+        });
+        install.home_override |= HOME_WAS_ISOLATED.load(std::sync::atomic::Ordering::SeqCst);
+        install
     }
 
     /// [`Self::from_env`] over any variables, so tests don't touch the
@@ -75,6 +93,18 @@ impl Install {
         }
         self.default_off()
     }
+}
+
+/// Why an install on `channel`, started with the variables `var` and the raw settings `settings`, does not publish its presence;
+/// `None` when it does. The rule of [`Install::off_reason`] over values the caller has, for what tells the person
+/// (`agentmux status` holds its own copy of the rule to this one in its tests).
+pub fn off_reason_from(
+    channel: String,
+    var: impl Fn(&str) -> Option<String>,
+    settings: &serde_json::Map<String, serde_json::Value>,
+) -> Option<PresenceOffReason> {
+    let on = settings.get("cloud:publishpresence").and_then(|v| v.as_bool()).unwrap_or(true);
+    Install::from_vars(channel, var).off_reason(on)
 }
 
 /// "Publish this computer to my devices" as `settings.json` has it. Absent
@@ -133,6 +163,20 @@ mod tests {
         Install::from_vars("stable".into(), move |name| {
             vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
         })
+    }
+
+    #[test]
+    fn an_isolated_home_is_remembered_after_the_variable_is_removed() {
+        use std::ffi::OsStr;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let flag = AtomicBool::new(false);
+        note_isolated_into(&flag, None);
+        note_isolated_into(&flag, Some(OsStr::new("")));
+        assert!(!flag.load(Ordering::SeqCst), "no home, or an empty one, is not isolated");
+        note_isolated_into(&flag, Some(OsStr::new("/tmp/h")));
+        assert!(flag.load(Ordering::SeqCst));
+        note_isolated_into(&flag, None);
+        assert!(flag.load(Ordering::SeqCst), "it stays once set");
     }
 
     #[test]

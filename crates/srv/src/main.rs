@@ -26,6 +26,13 @@ use agentmux_srv_core::test_support;
 
 #[cfg(test)]
 mod data_env_tests;
+// `agentmux status`'s copy of the presence rule, compiled here to be held to the server's.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "agentmux_cli/reach.rs"]
+mod reach_cli;
+#[cfg(test)]
+mod reach_rule_tests;
 #[cfg(test)]
 mod tls_test_init;
 

@@ -134,6 +134,11 @@ fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32) 
     } else {
         tell!("  To open it in your browser again, run `agentmux open`.");
     }
+    // The choices that decide who can reach this computer are the desktop app's, and are said plainly, so no one finds out later.
+    println!("  Who can reach this computer:");
+    for line in reach::lines(&reach::read(&paths.channel, &paths.settings_file(), |k| std::env::var(k).ok()), &paths.settings_file()) {
+        println!("    {line}");
+    }
     tell!("  Models sign in where their command-line tools do: run the tool (for example `claude`) in a terminal pane once.");
     println!("  This server's settings, log, workspaces and windows are in:\n    {}", paths.instance_dir.display());
     tell!(
