@@ -399,7 +399,12 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
-    Ok(json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) }))
+    let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
+    if let Ok(Some(detail)) = state.work_store.work_tokens_detail(&t.item.id) {
+        out["tokens_detail"] = detail.for_card();
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -841,6 +846,24 @@ mod tests {
     async fn task_of(state: &AppState, id: &str) -> Value {
         let board = list(state, &Value::Null).await.unwrap();
         board["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().expect("on the board")
+    }
+
+    #[tokio::test]
+    async fn the_task_answer_carries_where_its_tokens_went_beside_the_card_figure() {
+        use crate::backend::storage::work_spend::{SpendAdd, SpendKey};
+        let state = test_state();
+        let made = act(&state, json!({"action": "create", "title": "Count it", "payload": "do it"})).await.unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let key = SpendKey { work_id: id.clone(), stage: "progress".into(), agent: "tess".into(), host: "h".into(), provider: "claude".into(), model: "sonnet".into(), cause: "user".into(), basis: "held".into() };
+        let buckets = crate::backend::usage_of::Buckets { uncached_input: 10, cache_read: 80, output: 10, ..Default::default() };
+        state.work_store.work_spend_apply(&[SpendAdd { key, calls: 2, buckets, at: 5 }], &[], &[]).unwrap();
+        let one = task(&state, &json!({ "id": id })).await.unwrap();
+        assert_eq!(one["task"]["card"]["tokens"]["total"], 100, "{one}");
+        assert!(one["task"]["card"]["tokens"].get("stages").is_none(), "the card figure stays as it was: {one}");
+        assert_eq!(one["tokens_detail"]["stages"][0]["name"], "progress", "{one}");
+        assert_eq!(one["tokens_detail"]["agents"][0]["name"], "tess sonnet", "{one}");
+        assert_eq!(one["tokens_detail"]["waste"]["rework_rounds"], 0, "{one}");
+        assert!(one["tokens_detail"].get("tokens").is_none(), "{one}");
     }
 
     #[tokio::test]

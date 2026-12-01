@@ -84,6 +84,12 @@ fn percent(part: u64, whole: u64) -> u64 {
 }
 
 impl TokenDetail {
+    /// What the Kanban's task answer carries beside the card's `tokens` (`tokens_detail`): the splits and the waste
+    /// counts, never the card's own figure again.
+    pub fn for_card(&self) -> serde_json::Value {
+        serde_json::json!({ "stages": self.stages, "causes": self.causes, "agents": self.agents, "waste": self.waste })
+    }
+
     /// The one line `Tasks get` shows.
     pub fn line(&self) -> String {
         let t = &self.tokens;
