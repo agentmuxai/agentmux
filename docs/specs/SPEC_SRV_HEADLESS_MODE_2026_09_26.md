@@ -1,7 +1,7 @@
 # SPEC: srv headless mode — run agentmux-srv without the launcher or a desktop host
 
 **Date:** 2026-09-26
-**Status:** implemented — slice 1 (§4: `--headless`, env preparation, lock, auth-key file, fixed loopback ports) in PR #3893; slice 2 (§3.4: container image) in PR #3898; slice 3 (§3.6: secrets without a keychain) in PR #3915; slice 4 (§3.5: frontend serving + allowed origins) in PR #3900; decision of 2026-12-01 (§3.2 items 5 and 6, built in the change that adds this): a headless server joins the LAN and the cloud relay as the desktop app does, on the same settings and the same checks, and the fixed no-LAN rule and the cloud-off default are gone; remains: the plain words in `agentmux status` and `agentmux setup` that this computer is on the LAN or the relay.
+**Status:** implemented — slice 1 (§4: `--headless`, env preparation, lock, auth-key file, fixed loopback ports) in PR #3893; slice 2 (§3.4: container image) in PR #3898; slice 3 (§3.6: secrets without a keychain) in PR #3915; slice 4 (§3.5: frontend serving + allowed origins) in PR #3900; decision of 2026-12-01 (§3.2 items 5 and 6, #8808): a headless server joins the LAN and the cloud relay as the desktop app does, on the same settings and the same checks, and the fixed no-LAN rule and the cloud-off default are gone; the plain words in `agentmux status` and `agentmux setup` that this computer is on the LAN or the relay, and whether it is listed among the person's devices (#8820); remains: a LAN choice in `agentmux setup`, and the launcher's plain message when a headless server is already running.
 **Author:** Maricon
 
 ---
