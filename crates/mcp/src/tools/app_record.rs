@@ -7,7 +7,8 @@
 //! five-minute lines, `export` returns the lines as they are stored, to attach to a bug. The record holds numbers
 //! and stable keys only and never leaves the computer.
 
-use super::app_tool::{ago, gb, mb, s, str_arg};
+use super::app_tool::{ago, gb, mb, s};
+use super::str_arg;
 use super::*;
 
 const DAY_MS: i64 = 86_400_000;
