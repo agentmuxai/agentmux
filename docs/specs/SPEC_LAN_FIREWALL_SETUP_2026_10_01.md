@@ -3,7 +3,7 @@
 **Date:** 2026-10-01
 **Status:** active — shipped: the read-only detection (B1, #4151), the viewer port in the check (#8802), the elevated helper `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall` (4.1) with the installer's "Allow LAN access" task and its uninstall step (4.5) (#8804, never run yet); remains: the first-enable request and the listener gating (4.2), Public-network consent (4.4), the verdict and button in Settings.
 **Author:** AgentX (narko), at the owner's request
-**Affects:** [`crates/srv/src/backend/lan/listeners.rs`](../../crates/srv/src/backend/lan/listeners.rs), `lan_discovery.rs`, [`crates/srv/src/bootstrap/network.rs`](../../crates/srv/src/bootstrap/network.rs), the status-bar LAN indicator and HostPopover, [`packaging/windows/agentmux.iss`](../../packaging/windows/agentmux.iss).
+**Affects:** [`crates/srv/src/backend/lan/listeners.rs`](../../crates/srv-core/src/backend/lan/listeners.rs), `lan_discovery.rs`, [`crates/srv/src/bootstrap/network.rs`](../../crates/srv/src/bootstrap/network.rs), the status-bar LAN indicator and HostPopover, [`packaging/windows/agentmux.iss`](../../packaging/windows/agentmux.iss).
 
 ## 1. What went wrong (2026-09-30)
 
