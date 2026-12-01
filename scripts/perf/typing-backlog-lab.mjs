@@ -12,6 +12,7 @@
 // browser's style recalculations and layouts per key, the census top rows, and whether the panes were busy enough for the
 // run to count (a busy median under 90 voids it). A fast rate on purpose: a slow one shows only what already works.
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 --out <dir>
+// --reuse-panes takes the panes a filled home already shows instead of opening and filling ten more (the fill is about 30 min).
 // Name a trial flag (--visible-secs, --held-secs, --hold-secs, --load-secs, --steady-secs) and only that trial runs, with the
 // older defaults (--agents 10, --streaming 4, --rounds 3).
 //
@@ -395,6 +396,7 @@ export function parseArgs(argv) {
     holdSecs: Number(get("--hold-secs", 0)),
     visibleSecs: Number(get("--visible-secs", stress ? 20 : 0)),
     heldSecs: Number(get("--held-secs", stress ? 10 : 0)),
+    reusePanes: argv.includes("--reuse-panes"),
     countNodes: argv.includes("--count-nodes"),
     cssFiles: get("--css-files", "").split(",").filter(Boolean).map((p) => resolve(p)),
     trace: argv.includes("--trace") || argv.includes("--trace-deep"),
@@ -717,7 +719,11 @@ async function main() {
   await pageReady(d);
   await d.setupAccount();
   await pageReady(d);
-  await d.build(args.holdSecs > 0 && !(args.visibleSecs > 0 || args.heldSecs > 0) ? layoutFor(args.agents) : [args.agents]);
+  // --reuse-panes: the home an earlier lab start filled keeps its panes and transcripts, so they are taken as they are (one fill
+  // per instance, not one per lab). An empty home is built as usual; one with another number of panes is refused.
+  const adopted = args.reusePanes ? await d.adoptPanes("t1") : 0;
+  if (adopted > 0 && adopted !== args.agents) throw new Error(`--reuse-panes: the home shows ${adopted} panes, not --agents ${args.agents}: start from a fresh home`);
+  if (adopted === 0) await d.build(args.holdSecs > 0 && !(args.visibleSecs > 0 || args.heldSecs > 0) ? layoutFor(args.agents) : [args.agents]);
   console.log(`dev build on port ${port}, ${d.agents.length} agents`);
   await fillTranscripts(d, args.lines);
   const panes = [...d.agents];
