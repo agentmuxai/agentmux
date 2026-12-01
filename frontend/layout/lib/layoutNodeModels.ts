@@ -2,15 +2,14 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { getObjectValue, makeORef } from "@/app/store/mos";
-import { createSignalAtom, fireAndForget } from "@/util/util";
+import { createSignalAtom } from "@/util/util";
 import { findNode } from "./layoutNode";
 import type { Properties as CSSProperties } from "csstype";
 import { createMemo, createRoot, createSignal } from "solid-js";
 import { LayoutNode, LayoutNodeAdditionalProps, NodeModel } from "./types";
 import type { LayoutModel } from "./layoutModel";
 import { closingTabs } from "./layoutClosing";
-import { timeControl } from "./controlTiming";
+import { paneControlHandlers } from "./controls/paneControls";
 
 /**
  * The size a pane's content is given (block.tsx), as the two halves of a CSS `calc`: its tile's size less the
@@ -31,12 +30,6 @@ function innerRectOf(model: LayoutModel, nodeid: string, addlProps: LayoutNodeAd
     } as CSSProperties;
 }
 
-/** The view type of the pane a control was clicked on, for the click-to-paint line (a store read, no layout read). */
-function paneKindOf(model: LayoutModel, nodeid: string): string {
-    const data = findNode(model.treeState.rootNode, nodeid)?.data;
-    const blockId = data?.activeBlockId || data?.blockId;
-    return (blockId && getObjectValue<Block>(makeORef("block", blockId))?.meta?.view) || "unknown";
-}
 
 /**
  * Gets the node model for the given node.
@@ -175,19 +168,7 @@ export function getNodeModel(model: LayoutModel, node: LayoutNode): NodeModel {
                 animationTimeS: model.animationTimeS,
                 ready: model.ready,
                 disablePointerEvents: model.activeDrag,
-                onClose: () => {
-                    timeControl("close", () => paneKindOf(model, nodeid), () => fireAndForget(() => model.closeNode(nodeid)));
-                },
-                // While maximized the header's button reads "Restore": back to the pane's tile, expanded,
-                // even for a chip that was maximized (its Minimize, below, keeps it a chip).
-                toggleMagnify: () =>
-                    timeControl("maximize", () => paneKindOf(model, nodeid), () =>
-                        model.localTreeStateAtom().magnifiedNodeId === nodeid ? model.restoreMaximizedNode(nodeid) : model.magnifyNodeToggle(nodeid)),
-                // While maximized the header's button reads "Minimize" even for a chip that was
-                // maximized, so it must not restore it; every other caller toggles.
-                toggleMinimize: (opts) =>
-                    timeControl("minimize", () => paneKindOf(model, nodeid), () =>
-                        model.localTreeStateAtom().magnifiedNodeId === nodeid ? model.collapseMaximizedNode(nodeid, opts) : model.minimizeNodeToggle(nodeid, opts)),
+                ...paneControlHandlers(model, nodeid),
                 focusNode: () => model.focusNode(nodeid),
                 dragHandleRef: { current: null as HTMLDivElement | null },
                 displayContainerRef: model.displayContainerRef,

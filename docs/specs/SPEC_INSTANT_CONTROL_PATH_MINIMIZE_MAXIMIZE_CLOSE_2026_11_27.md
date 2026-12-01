@@ -1,6 +1,6 @@
 # Minimize, maximize and close: one control path that paints first, with guards
 
-**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is in its first PR; steps 2 and 3 follow.
+**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is described in §5.1; step 3 follows.
 **Author:** Loap-3@narko (2026-11-27).
 **Scope:** `frontend/layout/lib/layoutNodeModels.ts` (the three header handlers), `layoutMinimize.ts`, `layoutMinimizeMergeApply.ts`, `layoutMagnify.ts` (`closeNode`), `layoutGeometry.ts` (`updateTree`), `frontend/app/tab/tabcontent.tsx` (`beforeNodeDelete`), `frontend/app/window/window-close.ts`, `frontend/app/block/blockframe.tsx`, the view registry's pane-type teardown, and a new module for the control path. Nothing here is built yet.
 
@@ -142,6 +142,12 @@ runControl({ action: "minimize" | "maximize" | "close" | "window-minimize" | ...
 - **Size.** `controlPath.ts` about 150 lines, the three handlers and the window's three moved into `controls/`, a retire queue about 80 lines, the check script about 60, the tests about 150. No change to srv. The per-pane-type registry entry is optional per view.
 - **Risk.** Order of the focus move, the outbox and the intent against a second click; a closing pane that is hidden but not yet disposed (input, store writes); a failed close after the pane left (the reconcile path must be proven with a test, not assumed); the glide's own timing, which `apply` must not change. Each is a test in the build. A build in three steps lowers it: (1) instrumentation only (§3(c) and the probe), measure on the installed build; (2) `apply` and `after` for the three controls, with the guards; (3) the retire queue and the pane-type steps.
 - **Next gestures for the same pattern**, in order of how often the operator meets them: pane-tab close (`closeBlockInStack`), switching a pane tab, the tear-off start (`beforeNodeDelete`-like waits do not apply, but the capture does, #48664/#48665), the drop, the wheel zoom (the page's `onwheel` forced layout in the audit's list). A gesture joins by moving its handler into `controls/`, and the check then covers it.
+
+### 5.1 What step 2 built, and what it did not
+
+Built, with tests: `controls/controlPath.ts` (`runControl`, `afterControlPaint`, `deferToAfterPaint`, `controlPaintPassed`) and `controls/paneControls.ts` (the header's Minimize, Maximize and Close). While a control's `apply` runs, the layout's flush to srv and its caret move are held and run after the frame that draws the result, one step to a task, in the order asked; the same step asked for twice before it runs runs once, with the later function. A Close takes the pane out of the layout in the click and asks srv (`ClosePane`) after that frame and after the layout's own send. A step that throws is logged by name and does not stop the steps behind it. `scripts/check-instant-path.mjs` reads `controls/` for an await, a srv or host call, a layout read, a fire-and-forget call or a picture capture outside an `afterControlPaint(...)` call, and `frontend/layout/tests/paneControls.test.ts` counts the layout reads of each control's click (none).
+
+Not built in this step, as listed above: the retire queue (a closing pane's view still unmounts in the click's task, step 3); the pane-type registry entry (`onControl`); the window's own Close (§4 item 5); and a rollback of a close that srv refuses (D4: today a refused close shows the flash and leaves the pane out of the layout). Minimize's merge path still builds its `pane.moveTabs` call in the click, but its send waits for the frame.
 
 ## 6. What the operator decides, with a recommendation
 
