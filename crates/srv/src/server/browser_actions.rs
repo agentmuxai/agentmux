@@ -285,11 +285,24 @@ impl Note {
     fn record_as(self, state: &AppState, how: How) {
         // A popup window's actions go in its opener's log, with its address.
         let (pane, window_url) = banner_for(&self.target_pane);
+        self.audit_for_a_session(state, &pane, &how, window_url.as_deref());
         if crate::server::browser_owner::owner_of(&pane).is_none() {
             return;
         }
         add(&pane, self.entry(how, window_url));
         publish(state, &pane);
+    }
+
+    /// A background session has no window the person watches, so what an agent does in it also goes to the Audit: the
+    /// agent, the kind of step, how it went and the site (never a typed value, a label or a reason).
+    fn audit_for_a_session(&self, state: &AppState, pane: &str, how: &How, window_url: Option<&str>) {
+        if !crate::server::pane_openers::is_background(pane) {
+            return;
+        }
+        // A step by the person is theirs, not the agent's.
+        let agent = (*how != How::ByUser).then_some(self.agent.as_str());
+        let url = self.url.as_deref().or(window_url);
+        crate::server::browser_sessions::audit_step(state, agent, &audit_words(self.kind, how), pane, url);
     }
 
     /// Record a host call's result and answer the agent with it: `how` (or
@@ -313,6 +326,16 @@ impl Note {
         let how = self.how.clone().unwrap_or_else(|| How::Refused(msg.clone()));
         self.record_as(state, how);
         err_response(code, msg)
+    }
+}
+
+/// What an Audit row says of a step: its kind and how it went, and nothing the page or the agent wrote (a refusal's reason
+/// can name an address or a label).
+fn audit_words(kind: Kind, how: &How) -> String {
+    let step = serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    match how {
+        How::Refused(_) => format!("{step} (refused)"),
+        other => format!("{step} ({})", other.label()),
     }
 }
 
@@ -554,6 +577,15 @@ pub(crate) fn approved_by_user(r: Result<Value, (StatusCode, String)>, waited: D
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_step_is_audited_by_its_kind_and_how_it_went_and_never_by_what_the_page_said() {
+        assert_eq!(audit_words(Kind::Navigate, &How::Allowed), "navigate (allowed)");
+        assert_eq!(audit_words(Kind::Click, &How::Approved), "click (approved)");
+        assert_eq!(audit_words(Kind::Fill, &How::AutoApproved), "fill (auto-approved)");
+        // A refusal's reason can name an address or a label: only that it was refused is kept.
+        assert_eq!(audit_words(Kind::Navigate, &How::Refused("evil.test/?token=abc is not on this pane's list".into())), "navigate (refused)");
+    }
 
     #[test]
     fn a_label_the_page_chose_is_logged_without_a_card_number() {

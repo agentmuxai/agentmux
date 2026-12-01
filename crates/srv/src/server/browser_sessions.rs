@@ -177,6 +177,13 @@ pub(crate) fn site_of(state: &AppState, pane: &str) -> String {
     state.mstore.get::<Block>(pane).ok().flatten().and_then(|b| b.meta.get("url").and_then(Value::as_str).map(shown_site)).unwrap_or_default()
 }
 
+/// The row for a step in a session (a navigation, a click, a fill): the site is the page the step is about when it has an
+/// address, else the one the pane is on.
+pub(crate) fn audit_step(state: &AppState, agent: Option<&str>, what: &str, pane: &str, url: Option<&str>) {
+    let site = url.map(shown_site).filter(|s| !s.is_empty()).unwrap_or_else(|| site_of(state, pane));
+    write_audit(state, agent, what, pane, site);
+}
+
 /// The row for a pane that is already closed: its site was read before it went.
 pub(crate) fn audit_closed(state: &AppState, agent: &str, what: &str, pane: &str, site: &str) {
     write_audit(state, Some(agent), what, pane, site.to_string());
