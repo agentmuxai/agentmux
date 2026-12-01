@@ -577,6 +577,8 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     assert_eq!(data["line"], 2);
     assert_eq!(lines_of(&data), vec!["{\"n\":2}", "{\"n\":3}", "{\"n\":4}"]);
     assert_eq!(id.as_deref(), Some(format!("{gen}:5").as_str()));
+    let (event, _, data) = next_event(&mut body).await.unwrap();
+    assert_eq!((event.as_str(), data), ("pending", serde_json::json!({ "queued": 0 })), "then what waits, once");
     append(&state, &block, "{\"n\":5}");
     let (_, _, next) = next_event(&mut body).await.unwrap();
     assert_eq!(next["line"], 5);
@@ -586,6 +588,7 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     // Up to date: nothing until something new.
     let (_, mut body) = open_feed(&state, &name, &token, Some(&format!("{gen}:6"))).await;
     assert_eq!(next_chunk(&mut body).await.unwrap(), "retry: 3000\n\n");
+    assert_eq!(next_event(&mut body).await.unwrap().0, "pending", "what waits, once");
     append(&state, &block, "{\"n\":6}");
     let (event, _, data) = next_event(&mut body).await.unwrap();
     assert_eq!((event.as_str(), data["line"].as_u64()), ("append", Some(6)));
