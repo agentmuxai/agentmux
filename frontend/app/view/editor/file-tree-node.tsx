@@ -147,6 +147,7 @@ function NewEntryRow(props: { p: TreeNodeProps; depth: number }): JSX.Element {
             <InlineInput
                 initialValue=""
                 placeholder={p.newEntry?.kind === "dir" ? "folder name" : "file name"}
+                keepFocusWhilePressed
                 onConfirm={(v) => {
                     if (p.newEntry) {
                         p.onNewEntryConfirm?.(p.newEntry.parentPath, v, p.newEntry.kind);

@@ -93,6 +93,94 @@ fn default_json_array_string() -> String {
     "[]".to_string()
 }
 
+/// The one statement that writes a user-tier row, for every method that does: on the caller's
+/// connection or inside its transaction, after the caller's own guard.
+///
+/// `sort_order` is deliberately NOT in the ON CONFLICT update set: it is owned by
+/// `bundle_reorder`, so editing a bundle through the regular Bundle form never disturbs its
+/// position in the global bundles. `is_system` is hardcoded to 0 on insert (this path can never
+/// CREATE a system row) and omitted from the update set entirely (an existing row's tier, always
+/// 0 given the callers' guard, is never touched here either).
+fn write_user_row(conn: &rusqlite::Connection, memory: &Bundle) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO db_bundles
+            (id, name, description, is_blank, is_global, provider, model, instructions,
+             context_files, mcp_servers, skills, sort_order, created_at, updated_at,
+             instructions_by_provider, is_system)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            is_global = excluded.is_global,
+            provider = excluded.provider,
+            model = excluded.model,
+            instructions = excluded.instructions,
+            context_files = excluded.context_files,
+            mcp_servers = excluded.mcp_servers,
+            skills = excluded.skills,
+            updated_at = excluded.updated_at,
+            instructions_by_provider = excluded.instructions_by_provider",
+        params![
+            memory.id,
+            memory.name,
+            memory.description,
+            memory.is_blank as i64,
+            memory.is_global as i64,
+            memory.provider,
+            memory.model,
+            memory.instructions,
+            memory.context_files,
+            NO_INLINE_MCP_SERVERS,
+            memory.skills,
+            memory.sort_order,
+            memory.created_at,
+            memory.updated_at,
+            memory.instructions_by_provider,
+        ],
+    )
+}
+
+/// The one statement that writes a system-tier row, for every method that does: on the caller's
+/// connection or inside its transaction, after the caller's own guard. The row is global, system
+/// and not blank whatever `memory` says, on insert and on update.
+fn write_system_row(conn: &rusqlite::Connection, memory: &Bundle) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO db_bundles
+            (id, name, description, is_blank, is_global, provider, model, instructions,
+             context_files, mcp_servers, skills, sort_order, created_at, updated_at,
+             instructions_by_provider, is_system)
+         VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
+         ON CONFLICT(id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            is_global = 1,
+            is_system = 1,
+            provider = excluded.provider,
+            model = excluded.model,
+            instructions = excluded.instructions,
+            context_files = excluded.context_files,
+            mcp_servers = excluded.mcp_servers,
+            skills = excluded.skills,
+            updated_at = excluded.updated_at,
+            instructions_by_provider = excluded.instructions_by_provider",
+        params![
+            memory.id,
+            memory.name,
+            memory.description,
+            memory.provider,
+            memory.model,
+            memory.instructions,
+            memory.context_files,
+            NO_INLINE_MCP_SERVERS,
+            memory.skills,
+            memory.sort_order,
+            memory.created_at,
+            memory.updated_at,
+            memory.instructions_by_provider,
+        ],
+    )
+}
+
 /// The base check behind `bundle_upsert_with_version_based` /
 /// `bundle_upsert_system_if_changed_based`, run inside the caller's own
 /// transaction so nothing can land between the check and the write.
@@ -403,49 +491,7 @@ impl Store {
                     .to_string(),
             ));
         }
-        conn.execute(
-            // sort_order is deliberately NOT in the ON CONFLICT update set:
-            // it is owned by `bundle_reorder`, so editing a bundle
-            // through the regular Bundle form never disturbs its position in
-            // the global bundles. is_system is hardcoded to 0 on insert (this
-            // path can never CREATE a system row) and omitted from the
-            // update set entirely (an existing row's tier — always 0, given
-            // the guard above — is never touched here either).
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = excluded.is_global,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.is_blank as i64,
-                memory.is_global as i64,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_user_row(&conn, memory)?;
         Ok(())
     }
 
@@ -473,11 +519,11 @@ impl Store {
     /// writes normally but has nothing to audit here.
     ///
     /// Shares `bundle_upsert`'s exact guard (refuses an existing
-    /// `is_system=1` row) and exact `db_bundles` SQL — kept as a literal
-    /// duplicate rather than having one call the other, since `self.conn`
-    /// is a plain (non-reentrant) `Mutex`: calling `bundle_upsert` (which
-    /// takes its own lock) from inside a transaction already holding that
-    /// same lock would deadlock.
+    /// `is_system=1` row), written out here too, and its statement
+    /// (`write_user_row`). It does not call `bundle_upsert`: `self.conn`
+    /// is a plain (non-reentrant) `Mutex`, so a call that takes its own
+    /// lock from inside a transaction already holding that same lock would
+    /// deadlock.
     pub fn bundle_upsert_with_version(
         &self,
         memory: &Bundle,
@@ -543,42 +589,7 @@ impl Store {
             _ => None,
         };
 
-        tx.execute(
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 0)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = excluded.is_global,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.is_blank as i64,
-                memory.is_global as i64,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_user_row(&tx, memory)?;
 
         let version = if let Some((name, instructions)) = removed_content {
             Some(bundle_version_insert_tx(
@@ -637,41 +648,7 @@ impl Store {
                     .to_string(),
             ));
         }
-        conn.execute(
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = 1,
-                is_system = 1,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_system_row(&conn, memory)?;
         Ok(())
     }
 
@@ -697,9 +674,9 @@ impl Store {
     /// AgentMux's own seeder write this last, or did a human edit it in
     /// Memory" apart, via the returned/stored `written_by`.
     ///
-    /// Shares `bundle_upsert_system`'s exact guard and SQL, duplicated for
-    /// the same non-reentrant-`Mutex` reason `bundle_upsert_with_version`
-    /// documents on itself.
+    /// Shares `bundle_upsert_system`'s exact guard, written out here too
+    /// for the non-reentrant-`Mutex` reason `bundle_upsert_with_version`
+    /// documents on itself, and its statement (`write_system_row`).
     #[cfg(test)]
     fn bundle_upsert_system_with_version_unobserved(
         &self,
@@ -725,41 +702,7 @@ impl Store {
             ));
         }
 
-        tx.execute(
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = 1,
-                is_system = 1,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_system_row(&tx, memory)?;
 
         let version = bundle_version_insert_tx(
             &tx,
@@ -855,41 +798,7 @@ impl Store {
             .as_ref()
             .is_some_and(|(name, instructions, _)| *name == memory.name && *instructions == memory.instructions);
 
-        tx.execute(
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = 1,
-                is_system = 1,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_system_row(&tx, memory)?;
 
         let version = if is_noop {
             None
@@ -1110,41 +1019,7 @@ impl Store {
             }
         }
 
-        tx.execute(
-            "INSERT INTO db_bundles
-                (id, name, description, is_blank, is_global, provider, model, instructions,
-                 context_files, mcp_servers, skills, sort_order, created_at, updated_at,
-                 instructions_by_provider, is_system)
-             VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1)
-             ON CONFLICT(id) DO UPDATE SET
-                name = excluded.name,
-                description = excluded.description,
-                is_global = 1,
-                is_system = 1,
-                provider = excluded.provider,
-                model = excluded.model,
-                instructions = excluded.instructions,
-                context_files = excluded.context_files,
-                mcp_servers = excluded.mcp_servers,
-                skills = excluded.skills,
-                updated_at = excluded.updated_at,
-                instructions_by_provider = excluded.instructions_by_provider",
-            params![
-                memory.id,
-                memory.name,
-                memory.description,
-                memory.provider,
-                memory.model,
-                memory.instructions,
-                memory.context_files,
-                NO_INLINE_MCP_SERVERS,
-                memory.skills,
-                memory.sort_order,
-                memory.created_at,
-                memory.updated_at,
-                memory.instructions_by_provider,
-            ],
-        )?;
+        write_system_row(&tx, memory)?;
 
         bundle_version_insert_tx(
             &tx,
@@ -1413,3 +1288,7 @@ fn map_memory_row(row: &rusqlite::Row) -> rusqlite::Result<Bundle> {
         is_system: row.get::<_, i64>(15)? != 0,
     })
 }
+
+#[cfg(test)]
+#[path = "bundles_tests.rs"]
+mod tests;

@@ -195,6 +195,22 @@ One optional field on the card, `tokens`, next to `prs` and `pr_rollup` (an olde
 
 The frontend type is `KanbanCardTokens` in `kanban-types.ts`; the Rust side serialises to exactly these names.
 
+### 5.3 The board roll-up read
+
+The roll-up (section 4.9) needs one read of its own, not a field on every card: an RPC `kanban.tokens` with `{ board?: slug, range: "7d" | "30d" | "all" }` (the board's slug; absent means the default board; the range is by the day the task closed, or by its last counted spend while open). It answers, all counts, over the tasks of that board in the range:
+
+| Field | Meaning |
+|---|---|
+| `merged` | `{ tasks, median, p90 }`: the final token total of each task whose pull request merged (a task's several pull requests count once, together), as a median and the 90th percentile |
+| `by_kind` | `[{ kind, tasks, median, p90 }]`, the task kinds (spec, build, fix, research...) with at least one merged task, largest median first |
+| `stages` | `[{ name, total }]`: tokens by source stage summed over the tasks in range, largest first; spend after release is not in it |
+| `cache_hit` | `cache_read / (cache_read + cache_write + fresh_input)` over the range, null when no input |
+| `not_counted` | tasks in range with no counted spend (calls 0) |
+| `apart` | `{ cancelled: { tasks, total }, failed: { tasks, total } }`: closed without merging, listed apart and not in `merged` |
+| `top` | the five heaviest tasks `[{ ref, title, total }]`, `ref` as the board names it (`#12`, `work#12`) |
+
+The cache hit rate trend over time needs the hourly aggregate of the Tower spec (`db_token_usage`) and comes with it; the first roll-up shows the range's single rate. The view is Tower's Tokens tab, third part ("Tasks"); until the tab exists the same read can serve the Kanban's own board menu.
+
 Order: PR 1, PR 2 with the read, 7a, then PRs 3 to 6 and 7b. Frontend work before PR 2 lands is limited to the card's types and fixtures (a task with no spend, one stage, five stages with rework, a released task with late spend), which I can write against the agreed read shape and test with vitest.
 
 Fixtures for PR 7 and screenshots for the task: a task through five stages with rework, a task with unattributed overhead, a released task with late spend, a board with 40 tasks. No window modals.

@@ -156,6 +156,9 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     if let Some(why) = super::move_capacity::shortfall(&super::move_capacity::measure(state), summary.total_bytes) {
         return Err(RemoteRefusal::new("no_capacity", why));
     }
+    // What a paid route the offer names comes to here, judged once: it is what the person is shown, and the commit keeps the route
+    // only if it still comes to exactly this.
+    let route = moved::route_call(state, summary.route.as_ref());
     let filed = Offer {
         move_id: summary.move_id.clone(),
         attempt: summary.attempt,
@@ -164,13 +167,14 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
         total_chunks: summary.total_chunks,
         total_bytes: summary.total_bytes,
         summary: req.offer.summary.clone(),
+        route_shown: route.shown(),
     };
     staging.offer(&filed, now).map_err(refuse)?;
     // The person decides: nothing is taken until the countdown of this request ends unvetoed. An offer sent again for a
     // move that was already allowed is not asked about twice, and a failure to ask never touches such a move; a move
     // still waiting with no request to wait for is ended.
     if staging.status(&summary.move_id, &who).map_err(refuse)?.consent == Consent::Pending {
-        if let Err(refusal) = super::move_consent::ask(state, caller, &who, &summary).await {
+        if let Err(refusal) = super::move_consent::ask(state, caller, &who, &summary, &route).await {
             let _ = staging.abort(&summary.move_id, &who);
             return Err(refusal);
         }
@@ -317,7 +321,8 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         // The commit was begun and not finished (a restart in between), and the agent is not here: what it placed is taken back.
         moved::undo_partial(state, &scratch);
     }
-    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name };
+    let shown = staging.route_shown_of(&req.move_id, who).map_err(refuse)?;
+    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name, route: summary.route.as_ref(), route_shown: &shown };
     let verified = match moved::verify(state, &scratch, &expect) {
         Ok(v) => v,
         Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),

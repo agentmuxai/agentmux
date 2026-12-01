@@ -48,6 +48,7 @@ pub(crate) async fn handle_tear_off_block(state: &AppState, call: &WebCallType) 
     // `block_id`. Dragging a pane by its header sends it, so no tab is left
     // behind (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
     let members: Vec<String> = service::get_optional_arg(args, 4).unwrap_or(None).unwrap_or_default();
+    let source_tab_id = match super::pin::unpin_before_float(state, &source_ws_id, &block_id, source_tab_id).await { Ok(tab) => tab, Err(e) => return WebReturnType::error(e) };
     let order = crate::sagas::tear_off_block::tear_off_order(&block_id, &members);
     tracing::info!(block_id = %block_id, members = order.len(), source_tab = %source_tab_id, source_ws = %source_ws_id, "[dnd:svc] TearOffBlock via saga");
     // Read before the leaf leaves the tree: where a redock by the button puts the pane back.

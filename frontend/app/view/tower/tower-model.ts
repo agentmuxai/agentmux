@@ -63,6 +63,12 @@ export interface HistoryPoint {
 const SMOOTHING_POINTS = 5;
 const RAIL_SORTS: readonly RailSort[] = ["pane", "cpu", "mem", "name"];
 
+/** The view a pane's `tower:view` names (the old name "host" is Processes); Memory when it names none. */
+function towerViewOf(v: unknown): TowerView {
+    if (v === "host") return "processes";
+    return v === "processes" || v === "panes" || v === "tokens" || v === "agents" ? v : "memory";
+}
+
 export class TowerViewModel {
     viewType = "tower";
     blockId: string;
@@ -159,13 +165,7 @@ export class TowerViewModel {
         this.view = createMemo<TowerView>(() => {
             const v = ctx.meta()?.["tower:view"];
             // Memory is the default (SPEC_TOWER_MEMORY_FIRST_AND_AGENTMUX_BREAKDOWN_2026_10_25.md §4).
-            return v === "processes" || v === "host"
-                ? "processes"
-                : v === "panes"
-                  ? "panes"
-                  : v === "agents"
-                    ? "agents"
-                    : "memory";
+            return towerViewOf(v);
         });
         this.connection = createMemo(() => {
             const c = ctx.meta()?.["tower:connection"];
@@ -175,12 +175,12 @@ export class TowerViewModel {
         // Another AgentMux computer has panes, so it has tasks too; an SSH host
         // or WSL distribution has only processes.
         this.hasTasks = () => !this.remote() || this.connection().startsWith("peer:");
-        // The Panes and Memory views are this computer's AgentMux only
+        // The Panes, Memory and Tokens views are this computer's AgentMux only
         // (SPEC_TOWER_PANES_VIEW_2026_10_21.md §6.4, the memory spec §4).
         this.effectiveView = createMemo<TowerView>(() =>
             !this.hasTasks()
                 ? "processes"
-                : this.remote() && (this.view() === "panes" || this.view() === "memory")
+                : this.remote() && (this.view() === "panes" || this.view() === "memory" || this.view() === "tokens")
                   ? "agents"
                   : this.view()
         );
