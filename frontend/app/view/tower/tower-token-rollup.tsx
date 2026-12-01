@@ -111,7 +111,7 @@ export function TokenRollupView(props: TokenRollupProps): JSX.Element {
                             <div class="tower-token-rollup__title">{tr("tower.tokens.tasks.byKind")}</div>
                             <For each={kindLines(r())}>
                                 {(l) => (
-                                    <div class="tower-token-rollup__row">
+                                    <div class="tower-token-rollup__row tower-token-rollup__row--wrap">
                                         <span class="tower-token-rollup__name">{l.label}</span>
                                         <span>{l.value}</span>
                                     </div>

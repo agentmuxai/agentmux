@@ -28,6 +28,19 @@
     gap: 8px;
 }
 
+// A row whose figure is a sentence (a kind's tasks, median and 90th): in a narrow pane it drops under the name instead of
+// squeezing the name away.
+.tower-token-rollup__row--wrap {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 8px;
+}
+
+.tower-token-rollup__row--wrap .tower-token-rollup__name {
+    flex: 0 0 auto;
+}
+
 .tower-token-rollup__name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -63,5 +76,5 @@
 }
 
 .tower-tokens__error {
-    color: var(--error-color);
+    color: var(--error-text-color);
 }
