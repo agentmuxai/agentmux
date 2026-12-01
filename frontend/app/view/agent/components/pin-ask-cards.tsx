@@ -10,7 +10,7 @@
  * The card goes when srv's list no longer has the ask: answered, replaced by another change for the same pin, or timed out.
  */
 
-import { createEffect, createRoot, createSignal, on, Show, type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -20,6 +20,7 @@ import { paneRequests, type PaneRequestHandle, type PaneRequestProps } from "@/a
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { PinAsk } from "@/types/rpc/PinAsk";
+import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
 export interface PinAskCardProps extends PaneRequestProps {
@@ -38,8 +39,7 @@ function trusted(ask: PinAsk, value: string, install: string): string {
 
 /** The ask: who asks, which name, what is trusted now and instead, what Allow does, and the two answers. */
 export function PinAskCard(props: PinAskCardProps): JSX.Element {
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { busy, error, answer } = createCardAnswer(() => props.close());
     const ask = () => props.ask;
     const moves = () => ask().change === "move";
     const what = () => whatOf(ask());
@@ -47,17 +47,7 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
         moves()
             ? t("pinAsk.moveTitle", { agent: ask().agent, name: ask().agent_id })
             : t("pinAsk.forgetTitle", { agent: ask().agent, name: ask().agent_id });
-    const respond = async (allow: boolean) => {
-        setBusy(true);
-        setError(null);
-        try {
-            await props.answer(allow);
-            props.close();
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setBusy(false);
-        }
-    };
+    const respond = (allow: boolean) => answer(() => props.answer(allow));
     return (
         <section class="vault-request-card" aria-label={title()} data-testid="pin-ask-card">
             <h3 class="vault-request-card-title">{title()}</h3>
@@ -94,8 +84,6 @@ export function PinAskCard(props: PinAskCardProps): JSX.Element {
     );
 }
 
-const [asks, setAsks] = createSignal<PinAsk[]>([]);
-
 /** The person's answer: srv takes the ask by its id and changes what it holds for that ask, whatever else this window knows. */
 async function answerAsk(ask: PinAsk, allow: boolean): Promise<void> {
     await RpcApi.PinsAskAnswerCommand(TabRpcClient, { id: ask.id, allow });
@@ -113,39 +101,16 @@ function showCard(ask: PinAsk): PaneRequestHandle {
 }
 
 /** One card per ask of srv's list, in the asking agent's pane, for as long as the list has it; a replaced ask has a new id and a new card. */
-function follow(list: () => PinAsk[]): void {
-    const shown = new Map<string, PaneRequestHandle>();
-    createEffect(
-        on(list, (items) => {
-            const live = new Set(items.map((ask) => ask.id));
-            for (const [id, card] of shown) {
-                if (live.has(id)) continue;
-                card.close();
-                shown.delete(id);
-            }
-            for (const ask of items) {
-                if (!shown.has(ask.id)) shown.set(ask.id, showCard(ask));
-            }
-        })
-    );
-}
-
-let started = false;
+const feed = createAskFeed<PinAsk, { asks: PinAsk[] }>({
+    name: "pin asks",
+    subscribe: (onAnswer) => onMuxEvent(WpsEvent.PinAsks, onAnswer),
+    fetch: () => RpcApi.PinsAsksCommand(TabRpcClient, {}),
+    listOf: (answer) => answer.asks,
+    keyOf: (ask) => ask.id,
+    show: showCard,
+});
 
 /** Shows every agent's ask to change a pin as a card in its pane. Call once per window. */
 export function startPinAsks(): void {
-    if (started) return;
-    started = true;
-    // An event is newer than the first fetch: once one arrives, the fetch's answer is stale and is dropped.
-    let sawEvent = false;
-    onMuxEvent(WpsEvent.PinAsks, (data) => {
-        sawEvent = true;
-        setAsks(data.asks);
-    });
-    createRoot(() => follow(asks));
-    void RpcApi.PinsAsksCommand(TabRpcClient, {})
-        .then((found) => {
-            if (!sawEvent) setAsks(found.asks);
-        })
-        .catch((e) => console.log("pin asks: could not load them", e));
+    feed.start();
 }

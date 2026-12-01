@@ -945,21 +945,8 @@ mod tests {
         assert!(!def_store.exists("tpl-1"));
 
         let launch = crate::backend::storage::store::AgentInstance {
-            id: "launch-1".to_string(),
-            definition_id: "tpl-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1,
-            ended_at: 0,
-            created_at: 1,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "Coder".to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-1", "tpl-1", "", 1)
         };
         let canonical = store.instance_create(&launch).unwrap();
         assert_eq!(canonical.id, "launch-1", "sanity: a template launch creates its own row");
