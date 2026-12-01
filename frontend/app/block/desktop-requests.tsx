@@ -23,6 +23,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
+import { followSrvList } from "@/app/store/srv-list-feed";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { DesktopGrantView } from "@/types/rpc/DesktopGrantView";
 import type { DesktopRequest } from "@/types/rpc/DesktopRequest";
@@ -111,14 +112,6 @@ export function startDesktopRequests(): void {
     started = true;
     // What asks for each request: its pane's card, or null for the window prompt.
     const shown = new Map<string, PaneRequestHandle | null>();
-    // An event is newer than the first fetch: once one arrives, the fetch's
-    // answer is stale and is dropped.
-    let sawEvent = false;
-    onMuxEvent(WpsEvent.AppDesktop, (data) => {
-        sawEvent = true;
-        setRequests(data.requests);
-        setGrants(data.grants);
-    });
     createRoot(() =>
         createEffect(
             on(requests, (list) => {
@@ -139,12 +132,13 @@ export function startDesktopRequests(): void {
             })
         )
     );
-    void RpcApi.AppDesktopCommand(TabRpcClient)
-        .then((r) => {
-            if (!sawEvent) {
-                setRequests(r.requests);
-                setGrants(r.grants);
-            }
-        })
-        .catch((e) => console.log("desktop requests: could not load them", e));
+    followSrvList({
+        name: "desktop requests",
+        subscribe: (onAnswer) => onMuxEvent(WpsEvent.AppDesktop, onAnswer),
+        fetch: () => RpcApi.AppDesktopCommand(TabRpcClient),
+        take: (answer) => {
+            setRequests(answer.requests);
+            setGrants(answer.grants);
+        },
+    });
 }

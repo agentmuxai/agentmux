@@ -19,12 +19,42 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
             }
             let self_id = std::env::var("AGENTMUX_AGENT_ID").ok().filter(|s| !s.is_empty()).ok_or_else(|| anyhow::anyhow!("AGENTMUX_AGENT_ID is not set"))?;
             let body = body_of(&self_id, arguments)?;
+            if let Some(host) = remote_op::host_arg(arguments) {
+                return remote(action, body, arguments, cx, &host).await;
+            }
             let url = format!("{}/api/v1/ui/zoom/{action}", cx.local_url.trim_end_matches('/'));
             let reply = crate::srv_http::srv_post_json(cx.client, &url, cx.auth_key, &body, &format!("Zoom {action}")).await?;
             Ok(serde_json::to_string_pretty(&reply).unwrap_or_default())
         }
         _ => Err(not_in_family()),
     }
+}
+
+/// An action on another machine, as the same agent: `zoom.<action>` over remote ops. That machine decides the window and
+/// tab (the one the person is on), so a call other than `get` carries the `window` and `tab` its `get` answered.
+async fn remote(action: &str, body: Value, arguments: &Value, cx: &ToolCtx<'_>, host: &str) -> Result<String> {
+    let body = remote_body(body, arguments);
+    let op = format!("zoom.{action}");
+    let reason = arguments.get("reason").and_then(Value::as_str).map(str::trim).filter(|r| !r.is_empty()).map_or_else(|| format!("Zoom {action}"), str::to_string);
+    let answer = remote_op::remote_op_call(cx, host, &op, body, &reason).await?;
+    if let Some(problem) = remote_op::explain_not_done(host, &op, &answer) {
+        anyhow::bail!("{problem}");
+    }
+    Ok(remote_op::pretty(host, &answer))
+}
+
+/// What goes to the other machine: the arguments, with the window and tab of its `get` and without the caller (that
+/// machine knows who asks from the key the call is signed with).
+fn remote_body(mut body: Value, arguments: &Value) -> Value {
+    if let Some(m) = body.as_object_mut() {
+        m.remove("agent_id");
+        for key in ["window", "tab"] {
+            if let Some(v) = arguments.get(key).filter(|v| v.is_string()) {
+                m.insert(key.into(), v.clone());
+            }
+        }
+    }
+    body
 }
 
 /// `value` as a factor: a number (1.0 is 100%), or a string like `"83%"` or `"0.83"`.
@@ -88,6 +118,15 @@ mod tests {
         assert_eq!(body["agent_id"], "loap", "an argument can't name another caller");
         assert_eq!((body["target"].as_str(), body["block"].as_str(), body["value"].as_f64()), (Some("pane"), Some("b1"), Some(0.8)));
         assert!(body.get("extra").is_none() && body.get("action").is_none() && body.get("tab").is_none());
+    }
+
+    #[test]
+    fn a_call_over_host_carries_the_window_and_tab_but_not_the_caller() {
+        let args = json!({ "action": "set", "host": "charlie", "target": "pane", "block": "b1", "value": 0.8, "window": "w1", "tab": "t1" });
+        let local = body_of("loap", &args).unwrap();
+        assert!(local.get("window").is_none(), "a local call does not carry them");
+        let body = remote_body(local, &args);
+        assert_eq!(body, json!({ "target": "pane", "block": "b1", "value": 0.8, "window": "w1", "tab": "t1" }));
     }
 
     #[tokio::test]

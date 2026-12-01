@@ -56,6 +56,12 @@ pub(crate) fn raise_approval(
     Ok((raised, Asked { banner_at, owner_before, asked_at }))
 }
 
+/// A background session the click asks about is shown before the question goes up; refused at once when it cannot be.
+async fn shown_to_ask(state: &AppState, block_id: &str) -> Result<(), ClickRefused> {
+    let (at, _) = banner_for(block_id);
+    super::browser_sessions::show_to_ask(state, &at).await.map_err(|why| ClickRefused::NotAsked(StatusCode::CONFLICT, why))
+}
+
 /// What the person's answer means for the click: `Ok` holds the pane locked (the returned [`Waiting`]) for the
 /// click to be made; `Err` says why there is none.
 pub(crate) fn settle_approval(
@@ -108,6 +114,7 @@ pub(crate) async fn approve_click(
     agent: &str,
     ask: &serde_json::Value,
 ) -> Result<(super::browser_attention::Waiting, std::time::Instant), ClickRefused> {
+    shown_to_ask(state, block_id).await?;
     let (raised, asked) = raise_approval(state, block_id, agent, ask)?;
     let (answer, waiting) = raised.answer(Some(WAIT)).await;
     settle_approval(&asked, block_id, ask, answer, waiting)
@@ -184,6 +191,9 @@ async fn ask_then_click_within(
             None => log().asked(ask).fail(state, code, e),
         },
     };
+    if let Err(e) = shown_to_ask(state, block_id).await {
+        return refuse(e);
+    }
     let (raised, asked) = match raise_approval(state, block_id, agent, ask) {
         Ok(r) => r,
         Err(e) => return refuse(e),
@@ -414,6 +424,25 @@ mod tests {
         assert!(browser_attention::withdraw(&id, &at).is_err(), "the person's answer settled it");
         assert_eq!(settled(&id).await.state, "declined", "the agent is told it was declined, not that it cancelled");
         assert_eq!(clicks.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_background_session_that_cannot_be_shown_is_not_asked_and_the_click_is_refused_at_once() {
+        let state = crate::server::tests::test_state();
+        let clicks = fake_host(&state).await;
+        let pane = pane(&state);
+        crate::server::pane_openers::record_floating(&pane, AGENT, true, None);
+        let refused = approve_click(&state, &pane, AGENT, &ask()).await.err().expect("refused");
+        match refused {
+            ClickRefused::NotAsked(code, why) => {
+                assert_eq!(code, StatusCode::CONFLICT);
+                assert!(why.contains("background session") && why.contains("not made"), "{why}");
+            }
+            ClickRefused::Asked(..) => panic!("nothing was asked"),
+        }
+        assert!(browser_attention::tests::banner(&state, &pane).is_null(), "no question is left waiting unseen");
+        assert_eq!(clicks.load(Ordering::SeqCst), 0);
+        crate::server::pane_openers::forget(&pane);
     }
 
     #[test]

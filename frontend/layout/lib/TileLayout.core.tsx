@@ -37,6 +37,7 @@ import { Key } from "@/util/keyed";
 import { debounce } from "throttle-debounce";
 import { describeRejection } from "@/util/describe-rejection";
 import { LayoutModel } from "./layoutModel";
+import { containerRectOf } from "./containerRect";
 import { useNodeModel, useTileLayout } from "./layoutModelHooks";
 import { pageCutsPending } from "@/app/drag/page-cut-gate";
 import { paneCaptureInFlight } from "@/app/drag/pane-capture-gate";
@@ -195,7 +196,7 @@ function useCursorBoundsCheck(platform: TileLayoutPlatform, layoutModel: LayoutM
     const checkForCursorBounds = debounce(100, (x: number, y: number) => {
         if (platform.boundsCheckRequiresTileDrag && !dragState.nodeId) return;
         if (layoutModel.displayContainerRef?.current) {
-            const displayContainerRect = layoutModel.displayContainerRef.current.getBoundingClientRect();
+            const displayContainerRect = containerRectOf(layoutModel, layoutModel.displayContainerRef.current);
             const normalizedX = x - displayContainerRect.x;
             const normalizedY = y - displayContainerRect.y;
             if (
