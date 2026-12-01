@@ -317,6 +317,7 @@ async fn a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_no
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test("maop-e", fake_public.to_vec(), Some(forged));
     let req = verified(&state, "maop-e", &fake_private).await;
     assert_eq!(req.lan_verified, Some(false));
+    assert_eq!(crate::backend::reactive::sanitize::delivery_how(&req).1, "unverified", "a refused key is shown as a failed check");
     assert_eq!(pinned(&state, "maop-e"), BASE64.encode(old_public));
     let refusal = lan_refusals::get("maop-e").unwrap();
     assert!(refusal.why.unwrap().contains("not pinned here"), "the screen can say why it stayed refused");

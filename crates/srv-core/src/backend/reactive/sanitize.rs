@@ -452,11 +452,10 @@ pub fn is_sensitive_message(msg: &str) -> bool {
 /// is inherently per-claimed-sender — a verified LAN signature IS proof of
 /// exactly who sent it, the same kind of claim `TRUST=host-verified`
 /// already makes for host tier. `Some(true)` renders `TRUST=lan-verified`
-/// (overriding the usual `TRUST=network-claimed` LAN/WAN get); `Some(false)`
-/// or `None` leave `TRUST=network-claimed` unchanged — the LAN-signature-
-/// failed red flag itself lives in `TIER` (handler.rs's
-/// `is_lan_sig_invalid`), same as how `SIG=invalid` doesn't get its own
-/// `TRUST` value either.
+/// (overriding the usual `TRUST=network-claimed` LAN/WAN get). `Some(false)`,
+/// a check that was made and failed, renders `TRUST=unverified`, and the
+/// delivery is forced to `TIER=sensitive` as well (`is_lan_sig_invalid`).
+/// `None`, nothing to check against, leaves `TRUST=network-claimed`.
 ///
 /// `channel_verified` (SPEC_JEKT_CROSS_CHANNEL_TRUST_2026_09_02.md §D3/§D4)
 /// is the same idea one tier over: `DELIVERY=channel` is a same-machine
@@ -469,8 +468,8 @@ pub fn is_sensitive_message(msg: &str) -> bool {
 /// key (a same-channel sibling instance) and have proven identity that way,
 /// and the two verifiers are mutually exclusive by construction (`§D2`
 /// step 2), so there's never a conflict to resolve. `Some(false)` renders
-/// nothing special here — same as `lan_verified`, the red flag (once Phase
-/// C enables it) lives in `TIER`.
+/// `TRUST=unverified`, as on the LAN tier: the claimed sender has a published
+/// key and the message did not verify under it.
 ///
 /// `wan_instance` (SPEC_WAN_JEKT_VERIFICATION_2026_09_24.md §2.6) is the WAN
 /// analog, passed only when a same-account agent's WAN signature verified
@@ -532,21 +531,32 @@ pub fn wrap_jekt_message(
 
 /// How far a jekt's sender is trusted: the marker's `TRUST=` label, and the
 /// `trust` of the record's origin (`message_origin`), from one function so the
-/// two cannot differ. `wan_pinned` is a WAN sender whose instance srv verified.
+/// two cannot differ.
+///
+/// Each of `lan_verified`, `channel_verified` and `wan` is what srv's check of the sender on that
+/// tier came to: `Some(true)` it held, `Some(false)` it was made and failed, `None` there was
+/// nothing to check against. A check that failed is `unverified` on every tier: someone tried to
+/// pass as a sender they could not prove to be, which is not the same as nobody having checked
+/// (`network-claimed`, `self-declared`). `wan` is [`wan_verdict`]'s answer.
 pub fn jekt_trust(
     delivery_tier: &str,
     sig_verified: Option<bool>,
     lan_verified: Option<bool>,
     channel_verified: Option<bool>,
-    wan_pinned: bool,
+    wan: Option<bool>,
 ) -> crate::backend::message_origin::OriginTrust {
     use crate::backend::message_origin::OriginTrust;
+    let failed = (delivery_tier == "lan" && lan_verified == Some(false))
+        || (delivery_tier == "channel" && channel_verified == Some(false))
+        || wan == Some(false);
     if delivery_tier == "lan" && lan_verified == Some(true) {
         OriginTrust::LanVerified
     } else if delivery_tier == "channel" && channel_verified == Some(true) {
         OriginTrust::ChannelVerified
-    } else if wan_pinned {
+    } else if wan == Some(true) {
         OriginTrust::WanVerified
+    } else if failed {
+        OriginTrust::Unverified
     } else if delivery_tier != "host" && delivery_tier != "channel" {
         OriginTrust::NetworkClaimed
     } else {
@@ -558,12 +568,25 @@ pub fn jekt_trust(
     }
 }
 
+/// What srv's check of a WAN sender's instance came to, for [`jekt_trust`]: `Some(true)` when the
+/// check held and the request names the instance, `Some(false)` when a check was made and failed,
+/// `None` off the WAN tier or when nothing was checked.
+pub fn wan_verdict(req: &super::types::InjectionRequest, delivery_tier: &str) -> Option<bool> {
+    if delivery_tier != "wan" {
+        return None;
+    }
+    match req.wan_verified {
+        Some(true) if req.wan_instance.is_some() => Some(true),
+        Some(false) => Some(false),
+        _ => None,
+    }
+}
+
 /// How a delivery travelled and how far its sender was proven, for its audit line: the delivery tier (`host`, `channel`,
 /// `lan` or `wan`) and the marker's `TRUST=` label, from the same function the marker is composed with.
 pub fn delivery_how(req: &super::types::InjectionRequest) -> (String, String) {
     let tier = req.delivery_tier.as_deref().unwrap_or("host");
-    let wan_pinned = tier == "wan" && req.wan_instance.is_some() && req.wan_verified == Some(true);
-    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned);
+    let trust = jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, tier));
     (tier.to_string(), trust.label().to_string())
 }
 
@@ -585,8 +608,7 @@ pub fn jekt_origin(
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    let wan_pinned = delivery_tier == "wan" && req.wan_instance.is_some() && req.wan_verified == Some(true);
-    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned));
+    origin.trust = Some(jekt_trust(delivery_tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_verdict(req, delivery_tier)));
     origin.tier = match effective_tier {
         "info" => Some(OriginTier::Info),
         "coord" => Some(OriginTier::Coord),
@@ -651,6 +673,7 @@ pub fn wrap_jekt_message_with_files(
         lan_verified,
         channel_verified,
         wan_instance,
+        false,
         requires_stop,
         msg_id,
         priority,
@@ -676,6 +699,7 @@ pub fn wrap_jekt_message_full(
     lan_verified: Option<bool>,
     channel_verified: Option<bool>,
     wan_instance: Option<&super::types::WanInstanceInfo>,
+    wan_failed: bool,
     requires_stop: bool,
     msg_id: &str,
     priority: &str,
@@ -708,7 +732,9 @@ pub fn wrap_jekt_message_full(
     let delivery_tier = delivery_tier.as_str();
     let msg = neutralize_file_lists(&neutralize_markers(msg));
     let wan_instance = wan_instance.filter(|_| delivery_tier == "wan");
-    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan_instance.is_some()).label();
+    // The instance is given only when srv's check of it held; `wan_failed` is a check that was made and failed.
+    let wan = if wan_instance.is_some() { Some(true) } else { (wan_failed && delivery_tier == "wan").then_some(false) };
+    let trust = jekt_trust(delivery_tier, sig_verified, lan_verified, channel_verified, wan).label();
 
     let sig_field = match reagent_verified {
         Some(true) => " SIG=verified",

@@ -1525,8 +1525,8 @@ async fn test_handler_inject_lan_invalid_signature_forces_sensitive() {
     let calls = sent.lock().unwrap();
     let payload = String::from_utf8_lossy(&calls[1].1);
     assert!(
-        payload.contains("TRUST=network-claimed"),
-        "a FAILED verification doesn't get TRUST=lan-verified — only a successful one does: {payload}"
+        payload.contains("TRUST=unverified"),
+        "a FAILED verification is unverified, not lan-verified and not the label of an unchecked message: {payload}"
     );
     assert!(payload.contains("ESCALATE=required"), "{payload}");
 }
@@ -1785,7 +1785,7 @@ async fn test_wan_signature_active_failure_is_forced_sensitive() {
     let (resp, tag) = deliver_wan("build is green", Some(false), None);
     assert_eq!(resp.effective_tier.as_deref(), Some("sensitive"));
     assert_eq!(resp.requires_stop, Some(true));
-    assert!(tag.contains("TRUST=network-claimed"), "a failed signature proves nothing: {tag}");
+    assert!(tag.contains("TRUST=unverified"), "a signature that was checked and failed is said to have failed: {tag}");
     assert!(!tag.contains("INSTANCE="), "{tag}");
 }
 
@@ -1813,7 +1813,7 @@ async fn test_wan_instance_pin_mismatch_is_forced_sensitive_and_says_which_insta
     assert_eq!(resp.effective_tier.as_deref(), Some("sensitive"));
     assert_eq!(resp.requires_stop, Some(true));
     let text: String = sent.lock().unwrap().iter().map(|d| String::from_utf8_lossy(d).to_string()).collect();
-    assert!(text.contains("TRUST=network-claimed"), "{text}");
+    assert!(text.contains("TRUST=unverified"), "{text}");
     assert!(text.contains("pinned to one install") && text.contains("narko~aaaaaaaa") && text.contains("area54~bbbbbbbb"), "{text}");
 }
 
@@ -3068,10 +3068,12 @@ fn test_marker_channel_tier_trust_values() {
     assert!(m.contains("TRUST=self-declared"), "got: {m}");
     assert!(!m.contains("network-claimed"), "got: {m}");
 
-    // Some(false) renders nothing special — the red flag (Phase C) lives in
-    // TIER, same as lan_verified's Some(false).
+    // Some(false) is a check that was made and failed: unverified, as on the
+    // LAN tier, whatever the host-tier signature says.
     let m = wrap_with_channel("coord", "channel", None, None, None, Some(false), false);
-    assert!(m.contains("TRUST=self-declared"), "got: {m}");
+    assert!(m.contains("TRUST=unverified"), "got: {m}");
+    let m = wrap_with_channel("coord", "channel", Some(true), None, None, Some(false), false);
+    assert!(m.contains("TRUST=unverified"), "got: {m}");
 
     // A same-channel sibling instance can still hold the sender's HMAC key;
     // that proof carries the host-tier label on the channel tier.
@@ -3110,10 +3112,12 @@ fn test_marker_lan_tier_trust_values() {
     assert!(m.contains("TRUST=lan-verified"), "got: {m}");
     assert!(!m.contains("TRUST=network-claimed"), "got: {m}");
 
-    // Failed LAN signature still renders TRUST=network-claimed — the "someone
-    // forged this" red flag lives in TIER/ESCALATE, not a distinct TRUST value.
+    // A LAN signature that was checked and failed is unverified: someone
+    // tried to pass as this sender. It is not the label of a message nobody
+    // checked.
     let m = wrap("sensitive", "lan", None, None, Some(false), true);
-    assert!(m.contains("TRUST=network-claimed"), "got: {m}");
+    assert!(m.contains("TRUST=unverified"), "got: {m}");
+    assert!(!m.contains("network-claimed"), "got: {m}");
 
     // No LAN signature attempted at all.
     let m = wrap("coord", "lan", None, None, None, false);

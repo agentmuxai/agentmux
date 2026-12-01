@@ -1076,3 +1076,7 @@ mod uid_addressing_tests {
 #[cfg(test)]
 #[path = "scheduler_fire_tests.rs"]
 mod scheduler_fire_tests;
+
+#[cfg(test)]
+#[path = "trust_label_tests.rs"]
+mod trust_label_tests;
