@@ -147,6 +147,9 @@ pub struct SseEvent {
 #[derive(Debug, Default)]
 pub struct SseParser {
     buf: Vec<u8>,
+    /// How much of `buf` is known to hold no event's end, so a long event isn't searched again from its start for
+    /// every chunk.
+    searched: usize,
 }
 
 /// The most an event may be before the stream is given up as broken (the host caps a frame well below it).
@@ -157,7 +160,19 @@ impl SseParser {
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<SseEvent>, String> {
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some(end) = self.buf.windows(2).position(|w| w == b"\n\n") {
+        loop {
+            // The end may straddle the last chunk's edge: search from one byte before where the last search ended.
+            let from = self.searched.saturating_sub(1);
+            let Some(at) = self.buf[from..].windows(2).position(|w| w == b"\n\n") else {
+                self.searched = self.buf.len();
+                break;
+            };
+            let end = from + at;
+            // A finished event is held to the limit too, whatever chunks it came in.
+            if end > MAX_EVENT_BYTES {
+                return Err("the host sent an event too large to read".into());
+            }
+            self.searched = 0;
             let frame: Vec<u8> = self.buf.drain(..end + 2).collect();
             let frame = String::from_utf8_lossy(&frame);
             let (mut name, mut id, mut data) = (String::new(), None, Vec::new());
@@ -242,6 +257,18 @@ mod tests {
                 SseEvent { name: "reset".into(), id: None, data: "{}".into() },
             ]
         );
+        // An event's end split across two chunks.
+        assert!(p.push(b"event: status\ndata: {}\n").unwrap().is_empty());
+        assert_eq!(p.push(b"\n").unwrap(), [SseEvent { name: "status".into(), id: None, data: "{}".into() }]);
         assert!(p.push(&vec![b'x'; MAX_EVENT_BYTES + 1]).is_err());
+
+        // Just under the limit, then a chunk that both passes it and ends the event: still refused.
+        let mut p = SseParser::default();
+        let mut head = b"data: ".to_vec();
+        head.resize(MAX_EVENT_BYTES - 8, b'x');
+        assert!(p.push(&head).unwrap().is_empty());
+        let mut tail = vec![b'x'; 32];
+        tail.extend_from_slice(b"\n\n");
+        assert!(p.push(&tail).is_err());
     }
 }
