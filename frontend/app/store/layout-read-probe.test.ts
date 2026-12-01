@@ -253,6 +253,7 @@ describe("input events", () => {
     function fakeWindow() {
         const listeners: { type: string; fn: (e: Event) => void; capture: boolean }[] = [];
         const timers: (() => void)[] = [];
+        const current: Record<string, Event> = {};
         return {
             listeners,
             timers,
@@ -266,8 +267,11 @@ describe("input events", () => {
                 setTimeout: (fn: () => void) => timers.push(fn),
                 clearTimeout: () => {},
             } as unknown as Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout">,
-            fire: (type: string, phase: "capture" | "bubble") => {
-                for (const l of listeners) if (l.type === type && l.capture === (phase === "capture")) l.fn({ type } as Event);
+            /** One event goes through its capture and then its bubble phase as the same object. */
+            fire: (type: string, phase: "capture" | "bubble", ev?: Event): Event => {
+                const e = ev ?? (phase === "capture" ? ((current[type] = { type } as Event), current[type]) : current[type]);
+                for (const l of listeners) if (l.type === type && l.capture === (phase === "capture")) l.fn(e);
+                return e;
             },
         };
     }
@@ -303,5 +307,79 @@ describe("input events", () => {
         expect(probe.active()).toBe(false);
         stop();
         expect(w.listeners).toHaveLength(0);
+    });
+
+    it("a focus move inside a keydown handler does not end the keydown's window: the later reads are still named", () => {
+        const { probe, lines } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("keydown", "capture");
+        probe.read("getBoundingClientRect", 5);
+        const out = { type: "focusout" } as Event;
+        const inn = { type: "focusin" } as Event;
+        w.fire("focusout", "capture", out);
+        w.fire("focusout", "bubble", out);
+        w.fire("focusin", "capture", inn);
+        probe.read("offsetWidth", 5);
+        w.fire("focusin", "bubble", inn);
+        probe.read("clientHeight", 5);
+        w.fire("keydown", "bubble");
+        probe.read("scrollTop", 5);
+        expect(lines.map((l) => /kind=([^ ]+) api=([^ ]+)/.exec(l)!.slice(1).join(" "))).toEqual([
+            "input:keydown getBoundingClientRect",
+            "input:focusin offsetWidth",
+            "input:keydown clientHeight",
+        ]);
+    });
+
+    it("a focus move inside a message's handler gives the message its window back", () => {
+        const { probe, lines } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        probe.enter(eventMsg("agent:x"));
+        w.fire("focusin", "capture");
+        w.fire("focusin", "bubble");
+        probe.read("getBoundingClientRect", 5);
+        probe.leave();
+        expect(probe.active()).toBe(false);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("kind=event:agent:x ");
+    });
+
+    it("a timer for an event that has ended closes nothing of a later window", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("keydown", "capture");
+        w.fire("keydown", "bubble");
+        w.fire("keydown", "capture");
+        expect(probe.active()).toBe(true);
+        w.timers[0]();
+        expect(probe.active()).toBe(true);
+        w.timers[1]();
+        expect(probe.active()).toBe(false);
+    });
+
+    it("a message that ends while an input window inside it is still open closes both", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        probe.enter(eventMsg("agent:x"));
+        w.fire("focusin", "capture"); // a handler stopped it: no bubble phase
+        probe.leave();
+        expect(probe.active()).toBe(false);
+        w.timers[0](); // the end-of-task timer finds its window already closed
+        expect(probe.active()).toBe(false);
+    });
+
+    it("leave() with no message open does nothing to an input window", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("keydown", "capture");
+        probe.leave();
+        expect(probe.active()).toBe(true);
+        w.fire("keydown", "bubble");
+        expect(probe.active()).toBe(false);
     });
 });
