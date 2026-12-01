@@ -28,6 +28,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "forward", tool: "BrowserForward", rename: &[] },
     Act { action: "reload", tool: "BrowserReload", rename: &[] },
     Act { action: "zoom", tool: "BrowserZoom", rename: &[] },
+    Act { action: "scroll", tool: "BrowserScroll", rename: &[] },
     Act { action: "locate", tool: "BrowserLocate", rename: &[] },
     Act { action: "click_at", tool: "BrowserClickAt", rename: &[] },
     Act { action: "key", tool: "BrowserDispatchKey", rename: &[] },

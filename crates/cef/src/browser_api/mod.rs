@@ -67,6 +67,7 @@ mod read_back_text;
 pub mod ref_tables;
 pub mod resolver;
 pub mod routes;
+pub mod scroll;
 pub mod secret;
 mod secret_fill;
 pub mod select_lists;
@@ -118,6 +119,7 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
         .route("/agentmux/browser/capture_download", post(capture_download::capture_download_route))
         .route("/agentmux/browser/capture_copy", post(capture_copy::capture_copy_route))
         .route("/agentmux/browser/screenshot", post(routes::screenshot))
+        .route("/agentmux/browser/scroll", post(scroll::scroll_route))
         .route("/agentmux/browser/click_element", post(routes::click_element))
         .route("/agentmux/browser/focus_element", post(routes::focus_element))
         .route("/agentmux/browser/dispatch_key", post(routes::dispatch_key))

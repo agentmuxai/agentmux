@@ -1,10 +1,12 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, test, expect, beforeEach, afterEach } from "vitest";
+import { describe, test, expect, beforeEach, afterEach, vi } from "vitest";
 import {
     insertionPoint,
     setInsertionPoint,
+    bouncingTabId,
+    markTabLanded,
     computeInsertionPoint,
     insertionPointToIndex,
     tabWrapperRefs,
@@ -17,6 +19,8 @@ import {
 } from "./tabbar-dnd";
 import { beginDrag, endDrag, session } from "@/app/drag/drag-session";
 import { MEASURE_FADE, measureTask } from "@/app/element/measure-scheduler";
+import { LANDING_BOUNCE_MS } from "@/app/element/pane-tab-landing";
+import { setAnimationSettings } from "@/app/motion/motion";
 
 // Tests use fake HTMLDivElements with mocked getBoundingClientRect.
 
@@ -367,5 +371,64 @@ describe("the tab rects of a window-tab drag", () => {
         await new Promise((r) => requestAnimationFrame(r));
         moves(3);
         expect(reads).toBe(4);
+    });
+});
+
+// ── markTabLanded ─────────────────────────────────────────────────────────────
+//
+// The tab that just landed is marked (and bounces) for as long as the bounce lasts at this window's Animations
+// setting, as a pane tab is. It was 400 ms whatever the setting said.
+
+describe("markTabLanded", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+    });
+    afterEach(() => {
+        vi.runOnlyPendingTimers();
+        vi.useRealTimers();
+        setAnimationSettings({});
+    });
+
+    test("marks the tab for the bounce's designed time at the default setting", () => {
+        markTabLanded("t1");
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 1);
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("follows the Animations setting: half the time at Quick, half as long again at Slow", () => {
+        setAnimationSettings({ "animation:preset": "quick" });
+        markTabLanded("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS / 2 - 1);
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+
+        setAnimationSettings({ "animation:preset": "slow" });
+        markTabLanded("t2");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS * 1.5 - 1);
+        expect(bouncingTabId()).toBe("t2");
+        vi.advanceTimersByTime(1);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("is over at once with animations off", () => {
+        setAnimationSettings({ "animation:preset": "off" });
+        markTabLanded("t1");
+        expect(bouncingTabId()).toBe("t1");
+        vi.advanceTimersByTime(0);
+        expect(bouncingTabId()).toBeNull();
+    });
+
+    test("a second landing starts the time again: the first one's end does not cut it short", () => {
+        markTabLanded("t1");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 100);
+        markTabLanded("t2");
+        vi.advanceTimersByTime(100);
+        expect(bouncingTabId()).toBe("t2");
+        vi.advanceTimersByTime(LANDING_BOUNCE_MS - 100);
+        expect(bouncingTabId()).toBeNull();
     });
 });

@@ -129,3 +129,19 @@ pub struct UiBrowserShowRequest {
     pub auth: UiAutomationAuth,
     pub pane: String,
 }
+
+/// `POST /api/v1/ui/browser/scroll` - backs Browser's `scroll`: turn the wheel over a pane's page by `dx` and `dy` CSS pixels
+/// (right and down; negative left and up), or bring the element `ref` of the last snapshot into view. One of the two.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiBrowserScrollRequest {
+    #[serde(flatten)]
+    pub auth: UiAutomationAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub ref_: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dx: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dy: Option<f64>,
+}

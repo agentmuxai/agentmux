@@ -802,6 +802,7 @@ declared_routes! {
     POST "/api/v1/host/browser_permission", Plumbing => crate::server::browser_permission::handle_host_browser_permission;
     POST "/api/v1/ui/browser/dialogs", Never => crate::server::browser_dialog::handle_ui_browser_dialogs;
     POST "/api/v1/ui/browser/zoom", Always => crate::server::browser_zoom::handle_ui_browser_zoom;
+    POST "/api/v1/ui/browser/scroll", Always => crate::server::browser_scroll::handle_ui_browser_scroll;
     POST "/api/v1/ui/browser/list", Never => crate::server::browser_sessions::handle_ui_browser_list;
     POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
     POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;

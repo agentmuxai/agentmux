@@ -361,6 +361,7 @@ pub const ROUTES: &[(Match, Audience)] = &[
     (Match::Route("/api/v1/ui/browser/take_control"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/terminal"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/vault_fill"), Audience::Everyone),
+    (Match::Route("/api/v1/ui/browser/scroll"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/wait_for"), Audience::Everyone),
     (Match::Route("/api/v1/ui/browser/zoom"), Audience::Everyone),
     // A window capture's mask: the route itself tells a container agent what to use instead.

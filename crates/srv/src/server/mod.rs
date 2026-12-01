@@ -195,6 +195,7 @@ pub(crate) mod pane_place;
 pub(crate) mod pane_dock;
 pub(crate) mod pane_pin;
 pub(crate) mod browser_pane_records;
+pub(crate) mod browser_scroll;
 pub(crate) mod browser_zoom;
 pub(crate) mod browser_sessions;
 pub(crate) mod browser_session_close;
