@@ -28,7 +28,7 @@ import {
     type ZoomTarget,
 } from "./zoom-agent-core";
 import { DEFAULT_ZOOM, MIN_ZOOM, zoomMaxOf } from "./zoom-factor";
-import { DEFAULT_MIN_TEXT_PX, fitsMeasure, searchFit, type Measure } from "./zoom-fit-core";
+import { DEFAULT_MIN_TEXT_PX, fitsMeasure, floorToHundredth, searchFit, type Measure } from "./zoom-fit-core";
 import { FIT_IGNORE_VIEWS, measurePane } from "./zoom-fit-dom";
 import { holdPaneZoom, settlePaneZoom } from "./pane-zoom-local";
 import { splitSubject, zoomSubjectsOf } from "./zoom-parts";
@@ -220,7 +220,7 @@ export function zoomCheck(req: CheckReq): Record<string, unknown> {
 }
 
 /** One pane fitted: the largest zoom at which it is clean, measured without a paint, then applied unless `apply` is false. */
-function fitOne(block: string, req: FitReq, changes: ZoomChange[], held: { block: string; refuse: ZoomRefusal | null }): Record<string, unknown> {
+function fitOne(block: string, req: FitReq, changes: ZoomChange[]): Record<string, unknown> {
     const body = bodyOf(block);
     if (!(body instanceof Element)) return { block, applied: false, ...body };
     const before = getBlockZoom(block) ?? DEFAULT_ZOOM;
@@ -228,7 +228,8 @@ function fitOne(block: string, req: FitReq, changes: ZoomChange[], held: { block
     if (FIT_IGNORE_VIEWS.has(view ?? "")) return { block, view, before, after: before, fits: true, applied: false, reflows: true };
     const opts = measureOpts(block, req.axis, req.minTextPx);
     const top = zoomMaxOf(block);
-    const ceiling = Math.min(req.max ?? before, top);
+    // Down to a hundredth, never up: a pane at 0.835 is searched from 0.83, so fit never makes a pane larger than it was or than `max`.
+    const ceiling = floorToHundredth(Math.min(req.max ?? before, top));
     // Every level tried is shown and read in this one task, so the browser paints none of them.
     let seq = 0;
     const measureAt = (z: number): Measure => {
@@ -245,7 +246,6 @@ function fitOne(block: string, req: FitReq, changes: ZoomChange[], held: { block
     }
     const apply = req.apply !== false;
     if (apply && Math.abs(found.value - before) >= 0.005) {
-        if (held.refuse) return held.refuse;
         writeValue("pane", block, found.value);
         changes.push({ target: "pane", block, before, after: found.value });
     }
@@ -260,7 +260,7 @@ export function zoomFit(req: FitReq): Record<string, unknown> {
     const refuse = apply ? promptRefusal() : null;
     if (refuse) return refuse;
     const changes: ZoomChange[] = [];
-    const results = named.map((block) => fitOne(block, req, changes, { block, refuse }));
+    const results = named.map((block) => fitOne(block, req, changes));
     const refused = [...skipped, ...results.filter((r) => typeof r.error === "string")];
     const done = results.filter((r) => typeof r.error !== "string");
     const out: Record<string, unknown> = { ok: refused.length === 0, results: done, refused };

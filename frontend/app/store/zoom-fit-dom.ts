@@ -28,8 +28,15 @@ const ignored = (el: Element, root: Element): boolean => {
 const secret = (el: Element): boolean => !!el.closest(SECRET);
 const scrolls = (overflow: string): boolean => overflow === "auto" || overflow === "scroll";
 
+/** The text `el` shows, without the text of a secret or ignored element inside it: a label never carries a masked value. */
 function textOf(el: Element): string {
-    return secret(el) ? "" : (el.textContent ?? "");
+    if (secret(el)) return "";
+    let out = "";
+    for (const n of Array.from(el.childNodes)) {
+        if (n.nodeType === 3) out += n.textContent ?? "";
+        else if (n.nodeType === 1 && !(n as Element).matches(`${SECRET}, ${IGNORED}`)) out += ` ${textOf(n as Element)} `;
+    }
+    return out;
 }
 
 const label = (el: Element, view?: string): string =>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { effectivePx, fitsMeasure, labelOf, searchFit } from "./zoom-fit-core";
+import { effectivePx, fitsMeasure, floorToHundredth, labelOf, searchFit } from "./zoom-fit-core";
 
 /** A pane that is clean at `limit` or below: `limit` is the largest clean zoom. */
 const cleanUpTo = (limit: number) => (z: number) => z <= limit + 1e-9;
@@ -43,6 +43,17 @@ describe("searchFit", () => {
         const clean = (z: number) => z <= 0.8 + 1e-9 || Math.abs(z - 0.82) < 1e-9;
         const r = searchFit({ ceiling: 1, floor: 0.5, clean });
         expect([0.8, 0.82]).toContain(r.value);
+    });
+});
+
+describe("floorToHundredth", () => {
+    it("goes down, never up, so a fit never makes a pane larger", () => {
+        expect(floorToHundredth(0.835)).toBe(0.83);
+        expect(floorToHundredth(0.839)).toBe(0.83);
+        expect(floorToHundredth(1)).toBe(1);
+        expect(floorToHundredth(0.83)).toBe(0.83);
+        expect(floorToHundredth(1.1)).toBe(1.1);
+        expect(floorToHundredth(0.29 + 0.01 * 0)).toBe(0.29);
     });
 });
 

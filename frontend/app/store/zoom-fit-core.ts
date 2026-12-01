@@ -8,6 +8,9 @@
 /** The smallest effective text size, in CSS pixels, that `fit` may produce unless the call says otherwise. */
 export const DEFAULT_MIN_TEXT_PX = 8;
 
+/** `v` rounded down to a hundredth (a zoom is kept in hundredths), with a little slack so 0.83 is not read as 0.8299999. */
+export const floorToHundredth = (v: number): number => Math.floor(v * 100 + 1e-6) / 100;
+
 /** Text cut at its end: a label the viewer can read only in part. */
 export type Clipped = { label: string; kind: "ellipsis" | "clipped"; visible_px: number; needed_px: number };
 /** A column, row or tab outside the visible box of its scroller. */

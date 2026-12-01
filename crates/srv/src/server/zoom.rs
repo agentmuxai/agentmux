@@ -61,6 +61,10 @@ fn text(body: &Value, key: &str) -> String {
 /// The panes a `fit` or `check` names: `blocks` (a list), or `block` (one pane, or "all" for every pane of the tab, which
 /// is none named). `None` means every pane of the tab.
 fn panes_asked(body: &Value) -> Result<Option<Vec<String>>, Response> {
+    // A `blocks` that is not a list (a string, a number) is a mistake, not "every pane": fit would then change them all.
+    if body.get("blocks").is_some_and(|b| !b.is_array() && !b.is_null()) {
+        return Err(refuse("not_found", "blocks is a list of pane ids from get", json!({})));
+    }
     if let Some(list) = body.get("blocks").and_then(Value::as_array) {
         let ids: Vec<String> = list.iter().filter_map(Value::as_str).map(str::to_string).collect();
         if ids.len() != list.len() || ids.is_empty() {
@@ -258,6 +262,10 @@ mod tests {
         assert_eq!(asked(json!({})), None);
         assert!(panes_asked(&json!({ "blocks": [] })).is_err(), "an empty list names nothing");
         assert!(panes_asked(&json!({ "blocks": ["a", 7] })).is_err(), "a list of ids, not numbers");
+        for not_a_list in [json!("a"), json!(7), json!({ "x": 1 }), json!(true)] {
+            assert!(panes_asked(&json!({ "blocks": not_a_list })).is_err(), "{not_a_list}: not a list is not every pane");
+        }
+        assert_eq!(asked(json!({ "blocks": null })), None, "null is absent");
     }
 
     #[test]

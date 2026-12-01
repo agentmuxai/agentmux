@@ -70,6 +70,14 @@ describe("measurePane", () => {
         expect(m.clipped.map((c) => c.label)).toEqual(["hidden field"]);
     });
 
+    it("never carries the text of a secret field inside a labelled element", () => {
+        root.innerHTML = `<div id="t" style="text-overflow: ellipsis; overflow: hidden">Token <span data-redact>hunter2-the-password</span><input type="password" value="x"><b aria-hidden="true">skipped</b> end</div>`;
+        size(root.querySelector("#t")!, { sw: 300, cw: 50 });
+        const m = measurePane(root, opts);
+        expect(JSON.stringify(m)).not.toContain("hunter2");
+        expect(m.clipped.map((c) => c.label)).toEqual(["Token end"]);
+    });
+
     it("finds the smallest text as the viewer sees it and whether it is under the floor", () => {
         root.innerHTML = `<p id="a" style="font-size: 12px">Big</p><p id="b" style="font-size: 10px">In review</p>`;
         size(root.querySelector("#a")!, { offsetWidth: 100, rect: [0, 0, 83, 10] });
