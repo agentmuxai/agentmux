@@ -192,7 +192,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                                     busy={m.busy()}
                                     disabled={m.busy()}
                                     data-testid="agent-move-bring-back-force"
-                                    onClick={() => void m.bringBack(true)}
+                                    onClick={() => m.bringBack(true)}
                                 >
                                     {t("agentMove.bringBackAnyway")}
                                 </Button>
@@ -204,7 +204,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                                     busy={m.busy()}
                                     disabled={m.busy()}
                                     data-testid="agent-move-bring-back"
-                                    onClick={() => void m.bringBack(false)}
+                                    onClick={() => m.bringBack(false)}
                                 >
                                     {t("agentMove.bringBack")}
                                 </Button>
@@ -216,7 +216,7 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                                     busy={m.busy()}
                                     disabled={m.busy() || !m.choice()}
                                     data-testid="agent-move-ask"
-                                    onClick={() => void m.move()}
+                                    onClick={() => m.move()}
                                 >
                                     {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
                                 </Button>
