@@ -147,12 +147,10 @@ fn js_opt(s: Option<&str>) -> String {
 async fn with_window<F, Fut>(state: &Arc<AppState>, block_id: &str, f: F) -> Result<Value, String>
 where
     F: FnOnce(CdpSession) -> Fut,
-    Fut: std::future::Future<Output = (CdpSession, Result<Value, String>)>,
+    Fut: std::future::Future<Output = Result<Value, String>>,
 {
     let cdp = open_app_window(state, block_id).await?;
-    let (cdp, result) = f(cdp).await;
-    let _ = cdp.close().await;
-    result
+    f(cdp).await
 }
 
 /// `POST /agentmux/browser/list_shortcuts`
@@ -162,8 +160,7 @@ pub async fn list_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderM
     }
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call("list()")).await;
-            (cdp, r.map(|list| json!({ "shortcuts": list })))
+            eval(&mut cdp, &api_call("list()")).await.map(|list| json!({ "shortcuts": list }))
         })
         .await,
     )
@@ -177,8 +174,7 @@ pub async fn run_command(State(state): State<Arc<AppState>>, headers: HeaderMap,
     let call = format!("run({}, {})", js_str(&req.command), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )
@@ -192,8 +188,7 @@ pub async fn press_keys(State(state): State<Arc<AppState>>, headers: HeaderMap, 
     let plan_call = format!("plan({}, {})", js_str(&req.keys), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = press(&mut cdp, &plan_call).await;
-            (cdp, r)
+            press(&mut cdp, &plan_call).await
         })
         .await,
     )
@@ -209,8 +204,7 @@ pub async fn set_shortcut(State(state): State<Arc<AppState>>, headers: HeaderMap
     let call = format!("set({request}, {})", js_str(&req.agent));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )
@@ -225,8 +219,7 @@ pub async fn reset_shortcuts(State(state): State<Arc<AppState>>, headers: Header
     let call = format!("reset({request}, {})", js_str(&req.agent));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )

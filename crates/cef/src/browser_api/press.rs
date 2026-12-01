@@ -155,7 +155,6 @@ pub async fn press_route(State(state): State<Arc<AppState>>, headers: HeaderMap,
         Err(e) => return fail(e),
     };
     let done = press(&mut root, &req).await;
-    let _ = root.close().await;
     match done {
         Ok(v) => (axum::http::StatusCode::OK, Json(ApiResponse::ok(v))),
         Err(e) => fail(e),

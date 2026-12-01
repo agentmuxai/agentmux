@@ -132,7 +132,6 @@ pub async fn signup_fill_route(State(state): State<Arc<AppState>>, headers: Head
     if typed {
         super::typed_value::note_typed(&state, &mut cdp, &req.block_id, &req.password).await;
     }
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

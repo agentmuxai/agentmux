@@ -61,7 +61,6 @@ pub async fn file_inputs_route(
     let (frames, _) = super::frames::current_frames(&mut cdp).await;
     // No frame listed at all is a read that failed, not a page with no files: say so, so it is not taken for "none".
     if let Err(e) = frames_listed(frames.len()) {
-        let _ = cdp.close().await;
         return fail(e);
     }
     let mut names: Vec<String> = Vec::new();
@@ -81,7 +80,6 @@ pub async fn file_inputs_route(
             _ => unreadable += 1,
         }
     }
-    let _ = cdp.close().await;
     (StatusCode::OK, Json(ApiResponse::ok(json!({ "names": names, "unreadable": unreadable }))))
 }
 

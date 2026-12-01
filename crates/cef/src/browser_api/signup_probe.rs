@@ -109,7 +109,6 @@ pub async fn signup_probe_route(State(state): State<Arc<AppState>>, headers: Hea
         Err(e) => return fail(e),
     };
     let result = probe(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

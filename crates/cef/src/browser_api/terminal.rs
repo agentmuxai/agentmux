@@ -150,7 +150,6 @@ pub async fn terminal_state(
         Err(e) => return fail(e),
     };
     let found = look(&mut cdp, false).await;
-    let _ = cdp.close().await;
     match found {
         Ok(v) => ok(v),
         Err(e) => fail(e),
@@ -178,7 +177,6 @@ pub async fn terminal_keys(
         Err(e) => return fail(e),
     };
     let sent = send_keys(&mut cdp, &req.keys, &req.allowed_origins).await;
-    let _ = cdp.close().await;
     match sent {
         Ok(n) => ok(json!({ "sent": n })),
         Err(e) => fail(e),

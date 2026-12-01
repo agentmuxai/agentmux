@@ -744,12 +744,10 @@ pub async fn snapshot_route(
             let now = page_url(&mut cdp).await;
             if let (Some(frame), Some(backend)) = (table.frames.get(r), table.refs.get(r).copied()) {
                 if table.url != now {
-                    let _ = cdp.close().await;
                     return fail(format!("the page changed since {r} was handed out; take a snapshot without scope first"));
                 }
                 let allowed = state.site_limits.list(&req.block_id);
                 let out = super::frame_scope::scoped_snapshot(&mut cdp, &state.browser_api.ref_tables, &req.block_id, epoch, &now, r, backend, frame, allowed.as_deref(), req.max_text).await;
-                let _ = cdp.close().await;
                 return match out {
                     Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
                     Err(e) => fail(e),
@@ -758,11 +756,9 @@ pub async fn snapshot_route(
             match table.refs.get(r).copied() {
                 Some(b) if table.url == now => Some(b),
                 Some(_) => {
-                    let _ = cdp.close().await;
                     return fail(format!("the page changed since {r} was handed out; take a snapshot without scope first"));
                 }
                 None => {
-                    let _ = cdp.close().await;
                     return fail(format!("unknown reference {r:?}; take a snapshot without scope first"));
                 }
             }
@@ -773,7 +769,6 @@ pub async fn snapshot_route(
     let tree = match call(&mut cdp, "Accessibility.getFullAXTree", json!({})).await {
         Ok(t) => t,
         Err(e) => {
-            let _ = cdp.close().await;
             return fail(e);
         }
     };
@@ -782,7 +777,6 @@ pub async fn snapshot_route(
         Some(q) => match snapshot::first_match(&nodes, q) {
             Some(b) => Some(b),
             None => {
-                let _ = cdp.close().await;
                 return fail(format!(
                     "nothing on the page matches scope {}: take a snapshot without scope, or find with a shorter name",
                     q.describe()
@@ -824,7 +818,6 @@ pub async fn snapshot_route(
             state.browser_api.ref_tables.put_at(&req.block_id, epoch, table)
         }
     };
-    let _ = cdp.close().await;
     // The references were not kept, so they would all be unknown to the next click.
     if !kept {
         return fail("the page closed while this was being read; take a new snapshot");
@@ -870,7 +863,6 @@ pub async fn find_route(
     let tree = match call(&mut cdp, "Accessibility.getFullAXTree", json!({})).await {
         Ok(t) => t,
         Err(e) => {
-            let _ = cdp.close().await;
             return fail(e);
         }
     };
@@ -894,7 +886,6 @@ pub async fn find_route(
         }
     }
     let url = page_url(&mut cdp).await;
-    let _ = cdp.close().await;
     let prefix = state.browser_api.ref_tables.next_find_prefix(&req.block_id);
     let found = snapshot::find(&nodes, &facts, q, &prefix);
     if !state.browser_api.ref_tables.merge_at(&req.block_id, Some(find_epoch), &url, &found.refs) {
@@ -932,14 +923,12 @@ pub async fn act_route(
         Err(e) => return fail(e),
     };
     if !state.browser_api.ref_tables.still_at(&req.block_id, epoch) {
-        let _ = cdp.close().await;
         return fail("the page closed while this was starting; take a new snapshot");
     }
     let frame = table.frames.get(&req.ref_).cloned();
     let allowed = state.site_limits.list(&req.block_id);
     if let Some(f) = &frame {
         if let Err(e) = frames::refuse_if_blocked(&mut cdp, allowed.as_deref(), f, &req.ref_).await {
-            let _ = cdp.close().await;
             return fail(e);
         }
     }
@@ -955,7 +944,6 @@ pub async fn act_route(
         }
         _ => None,
     };
-    let _ = cdp.close().await;
     match result {
         Ok(after) => {
             let after = super::read_back_text::shorten(super::hidden_secrets::scrub_answer(after));
@@ -1450,19 +1438,16 @@ pub async fn set_files_route(
         Err(e) => return fail(e),
     };
     if !state.browser_api.ref_tables.still_at(&req.block_id, epoch) {
-        let _ = cdp.close().await;
         return fail("the page closed while this was starting; take a new snapshot");
     }
     let frame = table.frames.get(&req.ref_).cloned();
     if let Some(f) = &frame {
         let allowed = state.site_limits.list(&req.block_id);
         if let Err(e) = frames::refuse_if_blocked(&mut cdp, allowed.as_deref(), f, &req.ref_).await {
-            let _ = cdp.close().await;
             return fail(e);
         }
     }
     let result = set_files(&mut cdp, &table, backend, frame.as_ref(), &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None }))),
         Err(e) => fail(e),
