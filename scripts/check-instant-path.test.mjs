@@ -21,6 +21,12 @@ describe("check-instant-path", () => {
         expect(kinds("afterPaint(() => {\n  const r = el.getBoundingClientRect();\n  void RpcApi.X(c);\n});")).toEqual([]);
     });
 
+    it("lets an afterControlPaint step do all of it too, and finds a fire-and-forget call or a picture capture outside one", () => {
+        expect(kinds("afterControlPaint(model, 'flush', () => void RpcApi.X(c));")).toEqual([]);
+        expect(kinds("fireAndForget(() => close());")).toEqual(["a fire-and-forget call"]);
+        expect(kinds("const url = await toPng(el);")).toEqual(["an await", "a picture capture"]);
+    });
+
     it("looks again after the afterPaint call closes", () => {
         expect(kinds("afterPaint(() => run(a(b)));\nconst r = el.getBoundingClientRect();")).toEqual(["a layout read"]);
     });

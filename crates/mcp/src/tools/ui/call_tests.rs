@@ -201,7 +201,7 @@ fn b64(bytes: &[u8]) -> String {
 #[test]
 fn a_native_agent_is_told_the_hosts_screenshot_path_as_before() {
     let dir = tempfile::tempdir().unwrap();
-    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: b64(PNG_BYTES) };
+    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: b64(PNG_BYTES), note: None };
     let said = screenshot_text(&shot, false, dir.path()).unwrap();
     assert!(said.contains("Screenshot saved to /host/tmp/s.png — use Read on that path"), "{said}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0, "a native agent gets no copy");
@@ -210,7 +210,7 @@ fn a_native_agent_is_told_the_hosts_screenshot_path_as_before() {
 #[test]
 fn a_container_agents_screenshot_is_a_readable_file_in_its_own_folder() {
     let dir = tempfile::tempdir().unwrap();
-    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: b64(PNG_BYTES) };
+    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: b64(PNG_BYTES), note: None };
     let said = screenshot_text(&shot, true, dir.path()).unwrap();
     assert!(!said.contains("/host/tmp"), "the host's path is not given: {said}");
     let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
@@ -228,10 +228,10 @@ fn a_container_agents_screenshot_is_a_readable_file_in_its_own_folder() {
 #[test]
 fn a_container_screenshot_srv_sent_no_image_for_says_so_instead_of_naming_a_host_path() {
     let dir = tempfile::tempdir().unwrap();
-    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: String::new() };
+    let shot = UiScreenshotResponse { path: "/host/tmp/s.png".into(), png_base64: String::new(), note: None };
     let err = screenshot_text(&shot, true, dir.path()).unwrap_err().to_string();
     assert!(err.contains("on the host") && !err.contains("/host/tmp"), "{err}");
-    let bad = UiScreenshotResponse { path: "/h/s.png".into(), png_base64: "not base64!".into() };
+    let bad = UiScreenshotResponse { path: "/h/s.png".into(), png_base64: "not base64!".into(), note: None };
     assert!(screenshot_text(&bad, true, dir.path()).unwrap_err().to_string().contains("could not be decoded"));
 }
 

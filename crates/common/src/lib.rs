@@ -9,6 +9,7 @@ pub mod place_args;
 pub mod appimage_record;
 pub mod file_rename_types;
 pub mod ui_record_types;
+pub mod ui_screenshot_types;
 pub mod gateway_stamp;
 pub mod browser_control_types;
 pub mod build_kind;

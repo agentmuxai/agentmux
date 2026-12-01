@@ -263,14 +263,7 @@ pub(crate) async fn handle_ui_screenshot(
         Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
     };
 
-    let host_resp = match proxy_to_host(
-        &state,
-        &host,
-        "screenshot",
-        json!({ "block_id": block_id }),
-    )
-    .await
-    {
+    let host_resp = match proxy_to_host(&state, &host, "screenshot", json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region })).await {
         Ok(v) => v,
         Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
     };
@@ -338,6 +331,7 @@ pub(crate) async fn handle_ui_screenshot(
         Json(UiScreenshotResponse {
             path: path.to_string_lossy().to_string(),
             png_base64,
+            note: host_resp.pointer("/data/note").and_then(|v| v.as_str()).map(str::to_string),
         }),
     )
         .into_response()

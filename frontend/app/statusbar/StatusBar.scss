@@ -222,25 +222,40 @@
         height: 100%;
     }
 
-    // The kit's quiet Button, drawn as a status readout: the bar's height, no frame, the bar's own padding.
-    .status-bar-item.floater-chip {
+    // A chip that acts (StatusChip.tsx): the kit's quiet Button, drawn as a status readout: the bar's height, no
+    // frame, the bar's own padding. A real button, so Tab reaches it and Enter or Space presses it. No border at all
+    // (not a transparent one), so the chip is the size of the plain readout it replaced; and no pressed frame: a press
+    // keeps the hover tint, as on the plain items beside it.
+    .status-bar-item.status-chip {
         --ui-pad-y: 0;
         position: relative;
         height: 100%;
         min-height: 0;
-        border-color: transparent;
+        border: 0;
         background: transparent;
         color: inherit;
         font: inherit;
 
-        &:hover {
+        &:hover,
+        &:active {
             background: var(--hover-bg-color);
+            box-shadow: none;
         }
 
-        // The icon stands a little larger than a readout's: it is the whole item.
-        .status-icon {
-            font-size: var(--text-2xs);
+        &:active {
+            color: inherit;
         }
+    }
+
+    // The floating panes' icons were the kit's buttons before the other chips, and keep its 1px line (unseen), so the
+    // icon row keeps its size.
+    .status-bar-item.status-chip.floater-chip {
+        border: 1px solid transparent;
+    }
+
+    // A floating pane's icon stands a little larger than a readout's: it is the whole item.
+    .status-bar-item.floater-chip .status-icon {
+        font-size: var(--text-2xs);
     }
 
     .floater-chip-count {
@@ -540,7 +555,9 @@
 
 // ── "<n> viewing" (ViewingStatus.tsx): who watches this computer's agents ──
 // The chip takes the warning colour while a device drives an agent here.
-.status-viewing--driving {
+// As specific as the chip's pressed rule (`.status-bar .status-bar-item.status-chip:active`, colour inherited) and
+// after it, so the warning colour wins while a device drives an agent, pressed or not.
+.status-bar .status-bar-item.status-chip.status-viewing--driving {
     color: var(--warning-text-color);
 }
 

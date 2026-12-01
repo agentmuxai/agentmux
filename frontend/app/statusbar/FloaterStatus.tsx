@@ -4,11 +4,11 @@
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { getApi, openFloatingPaneEntriesAtom, type FloatingPaneEntry } from "@/store/global";
 import { t } from "@/app/i18n/i18n";
-import { Button } from "@/element/ui";
 import { makeIconClass } from "@/util/util";
 import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
 import { chipLabel, floaterChip, tabCountBadge } from "./floater-chips";
 import { readObject } from "./floater-read";
+import { StatusChip } from "./StatusChip";
 
 /** One floating pane: the icon and colour of the tab it has selected; a click brings it to the front. */
 const FloaterButton = (props: { entry: FloatingPaneEntry; index: Accessor<number> }): JSX.Element => {
@@ -21,16 +21,10 @@ const FloaterButton = (props: { entry: FloatingPaneEntry; index: Accessor<number
             .catch((e) => console.warn("[floater-status] couldn't bring the floating pane to the front", e));
     };
     return (
-        <Button
-            tone="quiet"
-            class="status-bar-item clickable floater-chip"
-            data-tip={`${chip().name} — ${chip().tabTitle}`}
-            aria-label={chipLabel(chip())}
-            onClick={raise}
-        >
+        <StatusChip class="floater-chip" data-tip={`${chip().name} — ${chip().tabTitle}`} aria-label={chipLabel(chip())} onClick={raise}>
             <i class={`${makeIconClass(chip().icon, true) ?? ""} status-icon`} style={{ color: chip().color }} />
             <Show when={tabCountBadge(chip().tabCount)}>{(count) => <span class="floater-chip-count">{count()}</span>}</Show>
-        </Button>
+        </StatusChip>
     );
 };
 

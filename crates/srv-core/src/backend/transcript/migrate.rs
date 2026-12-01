@@ -372,18 +372,7 @@ impl Build<'_> {
         self.new_size += out.len() as i64;
         self.new_lines += new_lines.len() as u64;
         self.report.windows += 1;
-        let s = &plan.stats;
-        let r = &mut self.report.stats;
-        r.lines += s.lines;
-        r.kept += s.kept;
-        r.dropped_fragments += s.dropped_fragments;
-        r.interrupted_lines += s.interrupted_lines;
-        r.unproven_fragments += s.unproven_fragments;
-        for (why, n) in &s.unproven_by_cause {
-            *r.unproven_by_cause.entry(why).or_default() += n;
-        }
-        r.pending_fragments += s.pending_fragments;
-        r.orphan_fragments += s.orphan_fragments;
+        self.report.stats.absorb(&plan.stats);
         Ok(())
     }
 

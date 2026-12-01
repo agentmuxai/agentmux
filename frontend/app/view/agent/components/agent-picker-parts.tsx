@@ -23,6 +23,7 @@ import { AgentPickerFilterBar } from "./AgentPickerFilterBar";
 import { SharedFolderPanel } from "./SharedFolderPanel";
 import { HiddenTemplatesSection } from "./HiddenTemplatesSection";
 import { MyAgentsList } from "./MyAgentsList";
+import { createComputerChipName } from "./my-agents-computer-live";
 import type { AgentPickerProps, AgentPickerState } from "./agent-picker-state";
 
 /** The note under the harness list (SPEC_AGENT_CLI_ISOLATION_NOTE_2026_10_18.md §4.1): AgentMux
@@ -64,6 +65,7 @@ export function EmptyPicker(part: { s: AgentPickerState }): JSX.Element {
 function MyAgentsTier(part: { s: AgentPickerState; props: AgentPickerProps }): JSX.Element {
     const { s, props } = part;
     const { launch, filterQuery, setFilterQuery, sortBy, setSortBy, openDefinitions, openLocations, resolveOpenDefinitions, readiness } = s;
+    const computerName = createComputerChipName();
     return (
         <>
             {/* Two-tier picker — Phase 1 (SPEC_AGENT_PICKER_TWO_TIER_2026_05_24.md).
@@ -85,6 +87,7 @@ function MyAgentsTier(part: { s: AgentPickerState; props: AgentPickerProps }): J
                 sortBy={sortBy}
                 onReattach={launch.handleReattach}
                 runtimeOf={launch.runtimeOf}
+                computerName={computerName}
                 onAttach={launch.handleAttach}
                 openDefinitions={openDefinitions}
                 openLocations={openLocations}

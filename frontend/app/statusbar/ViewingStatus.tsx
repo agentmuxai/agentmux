@@ -7,6 +7,7 @@ import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { PlaceText } from "@/app/element/PlaceLink";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
+import { StatusChip } from "./StatusChip";
 import { createViewing, type Viewer, type ViewingState } from "./viewing-state";
 
 /** The kind of a device, as the panel names it. */
@@ -45,7 +46,11 @@ function ViewerRow(props: { v: ViewingState; viewer: Viewer }): JSX.Element {
 }
 
 /** The panel: each device watching, the agents it watches (and which it drives), and Stop viewing for each. */
-function ViewingPanel(props: { v: ViewingState; anchor: HTMLElement | undefined; onClose: () => void }): JSX.Element {
+function ViewingPanel(props: {
+    v: ViewingState;
+    anchor: HTMLElement | undefined;
+    onClose: (reason: "outside" | "escape") => void;
+}): JSX.Element {
     return (
         <AnchoredPopover
             anchor={props.anchor}
@@ -80,7 +85,7 @@ function ViewingPanel(props: { v: ViewingState; anchor: HTMLElement | undefined;
 export function ViewingStatus(): JSX.Element {
     const v = createViewing();
     const [open, setOpen] = createSignal(false);
-    let trigger: HTMLDivElement | undefined;
+    let trigger: HTMLButtonElement | undefined;
     const count = () => v.viewers().length;
     // The panel closes with the chip, so it doesn't open again by itself when the next device starts watching.
     createEffect(() => count() === 0 && setOpen(false));
@@ -89,20 +94,28 @@ export function ViewingStatus(): JSX.Element {
         driving() ? t("viewing.chipDriving", { n: String(count()) }) : t("viewing.chip", { n: String(count()) });
     return (
         <Show when={count() > 0}>
-            <div
+            <StatusChip
                 ref={(el) => (trigger = el)}
-                class="status-bar-item clickable status-viewing"
-                classList={{ "status-viewing--driving": driving() }}
+                class={driving() ? "status-viewing status-viewing--driving" : "status-viewing"}
                 data-tip={t("viewing.tip")}
                 aria-label={label()}
-                role="button"
+                aria-haspopup="dialog"
+                aria-expanded={open()}
                 onClick={() => setOpen(!open())}
             >
                 <i class="fa-solid fa-eye status-icon" />
                 <span>{label()}</span>
-            </div>
+            </StatusChip>
             <Show when={open()}>
-                <ViewingPanel v={v} anchor={trigger} onClose={() => setOpen(false)} />
+                <ViewingPanel
+                    v={v}
+                    anchor={trigger}
+                    onClose={(reason) => {
+                        setOpen(false);
+                        // Esc gives the keyboard back to the chip; an outside click leaves focus where the person put it.
+                        if (reason === "escape") trigger?.focus();
+                    }}
+                />
             </Show>
         </Show>
     );

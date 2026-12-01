@@ -26,11 +26,12 @@ async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
     let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
+    let region = region_arg(arguments)?;
     let url = format!("{}/api/v1/ui/screenshot", local_url.trim_end_matches('/'));
     let resp = client
         .post(&url)
         .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiScreenshotRequest { auth, pane: pane_arg(arguments) })
+        .json(&UiScreenshotRequest { auth, pane: pane_arg(arguments), full_page: arguments.get("full_page").and_then(Value::as_bool), region })
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
@@ -46,19 +47,28 @@ async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
     screenshot_text(&result, crate::self_keys::in_container(), &container_media_dir())
 }
 
+/// The `region` argument of a screenshot: x, y, width and height in CSS pixels, or none.
+fn region_arg(arguments: &Value) -> Result<Option<agentmux_common::api_types::ScreenshotRegion>> {
+    match arguments.get("region") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|_| anyhow::anyhow!("region needs x, y, width and height, numbers in CSS pixels")),
+    }
+}
+
 /// What `UIScreenshot` tells the agent. srv wrote the PNG on its own machine, so a container agent, which cannot read
 /// that path, gets its own copy in the container (from the bytes srv sent along) and is told that path instead: the
 /// one its file tools read and `files` on Tasks and Message can pass on.
 fn screenshot_text(result: &UiScreenshotResponse, in_container: bool, dir: &std::path::Path) -> Result<String> {
+    let note = result.note.as_deref().map(|n| format!(" {n}")).unwrap_or_default();
     if !in_container {
         return Ok(format!(
-            "Screenshot saved to {} — use Read on that path to view it yourself, or Pane (action \"open\", view \"media\") to show it to the user.",
+            "Screenshot saved to {} — use Read on that path to view it yourself, or Pane (action \"open\", view \"media\") to show it to the user.{note}",
             result.path
         ));
     }
     let local = save_local_copy(dir, &result.png_base64, "png")?;
     Ok(format!(
-        "Screenshot saved to {local} (inside your container) — use Read on that path to view it yourself, or pass it in `files` of Tasks update or submit, or of Message send."
+        "Screenshot saved to {local} (inside your container) — use Read on that path to view it yourself, or pass it in `files` of Tasks update or submit, or of Message send.{note}"
     ))
 }
 

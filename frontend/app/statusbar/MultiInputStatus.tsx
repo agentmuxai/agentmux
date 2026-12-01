@@ -4,6 +4,7 @@
 import { shortcutFor } from "@/app/keybindings";
 import { isTermMultiInput, setIsTermMultiInput } from "@/store/global";
 import { Show, type JSX } from "solid-js";
+import { StatusChip } from "./StatusChip";
 
 /**
  * "Type into all terminals" is on: what you type in the focused terminal pane
@@ -18,16 +19,10 @@ const MultiInputStatus = (): JSX.Element => {
     };
     return (
         <Show when={isTermMultiInput()}>
-            <div
-                class="status-bar-item clickable"
-                onClick={() => setIsTermMultiInput(false)}
-                data-tip={tip()}
-                aria-label={tip()}
-                role="button"
-            >
+            <StatusChip onClick={() => setIsTermMultiInput(false)} data-tip={tip()} aria-label={tip()}>
                 <i class="fa-solid fa-keyboard status-icon" style={{ color: "var(--warning-text-color)" }} />
                 <span style={{ color: "var(--warning-text-color)" }}>Multi Input</span>
-            </div>
+            </StatusChip>
         </Show>
     );
 };
