@@ -57,6 +57,10 @@ vi.mock("@/app/store/rpc-api", () => ({
             log(`ViewerCanSendCommand ${JSON.stringify(req)}`),
             h.canSend()
         ),
+        ViewerStopWatchingCommand: (_c: unknown, req: unknown) => (
+            log(`ViewerStopWatchingCommand ${JSON.stringify(req)}`),
+            Promise.resolve({})
+        ),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -71,6 +75,24 @@ vi.mock("@/app/element/ui", () => ({
         >
             {p.children}
         </span>
+    ),
+    ConfirmPanel: (p: {
+        title: string;
+        confirmLabel: string;
+        cancelLabel: string;
+        children?: JSX.Element;
+        onConfirm: () => void | Promise<void>;
+        onCancel: () => void;
+    }) => (
+        <div data-stand="ConfirmPanel" data-title={p.title}>
+            {p.children}
+            <span data-stand="Button" onClick={() => (log(`Button "${p.cancelLabel}" click`), p.onCancel())}>
+                {p.cancelLabel}
+            </span>
+            <span data-stand="Button" onClick={() => (log(`Button "${p.confirmLabel}" click`), void p.onConfirm())}>
+                {p.confirmLabel}
+            </span>
+        </div>
     ),
     Switch: (p: { checked: boolean; disabled?: boolean; ariaLabel?: string; onChange: (v: boolean) => void }) => (
         <span
@@ -300,5 +322,59 @@ describe("DevicesSection, pinned", () => {
         toggle("devices.share_terminals");
         toggle("devices.publish_presence");
         return snapshot("settings");
+    });
+
+    it("turns 'Allow other computers to watch agents here' on and off: off is the absent key", async () => {
+        setDevices([]);
+        mount();
+        toggle("devices.allow_computers");
+        setSettings({ "viewer:allowcomputers": true });
+        log(`on: ${host.querySelector("[data-id='devices.allow_computers'] [data-stand='ToggleControl']")?.getAttribute("data-checked")}`);
+        toggle("devices.allow_computers");
+        expect(T).toContain('set viewer:allowcomputers true');
+        expect(T).toContain("set viewer:allowcomputers null");
+        expect(T).toContain("on: true");
+    });
+
+    it("a computer's Can drive asks first, in its row: nothing is granted until Allow driving, Cancel or switching back grants nothing, and off needs no confirm", async () => {
+        setDevices([dev("c1", "Studio Mac", { device_kind: "computer" }), dev("p1", "Pixel 9", { device_kind: "phone" })]);
+        mount();
+        expect(host.textContent).toContain("Computer");
+        expect(host.textContent).toContain("Phone");
+        click("Studio Mac can drive agents here");
+        const panel = () => host.querySelector("[data-stand='ConfirmPanel']");
+        expect(panel()?.getAttribute("data-title")).toBe("Let Studio Mac drive agents here?");
+        expect(panel()?.textContent).toContain("A native agent runs commands on this computer");
+        expect(T.some((l) => l.startsWith("ViewerCanSendCommand"))).toBe(false);
+        click("Cancel");
+        expect(panel()).toBeNull();
+        click("Studio Mac can drive agents here");
+        click("Studio Mac can drive agents here");
+        expect(panel()).toBeNull();
+        expect(T.some((l) => l.startsWith("ViewerCanSendCommand"))).toBe(false);
+        click("Studio Mac can drive agents here");
+        click("Allow driving");
+        await flush();
+        expect(T).toContain('ViewerCanSendCommand {"device_id":"c1","can_send":true}');
+        expect(panel()).toBeNull();
+        T.length = 0;
+        click("Studio Mac can drive agents here");
+        await flush();
+        expect(T).toContain('ViewerCanSendCommand {"device_id":"c1","can_send":false}');
+        T.length = 0;
+        click("Pixel 9 can send messages");
+        await flush();
+        expect(panel()).toBeNull();
+        expect(T).toContain('ViewerCanSendCommand {"device_id":"p1","can_send":true}');
+    });
+
+    it("a device whose viewing was stopped for now says so and can be let view again", async () => {
+        setDevices([dev("c1", "Studio Mac", { device_kind: "computer", viewing_stopped: true })]);
+        mount();
+        expect(host.textContent).toContain("Viewing stopped for now");
+        click("Allow again");
+        await flush();
+        expect(T).toContain('ViewerStopWatchingCommand {"device_id":"c1","resume":true}');
+        expect(host.textContent).not.toContain("Viewing stopped for now");
     });
 });

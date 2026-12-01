@@ -10,7 +10,7 @@
  * longer has the pair.
  */
 
-import { createEffect, createRoot, createSignal, on, Show, type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -21,6 +21,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { declineSharedFolder, goAheadWithSharedFolder } from "@/app/view/agent/shared-folder-ask";
 import type { FolderAsk } from "@/types/rpc/FolderAsk";
+import { createAskFeed, createCardAnswer } from "./ask-feed";
 import "./vault-request-card/vault-request-card.scss";
 
 export interface FolderOverlapAskCardProps extends PaneRequestProps {
@@ -31,19 +32,7 @@ export interface FolderOverlapAskCardProps extends PaneRequestProps {
 
 /** The ask: who asks, which two agents share a folder, what that means, and the two answers. */
 export function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Element {
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
-    const answer = async (send: () => Promise<void>) => {
-        setBusy(true);
-        setError(null);
-        try {
-            await send();
-            props.close();
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setBusy(false);
-        }
-    };
+    const { busy, error, answer } = createCardAnswer(() => props.close());
     const title = () =>
         props.ask.agent
             ? t("agentPicker.sharedFolder.askTitle", { agent: props.ask.agent, host: props.ask.host_name })
@@ -72,10 +61,6 @@ export function FolderOverlapAskCard(props: FolderOverlapAskCardProps): JSX.Elem
     );
 }
 
-const [asks, setAsks] = createSignal<FolderAsk[]>([]);
-
-const keyOf = (ask: Pick<FolderAsk, "host_id" | "container_id">) => `${ask.host_id}:${ask.container_id}`;
-
 function showCard(ask: FolderAsk): PaneRequestHandle {
     return paneRequests.push(ask.block_id, {
         source: "folder-overlap-ask",
@@ -88,45 +73,20 @@ function showCard(ask: FolderAsk): PaneRequestHandle {
 }
 
 /**
- * One card per ask of srv's list, in the asking agent's pane, for as long as the list has it; a pair the newest asker
- * moved to another pane has its card there. `shown` is what is on screen, by pair.
+ * One card per ask of srv's list, in the asking agent's pane, for as long as the list has it. An ask is its pair of
+ * agents; a pair the newest asker moved to another pane has its card there.
  */
-function follow(list: () => FolderAsk[]): void {
-    const shown = new Map<string, { blockId: string; card: PaneRequestHandle }>();
-    createEffect(
-        on(list, (items) => {
-            const live = new Set(items.map(keyOf));
-            for (const [key, card] of shown) {
-                if (live.has(key)) continue;
-                card.card.close();
-                shown.delete(key);
-            }
-            for (const ask of items) {
-                const was = shown.get(keyOf(ask));
-                if (was?.blockId === ask.block_id) continue;
-                was?.card.close();
-                shown.set(keyOf(ask), { blockId: ask.block_id, card: showCard(ask) });
-            }
-        })
-    );
-}
-
-let started = false;
+const feed = createAskFeed<FolderAsk, { asks: FolderAsk[] }>({
+    name: "folder overlap asks",
+    subscribe: (onAnswer) => onMuxEvent(WpsEvent.FolderOverlapAsks, onAnswer),
+    fetch: () => RpcApi.FolderOverlapAsksCommand(TabRpcClient),
+    listOf: (answer) => answer.asks,
+    keyOf: (ask) => `${ask.host_id}:${ask.container_id}`,
+    placeOf: (ask) => ask.block_id,
+    show: showCard,
+});
 
 /** Shows every agent's ask for the go-ahead as a card in its pane. Call once per window. */
 export function startFolderOverlapAsks(): void {
-    if (started) return;
-    started = true;
-    // An event is newer than the first fetch: once one arrives, the fetch's answer is stale and is dropped.
-    let sawEvent = false;
-    onMuxEvent(WpsEvent.FolderOverlapAsks, (data) => {
-        sawEvent = true;
-        setAsks(data.asks);
-    });
-    createRoot(() => follow(asks));
-    void RpcApi.FolderOverlapAsksCommand(TabRpcClient)
-        .then((found) => {
-            if (!sawEvent) setAsks(found.asks);
-        })
-        .catch((e) => console.log("folder overlap asks: could not load them", e));
+    feed.start();
 }

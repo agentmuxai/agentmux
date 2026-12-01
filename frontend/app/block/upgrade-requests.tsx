@@ -21,6 +21,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { getApi } from "@/util/app-api";
 import { RpcApi } from "@/app/store/rpc-api";
+import { followSrvList } from "@/app/store/srv-list-feed";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { UpgradeRequest } from "@/types/rpc/UpgradeRequest";
 
@@ -78,13 +79,6 @@ export function startUpgradeRequests(): void {
     if (started || typeof getApi()?.approvals?.decideUpgrade !== "function") return;
     started = true;
     const shown = new Set<string>();
-    // An event is newer than the first fetch: once one arrives, the fetch's
-    // answer is stale and is dropped.
-    let sawEvent = false;
-    onMuxEvent(WpsEvent.AppUpgradeRequests, (data) => {
-        sawEvent = true;
-        setRequests(data.requests);
-    });
     createRoot(() =>
         createEffect(
             on(requests, (list) => {
@@ -98,9 +92,10 @@ export function startUpgradeRequests(): void {
             })
         )
     );
-    void RpcApi.AppUpgradeRequestsCommand(TabRpcClient)
-        .then((r) => {
-            if (!sawEvent) setRequests(r.requests);
-        })
-        .catch((e) => console.log("upgrade requests: could not load them", e));
+    followSrvList({
+        name: "upgrade requests",
+        subscribe: (onAnswer) => onMuxEvent(WpsEvent.AppUpgradeRequests, onAnswer),
+        fetch: () => RpcApi.AppUpgradeRequestsCommand(TabRpcClient),
+        take: (answer) => setRequests(answer.requests),
+    });
 }
