@@ -1062,3 +1062,7 @@ impl Store {
     // `super::content` / `super::skills` / `super::history` —
     // each adds an `impl Store {}` block to this type.
 }
+
+#[cfg(test)]
+#[path = "definition_insert_tests.rs"]
+mod insert_tests;
