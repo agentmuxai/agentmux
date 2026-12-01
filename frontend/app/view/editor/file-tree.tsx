@@ -61,9 +61,14 @@ export function FileTree(props: FileTreeProps): JSX.Element {
                 onKeyDown={s.handleKeyDown}
                 // Focus and selection go together: a click or Tab that lands
                 // on a row selects it.
+                // The new-entry input sits after its folder's item, not in one: focusing it selects that folder.
                 onFocusIn={(e) => {
-                    const item = (e.target as HTMLElement).closest<HTMLElement>("[role=treeitem]");
+                    const target = e.target as HTMLElement;
+                    const item = target.closest<HTMLElement>("[role=treeitem]");
                     if (item?.dataset.path) props.model.setSelectedPath(item.dataset.path);
+                    else if (props.newEntry && target.closest(".file-tree-row--new-entry")) {
+                        props.model.setSelectedPath(props.newEntry.parentPath);
+                    }
                 }}
                 onContextMenu={s.handleBackgroundContextMenu}
             />

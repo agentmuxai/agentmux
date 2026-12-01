@@ -1,3 +1,4 @@
+model.setSelectedPath /home/a/src
 -- new file in src
 <div>
   <div class="file-tree">
@@ -7,7 +8,7 @@
       <span data-stand="IconButton" data-icon="square-minus" data-label="Collapse all folders" data-density="compact" data-pressed="undefined">
       <span data-stand="IconButton" data-icon="arrows-rotate" data-label="Refresh tree" data-density="compact" data-pressed="undefined">
     <div role="tree" class="file-tree-body" aria-label="Files">
-      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="0" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="-1" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 4px;" data-hover-tip="/home/a" aria-description="/home/a">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -19,8 +20,8 @@
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "docs"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="0" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true" aria-selected="true">
+        <div class="file-tree-row file-tree-row--dir file-tree-row--selected" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
@@ -86,6 +87,7 @@
           <span class="file-tree-label">
             "/"
 onNewEntryConfirm /home/a/src "fresh.ts" file
+model.setSelectedPath /home/a/src
 -- new folder in src
 <div>
   <div class="file-tree">
@@ -95,7 +97,7 @@ onNewEntryConfirm /home/a/src "fresh.ts" file
       <span data-stand="IconButton" data-icon="square-minus" data-label="Collapse all folders" data-density="compact" data-pressed="undefined">
       <span data-stand="IconButton" data-icon="arrows-rotate" data-label="Refresh tree" data-density="compact" data-pressed="undefined">
     <div role="tree" class="file-tree-body" aria-label="Files">
-      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="0" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="-1" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 4px;" data-hover-tip="/home/a" aria-description="/home/a">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -107,8 +109,8 @@ onNewEntryConfirm /home/a/src "fresh.ts" file
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "docs"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="0" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true" aria-selected="true">
+        <div class="file-tree-row file-tree-row--dir file-tree-row--selected" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
@@ -182,7 +184,7 @@ onNewEntryConfirm /home/a/src "fresh.ts" file
       <span data-stand="IconButton" data-icon="square-minus" data-label="Collapse all folders" data-density="compact" data-pressed="undefined">
       <span data-stand="IconButton" data-icon="arrows-rotate" data-label="Refresh tree" data-density="compact" data-pressed="undefined">
     <div role="tree" class="file-tree-body" aria-label="Files">
-      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="0" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="-1" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 4px;" data-hover-tip="/home/a" aria-description="/home/a">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -194,8 +196,8 @@ onNewEntryConfirm /home/a/src "fresh.ts" file
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "docs"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="0" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true" aria-selected="true">
+        <div class="file-tree-row file-tree-row--dir file-tree-row--selected" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
@@ -257,6 +259,7 @@ onNewEntryConfirm /home/a/src "fresh.ts" file
           <span class="file-tree-label">
             "/"
 model.toggleExpand /home/a/docs
+model.setSelectedPath /home/a/docs
 ListEditorDirCommand /home/a/docs
 -- docs opened: its input appears
 <div>
@@ -267,14 +270,14 @@ ListEditorDirCommand /home/a/docs
       <span data-stand="IconButton" data-icon="square-minus" data-label="Collapse all folders" data-density="compact" data-pressed="undefined">
       <span data-stand="IconButton" data-icon="arrows-rotate" data-label="Refresh tree" data-density="compact" data-pressed="undefined">
     <div role="tree" class="file-tree-body" aria-label="Files">
-      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="0" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="-1" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 4px;" data-hover-tip="/home/a" aria-description="/home/a">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="0" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true" aria-selected="true">
+        <div class="file-tree-row file-tree-row--dir file-tree-row--selected" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
@@ -366,14 +369,14 @@ ListEditorDirCommand /home/a/docs
       <span data-stand="IconButton" data-icon="square-minus" data-label="Collapse all folders" data-density="compact" data-pressed="undefined">
       <span data-stand="IconButton" data-icon="arrows-rotate" data-label="Refresh tree" data-density="compact" data-pressed="undefined">
     <div role="tree" class="file-tree-body" aria-label="Files">
-      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="0" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a" tabindex="-1" aria-label="a" aria-level="1" aria-posinset="1" aria-setsize="2" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 4px;" data-hover-tip="/home/a" aria-description="/home/a">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="0" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true" aria-selected="true">
+        <div class="file-tree-row file-tree-row--dir file-tree-row--selected" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">

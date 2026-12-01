@@ -94,7 +94,7 @@ export function createFileTreeState(props: FileTreeProps): FileTreeState {
     const keep = (path: string) => openFrom(props.onFileDblClick ?? props.onFileClick, path);
 
     const scrollToRow = (path: string) => {
-        // The row itself, not its item: an open folder's item holds its children.
+        // The row inside the item, which is what draws the selection and the line to scroll to.
         rowEls.get(path)?.querySelector(".file-tree-row")?.scrollIntoView?.({ block: "nearest" });
     };
     /** Select a row from the keyboard, and preview it if it's a file. */
