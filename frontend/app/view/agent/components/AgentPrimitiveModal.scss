@@ -171,6 +171,8 @@
 
 .agent-primitive-modal-actions {
     display: flex;
+    // A narrow pane, or a high zoom, wraps the buttons onto a second line instead of pushing the first past the panel's edge.
+    flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-2);
     margin-top: var(--space-2);
