@@ -95,6 +95,14 @@ describe("TokenRollupView", () => {
         expect(none.container.textContent).not.toContain("median");
     });
 
+    it("still names the tasks nothing was counted for, and a partial read, when nothing else is to show", () => {
+        const { container } = render(() => <TokenRollupView rollup={{ ...empty(), not_counted: 3, partial: true }} range="all" onRange={() => {}} />);
+        expect(container.textContent).toContain("No tokens counted for this board in this range.");
+        expect(container.textContent).toContain("3 tasks have no tokens counted yet");
+        expect(container.textContent).toContain("The oldest tasks are left out");
+        expect(container.textContent).not.toContain("median");
+    });
+
     it("asks for another range", () => {
         const onRange = vi.fn();
         const { getByText } = render(() => <TokenRollupView rollup={rollup()} range="30d" onRange={onRange} />);

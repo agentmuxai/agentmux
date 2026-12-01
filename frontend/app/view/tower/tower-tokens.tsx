@@ -13,6 +13,7 @@ import { t as tr } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { KanbanBoardInfo, KanbanTokensRollup } from "@/app/view/kanban/kanban-types";
+import { stagesOfBoard } from "@/app/view/kanban/kanban-stages";
 import { TokenRollupView, type RollupRange } from "./tower-token-rollup";
 
 /** How often the open view reads the roll-up again: the figures move only as agents work. */
@@ -71,7 +72,7 @@ export function TokensView(): JSX.Element {
                 />
             </div>
             {error() ? <div class="tower-tokens__error">{tr("tower.tokens.error", { message: error() })}</div> : null}
-            <TokenRollupView rollup={rollup()} range={range()} onRange={setRange} />
+            <TokenRollupView rollup={rollup()} range={range()} onRange={setRange} stages={stagesOfBoard(boards().find((b) => b.slug === board()))} />
         </div>
     );
 }

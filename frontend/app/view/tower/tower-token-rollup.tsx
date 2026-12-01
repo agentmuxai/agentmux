@@ -88,7 +88,18 @@ export function TokenRollupView(props: TokenRollupProps): JSX.Element {
             />
             <Show when={props.rollup} fallback={<div class="tower-token-rollup__note">{tr("tower.tokens.tasks.loading")}</div>}>
                 {(r) => (
-                    <Show when={!rollupEmpty(r())} fallback={<div class="tower-token-rollup__note">{tr("tower.tokens.tasks.empty")}</div>}>
+                    <Show
+                        when={!rollupEmpty(r())}
+                        fallback={
+                            <>
+                                <div class="tower-token-rollup__note">{tr("tower.tokens.tasks.empty")}</div>
+                                <Show when={r().partial}>
+                                    <div class="tower-token-rollup__note">{tr("tower.tokens.tasks.partial")}</div>
+                                </Show>
+                                <For each={apartLines(r())}>{(line) => <div class="tower-token-rollup__note">{line}</div>}</For>
+                            </>
+                        }
+                    >
                         <div class="tower-token-rollup__head">{mergedLine(r())}</div>
                         <Show when={r().partial}>
                             <div class="tower-token-rollup__note">{tr("tower.tokens.tasks.partial")}</div>
