@@ -130,6 +130,7 @@ mod tests {
             evidence: "[]".into(),
             flags: "[]".into(),
             applied_version_id: String::new(),
+            merged_bases: "[]".into(),
         };
         state.id_store.dream_ops_insert("d1", &[mk("o1", "b.md"), mk("o2", "a.md")]).unwrap();
         let got = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "d1".into() }).unwrap();
