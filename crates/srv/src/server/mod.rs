@@ -279,6 +279,9 @@ mod gateway_bound_peer_tests;
 #[path = "tests/http_skill_tests.rs"]
 mod http_skill_tests;
 #[cfg(test)]
+#[path = "tests/http_skill_error_tests.rs"]
+mod http_skill_error_tests;
+#[cfg(test)]
 #[path = "tests/peer_veto_tests.rs"]
 mod peer_veto_tests;
 #[cfg(test)]
