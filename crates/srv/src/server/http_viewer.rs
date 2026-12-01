@@ -41,6 +41,7 @@ use crate::backend::blockcontroller::PendingFacts;
 use crate::backend::rpc_types::CommandBlockfileReadRangeData;
 use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::viewer::feed::{self, AppendStep, Cursor, HubEvent};
+use crate::backend::viewer::audit::{self, Proof, ViewerActor};
 use crate::backend::viewer::{pairing, signing, FeedLease, FeedRefused};
 
 /// Heartbeat comment on a quiet feed.
@@ -199,7 +200,13 @@ async fn handle_viewer_pair(
         return super::http_viewer_computers::refused();
     }
     let from = peer.map(|Extension(ConnectInfo(addr))| addr.ip());
-    match state.viewer.pairing.redeem(&body.code, from) {
+    let paired_as = |device_id: &str| ViewerActor { device_id: device_id.to_string(), name: device_name.clone(), kind, user: None };
+    let redeemed = state.viewer.pairing.redeem(&body.code, from);
+    if redeemed != pairing::Redeem::Accepted {
+        let why = if redeemed == pairing::Redeem::RateLimited { "too many wrong pairing codes" } else { "a wrong or expired pairing code" };
+        audit::record(&paired_as("(none)"), "pair", "", Proof::Code, None, Some(why));
+    }
+    match redeemed {
         pairing::Redeem::Accepted => {}
         pairing::Redeem::Refused => return unauthorized(),
         pairing::Redeem::RateLimited => {
@@ -218,6 +225,7 @@ async fn handle_viewer_pair(
             .into_response();
     }
     tracing::info!(%device_id, %device_name, kind = kind.as_str(), "viewer: device paired");
+    audit::record(&paired_as(&device_id), "pair", "", Proof::Code, None, None);
     // The desktop shows a toast and closes the QR (frontend `viewer:paired`).
     let paired = crate::backend::mps_events::ViewerPairedEvent { device_id: device_id.to_string(), device_name: device_name.to_string() };
     state.event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::ViewerPaired>(&paired, String::new()));
@@ -473,7 +481,7 @@ async fn handle_viewer_feed(
         return refused;
     }
     let lease = match state.viewer.open_feed(&caller.device_id, Some(&agent.agent_id)) {
-        Ok(lease) => lease,
+        Ok(lease) => audited_feed(&state, &caller.device_id, &agent.agent_id, lease),
         Err(refused) => return feed_refused(refused),
     };
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -512,6 +520,19 @@ pub(crate) fn feed_refused(refused: FeedRefused) -> Response {
         ),
     };
     (status, Json(body)).into_response()
+}
+
+/// `lease`, with the feed's Audit rows: opened now, closed when the lease drops. `what` names what it shows (the
+/// agent, or a terminal). A computer's feed open is signed (`http_viewer_computers::refuse_unsigned_open`); a
+/// phone's carries its token.
+pub(crate) fn audited_feed(state: &AppState, device_id: &str, what: &str, lease: FeedLease) -> FeedLease {
+    match state.mstore.viewer_device_get(device_id) {
+        Ok(Some(device)) => {
+            let proof = if device.kind == DeviceKind::Computer { Proof::Signed } else { Proof::Token };
+            audit::feed_opened(ViewerActor::of(&device, None), what, proof, lease)
+        }
+        _ => lease,
+    }
 }
 
 pub(super) fn not_found() -> Response {

@@ -17,6 +17,7 @@ mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
 mod two_srv_attachment_tests;
+mod two_srv_audit_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
 mod two_srv_history_tests;
