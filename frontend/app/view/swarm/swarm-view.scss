@@ -1250,6 +1250,11 @@
 }
 
 // "Move N agents to…" (swarm-move-panel.tsx): the result panel's frame with its own body.
+.swarm-move-panel {
+    // In the toolbar's flex row: a row of its own.
+    flex: 1 1 100%;
+}
+
 .swarm-move-body {
     display: flex;
     flex-direction: column;

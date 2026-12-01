@@ -12,10 +12,7 @@ import { settingsAtom } from "@/app/store/global";
 import { supervisorEnabled } from "@/app/store/supervisor";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { supervisorMenuHeader, supervisorMenuItems } from "./swarm-supervisor";
-import { lanInstancesAtom } from "@/app/store/global";
-import { getHostName } from "@/app/store/misc-utils";
-import { computerChoices } from "@/app/view/agent/components/my-agents-move";
-import { SwarmMovePanel, selectedMoves } from "./swarm-move-panel";
+import { MoveSelection } from "./swarm-move-panel";
 import { localTarget, partitionTargets, remoteFleetTargets, unavailableReason, type FleetAction } from "./swarm-fleet-targets";
 import type { FleetResultEntry, SwarmViewModel } from "./swarm-model";
 import { remoteSections } from "./swarm-remote";
@@ -80,10 +77,6 @@ export function SuperviseActions(props: {
     const agents = (n: number) => t("swarm.fleet.agentCount", { count: n });
 
     const [stopConfirmOpen, setStopConfirmOpen] = createSignal(false);
-    // Move N: the selected agents of this computer that can be sent to another one, and whether there is another computer to send to.
-    const [moveOpen, setMoveOpen] = createSignal(false);
-    const movable = () => selectedMoves(model).targets.length;
-    const otherComputers = () => computerChoices(lanInstancesAtom(), getHostName()).length > 0;
     const [useStaging, setUseStaging] = createSignal(false);
     const [batchSize, setBatchSize] = createSignal(DEFAULT_BATCH_SIZE);
     const [maxFailPercentage, setMaxFailPercentage] = createSignal(DEFAULT_MAX_FAIL_PERCENTAGE);
@@ -96,8 +89,7 @@ export function SuperviseActions(props: {
         await model.bulkStopSelection({ staged });
     };
 
-    // Stop and the mode menu, on the selection's row, there while something is selected: they say how many
-    // agents they reach and are off when it is none. How many are selected is beside Select all / none (swarm-select-toggle.tsx).
+    // Stop, the mode menu and Move, on the selection's row: each says how many it reaches and is off when none (the count: swarm-select-toggle.tsx).
     return (
         <>
             <div class="swarm-fleet-toolbar">
@@ -129,25 +121,9 @@ export function SuperviseActions(props: {
                 >
                     <i class="fa-solid fa-user-shield" /> {t("swarm.fleet.mode")}
                 </Button>
-                {/* Moves the selected agents to another computer, one after another, each asked of the person there; the
-                    panel is the toolbar's own, below it (docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md §6). */}
-                <Show when={otherComputers()}>
-                    <Button
-                        class="swarm-fleet-btn"
-                        icon="arrow-right-arrow-left"
-                        data-swarm-place="move"
-                        disabled={model.fleetActionInFlightAtom() || movable() === 0}
-                        title={count() === 0 ? t("swarm.fleet.selectToMove") : movable() === 0 ? t("swarm.fleet.nothingMovable") : undefined}
-                        onClick={() => setMoveOpen(true)}
-                    >
-                        {t("swarm.fleet.moveN", { n: movable() })}
-                    </Button>
-                </Show>
+                <MoveSelection model={model} />
                 <SupervisorOffLine />
             </div>
-            <Show when={moveOpen()}>
-                <SwarmMovePanel model={model} onClose={() => setMoveOpen(false)} />
-            </Show>
 
             <ConfirmModal
                 open={stopConfirmOpen()} scope="pane"

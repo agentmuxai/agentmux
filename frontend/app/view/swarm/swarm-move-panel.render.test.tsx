@@ -15,10 +15,16 @@ vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AgentMoveToComputerCommand: (.
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "narko" }));
 const [peers, setPeers] = createSignal<LanInstance[]>([]);
-const AGENT_OF: Record<string, string> = { b1: "a1", b2: "a2", b3: "a3" };
+const META_OF: Record<string, Record<string, string>> = {
+    b1: { agentId: "a1" },
+    b2: { agentId: "a2" },
+    // A launch from a template: the pane is bound to its own instance, and `agentId` is the template's.
+    b3: { agentId: "template", agentInstanceId: "a3" },
+    b4: { agentId: "template", agentInstanceId: "a4" },
+};
 vi.mock("@/app/store/global", () => ({
     lanInstancesAtom: () => peers(),
-    MOS: { getMuxObjectAtom: (oref: string) => () => ({ meta: { agentId: AGENT_OF[oref.replace("block:", "")] } }) },
+    MOS: { getMuxObjectAtom: (oref: string) => () => ({ meta: META_OF[oref.replace("block:", "")] }) },
 }));
 
 import { SwarmMovePanel } from "./swarm-move-panel";
@@ -82,6 +88,15 @@ describe("SwarmMovePanel", () => {
             { agent: "a3", host: "charlie" },
         ]);
         expect(h.move.mock.calls[0][2]).toEqual({ timeout: 900000 });
+    });
+
+    it("moves a pane launched from a template by its own instance, each instance on its own", async () => {
+        h.move.mockResolvedValue({ answer: { note: "" } });
+        mount(modelOf(["b3", "b4"], info("b3", "Three"), info("b4", "Four")));
+        fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
+        fireEvent.click(ask());
+        await waitFor(() => expect(h.move).toHaveBeenCalledTimes(2));
+        expect(h.move.mock.calls.map((c) => c[1].agent)).toEqual(["a3", "a4"]);
     });
 
     it("stops at a refusal and lists the agents it did not start", async () => {
