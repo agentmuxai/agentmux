@@ -7,7 +7,7 @@ import { Emitter } from "@/util/emitter";
 import { sendRawRpcMessage } from "./ws";
 import { noteListenerTime } from "./ws-slow-handler";
 import { noteSwitchActivity } from "./switch-activity";
-import { flushPendingMuxUpdates, MUX_OBJ_UPDATE_EVENT, ORDER_INDEPENDENT_EVENTS } from "./mos-update-queue";
+import { flushPendingMuxUpdates, isOrderIndependentEvent, MUX_OBJ_UPDATE_EVENT } from "./mos-update-queue";
 import type { SubscriptionRequest } from "@/app/store/rpc-api";
 import type { MuxEvent } from "@/types/rpc/MuxEvent";
 import { isNoPayloadMuxEvent, type MuxEventPayloads } from "./mps-events.generated";
@@ -224,7 +224,7 @@ function handleMuxEvent(event: MuxEvent) {
     }
     // Single-object updates wait for the next frame (mos-update-queue.ts). Any other event may read what they carry, so
     // they are applied first, in arrival order; the output stream does not read them and leaves them pending.
-    if (event.event !== MUX_OBJ_UPDATE_EVENT && !ORDER_INDEPENDENT_EVENTS.has(event.event)) flushPendingMuxUpdates();
+    if (event.event !== MUX_OBJ_UPDATE_EVENT && !isOrderIndependentEvent(event.event)) flushPendingMuxUpdates();
     dispatchToSubjects(event);
 }
 

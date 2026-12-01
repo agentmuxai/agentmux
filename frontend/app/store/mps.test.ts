@@ -20,7 +20,14 @@ vi.mock("./ws", () => ({
     },
 }));
 
-import { muxEventSubscribe } from "./mps";
+const { flushed } = vi.hoisted(() => ({ flushed: [0] }));
+vi.mock("./mos-update-queue", async (orig) => ({
+    ...(await orig<typeof import("./mos-update-queue")>()),
+    flushPendingMuxUpdates: () => {
+        flushed[0]++;
+    },
+}));
+import { handleMuxEvent, muxEventSubscribe } from "./mps";
 
 /** The scopes of the most recently sent eventsub command. */
 function lastScopes(): string[] {
@@ -114,5 +121,27 @@ describe("makeMuxReSubCommand scopes", () => {
 
         unsubs.forEach((u) => u());
         warn.mockRestore();
+    });
+});
+
+describe("the update queue flush ahead of an event", () => {
+    const fire = (event: string) => {
+        flushed[0] = 0;
+        handleMuxEvent({ event, data: {} } as any);
+        return flushed[0];
+    };
+
+    it("is skipped for the output stream, telemetry and status events", () => {
+        for (const e of ["tool_chunk", "blockfile", "controllerstatus", "container-status", "agentruntime:changed:agent-1"]) {
+            expect(fire(e), e).toBe(0);
+        }
+    });
+
+    it("still happens for any other event, so a handler sees the objects that arrived before it", () => {
+        for (const e of ["waveobj:batchedupdates", "config", "layout:action", "agentruntime"]) expect(fire(e), e).toBe(1);
+    });
+
+    it("does not happen for the single-object update itself", () => {
+        expect(fire("waveobj:update")).toBe(0);
     });
 });
