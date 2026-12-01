@@ -48,7 +48,7 @@ import { PaneViewBoundary } from "./PaneViewBoundary";
 import { agentNameOf, logBlockCover } from "./pane-cover-log";
 import { MissingWidget } from "./missing-widget";
 import { BlockFrame } from "./blockframe";
-import { bodyHoldVars, usePaneBodyHold } from "./pane-body-hold";
+import { bodyHoldVars, paneHeldByDrag, usePaneBodyHold } from "./pane-body-hold";
 import { blockViewToIcon, blockViewToName } from "./blockutil";
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
@@ -306,7 +306,7 @@ function BlockFull({ nodeModel, viewModel, covered }: FullBlockProps): JSX.Eleme
     // Track previous focus state to handle blockClicked
     const [blockContentOffset, setBlockContentOffset] = createSignal<Dimensions>(null);
 
-    const bodyHold = usePaneBodyHold(() => (nodeModel.isSplitterDragging?.() ?? false) && (nodeModel.isSplitterHeld?.() ?? true), () => contentRef.current, () => blockData()?.meta?.view);
+    const bodyHold = usePaneBodyHold(() => paneHeldByDrag(nodeModel), () => contentRef.current, () => blockData()?.meta?.view);
     const paneZoomLevel = createMemo(() => paneZoomLevelOf(nodeModel.blockId, blockData()?.meta));
     const blockContentStyle = createMemo<JSX.CSSProperties>(() => {
         const retVal: JSX.CSSProperties = {

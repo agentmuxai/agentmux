@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createEffect, createRoot, getOwner, on, untrack } from "solid-js";
 import { debounce } from "throttle-debounce";
 import { beginBorderDrag, endBorderDrag } from "@/app/element/ui/drag-lag";
 import { findNode } from "./layoutNode";
@@ -509,8 +510,7 @@ export function onResizeMove(
  */
 export function onResizeEnd(model: LayoutModel) {
     endBorderDrag();
-    model.splitterHeldNodeIds?._set(null);
-    if (!model.resizeContext) return;
+    if (!model.resizeContext) return releaseHeldPanes(model);
     // The commit reads the container's size, and the drag still holds it (a drag does not change the container). With the
     // context gone first it measured the page instead, which laid the whole page out again right after the release
     // (130 to 320 ms in a window of many panes).
@@ -518,5 +518,33 @@ export function onResizeEnd(model: LayoutModel) {
         model.treeReducer({ type: LayoutTreeActionType.CommitPendingAction });
     } finally {
         model.resizeContext = undefined;
+        releaseHeldPanes(model);
     }
+}
+
+/**
+ * Forget which panes the drag held, once the layout says no splitter is dragged. Not before: "no set" reads as
+ * "every pane" (a Shift window-edge resize holds them all), so a set cleared while the layout still said
+ * "dragging" made every pane the drag had not resized take a body hold and drop it again, at every release.
+ * The layout says so with the commit, or a few ms after it (the staged action is published through a throttle).
+ */
+function releaseHeldPanes(model: LayoutModel): void {
+    const held = model.splitterHeldNodeIds;
+    if (!held || untrack(held) === null) return;
+    if (!untrack(model.isSplitterDragging)) return void held._set(null);
+    model.runInModelRoot(() =>
+        createRoot((dispose) => {
+            createEffect(
+                on(
+                    model.isSplitterDragging,
+                    (dragging) => {
+                        if (dragging) return;
+                        dispose();
+                        held._set(null);
+                    },
+                    { defer: true }
+                )
+            );
+        }, getOwner())
+    );
 }
