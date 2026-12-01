@@ -225,7 +225,7 @@ function createCloseTracker(getRect: () => DOMRect | null, timeoutMs: number, on
     };
 }
 
-export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverController {
+function createHoverCore(opts: SubmenuHoverOptions): SubmenuHoverController {
     const openDelayMs = opts.openDelayMs ?? DEFAULT_OPEN_DELAY_MS;
     const closeSafetyTimeoutMs = opts.closeSafetyTimeoutMs ?? DEFAULT_CLOSE_SAFETY_TIMEOUT_MS;
     const closeOnLeave = opts.closeOnLeave ?? true;
@@ -256,20 +256,13 @@ export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverContr
     /** Shared by onTriggerLeave/onSubmenuLeave: start (or restart) the close-intent window. */
     const beginCloseIntent = (e: Pointer) => tracker.begin({ x: e.clientX, y: e.clientY });
 
-    // A pane or a tab is dragged (drag-session.ts): nothing opens on hover, and what is open goes now.
-    const stopDragGuard = onHoverPanelsBlocked(() => {
-        clearOpenTimer();
-        doClose();
-    });
-
     return {
         onTriggerEnter() {
             tracker.cancel();
             triggerLeaveOrigin = null;
-            if (isOpen || openTimer !== null || !hoverPanelMayOpen()) return;
+            if (isOpen || openTimer !== null) return;
             openTimer = setTimeout(() => {
                 openTimer = null;
-                if (!hoverPanelMayOpen()) return;
                 isOpen = true;
                 opts.onOpen();
             }, openDelayMs);
@@ -331,9 +324,25 @@ export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverContr
         // instantly (skipping the open delay) the next time its ancestor
         // reopened (reagent P2 on PR #2525).
         dispose() {
-            stopDragGuard();
             clearOpenTimer();
             doClose();
+        },
+    };
+}
+
+/**
+ * The hover intent of a flyout or a submenu. While a pane or a tab is dragged (drag-session.ts) nothing opens on a
+ * hover, and what is open closes when the drag starts (which also drops an open delay that was running).
+ */
+export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverController {
+    const hover = createHoverCore(opts);
+    const stopDragGuard = onHoverPanelsBlocked(() => hover.close());
+    return {
+        ...hover,
+        onTriggerEnter: () => (hoverPanelMayOpen() ? hover.onTriggerEnter() : undefined),
+        dispose: () => {
+            stopDragGuard();
+            hover.dispose();
         },
     };
 }

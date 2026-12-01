@@ -268,6 +268,42 @@ describe("useNodePeek in the drag mode of a pane or a tab", () => {
         });
     });
 
+    /** The hook mounted and its effects run, as a component's are, before the test moves the drag. */
+    function mounted(pointerOnRow: boolean) {
+        let peek!: ReturnType<typeof useNodePeek>;
+        const dispose = createRoot((d) => {
+            peek = useNodePeek(50);
+            const row = document.createElement("div");
+            vi.spyOn(row, "matches").mockReturnValue(pointerOnRow); // jsdom has no :hover
+            peek.setRowEl(row);
+            return d;
+        });
+        return { peek, dispose };
+    }
+
+    it("peeks again by itself when the drag ends with the pointer still on the row (a drag sends no enter)", () => {
+        const { peek, dispose } = mounted(true);
+        const drag = beginDrag("pane-tab");
+        peek.handlePeekEnter();
+        vi.advanceTimersByTime(100);
+        expect(peek.isPeeking()).toBe(false);
+        endDrag("drop", drag.dragId);
+        vi.advanceTimersByTime(49);
+        expect(peek.isPeeking()).toBe(false);
+        vi.advanceTimersByTime(1);
+        expect(peek.isPeeking()).toBe(true);
+        dispose();
+    });
+
+    it("does not peek after the drag when the pointer is no longer on the row", () => {
+        const { peek, dispose } = mounted(false);
+        const drag = beginDrag("tile");
+        endDrag("drop", drag.dragId);
+        vi.advanceTimersByTime(200);
+        expect(peek.isPeeking()).toBe(false);
+        dispose();
+    });
+
     it("closes an open peek when a drag starts, and peeks again on an enter after the drag", () => {
         createRoot((dispose) => {
             const peek = useNodePeek(50);

@@ -92,6 +92,14 @@ function createMoveWait(rowEl: Accessor<HTMLElement | undefined>, onMoved: (e: P
     return { start, cancel, waiting: () => stop !== undefined };
 }
 
+/**
+ * The drag mode of a pane or a tab (drag-session.ts) ends with the pointer where it is: when it is still on the row, no
+ * enter will come for it, so the row asks again through its own enter (its delay and its button check stay).
+ */
+function resyncAfterDragMode(pointerIsOnRow: () => boolean, enter: () => void): void {
+    createEffect(on(hoverPanelMayOpen, (mayOpen) => mayOpen && pointerIsOnRow() && enter(), { defer: true }));
+}
+
 export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
     const [isPeeking, setIsPeeking] = createSignal(false);
     const [rowEl, setRowEl] = createSignal<HTMLElement>();
@@ -154,16 +162,9 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
         ),
     );
 
-    // A pane or a tab is dragged (drag-session.ts): the peek and its timers go now. A drag delivers no leave, so
-    // the pointer is asked again where it is when the drag ends (the release resync below does it for a button).
-    onCleanup(
-        onHoverPanelsBlocked(() => {
-            moveWait.cancel();
-            clearTimeout(timer);
-            waitingForBridge = false;
-            setIsPeeking(false);
-        }),
-    );
+    // A pane or a tab is dragged (drag-session.ts): the peek and its timers go now, as on a leave (a drag sends none).
+    onCleanup(onHoverPanelsBlocked(handlePeekLeave));
+    resyncAfterDragMode(() => !moveWait.waiting() && !!rowEl()?.matches(":hover"), handlePeekEnter);
 
     // `handlePeekEnter` drops the enter that arrives mid-drag. If the drag
     // then ends with the cursor still on this row, no further enter ever
