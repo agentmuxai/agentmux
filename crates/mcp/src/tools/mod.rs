@@ -23,6 +23,7 @@ mod browser_open;
 mod browser_tool;
 mod browser_waiting;
 mod browser_sessions;
+mod browser_scroll;
 mod browser_zoom;
 mod cron;
 mod desktop;
@@ -165,6 +166,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserForward", "Browser with action \"forward\""),
     ("BrowserReload", "Browser with action \"reload\""),
     ("BrowserZoom", "Browser with action \"zoom\""),
+    ("BrowserScroll", "Browser with action \"scroll\""),
     ("BrowserLocate", "Browser with action \"locate\""),
     ("BrowserClickAt", "Browser with action \"click_at\""),
     ("BrowserRequestStatus", "Browser with action \"request_status\""),

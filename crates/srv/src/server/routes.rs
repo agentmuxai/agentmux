@@ -787,6 +787,7 @@ fn ui_and_host_routes() -> Router<AppState> {
         .route("/api/v1/host/browser_permission", post(crate::server::browser_permission::handle_host_browser_permission))
         .route("/api/v1/ui/browser/dialogs", post(crate::server::browser_dialog::handle_ui_browser_dialogs))
         .route("/api/v1/ui/browser/zoom", post(crate::server::browser_zoom::handle_ui_browser_zoom))
+        .route("/api/v1/ui/browser/scroll", post(crate::server::browser_scroll::handle_ui_browser_scroll))
         .route("/api/v1/ui/browser/list", post(crate::server::browser_sessions::handle_ui_browser_list))
         .route("/api/v1/ui/browser/show", post(crate::server::browser_sessions::handle_ui_browser_show))
         .route("/api/v1/ui/browser/hide", post(crate::server::browser_sessions::handle_ui_browser_hide))
