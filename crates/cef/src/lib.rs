@@ -46,6 +46,7 @@ mod browser_pane;
 mod pane_backend;
 mod credential_broker;
 mod ssh_approval;
+mod window_label;
 #[cfg(target_os = "windows")]
 mod floating_pane;
 mod input_owner;

@@ -891,7 +891,7 @@ impl AgentMuxHandler {
         let browser_label = browser_cloned.as_mut().and_then(|b| self.window_label_for(b));
         let is_pool_window = browser_label
             .as_deref()
-            .map_or(false, |l| l.starts_with("window-pool-") || l.starts_with("floating-pool-"));
+            .map_or(false, |l| crate::window_label::classify(l).made_in_pool());
 
         if !is_pool_window {
             let mut resolved = false;
