@@ -53,7 +53,7 @@ fn describe(mark: &Handover) -> Value {
 }
 
 /// The agent named (default: the caller), when the caller is it or leads it.
-fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, action: &str) -> Result<AgentDefinition, Refusal> {
+pub(super) fn target_for(state: &AppState, actor: &Actor, named: Option<&str>, action: &str) -> Result<AgentDefinition, Refusal> {
     let asked = named.map(str::trim).filter(|n| !n.is_empty()).unwrap_or_else(|| actor.uid());
     let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, asked).map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{asked}' on this machine: {e}")))?;
     let target = state
@@ -113,6 +113,20 @@ fn move_status(state: &AppState, actor: &Actor, req: &HandoverRequest) -> Result
         Some(mark) => json!({ "agent": target.name, "agent_id": target.id, "handed_over": true, "mark": describe(&mark) }),
         None => json!({ "agent": target.name, "agent_id": target.id, "handed_over": false, "note": "it is here, not handed over" }),
     })
+}
+
+/// Marks `target` as moved to `to`: the destination answered that it is registered there. Final: the agent starts nowhere here
+/// until `Agents bring_back` with `force`.
+pub(super) fn mark_moved(state: &AppState, target: &AgentDefinition, to: &str, manifest_hash: &str) -> Result<(), String> {
+    let mark = Handover { state: Handover::MOVED.to_string(), to: to.to_string(), at_ms: agentmux_common::time::now_ms(), manifest_hash: manifest_hash.to_string() };
+    state.mstore.agent_handover_set(&target.id, Some(&mark)).map_err(|e| e.to_string())?;
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    Ok(())
+}
+
+/// The mark on `target`, if any.
+pub(super) fn current_mark(state: &AppState, target: &AgentDefinition) -> Result<Option<Handover>, Refusal> {
+    mark_of(state, target)
 }
 
 /// Marks `target` handed over to `to` (a computer's name, or `a file`), with the hash of the manifest that was saved.

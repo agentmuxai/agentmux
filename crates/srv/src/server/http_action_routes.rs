@@ -87,7 +87,7 @@ pub(super) const PLUMBING: &[&str] = &[
 /// Recorded by the route's own handler when it goes through; a refusal is recorded by the layer.
 pub(super) const HANDLER: &[&str] = &[
     "POST /agentmux/reactive/inject", "POST /agentmux/reactive/inject-files", "POST /api/v1/agent/env",
-    "POST /api/v1/agent/seats", "POST /api/v1/agent/rename", "POST /api/v1/agent/export", "POST /api/v1/agent/import", "POST /api/v1/agent/bring_back", "POST /api/v1/agent/move_status", "POST /api/v1/agent/migrate-ids",
+    "POST /api/v1/agent/seats", "POST /api/v1/agent/rename", "POST /api/v1/agent/export", "POST /api/v1/agent/import", "POST /api/v1/agent/bring_back", "POST /api/v1/agent/move", "POST /api/v1/agent/move_status", "POST /api/v1/agent/migrate-ids",
     "POST /api/v1/agent/update", "POST /api/v1/agent/bundles", "POST /api/v1/agent/hide",
     "POST /api/v1/agent/unhide", "POST /api/v1/agent/folder-overlap-ask", "POST /api/v1/agent/pin-ask",
     // Every open it decides, refused and queued ones too, with the link and the reason (deeplink_guard::record, G9).
