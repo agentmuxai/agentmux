@@ -384,10 +384,14 @@ impl Staging {
     }
 
     /// Records the decision of the person at this computer on an offered move: `Granted` lets chunks in, `Refused` ends
-    /// the move. A decision is made once.
-    pub fn decide(&self, move_id: &str, who: &Counterpart, allow: bool) -> Result<(), StageError> {
+    /// the move. A decision is made once, and only on the attempt the person was shown: an offer replaced by a higher
+    /// attempt meanwhile (another summary) is not decided by an answer to the earlier one.
+    pub fn decide(&self, move_id: &str, who: &Counterpart, attempt: u32, allow: bool) -> Result<(), StageError> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut rec = self.owned(move_id, who)?;
+        if rec.attempt != attempt {
+            return Err(StageError::WrongAttempt { staged: rec.attempt });
+        }
         if !matches!(rec.state, MoveState::Offered) || rec.consent != Consent::Pending {
             return Err(StageError::WrongState(rec.state));
         }

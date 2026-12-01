@@ -10,8 +10,9 @@
  * Each lives in memory, per block, for the page's lifetime (so it survives
  * the footer unmounting on a pane-tab switch), and is mirrored to
  * sessionStorage, which survives a reload of the same window but not an app
- * restart or another window. Draft writes are debounced; `pagehide` (which a
- * reload fires) flushes whatever is pending.
+ * restart or another window. A draft is stored on a pause in the typing, never
+ * while the keys are coming; `pagehide` (which a reload fires) flushes whatever
+ * is pending.
  */
 
 import { registerReloadSaver } from "@/app/store/recycle-savers";
@@ -20,6 +21,7 @@ const DRAFT_KEY = "agentmux:composer-draft:";
 const HISTORY_KEY = "agentmux:sent-history:";
 /** The ArrowUp history kept per block (in memory and stored). */
 export const SENT_HISTORY_MAX = 200;
+/** A draft is stored once it has not changed for this long. */
 const DRAFT_WRITE_DELAY_MS = 300;
 
 /** Read a stored JSON value; undefined when absent, unreadable or storage is off. */
@@ -49,6 +51,8 @@ export function writeSession(key: string, value: unknown): boolean {
 const drafts = new Map<string, string>();
 const pendingDrafts = new Set<string>();
 let draftTimer: ReturnType<typeof setTimeout> | undefined;
+/** When a draft last changed, on the page's own clock (a change of the system clock must not put a write off). */
+let lastDraftChange = 0;
 
 /** Write every pending draft now (the debounce, and `pagehide`). */
 export function flushComposerDrafts(): void {
@@ -84,10 +88,28 @@ export function getComposerDraft(blockId: string): string | undefined {
     return drafts.get(blockId);
 }
 
+/**
+ * The timer's turn: store the drafts if the typing has paused, otherwise wait out the rest of the pause. One timer
+ * serves a whole run of keys, so a key costs a map write and a clock read, not a timer cancelled and set again.
+ */
+function storeDraftsOnPause(): void {
+    draftTimer = undefined;
+    const wait = lastDraftChange + DRAFT_WRITE_DELAY_MS - performance.now();
+    if (wait > 0) draftTimer = setTimeout(storeDraftsOnPause, wait);
+    else flushComposerDrafts();
+}
+
+/**
+ * Keep the block's draft. The copy in memory is current at once; the stored copy follows DRAFT_WRITE_DELAY_MS after
+ * the last change. It used to follow every DRAFT_WRITE_DELAY_MS while the person typed: a string made and a storage
+ * write on the typing path several times a second, for a copy that only a reload reads, and `pagehide` and the
+ * recycle's own save write it then anyway.
+ */
 export function setComposerDraft(blockId: string, text: string): void {
     drafts.set(blockId, text);
     pendingDrafts.add(blockId);
-    draftTimer ??= setTimeout(flushComposerDrafts, DRAFT_WRITE_DELAY_MS);
+    lastDraftChange = performance.now();
+    draftTimer ??= setTimeout(storeDraftsOnPause, DRAFT_WRITE_DELAY_MS);
 }
 
 // ── Sent-message history ────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ vi.mock("@floating-ui/dom", () => ({
     shift: vi.fn(() => ({})),
 }));
 
-import { computePosition, type VirtualElement } from "@floating-ui/dom";
+import { autoUpdate, computePosition, type VirtualElement } from "@floating-ui/dom";
 import { giveTitleBack, initTitleTooltips, takeTitle, tipTarget } from "./title-tooltip";
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
 import { claimOpen, forgetOpen, isWarm, resetTooltipTiming } from "./tooltip-timing";
@@ -344,11 +344,41 @@ describe("an instant tip (tip(text, { instant: true }))", () => {
     it("shows when the keyboard focuses the element, and goes when focus leaves", async () => {
         const el = add(INSTANT);
         keyboardFocus(el, true);
-        await settle(0);
+        await settle(20);
         expect(panel()!.textContent).toBe("Folds it");
         expect(body().style.opacity).toBe("1");
         el.dispatchEvent(new Event("focusout", { bubbles: true }));
         expect(panel()).toBeNull();
+    });
+
+    it("keyboard focus measures nothing in its own task: the first placement waits for the next frame", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        vi.mocked(computePosition).mockClear();
+        keyboardFocus(el, true);
+        expect(panel()).not.toBeNull();
+        expect(vi.mocked(autoUpdate)).not.toHaveBeenCalled();
+        expect(vi.mocked(computePosition)).not.toHaveBeenCalled();
+        await settle(20);
+        expect(vi.mocked(autoUpdate)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(computePosition)).toHaveBeenCalled();
+    });
+
+    it("focus that leaves before the frame cancels the placement", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        keyboardFocus(el, true);
+        el.dispatchEvent(new Event("focusout", { bubbles: true }));
+        await settle(20);
+        expect(vi.mocked(autoUpdate)).not.toHaveBeenCalled();
+        expect(panel()).toBeNull();
+    });
+
+    it("a pointer opening still places in its own task", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        over(el);
+        expect(vi.mocked(autoUpdate)).toHaveBeenCalledTimes(1);
     });
 
     it("moves along a row with the arrow keys: a key press closes it and the next focus shows the next at once", async () => {
@@ -360,7 +390,7 @@ describe("an instant tip (tip(text, { instant: true }))", () => {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
         a.dispatchEvent(new Event("focusout", { bubbles: true }));
         keyboardFocus(b, true);
-        await settle(0);
+        await settle(20);
         expect(panel()!.textContent).toBe("Two");
         expect(body().style.opacity).toBe("1");
     });

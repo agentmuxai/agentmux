@@ -232,7 +232,23 @@ function closeNow(t: TipState, keepTitle = false): void {
     t.shell?.remove();
 }
 
-function openFor(t: TipState, el: HTMLElement, text: string): void {
+/**
+ * Starts keeping the tip placed against `el`, and places it. autoUpdate measures the element and the panel at once, so
+ * done in the task that inserted the panel it forces a layout of whatever that task (a key, a focus move) just wrote.
+ * With `afterPaint` the first measure waits for the next frame; closing before then cancels it.
+ */
+function startPlacing(t: TipState, el: HTMLElement, afterPaint: boolean): void {
+    const start = (): void => {
+        if (t.current !== el || !t.shell) return;
+        t.stopAutoUpdate = autoUpdate(el, t.shell, () => void place(t));
+        void place(t);
+    };
+    if (!afterPaint || typeof requestAnimationFrame !== "function") return start();
+    const frame = requestAnimationFrame(start);
+    t.stopAutoUpdate = () => cancelAnimationFrame(frame);
+}
+
+function openFor(t: TipState, el: HTMLElement, text: string, afterPaint = false): void {
     // Moving straight from one titled element to the next is a hand-over, whatever the shared state says.
     const handOver = t.current !== null;
     if (t.current && t.current !== el) giveTitleBack(t.current);
@@ -250,13 +266,12 @@ function openFor(t: TipState, el: HTMLElement, text: string): void {
     t.stopScope = carryPaneScope(t.shell, el) ?? null;
     setOverlayAnchor(t.shell, el);
     t.doc.body.append(t.shell);
-    t.stopAutoUpdate = autoUpdate(el, t.shell, () => void place(t));
     // A label that changes with the pointer resting (a live update) shows without a pointer move.
     if (typeof MutationObserver !== "undefined") {
         t.watcher = new MutationObserver(() => refreshLabel(t));
         t.watcher.observe(el, { attributes: true, attributeFilter: ["title", "data-hover-tip"] });
     }
-    void place(t);
+    startPlacing(t, el, afterPaint);
     const delay = handOver || el.hasAttribute(INSTANT) || isWarm(t.self) ? 0 : SHOW_DELAY_MS;
     const show = () => {
         t.visible = true;
@@ -321,7 +336,8 @@ function onFocusIn(t: TipState, e: Event): void {
     if (!el || el.matches(KEEP_NATIVE) || !focusIsFromKeyboard(el) || !hoverPanelMayOpen()) return;
     if (t.held) letGo(t);
     const text = takeTitle(el);
-    if (text) openFor(t, el, text);
+    // Not measured in this task: a focus move is often a key's, and the panel is only needed painted.
+    if (text) openFor(t, el, text, true);
 }
 
 /** Focus leaves the element whose tip it showed. */
