@@ -105,7 +105,7 @@ fn why_off(why: &Off) -> &'static str {
     match why {
         Off::Setting => "the setting `cloud:publishpresence` is off",
         Off::DevBuild => "this is a development build",
-        Off::IsolatedHome => "this server runs on a folder of its own (`--home`); AGENTMUX_PUBLISH_PRESENCE=1 lists it anyway",
+        Off::IsolatedHome => "this server runs on a folder of its own (`--home`), which is kept out of the list",
         Off::TestHarness => "a test setting is on (AGENTMUX_TEST_HARNESS or AGENTMUX_DISABLE_CLOUD_SUBSCRIBER)",
     }
 }
