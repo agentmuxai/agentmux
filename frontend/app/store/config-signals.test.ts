@@ -71,6 +71,17 @@ describe("keepUnchanged", () => {
         expect(out.b).toBe(prev.b);
     });
 
+    it("keeps a key named __proto__ as a key of its own", () => {
+        const prev = JSON.parse('{"a":{"x":1}}') as Record<string, unknown>;
+        const out = keepUnchanged(prev, JSON.parse('{"a":{"x":1},"__proto__":{"label":"w"}}') as Record<string, unknown>);
+        expect(Object.keys(out)).toEqual(["a", "__proto__"]);
+        expect(Object.getPrototypeOf(out)).toBe(Object.prototype);
+        expect(out.a).toBe(prev.a);
+        const changed = keepUnchanged(out, JSON.parse('{"a":{"x":1},"__proto__":{"label":"v"}}') as Record<string, unknown>);
+        expect(Object.entries(changed)).toEqual([["a", { x: 1 }], ["__proto__", { label: "v" }]]);
+        expect(keepUnchanged(changed, JSON.parse('{"a":{"x":1},"__proto__":{"label":"v"}}') as Record<string, unknown>)).toBe(changed);
+    });
+
     it("does not take a list for an object, or the other way round", () => {
         expect(keepUnchanged<unknown>({ 0: "a" }, ["a"])).toEqual(["a"]);
         expect(keepUnchanged<unknown>(["a"], { 0: "a" })).toEqual({ 0: "a" });
