@@ -201,6 +201,22 @@ impl Viewer {
         Ok(Feed { resp, buf: String::new() })
     }
 
+    /// Opens an agent's feed again as a reconnect does, from the last event the device was given (`Last-Event-ID`).
+    pub(crate) async fn reopen_feed(&self, device: &Paired, agent: &str, last_event_id: &str) -> Result<Feed, String> {
+        let resp = self
+            .client
+            .get(self.url(&format!("/agentmux/viewer/agents/{agent}/feed")))
+            .bearer_auth(&device.token)
+            .header("Last-Event-ID", last_event_id)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("the feed was refused: {}", resp.status()));
+        }
+        Ok(Feed { resp, buf: String::new() })
+    }
+
     /// A read as a computer makes it: signed (`signing::open_signed_text`) over `path_and_query` for `host`, now,
     /// with a fresh nonce.
     pub(crate) async fn get_as_computer(&self, device: &Paired, host: &Host, path_and_query: &str) -> Result<reqwest::Response, String> {

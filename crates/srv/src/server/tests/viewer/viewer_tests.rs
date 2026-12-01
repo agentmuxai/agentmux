@@ -1166,3 +1166,15 @@ fn what_waits_is_sent_when_it_changes_and_after_a_snapshot_when_anything_waits()
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), Some(PendingFacts::default()), "answered");
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), true), None);
 }
+
+#[test]
+fn a_resumed_feed_is_told_what_waits_once_even_when_nothing_does() {
+    use crate::backend::blockcontroller::PendingRequest;
+    let mut shown = None;
+    let event = String::from_utf8(pending_on_resume(&mut shown, PendingFacts::default()).to_vec()).unwrap();
+    assert!(event.starts_with("event: pending\n"), "{event}");
+    assert!(event.contains(r#""queued":0"#) && !event.contains(r#""open""#), "nothing waits, said so: {event}");
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), None, "then only on a change");
+    let question = PendingFacts { open: Some(PendingRequest { id: "t1".into(), kind: "question" }), queued: 0 };
+    assert_eq!(pending_step(&mut shown, question.clone(), false), Some(question));
+}
