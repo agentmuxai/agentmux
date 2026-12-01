@@ -20,7 +20,7 @@ use crate::server::zoom::{run_in_tab, Scope};
 /// The most writes one remote caller makes in a minute (the local limit is higher: spec §8.1).
 const REMOTE_WRITES_PER_MINUTE: usize = 10;
 
-/// What the person is looking at: the window used last, the tab it shows, and a pane of that tab, which routes a call to
+/// What the person is looking at: the window used last, the tab it shows, and a pane of that tab (not a browser pane), which routes a call to
 /// that window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Showing {
@@ -47,7 +47,8 @@ fn showing(state: &AppState) -> Result<Showing, RemoteRefusal> {
     let win = win.ok_or_else(|| RemoteRefusal::new("not_found", "no window is open on that machine"))?;
     let ws = store.get::<Workspace>(&win.workspaceid).map_err(|e| failed(e.to_string()))?.ok_or_else(|| RemoteRefusal::new("not_found", "that window has no workspace"))?;
     let tab = store.get::<Tab>(&ws.activetabid).map_err(|e| failed(e.to_string()))?.ok_or_else(|| RemoteRefusal::new("not_found", "that window shows no tab"))?;
-    let pane = tab.blockids.first().cloned().ok_or_else(|| RemoteRefusal::new("not_found", "the tab on show has no pane to zoom"))?;
+    // The window that routes a call is found by a pane of the tab, and a browser pane's page is not in the app window.
+    let pane = tab.blockids.iter().find(|b| !crate::server::zoom_browser::is_browser_pane(state, b)).cloned().ok_or_else(|| RemoteRefusal::new("not_found", "the tab on show has no pane the app window can route a zoom through (every pane is a browser pane)"))?;
     Ok(Showing { window: win.oid, tab: tab.oid, pane })
 }
 
