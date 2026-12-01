@@ -4,7 +4,7 @@
 
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { createSignalAtom, fireAndForget } from "@/util/util";
-import { findNode } from "./layoutNode";
+import { findNode, holdsBlock } from "./layoutNode";
 import type { Properties as CSSProperties } from "csstype";
 import { createMemo, createRoot, createSignal } from "solid-js";
 import { LayoutNode, LayoutNodeAdditionalProps, NodeModel } from "./types";
@@ -263,11 +263,7 @@ export function paneStackIds(nodeModel: NodeModel): string[] {
  */
 export function getNodeByBlockId(model: LayoutModel, blockId: string): LayoutNode {
     for (const leaf of model.leafs()) {
-        // In-pane tabs: `blockId` may be a dormant (non-active) member of a
-        // stacked leaf, not just its currently-active one.
-        if (leaf.data.blockId === blockId || leaf.data.blockStack?.includes(blockId)) {
-            return leaf;
-        }
+        if (holdsBlock(leaf, blockId)) return leaf;
     }
     return null;
 }

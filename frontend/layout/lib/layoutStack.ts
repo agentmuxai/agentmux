@@ -44,10 +44,10 @@ import type { LayoutModel } from "./layoutModel";
 import { focusNode } from "./layoutFocus";
 import { closeNode, removeLeafEmptiedByMove } from "./layoutMagnify";
 import { sendStackCommand } from "./layoutPersistence";
-import { beginClosingBlock, endClosingBlock, isBlockClosing } from "./layoutClosing";
+import { askBeforeClose, beginClosingBlock, endClosingBlock, isBlockClosing } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { getDocPaneMerger } from "./docPaneMerger";
-import { FlexDirection, LayoutTreeActionType, type BeforeDeleteHooks, type LayoutTreeAction } from "./types";
+import { FlexDirection, LayoutTreeActionType, type LayoutTreeAction } from "./types";
 import {
     activateMemberInStack,
     effectiveStack,
@@ -260,21 +260,10 @@ async function closeTabOfStack(
     // Same confirmation as closing the whole pane, scoped to this one tab.
     let leafData = nodeData;
     if (model.beforeNodeDelete && !opts?.confirmed) {
-        let probed = false;
-        const hooks: BeforeDeleteHooks = {
-            async asking(answer) {
-                if (!probed) trace.mark("probes");
-                probed = true;
-                endClosingBlock(model, blockId);
-                const yes = await answer;
-                if (yes) beginClosingBlock(model, blockId);
-                trace.mark("prompt");
-                return yes;
-            },
-        };
-        const proceed = await model.beforeNodeDelete({ blockId } as TabLayoutData, hooks);
-        if (!proceed) trace.mark("kept");
-        else if (!probed) trace.mark("probes");
+        const proceed = await askBeforeClose(model, { blockId } as TabLayoutData, trace, {
+            pause: () => endClosingBlock(model, blockId),
+            resume: () => beginClosingBlock(model, blockId),
+        });
         if (!proceed) return;
         // The tree may have changed while the prompt was open. Re-find by node
         // id, not object identity (`balanceNode` can swap the object when an

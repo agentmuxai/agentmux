@@ -11,7 +11,9 @@
  */
 
 import { createSignal, type Accessor } from "solid-js";
+import type { CloseTrace } from "./closeTrace";
 import type { LayoutModel } from "./layoutModel";
+import type { BeforeDeleteHooks } from "./types";
 
 interface ClosingState {
     /** Node id → how many tabs the pane being closed holds. */
@@ -72,4 +74,36 @@ export function endClosingBlock(model: LayoutModel, blockId: string): void {
 /** Whether this tab's own close is under way. Reactive. */
 export function isBlockClosing(model: LayoutModel, blockId: string): boolean {
     return stateOf(model).blocks().has(blockId);
+}
+
+/**
+ * Ask the close guards about `data` (a pane, or one tab of it) and say whether the close goes on. The one
+ * confirmation of a close, for a pane and for a tab (SPEC_AGENT_PANE_CLOSE_GRACEFUL_SHUTDOWN_2026_09_18.md §4.6).
+ *
+ * A person's answer to a prompt: the prompt is the indicator, so `closing.pause` puts the normal look back
+ * while it is open and `closing.resume` shows closing again on yes. The asks are done when the first prompt
+ * opens, so the wait on a person is its own phase of the trace. The caller checks `model.beforeNodeDelete` is set.
+ */
+export async function askBeforeClose(
+    model: LayoutModel,
+    data: TabLayoutData,
+    trace: CloseTrace,
+    closing: { pause(): void; resume(): void }
+): Promise<boolean> {
+    let probed = false;
+    const hooks: BeforeDeleteHooks = {
+        async asking(answer) {
+            if (!probed) trace.mark("probes");
+            probed = true;
+            closing.pause();
+            const yes = await answer;
+            if (yes) closing.resume();
+            trace.mark("prompt");
+            return yes;
+        },
+    };
+    const proceed = await model.beforeNodeDelete(data, hooks);
+    if (!proceed) trace.mark("kept");
+    else if (!probed) trace.mark("probes");
+    return proceed;
 }

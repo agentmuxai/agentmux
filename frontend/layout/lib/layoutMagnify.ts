@@ -11,14 +11,13 @@ import {
     LayoutTreeDeleteNodeAction,
     LayoutTreeInsertNodeAction,
     LayoutTreeMagnifyNodeToggleAction,
-    type BeforeDeleteHooks,
 } from "./types";
 import { effectiveStack, removeMemberFromStack } from "./stackMembers";
 import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 import { clearLeafRevealGate } from "@/app/store/tab-reveal";
 import { sendViewIntent } from "./layoutIntents";
-import { beginClosing, endClosing } from "./layoutClosing";
+import { askBeforeClose, beginClosing, endClosing } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 
 /**
@@ -170,24 +169,10 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
     let closingData = nodeToDelete.data;
     if (model.beforeNodeDelete && !opts?.confirmed) {
         const membersAsked = effectiveStack(nodeToDelete.data).join("\n");
-        // A person's answer to a prompt: the prompt is the indicator, so the pane shows its normal
-        // look while it is open and goes back to closing on yes.
-        // The asks are done when the first prompt opens, so the wait on a person is its own phase.
-        let probed = false;
-        const hooks: BeforeDeleteHooks = {
-            async asking(answer) {
-                if (!probed) trace.mark("probes");
-                probed = true;
-                endClosing(model, nodeId);
-                const yes = await answer;
-                if (yes) beginClosing(model, nodeId, effectiveStack(nodeToDelete.data).length);
-                trace.mark("prompt");
-                return yes;
-            },
-        };
-        const proceed = await model.beforeNodeDelete(nodeToDelete.data, hooks);
-        if (!proceed) trace.mark("kept");
-        else if (!probed) trace.mark("probes");
+        const proceed = await askBeforeClose(model, nodeToDelete.data, trace, {
+            pause: () => endClosing(model, nodeId),
+            resume: () => beginClosing(model, nodeId, effectiveStack(nodeToDelete.data).length),
+        });
         if (!proceed) return;
         // The tree may have changed while the prompt was open (a backend
         // push, the orphan reaper, another close). Close only what the user
