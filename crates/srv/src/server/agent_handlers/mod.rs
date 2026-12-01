@@ -310,7 +310,7 @@ mod recent_sessions_tests {
     // backend correctness gate for the AgentPicker's Recent Sessions
     // surface (cascade follow-up 2026-05-23).
     use crate::backend::storage::store::{
-        AgentDefinition, AgentInstance, IdentityAccount, InstanceStatus, Bundle, SecretRef, Store,
+        AgentDefinition, AgentInstance, IdentityAccount, Bundle, SecretRef, Store,
     };
     use crate::backend::rpc::engine::WshRpcEngine;
     use crate::server::AppState;
@@ -521,21 +521,11 @@ mod recent_sessions_tests {
             ("inst-none", "blk-none", 1_700_000_050_000_i64),
         ] {
             let inst = AgentInstance {
-                id: id.to_string(),
-                definition_id: "def-claude".to_string(),
-                parent_instance_id: String::new(),
-                block_id: block.to_string(),
-                session_id: String::new(),
-                status: InstanceStatus::Running.as_str().to_string(),
-                github_context: String::new(),
-                started_at: started,
-                ended_at: 0,
-                created_at: started,
                 identity_id: "id-work".to_string(),
                 memory_id: "mem-notes".to_string(),
                 instance_name: format!("name-{id}"),
                 working_directory: format!("/tmp/{id}"),
-                display_hidden: false,
+                ..crate::backend::storage::agents::test_agent_instance(id, "def-claude", block, started)
             };
             mstore.instance_create(&inst).unwrap();
         }

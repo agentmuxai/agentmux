@@ -140,7 +140,6 @@ fn the_latest_relaunch_decides_so_a_closed_pane_cannot_hold_the_change() {
 
 /// Pane `block_id` is a pane of agent `a1`.
 fn pane_of_a1(s: &Store, block_id: &str) {
-    use crate::backend::storage::store::{AgentInstance, InstanceStatus};
     let mut block = crate::backend::obj::Block {
         oid: block_id.to_string(),
         parentoref: String::new(),
@@ -155,23 +154,7 @@ fn pane_of_a1(s: &Store, block_id: &str) {
         subblockids: None,
     };
     s.insert(&mut block).unwrap();
-    s.instance_create(&AgentInstance {
-        id: format!("inst-{block_id}"),
-        definition_id: "a1".to_string(),
-        parent_instance_id: String::new(),
-        block_id: block_id.to_string(),
-        session_id: String::new(),
-        status: InstanceStatus::Running.as_str().to_string(),
-        github_context: String::new(),
-        started_at: 0,
-        ended_at: 0,
-        created_at: 0,
-        identity_id: String::new(),
-        memory_id: String::new(),
-        instance_name: String::new(),
-        working_directory: String::new(),
-        display_hidden: false,
-    })
+    s.instance_create(&crate::backend::storage::agents::test_agent_instance(&format!("inst-{block_id}"), "a1", block_id, 0))
     .unwrap();
 }
 
