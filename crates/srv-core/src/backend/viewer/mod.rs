@@ -117,6 +117,8 @@ pub struct ViewerService {
     last_seen_written: parking_lot::Mutex<HashMap<String, i64>>,
     /// What each device sent lately: its rate limit and `message_id`s.
     pub sends: parking_lot::Mutex<sends::SendLedger>,
+    /// The nonces of computers' signed feed opens seen lately (`signing::NonceLog`).
+    pub nonces: parking_lot::Mutex<signing::NonceLog>,
 }
 
 impl ViewerService {
@@ -146,6 +148,7 @@ impl ViewerService {
             reservation: parking_lot::Mutex::new(None),
             last_seen_written: parking_lot::Mutex::new(HashMap::new()),
             sends: parking_lot::Mutex::new(sends::SendLedger::default()),
+            nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
         })
     }
 

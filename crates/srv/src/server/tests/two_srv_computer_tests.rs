@@ -31,7 +31,7 @@ async fn a_rewrite_after_the_person_stops_allowing_computers_sends_the_computer_
     host.append(&agent, &user_line("before"));
     host.allow_computers(true);
     let device = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
-    let mut feed = viewer.open_feed(&device, &agent.name).await.unwrap();
+    let mut feed = viewer.open_feed_as_computer(&device, &host, &agent.name).await.unwrap();
     assert_eq!(feed.next_event().await.expect("the snapshot").0, "snapshot");
 
     host.allow_computers(false);
@@ -106,7 +106,7 @@ async fn when_the_person_stops_allowing_computers_a_computers_feed_ends_and_its_
     host.allow_computers(true);
     let device = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
     let phone = viewer.pair(&host, "Pixel").await.unwrap();
-    let mut feed = viewer.open_feed(&device, &agent.name).await.unwrap();
+    let mut feed = viewer.open_feed_as_computer(&device, &host, &agent.name).await.unwrap();
     assert_eq!(feed.next_event().await.expect("the snapshot").0, "snapshot");
     let mut phone_feed = viewer.open_feed(&phone, &agent.name).await.unwrap();
     assert_eq!(phone_feed.next_event().await.expect("the phone's snapshot").0, "snapshot");

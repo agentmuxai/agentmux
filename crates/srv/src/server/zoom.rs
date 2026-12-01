@@ -144,7 +144,8 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
                 json!({ "agent": agent, "target": target, "block": (target == "pane").then_some(block), "blocks": blocks, "chrome": body.get("chrome").and_then(Value::as_bool).unwrap_or(false) }),
             )
         }
-        _ => ("undo", json!({ "agent": agent, "token": body.get("token") })),
+        // The panes in the caller's tab now: a pane that has moved to another tab since is left alone.
+        _ => ("undo", json!({ "agent": agent, "token": body.get("token"), "panes": panes })),
     };
 
     if write {

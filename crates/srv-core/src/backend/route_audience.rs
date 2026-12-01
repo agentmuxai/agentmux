@@ -182,6 +182,7 @@ pub const ROUTES: &[(Match, Audience)] = &[
     (Match::Route("/agentmux/work/:id/release"), Audience::Everyone),
     (Match::Route("/agentmux/work/:id/send_back"), Audience::Everyone),
     (Match::Route("/agentmux/work/:id/submit"), Audience::Everyone),
+    (Match::Route("/agentmux/work/:id/tokens"), Audience::Everyone),
     (Match::Route("/agentmux/work/:id/unhold"), Audience::Everyone),
     (Match::Route("/agentmux/work/:id/update"), Audience::Everyone),
     (Match::Route("/agentmux/work/act"), Audience::Everyone),

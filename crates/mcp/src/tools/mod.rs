@@ -205,6 +205,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("WorkRelease", "Tasks with action \"release\""),
     ("WorkList", "Tasks with action \"list\""),
     ("WorkGet", "Tasks with action \"get\""),
+    ("WorkTokens", "Tasks with action \"tokens\""),
     ("WorkUpdate", "Tasks with action \"update\""),
     ("WorkAsk", "Tasks with action \"ask\""),
     ("WorkSubmit", "Tasks with action \"submit\""),

@@ -412,9 +412,16 @@ function showChromeZoom(clamped: number): void {
     }
 }
 
-/** The window's chrome zoom set to `factor` by value (MuxAPI `Zoom`): the same path the wheel takes. */
+/**
+ * The window's chrome zoom set to `factor` by value (MuxAPI `Zoom`), settled before it returns: a step the wheel queued for
+ * the next frame is dropped, so the level read back and the one Undo compares with are the one just set.
+ */
 export function setChromeZoomTo(factor: number): void {
-    setChromeZoom(factor);
+    const clamped = clampZoom(roundZoom(factor));
+    showZoomIndicator(`Chrome ${Math.round(clamped * 100)}%`);
+    if (chromeZoomFrame !== 0 && typeof cancelAnimationFrame === "function") cancelAnimationFrame(chromeZoomFrame);
+    chromeZoomFrame = 0;
+    showChromeZoom(clamped);
 }
 
 function setChromeZoom(factor: number): void {
