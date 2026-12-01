@@ -12,6 +12,7 @@ pub mod ask;
 pub mod cap;
 pub mod catalog;
 pub mod launch;
+pub mod pending_route;
 pub mod request;
 pub mod spend;
 pub mod switch;

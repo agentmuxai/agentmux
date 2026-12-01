@@ -100,6 +100,8 @@
     "agentCard.handedOverToFile": "Handed over (saved to a file)",
     "agentCard.handedOver": "Handed over",
     "agentCard.handedOverDetail": "It is stopped here while it is moved, or after it was saved to a file.",
+    "agentCard.needsKey": "Needs a key",
+    "agentCard.needsKeyDetail": "The {{key}} is not in this computer's Vault. The agent uses its harness's own sign-in until it is added, then takes the model route it moved with.",
     "agentCard.update": "Update available",
     "agentCard.updateTitle": "A newer CLI version is pinned by AgentMux — update it in the Toolchain pane",
     "pendingPanel.stopAndSend": "Stop it and send now",
