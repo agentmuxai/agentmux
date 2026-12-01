@@ -89,7 +89,7 @@ export function holdContainerFor(model: LayoutModel): void {
 }
 
 /** After the drop's own handlers (the source's and the target's, in one event), the next frame: measure afresh again. */
-function releaseContainersAfterDrop(): void {
+export function releaseContainersAfterDrop(): void {
     const release = () => {
         for (const model of held) model.releaseContainerRect?.();
         held.clear();

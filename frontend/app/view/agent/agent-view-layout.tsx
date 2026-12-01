@@ -45,6 +45,7 @@ import { createSpendCards, dismissSpendStopped, resetSpendToday, setSpendCap } f
 import { openOrFocusHistoryTab } from "./open-history-tab";
 import { countImages } from "./components/runtime-dropup-routes";
 import { AgentTopBand } from "./top-band/AgentTopBand";
+import { BeingViewedStrip } from "./BeingViewedStrip";
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
 import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
@@ -112,6 +113,9 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             {/* The conversation and, beside it, the Messages panel (a sibling of the zoomed column, so the
                 transcript's bottom panels stay direct children of it). */}
             <MessagesPanelContext.Provider value={messages}>
+                {/* Who on another computer or a phone is watching or driving this agent: a row of its own, above
+                    the band, which nothing can hide (BeingViewedStrip.tsx). */}
+                <BeingViewedStrip blockId={model.blockId} isContainer={found.meta.isContainer} />
                 {/* The top band: what the pane puts across its top (the find bar). Above the row, so the Messages
                     panel, which lies over the conversation, never covers it. */}
                 <AgentTopBand blockId={model.blockId} />

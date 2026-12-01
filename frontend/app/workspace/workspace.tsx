@@ -8,6 +8,7 @@ import { PaneMediaPermissionPrompt } from "@/app/window/pane-media-permission-pr
 import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
 import { StatusBar } from "@/app/statusbar/StatusBar";
 import { statusBarVisible } from "@/app/statusbar/status-bar-visibility";
+import { startViewingNotices } from "@/app/statusbar/viewing-notices";
 import { WindowHeader } from "@/app/window/window-header";
 import { TabContent } from "@/app/tab/tabcontent";
 import { runInViewTransition } from "@/app/util/view-transition";
@@ -265,6 +266,7 @@ function WorkspaceElem(): JSX.Element {
     // Draws never-shown tabs' agent panes while the window is idle, when the
     // setting is on (agent-prewarm-driver.ts).
     onCleanup(startAgentPrewarm());
+    startViewingNotices(); // a paired device's first watch and drive, told whether or not the status bar is shown
 
     // All tab IDs (pinned + regular). Keep every tab mounted so terminals
     // preserve their xterm.js instance and scrollback across tab switches.

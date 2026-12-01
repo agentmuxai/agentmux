@@ -20,6 +20,11 @@ export function ago(ms: number, nowMs: number): string {
     return new Date(ms).toLocaleDateString();
 }
 
+/** Another computer, paired to show this computer's agents in its remote panes (not a phone). */
+export function isComputer(device: ViewerDeviceInfo): boolean {
+    return device.device_kind === "computer";
+}
+
 // A device pairing (`viewer:paired`), a revoke or a change of its send grant (`viewerdevices:changed`),
 // from this window, a paired device's own request or another window.
 const store = createDomainStore<ViewerDeviceInfo[] | null>({
@@ -65,7 +70,52 @@ export function createDevices() {
         }
     };
 
+    // A computer's Can drive is turned on only after its person reads, in the row, what driving lets that computer do.
+    const [confirmingDrive, setConfirmingDrive] = createSignal<string | null>(null);
+    const askCanSend = (device: ViewerDeviceInfo, canSend: boolean) => {
+        if (canSend && isComputer(device)) {
+            setConfirmingDrive(device.device_id);
+            return;
+        }
+        // Switching off while its confirm is open answers the confirm: nothing was granted.
+        if (confirmingDrive() === device.device_id) {
+            setConfirmingDrive(null);
+            if (!device.can_send) return;
+        }
+        void setCanSend(device, canSend);
+    };
+    const confirmDrive = async (device: ViewerDeviceInfo) => {
+        await setCanSend(device, true);
+        setConfirmingDrive(null);
+    };
+
+    // A device whose viewing the person stopped for now (the status bar's Stop viewing) may view again.
+    const allowViewing = async (device: ViewerDeviceInfo) => {
+        try {
+            await RpcApi.ViewerStopWatchingCommand(TabRpcClient, { device_id: device.device_id, resume: true });
+            setDevices((list) =>
+                (list ?? []).map((d) => (d.device_id === device.device_id ? { ...d, viewing_stopped: false } : d))
+            );
+            setError(null);
+        } catch (e) {
+            setError(`Couldn't let ${device.device_name} view again: ${e instanceof Error ? e.message : e}`);
+        }
+    };
+
     const now = () => Date.now();
 
-    return { devices, error, revoking, granting, revoke, setCanSend, now };
+    return {
+        devices,
+        error,
+        revoking,
+        granting,
+        revoke,
+        setCanSend,
+        askCanSend,
+        confirmingDrive,
+        cancelDrive: () => setConfirmingDrive(null),
+        confirmDrive,
+        allowViewing,
+        now,
+    };
 }

@@ -266,7 +266,7 @@ export type {
     TowerTask,
 } from "./tower";
 export type { OAuthFlowStatus } from "./types";
-export type { ViewerDeviceInfo, ViewerPairStartResult } from "./viewer";
+export type { ViewerDeviceInfo, ViewerPairStartResult, ViewerWatchInfo, ViewerWatchingResult } from "./viewer";
 export type {
     CheckCliAuthResult,
     CommandCheckCliAuthData,

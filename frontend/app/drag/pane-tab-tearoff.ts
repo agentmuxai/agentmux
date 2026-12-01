@@ -26,7 +26,7 @@ import { endTabTearOff } from "@/layout/lib/tabTearOff";
 import { effectiveStack } from "@/layout/lib/stackMembers";
 import { atoms, getApi } from "@/store/global";
 import { Logger } from "@/util/logger";
-import { sleep } from "@/util/util";
+import { openFloatingPaneWindow } from "./floating-pane-open";
 import { endLiveFollow } from "./live-follow";
 import { floaterSizeFromRect, measureSourcePaneSize } from "./tear-off-pool-helper";
 import { takeTearOffSnapshot } from "./tearoff-snapshot";
@@ -211,36 +211,6 @@ export async function tearOffPaneTab(
     return (await rollBackTearOff(blockId, newWsId, sourceTabId, opts.sourceWorkspaceId, survivor))
         ? "rolled-back"
         : "failed";
-}
-
-/** `open_floating_pane_window`, with the same one-shot retry the whole-pane
- *  path uses for the brief "a pane is currently closing" window. */
-async function openFloatingPaneWindow(args: Record<string, unknown>): Promise<boolean> {
-    try {
-        await getApi().windows.openFloatingPane(args);
-        return true;
-    } catch (e) {
-        if (!String(e).includes("currently closing")) {
-            if (args.snapshot) {
-                // The picture is best-effort: never let it fail the tear-off.
-                Logger.warn("dnd:cross", "open_floating_pane_window failed with a snapshot — retrying without it", {
-                    error: String(e),
-                    paneId: args.pane_id,
-                });
-                return openFloatingPaneWindow({ ...args, snapshot: undefined });
-            }
-            Logger.error("dnd:cross", "open_floating_pane_window failed", { error: String(e), paneId: args.pane_id });
-            return false;
-        }
-    }
-    await sleep(350);
-    try {
-        await getApi().windows.openFloatingPane(args);
-        return true;
-    } catch (e) {
-        Logger.error("dnd:cross", "open_floating_pane_window failed after retry", { error: String(e), paneId: args.pane_id });
-        return false;
-    }
 }
 
 /**

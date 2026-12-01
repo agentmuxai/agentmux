@@ -24,6 +24,7 @@ import { Dynamic } from "solid-js/web";
 import { Key } from "@/util/keyed";
 import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
+import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
 import { activeKeyFor } from "./layoutNodeModels";
@@ -280,7 +281,7 @@ export const DisplayNodesWrapper = (props: DisplayNodesWrapperProps) => {
 function releaseOverOwnPane(model: LayoutModel, nodeId: unknown, innermost: boolean, input: { clientX: number; clientY: number }): boolean {
     const container = model.displayContainerRef?.current;
     if (!container || typeof nodeId !== "string" || model.ownPlaceDrops()) return false;
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(model, container);
     const marked = selfReleasePayload({
         payload: getCurrentDragPayload(),
         nodeId,
@@ -336,7 +337,7 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
         if (!dragNodeId) return;
         const container = props.layoutModel.displayContainerRef?.current;
         if (!container) return;
-        const containerRect = container.getBoundingClientRect();
+        const containerRect = containerRectOf(props.layoutModel, container);
         const offset = { x: clientX - containerRect.x, y: clientY - containerRect.y };
 
         // If the cursor is inside the ORIGIN pane's rect, show no ghost —
@@ -449,7 +450,7 @@ const OverlayNode = (props: OverlayNodeProps) => {
             if (isCrossTabDrag(props.layoutModel)) noteCrossTabDrop(null);
             return;
         }
-        const containerRect = container.getBoundingClientRect();
+        const containerRect = containerRectOf(props.layoutModel, container);
         const offset = { x: clientX - containerRect.x, y: clientY - containerRect.y };
         samplePlacement(props.layoutModel, dragNodeId, { targetId: props.node.id, rect, offset });
     });

@@ -641,9 +641,47 @@
     }
 }
 
-// "Pair again" where a device without a key would have its Can send switch.
+// "Pair again" where a device without a key would have its Can send switch, and "Can drive" beside a computer's.
 .setting-devices-muted {
     color: var(--secondary-text-color);
+}
+
+.setting-devices-drive-label {
+    margin-left: var(--space-1);
+    color: var(--secondary-text-color);
+}
+
+// Under a device's name: what it is (Phone or Computer), and that its viewing is stopped for now.
+.setting-devices-kind,
+.setting-devices-stopped {
+    display: block;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.setting-devices-stopped {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-1);
+}
+
+// The confirm under a computer's row before its Can drive is turned on: the whole width of the table.
+.setting-devices tr.setting-devices-confirm td {
+    text-align: left;
+    padding: 0 0 var(--space-2);
+}
+
+@container settings (max-width: 479px) {
+    .setting-devices tr.setting-devices-confirm {
+        display: block;
+        border-bottom: none;
+        padding: 0;
+    }
+
+    // The card already says "Can drive:" before the switch.
+    .setting-devices-drive-label {
+        display: none;
+    }
 }
 
 // Hidden from devices (sections/hidden-agents.tsx): the hidden agents with

@@ -281,10 +281,7 @@
 109 frontend/app/block/lazy-pane-tab.tsx::createStandIn
 231 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
 202 frontend/app/block/widget-bridge.ts::answer
-106 frontend/app/drag/CrossWindowDragMonitor.darwin.tsx::performTearOff
-145 frontend/app/drag/CrossWindowDragMonitor.linux.tsx::performTearOff
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
-203 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::performTearOff
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
 122 frontend/app/element/ProviderLogo.tsx::ProviderLogo
@@ -392,7 +389,7 @@
 102 frontend/app/window/titlebar-context-menu.tsx::TitleBarContextMenu
 128 frontend/app/window/use-widget-bar-responsive.ts::useWidgetBarResponsive
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
-471 frontend/app/workspace/workspace.tsx::WorkspaceElem
+472 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 154 frontend/layout/lib/layoutNodeModels.ts::getNodeModel

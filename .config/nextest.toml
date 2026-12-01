@@ -68,4 +68,5 @@ default-filter = '''
   | test(~the_slots_are_the_ones_the_host_names)
   | test(~every_refused_route_is_one_srv_serves)
   | test(~export_bindings)
+  | test(~the_tool_list_is_what_the_snapshot_says)
 '''
