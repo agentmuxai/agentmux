@@ -126,3 +126,23 @@ fn a_cancelled_task_reads_as_final_and_says_what_came_after_it_was_cancelled() {
     assert!(text.contains("final, cancelled"), "{text}");
     assert!(text.contains("After the task was cancelled: +40 tokens"), "{text}");
 }
+
+#[test]
+fn a_provider_is_measured_when_srv_reads_its_usage_where_the_agent_runs() {
+    assert!(is_measured("claude", "host") && is_measured("claude", "container"));
+    assert!(is_measured("codex", "host") && !is_measured("codex", "container"), "Codex is read from files only a native agent has here");
+    assert!(!is_measured("gemini", "host") && !is_measured("not-a-provider", "host"));
+}
+
+#[test]
+fn a_tasks_holders_are_named_once_in_the_order_they_took_it() {
+    let (_d, s) = store_with_task();
+    let ev = |at: i64, actor: &str, kind: &str, body: &str| s.work_event_add(&WorkEvent { work_id: "t1".into(), at, actor: actor.into(), kind: kind.into(), body: body.into(), ..Default::default() }).unwrap();
+    ev(3000, "operator", "started", "on Gemmy");
+    ev(4000, "operator", "tracked", "Kimmy's work");
+    ev(5000, "loap", "claimed", "");
+    ev(6000, "operator", "edited", "on Nobody");
+    let held = s.work_holders(&["t1".to_string(), "none".to_string()]).unwrap();
+    assert_eq!(held.get("t1").unwrap(), &["loap", "Gemmy", "Kimmy"]);
+    assert!(held.get("none").is_none());
+}

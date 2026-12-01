@@ -15,7 +15,7 @@
 //! - **Chunk, status, abort** are accepted only from the source and requester that made the offer. Only `chunk` takes a
 //!   large body.
 //!
-//! Registering the agent from a staged archive, and the consent that allows a move in, arrive in the next steps.
+//! The person's decision is `move_consent`. Registering the agent from a staged archive arrives in the next step.
 
 use base64::Engine;
 use serde::Deserialize;
@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
 use crate::backend::agent_move::seal::{ContentKey, MoveBinding};
 use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
-use crate::backend::agent_move::staging::{Counterpart, Offer, StageError, Staging, Status};
+use crate::backend::agent_move::staging::{Consent, Counterpart, Offer, StageError, Staging, Status};
 
 /// The largest `agent.move.chunk` body: one 256 KiB sealed chunk as base64, with the envelope around it.
 pub(super) const MAX_CHUNK_PARAMS: usize = 400 * 1024;
@@ -157,6 +157,15 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
         summary: req.offer.summary.clone(),
     };
     staging.offer(&filed, now).map_err(refuse)?;
+    // The person decides: nothing is taken until the countdown of this request ends unvetoed. An offer sent again for a
+    // move that was already allowed is not asked about twice, and a failure to ask never touches such a move; a move
+    // still waiting with no request to wait for is ended.
+    if staging.status(&summary.move_id, &who).map_err(refuse)?.consent == Consent::Pending {
+        if let Err(refusal) = super::move_consent::ask(state, caller, &who, &summary).await {
+            let _ = staging.abort(&summary.move_id, &who);
+            return Err(refusal);
+        }
+    }
     let st = staging.status(&summary.move_id, &who).map_err(refuse)?;
     Ok(json!({ "move_id": summary.move_id, "status": "pending", "move": status_json(&st) }))
 }
@@ -173,7 +182,9 @@ pub(super) async fn chunk(state: &AppState, caller: &RemoteCaller, params: Value
     let req: ChunkReq = parse("agent.move.chunk", params)?;
     let who = counterpart(caller)?;
     let sealed = STD.decode(&req.bytes).map_err(|_| RemoteRefusal::new("bad_params", "the chunk is not base64"))?;
-    let st = staging(state)?.put_chunk(&req.move_id, &who, req.attempt, req.index, &sealed, agentmux_common::time::now_ms()).map_err(refuse)?;
+    let staging = staging(state)?;
+    super::move_consent::reconcile(staging, &req.move_id, &who);
+    let st = staging.put_chunk(&req.move_id, &who, req.attempt, req.index, &sealed, agentmux_common::time::now_ms()).map_err(refuse)?;
     Ok(status_json(&st))
 }
 
@@ -185,7 +196,9 @@ struct MoveReq {
 pub(super) async fn status(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let req: MoveReq = parse("agent.move.status", params)?;
     let who = counterpart(caller)?;
-    let st = staging(state)?.status(&req.move_id, &who).map_err(refuse)?;
+    let staging = staging(state)?;
+    super::move_consent::reconcile(staging, &req.move_id, &who);
+    let st = staging.status(&req.move_id, &who).map_err(refuse)?;
     Ok(status_json(&st))
 }
 

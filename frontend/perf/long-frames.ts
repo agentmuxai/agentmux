@@ -33,6 +33,8 @@ export interface LongFrame {
 
 /** The parts of a `PerformanceScriptTiming` entry the line uses. */
 export interface LongFrameScript {
+    /** When the script was entered (page clock, ms); absent on a runtime that does not say. */
+    startTime?: number;
     duration: number;
     invoker?: string;
     invokerType?: string;

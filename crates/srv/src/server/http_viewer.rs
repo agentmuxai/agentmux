@@ -10,7 +10,8 @@
 //!   only route without a token.
 //! - `GET /agentmux/viewer/hello`, `GET /agentmux/viewer/agents`,
 //!   `GET /agentmux/viewer/agents/:name/feed`, `…/history`
-//!   (`server::http_viewer_history`), `GET /agentmux/viewer/panes`,
+//!   (`server::http_viewer_history`), `…/attachments/:id`
+//!   (`server::http_viewer_attachments`), `GET /agentmux/viewer/panes`,
 //!   `GET /agentmux/viewer/terminals/:block_id/feed`
 //!   (`server::http_viewer_terminal`), `GET /agentmux/viewer/procs`, and
 //!   `GET /agentmux/viewer/sysinfo` and `…/sysinfo/feed`
@@ -73,6 +74,10 @@ pub fn build_viewer_router(state: AppState) -> Router {
         .route("/agentmux/viewer/agents", get(handle_viewer_agents))
         .route("/agentmux/viewer/agents/:name/feed", get(handle_viewer_feed))
         .route("/agentmux/viewer/agents/:name/history", get(super::http_viewer_history::handle_viewer_history))
+        .route(
+            "/agentmux/viewer/agents/:name/attachments/:id",
+            get(super::http_viewer_attachments::handle_viewer_attachment),
+        )
         .route(
             "/agentmux/viewer/agents/:name/input",
             post(super::http_viewer_input::handle_viewer_input)

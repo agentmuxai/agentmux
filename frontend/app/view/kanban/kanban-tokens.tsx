@@ -34,7 +34,10 @@ export function tokenLine(card: KanbanCardFields): TokenLineView | null {
     const k: KanbanCardTokens | undefined = card.tokens;
     if (!k) return null;
     const notes: string[] = [];
-    if (k.after_release) notes.push(tr("kanban.tokens.afterRelease", { n: formatTokens(k.after_release) }));
+    if (k.after_release) {
+        const after = k.closed_as === "cancelled" ? "kanban.tokens.afterCancelled" : k.closed_as === "failed" ? "kanban.tokens.afterFailed" : "kanban.tokens.afterRelease";
+        notes.push(tr(after, { n: formatTokens(k.after_release) }));
+    }
     if (k.not_measured?.length) notes.push(tr("kanban.tokens.notMeasured", { who: k.not_measured.join(", ") }));
     if (k.lower_bound) notes.push(tr("kanban.tokens.lowerBound"));
     // A task with no spend says only that: the lines about what is left out are for a figure that exists.
