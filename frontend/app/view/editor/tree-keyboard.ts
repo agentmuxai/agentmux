@@ -45,6 +45,8 @@ export interface TreeRow {
     path: string;
     name: string;
     isDir: boolean;
+    /** A link: shown, and drawn with a mark. */
+    isSymlink: boolean;
     /** 0 for a root. */
     depth: number;
     /** The folder holding it; null for a root. */
@@ -61,15 +63,15 @@ export function shownEntries(entries: DirEntry[] | undefined, showHidden: boolea
 /** Every row the user can see: the roots, and the contents of each open folder. */
 export function visibleRows(source: TreeSource, showHidden: boolean): TreeRow[] {
     const rows: TreeRow[] = [];
-    const walk = (path: string, name: string, isDir: boolean, depth: number, parent: string | null) => {
+    const walk = (path: string, name: string, isDir: boolean, isSymlink: boolean, depth: number, parent: string | null) => {
         const expanded = isDir && source.isExpanded(path);
-        rows.push({ path, name, isDir, depth, parent, expanded });
+        rows.push({ path, name, isDir, isSymlink, depth, parent, expanded });
         if (!expanded) return;
         for (const e of shownEntries(source.entries(path), showHidden)) {
-            walk(joinPath(path, e.name), e.name, e.is_dir, depth + 1, path);
+            walk(joinPath(path, e.name), e.name, e.is_dir, e.is_symlink, depth + 1, path);
         }
     };
-    for (const root of source.roots) walk(root.path, root.name, true, 0, null);
+    for (const root of source.roots) walk(root.path, root.name, true, false, 0, null);
     return rows;
 }
 

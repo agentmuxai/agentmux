@@ -16,14 +16,18 @@
 // Spec: docs/specs/SPEC_EDITOR_FILE_TREE_2026-05-26.md
 // Context menu: docs/specs/SPEC_FILE_TREE_CONTEXT_MENU_2026_06_14.md
 
-import { For, Show, type JSX } from "solid-js";
+import { mergeProps, Show, type JSX } from "solid-js";
 import { IconButton } from "@/app/element/ui";
-import { FileTreeModel, type Root } from "./file-tree-model";
+import { TreeList } from "@/app/element/ui/TreeList";
+import { FileTreeModel } from "./file-tree-model";
 import { createFileTreeState, type FileTreeProps } from "./file-tree-state";
-import { TreeNode } from "./file-tree-node";
+import { NodeAfter, NodeRow, type TreeNodeProps } from "./file-tree-node";
+import { listRows, pathOfId } from "./file-tree-list-rows";
 
 export function FileTree(props: FileTreeProps): JSX.Element {
     const s = createFileTreeState(props);
+    // What each row reads: the tree's props, with a click on a file previewing it and a double-click keeping it.
+    const rowProps: TreeNodeProps = mergeProps(props, { onFileClick: s.preview, onFileDblClick: s.keep });
 
     return (
         <div class="file-tree">
@@ -33,39 +37,32 @@ export function FileTree(props: FileTreeProps): JSX.Element {
                 onToggleHidden={props.onToggleHidden}
                 onHideTree={props.onHideTree}
             />
-            <div
+            <TreeList
                 ref={s.setTreeRef}
                 class="file-tree-body"
-                role="tree"
-                aria-label="Files"
+                itemClass="file-tree-item"
+                idAttr="data-path"
+                label="Files"
+                rows={listRows(s.rows())}
+                tabStop={s.tabStop()}
+                isSelected={(id) => props.model.selectedPath() === pathOfId(id)}
+                registerItem={s.registerRow}
+                renderRow={(row) => <NodeRow p={rowProps} row={() => row().data} />}
+                renderAfter={(row) => <NodeAfter p={rowProps} row={() => row().data} />}
                 onKeyDown={s.handleKeyDown}
                 // Focus and selection go together: a click or Tab that lands
                 // on a row selects it.
+                // The new-entry input sits after its folder's item, not in one: focusing it selects that folder.
                 onFocusIn={(e) => {
-                    const item = (e.target as HTMLElement).closest<HTMLElement>("[role=treeitem]");
+                    const target = e.target as HTMLElement;
+                    const item = target.closest<HTMLElement>("[role=treeitem]");
                     if (item?.dataset.path) props.model.setSelectedPath(item.dataset.path);
+                    else if (props.newEntry && target.closest(".file-tree-row--new-entry")) {
+                        props.model.setSelectedPath(props.newEntry.parentPath);
+                    }
                 }}
                 onContextMenu={s.handleBackgroundContextMenu}
-            >
-                <For each={props.model.rootsAtom()}>
-                    {(root: Root, i) => (
-                        <TreeNode
-                            {...props}
-                            onFileClick={s.preview}
-                            onFileDblClick={s.keep}
-                            tabStop={s.tabStop}
-                            registerRow={s.registerRow}
-                            path={root.path}
-                            name={root.name}
-                            depth={0}
-                            posInSet={i() + 1}
-                            setSize={props.model.rootsAtom().length}
-                            isDir={true}
-                            isSymlink={false}
-                        />
-                    )}
-                </For>
-            </div>
+            />
         </div>
     );
 }

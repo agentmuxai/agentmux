@@ -8,6 +8,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { Field, Select } from "@/app/element/ui";
 import { browserProfiles, ensureBrowserProfiles } from "@/app/view/browser/browser-profiles";
+import { errorText } from "./vault-action";
 import { setSigninVault, signinVaultOf, vaultList } from "./vault-store";
 import { vaultChoices } from "./vault-vaults";
 
@@ -27,7 +28,7 @@ export function VaultSigninVaults(): JSX.Element {
             await setSigninVault(profile, vaultId);
             setError(null);
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(errorText(e));
         }
     };
     return (
