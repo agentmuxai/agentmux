@@ -20,6 +20,7 @@ import { computeMoveNode } from "./layoutTree";
 import { placementRefused } from "./layoutDuplicates";
 import { applyLayoutAction, intentForAction, isIntentAction } from "./layoutIntentActions";
 import { flushLayoutOutbox, type LayoutOutboxItem } from "./layoutIntents";
+import { afterControlPaint } from "./controls/controlPath";
 import {
     ContentRenderer,
     FlexDirection,
@@ -739,7 +740,7 @@ export class LayoutModel {
         // fresh for refocusNode() to read yet.
         if (shouldRequestFocus && setState) {
             // The model is passed so a selection in the pin band's layout moves the caret there, not to the showing tab.
-            focusManager.requestNodeFocus(this);
+            afterControlPaint(this, "focus", () => focusManager.requestNodeFocus(this));
         }
     }
 
@@ -752,7 +753,7 @@ export class LayoutModel {
         try {
             this.localTreeStateAtom._set({ ...this.treeState });
         } finally {
-            void flushLayoutOutbox(this);
+            afterControlPaint(this, "flush", () => void flushLayoutOutbox(this));
         }
     }
 
@@ -1027,8 +1028,8 @@ export class LayoutModel {
         rebuildMinimizedSetImpl(this);
     }
 
-    async closeNode(nodeId: string) {
-        await closeNodeImpl(this, nodeId);
+    async closeNode(nodeId: string, opts?: { paintFirst?: boolean }) {
+        await closeNodeImpl(this, nodeId, opts);
     }
 
     async closeFocusedNode() {

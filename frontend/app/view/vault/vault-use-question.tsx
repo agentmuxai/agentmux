@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
+import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
@@ -21,26 +22,6 @@ import { answerUse, holdUse, vaultUses, type UseDecision } from "./vault-store";
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
-
-/** Longest an agent's own words are shown in a question (its name, an entry's
- *  label, its reason), so they can't push the answers out of view or pass for
- *  AgentMux's own wording. The whole text is in the tooltip. */
-export const CLIP = { name: 40, label: 60, reason: 240, agent_reason: 140, secret: 90, about: 400 } as const;
-
-/** `text` cut to `max` characters, with an ellipsis when it was longer. */
-export function clip(text: string, max: number): string {
-    const chars = Array.from(text);
-    return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
-}
-
-/** `text` cut to `max` characters in the middle, keeping its start and its end, with an ellipsis. */
-export function clipMiddle(text: string, max: number): string {
-    const chars = Array.from(text);
-    if (chars.length <= max) return text;
-    const head = Math.ceil((max - 1) / 3);
-    const tail = max - 1 - head;
-    return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
-}
 
 /** A secret's id cut in the middle (its name is at the end), the whole of it in the tooltip when cut. */
 export function ClippedId(props: { text: string; max: number }): JSX.Element {
@@ -60,15 +41,6 @@ export function Clipped(props: { text: string; max: number }): JSX.Element {
             {shown()}
         </span>
     );
-}
-
-/** The host name of an origin, for the "Always on" button. */
-export function siteOf(origin: string): string {
-    try {
-        return new URL(origin).host || origin;
-    } catch {
-        return origin;
-    }
 }
 
 /** The question's title: who wants to do what. `short` cuts the agent's words
@@ -247,11 +219,6 @@ function UseCommand(props: { use: UseRequest }): JSX.Element {
     );
 }
 
-/** `m:ss` of `seconds`. */
-export function clock(seconds: number): string {
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-}
-
 /** Seconds left before srv decides `u` on silence, counting down; a hold moves
  *  srv's deadline, and the list has the latest. */
 export function secondsLeft(u: UseRequest): Accessor<number> {
@@ -341,7 +308,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
 export type UseAnswerState = ReturnType<typeof createUseAnswer>;
 
 /** The value the person types for a use with no entry yet, and whether to keep it. */
-function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boolean }): JSX.Element {
+function TypedValue(props: { use: UseRequest; answer: UseAnswerState }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     // A card is typed whole, in the person's own form: number, expiry, code, name and ZIP.
@@ -352,7 +319,6 @@ function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boo
                 why={t("vault.use.askedBecause", { reason: clip(u.reason, CLIP.reason) })}
                 busy={a.busy()}
                 answered={a.answered()}
-                focus={props.focus}
                 save={a.save()}
                 onSave={a.setSave}
                 onText={a.setTyped}
@@ -370,7 +336,7 @@ function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boo
             }}
         >
             <Field label={clip(u.entry_label, CLIP.label)} layout="stacked" description={t("vault.use.askedBecause", { reason: clip(u.reason, CLIP.reason) })}>
-                <TextInput type="password" autocomplete="new-password" spellcheck={false} autofocus={props.focus} value={a.typed()} onInput={(e) => a.setTyped(e.currentTarget.value)} disabled={a.busy()} />
+                <TextInput type="password" autocomplete="new-password" spellcheck={false} value={a.typed()} onInput={(e) => a.setTyped(e.currentTarget.value)} disabled={a.busy()} />
             </Field>
             <label class="vault-check">
                 <input type="checkbox" checked={a.save()} onChange={(e) => a.setSave(e.currentTarget.checked)} disabled={a.busy()} />
@@ -429,7 +395,7 @@ function pickedExpired(u: UseRequest, a: UseAnswerState): boolean {
 }
 
 /** What a fill, sign-in, command or capture is about: where it goes, and whose value. */
-function UseSubject(props: { use: UseRequest; answer: UseAnswerState; focus: boolean }): JSX.Element {
+function UseSubject(props: { use: UseRequest; answer: UseAnswerState }): JSX.Element {
     const u = props.use;
     return (
         <>
@@ -464,16 +430,16 @@ function UseSubject(props: { use: UseRequest; answer: UseAnswerState; focus: boo
                     </Show>
                 }
             >
-                <TypedValue use={u} answer={props.answer} focus={props.focus} />
+                <TypedValue use={u} answer={props.answer} />
             </Show>
         </>
     );
 }
 
-/** The question and its answers, laid out by `Body` and `Actions` (the modal's
- *  parts, or the card's). `focus` lets a typed value's field take the focus: the
- *  window's prompt may, a card in the agent's pane never does (spec §4.4). */
-export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }>; focus: boolean }): JSX.Element {
+/** The question and its answers, laid out by `Body` and `Actions`: the Vault pane's item, or the card in the
+ *  agent's pane. A typed value's field never takes the focus: a question does not pull it from where the
+ *  person is typing (spec §4.4). */
+export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }> }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     const held = holdOnActivity(u);
@@ -486,7 +452,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                         <>
                             <UseDeadline use={u} />
                             <UseSays use={u} />
-                            <UseSubject use={u} answer={a} focus={props.focus} />
+                            <UseSubject use={u} answer={a} />
                         </>
                     }
                 >
@@ -506,7 +472,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                 </Show>
             </props.Body>
             <props.Actions>
-                <Button data-modal-dismiss tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
+                <Button tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
                     {t("vault.use.deny")}
                 </Button>
                 {/* The yeses wrap as one group, so a narrow card never puts Always beside Deny. */}

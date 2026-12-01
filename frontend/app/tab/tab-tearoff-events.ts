@@ -159,18 +159,11 @@ export function useTabTearOffEvents(
                         // ANY part of this window's HWND; check Y against
                         // the strip rect so dropping on the content area
                         // doesn't trigger a merge. (codex PR #565 P1)
-                        const stripRect = tabBarScrollRef()?.getBoundingClientRect();
-                        if (!stripRect) {
+                        if (!overStrip(physicalToClientY(payload.cursorY))) {
                             setInsertionPoint(null);
                             return;
                         }
-                        const clientX = physicalToClientX(payload.cursorX);
-                        const clientY = physicalToClientY(payload.cursorY);
-                        if (clientY < stripRect.top || clientY > stripRect.bottom) {
-                            setInsertionPoint(null);
-                            return;
-                        }
-                        setInsertionPoint(computeInsertionPoint(clientX));
+                        setInsertionPoint(computeInsertionPoint(physicalToClientX(payload.cursorX)));
                     },
                 ),
             );
@@ -203,14 +196,8 @@ export function useTabTearOffEvents(
                             // accidental release while passing over a
                             // window's body would silently relocate
                             // the tab. (codex PR #565 P1)
-                            const stripRect = tabBarScrollRef()?.getBoundingClientRect();
                             const clientX = physicalToClientX(payload.cursorX);
-                            const clientY = physicalToClientY(payload.cursorY);
-                            if (
-                                !stripRect ||
-                                clientY < stripRect.top ||
-                                clientY > stripRect.bottom
-                            ) {
+                            if (!overStrip(physicalToClientY(payload.cursorY))) {
                                 Logger.info("dnd", "tearoff:merge — cursor not over strip, leaving as standalone", payload);
                                 setInsertionPoint(null);
                                 return;
@@ -347,13 +334,7 @@ export function useTabTearOffEvents(
                                 && payload.cursorX != null
                                 && payload.cursorY != null
                             ) {
-                                const stripRect = tabBarScrollRef()?.getBoundingClientRect();
-                                const clientY = physicalToClientY(payload.cursorY);
-                                if (
-                                    !stripRect
-                                    || clientY < stripRect.top
-                                    || clientY > stripRect.bottom
-                                ) {
+                                if (!overStrip(physicalToClientY(payload.cursorY))) {
                                     Logger.info("dnd", "tearoff:cancel-back — cursor over source body, leaving as standalone", payload);
                                     return;
                                 }

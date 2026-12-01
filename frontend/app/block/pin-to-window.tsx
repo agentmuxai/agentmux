@@ -6,9 +6,7 @@
 // meanings by pane kind. Highlighted while the pane is pinned; on a pane that is not, it shows when the header is hovered.
 
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
-import { isPinned } from "@/app/workspace/pin-band";
-import { atoms } from "@/app/store/global";
-import { togglePin } from "@/app/store/pin-actions";
+import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import type { SignalAtom } from "@/util/util";
 import type { JSX } from "solid-js";
 import { createMemo } from "solid-js";
@@ -18,7 +16,7 @@ export const UNPIN_TITLE = "Unpin: leave this pane in the tab you are on";
 
 /** `blockId` is read live: it is the pane's visible block, which changes as the person picks another tab of a stack. */
 export function PinToWindowButton(props: { blockId: () => string }): JSX.Element {
-    const pinned = createMemo(() => isPinned(atoms.workspace(), props.blockId()));
+    const pinned = createMemo(() => paneIsPinned(props.blockId()));
     // The read tracks the workspace's pin list; the write asks the server, whose update flips the read.
     const active = (() => pinned()) as SignalAtom<boolean>;
     active._set = () => void togglePin(props.blockId());

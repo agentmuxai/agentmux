@@ -5,7 +5,7 @@
 // an agent's sign-ins on a site.
 
 import { t } from "@/app/i18n/i18n";
-import { siteOf } from "./vault-use-question";
+import { siteOf } from "./vault-clip";
 
 /** A grant for commands is stored as `command:<agent>:<part>`; a site's is its origin. */
 export const COMMAND_GRANT = "command:";

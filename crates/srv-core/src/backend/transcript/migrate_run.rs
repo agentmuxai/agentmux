@@ -57,6 +57,12 @@ pub struct Summary {
     pub unproven_fragments: usize,
     /// The same fragments by why their message could not be proven.
     pub unproven_causes: std::collections::BTreeMap<&'static str, usize>,
+    /// The event and delta kinds the reduce does not reassemble, by name, each with the messages that named it. Protocol names only.
+    pub unknown_kinds: std::collections::BTreeMap<String, usize>,
+    /// The zones that still hold fragments that could not be proven (at most 10): what keeps a zone from being compact.
+    pub unsettled_zones: Vec<String>,
+    /// The zones this pass swapped (at most 10). A zone swapped in every pass has an end the next pass does not count as compact.
+    pub swapped_zones: Vec<String>,
 }
 
 /// The counts of a pass, from its reports.
@@ -80,6 +86,17 @@ pub fn summarize(reports: &[Report], dry_run: bool) -> Summary {
         s.unproven_fragments += r.stats.unproven_fragments;
         for (why, n) in &r.stats.unproven_by_cause {
             *s.unproven_causes.entry(why).or_default() += n;
+        }
+        for (kind, n) in &r.stats.unknown_kinds {
+            if s.unknown_kinds.len() < 32 || s.unknown_kinds.contains_key(kind) {
+                *s.unknown_kinds.entry(kind.clone()).or_default() += n;
+            }
+        }
+        if r.stats.unproven_fragments > 0 && s.unsettled_zones.len() < 10 {
+            s.unsettled_zones.push(r.zone.clone());
+        }
+        if matches!(r.outcome, Outcome::Swapped { .. }) && s.swapped_zones.len() < 10 {
+            s.swapped_zones.push(r.zone.clone());
         }
     }
     s

@@ -27,6 +27,12 @@ describe("isPinned", () => {
         expect(isPinned(ws, "b")).toBe(false);
         expect(isPinned(undefined, "a")).toBe(false);
     });
+
+    it("counts another tab of a pinned pane's stack, which has no pin of its own", () => {
+        const ws = { pins: [pin("a", "top", 0.2)] };
+        expect(isPinned(ws, "b", ["a", "b"])).toBe(true);
+        expect(isPinned(ws, "c", ["a", "b"])).toBe(false);
+    });
 });
 
 describe("nearestEdge", () => {

@@ -22,7 +22,8 @@ import { openPaneModal, paneRequests, type PaneRequestHandle, type PaneRequestPr
 import { VaultEntryForm } from "@/app/view/vault/vault-entry-form";
 import { vaultKind } from "@/app/view/vault/vault-kinds";
 import { declineRequest, denyAllFrom, followVault, pendingFrom, refreshVaultRequests, vaultAvailable, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
-import { CLIP, clip, Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
+import { CLIP, clip } from "@/app/view/vault/vault-clip";
+import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import "./vault-request-card.scss";
@@ -57,7 +58,7 @@ export function VaultUseCard(props: { use: UseRequest } & PaneRequestProps): JSX
             <h3 class="vault-request-card-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h3>
-            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} focus={false} />
+            <UseQuestion use={props.use} answer={answer} Body={CardBody} Actions={CardActions} />
             <DenyAll agent={props.use.agent} />
         </section>
     );

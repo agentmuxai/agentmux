@@ -12,7 +12,7 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { createAgentNames } from "./vault-agent-names";
 import { COMMAND_GRANT, commandGrantLabel, isSiteGrant, SETTING_GRANT, settingGrantLabel, SIGNIN_GRANT, signinGrantLabel } from "./vault-grant-labels";
 import { EntryShares } from "./vault-share";
-import { siteOf } from "./vault-use-question";
+import { siteOf } from "./vault-clip";
 
 /** One kind of grant: a line of names, each with its revoke button. */
 function GrantList(props: { grants: string[]; label: string; lead: string; name: (g: string) => string; stop: (g: string) => string; revoke: (g: string) => void }): JSX.Element {

@@ -5,8 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 
 // The setting the skid follows, as the Settings pane would set it (undefined = unset).
-const skidSetting = vi.hoisted(() => ({ value: undefined as unknown }));
-vi.mock("@/app/store/global", () => ({ getSettingsKeyAtom: () => () => skidSetting.value }));
+const skidSetting = vi.hoisted(() => ({ value: undefined as unknown, reads: 0 }));
+vi.mock("@/app/store/global", () => ({
+    getSettingsKeyAtom: () => () => {
+        skidSetting.reads++;
+        return skidSetting.value;
+    },
+}));
 import {
     SKID_FLASH_MS,
     SKID_GESTURE_IDLE_MS,
@@ -87,6 +92,7 @@ const fitting: Geo = { scrollTop: 0, clientHeight: 200, scrollHeight: 200 };
 
 afterEach(() => {
     skidSetting.value = undefined;
+    skidSetting.reads = 0;
     document.body.innerHTML = "";
     vi.useRealTimers();
 });
@@ -106,7 +112,7 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1120);
     });
 
-    it("follows agent:previewskidnotches, read at each wheel so a change needs no reopening", () => {
+    it("follows agent:previewskidnotches, read when a gesture begins so a change needs no reopening", () => {
         skidSetting.value = 4;
         const s = setup(midway);
         s.toEdge(120);
@@ -119,6 +125,39 @@ describe("attachScrollHandoff", () => {
         s.toEdge(120);
         expect(s.wheel(s.box, 120)).toBe(false);
         expect(s.wheel(s.box, 120)).toBe(true);
+    });
+
+    it("a change of the setting in the middle of a gesture waits for the next gesture", () => {
+        const s = setup(midway);
+        s.toEdge(120);
+        skidSetting.value = 4; // changed while the wheel is turning
+        expect(s.wheel(s.box, 120)).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true); // still the two it began with
+        // The wheel rests, then scrolls the box to its edge again: a new gesture, with the new value.
+        s.geo.scrollTop = 200;
+        expect(s.wheel(s.box, 120, { at: 5000 })).toBe(false);
+        s.geo.scrollTop = 300;
+        for (let i = 0; i < 4; i++) expect(s.wheel(s.box, 120)).toBe(false);
+        expect(s.wheel(s.box, 120)).toBe(true);
+    });
+
+    it("reads the setting once for a gesture, however many events it has, and again after a pause", () => {
+        const s = setup(midway);
+        const before = skidSetting.reads;
+        for (let i = 0; i < 10; i++) s.wheel(s.box, 12, { notch: false });
+        expect(skidSetting.reads - before).toBe(1);
+        s.wheel(s.box, 12, { notch: false, at: 5000 });
+        expect(skidSetting.reads - before).toBe(2);
+    });
+
+    it("reads the setting again when the wheel comes over another box", () => {
+        const s = setup(midway, midway);
+        const before = skidSetting.reads;
+        s.wheel(s.boxes[0], 12, { notch: false });
+        s.wheel(s.boxes[1], 12, { notch: false });
+        s.wheel(s.boxes[1], 12, { notch: false });
+        expect(skidSetting.reads - before).toBe(2);
     });
 
     it("0 means no skid: the first notch at the edge goes to the pane, with no edge line", () => {
@@ -237,6 +276,36 @@ describe("attachScrollHandoff", () => {
         s.toEdge(-120); // scrolled up to its top by the wheel: now the top holds it
         s.skid(s.box, -120);
         expect(s.pane()).toBe(1240);
+    });
+
+    it("a box a hair short of its bottom is at its bottom: a fractional layout leaves one pixel of slack", () => {
+        // 299.5 and 299 of 300 are the bottom; 298.5 still has room.
+        for (const scrollTop of [299.5, 299]) {
+            const s = setup({ scrollTop, clientHeight: 200, scrollHeight: 500 });
+            expect(s.wheel(s.box, 120)).toBe(true);
+            expect(s.pane()).toBe(1120);
+        }
+        const room = setup({ scrollTop: 298.5, clientHeight: 200, scrollHeight: 500 });
+        expect(room.wheel(room.box, 120)).toBe(false);
+        expect(room.pane()).toBe(1000);
+    });
+
+    it("the top has no slack: any distance from it is room to scroll up", () => {
+        const s = setup({ scrollTop: 0.5, clientHeight: 200, scrollHeight: 500 });
+        expect(s.wheel(s.box, -120)).toBe(false);
+        expect(s.pane()).toBe(1000);
+    });
+
+    it("a box whose content is one pixel more than fits is a box that fits: it cancels what it absorbs", () => {
+        for (const scrollHeight of [201, 202]) {
+            const s = setup(midway);
+            s.toEdge(120);
+            s.geo.scrollHeight = scrollHeight;
+            s.geo.scrollTop = scrollHeight - 200;
+            // One pixel over: nothing for `contain` to act on, so the absorbed notch is cancelled. Two over: left to it.
+            expect(s.wheel(s.box, 120)).toBe(scrollHeight === 201);
+            expect(s.pane()).toBe(1000);
+        }
     });
 
     it("a box that shrinks to fit after the wheel scrolled it cancels the absorbed notches itself", () => {

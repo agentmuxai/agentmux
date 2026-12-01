@@ -461,7 +461,7 @@ async fn redock_stack_member(
 /// (`LayoutStackPush`, which also checks the block now lives in this tab),
 /// then a queued `stackpush` so the window showing that tab adds the pill.
 /// Same backend-then-frontend shape as `pane.moveTab`.
-async fn redock_as_tab(
+pub(super) async fn redock_as_tab(
     state: &AppState,
     target_tab_id: &str,
     block_id: &str,

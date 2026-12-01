@@ -6,12 +6,19 @@
 import { describe, expect, it } from "vitest";
 
 import {
+    buildRows,
     computeBalancedLeftKeys,
     computeComposerRows,
     computeStatsInline,
+    edgeOrderer,
+    fallbackLayout,
+    measuredLayout,
     orderKeysForEdgePriority,
+    rowCountFor,
     rowsCost,
+    visibleSlots,
     type ComposerRow,
+    type LayoutSlot,
 } from "./composer-row-layout";
 
 /**
@@ -780,5 +787,74 @@ describe("rowsCost", () => {
 
     it("is the row count when the strip has no width yet", () => {
         expect(rowsCost([{ left: ["ctx"], right: [] }], widths, 8, 0)).toBe(1);
+    });
+});
+
+describe("the strip's layout from its slots", () => {
+    const slot = (key: string, side: "left" | "right", interactive = false): LayoutSlot => ({ key, side, interactive });
+    const same = (r: ComposerRow): ComposerRow => r;
+    const keysOf = (rows: ComposerRow[]) => rows.flatMap((r) => [...r.left, ...r.right]);
+
+    it("shows one row by each slot's own side until it can measure", () => {
+        const list = [slot("runtime", "left"), slot("auth", "right"), slot("ctx", "right")];
+        expect(fallbackLayout(list, same)).toEqual({ rows: [{ left: ["runtime"], right: ["auth", "ctx"] }], statsInline: true });
+    });
+
+    it("moves the first right slot to the left when nothing is on the left", () => {
+        const list = [slot("auth", "right"), slot("ctx", "right")];
+        expect(fallbackLayout(list, same)).toEqual({ rows: [{ left: ["auth"], right: ["ctx"] }], statsInline: true });
+    });
+
+    it("counts a slot that measures nothing as taking no room, except Shell", () => {
+        const list = [slot("runtime", "left"), slot("auth", "right"), slot("hostShell", "right")];
+        expect(visibleSlots(list, { runtime: 40, auth: 0, hostShell: 0 }).map((s) => s.key)).toEqual(["runtime", "hostShell"]);
+    });
+
+    it("keeps the readout directly before the context reading, as one unit", () => {
+        const list = [slot("runtime", "left"), slot("stats", "right"), slot("ctx", "right")];
+        const widths = { runtime: 60, stats: 50, ctx: 50 };
+        for (const width of [1000, 130, 90]) {
+            for (const row of buildRows(list, widths, width, 8)) {
+                for (const side of [row.left, row.right]) {
+                    if (side.includes("ctx")) expect(side[side.indexOf("ctx") - 1]).toBe("stats");
+                    else expect(side).not.toContain("stats");
+                }
+            }
+        }
+        // With no context reading the readout is a unit of its own.
+        expect(keysOf(buildRows([list[0], list[1]], widths, 1000, 8)).sort()).toEqual(["runtime", "stats"]);
+    });
+
+    it("puts a slot the strip hides back on the last row, on its own side, after the rows are decided", () => {
+        const list = [slot("runtime", "left"), slot("auth", "left"), slot("ctx", "right")];
+        const widths = { runtime: 60, auth: 0, ctx: 50 };
+        const withShed = measuredLayout(list, widths, 1000, 0, 8, same);
+        const without = measuredLayout([list[0], list[2]], { runtime: 60, ctx: 50 }, 1000, 0, 8, same);
+        expect(withShed.rows.length).toBe(without.rows.length);
+        expect(withShed.rows.at(-1)!.left).toEqual([...without.rows.at(-1)!.left, "auth"]);
+        expect(withShed.rows.at(-1)!.right).toEqual(without.rows.at(-1)!.right);
+    });
+
+    it("keeps the readout on the row's line only while slots and readout fit together", () => {
+        const list = [slot("runtime", "left"), slot("ctx", "right")];
+        const widths = { runtime: 60, ctx: 50 };
+        expect(measuredLayout(list, widths, 400, 100, 8, same).statsInline).toBe(true);
+        expect(measuredLayout(list, widths, 200, 100, 8, same).statsInline).toBe(false);
+    });
+
+    it("orders a row for its edges without changing which slots are on which side", () => {
+        const list = [slot("runtime", "left", true), slot("auth", "left"), slot("ctx", "right"), slot("hostShell", "right", true)];
+        const ordered = edgeOrderer(list)({ left: ["auth", "runtime"], right: ["hostShell", "ctx"] });
+        expect([...ordered.left].sort()).toEqual(["auth", "runtime"]);
+        expect([...ordered.right].sort()).toEqual(["ctx", "hostShell"]);
+        expect(ordered.left[0]).toBe("runtime");
+        expect(ordered.right.at(-1)).toBe("hostShell");
+    });
+
+    it("costs a layout by its rows", () => {
+        const list = [slot("runtime", "left"), slot("ctx", "right")];
+        const widths = { runtime: 60, ctx: 50 };
+        expect(rowCountFor(list, widths, 1000, 8)).toBe(1);
+        expect(rowCountFor(list, widths, 80, 8)).toBeGreaterThan(1);
     });
 });

@@ -8,11 +8,10 @@
 
 import { createEffect, createSignal, Show, type JSX } from "solid-js";
 
-import { Field, Pill, Select, TextInput } from "@/app/element/ui";
+import { Field, Pill, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { CARD_BRANDS, cardBrand, cardCvcLength, cardDigits, cardGroup, cardLuhn, expiryYears } from "./vault-card";
-
-const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
+import { CARD_BRANDS, cardBrand, cardCvcLength, cardDigits, cardGroup, cardLuhn } from "./vault-card";
+import { ExpirySelects } from "./vault-expiry";
 
 /** The text the answer carries for what was typed: nothing until there is a number, which the card needs. */
 export function cardAnswerText(card: { number: string; month: string; year: string; cvc: string; name: string; zip: string }): string {
@@ -31,19 +30,13 @@ function CardExpiry(props: { month: string; year: string; busy: boolean; onMonth
     return (
         <Field label={t("vault.useCard.expiry")} layout="stacked">
             <div class="vault-part vault-card-expiry">
-                <Select
-                    ariaLabel={t("vault.useCard.expiryMonth")}
-                    value={props.month}
+                <ExpirySelects
+                    month={props.month}
+                    year={props.year}
                     disabled={props.busy}
-                    onChange={props.onMonth}
-                    options={[{ value: "", label: t("vault.useCard.month") }, ...MONTHS.map((m) => ({ value: m, label: m }))]}
-                />
-                <Select
-                    ariaLabel={t("vault.useCard.expiryYear")}
-                    value={props.year}
-                    disabled={props.busy}
-                    onChange={props.onYear}
-                    options={[{ value: "", label: t("vault.useCard.year") }, ...expiryYears().map((y) => ({ value: String(y), label: String(y) }))]}
+                    words={{ month: t("vault.useCard.month"), year: t("vault.useCard.year"), monthName: t("vault.useCard.expiryMonth"), yearName: t("vault.useCard.expiryYear") }}
+                    onMonth={props.onMonth}
+                    onYear={props.onYear}
                 />
             </div>
         </Field>
@@ -58,7 +51,6 @@ export function CardTyped(props: {
     busy: boolean;
     /** The answer was sent: what was typed is cleared from the boxes, whether or not the question leaves at once. */
     answered: boolean;
-    focus: boolean;
     save: boolean;
     onSave: (on: boolean) => void;
     onText: (text: string) => void;
@@ -97,7 +89,6 @@ export function CardTyped(props: {
                         inputmode="numeric"
                         autocomplete="off"
                         spellcheck={false}
-                        autofocus={props.focus}
                         value={number()}
                         onInput={(e) => setNumber(cardGroup(e.currentTarget.value))}
                         disabled={props.busy}
