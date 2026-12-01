@@ -157,6 +157,12 @@ interface DrawerState {
     moveToBoard: (b: KanbanBoardInfo) => Promise<void>;
 }
 
+/** The stage set of the board a task is on, the default one when the board isn't known. */
+function stagesOfTaskBoard(task: KanbanTask, boards: KanbanBoardInfo[] | undefined): KanbanStage[] {
+    const { board, board_id: boardId } = task.card;
+    return stagesOfBoard(boards?.find((b) => b.slug === board || b.id === boardId));
+}
+
 function createDrawerState(props: DrawerProps): DrawerState {
     const t = () => props.task;
     // Re-read the history whenever the task changes on the board. A signal filled by the fetch, never a
@@ -184,10 +190,7 @@ function createDrawerState(props: DrawerProps): DrawerState {
         const d = fetched();
         return d && d.task.id === t().id ? d : null;
     };
-    const stages = () => {
-        const board = t().card.board;
-        return stagesOfBoard(props.boards?.find((b) => b.slug === board || b.id === t().card.board_id));
-    };
+    const stages = () => stagesOfTaskBoard(t(), props.boards);
     const [text, setText] = createSignal("");
     const [startOn, setStartOn] = createSignal("");
     const [busy, setBusy] = createSignal(false);
