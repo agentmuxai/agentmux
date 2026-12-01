@@ -457,7 +457,7 @@ pub(super) async fn open_agent_inner(
     steps::start_controller(state, provider, &tab_id, &block_id, headless)?;
 
     // 10. Broadcast block + tab + layout updates to frontend
-    steps::broadcast_open_updates(state, &block_id, &tab_id);
+    super::open_updates::broadcast_block_in_tab(state, &block_id, &tab_id);
 
     let status = steps::launch_status(&block_id);
     Ok(AgentOpenResult {

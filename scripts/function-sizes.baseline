@@ -27,8 +27,7 @@
 293 crates/cef/src/browser_panes/clip.rs::BrowserPaneManager::set_pane_overlay_clip_hwnd
 115 crates/cef/src/browser_panes/clip.rs::SetPaneOverlayClipViewsTask::Task::execute
 143 crates/cef/src/browser_panes/mod.rs::BrowserPaneManager::create
-417 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
-246 crates/cef/src/client/error_catalog.rs::describe
+264 crates/cef/src/client/crash_recovery.rs::AgentMuxHandler::on_render_process_terminated
 139 crates/cef/src/client/handlers.rs::AgentMuxPanePermissionHandler::PermissionHandler::on_request_media_access_permission
 562 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_after_created
 104 crates/cef/src/client/lifecycle.rs::AgentMuxHandler::on_before_browse

@@ -109,7 +109,7 @@ pub(super) async fn open_pane_floating(
             .ok_or_else(|| format!("pane.open: floating: tab {source_tab_id} not in reducer state"))?
     };
 
-    let block_id = create_floater_block(state, mstore, &source_tab_id, &meta).await?;
+    let block_id = create_floater_block(state, &source_tab_id, &meta).await?;
     let (new_ws_id, new_tab_id) = tear_off_into_floater(state, &block_id, &source_tab_id, &source_ws_id).await?;
 
     // Make the moved block the new tab's single root node so it renders.
@@ -121,7 +121,7 @@ pub(super) async fn open_pane_floating(
             "pane.open: floating: layout setup failed: {e} (block moved but layout malformed)"
         );
     }
-    broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
+    super::open_updates::broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
 
     // Ask the source window's frontend to open the floating OS window — scoped
     // to that window (mirrors the window-scoped `userinput` event) so exactly
@@ -155,38 +155,10 @@ async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> 
 /// mstore Block so the editor renders with its file + tree state. We skip
 /// layout placement, so the block never renders docked before the saga
 /// moves it into the floating workspace (no flash).
-async fn create_floater_block(state: &AppState, mstore: &Store, source_tab_id: &str, meta: &MetaMapType) -> Result<String, String> {
-    use agentmux_common::ipc::{Command, Event};
+async fn create_floater_block(state: &AppState, source_tab_id: &str, meta: &MetaMapType) -> Result<String, String> {
     let meta_val = serde_json::to_value(meta)
         .map_err(|e| format!("pane.open: floating: meta serialize: {e}"))?;
-    let create_events = crate::server::service::dispatch_to_reducer(
-        state,
-        Command::CreateBlock {
-            tab_id: source_tab_id.to_string(),
-            meta: meta_val,
-        },
-    )
-    .await;
-    if let Some(msg) = create_events.iter().find_map(|e| match e {
-        Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("pane.open: floating: CreateBlock: {msg}"));
-    }
-    let block_id = create_events
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| "pane.open: floating: CreateBlock emitted no BlockCreated".to_string())?;
-    for ev in &create_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, mstore) {
-            tracing::warn!("pane.open: floating: CreateBlock mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &create_events);
-    Ok(block_id)
+    crate::server::service::create_block_in_tab(state, source_tab_id, meta_val, "pane.open: floating").await
 }
 
 /// Tear the block off into a fresh floating workspace + tab (reuses the
@@ -206,47 +178,6 @@ async fn tear_off_into_floater(state: &AppState, block_id: &str, source_tab_id: 
         return Err("pane.open: floating: tear_off_block returned empty ids".to_string());
     }
     Ok((new_ws_id, new_tab_id))
-}
-
-/// Broadcast the new workspace + layout + tab + block so any frontend syncs
-/// its MuxObj cache (mirrors the docked path + the tear-off DnD handler).
-fn broadcast_new_floater(mstore: &Store, event_bus: &crate::backend::eventbus::EventBus, new_ws_id: &str, new_tab_id: &str, block_id: &str) {
-    let mut updates: Vec<obj::MuxObjUpdate> = Vec::new();
-    if let Ok(ws) = mstore.must_get::<Workspace>(new_ws_id) {
-        updates.push(obj::MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: "workspace".into(),
-            oid: new_ws_id.to_string(),
-            obj: Some(obj::mux_obj_to_value(&ws)),
-        });
-    }
-    if let Ok(t) = mstore.must_get::<Tab>(new_tab_id) {
-        if let Ok(layout) = mstore.must_get::<obj::LayoutState>(&t.layoutstate) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "layout".into(),
-                oid: t.layoutstate.clone(),
-                obj: Some(obj::mux_obj_to_value(&layout)),
-            });
-        }
-        updates.push(obj::MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: "tab".into(),
-            oid: new_tab_id.to_string(),
-            obj: Some(obj::mux_obj_to_value(&t)),
-        });
-    }
-    if let Ok(b) = mstore.must_get::<Block>(block_id) {
-        updates.push(obj::MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: "block".into(),
-            oid: block_id.to_string(),
-            obj: Some(obj::mux_obj_to_value(&b)),
-        });
-    }
-    // One batched frame so the renderer applies all of them in a single
-    // reactive flush — see EventBus::broadcast_mux_obj_updates.
-    event_bus.broadcast_mux_obj_updates(&updates);
 }
 
 /// Tell the source window to open the floater. For an agent's open the event carries what it asked for, and
