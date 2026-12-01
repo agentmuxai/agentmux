@@ -175,6 +175,20 @@ async fn drag(cdp: &mut CdpSession, from: (f64, f64), to: (f64, f64)) -> Result<
     moved.and(released)
 }
 
+/// Is the canvas `backend` what the mouse would reach at `at` (a dialog, a sticky bar or anything else over it would take
+/// the click, which the person approved for the canvas)?
+async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> Result<(), String> {
+    let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
+    let hit = cdp
+        .call("DOM.getNodeForLocation", json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }))
+        .await
+        .map_err(|e| format!("what is at that point of the pane could not be found: {e}"))?;
+    if hit.get("backendNodeId").and_then(Value::as_i64) == Some(backend) {
+        return Ok(());
+    }
+    Err("something else covers that point of the canvas (a dialog or a bar over it), so nothing was done: close it or scroll the page, then ask again".to_string())
+}
+
 /// The click or the drag, the canvas scrolled into view and the points taken from where it is now.
 async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<(), String> {
     let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend })).await;
@@ -193,11 +207,17 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
     match g {
         Gesture::Click(p) => {
             let v = at(p)?;
+            reaches_canvas(cdp, backend, v).await?;
             mouse(cdp, "mouseMoved", v, false).await?;
             mouse(cdp, "mousePressed", v, true).await?;
             mouse(cdp, "mouseReleased", v, false).await
         }
-        Gesture::Drag(a, b) => drag(cdp, at(a)?, at(b)?).await,
+        Gesture::Drag(a, b) => {
+            let (from, to) = (at(a)?, at(b)?);
+            reaches_canvas(cdp, backend, from).await?;
+            reaches_canvas(cdp, backend, to).await?;
+            drag(cdp, from, to).await
+        }
     }
 }
 
@@ -218,6 +238,12 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
         fits_capture((seen.region.x, seen.region.y, shown.0, shown.1), scroll, client.0)?;
         let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
         let card = super::page_clip::capture(state, cdp, &shot).await?;
+        // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
+        // resizes with the viewport) is not the one the person would approve.
+        let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
+        if then.drawn != drawn || (then.region.width, then.region.height) != shown {
+            return Err("the canvas changed while it was being captured for the person (it resizes with the pane), so nothing was asked: ask again".to_string());
+        }
         return Ok((json!({ "needs_approval": ask }), Some(card), None));
     }
     if !req.approved_as.as_ref().is_some_and(|a| same_ask(a, &ask)) {
