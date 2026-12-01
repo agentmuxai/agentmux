@@ -63,6 +63,8 @@ mod zoom_tool;
 
 #[cfg(test)]
 mod test_stub;
+#[cfg(test)]
+mod srv_calls_tests;
 
 /// What every handler may need from the MCP process.
 #[derive(Clone, Copy)]
