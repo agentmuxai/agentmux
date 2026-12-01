@@ -340,6 +340,19 @@
         text-overflow: ellipsis;
     }
 
+    // The computer's name and where a moved agent went: a name can be up to 63 characters, so it is cut with an ellipsis
+    // inside the tile like the seat badge, never past its edge; the full name is in the tag's detail.
+    .agent-computer-tag,
+    .agent-moved-tag {
+        flex-shrink: 0;
+        align-self: center;
+        display: block;
+        max-width: min(100%, 18em);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
     .agent-recent-sessions-preview {
         font-size: var(--text-base);
         color: var(--secondary-text-color);

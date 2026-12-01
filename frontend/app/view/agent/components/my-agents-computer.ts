@@ -34,7 +34,8 @@ export function handoverLabel(h: HandoverSummary): string {
     return t("agentCard.handedOver");
 }
 
-/** The tooltip on the label: what it means for the agent here. */
+/** The tooltip on the label: the label whole, and what it means for the agent here. */
 export function handoverDetail(h: HandoverSummary): string {
-    return h.state === MOVED ? t("agentCard.movedDetail") : t("agentCard.handedOverDetail");
+    // The label first, whole: the tag cuts a long computer name with an ellipsis.
+    return `${handoverLabel(h)}. ${h.state === MOVED ? t("agentCard.movedDetail") : t("agentCard.handedOverDetail")}`;
 }

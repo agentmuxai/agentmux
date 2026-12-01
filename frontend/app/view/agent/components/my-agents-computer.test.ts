@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { computerChipName, handoverLabel, hasOtherComputer } from "./my-agents-computer";
+import { computerChipName, handoverDetail, handoverLabel, hasOtherComputer } from "./my-agents-computer";
 
 const peer = (hostname: string) => ({ hostname });
 
@@ -32,5 +32,9 @@ describe("what a tile says of an agent that went elsewhere", () => {
     it("says a hand-over to a file is a file, and to a computer is that computer", () => {
         expect(handoverLabel({ state: "handed_over", to: "a file", at_ms })).toBe("Handed over (saved to a file)");
         expect(handoverLabel({ state: "handed_over", to: "charlie", at_ms })).toBe("Handed over to charlie");
+    });
+    it("repeats the whole label in the tooltip, for a name the tag has cut", () => {
+        const long = "a-very-long-computer-name-that-the-tag-will-cut-with-an-ellipsis";
+        expect(handoverDetail({ state: "moved", to: long, at_ms })).toContain(`Moved to ${long}`);
     });
 });
