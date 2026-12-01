@@ -9,7 +9,7 @@ import { createSignal, type JSX } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const [data, setData] = createSignal<any>(null);
-const h = vi.hoisted(() => ({ opts: null as any, stop: vi.fn() }));
+const h = vi.hoisted(() => ({ opts: null as any, stop: vi.fn(), notify: vi.fn() }));
 
 vi.mock("@/app/store/domain-store", () => ({
     createDomainStore: (opts: any) => {
@@ -24,6 +24,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/global", () => ({ pushNotification: (n: unknown) => h.notify(n) }));
 vi.mock("@/app/element/anchored-popover", () => ({
     AnchoredPopover: (p: { class?: string; role?: JSX.HTMLAttributes<HTMLDivElement>["role"]; children?: JSX.Element }) => (
         <div class={p.class} role={p.role}>
@@ -91,6 +92,16 @@ describe("ViewingStatus", () => {
         expect(panel.textContent).toContain("it stays paired");
         fireEvent.click(screen.getByLabelText("Stop Studio Mac viewing"));
         await waitFor(() => expect(h.stop).toHaveBeenCalledWith({ device_id: "c1", resume: false }));
+    });
+
+    it("tells this window when a device starts watching after it loaded, not about one already there", () => {
+        h.notify.mockReset();
+        watching([row("c1", "Studio Mac", "computer", "loap")]);
+        render(() => <ViewingStatus />);
+        expect(h.notify).not.toHaveBeenCalled();
+        watching([row("c1", "Studio Mac", "computer", "loap"), row("p1", "Pixel 9", "phone", "korp")]);
+        expect(h.notify).toHaveBeenCalledTimes(1);
+        expect(h.notify.mock.calls[0][0].title).toBe("Pixel 9 is watching agents here");
     });
 
     it("says when Stop viewing failed", async () => {

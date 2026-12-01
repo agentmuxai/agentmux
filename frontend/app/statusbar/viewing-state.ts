@@ -23,7 +23,8 @@ export interface Viewer {
     device_kind: string;
     /** When its first open feed here opened (unix ms). */
     since_ms: number;
-    agents: { agent: string; since_ms: number; driving: boolean }[];
+    /** `block_id`: the agent's pane here, when srv still has the agent registered. */
+    agents: { agent: string; block_id?: string; since_ms: number; driving: boolean }[];
     driving: boolean;
 }
 
@@ -53,7 +54,7 @@ export function viewersOf(result: ViewerWatchingResult | null, srvNowMs: number)
             known.since_ms = Math.min(known.since_ms, w.since_ms);
             known.driving ||= driving;
         } else {
-            viewer.agents.push({ agent: w.agent, since_ms: w.since_ms, driving });
+            viewer.agents.push({ agent: w.agent, block_id: w.block_id, since_ms: w.since_ms, driving });
         }
         viewer.since_ms = Math.min(viewer.since_ms, w.since_ms);
         viewer.driving ||= driving;
@@ -61,6 +62,14 @@ export function viewersOf(result: ViewerWatchingResult | null, srvNowMs: number)
     const viewers = [...byDevice.values()];
     for (const v of viewers) v.agents.sort((a, b) => a.since_ms - b.since_ms || a.agent.localeCompare(b.agent));
     return viewers.sort((a, b) => a.since_ms - b.since_ms || a.device_name.localeCompare(b.device_name));
+}
+
+/** Who watches the agent of the pane `blockId`, each device once, and whether it drives that agent. */
+export function viewersOfPane(viewers: Viewer[], blockId: string): { device_id: string; device_name: string; device_kind: string; driving: boolean }[] {
+    return viewers.flatMap((v) => {
+        const here = v.agents.find((a) => a.block_id === blockId);
+        return here ? [{ device_id: v.device_id, device_name: v.device_name, device_kind: v.device_kind, driving: here.driving }] : [];
+    });
 }
 
 const store = createDomainStore<Loaded | null>({
@@ -100,5 +109,5 @@ export function createViewing() {
         }
     };
 
-    return { viewers, stopping, error, stop };
+    return { viewers, loaded: () => store.data() !== null, stopping, error, stop };
 }

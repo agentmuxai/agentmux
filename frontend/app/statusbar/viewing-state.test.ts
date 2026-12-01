@@ -10,7 +10,7 @@ vi.mock("@/app/store/domain-store", () => ({ createDomainStore: () => ({}) }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
-import { DRIVING_MS, viewersOf } from "./viewing-state";
+import { DRIVING_MS, viewersOf, viewersOfPane } from "./viewing-state";
 
 const NOW = 1_800_000_000_000;
 const w = (device_id: string, agent: string, since_ms: number, last_sent_ms?: number) => ({
@@ -46,6 +46,27 @@ describe("viewersOf", () => {
     it("shows an agent watched in two panes of one device once", () => {
         const [viewer] = viewersOf({ watching: [w("c1", "loap", NOW - 10), w("c1", "loap", NOW - 20, NOW - 5)], now_ms: NOW }, NOW);
         expect(viewer.agents).toEqual([{ agent: "loap", since_ms: NOW - 20, driving: true }]);
+    });
+
+    it("finds who watches one pane's agent, by the agent's pane, and whether each drives it", () => {
+        const viewers = viewersOf(
+            {
+                watching: [
+                    { ...w("c1", "loap", NOW - 10, NOW - 5), block_id: "b-loap" },
+                    { ...w("c1", "korp", NOW - 20), block_id: "b-korp" },
+                    { ...w("p1", "loap", NOW - 30), block_id: "b-loap" },
+                    w("p1", "gone", NOW - 40),
+                ],
+                now_ms: NOW,
+            },
+            NOW
+        );
+        expect(viewersOfPane(viewers, "b-loap")).toEqual([
+            { device_id: "p1", device_name: "Pixel 9", device_kind: "phone", driving: false },
+            { device_id: "c1", device_name: "Studio Mac", device_kind: "computer", driving: true },
+        ]);
+        expect(viewersOfPane(viewers, "b-korp").map((v) => [v.device_name, v.driving])).toEqual([["Studio Mac", false]]);
+        expect(viewersOfPane(viewers, "b-none")).toEqual([]);
     });
 
     it("drives for two minutes after the last send, by srv's clock", () => {
