@@ -241,7 +241,7 @@ pub struct LanListenerSupervisor {
     /// Last value passed to `apply`, so the periodic sweep knows which way it
     /// should be converging.
     enabled: std::sync::atomic::AtomicBool,
-    /// False once `forbid_lan` ran (headless): `apply(true)` is then ignored.
+    /// False once `forbid_lan` ran: `apply(true)` is then ignored.
     lan_allowed: std::sync::atomic::AtomicBool,
     /// The mDNS controller, so advertising can be gated on actually being
     /// reachable. Optional only because the two are constructed separately;
@@ -303,10 +303,8 @@ impl LanListenerSupervisor {
         self.viewer_active.lock().map(|a| !a.is_empty()).unwrap_or(false)
     }
 
-    /// Never listen on the LAN in this process, whatever the setting says —
-    /// headless srv is loopback-only by contract (SPEC_SRV_HEADLESS_MODE §2),
-    /// and a channel's saved `network:lan_discovery` must not quietly widen it
-    /// (Codex P1 on #3893). One-way: nothing turns it back on.
+    /// Never listen on the LAN in this process, whatever the setting says. One-way: nothing turns it back on.
+    /// No production start calls it: a headless server follows `network:lan_discovery` as the desktop does.
     pub fn forbid_lan(&self) {
         self.lan_allowed.store(false, std::sync::atomic::Ordering::SeqCst);
         self.apply(false);

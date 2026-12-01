@@ -137,6 +137,19 @@ describe("the attention banner", () => {
         }
     });
 
+    it("shows the canvas of a click or drag in it, with its point marked, only as a JPEG data URL", () => {
+        const jpeg = "data:image/jpeg;base64,/9j/4AAQ";
+        const v = mount({ attention: att({ kind: "approval", agent: "Korp", what: "Click at (412, 188) in a canvas", why: "it always asks", image: jpeg }) });
+        const img = v.container.querySelector("img.browser-attention-picture") as HTMLImageElement;
+        expect(img.getAttribute("src")).toBe(jpeg);
+        expect(img.getAttribute("alt")).toContain("canvas");
+        // An address a page could name is not a picture of ours.
+        for (const image of ["https://evil.example/x.png", "data:image/svg+xml;base64,PHN2Zz4=", "javascript:alert(1)"]) {
+            const w = mount({ attention: att({ kind: "approval", agent: "Korp", what: "Click at (1, 2) in a canvas", image }) });
+            expect(w.container.querySelector("img.browser-attention-picture")).toBeNull();
+        }
+    });
+
     it("sends the answer each button stands for", () => {
         const v = mount({ attention: att({ kind: "bypass", agent: "Korp", origins: ["https://a.example"], minutes: 60 }) });
         const buttons = [...v.container.querySelectorAll(".browser-attention-actions button")];

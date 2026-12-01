@@ -1249,6 +1249,38 @@
     background: var(--hover-bg-color);
 }
 
+// "Move N agents to…" (swarm-move-panel.tsx): the result panel's frame with its own body.
+.swarm-move-panel {
+    // In the toolbar's flex row: a row of its own.
+    flex: 1 1 100%;
+}
+
+.swarm-move-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 10px 8px;
+    font-size: var(--text-sm);
+}
+
+.swarm-move-note {
+    margin: 0;
+    color: var(--secondary-text-color);
+}
+
+// While a move is out, above the rows: the frame has no body to pad it.
+.swarm-move-run-note {
+    padding: 0 10px 4px;
+    font-size: var(--text-sm);
+}
+
+.swarm-move-computers,
+.swarm-move-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
 .swarm-fleet-result-header {
     display: flex;
     align-items: center;

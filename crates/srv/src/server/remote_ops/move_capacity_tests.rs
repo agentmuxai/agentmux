@@ -17,6 +17,38 @@ fn the_volume_that_holds_the_staging_folder_is_the_one_with_the_longest_mount_po
 }
 
 #[test]
+fn the_verbatim_prefix_windows_gives_a_resolved_path_is_dropped() {
+    assert_eq!(without_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\me")), PathBuf::from(r"C:\Users\me"));
+    assert_eq!(without_verbatim_prefix(PathBuf::from(r"\\?\UNC\host\share\x")), PathBuf::from(r"\\host\share\x"));
+    assert_eq!(without_verbatim_prefix(PathBuf::from("/home/me")), PathBuf::from("/home/me"));
+}
+
+#[test]
+fn a_staging_folder_that_does_not_exist_yet_is_measured_where_it_will_be_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = without_verbatim_prefix(dir.path().canonicalize().unwrap());
+    let later = dir.path().join("a").join("move-staging");
+    assert_eq!(resolved(&later), real.join("a").join("move-staging"), "the nearest folder that exists is resolved, the rest put back");
+    assert_eq!(resolved(dir.path()), real);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_data_directory_that_is_a_link_to_another_volume_is_measured_on_that_volume() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let link = home.path().join("data");
+    std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
+    let real = elsewhere.path().canonicalize().unwrap();
+    let staging = resolved(&link.join("move-staging"));
+    assert_eq!(staging, real.join("move-staging"));
+    // With the volumes as they would be listed: the link's own volume is small, the target's is the one that counts.
+    let volumes = vec![(PathBuf::from("/"), 1), (real.clone(), 50)];
+    assert_eq!(free_on(&staging, &volumes), Some(50));
+    assert_eq!(free_on(&link.join("move-staging"), &volumes), Some(1), "the lexical path would have read the wrong disk");
+}
+
+#[test]
 fn an_archive_needs_twice_its_size_and_two_gib_of_disk() {
     // 1 GiB archive: needs 2 + 2 = 4 GiB.
     assert!(shortfall(&caps(Some(4 * GIB), Some(8 * GIB)), GIB).is_none());

@@ -7,7 +7,7 @@
 //! The kind decides the HTTP status. The words are for the agent or person who reads them and
 //! decide nothing: a refusal may keep its `FORBIDDEN:` prefix because callers know it, not because
 //! anything reads it. Code that knows why it fails says so ([`ApiError::refused`],
-//! [`ApiError::not_found`], [`ApiError::bad_request`]).
+//! [`ApiError::not_found`], [`ApiError::bad_request`], [`ApiError::internal`]).
 //!
 //! Most of the service layer still returns a plain `String`. Such an error becomes an `ApiError`
 //! through `From<String>`, which reads the kind from the text as the routes always did
@@ -83,6 +83,13 @@ impl ApiError {
         ApiError { kind: ErrorKind::BadRequest, message: message.into() }
     }
 
+    /// The service failed. Also what a caller's mistake gets where it was answered as a fault
+    /// before errors had kinds: such a message keeps its 500 until someone decides it
+    /// (`tests/api_error_status_tests.rs` lists them).
+    pub(crate) fn internal(message: impl Into<String>) -> Self {
+        ApiError { kind: ErrorKind::Internal, message: message.into() }
+    }
+
     pub(crate) fn status(&self) -> StatusCode {
         self.kind.status()
     }
@@ -122,6 +129,7 @@ mod tests {
             (ApiError::refused("the entry was not found"), StatusCode::FORBIDDEN),
             (ApiError::not_found("FORBIDDEN: no"), StatusCode::NOT_FOUND),
             (ApiError::bad_request("database is locked"), StatusCode::BAD_REQUEST),
+            (ApiError::internal("memory.diff: version 12 not found"), StatusCode::INTERNAL_SERVER_ERROR),
             (ApiError::from("database is locked".to_string()), StatusCode::INTERNAL_SERVER_ERROR),
         ];
         for (error, status) in cases {

@@ -579,6 +579,10 @@ declare global {
         /** Approval: the form's values, secrets masked. The third is false for a value the page already
          *  had (the agent changed nothing there). */
         fields?: [string, string, boolean?][];
+        /** Approval of a click or drag in a canvas: the canvas as a small picture (a data URL), with the point
+         *  marked, its secret fields blacked out. Only srv sets it; the banner shows it only when it is a JPEG
+         *  data URL. */
+        image?: string;
         /** When the request is about one of this pane's popup windows: its address. */
         window?: string | null;
         /** Navigation: where the page tried to go, and that address's site. */

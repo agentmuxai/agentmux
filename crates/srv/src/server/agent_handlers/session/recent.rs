@@ -571,6 +571,7 @@ fn build_row(
 ) -> RecentSessionRow {
     let seat = crate::backend::agent_seat::summary_in(mstore, defs, &inst.definition_id);
     let handover = handover_of(mstore, &inst.definition_id);
+    let needs_key = crate::backend::model_gateway::pending_route::pending_of(mstore, &inst.definition_id).map(|p| p.key_label);
     RecentSessionRow {
         instance_id: inst.id,
         instance_name: inst.instance_name,
@@ -597,6 +598,7 @@ fn build_row(
         agent_type: def.map(|d| d.agent_type.clone()).unwrap_or_default(),
         seat,
         handover,
+        needs_key,
     }
 }
 

@@ -594,6 +594,11 @@ describe("where the agent runs", () => {
         const host = mountWith({}, () => undefined);
         expect(host.querySelector(".agent-computer-tag")).toBeNull();
     });
+    it("says an agent that waits for its route's key needs one, and names the key in the detail", () => {
+        const host = mountWith({ needs_key: "OpenRouter API key" }, () => "Narko");
+        expect(host.querySelector(".agent-needs-key-tag")?.textContent).toBe("Needs a key");
+        expect(mountWith({}, () => "Narko").querySelector(".agent-needs-key-tag")).toBeNull();
+    });
     it("says where a moved agent went, in place of the computer chip", () => {
         const host = mountWith({ handover: { state: "moved", to: "starpower", at_ms: 5 } }, () => "Narko");
         expect(host.querySelector(".agent-moved-tag")?.textContent).toBe("Moved to starpower");

@@ -343,7 +343,8 @@
     // The computer's name and where a moved agent went: a name can be up to 63 characters, so it is cut with an ellipsis
     // inside the tile like the seat badge, never past its edge; the full name is in the tag's detail.
     .agent-computer-tag,
-    .agent-moved-tag {
+    .agent-moved-tag,
+    .agent-needs-key-tag {
         flex-shrink: 0;
         align-self: center;
         display: block;

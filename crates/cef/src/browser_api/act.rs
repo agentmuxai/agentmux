@@ -108,6 +108,9 @@ pub struct ActReq {
     /// form still looks the same; the page could have changed it meanwhile.
     #[serde(default)]
     pub approved_as: Option<Value>,
+    /// A click or a drag in a canvas (`ref` is the canvas): where, in the canvas's own pixels.
+    #[serde(default)]
+    pub point: Option<super::canvas_act::Point>,
 }
 
 #[derive(Debug, Serialize)]
@@ -118,6 +121,9 @@ pub struct ActData {
     /// from the one the agent last read (`changed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page: Option<Value>,
+    /// A picture of the canvas a click or drag in it is asked about, for srv to mark and show the person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<super::types::ScreenshotData>,
 }
 
 /// Where the page is after an action, so the agent needs no snapshot to learn
@@ -920,6 +926,9 @@ pub async fn act_route(
             return fail(e);
         }
     }
+    if let Some(done) = super::canvas_act::route(&state, &mut cdp, &table, backend, &req).await {
+        return done;
+    }
     // A click may start a navigation: the page is read once it has loaded, not while it is still the old one.
     let nav = if req.action == "click" { NavWatch::start(&mut cdp).await } else { None };
     let result = act(&mut cdp, &table, backend, frame.as_ref(), allowed.as_deref(), &req).await;
@@ -935,7 +944,7 @@ pub async fn act_route(
     match result {
         Ok(after) => {
             let after = super::read_back_text::shorten(super::hidden_secrets::scrub_answer(after));
-            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page })))
+            (StatusCode::OK, Json(ApiResponse::ok(ActData { after, page, card: None })))
         }
         Err(e) => fail(e),
     }
@@ -1431,7 +1440,7 @@ pub async fn set_files_route(
     }
     let result = set_files(&mut cdp, &table, backend, frame.as_ref(), &req).await;
     match result {
-        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None }))),
+        Ok(after) => (StatusCode::OK, Json(ApiResponse::ok(ActData { after: super::hidden_secrets::scrub_answer(after), page: None, card: None }))),
         Err(e) => fail(e),
     }
 }

@@ -121,6 +121,11 @@ function AttentionHead(props: Part): JSX.Element {
     );
 }
 
+/** The picture of a canvas in an approval: only the small JPEG data URL srv makes, never an address a page could name. */
+function isCanvasPicture(image: string | undefined): boolean {
+    return typeof image === "string" && image.startsWith("data:image/jpeg;base64,") && image.length < 400_000;
+}
+
 /** What the request is about, in the lines under the head that its kind has. */
 function AttentionDetails(props: Part & LineView): JSX.Element {
     const a = props.attention;
@@ -198,6 +203,9 @@ function AttentionDetails(props: Part & LineView): JSX.Element {
                         </For>
                     </tbody>
                 </table>
+            </Show>
+            <Show when={a().kind === "approval" && isCanvasPicture(a().image)}>
+                <img class="browser-attention-picture" src={a().image} alt={t("browser.attention.canvasPicture")} />
             </Show>
             <Show when={a().kind === "approval" && a().action}>
                 <div class="browser-attention-target">{t("browser.attention.sendsTo", { action: a().action ?? "" })}</div>
