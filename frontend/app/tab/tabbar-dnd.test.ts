@@ -3,6 +3,8 @@
 
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
 import {
+    insertionPoint,
+    setInsertionPoint,
     computeInsertionPoint,
     insertionPointToIndex,
     tabWrapperRefs,
@@ -14,6 +16,7 @@ import {
     TEAR_PAST_PX,
 } from "./tabbar-dnd";
 import { beginDrag, endDrag, session } from "@/app/drag/drag-session";
+import { MEASURE_FADE, measureTask } from "@/app/element/measure-scheduler";
 
 // Tests use fake HTMLDivElements with mocked getBoundingClientRect.
 
@@ -244,5 +247,125 @@ describe("window-tab drag session", () => {
         startWindowTabDrag("tab-a", "ws-1", true);
         beginDrag("tile", { nodeId: "n1" });
         expect(draggedWindowTabId()).toBeNull();
+    });
+});
+
+// ── the tab rects of a drag ───────────────────────────────────────────────────
+//
+// A window-tab drag asks for the insertion point on every pointer move, and each ask read every tab's rect.
+// The rects are kept for the drag (app/drag/drag-rects.ts) and read again only when the strip's layout may
+// have changed.
+
+describe("the tab rects of a window-tab drag", () => {
+    let reads = 0;
+    /** A tab at `left`, `width` wide, that counts how often its rect is read; `move` puts it elsewhere. */
+    function countedTab(id: string, left: number, width: number) {
+        const at = { left };
+        const el = document.createElement("div");
+        el.getBoundingClientRect = () => {
+            reads++;
+            return { left: at.left, width, right: at.left + width, top: 0, bottom: 30, height: 30, x: at.left, y: 0, toJSON: () => {} };
+        };
+        tabWrapperRefs.set(id, el);
+        return { move: (to: number) => void (at.left = to) };
+    }
+    /** `n` pointer moves across the strip. */
+    const moves = (n: number) => {
+        for (let i = 0; i < n; i++) computeInsertionPoint(10 + i * 3);
+    };
+
+    beforeEach(() => {
+        reads = 0;
+        tabWrapperRefs.clear();
+        setInsertionPoint(null);
+    });
+    afterEach(() => {
+        endDrag("cancel");
+        tabWrapperRefs.clear();
+        setInsertionPoint(null);
+    });
+
+    test("are read once for the drag, however many pointer moves ask", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        countedTab("c", 200, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(50);
+        expect(reads).toBe(3);
+    });
+
+    test("give the same insertion points as fresh reads do", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        const fresh = [20, 60, 120, 180, 260].map((x) => computeInsertionPoint(x));
+        beginDrag("window-tab", { tabId: "dragged" });
+        expect([20, 60, 120, 180, 260].map((x) => computeInsertionPoint(x))).toEqual(fresh);
+    });
+
+    test("are read every time when no drag is in progress, and again after a drag has ended", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        moves(5);
+        expect(reads).toBe(10);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(5);
+        expect(reads).toBe(12);
+        endDrag("drop");
+        moves(1);
+        expect(reads).toBe(14);
+    });
+
+    test("are read again when the strip scrolls or the window is resized", () => {
+        const a = countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        expect(computeInsertionPoint(60)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        // The strip scrolled: the tabs are elsewhere now.
+        a.move(80);
+        document.dispatchEvent(new Event("scroll"));
+        expect(reads).toBe(2);
+        computeInsertionPoint(60);
+        expect(reads).toBe(4);
+        window.dispatchEvent(new Event("resize"));
+        computeInsertionPoint(60);
+        expect(reads).toBe(6);
+    });
+
+    test("are read again when the insertion point moves: its gap moves the tabs", () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        // The first place: its gap opens, so the next move reads the tabs where they are now.
+        setInsertionPoint(computeInsertionPoint(20));
+        expect(reads).toBe(2);
+        setInsertionPoint(computeInsertionPoint(25));
+        expect(reads).toBe(4);
+        // The same place, a new object each move: nothing changed, nothing is read.
+        setInsertionPoint(computeInsertionPoint(30));
+        setInsertionPoint(computeInsertionPoint(35));
+        expect(reads).toBe(4);
+        // Past the first tab's centre: the gap opens elsewhere.
+        setInsertionPoint(computeInsertionPoint(60));
+        expect(insertionPoint()).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        expect(reads).toBe(4);
+        computeInsertionPoint(61);
+        expect(reads).toBe(6);
+        // No place at all: the gap closes.
+        setInsertionPoint(null);
+        computeInsertionPoint(61);
+        expect(reads).toBe(8);
+    });
+
+    test("are read again after a look at the layout has run: a tab came, went or changed its width", async () => {
+        countedTab("a", 0, 100);
+        countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        moves(3);
+        expect(reads).toBe(2);
+        const look = measureTask(MEASURE_FADE, () => {});
+        look.request();
+        await new Promise((r) => requestAnimationFrame(r));
+        moves(3);
+        expect(reads).toBe(4);
     });
 });

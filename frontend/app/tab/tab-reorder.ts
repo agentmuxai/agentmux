@@ -15,6 +15,7 @@ import { isWindows } from "@/util/platformutil";
 import { monitorForElements, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { clearCrossTabDrop, getLayoutModelForTabById } from "@/layout/index";
 import { tabItemType, tileItemType } from "@/app/drag/drag-types";
+import { dragRect } from "@/app/drag/drag-rects";
 import { onSessionEnded, session } from "@/app/drag/drag-session";
 import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
@@ -114,7 +115,7 @@ export function useTabDragAndDrop(
         if (isWindows()) {
             const onTearOffDragOver = (e: DragEvent) => {
                 if (draggedWindowTabId() == null) return; // not a tab drag
-                const rect = tabBarScrollRef()?.getBoundingClientRect();
+                const rect = dragRect(tabBarScrollRef());
                 const overStrip =
                     rect != null &&
                     e.clientX >= rect.left && e.clientX <= rect.right &&

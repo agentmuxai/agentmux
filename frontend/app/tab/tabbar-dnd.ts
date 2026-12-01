@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createSignal } from "solid-js";
+import { dragRect, invalidateDragRects } from "@/app/drag/drag-rects";
 import { beginDrag, endDrag, isUnderway, markReleased, session, type DragEndReason } from "@/app/drag/drag-session";
 
 
@@ -45,7 +46,14 @@ export type InsertionPoint = {
     afterTabId: string | null;
 };
 
-export const [insertionPoint, setInsertionPoint] = createSignal<InsertionPoint | null>(null);
+const [insertionPoint, writeInsertionPoint] = createSignal<InsertionPoint | null>(null);
+export { insertionPoint };
+/** Where the dragged tab would be inserted. A new place opens its gap, which moves the tabs: the rects kept for the drag go. */
+export function setInsertionPoint(next: InsertionPoint | null): void {
+    const was = insertionPoint();
+    if (was?.beforeTabId !== next?.beforeTabId || was?.afterTabId !== next?.afterTabId || !was !== !next) invalidateDragRects();
+    writeInsertionPoint(next);
+}
 
 // Which tab (by id) should play the landing bounce animation.
 export const [bouncingTabId, setBouncingTabId] = createSignal<string | null>(null);
@@ -86,7 +94,8 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
     const tabs: { tabId: string; left: number; right: number }[] = [];
     for (const [tabId, el] of tabWrapperRefs) {
         if (tabId === dragged) continue;
-        const rect = el.getBoundingClientRect();
+        // Every tab, on every pointer move of the drag: read once until the strip's layout changes (drag-rects.ts).
+        const rect = dragRect(el);
         tabs.push({ tabId, left: rect.left, right: rect.right });
     }
     if (tabs.length === 0) return null;
