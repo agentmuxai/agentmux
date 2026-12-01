@@ -6,6 +6,7 @@
 
 use super::*;
 use super::agent_only;
+use super::route_table::declared_routes;
 use agentmux_common::AUTH_KEY_HEADER;
 
 /// The two routers srv serves. `full` is every route and is bound on
@@ -247,63 +248,39 @@ fn lan_forward_routes(state: &AppState) -> Router<AppState> {
         .route_layer(middleware::from_fn_with_state(state.clone(), super::lan_watch::watch))
 }
 
-/// Reactive routes. Previously registered without auth on the
-/// assumption that localhost is a trust boundary; the 2026-05-11
-/// security audit (C1 + C2) showed that any local process — or a
-/// web page driving 127.0.0.1 via the permissive CORS layer — could
-/// drive `/agentmux/reactive/inject` and reconfigure the cloud
-/// muxbus poller. These routes are now merged into `authed_routes`
-/// below and gated by `auth_middleware`. (`/inject` and `/agent` are
-/// NOT here — see `lan_forward_routes` above.)
-fn reactive_routes() -> Router<AppState> {
-    Router::new()
-        .route("/agentmux/reactive/agents", get(reactive::handle_reactive_agents))
-        .route("/agentmux/reactive/audit", get(reactive::handle_reactive_audit))
-        // What this channel keeps in its own audit file, for another channel on this computer listing every channel
-        // (SPEC_AUDIT_LIVE_LOG_OF_EVERY_AGENT_ACTION_2026_11_03.md §3.6 point 5).
-        .route("/agentmux/audit/own", post(app_api::audit_query::handle_audit_own))
-        .route("/agentmux/reactive/register", post(reactive::handle_reactive_register))
-        // Holder side of a takeover — full auth only, never LAN (spec §4.6).
-        .route("/agentmux/agent/release", post(agent_takeover::handle_agent_release))
-        .route(
-            "/agentmux/reactive/unregister",
-            post(pane_binding::handle_unregister),
-        )
-        // Identity M3 (spec §5): the one place a typed agent name is
-        // interpreted. Called by agentmux-mcp before WorkEnqueue/CronCreate.
-        .route(
-            "/agentmux/agents/resolve",
-            post(name_resolution::handle_resolve_agent_name),
-        )
-        .route(
-            "/agentmux/reactive/ensure-signing-key",
-            post(reactive::handle_reactive_ensure_signing_key),
-        )
-        .route(
-            "/agentmux/reactive/poller/stats",
-            get(reactive::handle_reactive_poller_stats),
-        )
-        .route(
-            "/agentmux/reactive/poller/config",
-            post(reactive::handle_reactive_poller_config),
-        )
-        .route(
-            "/agentmux/reactive/poller/status",
-            get(reactive::handle_reactive_poller_status),
-        )
-        .route(
-            "/agentmux/reactive/transcript",
-            get(reactive::handle_reactive_transcript),
-        )
-        // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search an agent's own past
-        // conversations on disk. Distinct from `/transcript`, which is the LIVE
-        // session's tail only. Full-auth route (not in the LAN-scoped set):
-        // this reads conversation content, which is exactly what the LAN key
-        // must not reach.
-        .route(
-            "/agentmux/reactive/history/search",
-            get(reactive::handle_reactive_history_search),
-        )
+declared_routes! {
+    /// Reactive routes. Previously registered without auth on the
+    /// assumption that localhost is a trust boundary; the 2026-05-11
+    /// security audit (C1 + C2) showed that any local process — or a
+    /// web page driving 127.0.0.1 via the permissive CORS layer — could
+    /// drive `/agentmux/reactive/inject` and reconfigure the cloud
+    /// muxbus poller. These routes are now merged into `authed_routes`
+    /// below and gated by `auth_middleware`. (`/inject` and `/agent` are
+    /// NOT here — see `lan_forward_routes` above.)
+    fn reactive_routes, REACTIVE_ROUTES;
+    GET "/agentmux/reactive/agents" => reactive::handle_reactive_agents;
+    GET "/agentmux/reactive/audit" => reactive::handle_reactive_audit;
+    // What this channel keeps in its own audit file, for another channel on this computer listing every channel
+    // (SPEC_AUDIT_LIVE_LOG_OF_EVERY_AGENT_ACTION_2026_11_03.md §3.6 point 5).
+    POST "/agentmux/audit/own", Never => app_api::audit_query::handle_audit_own;
+    POST "/agentmux/reactive/register", Always => reactive::handle_reactive_register;
+    // Holder side of a takeover — full auth only, never LAN (spec §4.6).
+    POST "/agentmux/agent/release", Always => agent_takeover::handle_agent_release;
+    POST "/agentmux/reactive/unregister", Always => pane_binding::handle_unregister;
+    // Identity M3 (spec §5): the one place a typed agent name is
+    // interpreted. Called by agentmux-mcp before WorkEnqueue/CronCreate.
+    POST "/agentmux/agents/resolve", Never => name_resolution::handle_resolve_agent_name;
+    POST "/agentmux/reactive/ensure-signing-key", Always => reactive::handle_reactive_ensure_signing_key;
+    GET "/agentmux/reactive/poller/stats" => reactive::handle_reactive_poller_stats;
+    POST "/agentmux/reactive/poller/config", Always => reactive::handle_reactive_poller_config;
+    GET "/agentmux/reactive/poller/status" => reactive::handle_reactive_poller_status;
+    GET "/agentmux/reactive/transcript" => reactive::handle_reactive_transcript;
+    // SPEC_AGENT_HISTORY_SEARCH_2026_09_17.md — search an agent's own past
+    // conversations on disk. Distinct from `/transcript`, which is the LIVE
+    // session's tail only. Full-auth route (not in the LAN-scoped set):
+    // this reads conversation content, which is exactly what the LAN key
+    // must not reach.
+    GET "/agentmux/reactive/history/search" => reactive::handle_reactive_history_search;
 }
 
 /// Routes that act for an agent: each needs the agent's token (`agent_only`).
@@ -359,22 +336,23 @@ fn agent_routes(state: &AppState) -> Router<AppState> {
         .route_layer(middleware::from_fn_with_state(state.clone(), agent_only::require_agent_token))
 }
 
-/// MessageBus routes (authed, localhost-only).
-fn bus_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/bus/register", post(messagebus::handle_register))
-        .route("/api/bus/send", post(messagebus::handle_send))
-        .route("/api/bus/inject", post(messagebus::handle_inject))
-        .route("/api/bus/broadcast", post(messagebus::handle_broadcast))
-        .route("/api/bus/messages", get(messagebus::handle_read_messages))
-        .route("/api/bus/messages/delete", post(messagebus::handle_delete_messages))
-        .route("/api/bus/agents", get(messagebus::handle_list_agents))
+declared_routes! {
+    /// MessageBus routes (authed, localhost-only).
+    fn bus_routes, BUS_ROUTES;
+    POST "/api/bus/register", Always => messagebus::handle_register;
+    POST "/api/bus/send", Always => messagebus::handle_send;
+    POST "/api/bus/inject", Always => messagebus::handle_inject;
+    POST "/api/bus/broadcast", Always => messagebus::handle_broadcast;
+    GET "/api/bus/messages" => messagebus::handle_read_messages;
+    POST "/api/bus/messages/delete", Always => messagebus::handle_delete_messages;
+    GET "/api/bus/agents" => messagebus::handle_list_agents;
 }
 
-/// A deep link another program handed to AgentMux, sent by the host and proven by its token: the operating system's
-/// rules (G4e).
-fn os_link_routes() -> Router<AppState> {
-    Router::new().route("/api/v1/host/deeplink_open", post(super::deeplink_os::handle_os_open_link))
+declared_routes! {
+    /// A deep link another program handed to AgentMux, sent by the host and proven by its token: the operating system's
+    /// rules (G4e).
+    fn os_link_routes, OS_LINK_ROUTES;
+    POST "/api/v1/host/deeplink_open", Handler => super::deeplink_os::handle_os_open_link;
 }
 
 /// Everything behind the full key: the groups below, then the layers that attribute and authenticate.
@@ -498,100 +476,100 @@ fn service_shell_and_vault_routes() -> Router<AppState> {
         .merge(google_agent_routes())
 }
 
-/// Open, spawn, start, stop and name agents; windows, tabs and layout.
-fn agent_api_routes() -> Router<AppState> {
-    Router::new()
-        // Open (launch) an agent into a pane from an agent tool call —
-        // agentmux-mcp's OpenAgent tool POSTs `{agent_id, tab_id?, …}` here.
-        // Shares the exact agent.open logic (incl. its AGENT_OPEN_LOCKS
-        // TOCTOU serialization) with the WebSocket RPC handler via
-        // app_api::open_agent_impl. Until this route existed, automation
-        // could STOP an agent (/api/v1/fleet/bulk-stop, cross-channel) but
-        // could not START one anywhere — see
-        // REPORT_AGENT_OPEN_API_GAP_2026_09_06.md.
-        .route("/api/v1/agent/open", post(handle_agent_open))
-        // An agent launches a worker, a new agent built from its own
-        // definition (not a fork), in a pane next to its own
-        // (SPEC_AGENT_WORKERS_2026_10_15.md §3.1).
-        .route("/api/v1/agent/spawn", post(app_api::agent_spawn::handle_agent_spawn))
-        .route("/api/v1/agent/spawn_many", post(app_api::agent_spawn::handle_agent_spawn_many))
-        .route("/api/v1/agent/create", post(app_api::agent_spawn::handle_agent_create))
-        .route("/api/v1/agent/import", post(app_api::agent_spawn::handle_agent_import))
-        .route("/api/v1/agent/open_many", post(app_api::agent_open_many::handle_agent_open_many))
-        // Remove a container agent's container so its next message starts it from the current
-        // agent image (`Agents update_container`); only between turns.
-        .route("/api/v1/agent/container/update", post(app_api::container_update::handle_update_container))
-        // A container agent's CPU and memory limits (`Agents set_container_limits`).
-        .route("/api/v1/agent/container/limits", post(app_api::container_limits::handle_container_limits))
-        // A container agent's cache volumes: their sizes, and clearing them (`Agents container_caches`).
-        .route("/api/v1/agent/container/caches", post(app_api::container_caches::handle_container_caches))
-        // A leader's own workers and how each is doing (§3.4).
-        .route("/api/v1/agent/workers", post(app_api::agent_spawn::handle_agent_workers))
-        .route("/api/v1/agent/routes", post(app_api::agent_routes::handle_agent_routes))
-        // Start, stop or detach an agent (`Agents start`, `stop`, `detach`); a stop of another agent waits for the person's override window.
-        .route("/api/v1/agent/start", post(app_api::agent_lifecycle::handle_agent_start))
-        .route("/api/v1/agent/stop", post(app_api::agent_lifecycle::handle_agent_stop))
-        // A leader mutes one of its agents' quiet watch for a stated time.
-        .route("/api/v1/agent/mute-quiet", post(app_api::agent_mute_quiet::handle_agent_mute_quiet))
-        .route("/api/v1/agent/detach", post(app_api::agent_lifecycle::handle_agent_detach))
-        .route("/api/v1/agent/rotate-token", post(app_api::agent_rotate_token::handle_agent_rotate_token))
-        // Delete an agent the caller made, once it is stopped (`Agents delete`).
-        .route("/api/v1/agent/delete", post(app_api::agent_lifecycle::handle_agent_delete))
-        // Replay an agent's recent transcript, then tail it (`Agents watch`).
-        .route("/api/v1/agent/watch", post(app_api::agent_watch::handle_agent_watch))
-        // One live instance per agent, Phase 2 (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24 §4.6).
-        .route("/api/v1/agent/takeover", post(pane_binding::handle_takeover))
-        // Voice speech-to-text: the renderer POSTs mic audio (one
-        // silence-bounded utterance per request); we forward to a Whisper
-        // backend and return the transcript. Key stays server-side.
-        // See SPEC_VOICE_STT_ENGINE_2026_06_20.md and #1591.
-        .route("/api/v1/voice/transcribe", post(voice::handle_voice_transcribe))
-        .route("/api/v1/voice/status", get(voice::handle_voice_status))
-        // Image attachments in the agent composer: serve stored files and
-        // accept the paste fallback's streamed upload.
-        // SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6.2, §6.5.
-        .route("/api/v1/attachments/upload", post(attachments::handle_attachment_upload))
-        .route("/api/v1/attachments/:id/:kind", get(attachments::handle_attachment_file))
-        // A screenshot or recording for a Kanban task: streamed and hashed like the attachments upload (the agent-token
-        // layer above buffers whole bodies, so it is not behind it); the task call that names the file is.
-        // SPEC_KANBAN_TASK_MEDIA_2026_10_25.md §3.1.
-        .route("/agentmux/work/media", post(work_media::handle_work_media_upload))
-        // First-class agent API (SPEC_AGENT_API_FIRST_CLASS_SURFACE_2026_06_17.md).
-        // `GET /api/v1/self?block_id=` resolves the caller's place in the tree;
-        // `POST /api/v1/window/name` sets the window display name (taskbar title).
-        // agentmux-mcp's `WhoAmI` / `SetWindowName` tools call these.
-        .route("/api/v1/self", get(handle_self))
-        // The connections an agent's Shell/PtyShell may name (`ConnList` tool,
-        // SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §8.1).
-        .route("/api/v1/conn/list", get(app_api::connections::handle_conn_list))
-        // ssh's askpass, through agentmux-bashwrap: answered only for a live
-        // per-ssh secret (backend::remote::askpass).
-        .route("/api/v1/askpass", post(app_api::connections::handle_askpass))
-        .route("/api/v1/window/name", post(handle_window_name))
-        // Naming verbs (SPEC §4.3): rename the caller's own tab / pane / workspace
-        // (or an explicit target). agentmux-mcp's SetTabName / SetPaneTitle /
-        // SetWorkspaceName tools POST here.
-        .route("/api/v1/tab/name", post(handle_tab_name))
-        .route("/api/v1/pane/title", post(handle_pane_title))
-        .route("/api/v1/workspace/name", post(handle_workspace_name))
-        // A file or folder renamed in its folder, so Editor tabs open on it follow
-        // (agentmux-mcp's Pane rename with target "file").
-        .route("/api/v1/file/rename", post(handle_file_rename))
-        // Introspection verbs (SPEC §4.6): read-only views of the UI tree so an
-        // agent can see what's around it. agentmux-mcp's GetLayout / ListWindows
-        // / ListWorkspaces / ListTabs tools GET these.
-        .route("/api/v1/layout", get(handle_layout))
-        .route("/api/v1/windows", get(handle_list_windows))
-        .route("/api/v1/workspaces", get(handle_list_workspaces))
-        .route("/api/v1/tabs", get(handle_list_tabs))
-        // Layout / navigation verbs (SPEC §4.5): switch the active tab, open a
-        // new tab, focus a window. agentmux-mcp's SetActiveTab / NewTab /
-        // FocusWindow tools POST here.
-        .route("/api/v1/tab/activate", post(handle_tab_activate))
-        .route("/api/v1/tab/new", post(handle_tab_new))
-        .route("/api/v1/window/focus", post(handle_window_focus))
-        // An agent places a floating pane it opened (`Pane` resize, move, place): srv checks the opener, the pane's window answers.
-        .route("/api/v1/pane/place", post(super::pane_place::handle_pane_place))
+declared_routes! {
+    /// Open, spawn, start, stop and name agents; windows, tabs and layout.
+    fn agent_api_routes, AGENT_API_ROUTES;
+    // Open (launch) an agent into a pane from an agent tool call —
+    // agentmux-mcp's OpenAgent tool POSTs `{agent_id, tab_id?, …}` here.
+    // Shares the exact agent.open logic (incl. its AGENT_OPEN_LOCKS
+    // TOCTOU serialization) with the WebSocket RPC handler via
+    // app_api::open_agent_impl. Until this route existed, automation
+    // could STOP an agent (/api/v1/fleet/bulk-stop, cross-channel) but
+    // could not START one anywhere — see
+    // REPORT_AGENT_OPEN_API_GAP_2026_09_06.md.
+    POST "/api/v1/agent/open", Always => handle_agent_open;
+    // An agent launches a worker, a new agent built from its own
+    // definition (not a fork), in a pane next to its own
+    // (SPEC_AGENT_WORKERS_2026_10_15.md §3.1).
+    POST "/api/v1/agent/spawn", Always => app_api::agent_spawn::handle_agent_spawn;
+    POST "/api/v1/agent/spawn_many", Always => app_api::agent_spawn::handle_agent_spawn_many;
+    POST "/api/v1/agent/create", Always => app_api::agent_spawn::handle_agent_create;
+    POST "/api/v1/agent/import", Handler => app_api::agent_spawn::handle_agent_import;
+    POST "/api/v1/agent/open_many", Always => app_api::agent_open_many::handle_agent_open_many;
+    // Remove a container agent's container so its next message starts it from the current
+    // agent image (`Agents update_container`); only between turns.
+    POST "/api/v1/agent/container/update", Always => app_api::container_update::handle_update_container;
+    // A container agent's CPU and memory limits (`Agents set_container_limits`).
+    POST "/api/v1/agent/container/limits", Always => app_api::container_limits::handle_container_limits;
+    // A container agent's cache volumes: their sizes, and clearing them (`Agents container_caches`).
+    POST "/api/v1/agent/container/caches", Always => app_api::container_caches::handle_container_caches;
+    // A leader's own workers and how each is doing (§3.4).
+    POST "/api/v1/agent/workers", Never => app_api::agent_spawn::handle_agent_workers;
+    POST "/api/v1/agent/routes", Never => app_api::agent_routes::handle_agent_routes;
+    // Start, stop or detach an agent (`Agents start`, `stop`, `detach`); a stop of another agent waits for the person's override window.
+    POST "/api/v1/agent/start", Always => app_api::agent_lifecycle::handle_agent_start;
+    POST "/api/v1/agent/stop", Always => app_api::agent_lifecycle::handle_agent_stop;
+    // A leader mutes one of its agents' quiet watch for a stated time.
+    POST "/api/v1/agent/mute-quiet", Always => app_api::agent_mute_quiet::handle_agent_mute_quiet;
+    POST "/api/v1/agent/detach", Always => app_api::agent_lifecycle::handle_agent_detach;
+    POST "/api/v1/agent/rotate-token", Always => app_api::agent_rotate_token::handle_agent_rotate_token;
+    // Delete an agent the caller made, once it is stopped (`Agents delete`).
+    POST "/api/v1/agent/delete", Always => app_api::agent_lifecycle::handle_agent_delete;
+    // Replay an agent's recent transcript, then tail it (`Agents watch`).
+    POST "/api/v1/agent/watch", Never => app_api::agent_watch::handle_agent_watch;
+    // One live instance per agent, Phase 2 (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24 §4.6).
+    POST "/api/v1/agent/takeover", Always => pane_binding::handle_takeover;
+    // Voice speech-to-text: the renderer POSTs mic audio (one
+    // silence-bounded utterance per request); we forward to a Whisper
+    // backend and return the transcript. Key stays server-side.
+    // See SPEC_VOICE_STT_ENGINE_2026_06_20.md and #1591.
+    POST "/api/v1/voice/transcribe", Plumbing => voice::handle_voice_transcribe;
+    GET "/api/v1/voice/status" => voice::handle_voice_status;
+    // Image attachments in the agent composer: serve stored files and
+    // accept the paste fallback's streamed upload.
+    // SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6.2, §6.5.
+    POST "/api/v1/attachments/upload", Plumbing => attachments::handle_attachment_upload;
+    GET "/api/v1/attachments/:id/:kind" => attachments::handle_attachment_file;
+    // A screenshot or recording for a Kanban task: streamed and hashed like the attachments upload (the agent-token
+    // layer above buffers whole bodies, so it is not behind it); the task call that names the file is.
+    // SPEC_KANBAN_TASK_MEDIA_2026_10_25.md §3.1.
+    POST "/agentmux/work/media", Always => work_media::handle_work_media_upload;
+    // First-class agent API (SPEC_AGENT_API_FIRST_CLASS_SURFACE_2026_06_17.md).
+    // `GET /api/v1/self?block_id=` resolves the caller's place in the tree;
+    // `POST /api/v1/window/name` sets the window display name (taskbar title).
+    // agentmux-mcp's `WhoAmI` / `SetWindowName` tools call these.
+    GET "/api/v1/self" => handle_self;
+    // The connections an agent's Shell/PtyShell may name (`ConnList` tool,
+    // SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §8.1).
+    GET "/api/v1/conn/list" => app_api::connections::handle_conn_list;
+    // ssh's askpass, through agentmux-bashwrap: answered only for a live
+    // per-ssh secret (backend::remote::askpass).
+    POST "/api/v1/askpass", Never => app_api::connections::handle_askpass;
+    POST "/api/v1/window/name", Always => handle_window_name;
+    // Naming verbs (SPEC §4.3): rename the caller's own tab / pane / workspace
+    // (or an explicit target). agentmux-mcp's SetTabName / SetPaneTitle /
+    // SetWorkspaceName tools POST here.
+    POST "/api/v1/tab/name", Always => handle_tab_name;
+    POST "/api/v1/pane/title", Always => handle_pane_title;
+    POST "/api/v1/workspace/name", Always => handle_workspace_name;
+    // A file or folder renamed in its folder, so Editor tabs open on it follow
+    // (agentmux-mcp's Pane rename with target "file").
+    POST "/api/v1/file/rename", Always => handle_file_rename;
+    // Introspection verbs (SPEC §4.6): read-only views of the UI tree so an
+    // agent can see what's around it. agentmux-mcp's GetLayout / ListWindows
+    // / ListWorkspaces / ListTabs tools GET these.
+    GET "/api/v1/layout" => handle_layout;
+    GET "/api/v1/windows" => handle_list_windows;
+    GET "/api/v1/workspaces" => handle_list_workspaces;
+    GET "/api/v1/tabs" => handle_list_tabs;
+    // Layout / navigation verbs (SPEC §4.5): switch the active tab, open a
+    // new tab, focus a window. agentmux-mcp's SetActiveTab / NewTab /
+    // FocusWindow tools POST here.
+    POST "/api/v1/tab/activate", Always => handle_tab_activate;
+    POST "/api/v1/tab/new", Always => handle_tab_new;
+    POST "/api/v1/window/focus", Always => handle_window_focus;
+    // An agent places a floating pane it opened (`Pane` resize, move, place): srv checks the opener, the pane's window answers.
+    POST "/api/v1/pane/place", Always => super::pane_place::handle_pane_place;
 }
 
 /// `muxspect`, work facts and the coordination channel.
@@ -677,77 +655,71 @@ fn forwardable_muxspect_routes() -> Router<AppState> {
         .route_layer(axum::middleware::from_fn(muxspect_instances::forward_to_channel))
 }
 
-/// MuxAPI memory, Global Memory, presets, identity and skills.
-fn memory_and_identity_routes() -> Router<AppState> {
-    Router::new()
-        // MuxAPI — identity / preset / memory namespaces, the MCP-facing
-        // slice of the app-API RPC surface (SPEC_AGENT_APP_API_MCP_BINDINGS_2026_06_28).
-        // The agent identity (`agent_id`) is supplied by agentmux-mcp from its
-        // AGENTMUX_AGENT_ID env. Host agents do hold the instance key, so the
-        // owner comes from the caller's token where there is one
-        // (`SelfOwner::of`); a container token is always pinned to its own
-        // agent (backend::container::credential). Each handler calls the
-        // same `app_api::*_impl` the WebSocket RPC handlers use.
-        .route("/api/v1/agent/memory/list", get(handle_agent_memory_list))
-        .route("/api/v1/agent/memory/read", get(handle_agent_memory_read))
-        .route("/api/v1/agent/memory/write", post(handle_agent_memory_write))
-        .route("/api/v1/agent/memory/history", get(handle_agent_memory_history))
-        .route("/api/v1/agent/memory/diff", get(handle_agent_memory_diff))
-        .route("/api/v1/agent/memory/revert", post(handle_agent_memory_revert))
-        // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
-        // API_2026_09_15.md. Unlike the agent/memory/* routes above (each
-        // agent's own private native memory), these touch a single,
-        // shared, workspace-wide list every agent inherits at launch. Same
-        // trust model as every other route in this block: `agent_id` comes
-        // from agentmux-mcp's trusted env, never forgeable from an agent's
-        // own PTY. Never exposes or accepts a system-tier (`is_system`)
-        // entry — see `global_memory_write_impl`'s own doc comment.
-        .route("/api/v1/agent/globalmemory/write", post(handle_agent_globalmemory_write))
-        .route("/api/v1/agent/globalmemory/list", get(handle_agent_globalmemory_list))
-        .route("/api/v1/agent/globalmemory/read", get(handle_agent_globalmemory_read))
-        .route("/api/v1/agent/globalmemory/remove", post(handle_agent_globalmemory_remove))
-        .route("/api/v1/agent/globalmemory/reach", post(handle_agent_globalmemory_reach))
-        // Global Memory audit trail (read side) — SPEC_AGENT_FACING_GLOBAL_
-        // MEMORY_API_2026_09_15.md Phase 3 follow-up: `bundle_version_list`/
-        // `bundle_version_get` (`bundle_versions.rs`) already existed and were
-        // tested, but nothing exposed them via MCP/REST until now. Same trust
-        // model and same system-tier exclusion as the four routes above.
-        .route("/api/v1/agent/globalmemory/history", get(handle_agent_globalmemory_history))
-        .route("/api/v1/agent/globalmemory/diff", get(handle_agent_globalmemory_diff))
-        .route("/api/v1/agent/globalmemory/revert", post(handle_agent_globalmemory_revert))
-        // An agent's memory delivered through Claude Code's `SessionStart`
-        // hook, one part per hook command, then an acknowledgement per part —
-        // SPEC_GLOBAL_MEMORY_DELIVERY_2026_09_27.md §7 P2. Called by
-        // `agentmux-bashwrap sessionstart`, whose `X-Agent-Token` names the
-        // agent whose Personal Memory is delivered.
-        .route(
-            "/api/v1/agent/memory/session-start/part",
-            post(memory_delivery_handlers::handle_session_start_part),
-        )
-        .route(
-            "/api/v1/agent/memory/session-start/ack",
-            post(memory_delivery_handlers::handle_session_start_ack),
-        )
-        .route("/api/v1/agent/preset/list", get(handle_agent_preset_list))
-        .route("/api/v1/agent/preset/get", get(handle_agent_preset_get))
-        .route("/api/v1/agent/identity/accounts", get(handle_agent_identity_accounts))
-        .route("/api/v1/agent/identity/validate", post(handle_agent_identity_validate))
-        .route("/api/v1/agent/identity/switch", post(handle_agent_identity_switch))
-        .route("/api/v1/agent/identity/check-limits", post(handle_agent_identity_check_limits))
-        .route("/api/v1/agent/identity/signin/notice", post(signin_notice::handle_agent_signin_notice))
-        .route("/api/v1/agent/skill", post(handle_agent_skill))
+declared_routes! {
+    /// MuxAPI memory, Global Memory, presets, identity and skills.
+    fn memory_and_identity_routes, MEMORY_AND_IDENTITY_ROUTES;
+    // MuxAPI — identity / preset / memory namespaces, the MCP-facing
+    // slice of the app-API RPC surface (SPEC_AGENT_APP_API_MCP_BINDINGS_2026_06_28).
+    // The agent identity (`agent_id`) is supplied by agentmux-mcp from its
+    // AGENTMUX_AGENT_ID env. Host agents do hold the instance key, so the
+    // owner comes from the caller's token where there is one
+    // (`SelfOwner::of`); a container token is always pinned to its own
+    // agent (backend::container::credential). Each handler calls the
+    // same `app_api::*_impl` the WebSocket RPC handlers use.
+    GET "/api/v1/agent/memory/list" => handle_agent_memory_list;
+    GET "/api/v1/agent/memory/read" => handle_agent_memory_read;
+    POST "/api/v1/agent/memory/write", Always => handle_agent_memory_write;
+    GET "/api/v1/agent/memory/history" => handle_agent_memory_history;
+    GET "/api/v1/agent/memory/diff" => handle_agent_memory_diff;
+    POST "/api/v1/agent/memory/revert", Always => handle_agent_memory_revert;
+    // Global Memory (agent-facing) — SPEC_AGENT_FACING_GLOBAL_MEMORY_
+    // API_2026_09_15.md. Unlike the agent/memory/* routes above (each
+    // agent's own private native memory), these touch a single,
+    // shared, workspace-wide list every agent inherits at launch. Same
+    // trust model as every other route in this block: `agent_id` comes
+    // from agentmux-mcp's trusted env, never forgeable from an agent's
+    // own PTY. Never exposes or accepts a system-tier (`is_system`)
+    // entry — see `global_memory_write_impl`'s own doc comment.
+    POST "/api/v1/agent/globalmemory/write", Always => handle_agent_globalmemory_write;
+    GET "/api/v1/agent/globalmemory/list" => handle_agent_globalmemory_list;
+    GET "/api/v1/agent/globalmemory/read" => handle_agent_globalmemory_read;
+    POST "/api/v1/agent/globalmemory/remove", Always => handle_agent_globalmemory_remove;
+    POST "/api/v1/agent/globalmemory/reach", Always => handle_agent_globalmemory_reach;
+    // Global Memory audit trail (read side) — SPEC_AGENT_FACING_GLOBAL_
+    // MEMORY_API_2026_09_15.md Phase 3 follow-up: `bundle_version_list`/
+    // `bundle_version_get` (`bundle_versions.rs`) already existed and were
+    // tested, but nothing exposed them via MCP/REST until now. Same trust
+    // model and same system-tier exclusion as the four routes above.
+    GET "/api/v1/agent/globalmemory/history" => handle_agent_globalmemory_history;
+    GET "/api/v1/agent/globalmemory/diff" => handle_agent_globalmemory_diff;
+    POST "/api/v1/agent/globalmemory/revert", Always => handle_agent_globalmemory_revert;
+    // An agent's memory delivered through Claude Code's `SessionStart`
+    // hook, one part per hook command, then an acknowledgement per part —
+    // SPEC_GLOBAL_MEMORY_DELIVERY_2026_09_27.md §7 P2. Called by
+    // `agentmux-bashwrap sessionstart`, whose `X-Agent-Token` names the
+    // agent whose Personal Memory is delivered.
+    POST "/api/v1/agent/memory/session-start/part", Never => memory_delivery_handlers::handle_session_start_part;
+    POST "/api/v1/agent/memory/session-start/ack", Never => memory_delivery_handlers::handle_session_start_ack;
+    GET "/api/v1/agent/preset/list" => handle_agent_preset_list;
+    GET "/api/v1/agent/preset/get" => handle_agent_preset_get;
+    GET "/api/v1/agent/identity/accounts" => handle_agent_identity_accounts;
+    POST "/api/v1/agent/identity/validate", Always => handle_agent_identity_validate;
+    POST "/api/v1/agent/identity/switch", Always => handle_agent_identity_switch;
+    POST "/api/v1/agent/identity/check-limits", Always => handle_agent_identity_check_limits;
+    POST "/api/v1/agent/identity/signin/notice", Always => signin_notice::handle_agent_signin_notice;
+    POST "/api/v1/agent/skill", Always => handle_agent_skill;
 }
 
-/// A headless server's registered external host: it vouches for a connection, and asks what the workspace is doing,
-/// for a graceful shutdown and for a stop notice. Every one answers 404 unless a host is registered.
-fn external_host_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/host/external_nonce", post(super::external_host::handle_nonce))
-        .route("/api/v1/host/external_attest", post(super::external_host::handle_attest))
-        .route("/api/v1/host/external_revoke", post(super::external_host::handle_revoke))
-        .route("/api/v1/host/activity", post(super::host_control::handle_activity))
-        .route("/api/v1/host/shutdown", post(super::host_control::handle_shutdown))
-        .route("/api/v1/host/notice", post(super::host_control::handle_notice))
+declared_routes! {
+    /// A headless server's registered external host: it vouches for a connection, and asks what the workspace is doing,
+    /// for a graceful shutdown and for a stop notice. Every one answers 404 unless a host is registered.
+    fn external_host_routes, EXTERNAL_HOST_ROUTES;
+    POST "/api/v1/host/external_nonce", Plumbing => super::external_host::handle_nonce;
+    POST "/api/v1/host/external_attest", Plumbing => super::external_host::handle_attest;
+    POST "/api/v1/host/external_revoke", Plumbing => super::external_host::handle_revoke;
+    POST "/api/v1/host/activity", Plumbing => super::host_control::handle_activity;
+    POST "/api/v1/host/shutdown", Plumbing => super::host_control::handle_shutdown;
+    POST "/api/v1/host/notice", Plumbing => super::host_control::handle_notice;
 }
 
 /// UI automation, the browser pane and the host relays.
@@ -984,57 +956,57 @@ fn whatsapp_webhooks() -> Router<AppState> {
     )
 }
 
-/// An approved widget's files and the SDK. Full router only, never the LAN.
-fn widget_files_routes() -> Router<AppState> {
-    Router::new()
-        .route("/agentmux/widget-files/:id/:hash/:key/*path", get(super::widget_handlers::handle_widget_file))
-        .route("/agentmux/widget-sdk/:file", get(super::widget_handlers::handle_widget_sdk))
+declared_routes! {
+    /// An approved widget's files and the SDK. Full router only, never the LAN.
+    fn widget_files_routes, WIDGET_FILES_ROUTES;
+    GET "/agentmux/widget-files/:id/:hash/:key/*path" => super::widget_handlers::handle_widget_file;
+    GET "/agentmux/widget-sdk/:file" => super::widget_handlers::handle_widget_sdk;
 }
 
-/// Who drives a browser pane: the hand-off to the person, what became of it, and taking back a pane the person took over.
-fn browser_control_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/ui/browser/handoff", post(ui_handlers::handle_ui_browser_handoff))
-        .route("/api/v1/ui/browser/handoff_status", post(crate::server::browser_retake::handle_ui_browser_handoff_status))
-        .route("/api/v1/ui/browser/request", post(crate::server::browser_waiting::handle_ui_browser_request))
-        .route("/api/v1/ui/browser/retake", post(crate::server::browser_retake::handle_ui_browser_retake))
-        .route("/api/v1/ui/browser/take_control", post(crate::server::browser_control::handle_ui_browser_take_control))
-        .route("/api/v1/ui/browser/release", post(crate::server::browser_control::handle_ui_browser_release))
+declared_routes! {
+    /// Who drives a browser pane: the hand-off to the person, what became of it, and taking back a pane the person took over.
+    fn browser_control_routes, BROWSER_CONTROL_ROUTES;
+    POST "/api/v1/ui/browser/handoff", Always => ui_handlers::handle_ui_browser_handoff;
+    POST "/api/v1/ui/browser/handoff_status", Never => crate::server::browser_retake::handle_ui_browser_handoff_status;
+    POST "/api/v1/ui/browser/request", Never => crate::server::browser_waiting::handle_ui_browser_request;
+    POST "/api/v1/ui/browser/retake", Always => crate::server::browser_retake::handle_ui_browser_retake;
+    POST "/api/v1/ui/browser/take_control", Always => crate::server::browser_control::handle_ui_browser_take_control;
+    POST "/api/v1/ui/browser/release", Always => crate::server::browser_control::handle_ui_browser_release;
 }
 
-/// What an agent changes about the agents themselves: their seats and names. Each acts as the agent its token
-/// names and is recorded under it.
-fn agent_definition_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/agent/seats", post(app_api::agent_seats::handle_agent_seats))
-        .route("/api/v1/agent/folder-overlap-ask", post(app_api::folder_overlap_ask::handle_folder_overlap_ask))
-        .route("/api/v1/agent/pin-ask", post(app_api::pin_ask::handle_pin_ask))
-        .route("/api/v1/agent/migrate-ids", post(app_api::agent_migrate_ids::handle_agent_migrate_ids))
-        .route("/api/v1/agent/rename", post(app_api::agent_rename::handle_agent_rename))
-        .route("/api/v1/agent/export", post(app_api::agent_export::handle_agent_export))
-        .route("/api/v1/agent/bring_back", post(app_api::agent_handover::handle_agent_bring_back))
-        .route("/api/v1/agent/move", post(app_api::agent_move::handle_agent_move))
-        .route("/api/v1/agent/move_status", post(app_api::agent_handover::handle_agent_move_status))
-        .route("/api/v1/agent/update", post(app_api::agent_definition::handle_agent_update))
-        .route("/api/v1/agent/bundles", post(app_api::agent_definition::handle_agent_bundles))
-        .route("/api/v1/agent/hide", post(app_api::agent_definition::handle_agent_hide))
-        .route("/api/v1/agent/unhide", post(app_api::agent_definition::handle_agent_unhide))
+declared_routes! {
+    /// What an agent changes about the agents themselves: their seats and names. Each acts as the agent its token
+    /// names and is recorded under it.
+    fn agent_definition_routes, AGENT_DEFINITION_ROUTES;
+    POST "/api/v1/agent/seats", Handler => app_api::agent_seats::handle_agent_seats;
+    POST "/api/v1/agent/folder-overlap-ask", Handler => app_api::folder_overlap_ask::handle_folder_overlap_ask;
+    POST "/api/v1/agent/pin-ask", Handler => app_api::pin_ask::handle_pin_ask;
+    POST "/api/v1/agent/migrate-ids", Handler => app_api::agent_migrate_ids::handle_agent_migrate_ids;
+    POST "/api/v1/agent/rename", Handler => app_api::agent_rename::handle_agent_rename;
+    POST "/api/v1/agent/export", Handler => app_api::agent_export::handle_agent_export;
+    POST "/api/v1/agent/bring_back", Handler => app_api::agent_handover::handle_agent_bring_back;
+    POST "/api/v1/agent/move", Handler => app_api::agent_move::handle_agent_move;
+    POST "/api/v1/agent/move_status", Handler => app_api::agent_handover::handle_agent_move_status;
+    POST "/api/v1/agent/update", Handler => app_api::agent_definition::handle_agent_update;
+    POST "/api/v1/agent/bundles", Handler => app_api::agent_definition::handle_agent_bundles;
+    POST "/api/v1/agent/hide", Handler => app_api::agent_definition::handle_agent_hide;
+    POST "/api/v1/agent/unhide", Handler => app_api::agent_definition::handle_agent_unhide;
 }
 
-/// Google connectors for agents: srv makes the call with the account's token, for an agent with a
-/// grant (Calendar, Drive and Gmail), and agents turn services on and off themselves.
-fn google_agent_routes() -> Router<AppState> {
-    Router::new()
-        .route("/api/v1/google/self/services", get(super::google_handlers::handle_google_self_services))
-        .route("/api/v1/google/status", get(super::google_handlers::handle_google_status))
-        .route("/api/v1/google/grant", post(super::google_handlers::handle_google_grant))
-        .route("/api/v1/google/disconnect", post(super::google_handlers::handle_google_disconnect))
-        .route("/api/v1/google/connect", post(super::google_handlers::connect::handle_google_connect))
-        .route("/api/v1/google/connect/status", post(super::google_handlers::connect::handle_google_connect_status))
-        .route("/api/v1/google/connect/cancel", post(super::google_handlers::connect::handle_google_connect_cancel))
-        .route("/api/v1/google/calendar", post(super::google_handlers::handle_google_calendar))
-        .route("/api/v1/google/drive", post(super::google_handlers::handle_google_drive))
-        .route("/api/v1/google/gmail", post(super::google_handlers::handle_google_gmail))
+declared_routes! {
+    /// Google connectors for agents: srv makes the call with the account's token, for an agent with a
+    /// grant (Calendar, Drive and Gmail), and agents turn services on and off themselves.
+    fn google_agent_routes, GOOGLE_AGENT_ROUTES;
+    GET "/api/v1/google/self/services" => super::google_handlers::handle_google_self_services;
+    GET "/api/v1/google/status" => super::google_handlers::handle_google_status;
+    POST "/api/v1/google/grant", Always => super::google_handlers::handle_google_grant;
+    POST "/api/v1/google/disconnect", Always => super::google_handlers::handle_google_disconnect;
+    POST "/api/v1/google/connect", Always => super::google_handlers::connect::handle_google_connect;
+    POST "/api/v1/google/connect/status", Always => super::google_handlers::connect::handle_google_connect_status;
+    POST "/api/v1/google/connect/cancel", Always => super::google_handlers::connect::handle_google_connect_cancel;
+    POST "/api/v1/google/calendar", Always => super::google_handlers::handle_google_calendar;
+    POST "/api/v1/google/drive", Always => super::google_handlers::handle_google_drive;
+    POST "/api/v1/google/gmail", Always => super::google_handlers::handle_google_gmail;
 }
 
 /// Serve the built frontend in `dir` for every path no route claims, `/`
