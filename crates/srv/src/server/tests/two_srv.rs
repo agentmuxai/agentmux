@@ -87,6 +87,23 @@ impl Host {
         self.state.config_watcher.update_settings(settings);
     }
 
+    /// `agent` runs here: a persistent pane whose process takes every message, as a running agent's does (a send is
+    /// then delivered and its line stored). The lines its process is given arrive on the receiver; keep it.
+    pub(crate) fn run(&self, agent: &Seeded) -> tokio::sync::mpsc::Receiver<String> {
+        use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
+        let pane = std::sync::Arc::new(PersistentSubprocessController::new(
+            "tab".to_string(),
+            agent.block_id.clone(),
+            Some(self.state.broker.clone()),
+            None,
+            Some(self.state.mstore.clone()),
+            Some(self.state.filestore.clone()),
+        ));
+        let stdin = pane.take_stdin_for_test();
+        blockcontroller::register_controller(&agent.block_id, pane);
+        stdin
+    }
+
     /// The host's owner revokes the device: its next request is refused and its feeds end.
     pub(crate) fn revoke(&self, device: &Paired) {
         let result = crate::server::app_api::viewer::revoke_impl(&self.state, &device.device_id).unwrap();

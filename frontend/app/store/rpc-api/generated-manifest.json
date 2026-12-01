@@ -120,6 +120,20 @@
             "method": "AgentMoveHereCommand"
         },
         {
+            "command": "agent.move-to-computer",
+            "method": "AgentMoveToComputerCommand",
+            "opts": "{ timeout: 900000, ...opts }"
+        },
+        {
+            "command": "agent.bring-back",
+            "method": "AgentBringBackCommand",
+            "opts": "{ timeout: 120000, ...opts }"
+        },
+        {
+            "command": "agent.move-status",
+            "method": "AgentMoveStatusCommand"
+        },
+        {
             "command": "agent.pane.unregister",
             "method": "AgentPaneUnregisterCommand"
         },

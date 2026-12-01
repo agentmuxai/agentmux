@@ -249,25 +249,37 @@ jobs:
           aws s3 cp rpm/x86_64/repodata/repomd.xml.asc "s3://${BUCKET}/rpm/x86_64/repodata/repomd.xml.asc" --only-show-errors
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths \
             "/apt/dists/*" "/rpm/x86_64/repodata/*" "/agentmux.asc" "/agentmux-archive-keyring.gpg" "/agentmux.sources" "/agentmux.repo" > /dev/null
+          # When the invalidation was made: the step that removes older versions waits from this moment.
+          date +%s > "$RUNNER_TEMP/invalidation-at.txt"
 
       # The versions older than the newest KEEP_VERSIONS, after the new indices (which no longer list them) are live. A
-      # dry run (LINUX_REPO_PRUNE is not "delete") prints what it would remove and removes nothing. A refused delete
+      # CDN that still serves the old index would send a client to a file that is gone, so this waits until
+      # INVALIDATION_WAIT seconds after the invalidation was made (time spent in the steps between counts). The role
+      # cannot ask CloudFront whether the invalidation has finished, so the wait is a fixed time. A dry run
+      # (LINUX_REPO_PRUNE is not "delete") prints what it would remove and the wait, and removes nothing. A refused delete
       # warns and does not fail the release: the repository is already published and correct.
       - name: Remove the older versions
         continue-on-error: true
         shell: bash
         env:
           PRUNE: ${{ vars.LINUX_REPO_PRUNE }}
+          INVALIDATION_WAIT: "300"
         run: |
           set -euo pipefail
           PLAN="$RUNNER_TEMP/prune-plan.txt"
           n="$(grep -c '^delete ' "$PLAN" || true)"
           if [ "$n" -eq 0 ]; then echo "No older versions to remove."; exit 0; fi
+          made="$(cat "$RUNNER_TEMP/invalidation-at.txt")"
+          remaining=$(( made + INVALIDATION_WAIT - $(date +%s) ))
+          [ "$remaining" -gt 0 ] || remaining=0
           if [ "$PRUNE" != "delete" ]; then
-            echo "Dry run: $n older file(s) would be removed (set the repository variable LINUX_REPO_PRUNE to delete to remove them):"
+            echo "Dry run: $n older file(s) would be removed (set the repository variable LINUX_REPO_PRUNE to delete to remove them)."
+            echo "Dry run: before removing, it would wait until ${INVALIDATION_WAIT}s after the invalidation was made, ${remaining}s more from now:"
             grep '^delete ' "$PLAN" | sed 's/^delete /  would remove /'
             exit 0
           fi
+          echo "Waiting ${remaining}s so the CDN no longer serves the old indices (${INVALIDATION_WAIT}s after the invalidation was made)."
+          sleep "$remaining"
           echo "Removing $n older file(s):"
           while read -r _ key; do
             echo "  remove $key"

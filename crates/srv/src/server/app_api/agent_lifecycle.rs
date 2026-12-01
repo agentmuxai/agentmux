@@ -56,6 +56,10 @@ pub(super) fn refuse(status: StatusCode, message: impl Into<String>) -> Refusal 
 pub(super) struct Actor {
     uid: String,
     slug: String,
+    /// A person at this computer acting through the agent named here (the moved agent's leader, or the agent itself when
+    /// it has none): the agent whose key signs what is sent on, never the one who asked. A person is not the agent, so the
+    /// agent-only refusals ("not yourself", "only your leader") do not apply to them.
+    person: bool,
 }
 
 impl Actor {
@@ -67,9 +71,14 @@ impl Actor {
         &self.slug
     }
 
+    /// Whether a person at this computer asked, acting through this agent.
+    pub(super) fn is_person(&self) -> bool {
+        self.person
+    }
+
     /// An agent on another machine (`slug@machine`), by the same name `run_remote` records.
     pub(super) fn remote(who: &str) -> Self {
-        Self { uid: format!("remote:{who}"), slug: who.to_string() }
+        Self { uid: format!("remote:{who}"), slug: who.to_string(), person: false }
     }
 }
 
@@ -85,7 +94,23 @@ pub(super) fn actor_of(state: &AppState, caller: Option<&Caller>, action: &str) 
         .agent_def_get(uid)
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?
         .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
-    Ok(Actor { uid: uid.to_string(), slug: def.slug })
+    Ok(Actor { uid: uid.to_string(), slug: def.slug, person: false })
+}
+
+/// Who acts: the calling agent, or, for a request that carries no agent token (the person at the UI), that person acting through
+/// the agent named: its leader, or the agent itself when it has none (the agent whose key signs what is sent to another computer).
+/// A person must name the agent.
+pub(super) fn acting(state: &AppState, caller: Option<&Caller>, action: &str, named: Option<&str>) -> Result<Actor, Refusal> {
+    if caller.and_then(Caller::uid).is_some() {
+        return actor_of(state, caller, action);
+    }
+    let named = named.map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| refuse(StatusCode::BAD_REQUEST, format!("INVALID_ARG: agent is empty; a person names the agent to {action}")))?;
+    let uid = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, named)
+        .map_err(|e| refuse(StatusCode::NOT_FOUND, format!("no agent '{named}' on this machine: {e}")))?;
+    let lead = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid).and_then(|s| s.lead);
+    let through = lead.as_deref().and_then(|l| state.mstore.agent_def_get(l).ok().flatten()).or_else(|| state.mstore.agent_def_get(&uid).ok().flatten());
+    let def = through.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
+    Ok(Actor { uid: def.id, slug: def.slug, person: true })
 }
 
 /// The agent named, as its runtime row: an id, slug or name of an agent created on this machine.
@@ -176,7 +201,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
     let target = tokio::task::spawn_blocking(move || target_of(&blocking, &named))
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents stop: {e}")))??;
-    if target.agent_id == actor.uid {
+    if !actor.person && target.agent_id == actor.uid {
         return Err(refuse(
             StatusCode::CONFLICT,
             "SELF_STOP: that is you. Stop with action \"self\" ends your own agent, with the person's window to keep you",
@@ -191,7 +216,7 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
     }
     // Another agent's stop waits for its user's override window; the agent's own worker is the
     // leader's to end.
-    if needs_window(&state.mstore, &actor.uid, &target.agent_id) {
+    if !actor.person && needs_window(&state.mstore, &actor.uid, &target.agent_id) {
         let (now, pending) =
             crate::server::app_api::fleet::fleet_stop_keep_pane_with_override(state, &actor.slug, vec![block_id.clone()], None, None).await;
         if let Some(v) = pending.into_iter().next() {
@@ -332,7 +357,7 @@ async fn run(state: &AppState, caller: Option<&Caller>, action: &str, req: Lifec
 /// code a local call runs, with `who` (`slug@machine`) as the actor. Such a caller owns no worker here,
 /// so a stop of another agent always waits for the person's override window.
 pub(crate) async fn run_remote(state: &AppState, who: &str, action: &str, agent: &str) -> Result<Value, (StatusCode, String)> {
-    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string() };
+    let actor = Actor { uid: format!("remote:{who}"), slug: who.to_string(), person: false };
     run_as(state, actor, action, LifecycleRequest { agent: agent.to_string() }).await.map_err(|r| (r.status, r.message))
 }
 

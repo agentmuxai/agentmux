@@ -8,10 +8,9 @@ import { getMagnifiedSizeAtom } from "./magnified-size";
 import { focusManager } from "@/app/store/focusManager";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { atomWithThrottle, boundNumber, createSignalAtom, SignalAtom } from "@/util/util";
+import { atomWithThrottle, createSignalAtom, SignalAtom } from "@/util/util";
 import type { Properties as CSSProperties } from "csstype";
 import { createEffect, createMemo, createRoot, getOwner, on, onCleanup, runWithOwner, Owner } from "solid-js";
-import { chipDropRect } from "./chipPlaceholder";
 import { createPlacementPreview, type FutureLayout } from "./futureLayout";
 import { createLiveReflow, type ReflowEntry } from "./liveReflow";
 import { createSettlingPass, type SettlingPass } from "./settlingPass";
@@ -24,7 +23,6 @@ import { flushLayoutOutbox, type LayoutOutboxItem } from "./layoutIntents";
 import { afterControlPaint } from "./controls/controlPath";
 import {
     ContentRenderer,
-    FlexDirection,
     LayoutNode,
     LayoutNodeAdditionalProps,
     LayoutTreeAction,
@@ -32,10 +30,8 @@ import {
     LayoutTreeComputeMoveNodeAction,
     LayoutTreeInsertNodeAction,
     LayoutTreeMagnifyNodeToggleAction,
-    LayoutTreeMoveNodeAction,
     LayoutTreeSetPendingAction,
     LayoutTreeState,
-    LayoutTreeSwapNodeAction,
     BeforeDeleteHooks,
     NavigateDirection,
     NavigationResult,
@@ -84,7 +80,6 @@ import {
     collapseMaximizedNode as collapseMaximizedNodeImpl,
     restoreMaximizedNode as restoreMaximizedNodeImpl,
     rebuildMinimizedSet as rebuildMinimizedSetImpl,
-    isNodeLocked,
 } from "./layoutMinimize";
 import {
     initializeFromMuxObject as initializeFromMuxObjectImpl,
@@ -854,9 +849,13 @@ export class LayoutModel {
             tearOffOffered: this.tearOffOffered,
             ownPlaceDrops: this.ownPlaceDrops,
         } = preview);
-        // From the action as long as the layout is the one it was armed on, never from one the drop has just
-        // committed (futureLayout.ts `placementAction`).
-        this.placeholderTransform = createMemo<CSSProperties>(() => this.getPlaceholderTransform(preview.placementAction()));
+        // Where the drop leaves the moved pane: the pending action run by the drop's own reducer on a copy, as long
+        // as the layout is the one it was armed on (futureLayout.ts). No ghost for an action that cannot be run.
+        this.placeholderTransform = createMemo<CSSProperties>(() => {
+            const future = this.futureLayout();
+            const moved = future?.rects[future.movedId];
+            return moved ? setTransform(moved) : undefined;
+        });
         this.settlingPass = createSettlingPass(this);
         ({
             reflowFor: this.reflowFor,
@@ -864,117 +863,6 @@ export class LayoutModel {
             liveReflowExpected: this.liveReflowExpected,
             landingSettled: this.landingSettled,
         } = createLiveReflow(this));
-    }
-
-    /**
-     * Helper function for the placeholderTransform memo, which computes the new transform value when the pending action changes.
-     */
-    private getPlaceholderTransform(pendingAction: LayoutTreeAction): CSSProperties {
-        // Where the drop leaves the moved pane: the pending action run by the drop's own reducer on a copy
-        // (futureLayout.ts). The half-of-the-target math below stays only for an action that cannot be run.
-        const future = this.futureLayout();
-        const moved = future?.rects[future.movedId];
-        return moved ? setTransform(moved) : this.staticGhostTransform(pendingAction);
-    }
-
-    /** The ghost for an action that cannot be run on a copy: half of the target's rect, as it stands now. */
-    private staticGhostTransform(pendingAction: LayoutTreeAction): CSSProperties {
-        if (pendingAction) {
-            switch (pendingAction.type) {
-                case LayoutTreeActionType.Move: {
-                    const action = pendingAction as LayoutTreeMoveNodeAction;
-                    let parentId: string;
-                    if (action.insertAtRoot) {
-                        parentId = this.treeState.rootNode.id;
-                    } else {
-                        parentId = action.parentId;
-                    }
-
-                    const parentNode = findNode(this.treeState.rootNode, parentId);
-                    if (action.index !== undefined && parentNode) {
-                        const targetIndex = boundNumber(
-                            action.index - 1,
-                            0,
-                            parentNode.children ? parentNode.children.length - 1 : 0
-                        );
-                        const targetNode = parentNode?.children?.at(targetIndex) ?? parentNode;
-                        if (targetNode) {
-                            const targetBoundingRect = this.getNodeRect(targetNode);
-
-                            // Placeholder should be either half the height or half the width of the targetNode, depending on the flex direction of the targetNode's parent.
-                            const placeholderDimensions: Dimensions = {
-                                height:
-                                    parentNode.flexDirection === FlexDirection.Column
-                                        ? targetBoundingRect.height / 2
-                                        : targetBoundingRect.height,
-                                width:
-                                    parentNode.flexDirection === FlexDirection.Row
-                                        ? targetBoundingRect.width / 2
-                                        : targetBoundingRect.width,
-                                top: targetBoundingRect.top,
-                                left: targetBoundingRect.left,
-                            };
-
-                            if (action.index > targetIndex) {
-                                if (action.index >= (parentNode.children?.length ?? 1)) {
-                                    placeholderDimensions.top +=
-                                        parentNode.flexDirection === FlexDirection.Column &&
-                                        targetBoundingRect.height / 2;
-                                    placeholderDimensions.left +=
-                                        parentNode.flexDirection === FlexDirection.Row && targetBoundingRect.width / 2;
-                                } else {
-                                    placeholderDimensions.top +=
-                                        parentNode.flexDirection === FlexDirection.Column &&
-                                        (3 * targetBoundingRect.height) / 4;
-                                    placeholderDimensions.left +=
-                                        parentNode.flexDirection === FlexDirection.Row &&
-                                        (3 * targetBoundingRect.width) / 4;
-                                }
-                            }
-
-                            // A minimized pane lands as a chip: show its own size where it goes, not a
-                            // half-pane slot (SPEC_CHIP_DROP_PLACEHOLDER_ON_THE_SEAM_2026_10_21.md).
-                            const chip = this.draggedChipSize(action.node?.id);
-                            if (chip) {
-                                return setTransform(
-                                    chipDropRect(
-                                        parentNode,
-                                        findNode(this.treeState.rootNode, action.node.id) ?? action.node,
-                                        targetNode,
-                                        targetIndex,
-                                        action.index,
-                                        (n) => this.getNodeRect(n),
-                                        chip
-                                    )
-                                );
-                            }
-
-                            return setTransform(placeholderDimensions);
-                        }
-                    }
-                    break;
-                }
-                case LayoutTreeActionType.Swap: {
-                    const action = pendingAction as LayoutTreeSwapNodeAction;
-                    const targetNodeId = action.node1Id;
-                    const targetBoundingRect = this.getNodeRectById(targetNodeId);
-                    // A dragged chip takes the target's slot as a chip: its own height at the slot's top.
-                    const chip = this.draggedChipSize(action.node2Id);
-                    const placeholderDimensions: Dimensions = {
-                        top: targetBoundingRect.top,
-                        left: targetBoundingRect.left,
-                        height: chip ? Math.min(chip.height, targetBoundingRect.height) : targetBoundingRect.height,
-                        width: targetBoundingRect.width,
-                    };
-
-                    return setTransform(placeholderDimensions);
-                }
-                default:
-                    // No-op
-                    break;
-            }
-        }
-        return;
     }
 
     getNodeModel(node: LayoutNode): NodeModel {
@@ -1119,15 +1007,6 @@ export class LayoutModel {
 
     getNodeTransform(node: LayoutNode): CSSProperties {
         return getNodeTransformByIdImpl(this, node.id);
-    }
-
-    /** The on-screen size of the pane being dragged, when it is a minimized pane in this tab. */
-    private draggedChipSize(nodeId: string | undefined): { width: number; height: number } | undefined {
-        if (!nodeId) return undefined;
-        const node = findNode(this.treeState.rootNode, nodeId);
-        if (!node || node.children?.length || !isNodeLocked(node)) return undefined;
-        const rect = this.getNodeRectById(nodeId);
-        return rect?.height > 0 && rect?.width > 0 ? { width: rect.width, height: rect.height } : undefined;
     }
 
     getNodeRectById(nodeId: string): Dimensions {

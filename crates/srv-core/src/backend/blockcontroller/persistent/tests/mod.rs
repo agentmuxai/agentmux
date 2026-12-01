@@ -26,5 +26,6 @@ mod turn_ledger;
 mod login_failure;
 mod system_notes;
 mod message_origin;
+mod device_send;
 mod spawn_process;
 mod stop_during_eager_gate;

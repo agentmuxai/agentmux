@@ -33,6 +33,7 @@ import type { AgentModelPanel } from "@/types/rpc/AgentModelPanel";
 import type { AgentModelPanelReq } from "@/types/rpc/AgentModelPanelReq";
 import type { AgentModelSwitchReq } from "@/types/rpc/AgentModelSwitchReq";
 import type { AgentModelSwitchResult } from "@/types/rpc/AgentModelSwitchResult";
+import type { AgentMoveAnswer } from "@/types/rpc/AgentMoveAnswer";
 import type { AgentMoveHereResult } from "@/types/rpc/AgentMoveHereResult";
 import type { AgentNoticeDecideResult } from "@/types/rpc/AgentNoticeDecideResult";
 import type { AgentNoticeGrantsResult } from "@/types/rpc/AgentNoticeGrantsResult";
@@ -101,12 +102,15 @@ import type { ClientAgreeTosResult } from "@/types/rpc/ClientAgreeTosResult";
 import type { CommandActivitySummaryData } from "@/types/rpc/CommandActivitySummaryData";
 import type { CommandAgentAnswerData } from "@/types/rpc/CommandAgentAnswerData";
 import type { CommandAgentApiRetryData } from "@/types/rpc/CommandAgentApiRetryData";
+import type { CommandAgentBringBackData } from "@/types/rpc/CommandAgentBringBackData";
 import type { CommandAgentCancelData } from "@/types/rpc/CommandAgentCancelData";
 import type { CommandAgentDefCreateFromTemplateData } from "@/types/rpc/CommandAgentDefCreateFromTemplateData";
 import type { CommandAgentDefHideData } from "@/types/rpc/CommandAgentDefHideData";
 import type { CommandAgentInputData } from "@/types/rpc/CommandAgentInputData";
 import type { CommandAgentLastRuntimeData } from "@/types/rpc/CommandAgentLastRuntimeData";
 import type { CommandAgentMoveHereData } from "@/types/rpc/CommandAgentMoveHereData";
+import type { CommandAgentMoveStatusData } from "@/types/rpc/CommandAgentMoveStatusData";
+import type { CommandAgentMoveToComputerData } from "@/types/rpc/CommandAgentMoveToComputerData";
 import type { CommandAgentNoticeDecideData } from "@/types/rpc/CommandAgentNoticeDecideData";
 import type { CommandAgentNoticeGrantsData } from "@/types/rpc/CommandAgentNoticeGrantsData";
 import type { CommandAgentNoticeSetGrantData } from "@/types/rpc/CommandAgentNoticeSetGrantData";
@@ -870,6 +874,26 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<AgentMoveHereResult> {
     return client.rpcCall("agent.move-here", data, opts);
+  },
+  // command "agent.move-to-computer"
+  AgentMoveToComputerCommand(
+    client: RpcClient,
+    data: CommandAgentMoveToComputerData,
+    opts?: RpcOpts
+  ): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent.move-to-computer", data, { timeout: 900000, ...opts });
+  },
+  // command "agent.bring-back"
+  AgentBringBackCommand(client: RpcClient, data: CommandAgentBringBackData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent.bring-back", data, { timeout: 120000, ...opts });
+  },
+  // command "agent.move-status"
+  AgentMoveStatusCommand(
+    client: RpcClient,
+    data: CommandAgentMoveStatusData,
+    opts?: RpcOpts
+  ): Promise<AgentMoveAnswer> {
+    return client.rpcCall("agent.move-status", data, opts);
   },
   // command "agent.pane.unregister"
   AgentPaneUnregisterCommand(

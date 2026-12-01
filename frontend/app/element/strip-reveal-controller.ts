@@ -12,6 +12,7 @@
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
 import { scaledMs, shouldReduceMotion } from "@/app/motion/motion";
 import { DURATION_BASE_MS } from "@/app/motion/tokens";
+import { MEASURE_REVEAL, measureTask, type MeasureTask } from "./measure-scheduler";
 import { registerPaneStrip, type StripRevealReason } from "./pane-strip-registry";
 import { cancelStripScroll, revealInStrip, STRIP_EDGE_FADE_PX } from "./strip-reveal";
 
@@ -58,7 +59,8 @@ export function findTab(strip: HTMLElement, id: string): HTMLElement | null {
 /** What a strip's reveal keeps between requests: the frame and timer it waits on, and what it has been told. */
 interface RevealCore {
     input: StripRevealInput;
-    frame: number | undefined;
+    /** The look at the layout a reveal runs in, in the one frame of the window (measure-scheduler.ts). */
+    look: MeasureTask;
     settleTimer: ReturnType<typeof setTimeout> | undefined;
     wantSmooth: boolean;
     userScrolled: boolean;
@@ -76,9 +78,9 @@ interface RevealCore {
 }
 
 function createRevealCore(input: StripRevealInput): RevealCore {
-    return {
+    const c: RevealCore = {
         input,
-        frame: undefined,
+        look: measureTask(MEASURE_REVEAL, () => run(c)),
         settleTimer: undefined,
         wantSmooth: false,
         userScrolled: false,
@@ -92,6 +94,7 @@ function createRevealCore(input: StripRevealInput): RevealCore {
         observedTabs: new Set<Element>(),
         tabListKey: undefined,
     };
+    return c;
 }
 
 function stopSmooth(c: RevealCore): void {
@@ -105,8 +108,7 @@ function stopSmooth(c: RevealCore): void {
 
 // Any scroll write cancels a smooth scroll in flight; this one stays where it is.
 function cancelInFlight(c: RevealCore): void {
-    if (c.frame != null) cancelAnimationFrame(c.frame);
-    c.frame = undefined;
+    c.look.cancel();
     clearTimeout(c.settleTimer);
     c.waited = false;
     const strip = c.input.strip();
@@ -115,7 +117,6 @@ function cancelInFlight(c: RevealCore): void {
 }
 
 function run(c: RevealCore): void {
-    c.frame = undefined;
     const strip = c.input.strip();
     const id = c.input.activeId();
     const durationMs = scaledMs(DURATION_BASE_MS);
@@ -153,7 +154,7 @@ function run(c: RevealCore): void {
 }
 
 function schedule(c: RevealCore): void {
-    if (c.frame == null) c.frame = requestAnimationFrame(() => run(c));
+    c.look.request();
 }
 
 function request(c: RevealCore, reason: StripRevealReason): void {
@@ -220,7 +221,7 @@ function watchStrip(c: RevealCore): void {
 }
 
 function teardown(c: RevealCore): void {
-    if (c.frame != null) cancelAnimationFrame(c.frame);
+    c.look.cancel();
     clearTimeout(c.settleTimer);
     const strip = c.input.strip();
     if (strip) cancelStripScroll(strip);

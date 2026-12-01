@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The window's own calls on agent panes: `agent.pane.unregister`, `agent.takeover` and `agent.move-here`.
+//! The window's own calls on agent panes: `agent.pane.unregister`, `agent.takeover` and `agent.move-here`, and on a move to
+//! another computer: `agent.move-to-computer`, `agent.bring-back` and `agent.move-status` (the person's own path).
 //! Over HTTP an agent can do both for its own panes with its token (`pane_binding`); the
 //! window has no token, so it asks over its socket, and srv answers only a connection the
 //! host has proven is the AgentMux window.
@@ -14,12 +15,14 @@ use serde_json::Value;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentPaneUnregisterResult, AgentTakeoverResult, CommandAgentMoveHereData,
-    CommandAgentPaneUnregisterData, CommandAgentTakeoverData, COMMAND_AGENT_MOVE_HERE, COMMAND_AGENT_PANE_UNREGISTER,
-    COMMAND_AGENT_TAKEOVER,
+    AgentMoveAnswer, AgentPaneUnregisterResult, AgentTakeoverResult, CommandAgentBringBackData, CommandAgentMoveHereData,
+    CommandAgentMoveStatusData, CommandAgentMoveToComputerData, CommandAgentPaneUnregisterData, CommandAgentTakeoverData,
+    COMMAND_AGENT_BRING_BACK, COMMAND_AGENT_MOVE_HERE, COMMAND_AGENT_MOVE_STATUS, COMMAND_AGENT_MOVE_TO_COMPUTER,
+    COMMAND_AGENT_PANE_UNREGISTER, COMMAND_AGENT_TAKEOVER,
 };
 
 use super::agent_move_here::move_here;
+use super::app_api::{agent_handover, agent_move};
 use super::agent_takeover::{take_over, TakeoverRequest};
 use super::reactive::{unregister_pane, UnregisterRequest};
 use super::AppState;
@@ -67,6 +70,36 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             move_here(&state, &cmd.block_id).await
         }
     });
+    // A person's own move, through the same handlers an agent's request reaches, with no agent token: the handler acts through the
+    // named agent's leader and refuses a request that names none.
+    let to_state = state.clone();
+    engine.register_typed(COMMAND_AGENT_MOVE_TO_COMPUTER, move |cmd: CommandAgentMoveToComputerData, ctx| {
+        let state = to_state.clone();
+        async move {
+            ctx.operator_only("only the operator's window moves an agent to another computer")?;
+            let req = serde_json::json!({ "agent": cmd.agent, "host": cmd.host, "dry_run": cmd.dry_run.unwrap_or(false), "resume": cmd.resume.unwrap_or(false) });
+            let req = serde_json::from_value(req).map_err(|e| e.to_string())?;
+            Ok(AgentMoveAnswer { answer: answer(agent_move::handle_agent_move(axum::extract::State(state), None, axum::Json(req)).await).await? })
+        }
+    });
+    let back_state = state.clone();
+    engine.register_typed(COMMAND_AGENT_BRING_BACK, move |cmd: CommandAgentBringBackData, ctx| {
+        let state = back_state.clone();
+        async move {
+            ctx.operator_only("only the operator's window brings an agent back")?;
+            let req = serde_json::from_value(serde_json::json!({ "agent": cmd.agent, "force": cmd.force.unwrap_or(false) })).map_err(|e| e.to_string())?;
+            Ok(AgentMoveAnswer { answer: answer(agent_handover::handle_agent_bring_back(axum::extract::State(state), None, axum::Json(req)).await).await? })
+        }
+    });
+    let status_state = state.clone();
+    engine.register_typed(COMMAND_AGENT_MOVE_STATUS, move |cmd: CommandAgentMoveStatusData, ctx| {
+        let state = status_state.clone();
+        async move {
+            ctx.operator_only("only the operator's window asks where a move stands")?;
+            let req = serde_json::from_value(serde_json::json!({ "agent": cmd.agent })).map_err(|e| e.to_string())?;
+            Ok(AgentMoveAnswer { answer: answer(agent_handover::handle_agent_move_status(axum::extract::State(state), None, axum::Json(req)).await).await? })
+        }
+    });
 }
 
 #[cfg(test)]
@@ -99,6 +132,9 @@ mod tests {
             ("agent.pane.unregister", json!({ "agent_id": "pc-x", "block_id": "pc-block" })),
             ("agent.takeover", json!({ "block_id": "pc-block" })),
             ("agent.move-here", json!({ "block_id": "pc-block" })),
+            ("agent.move-to-computer", json!({ "agent": "pc-x", "host": "elsewhere" })),
+            ("agent.bring-back", json!({ "agent": "pc-x" })),
+            ("agent.move-status", json!({ "agent": "pc-x" })),
         ] {
             for ctx in [agent.clone(), RpcContext::default()] {
                 let e = call(ctx, command, data.clone()).await.unwrap_err();
@@ -109,5 +145,19 @@ mod tests {
         assert_eq!(done["success"], true, "{done}");
         let e = call(RpcContext::operator_for_tests(), "agent.takeover", json!({ "block_id": "pc-no-such-block" })).await.unwrap_err();
         assert!(e.contains("block not found"), "{e}");
+    }
+
+    /// The window's own move calls reach the same handlers an agent's request does, with no agent token: they act for a person, so a
+    /// request must name an agent that exists here (the refusal is the handler's, not the window's).
+    #[tokio::test]
+    async fn the_windows_move_calls_reach_the_handlers_as_a_person() {
+        for (command, data) in [
+            ("agent.move-to-computer", json!({ "agent": "no-such-agent", "host": "elsewhere" })),
+            ("agent.bring-back", json!({ "agent": "no-such-agent" })),
+            ("agent.move-status", json!({ "agent": "no-such-agent" })),
+        ] {
+            let e = call(RpcContext::operator_for_tests(), command, data).await.unwrap_err();
+            assert!(e.contains("no agent 'no-such-agent' on this machine"), "{command}: {e}");
+        }
     }
 }

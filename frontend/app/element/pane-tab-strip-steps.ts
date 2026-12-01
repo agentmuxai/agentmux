@@ -10,7 +10,7 @@
  */
 
 import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from "solid-js";
-import { afterSplitterDrag, splitterDragActive } from "@/app/block/pane-body-hold";
+import { MEASURE_STEP, measureTask } from "./measure-scheduler";
 import {
     ACTIVE_FLOOR_PX,
     ACTIVE_NO_ICON_FLOOR_PX,
@@ -155,13 +155,11 @@ export function createStripSteps(opts: {
 }): StripSteps {
     const [step, setStep] = createSignal<PaneTabStep>("full");
     const [room, setRoom] = createSignal<number | undefined>(undefined);
-    let frame: number | undefined;
     /** The floor last written to the strip. */
     let lastFloor: number | undefined;
 
     const measure = () => {
-        if (frame !== undefined) cancelAnimationFrame(frame);
-        frame = undefined;
+        look.cancel();
         const strip = opts.strip();
         const count = opts.tabCount();
         const total = strip ? stripRoom(strip) : undefined;
@@ -198,11 +196,10 @@ export function createStripSteps(opts: {
             schedule();
         }
     };
-    const schedule = () => {
-        // Not while a pane border is dragged: the strip's room changes every frame, and each look reads the layout. One look at the end.
-        if (splitterDragActive()) return afterSplitterDrag(schedule);
-        if (frame === undefined) frame = requestAnimationFrame(measure);
-    };
+    // First in the frame, before the fades and the reveal read the widths it leaves, and not while a pane border is
+    // dragged: the room changes every frame of the drag, so one look at its end (measure-scheduler.ts).
+    const look = measureTask(MEASURE_STEP, measure, { afterSplitterDrag: true });
+    const schedule = () => look.request();
 
     onMount(() => {
         const strip = opts.strip();
@@ -239,7 +236,7 @@ export function createStripSteps(opts: {
             observer?.disconnect();
             mutations?.disconnect();
             tabs?.disconnect();
-            if (frame !== undefined) cancelAnimationFrame(frame);
+            look.cancel();
         });
     });
     createEffect(on([opts.tabCount, opts.zoom, opts.revision], schedule, { defer: true }));

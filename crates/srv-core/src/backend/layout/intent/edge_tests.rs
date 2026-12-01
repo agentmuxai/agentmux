@@ -123,6 +123,23 @@ fn the_root_a_missing_pane_and_a_strip_of_chips_are_refused() {
 }
 
 #[test]
+fn a_column_down_the_left_or_right_is_one_more_column_of_a_row_or_wraps_the_rest_in_a_row() {
+    // A row of columns: the band is one more column, first or last.
+    let tree = row("r", vec![leaf("a"), leaf("b"), leaf("c")]);
+    assert_eq!(after(&tree, "c", LayoutEdge::Left), "(c a b)");
+    assert_eq!(after(&tree, "a", LayoutEdge::Right), "(b c a)");
+    // A column of rows, or one pane: the rest is wrapped in a new row beside the band.
+    let stacked = col("r", vec![leaf("a"), leaf("b"), leaf("c")]);
+    assert_eq!(after(&stacked, "b", LayoutEdge::Left), "(b [a c])");
+    assert_eq!(after(&stacked, "b", LayoutEdge::Right), "([a c] b)");
+    let wrapped = to_edge(&stacked, "b", LayoutEdge::Left).unwrap();
+    assert_eq!(wrapped.flex_direction, FlexDirection::Row);
+    assert!(wrapped.children[0].size < wrapped.children[1].size, "the band is a third of the width");
+    let two = row("r", vec![leaf("a"), leaf("b")]);
+    assert_eq!(after(&two, "b", LayoutEdge::Left), "(b a)");
+}
+
+#[test]
 fn a_pane_that_is_already_the_whole_top_row_stays_the_top_row() {
     let tree = col("r", vec![leaf("a"), leaf("b"), leaf("c")]);
     assert_eq!(after(&tree, "a", LayoutEdge::Top), "[a b c]");
@@ -158,7 +175,7 @@ fn edge_vectors_json() -> serde_json::Value {
     let mut cases = Vec::new();
     for (name, tree) in edge_trees() {
         for node in leaf_ids(&tree) {
-            for edge in [LayoutEdge::Top, LayoutEdge::Bottom, LayoutEdge::Middle] {
+            for edge in [LayoutEdge::Top, LayoutEdge::Bottom, LayoutEdge::Middle, LayoutEdge::Left, LayoutEdge::Right] {
                 let result = to_edge(&tree, &node, edge);
                 cases.push(serde_json::json!({
                     "name": name,

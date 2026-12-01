@@ -32,4 +32,12 @@ impl PersistentSubprocessController {
     pub fn drop_lease_for_test(&self) {
         self.inner.lock().unwrap().agent_lease = None;
     }
+
+    /// For the tests of the layer above (`server::http_viewer_input`): make this pane's process take messages, as a
+    /// running one does. The lines written to its stdin arrive on the receiver, which the test keeps.
+    pub fn take_stdin_for_test(&self) -> mpsc::Receiver<String> {
+        let (tx, rx) = mpsc::channel::<String>(64);
+        self.inner.lock().unwrap().stdin_tx = Some(tx);
+        rx
+    }
 }
