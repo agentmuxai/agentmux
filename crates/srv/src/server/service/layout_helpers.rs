@@ -9,7 +9,6 @@
 //! app-API uses it).
 
 use crate::backend::obj::*;
-use agentmux_common::SplitPosition;
 
 use super::layout_intents::Placement;
 
@@ -246,16 +245,12 @@ fn action_id_or_new(action_id: &str) -> String {
 /// Phase 4b/4c — place a redocked block in the exact slot the ghost
 /// overlay previewed: a split of the pane holding `target_block_id`.
 ///
-/// `dir` maps the `DropDirection` enum values to splits:
-/// * 0/4 (Top/OuterTop)    → vertical,   before
-/// * 2/6 (Bottom/OuterBot) → vertical,   after
-/// * 3/7 (Left/OuterLeft)  → horizontal, before
-/// * 1/5 (Right/OuterRight)→ horizontal, after
-/// * 8   (Center)          → the first free slot instead
-///
-/// The new pane takes a fraction of the target's current size: 0.5 for an
-/// inner direction (the ghost's half-leaf), 0.2 for an outer one (its exact
-/// `leaf/5` band) — see `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`.
+/// `dir` is the window's `DropDirection`. The split each one makes is listed
+/// once, for srv and for the window's preview of the drop
+/// (`backend::layout::drop_split`): a side of the pane takes half of it, the
+/// side of its whole group a narrow band of it, and the middle (or an unknown
+/// code) has no split, so the block goes to the first free slot instead. See
+/// `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`.
 pub(super) async fn queue_target_layout_split(
     state: &super::super::AppState,
     target_tab_id: &str,
@@ -263,24 +258,14 @@ pub(super) async fn queue_target_layout_split(
     target_block_id: &str,
     dir: u8,
 ) -> Result<(), String> {
-    const INNER_FRACTION: f64 = 0.5;
-    const OUTER_FRACTION: f64 = 0.2;
-    let (horizontal, position, fraction) = match dir {
-        0 => (false, SplitPosition::Before, INNER_FRACTION),
-        4 => (false, SplitPosition::Before, OUTER_FRACTION),
-        2 => (false, SplitPosition::After, INNER_FRACTION),
-        6 => (false, SplitPosition::After, OUTER_FRACTION),
-        3 => (true, SplitPosition::Before, INNER_FRACTION),
-        7 => (true, SplitPosition::Before, OUTER_FRACTION),
-        1 => (true, SplitPosition::After, INNER_FRACTION),
-        5 => (true, SplitPosition::After, OUTER_FRACTION),
-        _ => return queue_target_layout_insert(state, target_tab_id, block_id).await,
+    let Some(split) = crate::backend::layout::drop_split::drop_split(dir) else {
+        return queue_target_layout_insert(state, target_tab_id, block_id).await;
     };
     let placement = Placement::Split {
         target_block_id: target_block_id.to_string(),
-        horizontal,
-        position,
-        size_fraction: Some(fraction),
+        horizontal: split.horizontal,
+        position: split.position,
+        size_fraction: Some(split.size_fraction),
         focused: true,
     };
     super::layout_intents::place_block(state, target_tab_id, block_id, placement).await
