@@ -226,6 +226,7 @@ pub(crate) mod widget_access_handlers;
 pub(crate) mod widget_agent_handlers;
 pub(crate) mod vault_ask;
 pub(crate) mod drone_vault;
+pub(crate) mod needs_key;
 pub(crate) mod vault_handlers;
 pub(crate) mod vault_import;
 pub(crate) mod vault_import_batch;

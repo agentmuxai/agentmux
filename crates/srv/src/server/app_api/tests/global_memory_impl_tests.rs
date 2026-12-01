@@ -63,7 +63,7 @@ async fn memory_write_for_a_registry_only_agent_without_a_spawn_is_refused() {
         .unwrap();
 
     let state = crate::server::tests::test_state();
-    let err = memory_write_impl(&state, "regonly", "MEMORY.md", "x", None).unwrap_err();
+    let err = memory_write_impl(&state, "regonly", "MEMORY.md", "x", None).unwrap_err().to_string();
     match prev {
         Some(v) => std::env::set_var("AGENTMUX_SHARED_DIR", v),
         None => std::env::remove_var("AGENTMUX_SHARED_DIR"),

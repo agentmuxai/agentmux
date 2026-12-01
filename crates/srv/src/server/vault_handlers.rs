@@ -81,6 +81,8 @@ fn shape_error(what: &str) -> String {
 
 /// Tells every UI the Vault or its requests changed. Carries no entry.
 pub(crate) fn publish(state: &AppState) {
+    // A moved agent that waited for a route's key takes the route now that the Vault may hold it.
+    super::needs_key::settle_all(state);
     publish_change(&state.broker);
     // A sign-in page already open lists what the Vault holds now.
     super::browser_signin_fill::refresh_all(state);

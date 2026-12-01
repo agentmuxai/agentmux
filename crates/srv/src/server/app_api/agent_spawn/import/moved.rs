@@ -89,8 +89,9 @@ pub(crate) enum Why {
 pub(crate) struct Verified {
     loaded: super::Loaded,
     plan: super::Plan,
-    /// The Vault key the dropped route needs and this computer does not have, for the request the person gets once the agent is here.
-    needs_key: Option<&'static str>,
+    /// The route the offer named whose key this computer does not have: kept so the agent takes it when the key lands, and the person
+    /// gets the Vault request for the key once the agent is here.
+    needs_key: Option<crate::backend::model_gateway::pending_route::Pending>,
 }
 
 /// What was made.
@@ -99,8 +100,8 @@ pub(crate) struct Placed {
     pub name: String,
     pub slug: String,
     pub warnings: Vec<String>,
-    /// The Vault key its route needs that is not here (see [`Verified`]).
-    pub needs_key: Option<&'static str>,
+    /// The Vault key its route needs that is not here (see [`Verified`]): the label.
+    pub needs_key: Option<String>,
 }
 
 /// Reads the archive at `path` (every part against its manifest) and checks it against the signed offer.
@@ -138,7 +139,12 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
                 plan.route_line.clear();
             }
             (true, RouteCall::Drop(why)) => {
-                needs_key = missing_key(state, expect.route);
+                needs_key = missing_key(state, expect.route).zip(expect.route).map(|(key_label, n)| crate::backend::model_gateway::pending_route::Pending {
+                    harness: n.harness.clone(),
+                    route: n.route.clone(),
+                    model: n.model.clone(),
+                    key_label: key_label.to_string(),
+                });
                 plan.warnings.push(why);
                 plan.route_line.clear();
             }
@@ -153,8 +159,16 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
 
 /// Makes the agent from the verified archive: its conversation, its memory, then the definition, last.
 pub(crate) fn place(state: &AppState, path: &Path, verified: Verified) -> Result<Placed, String> {
-    let needs_key = verified.needs_key;
+    let waiting = verified.needs_key;
     let (_, plan, mut extra) = apply(state, path, &verified.loaded, verified.plan).map_err(|e| e.message)?;
+    // The route it came with waits for its key, and is taken when the key lands (`pending_route::settle`).
+    let mut needs_key = None;
+    if let Some(pending) = waiting {
+        match crate::backend::model_gateway::pending_route::set_pending(&state.mstore, &plan.uid, &pending) {
+            Ok(()) => needs_key = Some(pending.key_label),
+            Err(e) => extra.warnings.push(format!("its route could not be kept to take once its key is added: {e}")),
+        }
+    }
     // What was left out is said, never reported as an unqualified success.
     let mut warnings = plan.warnings.clone();
     warnings.extend(extra.memory_skipped.drain(..).map(|m| format!("memory not placed: {m}")));
