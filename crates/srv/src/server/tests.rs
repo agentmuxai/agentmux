@@ -20,6 +20,8 @@ mod two_srv_attachment_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
 mod two_srv_history_tests;
+mod two_srv_identity_tests;
+mod two_srv_pending_tests;
 mod two_srv_signed_open_tests;
 mod two_srv_tests;
 

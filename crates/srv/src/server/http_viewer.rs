@@ -37,6 +37,7 @@ use futures_util::Stream;
 use serde::Deserialize;
 
 use super::*;
+use crate::backend::blockcontroller::PendingFacts;
 use crate::backend::rpc_types::CommandBlockfileReadRangeData;
 use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::viewer::feed::{self, AppendStep, Cursor, HubEvent};
@@ -275,6 +276,32 @@ pub(crate) fn agent_hidden(state: &AppState, block_id: &str) -> bool {
     !def_id.is_empty() && state.mstore.agent_hide_from_devices_get(&def_id).unwrap_or(true)
 }
 
+/// Who the agent registered as `name` is, for the top of a device's pane
+/// (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §2): `{name, color?, seat?}`, its name as registered, the colour its own pane is drawn in (`ui:color`), and its seat
+/// as the LAN shares it with peers (`agent_seat::summarize`). Nothing else of its definition.
+pub(crate) fn identity_of(state: &AppState, name: &str) -> serde_json::Value {
+    let registration = state.reactive_handler.get_agent(name);
+    let mut agent = json!({ "name": registration.as_ref().map_or(name, |a| a.agent_id.as_str()) });
+    // Its definition, as `agent_hidden` finds it: the block's `agentId`, else the registration's.
+    let of_block = |block_id: &str| {
+        let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+        Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", ""))
+    };
+    let uid = registration.and_then(|a| of_block(&a.block_id).filter(|id| !id.is_empty()).or(a.uid));
+    let Some(uid) = uid.filter(|u| !u.is_empty()) else {
+        return agent;
+    };
+    let color = state.mstore.agent_content_get(&uid, "ui:color").ok().flatten().map(|c| c.content.trim().to_string());
+    if let Some(color) = color.filter(|c| crate::backend::agent_color::is_valid_agent_color(c)) {
+        agent["color"] = json!(color);
+    }
+    if let Some(seat) = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid) {
+        let name_of = |id: &str| state.mstore.agent_def_get(id).ok().flatten().map(|d| d.name);
+        agent["seat"] = json!(crate::backend::agent_seat::summarize(&seat, name_of));
+    }
+    agent
+}
+
 /// The agent's provider id (`claude`, `codex`, …), '' when unknown.
 fn provider_of(state: &AppState, block_id: &str) -> String {
     let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(block_id) else {
@@ -497,29 +524,37 @@ type StatusProbe = Box<dyn Fn(&str) -> Option<crate::backend::agent_state::Agent
 
 /// What a feed asks about its agent while it runs: the block it runs in now,
 /// whether it has been hidden from paired devices, its state, and the
-/// provider of a block it moves to.
+/// provider of a block it moves to, who it is for each snapshot, and what
+/// waits in it (its controller's `pending_for_devices`).
 pub(crate) struct AgentProbe {
     pub block: Box<dyn Fn() -> Option<String> + Send>,
     pub hidden: Box<dyn Fn(&str) -> bool + Send>,
     pub status: StatusProbe,
     pub provider: Box<dyn Fn(&str) -> String + Send>,
+    pub identity: Box<dyn Fn() -> serde_json::Value + Send>,
+    pub pending: Box<dyn Fn(&str) -> PendingFacts + Send>,
 }
 
 impl AgentProbe {
     /// The agent registered as `name`: its block from the registry (it moves
     /// on a respawn), hidden per its definition, its state from the tracker
-    /// the LAN feed uses (`agent_state::agent_status_of_block`), and the
-    /// provider per the block's meta.
+    /// the LAN feed uses (`agent_state::agent_status_of_block`), the
+    /// provider per the block's meta, and who it is per [`identity_of`].
     pub(crate) fn of(state: &AppState, name: &str) -> Self {
         let (registry, name) = (state.reactive_handler, name.to_string());
         let hidden_state = state.clone();
         let provider_state = state.clone();
+        let (identity_state, identity_name) = (state.clone(), name.clone());
         let mstore = state.mstore.clone();
         Self {
             block: Box::new(move || registry.get_agent(&name).map(|a| a.block_id.clone())),
             hidden: Box::new(move |block_id| agent_hidden(&hidden_state, block_id)),
             status: Box::new(move |block_id| crate::backend::agent_state::agent_status_of_block(&mstore, block_id)),
             provider: Box::new(move |block_id| provider_of(&provider_state, block_id)),
+            identity: Box::new(move || identity_of(&identity_state, &identity_name)),
+            pending: Box::new(|block_id| {
+                crate::backend::blockcontroller::get_controller(block_id).map(|c| c.pending_for_devices()).unwrap_or_default()
+            }),
         }
     }
 
@@ -712,13 +747,15 @@ enum CatchUp {
     Resync(&'static str),
 }
 
-fn snapshot_event(snapshot: Snapshot, provider: &str) -> Bytes {
+/// The snapshot event; `agent` is who the agent is ([`identity_of`]), so the first event a device gets says it.
+fn snapshot_event(snapshot: Snapshot, provider: &str, agent: serde_json::Value) -> Bytes {
     let id = snapshot.cursor.event_id();
     feed::sse_event(
         "snapshot",
         Some(&id),
         &json!({
             "provider": provider,
+            "agent": agent,
             "gen": snapshot.cursor.gen,
             "from_line": snapshot.from_line,
             "next_line": snapshot.cursor.next_line,
@@ -741,6 +778,40 @@ fn reset_event(reason: &str) -> Bytes {
 
 /// `status` `{state, since_ms, now_ms}`; `state` and `since_ms` are null when
 /// a state the device was shown has gone (it drops its chip).
+/// What a feed last told its device about the agent.
+#[derive(Default)]
+struct Shown {
+    status: Option<crate::backend::agent_state::AgentStatus>,
+    /// `None` until the first look.
+    pending: Option<PendingFacts>,
+}
+
+/// Whether to send what waits in the agent now: when it changed since it was last sent, and after a snapshot (which
+/// starts the device over) when anything waits. Nothing while nothing has waited yet.
+fn pending_step(shown: &mut Option<PendingFacts>, now: PendingFacts, after_snapshot: bool) -> Option<PendingFacts> {
+    let waits = now != PendingFacts::default();
+    let send = match shown.as_ref() {
+        Some(last) => *last != now || (after_snapshot && waits),
+        None => waits,
+    };
+    *shown = Some(now.clone());
+    send.then_some(now)
+}
+
+/// The events that tell the device what changed about the agent in `block_id`: its state (`status`,
+/// [`feed::status_step`]) and what waits in it (`pending`, [`pending_step`]): the request waiting for the user's
+/// answer by id and kind, and how many messages wait to be sent, never their text (§2).
+fn facts_events(shown: &mut Shown, probe: &AgentProbe, block_id: &str, after_snapshot: bool) -> Vec<Bytes> {
+    let mut out = Vec::new();
+    if let Some(status) = feed::status_step(&mut shown.status, (probe.status)(block_id), after_snapshot) {
+        out.push(status_event(status));
+    }
+    if let Some(pending) = pending_step(&mut shown.pending, (probe.pending)(block_id), after_snapshot) {
+        out.push(feed::sse_event("pending", None, &pending));
+    }
+    out
+}
+
 fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Bytes {
     feed::sse_event(
         "status",
@@ -758,7 +829,7 @@ fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Byt
 /// `append` per published transcript append, `reset` + `snapshot` when the
 /// transcript is rewritten or the feed loses its place, and a heartbeat on a
 /// quiet stream. A `status` follows each `snapshot` and every change of the
-/// agent's state ([`feed::status_step`]). Ends with `reset` when the device falls more than 1 MB
+/// agent's state, and a `pending` every change of what waits in it ([`facts_events`]). Ends with `reset` when the device falls more than 1 MB
 /// behind, or the agent is hidden or, for a computer, its host's person stops allowing computers
 /// (`hidden` both: [`AgentProbe::for_device`]), and silently when the device is revoked
 /// (its lease's token) or goes away. The lease is held until the stream is
@@ -780,8 +851,8 @@ pub(crate) fn feed_stream(
         let lease = lease;
         let mut source = source;
         let mut provider = provider;
-        // The state last sent to the device; `None` until one exists.
-        let mut shown = None;
+        // The state and what waits, as last sent to the device.
+        let mut shown = Shown::default();
         // Subscribed before anything is read, so nothing published between
         // the read and the first event is missed.
         let mut sub = source.hub.subscribe(&source.block_id);
@@ -802,9 +873,9 @@ pub(crate) fn feed_stream(
             None => match source.snapshot().await {
                 Some(snapshot) => {
                     let cursor = snapshot.cursor.clone();
-                    yield Ok(snapshot_event(snapshot, &provider));
-                    if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                        yield Ok(status_event(status));
+                    yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
+                    for event in facts_events(&mut shown, &probe, &source.block_id, true) {
+                        yield Ok(event);
                     }
                     Some(cursor)
                 }
@@ -857,8 +928,8 @@ pub(crate) fn feed_stream(
                     },
                 },
                 _ = status_tick.tick() => {
-                    if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), false) {
-                        yield Ok(status_event(status));
+                    for event in facts_events(&mut shown, &probe, &source.block_id, false) {
+                        yield Ok(event);
                     }
                 }
                 _ = follow_tick.tick() => {
@@ -911,9 +982,9 @@ pub(crate) fn feed_stream(
                 match source.snapshot().await {
                     Some(snapshot) => {
                         cursor = Some(snapshot.cursor.clone());
-                        yield Ok(snapshot_event(snapshot, &provider));
-                        if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                            yield Ok(status_event(status));
+                        yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
+                        for event in facts_events(&mut shown, &probe, &source.block_id, true) {
+                            yield Ok(event);
                         }
                     }
                     None => {

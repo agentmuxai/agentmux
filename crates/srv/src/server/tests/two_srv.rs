@@ -53,6 +53,8 @@ impl Drop for Host {
 pub(crate) struct Seeded {
     pub name: String,
     pub block_id: String,
+    /// Its definition's id.
+    pub def_id: String,
 }
 
 impl Host {
@@ -63,8 +65,8 @@ impl Host {
 
     /// An agent on the host, registered the way the viewer tests register one.
     pub(crate) fn seed_agent(&self, prefix: &str) -> Seeded {
-        let (name, block_id, _def) = crate::server::http_viewer::tests::register_defined(&self.state, prefix);
-        Seeded { name, block_id }
+        let (name, block_id, def_id) = crate::server::http_viewer::tests::register_defined(&self.state, prefix);
+        Seeded { name, block_id, def_id }
     }
 
     /// Appends a line to the agent's transcript on the host.
