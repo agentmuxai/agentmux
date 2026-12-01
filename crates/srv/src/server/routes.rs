@@ -47,14 +47,8 @@ pub(crate) fn build_routers_with(state: AppState, frontend_dir: Option<&std::pat
     // Health endpoint (no auth). `/health` always; `/` too, except on the
     // full router when headless `--frontend-dir` serves the frontend there
     // (`with_frontend`). The LAN router's health never changes.
-    let health = Router::new()
-        .route("/", get(health_handler))
-        .route("/health", get(health_handler));
-    let full_health = if frontend_dir.is_some() {
-        Router::new().route("/health", get(health_handler))
-    } else {
-        health.clone()
-    };
+    let health = root_health_route().merge(health_route());
+    let full_health = if frontend_dir.is_some() { health_route() } else { health.clone() };
 
     // WhatsApp Cloud API webhook receiver (no auth). Meta's servers call
     // these directly and cannot supply the X-AuthKey header auth_middleware
@@ -103,17 +97,14 @@ pub(crate) fn build_routers_with(state: AppState, frontend_dir: Option<&std::pat
 
     // The model gateway: an agent's harness calls it with its gateway token, which the handler checks
     // itself. Full router only; a container reaches it through the container listener.
-    let model_gateway = Router::new().route("/api/v1/model/:route/*tail", axum::routing::any(super::model_gateway_handlers::handle_model_gateway));
+    let model_gateway = model_gateway_route();
 
     // A headless srv serving its own UI also serves the browser sign-in (`local_session_routes`).
     let sign_in = if super::local_session_routes::enabled() { super::local_session_routes::routes() } else { Router::new() };
 
     // A script on this computer starts an event job's run (`server::hook_handlers`): full router only, never the
     // LAN, and the job's own secret is its key.
-    let local_hook = Router::new().route(
-        "/agentmux/hook/:job",
-        post(super::hook_handlers::handle_hook).layer(axum::extract::DefaultBodyLimit::max(crate::backend::jobs::webhook_local::MAX_BODY)),
-    );
+    let local_hook = local_hook_route();
 
     let full = Router::new()
         .merge(full_health)
@@ -135,6 +126,30 @@ pub(crate) fn build_routers_with(state: AppState, frontend_dir: Option<&std::pat
     let container = crate::backend::container::listener::layer_reporting(full.clone(), crate::backend::container::listener::current_subnet, super::model_gateway_key::foreign_use_reporter(state));
 
     SrvRouters { full, lan, container }
+}
+
+declared_routes! {
+    /// The health check at `/`, where no frontend is served there.
+    fn root_health_route, ROOT_HEALTH_ROUTE;
+    GET "/" => health_handler;
+}
+
+declared_routes! {
+    /// The health check (no auth), on both routers.
+    fn health_route, HEALTH_ROUTE;
+    GET "/health" => health_handler;
+}
+
+declared_routes! {
+    /// The model gateway: every method goes on to the provider, and the handler checks the caller's gateway token.
+    fn model_gateway_route, MODEL_GATEWAY_ROUTE;
+    ANY "/api/v1/model/:route/*tail" => super::model_gateway_handlers::handle_model_gateway;
+}
+
+declared_routes! {
+    /// A job's local hook, with the body limit of a hook call.
+    fn local_hook_route, LOCAL_HOOK_ROUTE;
+    POST "/agentmux/hook/:job", Always => super::hook_handlers::handle_hook, layer(axum::extract::DefaultBodyLimit::max(crate::backend::jobs::webhook_local::MAX_BODY));
 }
 
 /// CORS for both routers: loopback origins only (plus any headless `--allowed-origin`).

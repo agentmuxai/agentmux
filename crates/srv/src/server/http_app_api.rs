@@ -10,39 +10,17 @@ use super::*;
 // MuxAPI REST handlers (identity / preset / memory).
 //
 // `agent_id` is the agent slug, supplied by agentmux-mcp from its trusted
-// AGENTMUX_AGENT_ID env. Each handler maps a 4xx for caller/validation errors
-// (FORBIDDEN, "not found", "provide …", "not a regular file") and 5xx otherwise,
-// then delegates to the shared `app_api::*_impl`.
+// AGENTMUX_AGENT_ID env. Each handler answers a 4xx for caller/validation errors
+// and a 5xx otherwise, by the error's kind (`api_error::ApiError`), then delegates
+// to the shared `app_api::*_impl`.
 // ---------------------------------------------------------------------------
 
-/// Classify an app-API or naming error string into an HTTP status. The
-/// service layer returns plain `String` errors, so this matches on text.
-/// FORBIDDEN is a 403. "not found" is a 404: a caller holding a stale or
-/// unknown id names a missing resource, not a malformed request
-/// (SPEC_WINDOW_NAME_API_HARDENING_2026_08_08.md §3.2). Argument errors are
-/// a 400. Everything unrecognized is a 500 (genuine service faults, e.g.
-/// SQLite write failures). The one classifier for MuxAPI routes here
-/// and the naming routes in `http_naming.rs`.
-pub(super) fn app_api_error_status(e: &str) -> StatusCode {
-    if e.starts_with("FORBIDDEN") {
-        StatusCode::FORBIDDEN
-    } else if e.contains("not found") {
-        StatusCode::NOT_FOUND
-    } else if e.contains("provide ")
-        || e.contains("not a regular file")
-        || e.contains("too large")
-        || e.contains("invalid")
-    {
-        StatusCode::BAD_REQUEST
-    } else {
-        StatusCode::INTERNAL_SERVER_ERROR
-    }
-}
-
-pub(super) fn app_api_response<T: serde::Serialize>(result: Result<T, String>) -> axum::response::Response {
+/// A MuxAPI result as its HTTP answer: the value, or the error under the status of its kind
+/// (`api_error::ApiError`). An error that is still a plain `String` gets its kind from its text.
+pub(super) fn app_api_response<T: serde::Serialize>(result: Result<T, impl Into<ApiError>>) -> axum::response::Response {
     match result {
         Ok(v) => (StatusCode::OK, Json(v)).into_response(),
-        Err(e) => (app_api_error_status(&e), Json(json!({ "error": e }))).into_response(),
+        Err(e) => e.into().into_response(),
     }
 }
 
@@ -117,7 +95,7 @@ pub(super) async fn handle_agent_memory_write(
     };
     match app_api::memory_write_impl(&state, app_api::SelfOwner::of(caller.as_deref(), &req.agent_id, "m4c.memory_owner_by_name"), &req.filename, &req.content, provenance) {
         Ok(()) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
-        Err(e) => (app_api_error_status(&e), Json(json!({ "error": e }))).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
     }
 }
 
@@ -693,13 +671,14 @@ mod tests {
     /// One classification for MuxAPI and naming routes: a missing
     /// resource is a 404 on both, where MuxAPI used to answer 400.
     #[test]
-    fn app_api_error_status_classifies_each_kind_once() {
-        assert_eq!(app_api_error_status("FORBIDDEN: not your memory"), StatusCode::FORBIDDEN);
-        assert_eq!(app_api_error_status("globalmemory.read: not found id=x"), StatusCode::NOT_FOUND);
-        assert_eq!(app_api_error_status("tab not found: tab-1"), StatusCode::NOT_FOUND);
+    fn an_error_that_is_a_plain_string_gets_its_status_from_its_text() {
+        let status_of = |e: &str| ApiError::from(e.to_string()).status();
+        assert_eq!(status_of("FORBIDDEN: not your memory"), StatusCode::FORBIDDEN);
+        assert_eq!(status_of("globalmemory.read: not found id=x"), StatusCode::NOT_FOUND);
+        assert_eq!(status_of("tab not found: tab-1"), StatusCode::NOT_FOUND);
         for bad in ["provide id or name", "not a regular file", "file too large", "invalid filename"] {
-            assert_eq!(app_api_error_status(bad), StatusCode::BAD_REQUEST, "{bad}");
+            assert_eq!(status_of(bad), StatusCode::BAD_REQUEST, "{bad}");
         }
-        assert_eq!(app_api_error_status("database is locked"), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status_of("database is locked"), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
