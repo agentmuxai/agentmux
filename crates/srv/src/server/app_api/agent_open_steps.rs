@@ -490,36 +490,7 @@ pub(super) async fn create_agent_block(
     headless: bool,
     cmd: &CommandAgentOpenData,
 ) -> Result<String, String> {
-    let mstore = &state.mstore;
-    let create_events = crate::server::service::dispatch_to_reducer(
-        state,
-        agentmux_common::ipc::Command::CreateBlock {
-            tab_id: tab_id.to_string(),
-            meta: meta_val,
-        },
-    )
-    .await;
-    if let Some(msg) = create_events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("agent.open: CreateBlock: {msg}"));
-    }
-    let block_id = create_events
-        .iter()
-        .find_map(|e| match e {
-            agentmux_common::ipc::Event::BlockCreated { block_id, .. } => {
-                Some(block_id.clone())
-            }
-            _ => None,
-        })
-        .ok_or_else(|| "agent.open: CreateBlock emitted no BlockCreated".to_string())?;
-    for ev in &create_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, mstore) {
-            tracing::warn!("agent.open: CreateBlock mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &create_events);
+    let block_id = crate::server::service::create_block_in_tab(state, tab_id, meta_val, "agent.open").await?;
 
     // Place it: srv's tree, then the queued `insert` for the
     // window. Best-effort: a failure leaves the block unplaced,
@@ -564,41 +535,6 @@ pub(super) fn start_controller(state: &AppState, provider: &providers::ProviderC
         Some(app_state.config_watcher.clone()),
     )?; }
     Ok(())
-}
-
-/// Step 10: tell every window about the new block, its tab and the tab's layout, in one batched frame.
-pub(super) fn broadcast_open_updates(state: &AppState, block_id: &str, tab_id: &str) {
-    let mstore = &state.mstore;
-    let event_bus = &state.event_bus;
-    let mut updates = Vec::new();
-    if let Ok(updated_block) = mstore.must_get::<Block>(block_id) {
-        updates.push(obj::MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: "block".into(),
-            oid: block_id.to_string(),
-            obj: Some(obj::mux_obj_to_value(&updated_block)),
-        });
-    }
-    if let Ok(updated_tab) = mstore.must_get::<Tab>(tab_id) {
-        updates.push(obj::MuxObjUpdate {
-            updatetype: "update".into(),
-            otype: "tab".into(),
-            oid: tab_id.to_string(),
-            obj: Some(obj::mux_obj_to_value(&updated_tab)),
-        });
-        if let Ok(updated_layout) = mstore.must_get::<obj::LayoutState>(&updated_tab.layoutstate) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "layout".into(),
-                oid: updated_tab.layoutstate.clone(),
-                obj: Some(obj::mux_obj_to_value(&updated_layout)),
-            });
-        }
-    }
-    // One batched frame so the renderer applies all of them in
-    // a single reactive flush — see
-    // EventBus::broadcast_mux_obj_updates.
-    event_bus.broadcast_mux_obj_updates(&updates);
 }
 
 /// The controller type a new pane gets for this agent's runtime.
