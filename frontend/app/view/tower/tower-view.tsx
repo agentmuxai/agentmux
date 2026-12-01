@@ -31,6 +31,7 @@ import { type KindGroup, kindGroups, kindOf, KINDS, sortKindGroups } from "./tow
 import { MemoryView, seriesLabel } from "./tower-memory";
 import type { TowerViewModel } from "./tower-model";
 import { PanesView } from "./tower-panes";
+import { TokensView } from "./tower-tokens";
 import { ProcessName } from "./tower-process-name";
 import { SortHeader } from "./tower-sort-header";
 import { towerViewTabs } from "./tower-view-tabs";
@@ -174,6 +175,9 @@ export function TowerView(props: { model: TowerViewModel }): JSX.Element {
                             </Match>
                             <Match when={m.effectiveView() === "panes"}>
                                 <PanesView model={m} cpu={cpu} />
+                            </Match>
+                            <Match when={m.effectiveView() === "tokens"}>
+                                <TokensView />
                             </Match>
                             <Match when={m.effectiveView() === "processes"}>
                                 <Show when={snap().host} fallback={<EmptyState loading>{tr("tower.view.measuring")}</EmptyState>}>

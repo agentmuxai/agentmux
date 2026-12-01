@@ -62,11 +62,6 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
-/// A non-blank string argument.
-fn str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 /// Fields of `enqueue` that travel to another machine's board. Not `target_group` (a group is local),
 /// not `for: "me"` (this agent has no backlog there), and never a filer: srv names the agent itself.
 const ENQUEUE_FIELDS: &[&str] = &["title", "payload", "kind", "target_agent", "priority", "max_attempts", "not_before", "repo", "hold", "review", "after", "first", "ui_change", "board"];

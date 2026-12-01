@@ -453,6 +453,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         dest_install: dest.install_id.clone(),
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
+        route: crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id)
+            .map(|c| crate::backend::agent_move::signed::RouteRef { harness: target.provider.clone(), route: c.route, model: c.model }),
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
