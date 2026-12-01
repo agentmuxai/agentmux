@@ -16,7 +16,7 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { createAsyncAction, errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { loadShares, shareLogin, unshareLogin } from "./vault-store";
-import { siteOf } from "./vault-use-question";
+import { siteOf } from "./vault-clip";
 
 /** The Share dialog's value for every agent: srv's own mark for it. */
 export const EVERY_AGENT = "*";

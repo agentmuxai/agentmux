@@ -38,7 +38,7 @@
     font-weight: 600;
 }
 
-// An agent's words are cut to a length (vault-use-question.tsx `CLIP`); a long
+// An agent's words are cut to a length (vault-clip.ts `CLIP`); a long
 // one with no spaces still wraps instead of pushing the answers out of view.
 .vault-request-card-title,
 .vault-request-card-body {

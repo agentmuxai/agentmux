@@ -15,7 +15,8 @@ import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
 import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
-import { CLIP, Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
+import { CLIP } from "./vault-clip";
+import { Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
 
 function ItemBody(props: { children: JSX.Element }): JSX.Element {
     return <div class="vault-use-item-body">{props.children}</div>;

@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
+import { CLIP, clip, clipMiddle, clock, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
@@ -21,26 +22,6 @@ import { answerUse, holdUse, vaultUses, type UseDecision } from "./vault-store";
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
 import "./vault-view.scss";
-
-/** Longest an agent's own words are shown in a question (its name, an entry's
- *  label, its reason), so they can't push the answers out of view or pass for
- *  AgentMux's own wording. The whole text is in the tooltip. */
-export const CLIP = { name: 40, label: 60, reason: 240, agent_reason: 140, secret: 90, about: 400 } as const;
-
-/** `text` cut to `max` characters, with an ellipsis when it was longer. */
-export function clip(text: string, max: number): string {
-    const chars = Array.from(text);
-    return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
-}
-
-/** `text` cut to `max` characters in the middle, keeping its start and its end, with an ellipsis. */
-export function clipMiddle(text: string, max: number): string {
-    const chars = Array.from(text);
-    if (chars.length <= max) return text;
-    const head = Math.ceil((max - 1) / 3);
-    const tail = max - 1 - head;
-    return `${chars.slice(0, head).join("")}…${chars.slice(chars.length - tail).join("")}`;
-}
 
 /** A secret's id cut in the middle (its name is at the end), the whole of it in the tooltip when cut. */
 export function ClippedId(props: { text: string; max: number }): JSX.Element {
@@ -60,15 +41,6 @@ export function Clipped(props: { text: string; max: number }): JSX.Element {
             {shown()}
         </span>
     );
-}
-
-/** The host name of an origin, for the "Always on" button. */
-export function siteOf(origin: string): string {
-    try {
-        return new URL(origin).host || origin;
-    } catch {
-        return origin;
-    }
 }
 
 /** The question's title: who wants to do what. `short` cuts the agent's words
@@ -245,11 +217,6 @@ function UseCommand(props: { use: UseRequest }): JSX.Element {
             </p>
         </>
     );
-}
-
-/** `m:ss` of `seconds`. */
-export function clock(seconds: number): string {
-    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /** Seconds left before srv decides `u` on silence, counting down; a hold moves

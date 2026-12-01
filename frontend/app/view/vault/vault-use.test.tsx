@@ -56,7 +56,7 @@ const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
 import { VaultUseItem as UsePrompt } from "./vault-requests-list";
-import { clipMiddle, clock, siteOf } from "./vault-use-question";
+import { clipMiddle, clock, siteOf } from "./vault-clip";
 import { cardAnswerText } from "./vault-use-card";
 import { VaultEntries } from "./vault-entries";
 import { refreshVault } from "./vault-store";
