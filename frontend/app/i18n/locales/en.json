@@ -353,6 +353,7 @@
     "browser.attention.dialogAsk": "The page at <strong>{{origin}}</strong> asks:",
     "browser.attention.dialogAskAfter": "The page at <strong>{{origin}}</strong> asks (after <strong>{{agent}}</strong>'s action):",
     "browser.attention.askedBecause": "Asked because {{why}}.",
+    "browser.attention.canvasPicture": "The canvas, with the point the agent will click or drag marked",
     "browser.attention.navigationPopupNote": "Allow adds this site to the pane's list; then click again to open the window.",
     "browser.attention.navigationGoNote": "Allow adds this site to the pane's list and goes there. A form's data isn't sent again.",
     "browser.attention.bypass": "On <strong>{{sites}}</strong>, for <strong>{{time}}</strong>: its clicks that submit, delete or send go through without asking you, and so does the page's own \"Are you sure?\" that follows one. It still can't type passwords or codes or run scripts, and payments still ask. Stop it any time from the red strip.",

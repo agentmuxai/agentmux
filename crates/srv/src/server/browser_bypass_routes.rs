@@ -77,6 +77,10 @@ pub(crate) async fn bypassed_click(
     route: &str,
     log: Note,
 ) -> Option<Response> {
+    // A click or a drag in a canvas always asks: a grant for committing clicks does not cover it (spec §4.4).
+    if ask.get("canvas").and_then(|v| v.as_bool()) == Some(true) {
+        return None;
+    }
     let pane = bypass_pane(block_id);
     let g = match bypass::active_for(&pane, agent) {
         Some(g) => g,

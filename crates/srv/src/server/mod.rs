@@ -173,6 +173,7 @@ pub(crate) mod browser_agent_downloads;
 pub(crate) mod browser_attention;
 pub(crate) mod browser_bypass;
 pub(crate) mod browser_bypass_routes;
+pub(crate) mod browser_canvas_card;
 pub(crate) mod browser_close_route;
 pub(crate) mod browser_click_approval;
 pub(crate) mod browser_dialog;

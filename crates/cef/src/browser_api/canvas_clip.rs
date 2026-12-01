@@ -130,7 +130,7 @@ pub fn is_canvas_role(role: &str) -> bool {
 pub async fn described(cdp: &mut CdpSession, backend: i64, name: &str) -> Result<super::snapshot::DomFacts, String> {
     let facts = super::act::describe(cdp, backend).await.ok_or_else(|| format!("the element for {name} is gone from the page; take a new snapshot"))?;
     if facts.local_name == "canvas" {
-        return Err(format!("{name} is a canvas: read it with UI screenshot's canvas, or scroll it into view; a click or drag in a canvas is not built yet: hand the step to the person with handoff"));
+        return Err(format!("{name} is a canvas: read it with UI screenshot's canvas, or scroll it into view; a canvas inside a frame cannot be clicked or dragged: hand the step to the person with handoff"));
     }
     Ok(facts)
 }

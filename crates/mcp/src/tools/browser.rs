@@ -15,7 +15,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserSignin" => run_signin(arguments, cx).await,
         "BrowserGeneratePassword" => super::browser_account::run(arguments, cx).await,
         "BrowserCapture" => run_capture(arguments, cx).await,
-        "BrowserClick" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
+        "BrowserClick" | "BrowserDrag" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
         "BrowserSetFiles" => run_set_files(arguments, cx).await,
         "BrowserWaitFor" => run_wait_for(arguments, cx).await,
         "BrowserHandoff" => run_handoff(arguments, cx).await,
@@ -151,6 +151,7 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
         .to_string();
     let action = match name {
         "BrowserClick" => "click",
+        "BrowserDrag" => "drag",
         "BrowserFill" => "fill",
         "BrowserSelect" => "select",
         _ => "check",
@@ -183,10 +184,11 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
             text,
             option,
             checked,
+            point: super::browser_canvas::point(arguments, action)?,
         })
         // A committing click waits up to 10 minutes for the user to
         // approve it in the pane; srv's own steps take up to 20 s each.
-        .timeout(std::time::Duration::from_secs(if action == "click" { 11 * 60 } else { 60 }))
+        .timeout(std::time::Duration::from_secs(if matches!(action, "click" | "drag") { 11 * 60 } else { 60 }))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
