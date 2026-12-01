@@ -1,7 +1,7 @@
 # SPEC: srv headless mode — run agentmux-srv without the launcher or a desktop host
 
 **Date:** 2026-09-26
-**Status:** implemented — slice 1 (§4: `--headless`, env preparation, lock, auth-key file, fixed loopback ports) in PR #3893; slice 2 (§3.4: container image) in PR #3898; slice 3 (§3.6: secrets without a keychain) in PR #3915; slice 4 (§3.5: frontend serving + allowed origins) in PR #3900.
+**Status:** implemented — slice 1 (§4: `--headless`, env preparation, lock, auth-key file, fixed loopback ports) in PR #3893; slice 2 (§3.4: container image) in PR #3898; slice 3 (§3.6: secrets without a keychain) in PR #3915; slice 4 (§3.5: frontend serving + allowed origins) in PR #3900; decision of 2026-12-01 (§3.2 items 5 and 6, built in the change that adds this): a headless server joins the LAN and the cloud relay as the desktop app does, on the same settings and the same checks, and the fixed no-LAN rule and the cloud-off default are gone; remains: the plain words in `agentmux status` and `agentmux setup` that this computer is on the LAN or the relay.
 **Author:** Maricon
 
 ---
@@ -30,7 +30,7 @@ So srv can't be a container entrypoint, a system service, or a CI fixture withou
 5. **Nothing else changes** for the launcher- and host-spawned srv, except that it now also takes the data-dir lock (§3.2).
 
 **Non-goals (this slice):**
-- Listening on anything but loopback. Remote access is a reverse proxy's job, with TLS and its own authentication, in front of a loopback srv (§5).
+- Listening on anything but loopback for a browser. Remote access to the web UI is a reverse proxy's job, with TLS and its own authentication, in front of a loopback srv (§5). Another AgentMux reaches the server over the LAN and the relay (§3.2 items 5 and 6).
 - Serving the frontend.
 - A keychain replacement (slice 3, §3.6).
 
@@ -67,8 +67,8 @@ Runs before logging is initialized, so the log dir comes from the paths it resol
    - A second server on the same data dir exits 1 and names the lock.
 3. **Auth key**, unless `AGENTMUX_AUTH_KEY` is already set: `--auth-key-file` / `AGENTMUX_AUTH_KEY_FILE` (trimmed, must not be empty); otherwise a fresh key (two v4 UUIDs, 244 random bits, 64 hex characters) written **beside the databases** (`<data dir>/srv-auth-key`) with mode `0600`, so two servers on different data dirs can't overwrite each other's key, **replaced on every start**, as a launcher-spawned srv gets a new key each launch. The path is printed; the key never is. It then becomes `AGENTMUX_AUTH_KEY`, and srv's normal config reads it and removes it from the environment.
 4. **Ports:** `--web-port` / `--ws-port` are kept **in-process**, not in the env, so neither a launcher-spawned srv nor an agent can inherit them. The startup listeners bind `STARTUP_BIND_ADDR`'s loopback host with that port (`headless::startup_bind_addr`). A srv that isn't headless, or a headless srv without the flag, binds `STARTUP_BIND_ADDR` itself (OS-chosen port). **Still loopback only.**
-5. **Cloud subscriber:** `AGENTMUX_DISABLE_CLOUD_SUBSCRIBER=1` unless the caller set it. The subscriber reads the OS keychain at startup, which a container usually lacks.
-6. **No LAN listeners:** bootstrap calls `LanListenerSupervisor::forbid_lan()`, so a saved `network:lan_discovery: true` (or a later settings change) can't bind srv's ports on other interfaces or advertise them. mDNS advertising follows the supervisor's bound listeners, so it stays off too.
+5. **Cloud subscriber:** as the desktop app's. Headless no longer sets `AGENTMUX_DISABLE_CLOUD_SUBSCRIBER`: the subscriber starts the way it does on the desktop, once the channel has its own relay sign-in, and a caller that sets the variable still turns it off. It reads secrets from the store the server was started with (files by default, §3.6), so a container without a keychain has nothing to read and stays idle until someone signs in.
+6. **LAN:** as the desktop app's. Bootstrap no longer calls `LanListenerSupervisor::forbid_lan()`: `network:lan_discovery` (off until it is turned on) adds the LAN listeners on the server's ports and the mDNS advertisement, behind the same LAN key, pins and install approval as a desktop instance, and the firewall verdict applies. The startup listeners and the web UI stay on loopback; the LAN listeners serve only the LAN router. A server that is on the LAN or the relay says so in `agentmux status` and `agentmux setup` (a following change).
 
 ### 3.3 Readiness
 
@@ -148,7 +148,7 @@ srv keeps every secret through `identity::secret_store`: Armory API keys, OAuth 
 
 | Slice | Content |
 |---|---|
-| **1** | §3: `--headless`, `prepare_env`, per-channel lock, auth-key file, fixed loopback ports, no stdin/parent watchers, cloud subscriber off by default |
+| **1** | §3: `--headless`, `prepare_env`, per-channel lock, auth-key file, fixed loopback ports, no stdin/parent watchers, cloud subscriber as the desktop app's (off until the channel signs in to the relay) |
 | **2** | §3.4: [`docker/Dockerfile.srv`](../../docker/Dockerfile.srv) and its CI smoke test |
 | **3** | §3.6: a file-backed secret store, headless by default (`--secret-store keychain` to opt out) |
 | **4** | §3.5: `--frontend-dir` serves the built frontend (health at `/health`); `--allowed-origin` for CORS and the `/ws` check |
@@ -171,7 +171,7 @@ srv keeps every secret through `identity::secret_store`: Armory API keys, OAuth 
   - the bind address defaults to `STARTUP_BIND_ADDR`;
   - the lock admits one holder and is released on drop;
   - a subcommand is never headless;
-  - a forbidden LAN supervisor ignores `apply(true)`. Mutation check: without the guard, this test fails.
+  - a LAN supervisor that was told to forbid LAN ignores `apply(true)` (the guard stays for a caller that wants it; the headless start no longer uses it).
 - **Live run** (clean environment via `env -i`, `AGENTMUX_HOME_OVERRIDE=<tmp>`, stdin from `/dev/null`, `--web-port 18190 --ws-port 18191`):
   - still running after 12 s;
   - `GET /` gives 200;
@@ -180,5 +180,5 @@ srv keeps every secret through `identity::secret_store`: Armory API keys, OAuth 
   - a second `--headless` on the same home exits 1, naming the lock;
   - SIGTERM gives "received SIGTERM, shutting down" and the process exits;
   - the stores open at `channels/stable/versions/<v>/data/db/objects.db`, not the override root;
-  - with `network:lan_discovery: true` saved, srv listens only on `127.0.0.1`. The control run, without `forbid_lan`, also binds the host's LAN address.
+  - with `network:lan_discovery: true` saved, srv also listens on the host's LAN address, on the same ports, and serves only the LAN router there; without the setting it listens on `127.0.0.1` only.
 - **The full `cargo test -p agentmux-srv` suite** covers the non-headless startup paths, which are unchanged.
