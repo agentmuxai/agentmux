@@ -449,15 +449,6 @@ fn shortcut_edit_said(data: &Value) -> String {
     format!("Not changed: {why}")
 }
 
-fn str_arg(arguments: &Value, name: &str) -> Option<String> {
-    arguments
-        .get(name)
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
 /// POST to `/api/v1/ui/shortcuts/{route}` and return the response's `data`.
 async fn post_shortcuts<T: serde::Serialize>(cx: &ToolCtx<'_>, route: &str, body: &T) -> Result<Value> {
     let url = format!("{}/api/v1/ui/shortcuts/{route}", cx.local_url.trim_end_matches('/'));

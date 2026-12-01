@@ -115,7 +115,7 @@ async fn google_call(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         return on_another_machine(arguments, cx, &host).await;
     }
     let base = cx.local_url.trim_end_matches('/');
-    let text = |k: &str| text_arg(arguments, k);
+    let text = |k: &str| arg_str(arguments, k);
     let body = match text("action") {
         Some("status") => {
             crate::srv_http::srv_get_json(cx.client, &format!("{base}/api/v1/google/status"), cx.auth_key, &[], "Google status").await?
@@ -169,16 +169,12 @@ async fn google_call(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     Ok(serde_json::to_string_pretty(&body).unwrap_or_default())
 }
 
-fn text_arg<'a>(arguments: &'a Value, key: &str) -> Option<&'a str> {
-    arguments.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
-}
-
 /// `status`, `grant` and `ungrant` with a `host`: the other machine's srv runs them as operations
 /// (`google.status`, `google.grant`), where the Google accounts are. The agent to grant is named, as
 /// there is no "yourself" across machines. `connect` stays on the machine that holds the account: the
 /// sign-in is a person's, there.
 async fn on_another_machine(arguments: &Value, cx: &ToolCtx<'_>, host: &str) -> Result<String> {
-    let text = |k: &str| text_arg(arguments, k);
+    let text = |k: &str| arg_str(arguments, k);
     let (op, params) = match text("action") {
         Some("status") => ("google.status", json!({})),
         Some(action @ ("grant" | "ungrant")) => {

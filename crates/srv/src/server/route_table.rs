@@ -1,21 +1,35 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Routes declared once, each with what is decided about it.
+//! Every route srv's main router serves, declared once, each with what is decided about it.
 //!
 //! A group of routes is one `declared_routes!` block, in the file of the domain it serves. The
 //! block makes the function that builds the group's router and a table of the same routes, so the
 //! router and the table cannot disagree. What is decided about a route is written on its line:
-//! today how a call that can change state is recorded (`http_action_routes::Policy`). A write
-//! with no policy does not compile.
-//!
-//! The groups not yet moved here are still `.route(` lines in `routes.rs` with their policy in
-//! the lists of `http_action_routes.rs`; `GROUPS` names the ones that are.
+//! today how a call that can change state is recorded ([`Policy`], read by `super::http_action`).
+//! A write with no policy does not compile, so a route cannot be added without deciding it, and
+//! `tests/http_action_policy.snapshot.txt` pins every decision.
 
-use super::http_action_routes::Policy;
+/// How a call to a route that can change state is recorded (`super::http_action`). A call the
+/// record meets with no decision is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Policy {
+    /// Recorded whoever calls: an agent by its token, anything else as `unproven`. For a route
+    /// that changes state, runs or stops a process, writes files, sends to an agent or changes
+    /// who may do what.
+    Always,
+    /// The window's and the host's own calls, which cannot be told from a process that holds the
+    /// key: recorded when an agent's token is on the request.
+    Plumbing,
+    /// The route records its successes itself, with more than the layer knows; the layer records
+    /// its refusals.
+    Handler,
+    /// Reads data or carries a stream, and changes nothing that is kept.
+    Never,
+}
 
 /// One declared route: its method, its path as the router takes it (`:param` and `*rest` kept),
-/// and how it is recorded when it can change state (`None` for a read).
+/// and how it is recorded when it can change state (`None` for a read, and for `ANY`).
 pub(super) struct Declared {
     pub method: &'static str,
     pub path: &'static str,
@@ -45,15 +59,19 @@ pub(super) const GROUPS: &[&[Declared]] = &[
     super::routes::LAN_FORWARD_ROUTES,
     super::routes::WHATSAPP_WEBHOOKS,
     super::routes::STREAMED_BROWSER_ROUTES,
+    super::routes::ROOT_HEALTH_ROUTE,
+    super::routes::HEALTH_ROUTE,
+    super::routes::MODEL_GATEWAY_ROUTE,
+    super::routes::LOCAL_HOOK_ROUTE,
 ];
 
-/// Every declared route, group after group.
+/// Every route of the main router, group after group.
 pub(super) fn declared() -> impl Iterator<Item = &'static Declared> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 
-/// How the declared route `route` (`"METHOD /template"`) is recorded; `None` for a route that is
-/// not declared here, or is a read.
+/// How `route` (`"METHOD /template"`) is recorded; `None` for a route that is not declared, or is
+/// a read. A call the record meets with no decision is recorded.
 pub(super) fn policy(route: &str) -> Option<Policy> {
     let (method, path) = route.split_once(' ')?;
     declared().find(|d| d.method == method && d.path == path).and_then(|d| d.policy)
@@ -71,7 +89,9 @@ pub(super) fn policy(route: &str) -> Option<Policy> {
 /// ```
 ///
 /// A read (`GET`) takes no policy; a write (`POST`, `PUT`, `PATCH`, `DELETE`) takes one of
-/// `Always`, `Plumbing`, `Handler` and `Never`, and does not compile without it. Two lines may
+/// `Always`, `Plumbing`, `Handler` and `Never`, and does not compile without it. `ANY` is for a
+/// route that passes every method on to something else (the model gateway); it takes no policy,
+/// because the record asks by the method of the call and so never finds an `ANY` line. Two lines may
 /// name the same path with different methods. The path is a literal or a constant. A line may end
 /// with `, layer(..)` or `, route_layer(..)` for a layer on that one route's handler. What a group
 /// shares (a layer over all of it, another group merged in) is written in a function that calls
@@ -98,10 +118,12 @@ macro_rules! declared_routes {
     (@on PUT) => { axum::routing::put };
     (@on PATCH) => { axum::routing::patch };
     (@on DELETE) => { axum::routing::delete };
+    (@on ANY) => { axum::routing::any };
     (@policy GET) => { None };
-    (@policy POST $policy:ident) => { Some($crate::server::http_action_routes::Policy::$policy) };
-    (@policy PUT $policy:ident) => { Some($crate::server::http_action_routes::Policy::$policy) };
-    (@policy PATCH $policy:ident) => { Some($crate::server::http_action_routes::Policy::$policy) };
-    (@policy DELETE $policy:ident) => { Some($crate::server::http_action_routes::Policy::$policy) };
+    (@policy ANY) => { None };
+    (@policy POST $policy:ident) => { Some($crate::server::route_table::Policy::$policy) };
+    (@policy PUT $policy:ident) => { Some($crate::server::route_table::Policy::$policy) };
+    (@policy PATCH $policy:ident) => { Some($crate::server::route_table::Policy::$policy) };
+    (@policy DELETE $policy:ident) => { Some($crate::server::route_table::Policy::$policy) };
 }
 pub(crate) use declared_routes;

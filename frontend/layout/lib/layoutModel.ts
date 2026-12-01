@@ -2,6 +2,7 @@
 // Copyright 2025-2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { gestureSource } from "@/app/drag/gesture";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
 import { getMagnifiedSizeAtom } from "./magnified-size";
 import { focusManager } from "@/app/store/focusManager";
@@ -9,7 +10,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { atomWithThrottle, createSignalAtom, SignalAtom } from "@/util/util";
 import type { Properties as CSSProperties } from "csstype";
-import { createEffect, createMemo, createRoot, getOwner, on, runWithOwner, Owner } from "solid-js";
+import { createEffect, createMemo, createRoot, getOwner, on, onCleanup, runWithOwner, Owner } from "solid-js";
 import { createPlacementPreview, type FutureLayout } from "./futureLayout";
 import { createLiveReflow, type ReflowEntry } from "./liveReflow";
 import { createSettlingPass, type SettlingPass } from "./settlingPass";
@@ -507,17 +508,14 @@ export class LayoutModel {
             this.pendingTreeAction = atomWithThrottle<LayoutTreeAction>(null, 10);
 
             this.isContainerResizing = createSignalAtom(false);
-            this.isSplitterDragging = createMemo(() => {
-                const pendingAction = this.pendingTreeAction.throttledValueAtom();
-                return pendingAction?.type === LayoutTreeActionType.ResizeNode;
-            });
-            this.isResizing = createMemo(() => {
-                const isWindowResizing = this.isContainerResizing();
-                return isWindowResizing || this.isSplitterDragging();
-            });
+            this.isSplitterDragging = createMemo(() => this.pendingTreeAction.throttledValueAtom()?.type === LayoutTreeActionType.ResizeNode);
+            this.isResizing = createMemo(() => this.isContainerResizing() || this.isSplitterDragging());
 
             this.displayContainerRef = { current: null };
             this.activeDrag = createSignalAtom(false);
+            // This layout's gestures, as the window asks about them (gesture.ts); gone with the layout.
+            onCleanup(gestureSource("splitter", this.isSplitterDragging));
+            onCleanup(gestureSource("pane-drag", this.activeDrag));
             this.showOverlay = createSignalAtom(false);
             this.ready = createSignalAtom(false);
             this.overlayTransform = createMemo<CSSProperties>(() => {

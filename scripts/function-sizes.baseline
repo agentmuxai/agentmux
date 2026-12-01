@@ -258,7 +258,7 @@
 132 crates/srv/src/server/service/tab_lifecycle.rs::handle_create_tab
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
-110 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
+111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 124 crates/srv/src/server/service/window_close.rs::handle_close_window
 129 crates/srv/src/server/shell_secrets.rs::inject
 135 crates/srv/src/server/system_install_handlers.rs::spawn_system_install_task
@@ -378,7 +378,7 @@
 125 frontend/app/view/toolchain/CliDiskSpace.tsx::CliDiskSpace
 102 frontend/app/view/toolchain/SystemToolInstallInline.tsx::SystemToolInstallInline
 105 frontend/app/view/tower/tower-agents.tsx::Detail
-127 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
+121 frontend/app/view/tower/tower-model.ts::TowerViewModel::constructor
 136 frontend/app/view/vault/vault-reveal.tsx::VaultRevealDialog
 103 frontend/app/view/warden-jobs/job-dry-run.tsx::JobDryRun
 136 frontend/app/view/warden-jobs/warden-jobs-manager.tsx::WardenJobsManager
@@ -388,7 +388,7 @@
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
 472 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
-170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
+167 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 142 frontend/layout/lib/layoutNodeModels.ts::getNodeModel
 185 frontend/layout/lib/layoutPersistence.ts::handleBackendAction
 135 frontend/layout/lib/layoutResize.ts::onResizeMove

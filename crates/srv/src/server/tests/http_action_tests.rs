@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Who each state-changing HTTP call is recorded as (`server::http_action`), through the real
-//! router, and that every registered route is decided.
+//! router, and that every write route is decided.
 
 use std::collections::BTreeSet;
 
@@ -11,55 +11,29 @@ use axum::http::{Method, Request};
 use tower::ServiceExt;
 
 use crate::backend::reactive::AuditLogEntry;
-use crate::server::http_action_routes::{ALWAYS, HANDLER, NEVER, PLUMBING};
 use crate::server::routes::build_router;
 use crate::server::tests::test_state;
 
-/// Every `(METHOD, path)` that `routes.rs` registers with a method that can change state.
+/// Every `METHOD /path` the main router serves with a method that can change state.
 fn registered_writes() -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    for route in crate::server::route_scan::registered_routes() {
-        for method in ["post", "put", "patch", "delete"] {
-            if route.methods.contains(&format!("{method}(")) || route.methods.contains(&format!(".{method}(")) {
-                found.insert(format!("{} {}", method.to_uppercase(), route.path));
-            }
-        }
-    }
-    found
+    crate::server::route_table::declared()
+        .filter(|route| matches!(route.method, "POST" | "PUT" | "PATCH" | "DELETE"))
+        .map(|route| format!("{} {}", route.method, route.path))
+        .collect()
 }
 
+/// A route is one line: its path and method appear once, a read carries no policy, and a write
+/// carries one (the macro refuses a write without one; this reads the table it made).
 #[test]
-fn every_registered_write_route_is_decided_and_every_decided_route_is_registered() {
-    let registered = registered_writes();
-    assert!(registered.len() > 100, "the parser found {} routes", registered.len());
-    let lists: [(&str, &[&str]); 4] = [("ALWAYS", ALWAYS), ("PLUMBING", PLUMBING), ("HANDLER", HANDLER), ("NEVER", NEVER)];
-    let mut decided = BTreeSet::new();
-    for (name, list) in lists {
-        for route in list {
-            assert!(decided.insert(route.to_string()), "{route} is in more than one list (seen again in {name})");
-        }
-    }
-    for route in crate::server::route_table::declared().filter(|d| d.policy.is_some()) {
-        let route = format!("{} {}", route.method, route.path);
-        assert!(decided.insert(route.clone()), "{route} is declared with its policy and is in a list too");
-    }
-    let undecided: Vec<_> = registered.difference(&decided).collect();
-    let stale: Vec<_> = decided.difference(&registered).collect();
-    assert!(undecided.is_empty(), "routes in no list of server/http_action_routes.rs (decide whether they change anything): {undecided:?}");
-    assert!(stale.is_empty(), "listed routes that routes.rs no longer registers: {stale:?}");
-}
-
-/// A declared route is one line: its path and method appear once, a read carries no policy, and
-/// a write carries one (the macro refuses a write without one; this reads the table it made).
-#[test]
-fn a_declared_route_is_declared_once_and_a_write_has_its_policy() {
+fn a_route_is_declared_once_and_a_write_has_its_policy() {
     let mut seen = BTreeSet::new();
     for route in crate::server::route_table::declared() {
         assert!(seen.insert((route.method, route.path)), "{} {} is declared twice", route.method, route.path);
-        assert_eq!(route.policy.is_some(), route.method != "GET", "{} {}", route.method, route.path);
-        assert_eq!(crate::server::http_action_routes::policy(&format!("{} {}", route.method, route.path)), route.policy);
+        assert_eq!(route.policy.is_some(), !matches!(route.method, "GET" | "ANY"), "{} {}", route.method, route.path);
+        assert_eq!(crate::server::route_table::policy(&format!("{} {}", route.method, route.path)), route.policy);
     }
-    assert!(seen.len() >= 15, "the declared groups were not found");
+    assert!(seen.len() > 300, "the table has {} routes", seen.len());
+    assert!(registered_writes().len() > 100, "the table has {} write routes", registered_writes().len());
 }
 
 const POLICY_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/http_action_policy.snapshot.txt");
@@ -69,7 +43,7 @@ const UPDATE_POLICY_SNAPSHOT: &str = "UPDATE_HTTP_ACTION_SNAPSHOT";
 fn rendered_policies() -> String {
     let mut out = String::new();
     for route in registered_writes() {
-        let policy = crate::server::http_action_routes::policy(&route).map_or("undecided".to_string(), |p| format!("{p:?}"));
+        let policy = crate::server::route_table::policy(&route).map_or("undecided".to_string(), |p| format!("{p:?}"));
         out.push_str(&format!("{route}\t{policy}\n"));
     }
     out
@@ -96,17 +70,6 @@ fn every_write_route_is_recorded_as_the_snapshot_says() {
         first.and_then(|i| a.get(i)).unwrap_or(&"<end>"),
         first.and_then(|i| b.get(i)).unwrap_or(&"<end>"),
     );
-}
-
-/// One entry per line, in byte order: two changes to a list meet only when they add the same route.
-#[test]
-fn each_list_is_in_order() {
-    let lists: [(&str, &[&str]); 4] = [("ALWAYS", ALWAYS), ("PLUMBING", PLUMBING), ("HANDLER", HANDLER), ("NEVER", NEVER)];
-    for (list, names) in lists {
-        if let Some(pair) = names.windows(2).find(|pair| pair[0] >= pair[1]) {
-            panic!("{list} is not in order: {:?} comes before {:?}", pair[0], pair[1]);
-        }
-    }
 }
 
 fn token_for(state: &crate::server::AppState, uid: &str) -> String {

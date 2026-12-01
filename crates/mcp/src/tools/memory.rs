@@ -18,31 +18,15 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 }
 
 async fn run_memory_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/list", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("agent_id", agent_id.as_str())])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/list failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/agent/memory/list", &[("agent_id", agent_id.as_str())], "memory/list").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_memory_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let filename = arguments
         .get("filename")
         .and_then(|v| v.as_str())
@@ -50,23 +34,7 @@ async fn run_memory_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: filename"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/read", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("agent_id", agent_id.as_str()), ("filename", filename)])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/read failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/agent/memory/read", &[("agent_id", agent_id.as_str()), ("filename", filename)], "memory/read").await?;
     // Surface the file content directly when present; fall back to the raw body.
     Ok(result
         .get("content")
@@ -78,7 +46,7 @@ async fn run_memory_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 }
 
 async fn run_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let filename = arguments
         .get("filename")
         .and_then(|v| v.as_str())
@@ -90,7 +58,6 @@ async fn run_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: content"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/write", local_url.trim_end_matches('/'));
     let mut body = json!({
         "agent_id": agent_id,
         "filename": filename,
@@ -102,23 +69,12 @@ async fn run_memory_write(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
     if let Some(provenance) = arguments.get("provenance") {
         body["provenance"] = provenance.clone();
     }
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/write failed: HTTP {status} — {text}");
-    }
+    cx.post("/api/v1/agent/memory/write", &body, "memory/write").await?;
     Ok(format!("Wrote memory file \"{filename}\""))
 }
 
 async fn run_memory_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let filename = arguments
         .get("filename")
         .and_then(|v| v.as_str())
@@ -126,28 +82,12 @@ async fn run_memory_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: filename"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/history", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("agent_id", agent_id.as_str()), ("filename", filename)])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/history failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/agent/memory/history", &[("agent_id", agent_id.as_str()), ("filename", filename)], "memory/history").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_memory_diff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let from_version_id = arguments
         .get("from_version_id")
         .and_then(|v| v.as_str())
@@ -160,23 +100,7 @@ async fn run_memory_diff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: to_version_id"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/diff", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("agent_id", agent_id.as_str()), ("from_version_id", from_version_id), ("to_version_id", to_version_id)])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/diff failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/agent/memory/diff", &[("agent_id", agent_id.as_str()), ("from_version_id", from_version_id), ("to_version_id", to_version_id)], "memory/diff").await?;
     Ok(result
         .get("diff")
         .and_then(|v| v.as_str())
@@ -187,7 +111,7 @@ async fn run_memory_diff(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 }
 
 async fn run_memory_revert(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let filename = arguments
         .get("filename")
         .and_then(|v| v.as_str())
@@ -200,24 +124,12 @@ async fn run_memory_revert(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: target_version_id"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/memory/revert", local_url.trim_end_matches('/'));
     let body = json!({
         "agent_id": agent_id,
         "filename": filename,
         "target_version_id": target_version_id,
     });
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("memory/revert failed: HTTP {status} — {text}");
-    }
+    cx.post("/api/v1/agent/memory/revert", &body, "memory/revert").await?;
     Ok(format!("Reverted \"{filename}\" to version {target_version_id}"))
 }
 
