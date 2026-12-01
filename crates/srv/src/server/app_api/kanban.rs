@@ -54,6 +54,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
         async move { task(&s, &data).await }
     });
     let s = state.clone();
+    engine.register_typed(COMMAND_KANBAN_TOKENS, move |data: Value, _ctx| {
+        let s = s.clone();
+        async move { super::kanban_rollup::tokens(&s, &data).await }
+    });
+    let s = state.clone();
     engine.register_typed(COMMAND_KANBAN_ACT, move |data: Value, ctx: RpcContext| {
         let s = s.clone();
         async move {
@@ -891,6 +896,26 @@ mod tests {
         // The one-task answer says it too.
         let one = task(&state, &json!({ "id": ids[0] })).await.unwrap();
         assert_eq!(one["task"]["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{one}");
+    }
+
+    #[tokio::test]
+    async fn the_roll_up_answers_for_a_board_and_a_range_and_refuses_one_that_is_not_offered() {
+        use crate::backend::storage::work_spend::{SpendAdd, SpendKey};
+        let state = test_state();
+        let made = act(&state, json!({"action": "create", "title": "Counted", "payload": "do it"})).await.unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let key = SpendKey { work_id: id, stage: "progress".into(), agent: "a".into(), host: "h".into(), provider: "claude".into(), model: "m".into(), cause: "user".into(), basis: "held".into() };
+        let buckets = crate::backend::usage_of::Buckets { uncached_input: 10, cache_read: 80, output: 10, ..Default::default() };
+        state.work_store.work_spend_apply(&[SpendAdd { key, calls: 1, buckets, at: now_ms() }], &[], &[]).unwrap();
+        let tokens = super::super::kanban_rollup::tokens;
+        let r = tokens(&state, &json!({ "range": "7d" })).await.unwrap();
+        assert_eq!(r["range"], "7d", "{r}");
+        assert_eq!(r["top"][0]["title"], "Counted", "{r}");
+        assert_eq!(r["top"][0]["total"], 100, "{r}");
+        assert_eq!(r["stages"][0]["name"], "progress", "{r}");
+        assert_eq!(r["merged"]["tasks"], 0, "{r}");
+        assert!(tokens(&state, &json!({ "range": "1y" })).await.unwrap_err().contains("7d, 30d or all"));
+        assert!(tokens(&state, &json!({ "board": "no-such-board" })).await.is_err());
     }
 
     #[tokio::test]

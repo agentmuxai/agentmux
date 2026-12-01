@@ -24,6 +24,15 @@ export const isTileSource = (data: Tagged) => tagOf(data) === tileItemType;
 export const isTabSource = (data: Tagged) => tagOf(data) === tabItemType;
 export const isPaneTabSource = (data: Tagged) => tagOf(data) === paneTabItemType;
 
+/**
+ * The block ids a pane-tab drag carries when it carries several (a Ctrl/Cmd+click selection), else undefined.
+ * The one reading of `blockIds` for every drop target: a pane's strip, a pane's body, a window tab.
+ */
+export function multiIdsOf(data: Record<string | symbol, unknown>): readonly string[] | undefined {
+    const ids = data.blockIds;
+    return Array.isArray(ids) && ids.length > 1 && ids.every((x) => typeof x === "string") ? (ids as string[]) : undefined;
+}
+
 /** What a document-tab drag carries (pragmatic-dnd's `source.data`). */
 export interface DocTabDragData {
     type: typeof docTabItemType;

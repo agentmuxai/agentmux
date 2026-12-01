@@ -14,6 +14,7 @@
  * (`futureLayoutOf`) and keeping one of each layout that differs from the others and from the layout as it is.
  */
 
+import { dropSplitOfSide, sideOfDirection, splitActionOf } from "./dropSplits";
 import { futureLayoutOf, type FutureLayout } from "./futureLayout";
 import type { LayoutModel } from "./layoutModel";
 import { computeMoveNode } from "./layoutTree";
@@ -25,6 +26,8 @@ import {
     type LayoutTreeAction,
     type LayoutTreeComputeMoveNodeAction,
 } from "./types";
+
+export { sideOfDirection, type PlacementSide } from "./dropSplits";
 
 /** What is dragged, and the pane it is over. */
 export interface DropSubject {
@@ -52,28 +55,6 @@ export interface DropOption {
     future?: FutureLayout;
 }
 
-export type PlacementSide = "left" | "right" | "up" | "down";
-
-/** The side of the hovered pane a direction puts the new pane on; undefined for the centre and for none. */
-export function sideOfDirection(direction: DropDirection | undefined): PlacementSide | undefined {
-    switch (direction) {
-        case DropDirection.Left:
-        case DropDirection.OuterLeft:
-            return "left";
-        case DropDirection.Right:
-        case DropDirection.OuterRight:
-            return "right";
-        case DropDirection.Top:
-        case DropDirection.OuterTop:
-            return "up";
-        case DropDirection.Bottom:
-        case DropDirection.OuterBottom:
-            return "down";
-        default:
-            return undefined;
-    }
-}
-
 export function centerOf(subject: DropSubject): "swap" | "join" | "none" {
     return subject.center ?? (subject.pill ? "join" : subject.foreignNode ? "none" : "swap");
 }
@@ -92,22 +73,15 @@ export function computeFor(subject: DropSubject, direction: DropDirection | unde
 
 /**
  * The drop of a node that is not in this tree: a tab pill that leaves a pane with other tabs, and a pane or a
- * tab that comes from another window tab. The hovered pane is split in half and the new pane takes the half on
- * the pointer's side, which is what the release does (`splitOutStackMember`, layoutStack.ts; srv's split for
- * a move between window tabs, crossTabDrag.ts). A split and not a move: a move puts the new pane beside the
- * hovered one at a size of its own, which is another layout than the one the release makes.
+ * tab that comes from another window tab. The hovered pane is split and the new pane takes the part on the
+ * pointer's side, which is what the release does: the split comes from the list the release commits from
+ * (dropSplits.ts: `splitOutStackMember`, layoutStack.ts; srv's split for a move between window tabs,
+ * crossTabDrag.ts). A split and not a move: a move puts the new pane beside the hovered one at a size of its
+ * own, which is another layout than the one the release makes.
  */
 export function splitFor(subject: DropSubject, direction: DropDirection | undefined): LayoutTreeAction | undefined {
-    const side = sideOfDirection(direction);
-    if (!side) return undefined;
-    const horizontal = side === "left" || side === "right";
-    return {
-        type: horizontal ? LayoutTreeActionType.SplitHorizontal : LayoutTreeActionType.SplitVertical,
-        targetNodeId: subject.targetId,
-        newNode: subject.foreignNode,
-        position: side === "left" || side === "up" ? "before" : "after",
-        sizeFraction: 0.5,
-    } as LayoutTreeAction;
+    const split = dropSplitOfSide(sideOfDirection(direction));
+    return split && splitActionOf(split, subject.targetId, subject.foreignNode);
 }
 
 /** Whether a drop of `subject` is the split of the hovered pane, not a move: every node that is not in this tree. */

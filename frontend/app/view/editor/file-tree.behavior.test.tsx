@@ -26,8 +26,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        ListEditorDirCommand: async (_c: unknown, req: { path: string }) => {
-            log(`ListEditorDirCommand ${req.path}`);
+        FsListCommand: async (_c: unknown, req: { path: string }) => {
+            log(`FsListCommand ${req.path}`);
             const v = h.lists.get(req.path);
             if (v === "slow") return new Promise((res) => h.pending.set(req.path, res));
             if (v === "broken") throw new Error(`cannot read ${req.path}`);

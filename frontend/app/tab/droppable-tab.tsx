@@ -4,14 +4,14 @@
 import { Logger } from "@/util/logger";
 import { guardControlPress } from "@/app/util/press-on-control";
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { preventUnhandled } from "@atlaskit/pragmatic-drag-and-drop/prevent-unhandled";
 import { isWindows } from "@/util/platformutil";
+import { snapBack } from "@/app/drag/tab-drag-helpers";
 import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 import clsx from "clsx";
 import { Tab } from "./tab";
 import { usePulseWhen } from "@/app/motion/solid";
-import { paneTabItemType, tabItemType, tileItemType } from "@/app/drag/drag-types";
+import { multiIdsOf, paneTabItemType, tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { windowTabDragData } from "@/app/drag/foreign-drop";
 import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import {
@@ -50,8 +50,7 @@ function tileMove(payload: { sourceTabId?: string; node: { data?: TabLayoutData 
 /** What dropping a pane-tab pill takes: just that tab, or the picked tabs together. */
 function pillMove(data: Record<string | symbol, unknown>) {
     const blockId = typeof data.blockId === "string" ? data.blockId : "";
-    const picked = Array.isArray(data.blockIds) ? (data.blockIds as unknown[]).filter((id): id is string => typeof id === "string") : [];
-    const blockIds = picked.length > 1 ? picked : blockId ? [blockId] : [];
+    const blockIds = multiIdsOf(data) ?? (blockId ? [blockId] : []);
     const sourceTabId = typeof data.sourceTabId === "string" ? data.sourceTabId : "";
     if (!sourceTabId || blockIds.length === 0) return null;
     return { sourceTabId, blockIds, activeBlockId: blockIds.includes(blockId) ? blockId : blockIds[0] };
@@ -214,7 +213,7 @@ export function DroppableTab(props: DroppableTabProps): JSX.Element {
                 // the existing behavior, and the move cursor there isn't fixed
                 // by PR #1175 (darwin/linux only). In-window tab reorder still
                 // works via pragmatic-dnd's own drop targets.
-                if (!isWindows()) preventUnhandled.start();
+                snapBack.suppress();
                 startWindowTabDrag(props.tabId, props.workspaceId, !isLoneTabDrag());
                 setInsertionPoint(null);
                 // Lone-tab drags carry NO cross-window payload: the HTML5
@@ -249,7 +248,7 @@ export function DroppableTab(props: DroppableTabProps): JSX.Element {
                 });
             },
             onDrop: () => {
-                if (!isWindows()) preventUnhandled.stop();
+                snapBack.restore();
                 releaseWindowTabDrag();
                 // Belt-and-suspenders hook teardown. Ordinarily the hook
                 // self-uninstalled on the WM_LBUTTONUP that produced this

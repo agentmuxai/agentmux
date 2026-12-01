@@ -892,6 +892,13 @@ describe("the card form", () => {
         expect(field(CVC3).maxLength).toBe(3);
     });
 
+    it("offers the twelve months and this year with the twenty after it, each after its placeholder", () => {
+        mountNew("cards");
+        const now = new Date().getFullYear();
+        expect(optionsOf(selectOf("Expiry month"))).toEqual([["", "Month"], ...Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => [m, m])]);
+        expect(optionsOf(selectOf("Expiry year"))).toEqual([["", "Year"], ...Array.from({ length: 21 }, (_, i) => String(now + i)).map((y) => [y, y])]);
+    });
+
     it("sends the month and the year it was given, as two parts", async () => {
         mountNew("cards");
         type(field("Label"), "Visa");

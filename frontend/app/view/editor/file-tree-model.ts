@@ -24,8 +24,7 @@
 // Spec: docs/specs/SPEC_EDITOR_FILE_TREE_2026-05-26.md,
 // docs/specs/SPEC_EDITOR_TREE_KEYBOARD_ICONS_AND_CLICK_ZOOM_2026_10_16.md §4
 
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
+import { listDir } from "@/app/fs/list-dir";
 import type { DirEntry } from "@/app/store/rpc-api";
 import { createSignal, type Accessor } from "solid-js";
 import { entryNamed, isWindowsPath, joinPath, rootHolding, segmentsBelow } from "./tree-keyboard";
@@ -248,7 +247,7 @@ export class FileTreeModel {
             map.set(path, { phase: "loading" });
         });
         try {
-            const result = await RpcApi.ListEditorDirCommand(TabRpcClient, { path });
+            const result = await listDir(path);
             setData((map) => {
                 map.set(result.path, { phase: "loaded", entries: result.entries });
                 // If the canonical path differs from the input (e.g. symlink

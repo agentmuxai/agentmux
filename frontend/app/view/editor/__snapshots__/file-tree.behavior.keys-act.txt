@@ -6,7 +6,7 @@ onFileDblClick /home/a/src/main.ts
  : prevented=true selected=/home/a/src/main.ts focus elsewhere
 model.setSelectedPath /home/a/docs
 model.toggleExpand /home/a/docs
-ListEditorDirCommand /home/a/docs
+FsListCommand /home/a/docs
 Enter: prevented=true selected=/home/a/docs focus elsewhere
 model.toggleExpand /home/a/docs
  : prevented=true selected=/home/a/docs focus elsewhere

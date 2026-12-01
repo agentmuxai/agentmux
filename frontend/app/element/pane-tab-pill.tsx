@@ -10,9 +10,8 @@ import { createMemo, onCleanup, onMount, Show, createSignal, type Accessor, type
 import { guardControlPress } from "@/app/util/press-on-control";
 import { t } from "@/app/i18n/i18n";
 import { draggable, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { preventUnhandled } from "@atlaskit/pragmatic-drag-and-drop/prevent-unhandled";
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
-import { markEscaped } from "@/app/drag/drag-session";
+import { markEscapeDuringDrag, snapBack } from "@/app/drag/tab-drag-helpers";
 import { hideDragImageOnNativeWayland } from "@/app/drag/wayland-drag-image";
 import {
     releaseDocTabDrag,
@@ -20,13 +19,12 @@ import {
     startDocTabDrag,
     startPaneTabDrag,
 } from "@/app/drag/pane-tab-drag";
-import { asDocTabDragData, docTabItemType, paneTabItemType, type DocTabDragData } from "@/app/drag/drag-types";
+import { asDocTabDragData, docTabItemType, multiIdsOf, paneTabItemType, type DocTabDragData } from "@/app/drag/drag-types";
 import { cancelFlashPattern, flashElement, onActivityFlash } from "@/app/notification/activity-flash";
 import { LOCATE_PILL_FLASH, onPaneLocate, onPaneLocatePlay } from "@/app/util/pane-locate";
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
-import { isModKey, isWindows } from "@/util/platformutil";
+import { isModKey } from "@/util/platformutil";
 import { classifyPillClick, markPillDragEnded, msSinceLastPillDrag } from "./pane-tab-gesture";
-import { multiIdsOf } from "./pane-tab-foreign-drop";
 import { markLanded } from "./pane-tab-landing";
 import type { PaneTabSelectionApi } from "./pane-tab-selection";
 
@@ -113,11 +111,9 @@ function createTearOff<T>(props: PillDragProps<T>, id: () => string, pill: () =>
     // no AgentMux window. The payload is deliberately NOT cleared in the
     // draggable's own onDrop: dragend, which the monitors read it on, comes
     // after — same as whole-pane (tile) drags.
-    const onEscape = (e: KeyboardEvent) => {
-        // keydown still reaches the page during an HTML5 drag; an escaped
-        // drag never tears off (the monitors read it off the session).
-        if (e.key === "Escape") markEscaped();
-    };
+    // keydown still reaches the page during an HTML5 drag; an escaped drag never tears off (the monitors read
+    // it off the session).
+    let stopEscape: (() => void) | undefined;
     let tracking = false;
     const startTearOffTracking = () => {
         if (!props.paneKey || !props.sourceTabId || !pill()) return;
@@ -129,18 +125,17 @@ function createTearOff<T>(props: PillDragProps<T>, id: () => string, pill: () =>
             sourceTabId: props.sourceTabId,
             paneSize: paneRect ? { width: paneRect.width, height: paneRect.height } : undefined,
         });
-        // macOS/Linux: without this, a drop outside every drop target (i.e. a
-        // tear-off) animates the drag image back into the window first, the
-        // same snapback whole-pane drags suppress (TileLayout.darwin.tsx).
-        if (!isWindows()) preventUnhandled.start();
-        window.addEventListener("keydown", onEscape, true);
+        // A tear-off is a drop outside every drop target.
+        snapBack.suppress();
+        stopEscape?.();
+        stopEscape = markEscapeDuringDrag();
         tracking = true;
     };
     const stopTearOffTracking = () => {
         if (!tracking) return;
         tracking = false;
-        if (!isWindows()) preventUnhandled.stop();
-        window.removeEventListener("keydown", onEscape, true);
+        snapBack.restore();
+        stopEscape?.();
     };
     return { start: startTearOffTracking, stop: stopTearOffTracking };
 }
