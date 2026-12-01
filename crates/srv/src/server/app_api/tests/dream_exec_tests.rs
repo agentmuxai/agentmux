@@ -207,3 +207,42 @@ async fn a_global_memory_dream_is_not_run_from_here() {
     state.id_store.dream_insert(&d).unwrap();
     assert!(dream_apply_impl(&state, "g1", "person", NOW).unwrap_err().contains("personal"));
 }
+
+#[tokio::test]
+async fn an_apply_that_stopped_after_a_merge_wrote_its_file_is_finished_by_applying_again() {
+    let (_tmp, state) = seeded();
+    // The merge wrote its file and stopped before removing the merged one.
+    memory_write_impl(&state, AGENT, "m.md", "MM", None).unwrap();
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 4 });
+    assert_eq!(read(&state, "m__conflict_1.md"), None);
+    assert_eq!(dream_state(&state), dstate::APPLIED);
+    let ops = state.id_store.dream_ops("d1").unwrap();
+    let m = state.id_store.agent_native_memory_version_latest(AGENT, "m.md").unwrap().unwrap();
+    assert_eq!(ops[3].applied_version_id, m.id, "the merge notes the version that wrote its file");
+}
+
+#[tokio::test]
+async fn a_revert_that_stopped_half_way_is_finished_by_reverting_again() {
+    let (_tmp, state) = seeded();
+    dream_apply_impl(&state, "d1", "person", NOW).unwrap();
+    // Some files were put back before the stop.
+    memory_write_impl(&state, AGENT, "a.md", "A", None).unwrap();
+    std::fs::remove_file(memory_dir(&state).join("c.md")).unwrap();
+    assert_eq!(dream_revert_impl(&state, "d1", "person", NOW + 1).unwrap(), Ran::Done { steps: 3 });
+    assert_eq!(read(&state, "b.md").as_deref(), Some("B"));
+    assert_eq!(read(&state, "m.md").as_deref(), Some("M"));
+    assert_eq!(dream_state(&state), dstate::REVERTED);
+}
+
+#[tokio::test]
+async fn an_add_creates_the_memory_folder_when_it_is_not_there_yet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agent(tmp.path());
+    ready_dream(&state, vec![add("o1", "first.md", "The first note.\n")]);
+    assert_eq!(dream_apply_impl(&state, "d1", "person", NOW).unwrap(), Ran::Done { steps: 1 });
+    assert_eq!(read(&state, "first.md").as_deref(), Some("The first note.\n"));
+}
+
+fn memory_dir(state: &AppState) -> std::path::PathBuf {
+    SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap()
+}

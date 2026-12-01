@@ -84,9 +84,9 @@ fn each_operation_is_one_step_that_expects_the_file_as_the_pass_read_it() {
     assert_eq!(
         s,
         [
-            Step { op_id: "o1".into(), file: "a.md".into(), expect: Expect::Hash(h("A")), change: Change::Write("A2".into()) },
-            Step { op_id: "o2".into(), file: "c.md".into(), expect: Expect::Absent, change: Change::Write("C".into()) },
-            Step { op_id: "o3".into(), file: "b.md".into(), expect: Expect::Hash(h("B")), change: Change::Delete },
+            Step { op_id: "o1".into(), file: "a.md".into(), expect: Expect::Hash(h("A")), change: Change::Write("A2".into()), target: Expect::Hash(h("A2")) },
+            Step { op_id: "o2".into(), file: "c.md".into(), expect: Expect::Absent, change: Change::Write("C".into()), target: Expect::Hash(h("C")) },
+            Step { op_id: "o3".into(), file: "b.md".into(), expect: Expect::Hash(h("B")), change: Change::Delete, target: Expect::Absent },
         ]
     );
 }
@@ -177,4 +177,26 @@ fn a_revert_undoes_only_what_was_applied() {
     let files = disk(&[("a.md", "A2"), ("b.md", "B")]);
     let s = steps(plan(&ops, &files, true));
     assert_eq!(s.iter().map(|x| x.file.as_str()).collect::<Vec<_>>(), ["a.md"]);
+}
+
+#[test]
+fn an_apply_that_stopped_after_a_merge_wrote_its_file_runs_only_what_is_left() {
+    let ops = [merge("o1", "a.md", "A", "a__conflict_1.md", "A!", "AA")];
+    let files = disk(&[("a.md", "AA"), ("a__conflict_1.md", "A!")]);
+    let s = steps(plan(&ops, &files, false));
+    assert_eq!(s.len(), 1);
+    assert_eq!((s[0].file.as_str(), &s[0].change), ("a__conflict_1.md", &Change::Delete));
+    let done = disk(&[("a.md", "AA")]);
+    assert!(steps(plan(&ops, &done, false)).is_empty(), "everything already done is an empty plan, not a stale one");
+}
+
+#[test]
+fn a_revert_that_stopped_half_way_runs_only_what_is_left() {
+    let ops = [applied(rewrite("o1", "a.md", "A", "A2")), applied(add("o2", "c.md", "C")), applied(remove("o3", "b.md", "B"))];
+    // a.md was put back and c.md removed before the stop; b.md is still gone.
+    let files = disk(&[("a.md", "A")]);
+    let s = steps(plan(&ops, &files, true));
+    assert_eq!(s.iter().map(|x| x.file.as_str()).collect::<Vec<_>>(), ["b.md"]);
+    let all_done = disk(&[("a.md", "A"), ("b.md", "B")]);
+    assert!(steps(plan(&ops, &all_done, true)).is_empty());
 }

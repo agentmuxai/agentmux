@@ -11,9 +11,10 @@
 //! A removal deletes the file and its mirror row; the memory record notes it at the next reconcile, as it does a file
 //! the agent removed. Global Memory is not here: its entries are rows, not files.
 //!
-//! The plan is checked before anything runs and each file again just before it is touched. An operation is noted as
-//! applied as soon as its files are done, so an apply that stops half way is resumed by applying again and only the
-//! operations not yet applied run; a half-applied dream cannot be rejected.
+//! The plan is checked before anything runs and each file again just before it is touched. A step whose file is already
+//! as the step leaves it is not run again, so an apply or a revert that stops half way (an I/O error) is finished by
+//! running it again. An operation is noted as applied as soon as its files are done; a half-applied dream cannot be
+//! rejected.
 
 use std::path::Path;
 
@@ -92,7 +93,8 @@ fn read_heads(dir: &Path, ops: &[DreamOp]) -> Result<std::collections::HashMap<S
 }
 
 /// Write `content` as `file`'s next version and into the folder; returns the version's id.
-fn put(state: &AppState, owner_id: &str, dir: &Path, file: &str, content: &str, source: &str, detail: &str) -> Result<String, String> {
+fn put(state: &AppState, owner_id: &str, dir: &Path, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{file}: mkdir: {e}"))?;
     // The version first, as the write path does: the drift detector then finds the file matching its latest version.
     let version = state
         .id_store
@@ -120,7 +122,7 @@ fn put(state: &AppState, owner_id: &str, dir: &Path, file: &str, content: &str, 
     if let Err(e) = state.id_store.agent_native_memory_upsert(owner_id, file, content, kind.as_deref(), &dest.to_string_lossy(), size, mtime) {
         tracing::warn!(file, error = %e, "dream: mirror upsert failed (non-fatal)");
     }
-    Ok(version.id)
+    Ok(())
 }
 
 /// Remove `file` and its mirror row. A file already gone is not an error.
@@ -137,7 +139,7 @@ fn take_away(state: &AppState, owner_id: &str, dir: &Path, file: &str) -> Result
 }
 
 /// Run one step after checking its file once more.
-fn run_step(state: &AppState, owner_id: &str, dir: &Path, s: &Step, source: &str, detail: &str) -> Result<Option<String>, String> {
+fn run_step(state: &AppState, owner_id: &str, dir: &Path, s: &Step, source: &str, detail: &str) -> Result<(), String> {
     let now = live_hash(dir, &s.file)?;
     let as_planned = match &s.expect {
         Expect::Absent => now.is_none(),
@@ -147,17 +149,23 @@ fn run_step(state: &AppState, owner_id: &str, dir: &Path, s: &Step, source: &str
         return Err(format!("{} changed while the dream was being applied", s.file));
     }
     match &s.change {
-        Change::Write(text) => put(state, owner_id, dir, &s.file, text, source, detail).map(Some),
-        Change::Delete => take_away(state, owner_id, dir, &s.file).map(|()| None),
+        Change::Write(text) => put(state, owner_id, dir, &s.file, text, source, detail),
+        Change::Delete => take_away(state, owner_id, dir, &s.file),
     }
 }
 
-/// What the steps of one operation noted: the version its write made, else that it only removed files.
-fn noted(versions: &[Option<String>]) -> String {
-    versions.iter().flatten().next().cloned().unwrap_or_else(|| REMOVED.to_string())
+/// What an applied operation notes: the version that wrote its file, else that it only removed files.
+fn note_for(state: &AppState, owner_id: &str, o: &DreamOp) -> String {
+    if o.op == crate::backend::storage::dreams::op::REMOVE {
+        return REMOVED.to_string();
+    }
+    match state.id_store.agent_native_memory_version_latest(owner_id, &o.filename) {
+        Ok(Some(v)) if v.content_hash == content_hash(&o.new_text) => v.id,
+        _ => REMOVED.to_string(),
+    }
 }
 
-/// Run `steps`, one operation's steps after another's. `after_op` is told each operation's versions as it finishes.
+/// Run `steps`, one operation's steps after another's. `after_op` is told as each operation's steps finish.
 fn run_steps(
     state: &AppState,
     owner_id: &str,
@@ -165,17 +173,16 @@ fn run_steps(
     steps: &[Step],
     source: &str,
     detail_of: &dyn Fn(&str) -> String,
-    mut after_op: impl FnMut(&str, String) -> Result<(), String>,
+    mut after_op: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut i = 0;
     while i < steps.len() {
         let op_id = steps[i].op_id.clone();
-        let mut versions = Vec::new();
         while i < steps.len() && steps[i].op_id == op_id {
-            versions.push(run_step(state, owner_id, dir, &steps[i], source, &detail_of(&op_id))?);
+            run_step(state, owner_id, dir, &steps[i], source, &detail_of(&op_id))?;
             i += 1;
         }
-        after_op(&op_id, noted(&versions))?;
+        after_op(&op_id)?;
     }
     Ok(())
 }
@@ -203,7 +210,8 @@ pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &st
         return Err(format!("{L}: the dream is {}, not ready for review", dream.state));
     }
     let (owner_id, dir) = place(state, &dream, L)?;
-    // An apply that stopped half way is resumed: only the operations not yet applied run.
+    // An apply that stopped half way is resumed: only the operations not yet applied are planned, and of those only the
+    // steps not yet done run.
     let todo: Vec<DreamOp> = ops.iter().filter(|o| o.applied_version_id.is_empty()).cloned().collect();
     let heads = read_heads(&dir, &todo).map_err(|e| format!("{L}: {e}"))?;
     let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten()) {
@@ -219,13 +227,21 @@ pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &st
         &steps,
         "dream",
         &|op_id| json!({ "dream_id": dream.id, "op_id": op_id }).to_string(),
-        |op_id, version| match state.id_store.dream_op_set_applied(op_id, &version) {
-            Ok(_) => Ok(()),
-            Err(e) => Err(format!("store: {e}")),
+        |op_id| match todo.iter().find(|o| o.id == op_id) {
+            Some(o) => state
+                .id_store
+                .dream_op_set_applied(op_id, &note_for(state, &owner_id, o))
+                .map(|_| ())
+                .map_err(|e| format!("store: {e}")),
+            None => Ok(()),
         },
     );
     publish(state, &owner_id);
-    result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish, or revert"))?;
+    result.map_err(|e| format!("{L}: stopped part way ({e}); apply again to finish"))?;
+    // An operation whose steps were all done already (by the run that stopped) has none left to run: note it now.
+    for o in &todo {
+        state.id_store.dream_op_set_applied(&o.id, &note_for(state, &owner_id, o)).map_err(|e| format!("{L}: store: {e}"))?;
+    }
     move_to(state, &dream, dstate::READY, dstate::APPLIED, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }
@@ -274,10 +290,10 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
         &steps,
         "revert",
         &|_| json!({ "reverted_dream": dream.id }).to_string(),
-        |_, _| Ok(()),
+        |_| Ok(()),
     );
     publish(state, &owner_id);
-    result.map_err(|e| format!("{L}: stopped part way ({e})"))?;
+    result.map_err(|e| format!("{L}: stopped part way ({e}); revert again to finish"))?;
     move_to(state, &dream, dstate::APPLIED, dstate::REVERTED, decided_by, now_ms, L)?;
     Ok(Ran::Done { steps: n })
 }
