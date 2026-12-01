@@ -15,9 +15,9 @@
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
 149 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
 157 crates/cef/src/browser_api/act.rs::act
-111 crates/cef/src/browser_api/act.rs::snapshot_route
-161 crates/cef/src/browser_api/routes.rs::dispatch_key
-151 crates/cef/src/browser_api/routes.rs::screenshot
+107 crates/cef/src/browser_api/act.rs::snapshot_route
+153 crates/cef/src/browser_api/routes.rs::dispatch_key
+143 crates/cef/src/browser_api/routes.rs::screenshot
 197 crates/cef/src/browser_pane/creation.rs::CreateBrowserPaneTask::Task::execute
 397 crates/cef/src/browser_pane/creation_views.rs::create_browser_pane_view
 119 crates/cef/src/browser_pane/creation_views.rs::resize_browser_pane_view_inner
