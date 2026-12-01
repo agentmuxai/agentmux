@@ -11,6 +11,7 @@
  */
 
 import { untrack } from "solid-js";
+import { invalidateDragRects } from "@/app/drag/drag-rects";
 import { gestureOn, onGesture } from "@/app/drag/gesture";
 
 /** The order looks run in within a frame. */
@@ -42,6 +43,8 @@ let watchingDrag = false;
 
 function runFrame(): void {
     frame = undefined;
+    // Every change to a strip (a resize, a tab that comes or goes, a scroll) asks for a look: the rects a drag keeps are from before it.
+    invalidateDragRects();
     // A sort is stable: looks of one phase run in the order they were asked for.
     due = [...pending].sort((a, b) => a.phase - b.phase);
     pending.clear();
