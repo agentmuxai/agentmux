@@ -12,7 +12,9 @@
 #   other <key>     not a package this script names (never deleted)
 #
 # --add VERSION counts a version being published now among the newest, whether or not its files are in the
-# list yet, so a release keeps room for itself: --count 5 leaves four older versions and the new one.
+# list yet, so a release keeps room for itself: --count 5 leaves four older versions and the new one. It is
+# always kept, even when it is older than the newest --count (a republish of an old release), and that run
+# then keeps one more than --count.
 # Versions sort as version numbers (`sort -V`), so 0.60.10 is newer than 0.60.9.
 #
 # It only reads and prints. What to do with the lines (download the kept files, remove the deleted ones) is the
@@ -48,8 +50,12 @@ for kind in deb rpm; do
         while IFS= read -r key; do version_of "$kind" "$key"; done < "$keys"
         [ -z "$add" ] || echo "$add"
     )"
-    # The newest --count distinct versions of this kind.
-    keep="$(printf '%s\n' "$versions" | sed '/^$/d' | sort -V -u | tail -n "$count")"
+    # The newest --count distinct versions of this kind, and always the version being published: a republish of an
+    # older release (a manual run with an old version) must not remove the files it has just put back.
+    keep="$(
+        printf '%s\n' "$versions" | sed '/^$/d' | sort -V -u | tail -n "$count"
+        [ -z "$add" ] || echo "$add"
+    )"
     while IFS= read -r key; do
         v="$(version_of "$kind" "$key")"
         [ -n "$v" ] || continue

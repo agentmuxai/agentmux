@@ -41,6 +41,15 @@ check "--add leaves room: four older versions stay" \
 plan_dup="$(printf '%s\n' "$keys" | "$PRUNE" --count 5 --add 0.60.11)"
 check "--add of a version already there changes nothing" "$plan" "$plan_dup"
 
+# Republishing an old release keeps it (and the newest five), so the files it puts back are not removed.
+plan_old="$(printf '%s\n' "$keys" | "$PRUNE" --count 5 --add 0.60.1)"
+check "--add of an old version keeps it as well as the newest five" \
+    "$(for v in 0.60.1 0.60.10 0.60.11 0.60.3 0.60.4 0.60.9; do deb "$v"; rpm "$v"; done | sort)" \
+    "$(printf '%s\n' "$plan_old" | grep '^keep ' | sed 's/^keep //' | sort)"
+check "--add of an old version deletes only the other older one" \
+    "$(deb 0.60.2; rpm 0.60.2)" \
+    "$(printf '%s\n' "$plan_old" | grep '^delete ' | sed 's/^delete //' | sort)"
+
 # Fewer versions than the count: nothing goes.
 few="$({ deb 0.60.1; deb 0.60.2; rpm 0.60.2; } | "$PRUNE" --count 5)"
 check "fewer than the count: nothing is deleted" "0" "$(printf '%s\n' "$few" | grep -c '^delete ' || true)"
