@@ -26,6 +26,7 @@ mod two_srv_pending_tests;
 mod two_srv_watching_tests;
 mod two_srv_signed_open_tests;
 mod two_srv_tests;
+mod two_srv_viewer_client_tests;
 
 /// A token for the agent whose slug is `name`, creating its row on first use:
 /// what a test attaches to a request that acts for an agent.
