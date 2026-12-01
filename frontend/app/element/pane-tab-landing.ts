@@ -10,8 +10,8 @@ import { createSignal } from "solid-js";
 
 import { scaledMs } from "@/app/motion/motion";
 
-/** How long a just-landed pill keeps `.pane-tab--landing` — the Window Tab
- *  bar's own clear-timeout for its bounce (tab-reorder.ts), so the two match. */
+/** How long a just-landed pill keeps `.pane-tab--landing` at the designed timing. The Window Tab bar marks its
+ *  landed tab for the same time (tabbar-dnd.ts `markTabLanded`). */
 export const LANDING_BOUNCE_MS = 400;
 
 /** The tab that was just dropped into place and should play the landing

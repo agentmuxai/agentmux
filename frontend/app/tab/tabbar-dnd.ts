@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createSignal } from "solid-js";
+import { LANDING_BOUNCE_MS } from "@/app/element/pane-tab-landing";
+import { scaledMs } from "@/app/motion/motion";
 import { beginDrag, endDrag, isUnderway, markReleased, session, type DragEndReason } from "@/app/drag/drag-session";
 
 
@@ -48,7 +50,20 @@ export type InsertionPoint = {
 export const [insertionPoint, setInsertionPoint] = createSignal<InsertionPoint | null>(null);
 
 // Which tab (by id) should play the landing bounce animation.
-export const [bouncingTabId, setBouncingTabId] = createSignal<string | null>(null);
+const [bouncingTabId, setBouncingTabId] = createSignal<string | null>(null);
+export { bouncingTabId };
+let bounceTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * `tabId` has just landed in the strip: it plays the landing bounce, and is marked for as long as the bounce
+ * lasts at this window's Animations setting, as a pane tab is (pane-tab-landing.ts). Only that setting counts:
+ * the OS preference does not shorten it. A second landing starts the time again.
+ */
+export function markTabLanded(tabId: string): void {
+    clearTimeout(bounceTimer);
+    setBouncingTabId(tabId);
+    bounceTimer = setTimeout(() => setBouncingTabId(null), scaledMs(LANDING_BOUNCE_MS));
+}
 
 // Which tab (by id), if any, a pane (tile) drag is currently hovering in
 // the tab bar. Drives the `.tile-drop-hover` pulse (see tabbar.scss) — the
