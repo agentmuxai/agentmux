@@ -12,7 +12,7 @@
 use super::super::*;
 use crate::backend::obj::MetaMapType;
 use crate::backend::storage::store::{
-    AgentDefinition, AgentInstance, IdentityAccount, InstanceStatus, SecretRef,
+    AgentDefinition, AgentInstance, IdentityAccount, SecretRef,
 };
 
 fn make_store() -> Arc<Store> {
@@ -84,21 +84,8 @@ fn wire_ungated_agent(store: &Store, block_id: &str) {
     store.agent_identity_link("def-1", "acct-bad", "claude").unwrap();
 
     let inst = AgentInstance {
-        id: format!("inst-{block_id}"),
-        definition_id: "def-1".to_string(),
-        parent_instance_id: String::new(),
-        block_id: block_id.to_string(),
-        session_id: String::new(),
-        status: InstanceStatus::Running.as_str().to_string(),
-        github_context: String::new(),
-        started_at: 0,
-        ended_at: 0,
-        created_at: 0,
         identity_id: "id-1".to_string(),
-        memory_id: String::new(),
-        instance_name: String::new(),
-        working_directory: String::new(),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(&format!("inst-{block_id}"), "def-1", block_id, 0)
     };
     store.instance_create(&inst).unwrap();
 }

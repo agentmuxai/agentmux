@@ -39,21 +39,11 @@ fn record(instance_id: &str, definition_id: &str, name: &str, launched_ms: i64, 
 
 fn instance(definition_id: &str, name: &str, session_id: &str, started_at: i64) -> AgentInstance {
     AgentInstance {
-        id: format!("{definition_id}-{name}"),
-        definition_id: definition_id.to_string(),
-        parent_instance_id: String::new(),
-        block_id: String::new(),
         session_id: session_id.to_string(),
         status: "available".to_string(),
-        github_context: String::new(),
-        started_at,
-        ended_at: 0,
         created_at: 1,
-        identity_id: String::new(),
-        memory_id: String::new(),
         instance_name: name.to_string(),
-        working_directory: String::new(),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(&format!("{definition_id}-{name}"), definition_id, "", started_at)
     }
 }
 

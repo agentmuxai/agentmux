@@ -403,7 +403,7 @@ pub fn broadcast_block_update(store: &Store, event_bus: &EventBus, block_id: &st
 mod tests {
     use super::*;
     use crate::backend::obj::{Block, MetaMapType};
-    use crate::backend::storage::store::{AgentDefinition, AgentInstance, InstanceStatus};
+    use crate::backend::storage::store::AgentDefinition;
 
     /// Minimal definition satisfying `db_agent_instances`'s FK on
     /// `definition_id` — field values otherwise irrelevant to these tests.
@@ -494,23 +494,7 @@ mod tests {
         let mut def = sample_agent("def-live");
         store.agent_def_insert(&mut def).unwrap();
 
-        let inst = AgentInstance {
-            id: "inst-live".to_string(),
-            definition_id: "def-live".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block_id.to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("inst-live", "def-live", block_id, 1000);
         store.instance_create(&inst).unwrap();
 
         persist_session_id(block_id, "sess-abc", &Some(store.clone()), &None);
