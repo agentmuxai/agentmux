@@ -127,7 +127,8 @@ pub fn plan(mode: Mode, existing: &[Existing]) -> Vec<Op> {
     if mode == Mode::Configure {
         let is_ours = |e: &Existing| SPECS.iter().any(|s| s.name == e.name);
         for (i, e) in existing.iter().enumerate() {
-            if is_ours(e) || !e.inbound || !is_agentmux_program(&e.program) {
+            // A rule already switched off is as good as gone: the helper switches off what it cannot remove by name.
+            if is_ours(e) || !e.enabled || !e.inbound || !is_agentmux_program(&e.program) {
                 continue;
             }
             // A Block a cancelled Windows prompt left overrides every Allow, ours included. An Allow of a program
@@ -181,10 +182,22 @@ mod tests {
         }
     }
 
-    /// Apply a plan to a model of the machine's rules, as the helper would: positions are those of the list the plan
-    /// was made from, so the helper takes them before it removes by name.
+    /// Apply a plan to a model of the machine's rules, as the helper does: positions are those of the list the plan
+    /// was made from, so they are taken before anything is removed by name; a rule whose name another rule shares is
+    /// switched off, since a name cannot say which one to remove.
     fn apply(rules: Vec<Existing>, ops: &[Op]) -> Vec<Existing> {
-        let gone: Vec<usize> = ops.iter().filter_map(|o| if let Op::Delete(i) = o { Some(*i) } else { None }).collect();
+        let before = rules.clone();
+        let mut rules = rules;
+        let mut gone = Vec::new();
+        for op in ops {
+            if let Op::Delete(i) = op {
+                if before.iter().filter(|r| r.name == before[*i].name).count() == 1 {
+                    gone.push(*i);
+                } else {
+                    rules[*i].enabled = false;
+                }
+            }
+        }
         let mut rules: Vec<Existing> = rules.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, r)| r).collect();
         for op in ops {
             match op {
@@ -247,6 +260,21 @@ mod tests {
         rules.push(prompt_rule(true, true));
         let ops = plan(Mode::Configure, &rules);
         assert_eq!(ops, vec![Op::Delete(2)], "{ops:?}");
+    }
+
+    #[test]
+    fn rules_that_share_a_name_are_switched_off_and_the_next_plan_asks_for_nothing() {
+        // What a cancelled Windows prompt leaves: a TCP and a UDP rule under the file's name, one name for both.
+        let mut rules = both();
+        rules.push(prompt_rule(false, true));
+        rules.push(prompt_rule(false, true));
+        rules.push(prompt_rule(true, false));
+        let ops = plan(Mode::Configure, &rules);
+        assert_eq!(ops, vec![Op::Delete(2), Op::Delete(3), Op::Delete(4)]);
+        let after = apply(rules, &ops);
+        assert_eq!(after.len(), 5, "a shared name cannot be removed one rule at a time, so none was");
+        assert!(after[2..].iter().all(|r| !r.enabled));
+        assert_eq!(plan(Mode::Configure, &after), Vec::new(), "idempotent: a rule that is off is not planned again");
     }
 
     #[test]
