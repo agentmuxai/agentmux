@@ -231,3 +231,37 @@ async fn the_early_admission_check_refuses_while_another_pane_of_this_process_ho
     assert!(own.is_ok(), "the holder is not refused by itself");
     assert!(free.is_ok());
 }
+
+/// An agent whose shared record says it was handed to another computer starts nowhere here: not by a message (the
+/// spawn), not by the early check an eager resume or a turn makes. Clearing the mark (`bring_back`) lifts it at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_handed_to_another_computer_is_not_started_until_it_is_brought_back() {
+    let f = Fixture::new();
+    let defs = Arc::new(crate::registry::DefinitionStore::open(f._tmp.path().join("defs")).unwrap());
+    let rec = crate::registry::DefinitionRecord {
+        schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA,
+        data: crate::registry::DefinitionRecordV1 { id: f.uid.clone(), name: "Wanderer".into(), provider: "claude".into(), slug: "wanderer".into(), ..Default::default() },
+    };
+    defs.upsert(&rec).unwrap();
+    let mstore = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    mstore.set_def_registry(Arc::clone(&defs));
+    let ctrl = Arc::new(
+        PersistentSubprocessController::new("tab".to_string(), format!("block-{}", uuid::Uuid::new_v4()), None, None, Some(mstore.clone()), None)
+            .with_agent_lease_store(Some(Arc::clone(&f.registry)), Arc::from("this-srv")),
+    );
+    let mark = crate::registry::Handover { state: "handed_over".into(), to: "Starpower".into(), at_ms: 1, manifest_hash: String::new() };
+    mstore.agent_handover_set(&f.uid, Some(&mark)).unwrap();
+
+    let early = ctrl.check_admission(&f.uid, "Wanderer").await.unwrap_err();
+    assert!(early.contains("Starpower") && early.contains("bring_back"), "{early}");
+    let spawn = ctrl.send_message(MSG.to_string(), config(Some(&f.uid))).unwrap_err();
+    assert!(spawn.contains("Starpower"), "{spawn}");
+    assert!(ctrl.inner.lock().unwrap().current_pid.is_none(), "no process may be spawned");
+
+    let moved = crate::registry::Handover { state: "moved".into(), ..mark.clone() };
+    mstore.agent_handover_set(&f.uid, Some(&moved)).unwrap();
+    assert!(ctrl.check_admission(&f.uid, "Wanderer").await.unwrap_err().contains("lives there now"));
+
+    mstore.agent_handover_set(&f.uid, None).unwrap();
+    assert!(ctrl.check_admission(&f.uid, "Wanderer").await.is_ok(), "brought back: the refusal is gone");
+}

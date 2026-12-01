@@ -155,6 +155,14 @@ static KEEP_ABOVE_FLOATERS: LazyLock<Mutex<HashMap<String, isize>>> =
 /// down to the normal band so a picker can't end up behind one (spec §3.1).
 static HOST_DIALOGS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Windows with a tab- or window-level modal open (reported by the page, `set_modal_open`). Like an open host dialog it
+/// puts tacked floaters under the window the modal is in: the person's modal must never sit under a floater.
+static MODAL_WINDOWS: LazyLock<Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(std::collections::HashSet::new()));
+
+/// The top-level HWND of each window, by label, so a modal's window can be named when floaters step down under it.
+static WINDOW_HWNDS: LazyLock<Mutex<HashMap<String, isize>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// What changed, for `z_action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ZEvent {
@@ -167,6 +175,10 @@ pub(crate) enum ZEvent {
     /// A host file dialog opened / the last one closed.
     DialogOpened,
     DialogClosed,
+    /// A tab- or window-level modal opened in the window with this HWND: tacked floaters step down under it.
+    ModalOpened(isize),
+    /// The last such modal closed.
+    ModalClosed,
 }
 
 /// The z-order change to apply to one floater.
@@ -180,6 +192,8 @@ pub(crate) enum ZAction {
     DropBelowForeground,
     /// `HWND_NOTOPMOST`: leave the topmost band, keep current position.
     DropToNormal,
+    /// Leave the topmost band and sit directly under this window.
+    DropBelow(isize),
 }
 
 /// Pure decision (spec §3): given the event and the floater's situation, what
@@ -187,7 +201,7 @@ pub(crate) enum ZAction {
 pub(crate) fn z_action(event: ZEvent, tacked: bool, app_active: bool, dialog_open: bool) -> ZAction {
     match event {
         ZEvent::TackToggled if !tacked => ZAction::DropToNormal,
-        ZEvent::TackToggled | ZEvent::AppActivated | ZEvent::DialogClosed => {
+        ZEvent::TackToggled | ZEvent::AppActivated | ZEvent::DialogClosed | ZEvent::ModalClosed => {
             if tacked && app_active && !dialog_open {
                 ZAction::MakeTopmost
             } else {
@@ -196,7 +210,10 @@ pub(crate) fn z_action(event: ZEvent, tacked: bool, app_active: bool, dialog_ope
         }
         ZEvent::AppDeactivated if tacked => ZAction::DropBelowForeground,
         ZEvent::DialogOpened if tacked => ZAction::DropToNormal,
-        ZEvent::AppDeactivated | ZEvent::DialogOpened => ZAction::None,
+        // A modal in an app window: under that window, not merely out of the topmost band (a floater that was on top
+        // stays above the window in the normal band, and so over the modal).
+        ZEvent::ModalOpened(window) if tacked && app_active => ZAction::DropBelow(window),
+        ZEvent::AppDeactivated | ZEvent::DialogOpened | ZEvent::ModalOpened(_) => ZAction::None,
     }
 }
 
@@ -239,7 +256,97 @@ fn tacked_snapshot() -> std::collections::HashSet<isize> {
 }
 
 pub(crate) fn host_dialog_open() -> bool {
-    HOST_DIALOGS_OPEN.load(std::sync::atomic::Ordering::SeqCst) > 0
+    HOST_DIALOGS_OPEN.load(std::sync::atomic::Ordering::SeqCst) > 0 || modal_open_anywhere()
+}
+
+fn modal_open_anywhere() -> bool {
+    MODAL_WINDOWS.lock().map(|s| !s.is_empty()).unwrap_or(false)
+}
+
+/// What a window's modal report changed for the instance as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ModalChange {
+    /// This window just got its first modal.
+    Opened,
+    /// No window has a modal now.
+    AllClosed,
+    None,
+}
+
+/// Pure: record `label`'s modal state (`open`: it has one) and say what changed. Reporting the same state twice
+/// changes nothing.
+pub(crate) fn modal_change(windows: &mut std::collections::HashSet<String>, label: &str, open: bool) -> ModalChange {
+    if open {
+        if windows.insert(label.to_string()) {
+            ModalChange::Opened
+        } else {
+            ModalChange::None
+        }
+    } else if windows.remove(label) && windows.is_empty() {
+        ModalChange::AllClosed
+    } else {
+        ModalChange::None
+    }
+}
+
+/// A top-level window was created: remember its HWND (a tab or window modal in it puts tacked floaters under it,
+/// `set_modal_open`), and, for an approval page, keep it above them.
+pub(crate) fn register_window(label: String, hwnd: isize, approval: bool) {
+    if approval {
+        register_keep_above_floaters(label.clone(), hwnd);
+    }
+    register_window_hwnd(label, hwnd);
+}
+
+/// A top-level window is closing: forget everything registered for it.
+pub(crate) fn window_closed(label: &str) {
+    unregister_keep_above_floaters(label);
+    forget_window(label);
+}
+
+/// A window's top-level HWND, for `set_window_modal_open`.
+pub(crate) fn register_window_hwnd(label: String, hwnd: isize) {
+    if let Ok(mut m) = WINDOW_HWNDS.lock() {
+        m.insert(label, hwnd);
+    }
+}
+
+/// A window is closing: forget its HWND and any modal it had open, so floaters do not stay down for a window that is
+/// gone.
+pub(crate) fn forget_window(label: &str) {
+    if let Ok(mut m) = WINDOW_HWNDS.lock() {
+        m.remove(label);
+    }
+    set_window_modal_open(label, false);
+}
+
+/// The page of window `label` has a tab- or window-level modal open (`open`) or not any more. Tacked floaters step down
+/// under that window while one is, and go back on top when the last closes; "Always on top" holds against everything
+/// else. A modal inside a floater is that floater's own and is ignored.
+pub(crate) fn set_window_modal_open(label: &str, open: bool) {
+    if label.starts_with("floating-") {
+        return;
+    }
+    let change = match MODAL_WINDOWS.lock() {
+        Ok(mut s) => modal_change(&mut s, label, open),
+        Err(_) => return,
+    };
+    #[cfg(target_os = "windows")]
+    {
+        let active = this_app_is_active();
+        match change {
+            ModalChange::Opened => {
+                let window = WINDOW_HWNDS.lock().ok().and_then(|m| m.get(label).copied());
+                if let Some(window) = window {
+                    restack_tacked(ZEvent::ModalOpened(window), active, true);
+                }
+            }
+            ModalChange::AllClosed => restack_tacked(ZEvent::ModalClosed, active, true),
+            ModalChange::None => {}
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = change;
 }
 
 /// Register a window that must never be covered by a tacked floater (an
@@ -309,6 +416,7 @@ fn apply_z_action(hwnd: isize, action: ZAction, asynchronous: bool) {
             ZAction::None => return,
             ZAction::MakeTopmost => HWND_TOPMOST,
             ZAction::DropToNormal => HWND_NOTOPMOST,
+            ZAction::DropBelow(window) => window as windows_sys::Win32::Foundation::HWND,
             ZAction::DropBelowForeground => {
                 // Placing a topmost window after a non-topmost one takes it
                 // out of the topmost band, directly under that window. Only
@@ -458,8 +566,8 @@ impl Drop for HostDialogGuard {
 #[cfg(test)]
 mod always_on_top_tests {
     use super::{
-        keep_above_hwnds, keep_above_should_be_topmost, restack_order, unregister_keep_above_floaters,
-        z_action, ZAction, ZEvent, KEEP_ABOVE_FLOATERS,
+        keep_above_hwnds, keep_above_should_be_topmost, modal_change, restack_order, unregister_keep_above_floaters,
+        z_action, ModalChange, ZAction, ZEvent, KEEP_ABOVE_FLOATERS,
     };
     use std::collections::HashSet;
 
@@ -503,6 +611,47 @@ mod always_on_top_tests {
         // Dialog closed while another app is active: stay down until we're active.
         assert_eq!(z_action(ZEvent::DialogClosed, true, false, false), ZAction::None);
         assert_eq!(z_action(ZEvent::DialogOpened, false, true, true), ZAction::None);
+    }
+
+    #[test]
+    fn a_modal_steps_tacked_floaters_down_under_its_window_and_back() {
+        let window = 77;
+        assert_eq!(z_action(ZEvent::ModalOpened(window), true, true, true), ZAction::DropBelow(window));
+        // An untacked floater is never moved, and a modal opened while another app is active waits (they are down).
+        assert_eq!(z_action(ZEvent::ModalOpened(window), false, true, true), ZAction::None);
+        assert_eq!(z_action(ZEvent::ModalOpened(window), true, false, true), ZAction::None);
+        assert_eq!(z_action(ZEvent::ModalClosed, true, true, false), ZAction::MakeTopmost);
+        // A file dialog still open when the modal closes keeps them down.
+        assert_eq!(z_action(ZEvent::ModalClosed, true, true, true), ZAction::None);
+        // Reactivating the app, or tacking one more, while a modal is open stays down.
+        assert_eq!(z_action(ZEvent::AppActivated, true, true, true), ZAction::None);
+        assert_eq!(z_action(ZEvent::TackToggled, true, true, true), ZAction::None);
+    }
+
+    #[test]
+    fn a_modal_counts_as_a_dialog_for_the_approval_pages_too() {
+        assert!(!keep_above_should_be_topmost(true, true, true));
+    }
+
+    #[test]
+    fn modal_reports_change_the_instance_only_at_the_first_and_the_last() {
+        let mut windows = HashSet::new();
+        assert_eq!(modal_change(&mut windows, "main", true), ModalChange::Opened);
+        // The same window reporting again changes nothing, a second window is its own first.
+        assert_eq!(modal_change(&mut windows, "main", true), ModalChange::None);
+        assert_eq!(modal_change(&mut windows, "window-2", true), ModalChange::Opened);
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::None);
+        assert_eq!(modal_change(&mut windows, "window-2", false), ModalChange::AllClosed);
+        // Closing what was never open is nothing.
+        assert_eq!(modal_change(&mut windows, "window-2", false), ModalChange::None);
+    }
+
+    #[test]
+    fn a_page_that_reloads_clears_the_modal_its_old_page_left() {
+        let mut windows = HashSet::new();
+        assert_eq!(modal_change(&mut windows, "main", true), ModalChange::Opened);
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::AllClosed); // the new page: no modal
+        assert_eq!(modal_change(&mut windows, "main", false), ModalChange::None); // a first load: nothing to clear
     }
 
     #[test]

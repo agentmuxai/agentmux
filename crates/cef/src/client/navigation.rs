@@ -149,7 +149,7 @@ fn try_show_resolved_window(state: &Arc<AppState>, label: &str) -> bool {
                 "[startup-paint] Views reports visible but native HWND is hidden at gate-fire — showing anyway (issue #3028)"
             );
         }
-        window.show();
+        crate::ui_tasks::floater_focus::show_window(label, &window);
         if let Some(host) = browser.host() {
             host.set_focus(1);
         }
@@ -713,6 +713,28 @@ impl AgentMuxHandler {
     /// P1 on PR #2593 (second pass); the "address reagentx P1s" follow-up
     /// commit only fixed the redirect-timer and pane-close disarm gaps, not
     /// this one.
+    /// A window's page begins loading (first load, reload, or the page after a renderer crash): it has no modal open yet,
+    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone.
+    fn page_starts_without_modal(&self, browser: &Browser) {
+        #[cfg(target_os = "windows")]
+        if !self.is_browser_pane {
+            let id = browser.identifier();
+            let label = self
+                .state
+                .host_state
+                .lock()
+                .browsers
+                .iter()
+                .find(|(_, h)| h.browser.identifier() == id)
+                .map(|(label, _)| label.clone());
+            if let Some(label) = label {
+                crate::floating_pane::set_window_modal_open(&label, false);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = browser;
+    }
+
     pub(crate) fn on_load_start(
         &mut self,
         browser: Option<&mut Browser>,
@@ -723,6 +745,7 @@ impl AgentMuxHandler {
         if frame.as_deref().is_some_and(|f| f.is_main() == 1) {
             if let Some(b) = browser.as_deref() {
                 self.inject_ipc_credentials(b, true);
+                self.page_starts_without_modal(b);
             }
         }
         if !self.is_browser_pane {
@@ -1215,9 +1238,7 @@ pub(crate) fn show_load_error_page(
 /// Navigate `frame` to `html` as a `data:` URI marked with `failed_url` (see
 /// `failed_url_fragment`): the load-error page and the stopped page.
 pub(crate) fn load_html_page(frame: &mut Frame, html: &str, failed_url: &str) {
-    let b64 = cef::base64_encode(Some(html.as_bytes()));
-    let b64_str = CefString::from(&b64).to_string();
-    let data_uri = format!("data:text/html;base64,{b64_str}{}", failed_url_fragment(failed_url));
+    let data_uri = format!("{}{}", super::host_page::data_url(html), failed_url_fragment(failed_url));
     let uri = CefString::from(data_uri.as_str());
     frame.load_url(Some(&uri));
 }

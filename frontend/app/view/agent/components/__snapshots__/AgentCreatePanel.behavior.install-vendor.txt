@@ -1,10 +1,10 @@
 == unix
 <div>
-  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Antigravity agent">
+  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New"
-        "Antigravity"
+        "OpenCode"
         "agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
@@ -13,15 +13,15 @@
           "Create"
     <div class="agent-create-install" data-testid="agent-create-vendor-install">
       <p class="agent-create-panel-text">
-        "AgentMux doesn't install Antigravity: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
+        "AgentMux doesn't install OpenCode: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
       <div class="agent-create-command">
         <code data-testid="agent-create-vendor-command">
           "curl -fsSL https://example.test/install.sh | bash"
         <button title="Copy" type="button" class="ui-button ui-tone-quiet">
           <i class="fa-solid fa-copy" aria-hidden="true">
           "Copy"
-      <a class="agent-create-tool-link" href="https://example.test/agy-docs">
-        "Antigravity's install instructions"
+      <a class="agent-create-tool-link" href="https://example.test/opencode-docs">
+        "OpenCode's install instructions"
         <span aria-hidden="true">
           "↗"
       <div class="agent-create-actions">
@@ -31,15 +31,15 @@
           "Check again"
   call probePrereqs [false]
   call ListIdentityAccounts [{}]
-  call CheckCliAuth [{"cli_path":"/bin/agy","auth_check_args":["models"]},{"timeout":15000}]
-  call InstallCheck [{"providerId":"antigravity","cliCommand":"agy"}]
+  call CheckCliAuth [{"cli_path":"/bin/opencode","auth_check_args":["models"]},{"timeout":15000}]
+  call InstallCheck [{"providerId":"opencode","cliCommand":"opencode"}]
 == checking again
 <div>
-  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Antigravity agent">
+  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New"
-        "Antigravity"
+        "OpenCode"
         "agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
@@ -48,15 +48,15 @@
           "Create"
     <div class="agent-create-install" data-testid="agent-create-vendor-install">
       <p class="agent-create-panel-text">
-        "AgentMux doesn't install Antigravity: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
+        "AgentMux doesn't install OpenCode: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
       <div class="agent-create-command">
         <code data-testid="agent-create-vendor-command">
           "curl -fsSL https://example.test/install.sh | bash"
         <button title="Copy" type="button" class="ui-button ui-tone-quiet">
           <i class="fa-solid fa-copy" aria-hidden="true">
           "Copy"
-      <a class="agent-create-tool-link" href="https://example.test/agy-docs">
-        "Antigravity's install instructions"
+      <a class="agent-create-tool-link" href="https://example.test/opencode-docs">
+        "OpenCode's install instructions"
         <span aria-hidden="true">
           "↗"
       <div class="agent-create-actions">
@@ -66,15 +66,15 @@
           <i aria-hidden="true" class="fa-solid fa-spinner fa-spin">
           "Check again"
   call recheckInstalled []
-  call openExternal ["https://example.test/agy-docs"]
+  call openExternal ["https://example.test/opencode-docs"]
   call clipboard ["curl -fsSL https://example.test/install.sh | bash"]
 == still not found
 <div>
-  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Antigravity agent">
+  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New"
-        "Antigravity"
+        "OpenCode"
         "agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
@@ -83,15 +83,15 @@
           "Create"
     <div class="agent-create-install" data-testid="agent-create-vendor-install">
       <p class="agent-create-panel-text">
-        "AgentMux doesn't install Antigravity: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
+        "AgentMux doesn't install OpenCode: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
       <div class="agent-create-command">
         <code data-testid="agent-create-vendor-command">
           "curl -fsSL https://example.test/install.sh | bash"
         <button title="Copy" type="button" class="ui-button ui-tone-quiet">
           <i class="fa-solid fa-copy" aria-hidden="true">
           "Copy"
-      <a class="agent-create-tool-link" href="https://example.test/agy-docs">
-        "Antigravity's install instructions"
+      <a class="agent-create-tool-link" href="https://example.test/opencode-docs">
+        "OpenCode's install instructions"
         <span aria-hidden="true">
           "↗"
       <div class="agent-create-actions">
@@ -101,11 +101,11 @@
           "Check again"
 == windows
 <div>
-  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Antigravity agent">
+  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New"
-        "Antigravity"
+        "OpenCode"
         "agent"
       <ol class="agent-create-steps" data-testid="agent-create-steps">
         <li class="agent-create-step agent-create-step--current" aria-current="step">
@@ -114,15 +114,15 @@
           "Create"
     <div class="agent-create-install" data-testid="agent-create-vendor-install">
       <p class="agent-create-panel-text">
-        "AgentMux doesn't install Antigravity: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
+        "AgentMux doesn't install OpenCode: install it with its own installer, which puts it on your PATH, outside AgentMux's isolation. Then check again."
       <div class="agent-create-command">
         <code data-testid="agent-create-vendor-command">
           "irm https://example.test/install.ps1 | iex"
         <button title="Copy" type="button" class="ui-button ui-tone-quiet">
           <i class="fa-solid fa-copy" aria-hidden="true">
           "Copy"
-      <a class="agent-create-tool-link" href="https://example.test/agy-docs">
-        "Antigravity's install instructions"
+      <a class="agent-create-tool-link" href="https://example.test/opencode-docs">
+        "OpenCode's install instructions"
         <span aria-hidden="true">
           "↗"
       <div class="agent-create-actions">
@@ -131,22 +131,22 @@
         <button data-testid="agent-create-check-again" type="button" class="ui-button ui-tone-accent">
           "Check again"
   call ListIdentityAccounts [{}]
-  call CheckCliAuth [{"cli_path":"/bin/agy","auth_check_args":["models"]},{"timeout":15000}]
+  call CheckCliAuth [{"cli_path":"/bin/opencode","auth_check_args":["models"]},{"timeout":15000}]
 == found: Create
 <div>
-  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New Antigravity agent">
+  <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New OpenCode agent">
     <header class="agent-create-panel-header">
       <h3 class="agent-create-panel-title">
         "New"
-        "Antigravity"
+        "OpenCode"
         "agent"
-    <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use Antigravity for free">
+    <section class="agent-free-guide" data-testid="agent-free-guide" aria-label="Use OpenCode for free">
       <h4 class="agent-free-guide-title">
-        "Use Antigravity for free"
+        "Use OpenCode for free"
       <p class="agent-free-guide-lead">
-        "Free with a Google sign-in"
+        "Free models through OpenCode"
         "."
-        "A weekly quota that Google doesn't publish. Gemini Flash-class models; other vendors' models need a paid plan."
+        "No number is published, and users report hitting a limit."
       <div class="agent-free-guide-open">
         <button data-testid="agent-free-guide-open" type="button" class="ui-button ui-tone-accent">
           "Open the sign-up page"
@@ -154,17 +154,19 @@
             "↗"
       <ol class="agent-free-guide-steps">
         <li>
-          "Sign in with your Google account when the browser opens."
+          "Run OpenCode and open /models."
         <li>
-          "Come back here. AgentMux sees the sign-in."
+          "Pick a model marked free. The list changes."
         <li>
-          "Type /usage in the agent to see what is left of your weekly quota."
+          "If you later want paid models, /connect takes a Console key."
       <ul class="agent-free-guide-catches">
         <li>
-          "Free users can't buy overage credits."
+          "The lineup rotates; every free model is listed as free for a limited time."
+        <li>
+          "Some free models may use your data to improve the model. They work only inside OpenCode."
       <p class="agent-free-guide-checked" data-testid="agent-free-guide-checked">
         "checked 2026-10-29"
-    <div data-testid="agent-create-form" data-template="Antigravity" data-runtime="host" data-deciding="false">
+    <div data-testid="agent-create-form" data-template="OpenCode" data-runtime="host" data-deciding="false">
       <button>
         "form-cancel"
       <button>
@@ -173,7 +175,7 @@
         "form-created"
   call recheckInstalled []
   call ListIdentityAccounts [{}]
-  call CheckCliAuth [{"cli_path":"/bin/agy","auth_check_args":["models"]},{"timeout":15000}]
+  call CheckCliAuth [{"cli_path":"/bin/opencode","auth_check_args":["models"]},{"timeout":15000}]
 == a vendor CLI with no command and no docs
 <div>
   <section class="agent-create-panel" data-testid="agent-create-panel" aria-label="New NoDocs agent">

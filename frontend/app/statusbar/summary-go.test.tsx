@@ -8,6 +8,8 @@ const goTo = vi.hoisted(() => vi.fn());
 vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo }));
 const openPane = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: openPane }));
+// A bare view is opened through the resolver (deeplinks/open-view.ts).
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => openPane(view) }));
 const openSettingsAt = vi.hoisted(() => vi.fn());
 vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt }));
 const openVersionPanel = vi.hoisted(() => vi.fn());

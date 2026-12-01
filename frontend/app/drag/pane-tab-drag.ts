@@ -16,6 +16,7 @@ import { landingPictureOf } from "@/layout/lib/paneLandingPicture";
 import { pillPlacingIn } from "@/layout/lib/pillDragState";
 import { effectiveStack } from "@/layout/lib/stackMembers";
 import { captureTabShell } from "@/layout/lib/tabLanding";
+import { holdContainerFor, releaseContainersAfterDrop } from "@/layout/lib/tile-drag";
 import {
     beginTabTearOff,
     endTabTearOff,
@@ -25,9 +26,9 @@ import {
 } from "@/layout/lib/tabTearOff";
 import { beginDrag, isUnderway, markReleased, onSessionEnded, session } from "./drag-session";
 import { watchEscapeDuringDrag } from "./escape-watch";
-import { endedByEscape } from "./native-cancel";
 import type { HomeLayout } from "./pane-live-follow";
 import { ensureTabPicture } from "./tearoff-snapshot";
+import { watchDragWindowExit } from "./window-exit-watch";
 
 /** Stops the window watch of the tab drag that is on (or of the last one, until its `dragend`). */
 let stopWindowWatch: (() => void) | undefined;
@@ -43,31 +44,19 @@ let outside = false;
 function watchWindowExit(): void {
     stopWindowWatch?.();
     outside = false;
-    if (typeof document === "undefined") return;
-    const left = (e: DragEvent) => {
-        if (e.relatedTarget !== null) return;
-        outside = true;
-        tabTearOffShown();
-    };
-    const entered = (e: DragEvent) => {
-        if (e.relatedTarget === null) outside = false;
-    };
-    const ended = (e: DragEvent) => {
-        stop();
-        if (e.dataTransfer?.dropEffect !== "none") return;
-        void endedByEscape("none").then((cancelled) => {
-            if (cancelled) endTabTearOff();
-        });
-    };
-    const stop = () => {
-        document.removeEventListener("dragleave", left);
-        document.removeEventListener("dragenter", entered);
-        document.removeEventListener("dragend", ended);
-        if (stopWindowWatch === stop) stopWindowWatch = undefined;
-    };
-    document.addEventListener("dragleave", left);
-    document.addEventListener("dragenter", entered);
-    document.addEventListener("dragend", ended);
+    const stop = watchDragWindowExit({
+        left: () => {
+            outside = true;
+            tabTearOffShown();
+        },
+        entered: () => {
+            outside = false;
+        },
+        cancelled: () => endTabTearOff(),
+        stopped: () => {
+            if (stopWindowWatch === stop) stopWindowWatch = undefined;
+        },
+    });
     stopWindowWatch = stop;
 }
 
@@ -77,6 +66,7 @@ function watchWindowExit(): void {
 // the pane back as its tabs say.
 onSessionEnded(({ session: s }) => {
     if (s.kind !== "pane-tab") return;
+    releaseContainersAfterDrop();
     if (outside) holdTabTearOff();
     else if (!tabTearOffHeld()) endTabTearOff();
 });
@@ -116,6 +106,10 @@ function tabHome(base: HomeLayout, model: LayoutModel): HomeLayout {
 export function startPaneTabDrag(blockId: string, paneKey?: string, tabId?: string, blockIds?: readonly string[]): void {
     const several = !!blockIds && blockIds.length > 1;
     beginDrag("pane-tab", { blockId, nodeId: paneKey, tabId, ...(several ? { blockIds } : {}) });
+    // The layout's container is measured once for the drag, as for a pane's drag: every pointer sample of the
+    // placing reads that (layout/lib/containerRect.ts).
+    const layout = tabId ? getLayoutModelForTabById(tabId) : undefined;
+    if (layout) holdContainerFor(layout);
     // Only a single tab with a window tab can tear off, so only that one is followed (pane-live-follow.ts), and
     // its picture is carried outside its own layout's body only, as a dragged pane's is.
     const model = !several && paneKey && tabId ? getLayoutModelForTabById(tabId) : undefined;

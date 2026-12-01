@@ -127,10 +127,6 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
                     "Free-tier content is used to improve Google's products (outside the EEA, Switzerland and the UK).",
                     "https://ai.google.dev/gemini-api/docs/pricing"
                 ),
-                claim(
-                    "The old personal-account free tier moved to Antigravity on 2026-06-18.",
-                    "https://github.com/google-gemini/gemini-cli"
-                ),
             ],
             card: "unknown",
             phone: "unknown",
@@ -139,35 +135,6 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
                 "Create a key at the link.",
                 "Paste it here. It is stored in your account keychain, never in the chat.",
                 "Start the agent.",
-            ],
-        },
-        successor: {
-            provider: "antigravity",
-            text: claim(
-                "For a personal Google account, use Antigravity.",
-                "https://github.com/google-gemini/gemini-cli"
-            ),
-        },
-    },
-    {
-        provider: "antigravity",
-        free: {
-            route: "signin",
-            lead: "Free with a Google sign-in",
-            limits: claim(
-                "A weekly quota that Google doesn't publish. Gemini Flash-class models; other vendors' models need a paid plan.",
-                "https://antigravity.google/docs/plans"
-            ),
-            catches: [
-                claim("Free users can't buy overage credits.", "https://antigravity.google/docs/plans"),
-            ],
-            card: "unknown",
-            phone: "unknown",
-            signupUrl: "https://antigravity.google/docs/getting-started?tab=cli",
-            steps: [
-                "Sign in with your Google account when the browser opens.",
-                "Come back here. AgentMux sees the sign-in.",
-                "Type /usage in the agent to see what is left of your weekly quota.",
             ],
         },
     },

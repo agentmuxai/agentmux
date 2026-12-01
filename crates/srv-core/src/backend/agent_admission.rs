@@ -771,6 +771,34 @@ pub fn hold_after_handover(uid: &str, to: &str) {
         .insert(uid.to_string(), (std::time::Instant::now() + HANDOVER_HOLD, to.to_string()));
 }
 
+/// The refusal for an agent whose shared record says it was handed to another computer (spec: move an agent): it names
+/// where it went and the way back. It is persistent, unlike [`hold_after_handover`]'s short hold, and it holds on every
+/// instance that shares the record.
+pub fn handed_over_refusal(agent: &str, mark: &crate::registry::Handover) -> String {
+    let agent = if agent.is_empty() { "This agent" } else { agent };
+    let to = if mark.to.is_empty() { "another computer".to_string() } else { mark.to.clone() };
+    if mark.state == crate::registry::Handover::MOVED {
+        format!("{agent} moved to {to} and lives there now. It does not start here. To start it here instead, Agents bring_back with force: true, which is safe only when it is not running on {to}.")
+    } else {
+        format!("{agent} is being moved to {to} and is stopped here until that finishes. To cancel the move and start it here, use Agents bring_back.")
+    }
+}
+
+/// The refusal to start agent `uid` while its shared definition record carries a hand-over mark, read fresh from the
+/// record so an edit by another instance on this host takes effect at once. `None`: no mark. Fails closed: a record that
+/// cannot be read refuses, since the agent cannot be shown not to be handed over. Every controller's start path asks it.
+pub fn handed_over_check(store: &crate::backend::storage::store::Store, uid: &str, agent: &str) -> Option<String> {
+    if uid.is_empty() {
+        return None;
+    }
+    match store.agent_handover_get(uid) {
+        Ok(mark) => Some(handed_over_refusal(agent, &mark?)),
+        Err(e) => {
+            tracing::warn!(agent, uid, error = %e, "agent_admission.denied: the hand-over mark could not be read");
+            Some(format!("{} does not start: it cannot be checked that it was not handed to another computer ({e}).", if agent.is_empty() { "This agent" } else { agent }))
+        }
+    }
+}
 /// Drop any handover hold on `uid` — the user is taking it back.
 pub fn clear_handover_hold(uid: &str) {
     HANDOVER_HOLDS.lock().unwrap_or_else(|e| e.into_inner()).remove(uid);

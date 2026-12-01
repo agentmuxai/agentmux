@@ -360,6 +360,12 @@
           "description": "Share terminals with paired devices: a device paired with this computer can watch its terminals, read-only (GET /agentmux/viewer/terminals/:block_id/feed). Default false (absent means off), since terminal scrollback often holds secrets. The shell of an agent hidden from paired devices stays hidden. Turning it off closes feeds already open.",
           "x-section": "Cloud and sharing"
         },
+        "viewer:allowcomputers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow other computers to watch agents here: another computer can pair with this one and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair, and a computer that paired is refused and its open views close. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
+          "x-section": "Cloud and sharing"
+        },
         "cloud:publishpresence": {
           "type": "boolean",
           "default": true,
@@ -1145,6 +1151,17 @@
           ],
           "x-section": "Agents"
         },
+        "agent:watermark": {
+          "type": "string",
+          "enum": [
+            "off",
+            "subtle",
+            "strong"
+          ],
+          "default": "subtle",
+          "description": "The agent's name, large and faint in the agent's own colour, repeated behind each agent pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5 percent) or strong (10 percent), so which agent a pane belongs to is clear from across the screen. It shows in screenshots and recordings, so turn it off before a demo. Default: subtle.",
+          "x-section": "Window"
+        },
         "markdown:streamtailinplace": {
           "type": "boolean",
           "default": true,
@@ -1176,6 +1193,12 @@
           "type": "boolean",
           "default": false,
           "description": "Remove the files of an agent's ended Claude sessions (it moved to another session, or its newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps is proved to hold what they hold. Off until the history migration turns it on. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
+          "x-section": "Agents"
+        },
+        "history:sessionfilereport": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write a table beside the history store that lists the Claude session files no segment log names, with each one's size and age and why it can or cannot be removed, and log the totals. It removes nothing and changes nothing. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.3.",
           "x-section": "Agents"
         },
         "history:compactmigrate": {
@@ -1611,7 +1634,7 @@
         },
         "messaging:discord:target": {
           "type": "string",
-          "description": "Agent ID that receives Discord messages. Unset: they are logged, not forwarded.",
+          "description": "Agent ID that receives Discord messages. Unset: they are logged, not forwarded. Use a plan or API key whose provider does not train on inputs.",
           "x-section": "Messaging",
           "x-nodefault": "unset forwards to no agent"
         },

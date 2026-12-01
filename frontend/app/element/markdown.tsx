@@ -43,7 +43,9 @@ export function __resetMarkdownRenderStats(): void {
  * patched in place (see `describeTail`). Only tags whose text lands directly in
  * an element of a known tag are listed; `p` goes through a component that
  * renders `div.paragraph`. Headings are deliberately absent — their text is
- * also their slug id and TOC entry.
+ * also their slug id and TOC entry. Nor is the text of an `agentmux:` link: a
+ * place link's words decide what it shows beside them, so it is drawn again
+ * (PlaceLink) whenever they change (deep links R20, G8).
  */
 const PATCHABLE_TEXT_PARENT: Record<string, string> = {
     p: "DIV",
@@ -89,21 +91,22 @@ function describeTail(children: HastLike[]): TailDescription {
     let patchIndex = -1;
     let patchParentTag = "";
     const parts: string[] = [];
-    const walk = (nodes: HastLike[], parentTag: string, inHeading: boolean): void => {
+    const walk = (nodes: HastLike[], parentTag: string, fixed: boolean): void => {
         for (const n of nodes) {
             if (n.type === "text") {
                 const value = n.value ?? "";
                 parts.push("#");
                 const i = texts.push(value) - 1;
                 if (value.trim() !== "") {
-                    const tag = inHeading ? undefined : PATCHABLE_TEXT_PARENT[parentTag];
+                    const tag = fixed ? undefined : PATCHABLE_TEXT_PARENT[parentTag];
                     patchIndex = tag ? i : -1;
                     patchParentTag = tag ?? "";
                 }
             } else if (n.type === "element") {
                 const tag = n.tagName ?? "";
                 parts.push(`<${tag}${JSON.stringify(n.properties ?? {})}`);
-                walk(n.children ?? [], tag, inHeading || /^h[1-6]$/.test(tag));
+                const place = tag === "a" && /^\s*agentmux:/i.test(String(n.properties?.href ?? ""));
+                walk(n.children ?? [], tag, fixed || place || /^h[1-6]$/.test(tag));
                 parts.push(">");
             } else {
                 parts.push(`[${n.type}:${JSON.stringify(n.value ?? "")}]`);
@@ -149,6 +152,7 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
+import { PlaceLink } from "./PlaceLink";
 import { deadReason, isPlain, requestFileCheck } from "@/app/links/file-check-store";
 import { getSettingsKeyAtom } from "../store/global";
 import { rehypeLinkifyWith } from "./rehype-linkify";
@@ -191,16 +195,35 @@ function resolveHyperElements(nodes: JSX.Element[]): JSX.Element[] {
     return out;
 }
 
+/** The words of a link's children, which are text or DOM nodes once rendered. */
+function textOf(children: unknown): string {
+    if (children == null || children === false) return "";
+    if (typeof children === "string" || typeof children === "number") return String(children);
+    if (Array.isArray(children)) return children.map(textOf).join("");
+    if (typeof Node !== "undefined" && children instanceof Node) return children.textContent ?? "";
+    if (typeof children === "function") return textOf((children as () => unknown)());
+    return "";
+}
+
 const Link = ({
     setFocusedHeading,
     props,
     media,
+    places,
 }: {
     props: JSX.AnchorHTMLAttributes<HTMLAnchorElement>;
     setFocusedHeading: (href: string) => void;
     /** The agent's message the link is in: a path link of a container agent is opened by srv from the agent's folders. */
     media?: MarkdownMediaOpts;
+    /** The surface is a conversation (it links entities): a place link is drawn in its agent form. Elsewhere (a file's
+     *  preview) a place is its words, never a link (deep links G4). */
+    places?: boolean;
 }) => {
+    const place = classifyHref((props as any).href);
+    if (place.kind === "place") {
+        const words = textOf((props as any).children);
+        return places ? <PlaceLink to={place.link} text={words} form="agent" /> : <span>{words}</span>;
+    }
     const owner = () => (media ? { blockId: media.blockId, confined: media.confined } : undefined);
     // A file the message names: srv says on hover whether it is in the agent's folders, and a dead one is a muted word.
     const fileOf = () => {
@@ -570,7 +593,7 @@ function createJsxRuntimeOptions(markdownComponents: ReturnType<typeof createMar
 
 function createMarkdownComponents({ props, setFocusedHeading, onClickExecute, contentBlocksMap }: MarkdownComponentDeps) {
     const markdownComponents: Record<string, any> = {
-        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} />,
+        a: (linkProps: any) => <Link props={linkProps} setFocusedHeading={setFocusedHeading} media={props.media} places={Boolean(props.entities)} />,
         p: (props: any) => <div class="paragraph" {...props} />,
         h1: (props: any) => <Heading props={props} hnum={1} />,
         h2: (props: any) => <Heading props={props} hnum={2} />,

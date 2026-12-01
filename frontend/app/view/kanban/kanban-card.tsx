@@ -213,6 +213,7 @@ export function KanbanCard(props: KanbanCardProps): JSX.Element {
         <div
             ref={(el) => (s.el.current = el)}
             class="kanban-card"
+            data-task={t().id}
             classList={{
                 "kanban-card--held": t().state === "held",
                 "kanban-card--needs": column() === "needs",

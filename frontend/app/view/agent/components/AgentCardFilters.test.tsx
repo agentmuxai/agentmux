@@ -10,9 +10,9 @@ import { AgentCardFilters } from "./AgentCardFilters";
 afterEach(() => cleanup());
 
 const NOW = () => new Date("2026-10-29T12:00:00Z");
-// antigravity is free, goose is local, and a provider the data doesn't know has neither tag.
+// gemini is free, goose is local, and a provider the data doesn't know has neither tag.
 const CARDS: FilterableCard[] = [
-    { provider: "antigravity", installed: true },
+    { provider: "gemini", installed: true },
     { provider: "unlisted", installed: true },
     { provider: "goose", installed: false },
 ];

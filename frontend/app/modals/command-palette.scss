@@ -29,6 +29,9 @@
     overflow: clip;
     // What the rows are laid out against (below): the panel's own width, whatever the window's.
     container: command-palette / inline-size;
+    // No entry animation: the panel is whole in the first frame it is drawn (the modal's pop-in takes 120 ms to get
+    // there, and the palette is the surface where a press must show something at once).
+    animation: none;
 }
 
 // In a narrow panel the caps and the label need the room the group's name takes: the name is left out, and the

@@ -45,7 +45,7 @@ export interface PaneSections {
     vault: "personal" | "cards" | "api-keys" | "logins" | "notes" | "kept" | "activity";
     connectors: "accounts" | "mcp" | "remotes";
     audit: "events" | "conversations" | "typed" | "storage";
-    memory: "global" | "personal" | "skills" | "bundles";
+    memory: "global" | "personal" | "dreams" | "skills" | "bundles";
     settings: "appearance" | "animations" | "window" | "browser" | "terminal" | "keyboard" | "sounds" | "notifications" | "recording" | "devices" | "widgets" | "agents" | "supervisor" | "kanban" | "advanced";
 }
 

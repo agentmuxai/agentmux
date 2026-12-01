@@ -7,7 +7,7 @@ use crate::backend::storage::filestore::FileStore;
 
 use super::global_store::global_transcript_store;
 use super::helpers::{now_ms, write_zone_file};
-use super::session_io::{OUTPUT_FILE, SNAPSHOT_FILE, TSIDX_FILE};
+use super::session_io::{OUTPUT_FILE, OWNER_FILE, SNAPSHOT_FILE, TSIDX_FILE};
 use super::zone_naming::{agent_archive_zone, agent_current_zone, is_valid_definition_id, validate_and_current};
 
 /// Archive `agent:<defId>:current` to `agent:<defId>:archive:<now_ms>`.
@@ -272,13 +272,30 @@ fn claim_archive_zone(store: &FileStore, staging: &str, definition_id: &str) -> 
     for _ in 0..8 {
         let (zone, ts) = free_archive_zone(store, definition_id)?;
         let moved = store
-            .move_files_to_zone(staging, &zone, &[SNAPSHOT_FILE, OUTPUT_FILE, TSIDX_FILE])
+            .move_files_to_zone(staging, &zone, &[SNAPSHOT_FILE, OUTPUT_FILE, TSIDX_FILE, OWNER_FILE])
             .map_err(|e| format!("move to archive: {e}"))?;
         if moved.is_some() {
             return Ok((zone, ts));
         }
     }
     Err(format!("no free archive zone for {definition_id}; the conversation stays in {staging}"))
+}
+
+/// Puts `output` (whole NDJSON lines) in a new archive zone of the agent, which the agent's record lists
+/// as a conversation of its own. Staged in a zone of this call's own and moved under a free archive
+/// name, as an archive is.
+pub(crate) fn archive_lines(store: &FileStore, definition_id: &str, output: &[u8], tsidx: &[u8], owner: Option<&str>) -> Result<String, String> {
+    let staging = format!("agent:{definition_id}:archiving:{}", uuid::Uuid::new_v4());
+    write_zone_file(store, &staging, OUTPUT_FILE, output)?;
+    if !tsidx.is_empty() {
+        write_zone_file(store, &staging, TSIDX_FILE, tsidx)?;
+    }
+    if let Some(session) = owner {
+        write_zone_file(store, &staging, OWNER_FILE, session.as_bytes())?;
+    }
+    let (zone, _) = claim_archive_zone(store, &staging, definition_id)?;
+    crate::backend::history_changed::mark();
+    Ok(zone)
 }
 
 /// An archive zone for now that holds nothing yet in `store`. Two archives in

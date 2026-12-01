@@ -615,6 +615,8 @@ pub const COMMAND_VIEWER_DEVICES: &str = "viewer.devices";
 pub const COMMAND_VIEWER_REVOKE: &str = "viewer.revoke";
 pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
 pub const COMMAND_VIEWER_CAN_SEND: &str = "viewer.can-send";
+pub const COMMAND_VIEWER_WATCHING: &str = "viewer.watching";
+pub const COMMAND_VIEWER_STOP_WATCHING: &str = "viewer.stop-watching";
 // What the user typed to an agent, kept with it (storage::agent_input_history,
 // SPEC_AGENT_INPUT_HISTORY_2026_10_18.md): the composer's ArrowUp and draft.
 pub const COMMAND_AGENT_INPUT_HISTORY: &str = "agent.input-history";
@@ -986,6 +988,9 @@ pub const COMMAND_NATIVE_MEMORY_CLAIMS: &str = "agent:memory:claims";
 /// adoption list, or release a claimed folder. From the AgentMux window only.
 pub const COMMAND_NATIVE_MEMORY_ADOPT: &str = "agent:memory:adopt";
 pub const COMMAND_NATIVE_MEMORY_RELEASE: &str = "agent:memory:release";
+/// The Dreams record, read by the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Window only.
+pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
+pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 
 // ---- Client type constants ----
 

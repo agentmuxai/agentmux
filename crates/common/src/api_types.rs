@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 pub use crate::file_rename_types::FileRenameRequest;
 pub use crate::ui_record_types::{UiRecordRequest, UiRecordResponse};
-pub use crate::agent_create_types::{ContainerAsk, CreateAgentRequest, RouteAsk, SpawnAgentRequest, SpawnManyRequest, SpawnWorkerSpec};
+pub use crate::agent_create_types::{ContainerAsk, CreateAgentRequest, ImportAgentRequest, RouteAsk, SpawnAgentRequest, SpawnManyRequest, SpawnWorkerSpec};
 pub use crate::browser_control_types::{
     UiBrowserHandoffStatusRequest, UiBrowserReleaseRequest, UiBrowserRequestRequest, UiBrowserRetakeRequest,
     UiBrowserTakeControlRequest, UiBrowserZoomRequest, UiBrowserLocateRequest,
@@ -1179,6 +1179,9 @@ pub struct UiBrowserOpenRequest {
     /// Open as a floating window instead of below the caller's pane.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub floating: Option<bool>,
+    /// `false`: a background session, a window kept off every screen (SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visible: Option<bool>,
     /// With `floating`: its size and place. A floating browser with none is 1040 x 760, flush right.
     #[serde(flatten)]
     pub place: PlaceArgs,

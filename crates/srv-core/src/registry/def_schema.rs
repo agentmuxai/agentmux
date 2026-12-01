@@ -131,6 +131,44 @@ fn lenient_seat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<AgentSe
     }))
 }
 
+/// That an agent was handed to another computer (spec `SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md` section 5).
+/// While it is set, no start path on any instance sharing this record launches the agent: the one admission gate every
+/// start passes through refuses and says where the agent went.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Handover {
+    /// [`Handover::HANDED_OVER`] (stopped here, on its way) or [`Handover::MOVED`] (final: it lives there now). Kept as text
+    /// so a state a newer build writes still loads, and still refuses a start.
+    #[serde(default)]
+    pub state: String,
+    /// Where it went: a computer's name, or `a file` when it was saved to one.
+    #[serde(default)]
+    pub to: String,
+    /// When it was marked (epoch ms).
+    #[serde(default)]
+    pub at_ms: i64,
+    /// The hash of the archive's manifest that was handed over, so a later `bring_back` or `resume` can tell which one.
+    #[serde(default)]
+    pub manifest_hash: String,
+}
+
+impl Handover {
+    pub const HANDED_OVER: &'static str = "handed_over";
+    pub const MOVED: &'static str = "moved";
+}
+
+/// `DefinitionRecordV1::handover`'s reader: a mark this build can't read is still a mark, so it is kept as a
+/// `handed_over` to nowhere rather than dropped: an unreadable mark must never become permission to start the agent.
+fn lenient_handover<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Handover>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(raw.map(|v| match serde_json::from_value::<Handover>(v) {
+        Ok(h) if !h.state.is_empty() => h,
+        _ => {
+            tracing::warn!("def registry: unreadable hand-over mark kept as a refusal to start");
+            Handover { state: Handover::HANDED_OVER.to_string(), ..Handover::default() }
+        }
+    }))
+}
+
 /// v1 definition payload — a faithful mirror of `AgentDefinition`'s
 /// columns, PLUS the per-definition content + skills blobs (which live in
 /// separate per-version tables and must travel with the definition for a
@@ -209,6 +247,10 @@ pub struct DefinitionRecordV1 {
     /// `former_slugs`, no envelope bump.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_seat")]
     pub seat: Option<AgentSeat>,
+    /// Set while the agent is handed over to another computer. Only `DefinitionStore::set_handover` writes or removes it:
+    /// the mirror writes leave it out, so `merge_for_write` keeps the file's copy, as it does for the seat.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_handover")]
+    pub handover: Option<Handover>,
     /// System-prompt / mcp / env / soul / startup blobs (db_agent_content),
     /// embedded so a cross-channel agent launches with its instructions.
     #[serde(default)]
@@ -296,6 +338,7 @@ mod tests {
                 use_ambient_login: 0,
                 former_slugs: Vec::new(),
                 seat: None,
+                handover: None,
                 content: Vec::new(),
                 skills: Vec::new(),
             },

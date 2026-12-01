@@ -15,6 +15,7 @@ import { getNodeRectById } from "./layoutNodeModels";
 import { effectiveStack, splitOutStackMember } from "./layoutStack";
 import { computeMoveNode } from "./layoutTree";
 import type { LayoutModel } from "./layoutModel";
+import { containerRectOf } from "./containerRect";
 import { GUIDE_GRACE_MS, hideGuide } from "./dropGuides";
 import { clearPlacement, placementDirection, showPlacement, sideOfDirection, type PlacementSide } from "./placementPreview";
 import {
@@ -87,7 +88,7 @@ export function pillZone(input: PillZoneInput): PillZone {
         hideGuide(input.model, GUIDE_GRACE_MS);
         return join;
     }
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(input.model, container);
     const subject = pillSubject(input.model, input.blockId);
     const direction = placementDirection(input.model, {
         targetId: input.nodeId,
@@ -96,10 +97,11 @@ export function pillZone(input: PillZoneInput): PillZone {
         draggedId: subject.draggedId,
         foreignNode: subject.lone ? undefined : subject.standIn,
         pill: true,
-        center: input.ownPane ? "none" : "join",
+        // The body docks only through its guides: no join from its middle. A tab joins by being over the header.
+        center: "none",
     });
     const side = sideOfDirection(direction);
-    if (direction === undefined || !side) return join;
+    if (direction === undefined || !side) return { kind: "none" };
     return { kind: "place", direction, side };
 }
 
@@ -119,7 +121,7 @@ export function showPillGhost(model: LayoutModel, input: PillZoneInput, zone: Ex
     const container = model.displayContainerRef?.current;
     const rect = getNodeRectById(model, input.nodeId);
     if (!container || !rect) return;
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(model, container);
     alignLoneRoot(model, input.nodeId, zone.side);
     showPlacement(
         model,

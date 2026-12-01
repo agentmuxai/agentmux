@@ -67,7 +67,7 @@ function fakeClock() {
 }
 
 describe("createSlowHandlerWatch", () => {
-    it("logs a message handled in 200 ms or more, with its sync time and total", () => {
+    it("logs a message handled in SLOW_WS_HANDLER_MS or more, with its sync time and total", () => {
         const f = fakeClock();
         const watch = createSlowHandlerWatch(f.clock);
         const start = f.clock.now();
@@ -88,6 +88,17 @@ describe("createSlowHandlerWatch", () => {
         watch(start, event("x", []), 1);
         f.runMicrotasks();
         expect(f.lines).toEqual([]);
+    });
+
+    it("names a message of SLOW_WS_HANDLER_MS: the 40 to 200 ms messages of a long frame are in the log, not only the rare slow one", () => {
+        const f = fakeClock();
+        const watch = createSlowHandlerWatch(f.clock);
+        const start = f.clock.now();
+        f.advance(SLOW_WS_HANDLER_MS);
+        watch(start, event("agent:stream", ["block:b1"]), 1);
+        f.runMicrotasks();
+        expect(f.lines).toHaveLength(1);
+        expect(f.lines[0]).toContain(`total=${SLOW_WS_HANDLER_MS}ms`);
     });
 
     it("counts a 28 s message as one line, not a flood", () => {

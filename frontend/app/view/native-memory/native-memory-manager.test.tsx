@@ -114,6 +114,7 @@ vi.mock("./NativeMemoryFileView", () => ({
 }));
 
 import { fileMetaLabel, formatFileAge } from "./MemoryFileCard";
+import { claimPaneFocus } from "@/util/link-focus";
 import { NativeMemoryManager } from "./native-memory-manager";
 import { createSignal } from "solid-js";
 import { makeTestHostApi } from "@/app/host/test-host";
@@ -1275,6 +1276,44 @@ describe("NativeMemoryManager — the agent named by the pane", () => {
         expect(openAgentName()).toBeUndefined();
     });
 
+    test("marks the agent's header as a link's place only while a link's claim is live (SPEC_DEEP_LINK_FOCUS step 7)", async () => {
+        // A link: the resolver claims the pane before the view picks the agent.
+        claimPaneFocus("mem");
+        const [linkedMeta, setLinkedMeta] = createSignal<Record<string, unknown>>({ "memory:agent": "a2", "deeplink:focus": true });
+        const linked = { blockId: "mem", meta: () => linkedMeta() as MetaType, setMeta: vi.fn() };
+        render(() => (
+            <div data-blockid="mem">
+                <NativeMemoryManager pane={linked} />
+            </div>
+        ));
+        const header = await waitFor(() => {
+            const el = document.querySelector<HTMLElement>(".native-memory-manager-header");
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(header);
+        // The request running again while the mark is on (the agents' list refreshing) does not mark it again: the
+        // outline keeps its 3 s.
+        const scrolled = vi.fn();
+        header.scrollIntoView = scrolled;
+        setLinkedMeta({ ...linkedMeta(), "memory:other": 1 });
+        await new Promise((r) => setTimeout(r, 50));
+        expect(scrolled).not.toHaveBeenCalled();
+        document.dispatchEvent(new KeyboardEvent("keydown"));
+        cleanup();
+
+        // A pane restored on an agent, no link: nothing is marked.
+        const restored = { blockId: "mem2", meta: () => ({ "memory:agent": "a2" }) as MetaType, setMeta: vi.fn() };
+        render(() => (
+            <div data-blockid="mem2">
+                <NativeMemoryManager pane={restored} />
+            </div>
+        ));
+        await waitFor(() => expect(openAgentName()).toBe("AgentY"));
+        await new Promise((r) => setTimeout(r, 50));
+        expect(document.querySelector(".deeplink-place-mark")).toBeNull();
+    });
+
     test("writes the agent it opens, and clears it on Back, into the pane's meta", async () => {
         const { pane, setMeta } = paneWith(null);
         render(() => <NativeMemoryManager pane={pane} />);
@@ -1283,5 +1322,18 @@ describe("NativeMemoryManager — the agent named by the pane", () => {
 
         fireEvent.click(await screen.findByText("← All agents"));
         expect(setMeta).toHaveBeenLastCalledWith({ "memory:agent": null });
+    });
+
+    test("goes back to the agents when a link from another program opens it (deep links G4e)", async () => {
+        const [meta, setPaneMeta] = createSignal<MetaType>({ "memory:agent": "a2" } as MetaType);
+        const setMeta = vi.fn();
+        render(() => <NativeMemoryManager pane={{ meta, setMeta }} />);
+        await waitFor(() => expect(openAgentName()).toBe("AgentY"));
+
+        setPaneMeta({ "deeplink:reset": 1_000 } as MetaType);
+        await waitFor(() => expect(openAgentName()).toBeUndefined());
+        expect(setMeta).toHaveBeenCalledWith({ "deeplink:reset": null });
+        expect(setMeta).toHaveBeenLastCalledWith({ "memory:agent": null });
+        expect(await screen.findByText("Manoz")).toBeInTheDocument();
     });
 });

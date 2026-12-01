@@ -270,17 +270,32 @@ describe("PaneTabStrip bodyDrop", () => {
         expect(ghostCalls).toHaveLength(2);
     });
 
-    it("moving from the edge to the middle takes the ghost down and glows the header", () => {
+    it("moving from the edge to the middle of the body takes the ghost down and does not flash the header", () => {
         const { config, header } = renderPane();
         zone.current = { kind: "place", direction: 2, side: "left" };
         config.onDragEnter(pill());
 
         zone.current = { kind: "join" };
         later();
-        config.onDrag(pill());
+        config.onDrag(pill()); // the pointer is at y 300: over the body, the header's box is elsewhere
 
         expect(clearCalls).toHaveLength(1);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+    });
+
+    it("flashes the header only while the pointer is over the header", () => {
+        const { config, header } = renderPane();
+        // The header's box is where the pointer is (x 40, y 300): the tab's own place.
+        header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
+        zone.current = { kind: "join" };
+        config.onDragEnter(pill());
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
+
+        // The pointer leaves the header for the body: the flash ends, and the join (the middle of the body) shows none.
+        header.getBoundingClientRect = () => ({ left: 0, top: 0, right: 400, bottom: 40, width: 400, height: 40, x: 0, y: 0, toJSON: () => ({}) });
+        later();
+        config.onDrag(pill());
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
     });
 
     it("leaving takes the ghost and the overlay down", () => {
@@ -345,7 +360,7 @@ describe("PaneTabStrip bodyDrop", () => {
         expect(place).not.toHaveBeenCalled();
     });
 
-    it("dropping where nothing takes the pill does nothing, and leaves it to the tear-off monitor", () => {
+    it("dropping over another pane's body where nothing takes the pill docks nothing and is no tear-off either", () => {
         const { config, place, onReceiveForeignTab } = renderPane();
         zone.current = { kind: "none" };
         config.onDragEnter(pill());
@@ -353,21 +368,32 @@ describe("PaneTabStrip bodyDrop", () => {
         config.onDrop(pill());
         vi.runAllTimers();
 
-        expect(payloadCalls).toEqual([]);
+        // The drag's payload is cleared: the monitor does not take the release for a tear-off.
+        expect(payloadCalls).toEqual([null]);
         expect(place).not.toHaveBeenCalled();
         expect(onReceiveForeignTab).not.toHaveBeenCalled();
     });
 
-    it("several tabs dragged together keep joining anywhere on the pane, with no ghost", () => {
+    it("several tabs dragged together join by the header, with no ghost, and nothing joins over the body", () => {
         const { config, header, onReceiveForeignTab } = renderPane();
         zone.current = { kind: "place", direction: 2, side: "left" };
         const many = pill({ blockIds: ["dragged", "other"] });
 
+        // Over the body (the pointer is at y 300, the header's box is elsewhere): no flash, and a release docks nothing.
         config.onDragEnter(many);
         later();
         config.onDrag(many);
-
         expect(ghostCalls).toHaveLength(0);
+        expect(header.classList.contains("pane-header--foreign-hover")).toBe(false);
+        config.onDrop(many);
+        vi.runAllTimers();
+        expect(onReceiveForeignTab).not.toHaveBeenCalled();
+
+        // Over the header: the flash, and a release joins.
+        header.getBoundingClientRect = () => ({ left: 0, top: 280, right: 400, bottom: 320, width: 400, height: 40, x: 0, y: 280, toJSON: () => ({}) });
+        config.onDragEnter(many);
+        later();
+        config.onDrag(many);
         expect(header.classList.contains("pane-header--foreign-hover")).toBe(true);
         config.onDrop(many);
         vi.runAllTimers();

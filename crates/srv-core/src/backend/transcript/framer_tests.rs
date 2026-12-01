@@ -43,23 +43,23 @@ fn nobody_blocks() -> Option<String> {
 }
 
 #[test]
-fn a_pass_frames_what_is_old_enough_and_far_enough_from_the_end() {
+fn a_pass_frames_what_is_behind_the_tail() {
     let (_dir, fs) = open();
+    // 40 parts with a tail of 16: the first 24 parts are behind it, one whole group of 16 (the other 8 wait for a whole group).
     let data = transcript(&fs, "agent:a:current", 40 * P);
-    // A transcript shorter than the margin is left alone.
-    let short = transcript(&fs, "agent:b:current", 4 * P);
+    // A transcript no longer than its tail is left alone.
+    let short = transcript(&fs, "agent:b:current", 12 * P);
     let mut skip = HashSet::new();
     let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, agentmux_common::time::now_ms()).unwrap();
-    // 40 parts, 8 MiB (128 parts) margin: nothing in a 2.5 MiB file is far enough from its end.
-    assert_eq!(report.frames, 0);
+    assert_eq!(report.frames, 1);
     assert!(report.done);
     assert_eq!(user_version(&fs), 4, "stamped before looking for frames, with the deltas on");
 
     let more = transcript(&fs, "agent:c:current", 200 * P);
     let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, agentmux_common::time::now_ms()).unwrap();
-    // 200 parts, 128 within the margin: 72 parts before it, 4 whole frames.
-    assert_eq!(report.frames, 4);
-    assert_eq!(report.codec2, 4, "delta lines without a message id: codec 2, though codec 3 was asked for");
+    // 200 parts, 16 of them the tail: 184 parts behind it, 11 whole groups.
+    assert_eq!(report.frames, 11);
+    assert_eq!(report.codec2, 11, "delta lines without a message id: codec 2, though codec 3 was asked for");
     assert!(report.stored_bytes * 5 < report.raw_bytes, "{} of {}", report.stored_bytes, report.raw_bytes);
     assert!(report.done);
     for (zone, d) in [("agent:a:current", &data), ("agent:b:current", &short), ("agent:c:current", &more)] {
@@ -102,26 +102,80 @@ fn a_pass_stops_at_its_budget_and_the_next_carries_on() {
     let first = pass_with(&fs, &nobody_blocks, 2, &mut skip, agentmux_common::time::now_ms()).unwrap();
     assert_eq!((first.frames, first.done), (2, false));
     let second = pass_with(&fs, &nobody_blocks, 100, &mut skip, agentmux_common::time::now_ms()).unwrap();
-    assert_eq!((second.frames, second.done), (5, true), "112 parts before the margin: 7 frames");
+    assert_eq!((second.frames, second.done), (12, true), "224 parts behind the tail: 14 frames, 2 in the first pass");
     assert_eq!(fs.read_file("agent:a:current", "output").unwrap().unwrap(), data);
 }
 
-#[test]
-fn nothing_received_in_the_last_day_is_framed() {
-    let (_dir, fs) = open();
-    let zone = "agent:a:current";
-    let data = transcript(&fs, zone, 200 * P);
-    // The sidecar says every line arrived an hour ago.
-    let now = agentmux_common::time::now_ms();
-    let sidecar = format!("{{\"off\":0,\"ms\":{}}}\n", now - 3_600_000);
+/// A receive-time sidecar saying the last line arrived `ago_ms` before `now`.
+fn received(fs: &FileStore, zone: &str, now: i64, ago_ms: i64) {
+    let sidecar = format!("{{\"off\":0,\"ms\":{}}}\n", now - ago_ms);
     fs.make_file(zone, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
     fs.append_lines(zone, "output.tsidx", sidecar.as_bytes()).unwrap();
+}
+
+#[test]
+fn a_conversation_with_no_line_for_ten_minutes_is_framed_up_to_its_last_part_and_a_live_one_keeps_its_tail() {
+    let (_dir, fs) = open();
+    let now = agentmux_common::time::now_ms();
+    let live = transcript(&fs, "agent:live:current", 200 * P);
+    received(&fs, "agent:live:current", now, 60_000);
+    let quiet = transcript(&fs, "agent:quiet:current", 200 * P);
+    received(&fs, "agent:quiet:current", now, 3_600_000);
     let mut skip = HashSet::new();
-    assert_eq!(pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, now).unwrap().frames, 0);
-    // Two days later it is old enough.
-    let later = now + 2 * MS_PER_DAY;
-    assert_eq!(pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, later).unwrap().frames, 4);
-    assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
+    let report = pass_with(&fs, &nobody_blocks, 1000, &mut skip, now).unwrap();
+    // live: 184 parts behind the tail, 11 whole groups. quiet: parts 0 to 198, 12 whole groups and a last group of 7.
+    assert_eq!(report.frames, 11 + 13);
+    assert_eq!(fs.frame_starts("agent:live:current", "output").unwrap().len(), 11);
+    assert_eq!(fs.frame_starts("agent:quiet:current", "output").unwrap().len(), 13);
+    assert_eq!(fs.read_file("agent:live:current", "output").unwrap().unwrap(), live);
+    assert_eq!(fs.read_file("agent:quiet:current", "output").unwrap().unwrap(), quiet);
+    // The quiet one's last part is still a row: appends go there.
+    let last = ((fs.stat("agent:quiet:current", "output").unwrap().unwrap().size - 1) / P) as i32;
+    assert_eq!(fs.raw_parts_below("agent:quiet:current", "output", 1000).unwrap(), vec![last]);
+}
+
+#[test]
+fn the_sidecars_and_the_files_written_once_are_framed_like_the_transcript() {
+    let (_dir, fs) = open();
+    let now = agentmux_common::time::now_ms();
+    let zone = "agent:a:current";
+    transcript(&fs, zone, 20 * P);
+    received(&fs, zone, now, 3_600_000);
+    // A sidecar of 100 parts in the quiet conversation, an imported session file and the provider copy in a provider zone.
+    let body: Vec<u8> = (0..100 * P as usize).map(|i| b'a' + (i % 7) as u8).collect();
+    fs.make_file(zone, "output.consol", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(zone, "output.consol", &body).unwrap();
+    let provider = "agent-uid:u1:provider";
+    fs.make_file(provider, "import/s1/s1.jsonl", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(provider, "import/s1/s1.jsonl", &body).unwrap();
+    fs.make_file(provider, "output.provider", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(provider, "output.provider", &body[..40 * P as usize]).unwrap();
+    let mut skip = HashSet::new();
+    let report = pass_with(&fs, &nobody_blocks, 1000, &mut skip, now).unwrap();
+    assert!(report.done);
+    // Every part but the last is a frame, whatever the stream.
+    for (z, n) in [(zone, "output.consol"), (provider, "import/s1/s1.jsonl"), (provider, "output.provider")] {
+        let raw = fs.raw_parts_below(z, n, 10_000).unwrap();
+        assert_eq!(raw.len(), 1, "{z} {n}: only the last part is still a row, got {raw:?}");
+    }
+    assert_eq!(fs.read_file(zone, "output.consol").unwrap().unwrap(), body);
+    assert_eq!(fs.read_file(provider, "import/s1/s1.jsonl").unwrap().unwrap(), body);
+    assert_eq!(fs.read_file(provider, "output.provider").unwrap().unwrap(), &body[..40 * P as usize]);
+    assert_eq!(report.codec2, fs.frame_starts(zone, "output").unwrap().len(), "the delta codecs are for the transcript only");
+    // A pass again finds nothing, and an append after framing still lands and reads back.
+    assert_eq!(pass_with(&fs, &nobody_blocks, 1000, &mut skip, now).unwrap().frames, 0);
+    fs.append_data(provider, "import/s1/s1.jsonl", b"tail").unwrap();
+    let mut want = body.clone();
+    want.extend_from_slice(b"tail");
+    assert_eq!(fs.read_file(provider, "import/s1/s1.jsonl").unwrap().unwrap(), want);
+}
+
+#[test]
+fn groups_are_runs_of_part_rows_cut_at_sixteen_and_a_short_one_waits_unless_the_file_is_quiet() {
+    let raw: Vec<i32> = (0..16).chain(20..24).chain(30..60).collect();
+    assert_eq!(groups_of(&raw, 16, false), vec![(0, 16), (30, 16)], "a live file takes whole groups only");
+    assert_eq!(groups_of(&raw, 16, true), vec![(0, 16), (20, 4), (30, 16), (46, 14)]);
+    assert!(groups_of(&[], 16, true).is_empty());
 }
 
 #[test]
@@ -141,20 +195,19 @@ fn a_part_that_cant_be_framed_is_skipped_once() {
     let (_dir, fs) = open();
     let zone = "agent:a:current";
     let data = transcript(&fs, zone, 200 * P);
-    fs.lock_conn().execute("DELETE FROM db_file_data WHERE zoneid = ?1 AND partidx = 3", rusqlite::params![zone]).unwrap();
+    fs.lock_conn().execute("UPDATE db_file_data SET data = substr(data, 1, 100) WHERE zoneid = ?1 AND partidx = 3", rusqlite::params![zone]).unwrap();
     let mut skip = HashSet::new();
     let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, agentmux_common::time::now_ms()).unwrap();
-    assert_eq!((report.frames, report.skipped), (3, 1), "the frame holding the lost part is skipped");
+    assert_eq!((report.frames, report.skipped), (10, 1), "the group holding the short part is skipped");
     assert!(skip.contains(&(zone.to_string(), 0)));
     let again = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut skip, agentmux_common::time::now_ms()).unwrap();
     assert_eq!((again.frames, again.skipped), (0, 0), "and not tried again");
-    // `read_file` leaves the lost row out; every other part reads as written,
-    // framed or not.
+    // The short part reads as stored; every other part reads as written, framed or not.
     let got = fs.read_file(zone, "output").unwrap().unwrap();
     let (p3, p4) = (3 * P as usize, 4 * P as usize);
-    assert_eq!(got.len(), data.len() - P as usize);
-    assert_eq!(&got[..p3], &data[..p3]);
-    assert_eq!(&got[p3..], &data[p4..]);
+    assert_eq!(got.len(), data.len() - (P as usize - 100));
+    assert_eq!(&got[..p3 + 100], &data[..p3 + 100]);
+    assert_eq!(&got[p3 + 100..], &data[p4..]);
 }
 
 #[test]
@@ -183,9 +236,9 @@ fn two_srvs_framing_at_once_never_conflict() {
         let b = s.spawn(|| pass_with(&other, &nobody_blocks, 100, &mut HashSet::new(), now).unwrap_or_else(|e| panic!("framer b: {e:?}")));
         [a.join().unwrap(), b.join().unwrap()]
     });
-    // 400 parts, 128 within the margin: 272 parts before it, 17 frames, each written once.
-    assert_eq!(reports[0].frames + reports[1].frames, 17, "{reports:?}");
-    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 17);
+    // 400 parts, 16 of them the tail: 384 parts behind it, 24 frames, each written once.
+    assert_eq!(reports[0].frames + reports[1].frames, 24, "{reports:?}");
+    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 24);
     assert_eq!(fs.read_file("agent:a:current", "output").unwrap().unwrap(), data);
     assert_eq!(other.read_file("agent:a:current", "output").unwrap().unwrap(), data);
 }
@@ -241,8 +294,8 @@ fn a_store_busy_for_longer_than_the_timeout_ends_the_pass_quietly() {
     assert!(!report.done);
     assert_eq!(report.frames, 0);
     // Later passes finish the work, once, whoever runs them.
-    assert_eq!(drain(&fs, now) + drain(&other, now), 17);
-    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 17);
+    assert_eq!(drain(&fs, now) + drain(&other, now), 24);
+    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 24);
     assert_eq!(fs.read_file("agent:a:current", "output").unwrap().unwrap(), data);
 }
 
@@ -264,8 +317,8 @@ fn two_srvs_with_short_busy_timeouts_frame_each_part_once() {
         let b = s.spawn(|| drain(&other, now));
         a.join().unwrap() + b.join().unwrap()
     });
-    assert_eq!(frames, 17);
-    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 17);
+    assert_eq!(frames, 24);
+    assert_eq!(fs.frame_starts("agent:a:current", "output").unwrap().len(), 24);
     assert_eq!(other.read_file("agent:a:current", "output").unwrap().unwrap(), data);
 }
 
@@ -477,4 +530,204 @@ fn a_pass_that_finds_the_store_corrupt_marks_the_frames_damaged() {
     assert!(!damage::is_damaged(zone), "another failure is only logged");
     note_pass_failed_in(zone, &damage::test_support::corrupt_error());
     assert!(damage::is_damaged(zone));
+}
+
+/// A hand-run check on a copy of a real store (`AB_STORE=<path to a copy of filestore.db>`): the framer's passes run until
+/// they finish, and the bytes still raw, the bytes stored and the time are printed. A sample of files is read before and
+/// after and compared by hash. Never run it on a live store.
+#[test]
+#[ignore]
+fn ab_on_a_copy_of_a_real_store() {
+    use sha2::{Digest, Sha256};
+    let path = std::path::PathBuf::from(std::env::var("AB_STORE").expect("AB_STORE"));
+    let fs = FileStore::open_global_transcripts(&path).expect("open the copy");
+    let sample: Vec<(String, String)> = {
+        let mut files = Vec::new();
+        for z in fs.zone_ids_with_prefix("agent").unwrap() {
+            for f in fs.list_files(&z).unwrap() {
+                if kind_of(&f.name).is_some() {
+                    files.push((f.size, z.clone(), f.name.clone()));
+                }
+            }
+        }
+        files.sort();
+        files.iter().rev().step_by(15).take(40).map(|(_, z, n)| (z.clone(), n.clone())).collect()
+    };
+    let digest = |fs: &FileStore| -> Vec<[u8; 32]> {
+        sample.iter().map(|(z, n)| Sha256::digest(fs.read_file(z, n).unwrap().unwrap_or_default()).into()).collect()
+    };
+    let before = digest(&fs);
+    let started = std::time::Instant::now();
+    let (mut skip, mut frames, mut raw, mut stored, mut passes) = (HashSet::new(), 0usize, 0u64, 0u64, 0usize);
+    // The real time, as the store is in use: a conversation with a recent line is live and keeps its byte tail, a quiet one
+    // keeps only its last part.
+    let now = agentmux_common::time::now_ms();
+    loop {
+        let r = pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap();
+        passes += 1;
+        frames += r.frames;
+        raw += r.raw_bytes;
+        stored += r.stored_bytes;
+        if r.done || passes > 5000 {
+            break;
+        }
+    }
+    println!("AB passes={passes} frames={frames} raw_in={raw} stored_out={stored} secs={}", started.elapsed().as_secs());
+    assert_eq!(before, digest(&fs), "a sampled file reads differently after framing");
+}
+
+/// A history read, a tail read and an append that cross the line between the frames and the live tail return what was
+/// written, and an append after framing lands behind what was there (a pane open and a resume read the same bytes).
+#[test]
+fn reads_and_appends_across_the_boundary_see_the_same_bytes_after_framing() {
+    let (_dir, fs) = open();
+    let zone = "agent:a:current";
+    let mut data = transcript(&fs, zone, 60 * P);
+    let mut skip = HashSet::new();
+    let now = agentmux_common::time::now_ms();
+    assert_eq!(pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap().frames, 2, "44 parts behind the tail: two groups");
+    let boundary = 32 * P;
+    for (off, len) in [(0, 100), (boundary - 50, 100), (boundary - 1, 2), (data.len() as i64 - 5000, 5000), (10 * P, 20 * P)] {
+        let (at, got) = fs.read_at(zone, "output", off, len).unwrap();
+        assert_eq!(at, off);
+        assert_eq!(got, data[off as usize..(off + len) as usize], "{off}+{len}");
+    }
+    // Enough to push a second whole group behind the tail (about five more parts).
+    let more = transcript_more(7);
+    fs.append_lines(zone, "output", &more).unwrap();
+    data.extend_from_slice(&more);
+    assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
+    // The next pass takes the group the append pushed behind the tail, and nothing reads differently.
+    assert_eq!(pass_with(&fs, &nobody_blocks, 100, &mut skip, now).unwrap().frames, 1, "the second whole group is framed");
+    assert_eq!(fs.read_file(zone, "output").unwrap().unwrap(), data);
+}
+
+fn transcript_more(n: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    for i in 0..(5 * P as u64 / 80) {
+        out.extend_from_slice(format!("{{\"type\":\"assistant\",\"n\":{},\"pad\":\"{}\"}}\n", n * 1000 + i, "x".repeat(40)).as_bytes());
+    }
+    out
+}
+
+
+fn env(pairs: &[(&str, &str)]) -> Vec<std::ffi::OsString> {
+    pairs.iter().map(|(k, v)| std::ffi::OsString::from(format!("{k}={v}"))).collect()
+}
+
+#[test]
+fn a_srv_with_its_own_home_names_its_own_store_and_one_without_names_none() {
+    let home = env(&[("PATH", "x"), ("AGENTMUX_HOME_OVERRIDE", "/tmp/lab-home")]);
+    assert_eq!(store_dir_named_by(&home), Some(std::path::PathBuf::from("/tmp/lab-home/shared/agents/transcripts")));
+    let shared = env(&[("AGENTMUX_SHARED_DIR", "/tmp/lab-shared")]);
+    assert_eq!(store_dir_named_by(&shared), Some(std::path::PathBuf::from("/tmp/lab-shared/agents/transcripts")));
+    let both = env(&[("AGENTMUX_SHARED_DIR", "/tmp/lab-shared"), ("AGENTMUX_HOME_OVERRIDE", "/tmp/lab-home")]);
+    assert_eq!(store_dir_named_by(&both), store_dir_named_by(&home), "the home override wins, as the srv itself resolves it");
+    assert_eq!(store_dir_named_by(&env(&[("PATH", "x")])), None, "no override: the machine's own store");
+    assert_eq!(store_dir_named_by(&env(&[("AGENTMUX_HOME_OVERRIDE", "")])), None, "an empty override is no override");
+    assert_eq!(store_dir_named_by(&[]), None, "an environment that couldn't be read names nothing");
+}
+
+#[test]
+fn two_names_for_one_folder_are_one_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("agents").join("transcripts");
+    std::fs::create_dir_all(&a).unwrap();
+    assert!(same_folder(&a, &a));
+    assert!(same_folder(&a, &dir.path().join("agents").join("..").join("agents").join("transcripts")));
+    assert!(!same_folder(&a, &dir.path().join("agents")));
+    assert!(!same_folder(&a, &dir.path().join("other").join("agents").join("transcripts")));
+}
+
+#[test]
+fn the_blocker_is_named_with_its_pid_its_start_and_where_it_runs_from() {
+    let when = 1_795_000_000;
+    let said = blocker_sentence("agentmux-srv.exe", 41372, when, Some(Path::new("/opt/headless/bin/agentmux-srv")));
+    assert!(said.contains("pid 41372"), "{said}");
+    assert!(said.contains("running since 2026-"), "{said}");
+    assert!(said.contains("/opt/headless/bin/agentmux-srv"), "{said}");
+    assert!(said.ends_with("can't read compressed history; compression waits until it exits"), "{said}");
+    let bare = blocker_sentence("agentmux-srv", 7, 0, None);
+    assert_eq!(bare, "agentmux-srv (pid 7) can't read compressed history; compression waits until it exits", "no start and no path when unknown");
+}
+
+#[test]
+fn the_process_scan_knows_where_a_process_runs_from() {
+    let sys = scan_processes();
+    let me = sys.process(sysinfo::Pid::from_u32(std::process::id())).expect("this process is in the scan");
+    assert!(me.exe().is_some(), "the scan asks for each process's path, so a blocker's sentence can name it");
+}
+
+/// A process that runs for a few seconds with `home` as its home override (or none), for the check that reads another
+/// process's environment.
+fn lingering_process(home: Option<&Path>) -> std::process::Child {
+    let mut cmd = if cfg!(windows) {
+        let mut c = std::process::Command::new("ping");
+        c.args(["-n", "30", "127.0.0.1"]);
+        c
+    } else {
+        let mut c = std::process::Command::new("sleep");
+        c.arg("30");
+        c
+    };
+    cmd.env_remove("AGENTMUX_HOME_OVERRIDE").env_remove("AGENTMUX_SHARED_DIR").stdout(std::process::Stdio::null());
+    if let Some(home) = home {
+        cmd.env("AGENTMUX_HOME_OVERRIDE", home);
+    }
+    cmd.spawn().expect("start a process that lingers")
+}
+
+#[test]
+fn a_srv_on_a_home_of_its_own_does_not_block_this_store_but_one_on_it_or_on_no_home_does() {
+    let ours = tempfile::tempdir().unwrap();
+    let store_dir = ours.path().join("shared").join("agents").join("transcripts");
+    std::fs::create_dir_all(&store_dir).unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+
+    let mut lab = lingering_process(Some(elsewhere.path()));
+    let mut same = lingering_process(Some(ours.path()));
+    let mut plain = lingering_process(None);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let (lab_id, same_id, plain_id) = (lab.id(), same.id(), plain.id());
+    let (lab_own, same_own, plain_own) = (
+        keeps_its_own_store(lab_id, &store_dir),
+        keeps_its_own_store(same_id, &store_dir),
+        keeps_its_own_store(plain_id, &store_dir),
+    );
+    for c in [&mut lab, &mut same, &mut plain] {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    assert!(lab_own, "a srv on another home never opens this store, so it cannot block it");
+    assert!(!same_own, "a srv on this very home does use it");
+    assert!(!plain_own, "a srv with no override is taken to use the machine's own store, as before");
+    assert!(!keeps_its_own_store(u32::MAX - 1, &store_dir), "a process that is gone is not excused");
+}
+
+#[test]
+fn an_append_crosses_the_boundary_when_a_whole_group_lies_behind_the_tail() {
+    let z = "agent:a:current";
+    // 16 parts of tail plus 16 parts of group: the first group is behind the tail at 32 parts.
+    assert!(!crosses_the_boundary(z, "output", 0, 31 * P));
+    assert!(crosses_the_boundary(z, "output", 31 * P, 32 * P));
+    assert!(!crosses_the_boundary(z, "output", 32 * P, 33 * P), "inside the same group");
+    assert!(crosses_the_boundary(z, "output", 40 * P, 48 * P), "the next group");
+    assert!(crosses_the_boundary(z, "output", 0, 100 * P), "an append that spans several");
+    assert!(crosses_the_boundary("agent-uid:u:provider", "import/s/f.jsonl", 0, 40 * P));
+    assert!(!crosses_the_boundary("blk-1", "output", 0, 100 * P), "not an agent zone");
+    assert!(!crosses_the_boundary(z, "log.jsonl", 0, 100 * P), "not a stream the framer takes");
+}
+
+#[tokio::test]
+async fn an_append_that_puts_a_group_behind_the_tail_wakes_the_framer() {
+    let (_dir, fs) = open();
+    let zone = "agent:wake:current";
+    fs.make_file(zone, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    let line = format!("{{\"type\":\"assistant\",\"pad\":\"{}\"}}\n", "x".repeat(900));
+    let data = line.repeat((33 * P as usize) / line.len() + 1);
+    fs.append_lines(zone, "output", data.as_bytes()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), woken()).await.expect("the append woke the framer");
+    // And the pass that follows takes the group at once.
+    let report = pass_with(&fs, &nobody_blocks, PASS_FRAMES, &mut HashSet::new(), agentmux_common::time::now_ms()).unwrap();
+    assert_eq!(report.frames, 1);
 }

@@ -252,7 +252,7 @@ fn an_install_probe_needs_the_program_to_exit_cleanly_but_the_general_probe_does
 
 #[test]
 fn the_providers_that_update_themselves_get_their_switch_on_the_install_probe() {
-    for (id, var) in [("antigravity", "AGY_CLI_DISABLE_AUTO_UPDATE"), ("muse", "MUSE_NO_AUTO_UPDATE"), ("grok", "GROK_DISABLE_AUTOUPDATER")] {
+    for (id, var) in [("muse", "MUSE_NO_AUTO_UPDATE"), ("grok", "GROK_DISABLE_AUTOUPDATER")] {
         let p = crate::backend::providers::get_provider(id).unwrap();
         assert!(p.auth_extra_env.iter().any(|(k, _)| *k == var), "{id} does not set {var}");
     }

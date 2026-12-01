@@ -206,8 +206,8 @@ describe("settings and providers", () => {
 
     it("rolls off only for providers whose transcript holds the user's messages", () => {
         // Both Claude controllers write the user's message to the transcript;
-        // so does the per-turn subprocess controller for Codex, Kimi and
-        // Antigravity.
+        // so does the per-turn subprocess controller for Codex and Kimi
+        // (and for the history of an agent on a harness AgentMux no longer offers, in its own format).
         expect(liveFeedSupported("claude-stream-json")).toBe(true);
         expect(liveFeedSupported("gemini-json")).toBe(true);
         expect(liveFeedSupported("codex-json")).toBe(true);

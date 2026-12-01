@@ -374,6 +374,7 @@ wrap_dev_tools_message_observer! {
                 release_browser(b.identifier(), "DevTools agent detached");
                 // Its binding and injected script went with it: add them again.
                 crate::browser_pane::side_button_cdp::reinstall(b.identifier());
+                crate::browser_pane::client_hints::reinstall(b.identifier());
             }
         }
     }
@@ -470,6 +471,7 @@ fn release_browser(browser_id: i32, reason: &str) {
 pub fn on_browser_closed(browser_id: i32) {
     release_browser(browser_id, "browser closed");
     crate::browser_pane::side_button_cdp::forget(browser_id);
+    crate::browser_pane::client_hints::forget(browser_id);
     crate::browser_pane::agent_input::forget(browser_id);
 }
 
@@ -601,10 +603,6 @@ impl CdpSession {
             }
         }
     }
-
-    /// Kept for call-site symmetry with the old socket client; there is
-    /// nothing to tear down per session.
-    pub async fn close(self) {}
 }
 
 #[cfg(test)]

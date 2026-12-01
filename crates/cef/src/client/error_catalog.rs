@@ -18,7 +18,7 @@
 //! CEF's own `error_text` for the detail line, so an unmapped code still
 //! never surfaces as a blank or URI-shaped title.
 
-use cef::sys::cef_errorcode_t;
+use cef::sys::cef_errorcode_t as E;
 
 /// Human copy for one error page: window/tab title, on-page heading, and the
 /// detail sentence shown under the failed URL.
@@ -32,259 +32,88 @@ const fn copy(title: &'static str, heading: &'static str, detail: &'static str) 
     ErrorCopy { title, heading, detail }
 }
 
+/// One row of the catalog: the error codes that get one page, the words that are
+/// both its window/tab title and its on-page heading, and its detail sentence.
+/// The codes are raw `i32`s, matching how `on_load_error` carries the code.
+type Row = (&'static [i32], &'static str, &'static str);
+
+const CATALOG: &[Row] = &[
+    // --- DNS -------------------------------------------------------
+    (&[E::ERR_NAME_NOT_RESOLVED as i32], "This site can't be reached", "The server's DNS address could not be found."),
+    (&[E::ERR_NAME_RESOLUTION_FAILED as i32], "This site can't be reached", "DNS lookup failed."),
+    (&[E::ERR_ICANN_NAME_COLLISION as i32], "This site can't be reached", "The requested name collides with an internal name."),
+
+    // --- TCP connect / reset ----------------------------------------
+    (&[E::ERR_CONNECTION_TIMED_OUT as i32], "This site can't be reached", "The server took too long to respond."),
+    (&[E::ERR_TIMED_OUT as i32], "This site can't be reached", "The operation timed out."),
+    (&[E::ERR_CONNECTION_REFUSED as i32], "This site can't be reached", "The server refused to connect."),
+    (&[E::ERR_CONNECTION_RESET as i32], "This site can't be reached", "The connection was reset."),
+    (&[E::ERR_CONNECTION_CLOSED as i32], "This site can't be reached", "The connection was closed unexpectedly."),
+    (&[E::ERR_CONNECTION_ABORTED as i32], "This site can't be reached", "The connection was aborted."),
+    (&[E::ERR_CONNECTION_FAILED as i32], "This site can't be reached", "The connection failed."),
+    (&[E::ERR_ADDRESS_UNREACHABLE as i32], "This site can't be reached", "The server's address is unreachable."),
+    (&[E::ERR_ADDRESS_INVALID as i32], "This site can't be reached", "The server's address is invalid."),
+    (&[E::ERR_SOCKET_NOT_CONNECTED as i32], "This site can't be reached", "The connection is not established."),
+    (&[E::ERR_EMPTY_RESPONSE as i32], "This site can't be reached", "The server didn't send any data."),
+
+    // --- Offline / network -------------------------------------------
+    (&[E::ERR_INTERNET_DISCONNECTED as i32], "No internet connection", "Check your network cable, modem, and router, then try again."),
+    (&[E::ERR_NETWORK_CHANGED as i32], "Network changed", "The network connection changed while the page was loading."),
+    (&[E::ERR_NETWORK_IO_SUSPENDED as i32], "Network unavailable", "The network I/O was suspended (e.g. system sleep)."),
+    (&[E::ERR_NETWORK_ACCESS_DENIED as i32], "Network access denied", "The operating system denied network access to this request."),
+
+    // --- TLS / certificate --------------------------------------------
+    (&[E::ERR_SSL_PROTOCOL_ERROR as i32], "Your connection isn't private", "A TLS/SSL protocol error occurred while connecting."),
+    (&[E::ERR_CERT_COMMON_NAME_INVALID as i32, E::ERR_CERT_AUTHORITY_INVALID as i32, E::ERR_CERT_DATE_INVALID as i32, E::ERR_CERT_INVALID as i32, E::ERR_CERT_REVOKED as i32, E::ERR_CERT_WEAK_SIGNATURE_ALGORITHM as i32, E::ERR_CERT_WEAK_KEY as i32, E::ERR_CERT_CONTAINS_ERRORS as i32], "Your connection isn't private", "The site's security certificate is not trusted."),
+    (&[E::ERR_SSL_VERSION_OR_CIPHER_MISMATCH as i32], "Your connection isn't private", "The site uses an unsupported TLS version or cipher."),
+    (&[E::ERR_TLS13_DOWNGRADE_DETECTED as i32], "Your connection isn't private", "A possible TLS downgrade attack was detected."),
+    (&[E::ERR_SSL_CLIENT_AUTH_CERT_NEEDED as i32], "Client certificate required", "The server requires a client certificate to continue."),
+
+    // --- HTTP / response -----------------------------------------------
+    (&[E::ERR_TOO_MANY_REDIRECTS as i32], "This page isn't working", "The page redirected too many times."),
+    (&[E::ERR_INVALID_RESPONSE as i32], "This page isn't working", "The server sent an invalid response."),
+    (&[E::ERR_RESPONSE_HEADERS_TOO_BIG as i32], "This page isn't working", "The server's response headers were too large."),
+    (&[E::ERR_CONTENT_LENGTH_MISMATCH as i32, E::ERR_INCOMPLETE_CHUNKED_ENCODING as i32], "This page isn't working", "The connection was closed before the response finished."),
+
+    // --- Blocked ---------------------------------------------------------
+    (&[E::ERR_BLOCKED_BY_CLIENT as i32], "This content is blocked", "The request was blocked (e.g. by an extension)."),
+    (&[E::ERR_BLOCKED_BY_RESPONSE as i32], "This content is blocked", "The server's response headers blocked this request."),
+    (&[E::ERR_BLOCKED_BY_CSP as i32], "This content is blocked", "Blocked by the page's Content Security Policy."),
+    (&[E::ERR_BLOCKED_BY_ORB as i32], "This content is blocked", "Blocked by opaque-response-blocking (cross-origin protection)."),
+    (&[E::ERR_BLOCKED_BY_ADMINISTRATOR as i32], "This content is blocked", "Blocked by your administrator's policy."),
+
+    // --- Address / scheme / general request ---------------------------
+    // Chromium refuses to load pages from certain ports (6000, 6665-6669,
+    // ...) whatever is listening there. Permanent, so navigation.rs does not
+    // auto-retry it (see `is_permanent_load_error`).
+    (&[E::ERR_UNSAFE_PORT as i32], "This port is blocked", "The browser engine refuses to load pages from this port, whatever is running on it."),
+    (&[E::ERR_INVALID_URL as i32], "Invalid address", "The requested address is not a valid URL."),
+    (&[E::ERR_UNKNOWN_URL_SCHEME as i32, E::ERR_DISALLOWED_URL_SCHEME as i32], "Unsupported address", "This URL scheme is not supported here."),
+    (&[E::ERR_FILE_NOT_FOUND as i32], "File not found", "The requested file could not be found."),
+
+    // --- Proxy -------------------------------------------------------
+    (&[E::ERR_PROXY_CONNECTION_FAILED as i32, E::ERR_TUNNEL_CONNECTION_FAILED as i32], "Can't reach this page", "Could not connect to the configured proxy server."),
+    (&[E::ERR_MANDATORY_PROXY_CONFIGURATION_FAILED as i32], "Proxy configuration failed", "The required proxy configuration could not be loaded."),
+    (&[E::ERR_PAC_SCRIPT_FAILED as i32], "Proxy configuration failed", "The proxy auto-config (PAC) script failed to run."),
+];
+
 /// Look up human copy for a raw `cef_errorcode_t` value (as `i32`, matching
 /// how `on_load_error` already carries the code). Falls through to a generic
 /// entry for anything not explicitly listed.
 pub(crate) fn describe(error_code_i32: i32) -> ErrorCopy {
-    // `cef_errorcode_t` variants are `#[repr(i32)]`-equivalent constants;
-    // comparing the raw i32 against `VARIANT as i32` avoids needing a
-    // `TryFrom`/exhaustive match over the whole enum.
-    let c = |v: cef_errorcode_t| v as i32;
-
-    match error_code_i32 {
-        // --- DNS -------------------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_NAME_NOT_RESOLVED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server's DNS address could not be found.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_NAME_RESOLUTION_FAILED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "DNS lookup failed.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_ICANN_NAME_COLLISION) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The requested name collides with an internal name.",
-        ),
-
-        // --- TCP connect / reset ----------------------------------------
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_TIMED_OUT) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server took too long to respond.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_TIMED_OUT) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The operation timed out.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_REFUSED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server refused to connect.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_RESET) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The connection was reset.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_CLOSED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The connection was closed unexpectedly.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_ABORTED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The connection was aborted.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONNECTION_FAILED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The connection failed.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_ADDRESS_UNREACHABLE) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server's address is unreachable.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_ADDRESS_INVALID) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server's address is invalid.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_SOCKET_NOT_CONNECTED) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The connection is not established.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_EMPTY_RESPONSE) => copy(
-            "This site can't be reached",
-            "This site can't be reached",
-            "The server didn't send any data.",
-        ),
-
-        // --- Offline / network -------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_INTERNET_DISCONNECTED) => copy(
-            "No internet connection",
-            "No internet connection",
-            "Check your network cable, modem, and router, then try again.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_NETWORK_CHANGED) => copy(
-            "Network changed",
-            "Network changed",
-            "The network connection changed while the page was loading.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_NETWORK_IO_SUSPENDED) => copy(
-            "Network unavailable",
-            "Network unavailable",
-            "The network I/O was suspended (e.g. system sleep).",
-        ),
-        x if x == c(cef_errorcode_t::ERR_NETWORK_ACCESS_DENIED) => copy(
-            "Network access denied",
-            "Network access denied",
-            "The operating system denied network access to this request.",
-        ),
-
-        // --- TLS / certificate --------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_SSL_PROTOCOL_ERROR) => copy(
-            "Your connection isn't private",
-            "Your connection isn't private",
-            "A TLS/SSL protocol error occurred while connecting.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CERT_COMMON_NAME_INVALID)
-            || x == c(cef_errorcode_t::ERR_CERT_AUTHORITY_INVALID)
-            || x == c(cef_errorcode_t::ERR_CERT_DATE_INVALID)
-            || x == c(cef_errorcode_t::ERR_CERT_INVALID)
-            || x == c(cef_errorcode_t::ERR_CERT_REVOKED)
-            || x == c(cef_errorcode_t::ERR_CERT_WEAK_SIGNATURE_ALGORITHM)
-            || x == c(cef_errorcode_t::ERR_CERT_WEAK_KEY)
-            || x == c(cef_errorcode_t::ERR_CERT_CONTAINS_ERRORS) =>
-        {
-            copy(
-                "Your connection isn't private",
-                "Your connection isn't private",
-                "The site's security certificate is not trusted.",
-            )
-        }
-        x if x == c(cef_errorcode_t::ERR_SSL_VERSION_OR_CIPHER_MISMATCH) => copy(
-            "Your connection isn't private",
-            "Your connection isn't private",
-            "The site uses an unsupported TLS version or cipher.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_TLS13_DOWNGRADE_DETECTED) => copy(
-            "Your connection isn't private",
-            "Your connection isn't private",
-            "A possible TLS downgrade attack was detected.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_SSL_CLIENT_AUTH_CERT_NEEDED) => copy(
-            "Client certificate required",
-            "Client certificate required",
-            "The server requires a client certificate to continue.",
-        ),
-
-        // --- HTTP / response -----------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_TOO_MANY_REDIRECTS) => copy(
-            "This page isn't working",
-            "This page isn't working",
-            "The page redirected too many times.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_INVALID_RESPONSE) => copy(
-            "This page isn't working",
-            "This page isn't working",
-            "The server sent an invalid response.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_RESPONSE_HEADERS_TOO_BIG) => copy(
-            "This page isn't working",
-            "This page isn't working",
-            "The server's response headers were too large.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_CONTENT_LENGTH_MISMATCH)
-            || x == c(cef_errorcode_t::ERR_INCOMPLETE_CHUNKED_ENCODING) =>
-        {
-            copy(
-                "This page isn't working",
-                "This page isn't working",
-                "The connection was closed before the response finished.",
-            )
-        }
-
-        // --- Blocked ---------------------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_BLOCKED_BY_CLIENT) => copy(
-            "This content is blocked",
-            "This content is blocked",
-            "The request was blocked (e.g. by an extension).",
-        ),
-        x if x == c(cef_errorcode_t::ERR_BLOCKED_BY_RESPONSE) => copy(
-            "This content is blocked",
-            "This content is blocked",
-            "The server's response headers blocked this request.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_BLOCKED_BY_CSP) => copy(
-            "This content is blocked",
-            "This content is blocked",
-            "Blocked by the page's Content Security Policy.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_BLOCKED_BY_ORB) => copy(
-            "This content is blocked",
-            "This content is blocked",
-            "Blocked by opaque-response-blocking (cross-origin protection).",
-        ),
-        x if x == c(cef_errorcode_t::ERR_BLOCKED_BY_ADMINISTRATOR) => copy(
-            "This content is blocked",
-            "This content is blocked",
-            "Blocked by your administrator's policy.",
-        ),
-
-        // --- Address / scheme / general request ---------------------------
-        // Chromium refuses to load pages from certain ports (6000, 6665-6669,
-        // ...) whatever is listening there. Permanent, so navigation.rs does not
-        // auto-retry it (see `is_permanent_load_error`).
-        x if x == c(cef_errorcode_t::ERR_UNSAFE_PORT) => copy(
-            "This port is blocked",
-            "This port is blocked",
-            "The browser engine refuses to load pages from this port, whatever is running on it.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_INVALID_URL) => {
-            copy("Invalid address", "Invalid address", "The requested address is not a valid URL.")
-        }
-        x if x == c(cef_errorcode_t::ERR_UNKNOWN_URL_SCHEME)
-            || x == c(cef_errorcode_t::ERR_DISALLOWED_URL_SCHEME) =>
-        {
-            copy(
-                "Unsupported address",
-                "Unsupported address",
-                "This URL scheme is not supported here.",
-            )
-        }
-        x if x == c(cef_errorcode_t::ERR_FILE_NOT_FOUND) => {
-            copy("File not found", "File not found", "The requested file could not be found.")
-        }
-
-        // --- Proxy -------------------------------------------------------
-        x if x == c(cef_errorcode_t::ERR_PROXY_CONNECTION_FAILED)
-            || x == c(cef_errorcode_t::ERR_TUNNEL_CONNECTION_FAILED) =>
-        {
-            copy(
-                "Can't reach this page",
-                "Can't reach this page",
-                "Could not connect to the configured proxy server.",
-            )
-        }
-        x if x == c(cef_errorcode_t::ERR_MANDATORY_PROXY_CONFIGURATION_FAILED) => copy(
-            "Proxy configuration failed",
-            "Proxy configuration failed",
-            "The required proxy configuration could not be loaded.",
-        ),
-        x if x == c(cef_errorcode_t::ERR_PAC_SCRIPT_FAILED) => copy(
-            "Proxy configuration failed",
-            "Proxy configuration failed",
-            "The proxy auto-config (PAC) script failed to run.",
-        ),
-
-        // --- Generic fallback ------------------------------------------------
+    CATALOG
+        .iter()
+        .find(|(codes, _, _)| codes.contains(&error_code_i32))
+        .map(|&(_, title, detail)| copy(title, title, detail))
         // Covers every other cef_errorcode_t: still a real title (never blank,
         // never the data: URI), with CEF's own error_text folded in by the
         // caller for the detail line.
-        _ => copy("This page isn't working", "This page isn't working", "Couldn't load this page."),
-    }
+        .unwrap_or(copy("This page isn't working", "This page isn't working", "Couldn't load this page."))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::describe;
+    use super::{describe, CATALOG};
     use cef::sys::cef_errorcode_t;
 
     /// A blocked port gets its own words, not the generic "This page isn't
@@ -297,5 +126,36 @@ mod tests {
         assert_eq!(copy.heading, "This port is blocked");
         assert!(copy.detail.contains("port"));
         assert_ne!(copy.title, describe(cef_errorcode_t::ERR_FAILED as i32).title);
+    }
+
+    /// The first row that lists a code is the one it gets, so a code listed
+    /// twice would have a row nobody ever sees.
+    #[test]
+    fn no_code_is_in_two_rows() {
+        let mut seen = std::collections::HashSet::new();
+        for (codes, title, _) in CATALOG {
+            assert!(!codes.is_empty(), "a row with no code: {title}");
+            for code in *codes {
+                assert!(seen.insert(*code), "code {code} is listed twice");
+            }
+        }
+    }
+
+    /// A row is found by any of its codes; the title and the heading are the
+    /// row's one phrase; a code in no row gets the generic page.
+    #[test]
+    fn a_code_gets_its_rows_words_and_an_unlisted_one_the_generic_page() {
+        let dns = describe(cef_errorcode_t::ERR_NAME_NOT_RESOLVED as i32);
+        assert_eq!((dns.title, dns.heading), ("This site can't be reached", "This site can't be reached"));
+        assert_eq!(dns.detail, "The server's DNS address could not be found.");
+
+        let proxy = describe(cef_errorcode_t::ERR_PROXY_CONNECTION_FAILED as i32);
+        let tunnel = describe(cef_errorcode_t::ERR_TUNNEL_CONNECTION_FAILED as i32);
+        assert_eq!(proxy.title, "Can't reach this page");
+        assert_eq!((proxy.title, proxy.heading, proxy.detail), (tunnel.title, tunnel.heading, tunnel.detail));
+
+        let unlisted = describe(i32::MIN);
+        assert_eq!((unlisted.title, unlisted.heading), ("This page isn't working", "This page isn't working"));
+        assert_eq!(unlisted.detail, "Couldn't load this page.");
     }
 }

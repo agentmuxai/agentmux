@@ -145,6 +145,29 @@ describe("AgentCard other rendering", () => {
     });
 });
 
+describe("AgentCard for an agent whose harness is no longer offered", () => {
+    const WHY = "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
+    const retired = () => makeAgent({ id: "antigravity", slug: "antigravity", name: "Antigravity", provider: "antigravity" });
+
+    it("says why in place of its caption, carries an Unavailable tag, and does not launch", () => {
+        const onLaunch = vi.fn();
+        const { container } = render(() => (
+            <AgentCard agent={retired()} launching={false} disabled={true} unavailable={WHY} installed={undefined} onLaunch={onLaunch} />
+        ));
+        expect(container.querySelector(".agent-card-caption")?.textContent).toBe(WHY);
+        expect(screen.getByText("Unavailable")).toBeTruthy();
+        expect(screen.queryByText("Click to install")).toBeNull();
+        fireEvent.click(container.querySelector(".agent-card") as HTMLElement);
+        expect(onLaunch).not.toHaveBeenCalled();
+        expect((container.querySelector(".agent-card") as HTMLElement).getAttribute("aria-disabled")).toBe("true");
+    });
+
+    it("a card with no reason is the ordinary card", () => {
+        render(() => <AgentCard agent={makeAgent()} launching={false} disabled={false} installed={true} onLaunch={() => {}} />);
+        expect(screen.queryByText("Unavailable")).toBeNull();
+    });
+});
+
 describe("AgentCard upgrade badge", () => {
     const renderWith = (props: { installed?: boolean; drift?: any }) =>
         render(() => (
@@ -325,7 +348,7 @@ describe("AgentCard tags", () => {
     });
 
     it("shows no chip for a provider that is neither free nor local", () => {
-        for (const provider of ["muse", "kimi", "antigravity-not-here"]) {
+        for (const provider of ["muse", "kimi", "nothing-here"]) {
             cleanup();
             const { container } = renderTags(provider);
             expect(container.querySelectorAll(".ui-tag--chip")).toHaveLength(0);
@@ -414,9 +437,16 @@ describe("AgentCard tags", () => {
     });
 
     it("puts the limits, a catch and the day checked in the Free tooltip text", () => {
-        const { container } = renderTags("kilo");
-        const detail = container.querySelector('[data-testid="agent-access-tag-detail-free"]');
-        expect(detail?.textContent).toContain("200 requests an hour");
-        expect(detail?.textContent).toContain("checked 2026-10-29");
+        // The note shows the day while the check is under 30 days old, and "N days ago" after: hold the clock there.
+        vi.useFakeTimers({ toFake: ["Date"] });
+        vi.setSystemTime(new Date("2026-10-29T12:00:00Z"));
+        try {
+            const { container } = renderTags("kilo");
+            const detail = container.querySelector('[data-testid="agent-access-tag-detail-free"]');
+            expect(detail?.textContent).toContain("200 requests an hour");
+            expect(detail?.textContent).toContain("checked 2026-10-29");
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

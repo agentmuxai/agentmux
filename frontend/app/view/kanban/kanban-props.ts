@@ -10,6 +10,8 @@ export interface KanbanSectionProps {
     visible: boolean;
     /** A task id to open (the held-task chip asks for it, `kanban:open` in the pane's meta). */
     openRequest: string | null;
+    /** Pane meta `deeplink:focus`: the request is a person's own link, so the task it opens takes focus (G13). */
+    openFocus?: boolean;
     onOpenHandled(): void;
     /** Feeds the title and the Needs-you badge. */
     onNeedsCount(n: number): void;

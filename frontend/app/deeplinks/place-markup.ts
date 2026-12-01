@@ -5,19 +5,18 @@
  * The app's strings that name a place (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md R24). A string writes
  * `<place to="settings/recording#recording.engine"/>` where the words for the place go, or
  * `<place to="...">its own words</place>`; the self-closing form shows the registry's label ("Settings › Recording").
- * As for `Rich`, the markup is read from the dictionary's template before any `{{name}}` is filled in, and what fills
- * a name is text, so no value can carry a link (G4).
+ * The markup is read before any value is filled in, and what fills a name is text, so no value can carry a link (G4).
  */
 
-import { appLocale, t } from "@/app/i18n/i18n";
-import { interpolate, type Params } from "@/app/i18n/translate";
+import { t } from "@/app/i18n/i18n";
+import type { Params } from "@/app/i18n/translate";
 import { parseLink, SCHEME, type ParsedDeepLink } from "./parse";
 import { destinationLabel } from "./registry";
 
 /** One run of a string: text, or a place link with its own words (absent: the registry's label). */
 export type PlacePart = { kind: "text"; text: string } | { kind: "place"; link: ParsedDeepLink; words?: string };
 
-const PLACE = /<place\s+to="([^"<>{}]*)"\s*(?:\/>|>([^<]*)<\/place>)/g;
+const PLACE = /<place\s+to="([^"<>{}\u0001]*)"\s*(?:\/>|>([^<]*)<\/place>)/g;
 
 /** The link a `to` names, written without the scheme; null when it is not a place this build can open. */
 export function placeLinkOf(to: string): ParsedDeepLink | null {
@@ -46,10 +45,21 @@ export function splitPlaces(template: string, fill: (text: string) => string = (
 
 /** The runs of the string `key`, with `params` filled in as text. Reactive, like `t`. */
 export function placeParts(key: string, params?: Params): PlacePart[] {
-    // A count picks the key's plural variant, as it does for `t`; it is a number, never markup.
-    const count = typeof params?.count === "number" ? { count: params.count } : undefined;
-    return splitPlaces(t(key, count), (s) => interpolate(s, params, appLocale()));
+    // Each text value is filled in as a token first and put back as text after the markup is read, so no value is
+    // ever read as markup; a number is filled in by `t` in the language's format (and picks a plural variant).
+    const values: string[] = [];
+    const tokens: Record<string, string | number> = {};
+    for (const [name, value] of Object.entries(params ?? {})) {
+        if (typeof value === "number") tokens[name] = value;
+        else tokens[name] = `${TOKEN_OPEN}${values.push(String(value).replace(TOKEN_CHARS, "")) - 1}${TOKEN_CLOSE}`;
+    }
+    return splitPlaces(t(key, tokens), (s) => s.replace(TOKEN, (_m, i: string) => values[Number(i)] ?? ""));
 }
+
+const TOKEN_OPEN = "\u0001";
+const TOKEN_CLOSE = "\u0002";
+const TOKEN = /\u0001(\d+)\u0002/g;
+const TOKEN_CHARS = /[\u0001\u0002]/g;
 
 /** The words of a place link: its own, else the registry's label. */
 export function placeWords(part: Extract<PlacePart, { kind: "place" }>): string {

@@ -70,6 +70,7 @@ export interface SessionEnd {
 
 const [current, setCurrent] = createSignal<DragSession | null>(null);
 const listeners = new Set<(end: SessionEnd) => void>();
+const elementStartListeners = new Set<() => void>();
 
 /** The session in progress, or null. Reactive. */
 export const session = current;
@@ -95,6 +96,7 @@ export function beginDrag(kind: DragKind, source?: DragSource, payload?: DragPay
         startedAt: Date.now(),
     };
     setCurrent(s);
+    if (ELEMENT_DRAG_KINDS.includes(kind)) for (const listener of elementStartListeners) listener();
     return s;
 }
 
@@ -112,6 +114,37 @@ export const markEscaped = () => update({ escaped: true });
 export function isAnyUnderway(kinds: readonly DragKind[]): boolean {
     const s = current();
     return s != null && kinds.includes(s.kind) && !s.released;
+}
+
+/**
+ * The drag mode of a pane or a tab: true from the start of an element drag (ELEMENT_DRAG_KINDS: a pane, a Pane Tab, a
+ * Window Tab, an Editor or Media tab, a tear-off included) to the end of its session, which every end path reaches
+ * (a drop, a cancel, Escape, the monitors' dragend and button-up, the safety net's stranded-drag cases). It stays true
+ * after the source's release, until the session itself ends: the part of a tear-off over another window or the
+ * desktop is inside it. Reactive. The guard below is what panels ask; this is for code that needs the mode itself.
+ */
+export function elementDragActive(): boolean {
+    const s = current();
+    return s != null && ELEMENT_DRAG_KINDS.includes(s.kind);
+}
+
+/**
+ * THE guard of every panel that opens on pointer hover: a tooltip, a hover card, a peek, a flyout. While a pane or a
+ * tab is dragged the drop guides must be seen, and a panel under the dragged element hides them, so none may open.
+ * Every hover panel's open path asks this (hover-panels.structure.test.ts lists them and fails on one that doesn't).
+ * Reactive: a panel that reads it in an effect closes when the mode starts and may open again when it ends.
+ */
+export function hoverPanelMayOpen(): boolean {
+    return !elementDragActive();
+}
+
+/**
+ * Called when the mode starts, for what is not reactive (a panel that has to be shut now: an open tooltip, a peek and
+ * its timers). Returns what unsubscribes. A panel is not opened again by the end of the mode: the pointer decides that.
+ */
+export function onHoverPanelsBlocked(listener: () => void): () => void {
+    elementStartListeners.add(listener);
+    return () => elementStartListeners.delete(listener);
 }
 
 /** A `kind` drag has started and its source hasn't released it yet. */

@@ -52,6 +52,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent:memory:adoption_list",
     "agent:memory:claims",
     "agent:memory:diff",
+    "agent:memory:dream_get",
+    "agent:memory:dreams_list",
     "agent:memory:history",
     "agent:memory:list",
     "agent:memory:read_file",
@@ -110,6 +112,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "blockstats.detail",
     "bookmarks.list",
     "bookmarks.set",
+    "browser.session.show",
     "browser.signin_fill",
     "browser.signin_list_close",
     "browser.signin_offer_answer",
@@ -450,6 +453,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "viewer.devices",
     "viewer.pair-start",
     "viewer.revoke",
+    "viewer.stop-watching",
+    "viewer.watching",
     "voice.checkPath",
     "watcheditorfile",
     "watchmediadir",
@@ -473,7 +478,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
 ]);
 
 /** Commands that name an event: srv lets a connection that is not the window name only `OPEN_EVENTS` in them. */
-export const EVENT_COMMANDS: ReadonlySet<string> = new Set(["eventsub", "eventreadhistory"]);
+export const EVENT_COMMANDS: ReadonlySet<string> = new Set(["eventreadhistory", "eventsub"]);
 
 /** The events any connection may subscribe to or read the history of (the launcher's notification events). */
 export const OPEN_EVENTS: ReadonlySet<string> = new Set(["notification", "notification:retract", "notification:state"]);

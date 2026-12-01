@@ -61,7 +61,7 @@ pub(crate) struct Refusal {
     pub remedy: Option<String>,
 }
 
-fn refusal(code: &'static str, text: impl Into<String>, remedy: Option<String>) -> Refusal {
+pub(crate) fn refusal(code: &'static str, text: impl Into<String>, remedy: Option<String>) -> Refusal {
     Refusal { code, text: text.into(), remedy }
 }
 
@@ -222,20 +222,25 @@ pub(crate) fn resolve_target(target: Option<&str>, who: &CallerFacts, pane_tab: 
     }
 }
 
-/// A sliding window per agent.
-struct Limiter {
+/// A sliding window per caller: at most `limit` in [`RATE_WINDOW`].
+pub(crate) struct Limiter {
+    limit: usize,
     seen: Mutex<HashMap<String, VecDeque<Instant>>>,
 }
 
 impl Limiter {
+    pub(crate) fn new(limit: usize) -> Self {
+        Limiter { limit, seen: Mutex::new(HashMap::new()) }
+    }
+
     /// Whether `who` may open now (and counts it if so); when not, how long until it may.
-    fn allow(&self, who: &str, now: Instant) -> Result<(), Duration> {
+    pub(crate) fn allow(&self, who: &str, now: Instant) -> Result<(), Duration> {
         let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
         let q = seen.entry(who.to_string()).or_default();
         while q.front().is_some_and(|t| now.duration_since(*t) >= RATE_WINDOW) {
             q.pop_front();
         }
-        if q.len() >= RATE_LIMIT {
+        if q.len() >= self.limit {
             let oldest = *q.front().expect("full");
             return Err(RATE_WINDOW.saturating_sub(now.duration_since(oldest)));
         }
@@ -246,7 +251,7 @@ impl Limiter {
 
 fn limiter() -> &'static Limiter {
     static LIMITER: OnceLock<Limiter> = OnceLock::new();
-    LIMITER.get_or_init(|| Limiter { seen: Mutex::new(HashMap::new()) })
+    LIMITER.get_or_init(|| Limiter::new(RATE_LIMIT))
 }
 
 /// The same limit for an agent's floating opens and its `resize`, `move` and `place`: they and deep-link opens share
@@ -274,7 +279,7 @@ pub(crate) fn guard(req: &OpenLinkRequest, who: &CallerFacts, pane_tab: impl Fn(
     let (target, note) = resolve_target(req.target.as_deref(), who, pane_tab)?;
     check_path(&mut link)?;
     check_rate(&who.agent_id)?;
-    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref());
+    link.canonical = deeplinks::format_link(link.view, link.place, &link.values, &link.params, link.anchor.as_deref(), link.host.as_deref());
     Ok((link, target, note))
 }
 
@@ -299,7 +304,8 @@ fn facts_of(state: &AppState, uid: &str, container: bool) -> CallerFacts {
     let agent_id = state.mstore.agent_names_by_id(uid).ok().flatten().map(|r| r.slug).filter(|s| !s.is_empty()).unwrap_or_else(|| uid.to_string());
     let own = app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid).ok().flatten();
     let block_id = own.as_ref().map(|o| o.block.oid.clone());
-    let tab_id = own.and_then(|o| o.tab_id);
+    // A pinned pane is in the shelf tab: its tab, for where a link opens, is the one showing.
+    let tab_id = own.and_then(|o| o.tab_id).map(|t| super::service::pin_shelf::showing_tab(&state.mstore, &t));
     let window_id = tab_id.as_deref().and_then(|t| window_of_tab(state, t));
     CallerFacts { agent_id, container, block_id, tab_id, window_id }
 }
@@ -317,7 +323,8 @@ fn window_of_tab(state: &AppState, tab_id: &str) -> Option<String> {
 
 fn tab_of_block(state: &AppState, block_id: &str) -> Option<String> {
     use crate::backend::obj::Tab;
-    state.mstore.get_all::<Tab>().ok()?.into_iter().find(|t| t.blockids.iter().any(|b| b == block_id)).map(|t| t.oid)
+    let tab = state.mstore.get_all::<Tab>().ok()?.into_iter().find(|t| t.blockids.iter().any(|b| b == block_id)).map(|t| t.oid)?;
+    Some(super::service::pin_shelf::showing_tab(&state.mstore, &tab))
 }
 
 /// `POST /api/v1/pane/open_link`: an agent opens a deep link. Answers the outcome of R3 (200) for every open the
@@ -347,6 +354,7 @@ pub(super) async fn handle_pane_open_link(
         request_id: request_id.clone(),
         link: link.canonical.clone(),
         agent_id: who.agent_id.clone(),
+        source: None,
         caller_block_id: who.block_id.clone(),
         tab_id: who.tab_id.clone(),
         window_id: who.window_id.clone(),
@@ -449,7 +457,7 @@ mod tests {
 
     #[test]
     fn ten_opens_a_minute_and_the_eleventh_is_refused_until_the_window_moves() {
-        let l = Limiter { seen: Mutex::new(HashMap::new()) };
+        let l = Limiter::new(RATE_LIMIT);
         let t0 = Instant::now();
         for i in 0..RATE_LIMIT {
             assert!(l.allow("a1", t0 + Duration::from_millis(i as u64)).is_ok());

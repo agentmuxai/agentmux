@@ -26,8 +26,11 @@ import type {
     OpenWrappers,
 } from "./open-types";
 import { formatLink, parseLink, type ParsedDeepLink } from "./parse";
-import { destinationLabel, deepLinkView } from "./registry";
-import { DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
+import { DEEPLINKS, destinationLabel, deepLinkView } from "./registry";
+import type { DeepLinkSurface } from "./registry-types";
+import { clearSelectionMeta, DEST_META, isPlanProblem, planDestination, type PanePlan } from "./destination-meta";
+import { claimPaneFocus } from "@/util/link-focus";
+import { namesThisComputer, onAnotherComputer, type PeerSighting } from "./open-host";
 
 /** What a pane is, for the replace rules (R5). */
 export interface PaneFacts {
@@ -86,11 +89,15 @@ export interface ExecutorDeps {
     stackOnto(plan: PanePlan, blockId: string): Promise<string | undefined>;
     paneFacts(blockId: string): PaneFacts | undefined;
     tabOf(blockId: string): string | undefined;
+    /** The tab this window shows. */
+    shownTab(): string | undefined;
     tabExists(tabId: string): boolean;
     /** Whether a setting with this id is in this version's Settings. */
     settingExists(id: string): Promise<boolean>;
     /** Whether a Vault entry has this opaque link id. */
     vaultEntryExists(linkId: string): Promise<boolean>;
+    /** A Connectors card of this key exists (every connector has one, connected or not). */
+    connectorExists(key: string): Promise<boolean>;
     /** The locate flash on the pane: the person sees where it went. */
     locate(blockId: string): void;
     /** A polite live region; never moves focus. */
@@ -100,6 +107,12 @@ export interface ExecutorDeps {
     openExternal(url: string): Promise<void>;
     /** A browser pane, floating or new. */
     openBrowserPane(url: string, floating: boolean): Promise<string | undefined>;
+    /** The computers on this network, for a link that names one (`host`, build 4d). */
+    peers?(): PeerSighting[];
+    /** srv's machine name: a link whose `host` is this computer opens here. */
+    thisComputer?(): string;
+    /** The surface this app runs on; absent, the desktop. A view the surface lacks is refused with its fallback. */
+    surface?(): DeepLinkSurface;
 }
 
 const TEXT: Record<OpenReasonCode, string> = {
@@ -120,6 +133,11 @@ const TEXT: Record<OpenReasonCode, string> = {
     queue_full: "Too many opens are waiting.",
     on_another_computer: "That place is on another computer.",
 };
+
+/** F1: the plan names a place in the pane, so the link claims the pane's default focus. */
+function claimsFocus(plan: PanePlan): boolean {
+    return plan.focusMeta[DEST_META.placeClaim] !== undefined;
+}
 
 function refused(code: OpenReasonCode, label = ""): OpenOutcome {
     return { outcome: "refused", label, reason: { code, text: TEXT[code] } };
@@ -165,6 +183,8 @@ export class Executor {
         if (read.ok === false) return refused(read.code);
         const link = read.link;
         const label = this.label(link);
+        const elsewhere = this.elsewhere(link, label) ?? this.notHere(link, label);
+        if (elsewhere) return elsewhere;
         const plan = planDestination(link, this.deps.now());
         if (isPlanProblem(plan)) return refused("not_yet", label);
         if (options.source.kind === "person") {
@@ -178,8 +198,24 @@ export class Executor {
             return p;
         }
         if (options.source.kind === "agent") return this.openForAgent(link, plan, label, options);
-        // The OS handler (build 4) and widgets (build 3) have no opens yet.
+        if (options.source.kind === "os") return this.openForOs(link, plan, label);
+        // Widgets (build 3) have no opens yet.
         return refused("not_yet", label);
+    }
+
+    /** The answer for a link whose place is on another computer (`host`), or undefined when it is this one's. */
+    private elsewhere(link: ParsedDeepLink, label: string): OpenOutcome | undefined {
+        const host = link.host;
+        if (!host || namesThisComputer(host, this.deps.thisComputer?.() ?? "")) return undefined;
+        return onAnotherComputer({ ...link, host }, label, this.deps.peers?.() ?? [], this.deps.now());
+    }
+
+    /** The answer for a view this surface lacks (R18): what would work instead, from the registry. */
+    private notHere(link: ParsedDeepLink, label: string): OpenOutcome | undefined {
+        const view = deepLinkView(link.view);
+        const surface = this.deps.surface?.() ?? "desktop";
+        if (!view || view.surfaces.includes(surface)) return undefined;
+        return { ...refused("not_on_this_surface", label), remedy: { text: view.fallback ?? DEEPLINKS.fallback } };
     }
 
     /** G11: five a second. */
@@ -193,24 +229,59 @@ export class Executor {
 
     private async placeOutcome(plan: PanePlan, label: string, blockId: string | undefined, reused: boolean): Promise<OpenOutcome> {
         if (!blockId) return { outcome: "refused", label, reason: { code: "not_open", text: "The pane couldn't be opened." } };
+        // F1: a place inside the pane claims its default focus until the view shows it (SPEC_DEEP_LINK_FOCUS_2026_11_30.md).
+        // A new pane has it in its meta from its first moment; this is for a pane the open found.
+        if (claimsFocus(plan)) claimPaneFocus(blockId);
         const missing =
             plan.missing !== undefined ||
             (plan.revealSetting !== undefined && !(await this.deps.settingExists(plan.revealSetting))) ||
-            (plan.vaultEntry !== undefined && !(await this.deps.vaultEntryExists(plan.vaultEntry)));
+            (plan.vaultEntry !== undefined && !(await this.deps.vaultEntryExists(plan.vaultEntry))) ||
+            (plan.connectorCard !== undefined && !(await this.deps.connectorExists(plan.connectorCard)));
         return { outcome: reused ? "reused" : "opened", label, blockId, ...(missing ? { place: "missing" as const } : {}) };
     }
 
     private async openForPerson(plan: PanePlan, label: string, options: OpenOptions): Promise<OpenOutcome> {
         // G13: a person's click moves focus to the place it reveals; an agent's open never does.
-        if (plan.revealSetting !== undefined || plan.vaultEntry !== undefined) {
+        if (claimsFocus(plan)) {
             const focus = { [DEST_META.placeFocus]: true };
             plan = { ...plan, meta: { ...plan.meta, ...focus }, focusMeta: { ...plan.focusMeta, ...focus } };
         }
         const newPane = !!options.newPane || options.target?.kind === "new";
         const floating = !!options.floating || options.target?.kind === "window";
         const before = newPane || floating ? null : await this.deps.findPane(plan);
+        // The open focuses a pane it finds before it answers: the claim must be there first.
+        if (before && claimsFocus(plan)) claimPaneFocus(before);
         const blockId = await this.deps.openForPerson(plan, { newPane, floating });
         return this.placeOutcome(plan, label, blockId, !!before && before === blockId);
+    }
+
+    /**
+     * G4e: a link another program handed over (srv's guard has refused a path destination and taken the place out of a
+     * view that is not public, and holds it to five a minute). It navigates and nothing more: in this window, never in
+     * a new or floating pane, replacing nothing, the pane brought forward and the place revealed without taking
+     * focus (no field takes the caret, the pane's default one included), in a view that is not public with nothing
+     * selected, as one step of the trail.
+     */
+    private async openForOs(link: ParsedDeepLink, plan: PanePlan, label: string): Promise<OpenOutcome> {
+        const sensitivity = deepLinkView(link.view)?.sensitivity;
+        if (sensitivity === "path") return refused("not_allowed", label);
+        // A person's ask left in a pane it reuses is cleared with its place; in a view that is not public, so is what
+        // the pane has selected (srv took the link's own place out).
+        const clear = sensitivity === "public" ? {} : clearSelectionMeta(plan.view, this.deps.now());
+        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null, ...clear } };
+        // No field's focus, the pane's default field included: shown or made the way an agent's open is, never through
+        // the person's opener, which focuses the pane.
+        const run = async () => {
+            const found = await this.deps.findPane(plan);
+            if (found) await this.reveal(found, plan);
+            const blockId = found ?? (await this.deps.openWithoutFocus(plan, { tabId: this.deps.shownTab() }));
+            if (blockId) {
+                this.deps.locate(blockId);
+                this.deps.announce(`Opened ${label} from a link in another program`);
+            }
+            return this.placeOutcome(plan, label, blockId, !!found);
+        };
+        return this.deps.gesture ? this.deps.gesture(run) : run();
     }
 
     /** Unused panes agents opened, in `tabId` and in all (the caps). A pane that is gone or that the person used no longer counts. */
@@ -245,6 +316,8 @@ export class Executor {
     }
 
     private async openForAgent(link: ParsedDeepLink, plan: PanePlan, label: string, options: OpenOptions): Promise<OpenOutcome> {
+        // G13: an agent's open never moves focus, so a person's ask left in a pane it reuses is cleared with its place.
+        plan = { ...plan, focusMeta: { ...plan.focusMeta, [DEST_META.placeFocus]: null } };
         const source = options.source as Extract<OpenSource, { kind: "agent" }>;
         const target: OpenTarget = options.target ?? { kind: "beside" };
         if (target.kind === "window") return refused("another_window", label);
@@ -312,6 +385,8 @@ export class Executor {
             return { ok: false, code, text: TEXT[code] };
         }
         const label = this.label(read.link);
+        const elsewhere = this.elsewhere(read.link, label) ?? this.notHere(read.link, label);
+        if (elsewhere?.reason) return { ok: false, code: elsewhere.reason.code, text: elsewhere.reason.text };
         if (isPlanProblem(planDestination(read.link, 0))) return { ok: false, code: "not_yet", text: TEXT.not_yet };
         if (source.kind === "os" || source.kind === "widget") return { ok: false, code: "not_yet", text: TEXT.not_yet };
         return { ok: true, label };
@@ -362,6 +437,11 @@ export interface AgentOpenRequest {
     target?: OpenTarget;
     source: Extract<OpenSource, { kind: "agent" }>;
     requestId: string;
+}
+
+/** The window's side of a link another program handed over, after srv's guard (G4e). */
+export async function handleOsOpen(link: string): Promise<OpenOutcome> {
+    return openDestination(link, { source: { kind: "os" } });
 }
 
 /** The window's side of an agent's open: what srv carries to the app, answered with the outcome. */

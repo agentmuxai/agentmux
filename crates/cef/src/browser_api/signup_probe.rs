@@ -18,11 +18,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
-use super::act::{call_on, fail, isolated_context, resolve, unauthorized};
+use super::act::{call_on, fail, isolated_context, resolve};
 use super::signin_fill::VISIBLE;
 use super::signup_fill::SHOWN;
 use super::types::ApiResponse;
@@ -100,16 +100,12 @@ fn probe_js() -> String {
 }
 
 /// `POST /agentmux/browser/signup_probe`.
-pub async fn signup_probe_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SignupProbeReq>) -> (StatusCode, Json<ApiResponse<SignupProbeData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn signup_probe_route(State(state): State<Arc<AppState>>, Json(req): Json<SignupProbeReq>) -> (StatusCode, Json<ApiResponse<SignupProbeData>>) {
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "signup-probe").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let result = probe(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

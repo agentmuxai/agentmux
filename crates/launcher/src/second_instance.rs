@@ -109,6 +109,19 @@ pub(crate) fn forward_open_new_window(
     forward_host_cmd_impl(data_dir, dir_hash, "open_new_window")
 }
 
+/// What a launcher that lost the single-instance race hands the running
+/// instance: the deep link the operating system started it with
+/// (`launch_link`, `open_link`), else a request for a new window.
+pub(crate) fn forward_launch(
+    data_dir: &std::path::Path,
+    dir_hash: &str,
+) -> Result<(), ForwardError> {
+    match crate::launch_link::link() {
+        Some(link) => forward_host_cmd_with_args(data_dir, dir_hash, "open_link", serde_json::json!({ "link": link })),
+        None => forward_open_new_window(data_dir, dir_hash),
+    }
+}
+
 /// `forward_host_cmd` with an `args` object — the host's `/ipc` body is
 /// `{"cmd", "args"}` (`crates/cef/src/ipc.rs` `IpcRequest`). Used by the
 /// notification click path (`open_new_window {workspace_id}`,
@@ -274,13 +287,13 @@ pub(crate) fn forward_open_new_window_or_log(data_dir: &std::path::Path, dir_has
 /// Returns the forward's error, if any, for [`await_running_instance`].
 #[cfg(not(target_os = "windows"))]
 fn forward_for_second_instance(data_dir: &std::path::Path, dir_hash: &str) -> Option<ForwardError> {
-    if !crate::autostart::second_instance_opens_window(&std::env::args().collect::<Vec<_>>()) {
+    if !crate::autostart::second_instance_opens_window(&crate::launch_link::own_args()) {
         log("login start: AgentMux is already running — exiting without opening a window");
         return None;
     }
-    match forward_open_new_window(data_dir, dir_hash) {
+    match forward_launch(data_dir, dir_hash) {
         Ok(()) => {
-            log("forwarded open_new_window to existing instance");
+            log("forwarded the launch (a window, or a deep link) to the existing instance");
             None
         }
         Err(e) => Some(e),
@@ -417,7 +430,7 @@ pub(crate) fn bind_socket_with_recovery(
                 ));
                 match await_running_instance(
                     || claim_after_quit(socket_path),
-                    || forward_open_new_window(data_dir, dir_hash),
+                    || forward_launch(data_dir, dir_hash),
                     first,
                 ) {
                     Handoff::Claimed(listener) => {

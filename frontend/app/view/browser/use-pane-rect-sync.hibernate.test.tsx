@@ -28,7 +28,7 @@ vi.mock("@/app/platform/ipc", () => ({
 vi.mock("@/app/workspace/floater-resize", () => ({ FLOATER_BROWSER_EDGE_INSET: 4 }));
 const [visibility, setVisibility] = createSignal<"active" | "dormant" | "windowHidden">("active");
 vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => visibility }));
-vi.mock("@/app/platform/pane-rect-registry", () => ({ registerPaneRect: () => {}, unregisterPaneRect: () => {} }));
+vi.mock("@/app/platform/pane-rect-registry", () => ({ registerPaneRect: () => {}, unregisterPaneRect: () => {}, onPaneRectAdded: () => () => {} }));
 vi.mock("@/app/platform/pane-anim", () => ({ paneReflowActive: () => false, notifyPaneReflow: () => {} }));
 
 import { usePaneRectSync } from "./use-pane-rect-sync";

@@ -6,25 +6,79 @@
 //
 // CEF Views' `Window::show()` activates the window, and the CEF Views API has no show-inactive call. On Linux (X11, or
 // XWayland) the window manager then gives the new window the foreground and the window the person was typing in loses
-// it. The spec's fallback is to hand the foreground back right after the new window is mapped: this reads the active
-// window (`_NET_ACTIVE_WINDOW` of the root) before the show and, when the floater has become the active one a moment
-// later, asks the window manager (the same EWMH client message a pager sends) to activate the previous window again.
-// It may flicker for a frame. macOS and native Wayland are not handled here: nothing is changed on them.
+// it. The spec's fallback is to hand the foreground back after the new window is mapped: this reads the active window
+// (`_NET_ACTIVE_WINDOW` of the root) before the show and, whenever the floater is the active one at a check during the
+// next few seconds, asks the window manager (the same EWMH client message a pager sends) to activate the person's
+// window again. It may flicker for a frame. macOS and native Wayland are not handled here: nothing is changed on them.
 
 #[cfg(target_os = "linux")]
-use std::sync::atomic::{AtomicU32, Ordering};
-#[cfg(target_os = "linux")]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-#[cfg(target_os = "linux")]
+#[allow(unused_imports)]
 use cef::*;
 
-/// The X window to hand the foreground back to, when showing `floater` took it: the one that was active before the
-/// show, if it is not the floater, and the floater is the active window now. `None` leaves things as they are (the
-/// foreground did not move, or there is nowhere to give it back to).
-pub(crate) fn window_to_return_to(previous: Option<u32>, now: Option<u32>, floater: u32) -> Option<u32> {
-    let previous = previous.filter(|p| *p != floater && *p != 0)?;
-    (now == Some(floater)).then_some(previous)
+/// A floater's foreground watch, kept free of the window system so what it decides is tested. It is stepped with the
+/// active window at each check.
+///
+/// A floater taking the foreground is an *episode*: it is handed back to the last window that was active and was not
+/// a floater of ours (the person's own choice as they move), and the episode counts once the foreground is seen to
+/// have moved. Within one episode the window manager can re-assert the floater for a moment, so a few attempts are
+/// allowed before the next sighting; a watch gives up after `MAX_EPISODES`, so a person who clicks the new floater
+/// is not fought for the whole watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Watch {
+    other: u32,
+    episodes: u32,
+    attempts: u32,
+    in_episode: bool,
+}
+
+const MAX_EPISODES: u32 = 3;
+const MAX_ATTEMPTS: u32 = 4;
+
+impl Watch {
+    /// A watch that hands back to `other` (0: nowhere to go) until it sees the person move elsewhere.
+    pub(crate) fn new(other: u32) -> Self {
+        Self { other, episodes: 0, attempts: 0, in_episode: false }
+    }
+
+    /// One check: `active` is the window the manager calls active; `guarded(w)` says `w` is another floater of ours
+    /// that is itself watched (its activation is not the person's choice). Returns the window to activate, if any.
+    pub(crate) fn step(&mut self, active: Option<u32>, floater: u32, guarded: impl Fn(u32) -> bool) -> Option<u32> {
+        let active = active.filter(|a| *a != 0)?;
+        if active != floater {
+            if self.in_episode {
+                self.in_episode = false;
+                self.episodes += 1;
+                self.attempts = 0;
+            }
+            if !guarded(active) {
+                self.other = active;
+            }
+            return None;
+        }
+        if self.other == 0 || self.other == floater || self.episodes >= MAX_EPISODES || self.attempts >= MAX_ATTEMPTS {
+            return None;
+        }
+        self.in_episode = true;
+        self.attempts += 1;
+        Some(self.other)
+    }
+}
+
+/// The floaters being watched now, each with the window it would hand back to: so a floater opened while another is
+/// still watched hands back to that one's target, and never takes the other floater as the person's window.
+#[cfg(target_os = "linux")]
+static WATCHED: Mutex<Vec<(u32, u32)>> = Mutex::new(Vec::new());
+
+#[cfg(target_os = "linux")]
+fn watched() -> std::sync::MutexGuard<'static, Vec<(u32, u32)>> {
+    WATCHED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(target_os = "linux")]
+fn is_watched(window: u32) -> bool {
+    watched().iter().any(|(f, _)| *f == window)
 }
 
 /// The active window before a floater is shown, to give back to (`None` where this is not done).
@@ -38,6 +92,42 @@ pub(crate) fn before_show() -> Option<u32> {
     None
 }
 
+/// Labels of cold-path floaters (the pane pool was empty, so the window is created and shown later by the reveal path)
+/// that an agent opened without the person asking for them.
+#[cfg(target_os = "linux")]
+static COLD_INACTIVE: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Remember that the cold-path floater `label` must not take the foreground when its reveal shows it (`activate` is
+/// false: an agent opened it).
+pub(crate) fn note_cold_inactive(label: &str, activate: Option<bool>) {
+    #[cfg(target_os = "linux")]
+    if activate == Some(false) {
+        COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner()).push(label.to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (label, activate);
+}
+
+/// Show `window` (the reveal path), handing the foreground back after it when `label` was noted as one that must not
+/// take it. Every other window is shown as before.
+pub(crate) fn show_window(label: &str, window: &cef::Window) {
+    #[cfg(target_os = "linux")]
+    let keep = {
+        let mut cold = COLD_INACTIVE.lock().unwrap_or_else(|e| e.into_inner());
+        cold.iter().position(|l| l == label).map(|i| cold.remove(i)).is_some()
+    };
+    #[cfg(not(target_os = "linux"))]
+    let keep = {
+        let _ = label;
+        false
+    };
+    let previous = if keep { before_show() } else { None };
+    window.show();
+    if keep {
+        after_show(window, previous);
+    }
+}
+
 /// After a floater is shown without the person asking for it: hand the foreground back if the show took it. The window
 /// manager gives it a moment after the window is mapped, and the page's own focus requests (the pane created inside
 /// the floater, its first load) can take it again about a second later, so the foreground is watched for a few
@@ -48,8 +138,10 @@ pub(crate) fn after_show(window: &cef::Window, previous: Option<u32>) {
     let Some(previous) = previous.filter(|_| floater != 0) else {
         return;
     };
-    let guard = Guard { other: Arc::new(AtomicU32::new(previous)), handed: Arc::new(AtomicU32::new(0)) };
-    post_tick(floater, guard, GUARD_TICKS, FIRST_TICK_MS);
+    // Shown while another floater of ours is watched: its target is the person's window, not that floater.
+    let other = watched().iter().find(|(f, _)| *f == previous).map_or(previous, |(_, o)| *o);
+    watched().push((floater, other));
+    post_tick(floater, Arc::new(Mutex::new(Watch::new(other))), GUARD_TICKS, FIRST_TICK_MS);
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -62,23 +154,10 @@ const GUARD_TICKS: u32 = 30;
 const FIRST_TICK_MS: i64 = 40;
 #[cfg(target_os = "linux")]
 const TICK_MS: i64 = 100;
-/// At most this many handbacks per floater, so a person who clicks the new floater (or a window manager that gives it
-/// the foreground again) is not fought for the whole watch.
-#[cfg(target_os = "linux")]
-const MAX_HANDBACKS: u32 = 2;
-
-/// What one floater's watch shares across its checks: the last window that was active and was not the floater (the
-/// person's choice, updated as they move), and how many handbacks were made.
-#[cfg(target_os = "linux")]
-#[derive(Clone)]
-struct Guard {
-    other: Arc<AtomicU32>,
-    handed: Arc<AtomicU32>,
-}
 
 #[cfg(target_os = "linux")]
-fn post_tick(floater: u32, guard: Guard, left: u32, delay_ms: i64) {
-    let mut task = ReturnFocusTask::new(floater, guard, left);
+fn post_tick(floater: u32, watch: Arc<Mutex<Watch>>, left: u32, delay_ms: i64) {
+    let mut task = ReturnFocusTask::new(floater, watch, left);
     post_delayed_task(ThreadId::UI, Some(&mut task), delay_ms);
 }
 
@@ -86,27 +165,30 @@ fn post_tick(floater: u32, guard: Guard, left: u32, delay_ms: i64) {
 wrap_task! {
     struct ReturnFocusTask {
         floater: u32,
-        guard: Guard,
+        watch: Arc<Mutex<Watch>>,
         left: u32,
     }
 
     impl Task {
         fn execute(&self) {
             let active = x11::active_window();
-            if let Some(other) = active.filter(|a| *a != self.floater) {
-                self.guard.other.store(other, Ordering::SeqCst);
+            let (back, other) = {
+                let mut watch = self.watch.lock().unwrap_or_else(|e| e.into_inner());
+                (watch.step(active, self.floater, is_watched), watch.other)
+            };
+            if let Some(entry) = watched().iter_mut().find(|(f, _)| *f == self.floater) {
+                entry.1 = other;
             }
-            let other = Some(self.guard.other.load(Ordering::SeqCst));
-            let wanted = window_to_return_to(other, active, self.floater);
-            if let Some(back) = wanted.filter(|_| self.guard.handed.load(Ordering::SeqCst) < MAX_HANDBACKS) {
-                self.guard.handed.fetch_add(1, Ordering::SeqCst);
+            if let Some(back) = back {
                 match x11::activate(back) {
                     Ok(()) => tracing::info!(target: "pool:pane", back, floater = self.floater, "[floater] handed the foreground back after an agent's floating pane opened"),
                     Err(e) => tracing::warn!(target: "pool:pane", "[floater] could not hand the foreground back: {e}"),
                 }
             }
             if self.left > 1 {
-                post_tick(self.floater, self.guard.clone(), self.left - 1, TICK_MS);
+                post_tick(self.floater, self.watch.clone(), self.left - 1, TICK_MS);
+            } else {
+                watched().retain(|(f, _)| *f != self.floater);
             }
         }
     }
@@ -149,22 +231,61 @@ mod x11 {
 
 #[cfg(test)]
 mod tests {
-    use super::window_to_return_to;
+    use super::{Watch, MAX_EPISODES};
 
-    #[test]
-    fn the_foreground_goes_back_when_the_floater_took_it() {
-        assert_eq!(window_to_return_to(Some(10), Some(77), 77), Some(10));
+    const APP: u32 = 10;
+    const FLOATER: u32 = 77;
+
+    fn none_guarded(_: u32) -> bool {
+        false
     }
 
     #[test]
-    fn nothing_moves_when_the_foreground_did_not_move_or_there_is_nowhere_to_go() {
-        // The person already clicked elsewhere, or the manager gave it to a third window: not the floater's doing.
-        assert_eq!(window_to_return_to(Some(10), Some(10), 77), None);
-        assert_eq!(window_to_return_to(Some(10), Some(55), 77), None);
-        assert_eq!(window_to_return_to(Some(10), None, 77), None);
-        // No window was active before, or it was the floater itself, or a null id.
-        assert_eq!(window_to_return_to(None, Some(77), 77), None);
-        assert_eq!(window_to_return_to(Some(77), Some(77), 77), None);
-        assert_eq!(window_to_return_to(Some(0), Some(77), 77), None);
+    fn the_foreground_goes_back_when_the_floater_took_it() {
+        let mut w = Watch::new(APP);
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(APP));
+    }
+
+    #[test]
+    fn a_manager_that_reasserts_the_floater_at_once_does_not_spend_the_episodes() {
+        let mut w = Watch::new(APP);
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(APP));
+        // The next check still sees the floater: the same episode, asked again.
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(APP));
+        assert_eq!(w.step(Some(APP), FLOATER, none_guarded), None);
+        // The page grabs the foreground a second later: a new episode, handed back.
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(APP));
+    }
+
+    #[test]
+    fn a_watch_gives_up_after_its_episodes() {
+        let mut w = Watch::new(APP);
+        for _ in 0..MAX_EPISODES {
+            assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(APP));
+            assert_eq!(w.step(Some(APP), FLOATER, none_guarded), None);
+        }
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), None);
+    }
+
+    #[test]
+    fn the_person_moving_to_another_window_changes_where_it_goes_back_to() {
+        let mut w = Watch::new(APP);
+        assert_eq!(w.step(Some(55), FLOATER, none_guarded), None);
+        assert_eq!(w.step(Some(FLOATER), FLOATER, none_guarded), Some(55));
+    }
+
+    #[test]
+    fn another_watched_floater_is_never_the_persons_window() {
+        let mut w = Watch::new(APP);
+        assert_eq!(w.step(Some(88), FLOATER, |a| a == 88), None);
+        assert_eq!(w.step(Some(FLOATER), FLOATER, |a| a == 88), Some(APP));
+    }
+
+    #[test]
+    fn nothing_moves_with_nowhere_to_go_or_no_active_window() {
+        assert_eq!(Watch::new(0).step(Some(FLOATER), FLOATER, none_guarded), None);
+        assert_eq!(Watch::new(FLOATER).step(Some(FLOATER), FLOATER, none_guarded), None);
+        assert_eq!(Watch::new(APP).step(None, FLOATER, none_guarded), None);
+        assert_eq!(Watch::new(APP).step(Some(0), FLOATER, none_guarded), None);
     }
 }

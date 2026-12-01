@@ -104,7 +104,10 @@
               "Keep SSH sessions alive"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed. Connectors → Remotes can set it per host."
+            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed."
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            "can set it per host."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"on\\\"\"}">
             <span data-cb="onChange">
@@ -123,7 +126,10 @@
               "Install the helper on new hosts"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in Connectors → Remotes, and an agent's install is always asked about."
+            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in"
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            ", and an agent's install is always asked about."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"never\\\"\"}">
             <span data-cb="onChange">
@@ -331,7 +337,10 @@
               "Keep SSH sessions alive"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed. Connectors → Remotes can set it per host."
+            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed."
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            "can set it per host."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"auto\\\"\"}">
             <span data-cb="onChange">
@@ -350,7 +359,10 @@
               "Install the helper on new hosts"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in Connectors → Remotes, and an agent's install is always asked about."
+            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in"
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            ", and an agent's install is always asked about."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"ask\\\"\"}">
             <span data-cb="onChange">
@@ -550,7 +562,10 @@
               "Keep SSH sessions alive"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed. Connectors → Remotes can set it per host."
+            "Durable SSH terminals keep their shell running on the host (in AgentMux's small helper there), so a dropped link, sleep or a restart reconnects instead of ending it. On a host without the helper, the first terminal asks before installing it, and is a plain terminal if it isn't installed."
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            "can set it per host."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"auto\\\"\"}">
             <span data-cb="onChange">
@@ -569,7 +584,10 @@
               "Install the helper on new hosts"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in Connectors → Remotes, and an agent's install is always asked about."
+            "Durable terminals and file browsing on an SSH host need AgentMux's small helper there. Ask before installing it, install it without asking, or never install it. Each host can override this in"
+            <a href="agentmux://connectors/remotes" class="place-link" data-place="agentmux://connectors/remotes" data-hover-tip="Connectors › Remotes" aria-description="Connectors › Remotes">
+              "Connectors › Remotes"
+            ", and an agent's install is always asked about."
         <div class="ui-field-control">
           <div data-stand="Select" data-props="{\"class\":\"\\\"setting-select\\\"\",\"value\":\"\\\"ask\\\"\"}">
             <span data-cb="onChange">

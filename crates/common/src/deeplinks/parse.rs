@@ -11,7 +11,7 @@
 //! 2. the shape: view, segments, query and anchor, no empty part;
 //! 3. each part, left to right: its characters, its percent-encoding (decoded once), control characters, its one
 //!    written form;
-//! 4. the view (an alias is rewritten first), its build, the place, the parameters, the anchor.
+//! 4. the view (an alias is rewritten first), its build, the place, `host`, the parameters, the anchor.
 
 use std::collections::BTreeMap;
 
@@ -92,6 +92,8 @@ pub struct ParsedLink {
     pub values: BTreeMap<String, Value>,
     pub params: BTreeMap<String, Value>,
     pub anchor: Option<String>,
+    /// The computer the place is on (`host=machine[/channel]`, build 4d), when the link names one.
+    pub host: Option<String>,
     /// The link's one written form (R7).
     pub canonical: String,
 }
@@ -451,6 +453,42 @@ fn match_place(view: &'static View, segments: &[String]) -> R<(&'static Place, B
     Err(first.unwrap_or(LinkError::UnknownPlace))
 }
 
+/// The parameter every link may take, last: the computer its place is on, `machine[/channel]`, lower case.
+pub const HOST_PARAM: &str = "host";
+
+/// One part of a `host`: a letter or digit, then up to 62 of letters, digits, `.`, `_` and `-`, lower case.
+fn is_host_part(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && s.len() <= 63
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// A machine's name, never an address: digits and dots alone are an IPv4 address.
+fn is_host(s: &str) -> bool {
+    let (machine, channel) = s.split_once('/').map_or((s, None), |(m, c)| (m, Some(c)));
+    let address = machine.chars().all(|c| c.is_ascii_digit() || c == '.');
+    is_host_part(machine) && !address && channel.is_none_or(is_host_part)
+}
+
+/// `given` without `host`, and its value: once, last, `machine[/channel]` in lower case.
+fn take_host(given: &[(String, String)]) -> R<(&[(String, String)], Option<String>)> {
+    let Some(at) = given.iter().position(|(k, _)| k == HOST_PARAM) else {
+        return Ok((given, None));
+    };
+    if given.iter().filter(|(k, _)| k == HOST_PARAM).count() > 1 {
+        return Err(LinkError::DuplicateParam);
+    }
+    if at != given.len() - 1 {
+        return Err(LinkError::NotCanonical);
+    }
+    let text = &given[at].1;
+    if !is_host(text) {
+        return Err(if is_host(&text.to_lowercase()) { LinkError::NotCanonical } else { LinkError::BadValue });
+    }
+    Ok((&given[..at], Some(text.clone())))
+}
+
 fn read_params(
     place: Option<&'static Place>,
     values: &BTreeMap<String, Value>,
@@ -488,6 +526,7 @@ pub fn format_link(
     values: &BTreeMap<String, Value>,
     params: &BTreeMap<String, Value>,
     anchor: Option<&str>,
+    host: Option<&str>,
 ) -> String {
     let head = if view.prefix {
         format!("{}.{}", view.id, values.get("package").map(Value::to_string).unwrap_or_default())
@@ -504,12 +543,15 @@ pub fn format_link(
         }
     }
     let mut link = format!("{SCHEME}{}", parts.iter().map(|p| encode_part(p)).collect::<Vec<_>>().join("/"));
-    let written: Vec<String> = place
+    let mut written: Vec<String> = place
         .map(|p| p.params)
         .unwrap_or(&[])
         .iter()
         .filter_map(|p| params.get(p.name).map(|v| format!("{}={}", p.name, encode_part(&v.to_string()))))
         .collect();
+    if let Some(h) = host {
+        written.push(format!("{HOST_PARAM}={}", encode_part(h)));
+    }
     if !written.is_empty() {
         link.push('?');
         link.push_str(&written.join("&"));
@@ -540,15 +582,16 @@ pub fn parse_link_in(link: &str, reg: &'static Registry) -> R<ParsedLink> {
     if let Some(pkg) = pkg {
         values.insert("package".to_string(), Value::Text(pkg));
     }
-    let params = read_params(place, &values, &shape.params)?;
+    let (given, host) = take_host(&shape.params)?;
+    let params = read_params(place, &values, given)?;
     if let Some(a) = &shape.anchor {
         if place.and_then(|p| p.anchor).is_none() {
             return Err(LinkError::UnknownAnchor);
         }
         typed_value(&Typed { kind: Kind::Id, values: &[], min: None, max: None }, a, LinkError::BadValue)?;
     }
-    let canonical = format_link(view, place, &values, &params, shape.anchor.as_deref());
-    Ok(ParsedLink { view, place, values, params, anchor: shape.anchor, canonical })
+    let canonical = format_link(view, place, &values, &params, shape.anchor.as_deref(), host.as_deref());
+    Ok(ParsedLink { view, place, values, params, anchor: shape.anchor, host, canonical })
 }
 
 /// Reads `link` against the registry.

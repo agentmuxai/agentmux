@@ -45,9 +45,11 @@ import { createSpendCards, dismissSpendStopped, resetSpendToday, setSpendCap } f
 import { openOrFocusHistoryTab } from "./open-history-tab";
 import { countImages } from "./components/runtime-dropup-routes";
 import { AgentTopBand } from "./top-band/AgentTopBand";
+import { BeingViewedStrip } from "./BeingViewedStrip";
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
 import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
+import { useAgentWatermark } from "./watermark/use-watermark";
 
 /** The hook groups AgentPresentationView built, handed to the parts that draw them. */
 export interface AgentViewParts {
@@ -68,6 +70,8 @@ export interface AgentViewParts {
 
 export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
     const { model, found, feed, input, late } = v;
+    // The agent's name, faint, as one background image of the pane root (watermark/use-watermark.ts).
+    const watermark = useAgentWatermark({ block: found.block, agentName: found.agentName, renderDormant: found.renderDormant });
     // The Messages panel's state and what the conversation's rows need from it (messages/messages-state.ts).
     const messages = createMessagesPanelControls(model.blockId, isForcedRow);
     // A context-menu region under the click (the Shell drawer) owns its own menu. This handler runs first, being
@@ -95,7 +99,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             // measures cells in visual px and reclaims width in layout px, and CSS `zoom` makes them disagree
             // (fractional cells, a misplaced link layer; xtermjs/xterm.js #2584). `--agent-pane-zoom` is published
             // here for other consumers (SPEC_AGENT_SHELL_DRAWER_ZOOM_COORDINATE_SPACE_2026_09_20.md).
-            style={{ "--agent-pane-zoom": String(input.zoomFactor()) }}
+            style={{ "--agent-pane-zoom": String(input.zoomFactor()), "--agent-watermark": watermark() }}
             onContextMenu={handleContextMenu}
             tabIndex={-1}
         >
@@ -109,6 +113,9 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             {/* The conversation and, beside it, the Messages panel (a sibling of the zoomed column, so the
                 transcript's bottom panels stay direct children of it). */}
             <MessagesPanelContext.Provider value={messages}>
+                {/* Who on another computer or a phone is watching or driving this agent: a row of its own, above
+                    the band, which nothing can hide (BeingViewedStrip.tsx). */}
+                <BeingViewedStrip blockId={model.blockId} isContainer={found.meta.isContainer} />
                 {/* The top band: what the pane puts across its top (the find bar). Above the row, so the Messages
                     panel, which lies over the conversation, never covers it. */}
                 <AgentTopBand blockId={model.blockId} />

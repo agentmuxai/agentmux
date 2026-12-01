@@ -6,7 +6,7 @@ import { windowResizing } from "@/app/platform/window-resize";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { holdPaneContent, trackPaneContent } from "@/app/store/pane-content-holds";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import clsx from "clsx";
 import type { JSX } from "solid-js";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
@@ -234,7 +234,7 @@ function SysinfoViewInner(props: SysinfoViewProps): JSX.Element {
     const intervalSecs = createMemo(() => model.intervalSecsAtom());
 
     // The pane's zoom scales Sysinfo's text, not its charts (SysinfoZoomContext).
-    const zoom = createMemo(() => readZoom(model.meta()));
+    const zoom = createMemo(() => paneZoom(props.blockId, model.meta()));
     // The floating buttons' width, so the top row's titles keep clear of them.
     const [actionsWidth, setActionsWidth] = createSignal(0);
 

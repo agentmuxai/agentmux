@@ -94,6 +94,60 @@ pub fn fresh(timestamp_ms: i64, now_ms: i64) -> bool {
     (now_ms - timestamp_ms).abs() <= MAX_SKEW_MS
 }
 
+/// The first line of the text a computer signs to open a feed
+/// (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §3):
+///
+/// ```text
+/// amxv-sig-v2
+/// <METHOD>
+/// <path as sent, no query>
+/// <X-Amxv-Timestamp, unix ms>
+/// <X-Amxv-Nonce>
+/// <this computer's viewer certificate fingerprint, as the pairing link carries it>
+/// ```
+///
+/// The fingerprint binds the signature to the host it was made for; the nonce, remembered for
+/// [`NONCE_MEMORY_MS`], makes it good for one open.
+pub const OPEN_SIG_VERSION: &str = "amxv-sig-v2";
+/// The header carrying the nonce of a signed open.
+pub const NONCE_HEADER: &str = "x-amxv-nonce";
+/// How long a nonce is remembered: longer than a timestamp stays fresh either way, so a replay is either stale or
+/// remembered.
+pub const NONCE_MEMORY_MS: i64 = 3 * 60_000;
+/// The most nonces remembered at once. Past it an open is refused rather than a nonce forgotten.
+pub const MAX_NONCES: usize = 8192;
+
+/// The text a computer's feed open signs.
+pub fn open_signed_text(method: &str, path: &str, timestamp_ms: i64, nonce: &str, host_fingerprint: &str) -> String {
+    format!("{OPEN_SIG_VERSION}\n{method}\n{path}\n{timestamp_ms}\n{nonce}\n{host_fingerprint}")
+}
+
+/// Whether `nonce` has the shape a nonce must: 16 to 128 characters of letters, digits, `-` and `_`.
+pub fn nonce_shape_ok(nonce: &str) -> bool {
+    (16..=128).contains(&nonce.len()) && nonce.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The nonces of signed opens seen lately, per device.
+#[derive(Debug, Default)]
+pub struct NonceLog {
+    /// `device\nnonce` → when it may be forgotten (unix ms).
+    seen: std::collections::HashMap<String, i64>,
+}
+
+impl NonceLog {
+    /// Records `nonce` for `device` at `now_ms`: true the first time, false for a nonce seen within
+    /// [`NONCE_MEMORY_MS`], and false when [`MAX_NONCES`] are remembered.
+    pub fn first_use(&mut self, device: &str, nonce: &str, now_ms: i64) -> bool {
+        self.seen.retain(|_, forget_at| *forget_at > now_ms);
+        let key = format!("{device}\n{nonce}");
+        if self.seen.contains_key(&key) || self.seen.len() >= MAX_NONCES {
+            return false;
+        }
+        self.seen.insert(key, now_ms + NONCE_MEMORY_MS);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +179,46 @@ mod tests {
         let stranger = DeviceKey::parse(&b64(p256().public_key().as_ref())).unwrap();
         assert!(!stranger.verifies(text.as_bytes(), &b64(sig.as_ref())));
         assert!(!key.verifies(text.as_bytes(), "not base64!"));
+    }
+
+    /// A nonce as a computer makes one: random, never a value written in the code.
+    fn random_nonce() -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
+    #[test]
+    fn a_nonce_opens_once_per_device_until_it_is_forgotten() {
+        let mut log = NonceLog::default();
+        let nonce = random_nonce();
+        assert!(log.first_use("d1", &nonce, 1_000));
+        assert!(!log.first_use("d1", &nonce, 2_000), "a replay");
+        assert!(log.first_use("d2", &nonce, 2_000), "another device's nonce is its own");
+        assert!(log.first_use("d1", &nonce, 1_000 + NONCE_MEMORY_MS + 1), "forgotten once stale anyway");
+        let (short, spaced) = (nonce[..8].to_string(), format!("{} {}", &nonce[..10], &nonce[10..]));
+        assert!(nonce_shape_ok(&nonce) && !nonce_shape_ok(&short) && !nonce_shape_ok(&spaced));
+    }
+
+    #[test]
+    fn a_full_nonce_log_refuses_instead_of_forgetting() {
+        let mut log = NonceLog::default();
+        for _ in 0..MAX_NONCES {
+            assert!(log.first_use("d", &random_nonce(), 1));
+        }
+        assert!(!log.first_use("d", &random_nonce(), 2));
+    }
+
+    #[test]
+    fn an_open_signature_is_bound_to_the_host_and_the_nonce() {
+        let pair = p256();
+        let key = DeviceKey::parse(&b64(pair.public_key().as_ref())).unwrap();
+        let nonce = random_nonce();
+        let text = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &nonce, "aa11");
+        let sig = b64(pair.sign(&SystemRandom::new(), text.as_bytes()).unwrap().as_ref());
+        assert!(key.verifies(text.as_bytes(), &sig));
+        let other_host = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &nonce, "bb22");
+        assert!(!key.verifies(other_host.as_bytes(), &sig));
+        let other_nonce = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &random_nonce(), "aa11");
+        assert!(!key.verifies(other_nonce.as_bytes(), &sig));
     }
 
     #[test]

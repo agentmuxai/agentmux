@@ -363,6 +363,7 @@ fn from_audit_in(prefix: char, at: u64, e: &AuditLogEntry, ctx: &Ctx) -> AuditEn
                     input: agentmux_common::tokens::tokens_for_chars(e.message_length as u64),
                     cache_read: 0,
                     output: 0,
+                    cache_write: None,
                     usd: None,
                     basis: "estimated".to_string(),
                 }),

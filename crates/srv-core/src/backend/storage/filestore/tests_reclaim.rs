@@ -311,3 +311,36 @@ fn a_finished_swap_overwrites_the_original_it_drops() {
     assert_eq!(reclaim::recover(&paths), Recovered::Finished);
     assert!(super::erase::seen::take().iter().any(|e| e.0 == paths.pre && e.2));
 }
+
+#[test]
+fn a_store_that_is_not_incremental_and_has_free_pages_asks_for_the_rewrite_itself() {
+    // (page_size, page_count, free pages, auto_vacuum)
+    let page = 4096;
+    assert!(!reclaim::wants_auto_request((page, 1_000_000, 50_000, 2), false), "an incremental store gives pages back already");
+    assert!(reclaim::wants_auto_request((page, 1_000_000, 150_000, 0), false), "a tenth of the file is free");
+    assert!(reclaim::wants_auto_request((page, 10_000_000, 300_000, 0), false), "a GiB is free");
+    assert!(!reclaim::wants_auto_request((page, 1_000_000, 50_000, 0), false), "a few per cent free is not worth a rewrite");
+    assert!(!reclaim::wants_auto_request((page, 1_000_000, 500_000, 0), true), "a rewrite that failed is not asked for again at every start");
+    assert!(!reclaim::wants_auto_request((page, 0, 0, 0), false), "an empty store");
+}
+
+#[test]
+fn the_request_is_made_once_by_the_store_and_the_next_start_runs_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, kept) = store_with_free_pages(dir.path());
+    let stats = FileStore::open_global_transcripts(&path).unwrap().page_stats().unwrap();
+    assert!(!reclaim::requested(&path));
+    assert!(reclaim::request_if_wanted(&path, stats, 1_000));
+    let (marker, _) = reclaim::status(&path);
+    assert_eq!(marker.map(|m| m.requested_by), Some("auto".to_string()));
+    assert!(reclaim::request_if_wanted(&path, stats, 2_000), "still pending");
+    // The start that finds no other srv rewrites the store, as it does for a person's request.
+    assert!(matches!(reclaim::run_at_start(&path, alone, 3_000), Outcome::Done(_)));
+    let fs = FileStore::open_global_transcripts(&path).unwrap();
+    for (zone, data) in &kept {
+        assert_eq!(&read_all(&fs, zone), data, "{zone}");
+    }
+    let (_, _, _, auto_vacuum) = fs.page_stats().unwrap();
+    assert_eq!(auto_vacuum, 2, "incremental from now on, so nothing asks again");
+    assert!(!reclaim::request_if_wanted(&path, fs.page_stats().unwrap(), 4_000));
+}

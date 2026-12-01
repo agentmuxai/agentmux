@@ -343,6 +343,8 @@ fn agent_routes(state: &AppState) -> Router<AppState> {
         // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
         // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
         .route("/api/v1/drone/:action", post(drone_agent::handle_drone))
+        // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
+        .route("/api/v1/ui/zoom/:action", post(zoom::handle_zoom))
         // Presence claims and posts to a repository's coordination channel
         // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md); reading is open.
         .route("/api/v1/work-claims", post(work_claims_handlers::handle_claim_work))
@@ -369,6 +371,12 @@ fn bus_routes() -> Router<AppState> {
         .route("/api/bus/agents", get(messagebus::handle_list_agents))
 }
 
+/// A deep link another program handed to AgentMux, sent by the host and proven by its token: the operating system's
+/// rules (G4e).
+fn os_link_routes() -> Router<AppState> {
+    Router::new().route("/api/v1/host/deeplink_open", post(super::deeplink_os::handle_os_open_link))
+}
+
 /// Everything behind the full key: the groups below, then the layers that attribute and authenticate.
 fn authed_routes(state: &AppState) -> Router<AppState> {
     Router::new()
@@ -381,6 +389,7 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         .merge(agent_self_and_fleet_routes())
         .merge(forward_messaging_and_work_routes())
         .merge(bus_routes())
+        .merge(os_link_routes())
         .merge(agent_routes(state))
         .merge(reactive_routes())
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))
@@ -523,6 +532,7 @@ fn agent_api_routes() -> Router<AppState> {
         .route("/api/v1/agent/spawn", post(app_api::agent_spawn::handle_agent_spawn))
         .route("/api/v1/agent/spawn_many", post(app_api::agent_spawn::handle_agent_spawn_many))
         .route("/api/v1/agent/create", post(app_api::agent_spawn::handle_agent_create))
+        .route("/api/v1/agent/import", post(app_api::agent_spawn::handle_agent_import))
         .route("/api/v1/agent/open_many", post(app_api::agent_open_many::handle_agent_open_many))
         // Remove a container agent's container so its next message starts it from the current
         // agent image (`Agents update_container`); only between turns.
@@ -821,6 +831,9 @@ fn ui_and_host_routes() -> Router<AppState> {
         .route("/api/v1/host/browser_permission", post(crate::server::browser_permission::handle_host_browser_permission))
         .route("/api/v1/ui/browser/dialogs", post(crate::server::browser_dialog::handle_ui_browser_dialogs))
         .route("/api/v1/ui/browser/zoom", post(crate::server::browser_zoom::handle_ui_browser_zoom))
+        .route("/api/v1/ui/browser/list", post(crate::server::browser_sessions::handle_ui_browser_list))
+        .route("/api/v1/ui/browser/show", post(crate::server::browser_sessions::handle_ui_browser_show))
+        .route("/api/v1/ui/browser/hide", post(crate::server::browser_sessions::handle_ui_browser_hide))
         .route("/api/v1/host/browser_popup", post(ui_handlers::handle_host_browser_popup))
         .route("/api/v1/host/browser_popup_window", post(ui_handlers::handle_host_browser_popup_window))
         .route("/api/v1/ui/browser/navigate", post(ui_handlers::handle_ui_browser_navigate))
@@ -971,6 +984,7 @@ fn forward_messaging_and_work_routes() -> Router<AppState> {
         .route("/agentmux/work", get(work_queue::handle_work_list))
         .route("/agentmux/work/boards", get(work_boards::handle_boards_list))
         .route("/agentmux/work/:id", get(work_tasks::handle_work_get))
+        .route("/agentmux/work/:id/tokens", get(work_tasks::handle_work_tokens))
         // Kanban: an agent's decision on a task in review (signed, not a token).
         .route("/agentmux/work/:id/accept", post(work_delegate::handle_work_accept))
         .route("/agentmux/work/:id/send_back", post(work_delegate::handle_work_send_back))
@@ -1013,6 +1027,10 @@ fn agent_definition_routes() -> Router<AppState> {
         .route("/api/v1/agent/pin-ask", post(app_api::pin_ask::handle_pin_ask))
         .route("/api/v1/agent/migrate-ids", post(app_api::agent_migrate_ids::handle_agent_migrate_ids))
         .route("/api/v1/agent/rename", post(app_api::agent_rename::handle_agent_rename))
+        .route("/api/v1/agent/export", post(app_api::agent_export::handle_agent_export))
+        .route("/api/v1/agent/bring_back", post(app_api::agent_handover::handle_agent_bring_back))
+        .route("/api/v1/agent/move", post(app_api::agent_move::handle_agent_move))
+        .route("/api/v1/agent/move_status", post(app_api::agent_handover::handle_agent_move_status))
         .route("/api/v1/agent/update", post(app_api::agent_definition::handle_agent_update))
         .route("/api/v1/agent/bundles", post(app_api::agent_definition::handle_agent_bundles))
         .route("/api/v1/agent/hide", post(app_api::agent_definition::handle_agent_hide))

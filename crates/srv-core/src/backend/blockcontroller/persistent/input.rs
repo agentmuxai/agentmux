@@ -1112,4 +1112,15 @@ impl PersistentSubprocessController {
         let inner = self.inner.lock().unwrap();
         !inner.pending_questions.is_empty() || !inner.pending_permissions.is_empty()
     }
+
+    /// `Controller::pending_for_devices`: a parked AskUserQuestion before a parked tool permission, the first by
+    /// tool use id, and how many messages wait in `pending_send_messages`.
+    pub(super) fn parked_for_devices(&self) -> crate::backend::blockcontroller::PendingFacts {
+        use crate::backend::blockcontroller::{PendingFacts, PendingRequest};
+        let inner = self.inner.lock().unwrap();
+        let first = |ids: Vec<&String>, kind| ids.into_iter().min().map(|id| PendingRequest { id: id.clone(), kind });
+        let open = first(inner.pending_questions.keys().collect(), "question")
+            .or_else(|| first(inner.pending_permissions.keys().collect(), "approval"));
+        PendingFacts { open, queued: inner.pending_send_messages.len() }
+    }
 }

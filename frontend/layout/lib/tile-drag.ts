@@ -10,8 +10,8 @@
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
 import { beginDrag, endDrag, markReleased, onSessionEnded, session, type DragEndReason } from "@/app/drag/drag-session";
 import { watchEscapeDuringDrag } from "@/app/drag/escape-watch";
-import { endedByEscape } from "@/app/drag/native-cancel";
 import { paneTearOffOf } from "@/app/drag/pane-tearoff";
+import { watchDragWindowExit } from "@/app/drag/window-exit-watch";
 import { clearCrossTabDrop } from "./crossTabDrag";
 import { layoutDragEnded } from "./layoutIntents";
 import type { LayoutModel } from "./layoutModel";
@@ -31,29 +31,14 @@ let stopWindowWatch: (() => void) | undefined;
  * be Escape: then nothing is torn off. It ends with its own `dragend`, since the source's release comes first.
  */
 export function watchWindowExit(model: LayoutModel, nodeId: string): () => void {
-    if (typeof document === "undefined") return () => {};
-    const left = (e: DragEvent) => {
-        if (e.relatedTarget === null) leaveWindow(model, nodeId);
-    };
-    const entered = (e: DragEvent) => {
-        if (e.relatedTarget === null) returnToWindow(model);
-    };
-    const ended = (e: DragEvent) => {
-        stop();
-        if (e.dataTransfer?.dropEffect !== "none") return;
-        void endedByEscape("none").then((cancelled) => {
-            if (cancelled) returnToWindow(model);
-        });
-    };
-    const stop = () => {
-        document.removeEventListener("dragleave", left);
-        document.removeEventListener("dragenter", entered);
-        document.removeEventListener("dragend", ended);
-        if (stopWindowWatch === stop) stopWindowWatch = undefined;
-    };
-    document.addEventListener("dragleave", left);
-    document.addEventListener("dragenter", entered);
-    document.addEventListener("dragend", ended);
+    const stop = watchDragWindowExit({
+        left: () => leaveWindow(model, nodeId),
+        entered: () => returnToWindow(model),
+        cancelled: () => returnToWindow(model),
+        stopped: () => {
+            if (stopWindowWatch === stop) stopWindowWatch = undefined;
+        },
+    });
     return stop;
 }
 
@@ -104,7 +89,7 @@ export function holdContainerFor(model: LayoutModel): void {
 }
 
 /** After the drop's own handlers (the source's and the target's, in one event), the next frame: measure afresh again. */
-function releaseContainersAfterDrop(): void {
+export function releaseContainersAfterDrop(): void {
     const release = () => {
         for (const model of held) model.releaseContainerRect?.();
         held.clear();

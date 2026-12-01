@@ -23,6 +23,8 @@ export interface SidePanelProps {
      */
     docked?: boolean;
     class?: string;
+    /** The panel's element, once mounted. */
+    ref?: (el: HTMLElement) => void;
     children?: JSX.Element;
 }
 
@@ -33,7 +35,7 @@ export interface SidePanelProps {
  */
 export function SidePanel(props: SidePanelProps): JSX.Element {
     return (
-        <aside class={clsx("ui-side-panel", props.docked && "ui-side-panel--docked", props.class)} aria-label={props.label}>
+        <aside ref={(el) => props.ref?.(el)} class={clsx("ui-side-panel", props.docked && "ui-side-panel--docked", props.class)} aria-label={props.label}>
             <header class="ui-side-panel__head">
                 <Show when={props.lead}>{(lead) => lead()}</Show>
                 <h3 class="ui-side-panel__title">{props.title}</h3>

@@ -304,7 +304,7 @@ export const shots = [
         title: "Memory — Skills",
         description: "Skills: the catalog of skills agents can be given.",
         inPane: (s, p) => selectTab(s, p, "Skills"),
-        verify: ".agent-primitive-modal-list-item",
+        verify: ".skill-card",
     }),
     memoryShot({
         id: "memory-skill-new",
@@ -312,7 +312,7 @@ export const shots = [
         description: "Adding a skill to the catalog.",
         inPane: async (s, p) => {
             await selectTab(s, p, "Skills");
-            await clickIn(s, p, ".agent-primitive-modal-new-btn", "New skill");
+            await clickIn(s, p, ".primitive-card-actions button", "New skill");
         },
         verify: ".agent-primitive-modal-form",
     }),
@@ -329,7 +329,7 @@ export const shots = [
         description: "One bundle, opened: its description, scope, instructions and skills.",
         inPane: async (s, p) => {
             await selectTab(s, p, "Bundles");
-            await clickIn(s, p, "li.bundle-view-list-item", "acme-frontend");
+            await clickIn(s, p, ".bundle-card", "acme-frontend");
         },
         verify: ".bundle-view-readonly",
     }),
@@ -339,7 +339,7 @@ export const shots = [
         description: "Editing a bundle, with instructions for one provider that replace the bundle's own.",
         inPane: async (s, p) => {
             await selectTab(s, p, "Bundles");
-            await clickIn(s, p, "li.bundle-view-list-item", "acme-frontend");
+            await clickIn(s, p, ".bundle-card", "acme-frontend");
             await clickIn(s, p, ".bundle-view-edit-btn");
         },
         verify: "form.bundle-view-form",
@@ -349,7 +349,7 @@ export const shots = [
         title: "Connectors — Accounts",
         description: "Accounts: the provider and service accounts your agents use.",
         inPane: (s, p) => selectTab(s, p, "Accounts"),
-        verify: showsText("acme-ci-bot", "the demo accounts aren't shown"),
+        verify: showsText("acme-ci", "the demo accounts aren't shown"),
     }),
     connectorsShot({
         id: "connectors-account-add",
@@ -357,7 +357,7 @@ export const shots = [
         description: "Adding an account: its provider, kind and where its secret comes from.",
         inPane: async (s, p) => {
             await selectTab(s, p, "Accounts");
-            await clickIn(s, p, ".identity-add-btn");
+            await clickIn(s, p, 'button[aria-label="Connect Custom"]');
         },
         verify: ".identity-form",
     }),

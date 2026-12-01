@@ -23,45 +23,25 @@
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { WorkspaceService } from "@/app/store/services";
-import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isSelfRelease } from "./pane-self-release";
-import { paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
-import { handlePaneTabDragEnd, type PaneTabDragPayload } from "./pane-tab-tearoff";
+import { paneTearOffOf } from "./pane-tearoff";
+import { tearOffPane } from "./tear-off-pane";
+import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
-import { openTearOffWindow, measureSourcePaneSize } from "./tear-off-pool-helper";
+import { openTearOffWindow } from "./tear-off-pool-helper";
 import { endLiveFollow } from "./live-follow";
 import { getTabGrabOffset } from "@/app/tab/tab-grab-offset";
 import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
-import type { LayoutNode } from "@/layout/lib/types";
 import { endDrag, endReleasedSession, session } from "./drag-session";
 import { endedByEscape } from "./native-cancel";
 import { dragWasStalled } from "./drag-stall";
 import { probeNativePicture } from "./native-picture-probe";
 import { paneDragCandidate, pressIsOnTab, prewarmTearOffSnapshot, takeTearOffSnapshot, takeWindowTabSnapshot } from "./tearoff-snapshot";
 
-// Shared drag state set by TileLayout / TabBar drag handlers
-export type DragItemPayload =
-    // sourceTabId: the tab the tile drag originated in — consumed by the
-    // in-window pane->tab drop path (droppable-tab.tsx) to build the
-    // cross-tab redock call. Optional: cross-window consumers don't use it.
-    // selfRelease: released over its own pane, so it tears off wherever the pointer is (pane-self-release.ts).
-    | { kind: "tile"; node: LayoutNode; sourceTabId?: string; selfRelease?: boolean }
-    | { kind: "tab"; tabId: string; workspaceId: string }
-    // One Pane Tab pill (PaneTabStrip) — torn off on its own, never via
-    // the "tab" (whole window tab) path below. pane-tab-tearoff.ts.
-    | PaneTabDragPayload;
-
-// Module-level drag state so TileLayout/TabBar can set it before dragend fires
-let _currentDragPayload: DragItemPayload | null = null;
-
-export function setCurrentDragPayload(payload: DragItemPayload | null) {
-    _currentDragPayload = payload;
-}
-
-export function getCurrentDragPayload(): DragItemPayload | null {
-    return _currentDragPayload;
-}
+// The payload of the drag in progress has one holder for every platform (drag-payload.ts).
+export { getCurrentDragPayload, setCurrentDragPayload };
 
 /**
  * A pane about to be dragged: picture it now, while it's still drawn normally, in case the drag tears it off
@@ -98,7 +78,7 @@ function CrossWindowDragMonitor(): JSX.Element {
 
         const checkAndFireFallback = async () => {
             fallbackTimer = null;
-            const payload = _currentDragPayload;
+            const payload = getCurrentDragPayload();
             if (!payload) return;
             // dragend never reached this window, so the source never
             // released its session; end it here once the fallback decides.
@@ -115,7 +95,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             // no-ops).
             if (dragSession?.escaped) {
                 endSession();
-                _currentDragPayload = null;
+                setCurrentDragPayload(null);
                 Logger.info("dnd:cross", "cross-window drag fallback aborted via Escape");
                 return;
             }
@@ -134,7 +114,7 @@ function CrossWindowDragMonitor(): JSX.Element {
 
             // The drag's own dragend may have arrived during that query and
             // handled the release already; then it isn't this fallback's.
-            if (_currentDragPayload !== payload) {
+            if (getCurrentDragPayload() !== payload) {
                 Logger.debug("dnd:cross", "fallback: dragend handled the release meanwhile");
                 return;
             }
@@ -147,7 +127,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             }
 
             // Button released outside our window — OLE didn't deliver dragend.
-            _currentDragPayload = null;
+            setCurrentDragPayload(null);
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
@@ -157,7 +137,7 @@ function CrossWindowDragMonitor(): JSX.Element {
         // Cursor left our WebView2 window — arm the fallback.
         const handleDragLeave = (e: DragEvent) => {
             if (e.relatedTarget !== null) return; // just moved to another element inside us
-            if (!_currentDragPayload) return;
+            if (!getCurrentDragPayload()) return;
             if (fallbackTimer === null) {
                 Logger.debug("dnd:cross", "dragleave (outside window) — arming fallback timer");
                 fallbackTimer = setTimeout(checkAndFireFallback, 800);
@@ -176,8 +156,8 @@ function CrossWindowDragMonitor(): JSX.Element {
         const handleDragEnd = async (e: DragEvent) => {
             clearFallback();
             const dragSession = endReleasedSession("dragend");
-            const payload = _currentDragPayload;
-            _currentDragPayload = null;
+            const payload = getCurrentDragPayload();
+            setCurrentDragPayload(null);
 
             // Snapshot the grab offset RIGHT NOW. pragmatic-dnd's onDrop
             // in droppable-tab.tsx clears it via setTabGrabOffset(null);
@@ -364,148 +344,25 @@ async function performTearOff(
 ) {
     const api = getApi();
     if (dragType === "pane" && payload.blockId) {
-        // Phase 2 of SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md (issue #1077):
-        // tearing a pane out spawns a floating CHILD window of the
-        // source instance, NOT a new full instance. We mirror the
-        // tab tear-off backend model: `TearOffBlock` creates a new
-        // backend workspace+tab containing the block, and the floating
-        // window's `initApp` → `initHostNewWindow` path attaches to
-        // that workspace via the standard `?workspaceId=` URL param.
-        // The floater renders the workspace in floating mode (no tab
-        // bar / widgets / status bar — see app.tsx floatingPaneId branch).
-        //
-        // Tab tear-off (branch below) is unchanged — tabs continue
-        // to spawn a brand-new instance with its own taskbar entry.
-
-        // Snapshot the source pane's rendered size BEFORE TearOffBlock —
-        // that mutation removes the block from the source layout and the
-        // DOM element disappears. The floater opens at the same size as
-        // the source pane (Win32 physical px).
-        const { width: floaterWidth, height: floaterHeight } = measureSourcePaneSize(
-            payload.blockId,
-        );
-
-        // The pane's picture for the floater, taken before the drag; any wait
-        // for it overlaps TearOffBlock. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
-        const snapshotTaken = takeTearOffSnapshot(payload.blockId);
-        const newWsId = await WorkspaceService.TearOffBlock(
-            payload.blockId,
+        // Phase 2 of SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md (issue #1077): tearing a pane out spawns a floating
+        // CHILD window of the source instance, NOT a new full instance (tear-off-pane.ts). Tab tear-off (the
+        // branch below) still spawns a brand-new instance with its own taskbar entry.
+        const blockId = payload.blockId;
+        await tearOffPane({
+            pane: { blockId, members },
             sourceTabId,
             sourceWsId,
-            true,
-            members,
-        );
-        if (!newWsId) {
-            Logger.error("dnd:cross", "TearOffBlock returned no workspace id", {
-                blockId: payload.blockId,
-            });
-            return;
-        }
-        const snapshot = await snapshotTaken;
-        // Diagnostic snapshot — awaited so it captures state before the IPC
-        // starts (a fire-and-forget races the IPC and may read post-start state).
-        await getApi().windows.getPaneDebugState().then((snap) => {
-            Logger.info("dnd:cross", "tear-off pre-flight state", {
-                blockId: payload.blockId,
-                ...snap,
-            });
-        }).catch(() => {});
-
-        // CRITICAL: invoke the IPC FIRST, then mutate the layout on
-        // success. If we delete the layout node up front and the IPC
-        // fails (e.g. the H.7 mid-close gate in
-        // `crates/cef/src/commands/floating_pane.rs` rejects with
-        // "a pane is currently closing; retry shortly", or any other
-        // error path), the pane would be orphaned — still in
-        // `blockids` but with no layout node and no floater.
-        // Reagent P1 on PR #1073.
-        try {
-            await getApi().windows.openFloatingPane({
-                pane_id: payload.blockId,
-                workspace_id: newWsId,
-                x: screenX,
-                y: screenY,
-                width: floaterWidth,
-                height: floaterHeight,
-                source_window_label: sourceWindowLabel,
-                snapshot,
-            });
-            Logger.info("dnd:cross", "floating pane spawned", {
-                blockId: payload.blockId,
-                newWsId,
-                screenX,
-                screenY,
-            });
-        } catch (e) {
-            const msg = String(e);
-            // The first tear-off auto-closes the source tab, which briefly sets
-            // BrowserPaneLifecycle::Closing and makes any_browser_pane_closing()
-            // true in open_floating_pane_window. A 350ms one-shot retry covers
-            // the typical 100–200ms closing window so back-to-back tear-offs work.
-            if (msg.includes("currently closing")) {
-                await sleep(350);
-                try {
-                    await getApi().windows.openFloatingPane({
-                        pane_id: payload.blockId,
-                        workspace_id: newWsId,
-                        x: screenX,
-                        y: screenY,
-                        width: floaterWidth,
-                        height: floaterHeight,
-                        source_window_label: sourceWindowLabel,
-                        snapshot,
-                    });
-                } catch (e2) {
-                    Logger.error("dnd:cross", "open_floating_pane_window failed after retry", {
-                        error: String(e2),
-                        blockId: payload.blockId,
-                    });
-                    await rollBackPaneTearOff({ blockId: payload.blockId, members }, newWsId, sourceTabId, sourceWsId);
-                    return;
-                }
-            } else if (snapshot) {
-                // The picture is best-effort: never let it fail the tear-off.
-                Logger.warn("dnd:cross", "open_floating_pane_window failed with a snapshot — retrying without it", {
-                    error: msg,
-                    blockId: payload.blockId,
-                });
-                try {
-                    await getApi().windows.openFloatingPane({
-                        pane_id: payload.blockId,
-                        workspace_id: newWsId,
-                        x: screenX,
-                        y: screenY,
-                        width: floaterWidth,
-                        height: floaterHeight,
-                        source_window_label: sourceWindowLabel,
-                    });
-                } catch (e2) {
-                    Logger.error("dnd:cross", "open_floating_pane_window failed — rolling the pane back", {
-                        error: String(e2),
-                        blockId: payload.blockId,
-                    });
-                    await rollBackPaneTearOff({ blockId: payload.blockId, members }, newWsId, sourceTabId, sourceWsId);
-                    return;
-                }
-            } else {
-                Logger.error("dnd:cross", "open_floating_pane_window failed — rolling the pane back", {
-                    error: msg,
-                    blockId: payload.blockId,
-                });
-                await rollBackPaneTearOff({ blockId: payload.blockId, members }, newWsId, sourceTabId, sourceWsId);
-                return;
-            }
-        }
-        // IPC succeeded → safe to drop the docked node so the pane
-        // doesn't render twice.
-        const layoutModel = getLayoutModelForStaticTab();
-        if (layoutModel) {
-            // Every tab of the pane left with it, so each goes (stack-safe, the
-            // pane with the last). The old DeleteNode(getNodeByBlockId(...))
-            // removed the whole leaf and raced the backend's own queued delete.
-            // SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5 (design 3).
-            removeTornOffPane(layoutModel, members);
-        }
+            screenX,
+            screenY,
+            sourceWindowLabel,
+            // The pane's picture for the floater, taken before the drag. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
+            takeSnapshot: () => takeTearOffSnapshot(blockId),
+            // Diagnostic: the host's pane state before the window opens (awaited, so it is read before the IPC starts).
+            beforeOpen: () =>
+                getApi().windows.getPaneDebugState().then((snap) => {
+                    Logger.info("dnd:cross", "tear-off pre-flight state", { blockId, ...snap });
+                }).catch(() => {}),
+        });
     } else if (dragType === "tab" && payload.tabId) {
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.

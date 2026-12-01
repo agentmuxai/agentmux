@@ -141,7 +141,7 @@ pub fn build_app_state(
     // data directory, and its port is advertised on the fleet feed and the
     // UDP replies while a viewer listener is up.
     let viewer = crate::backend::viewer::ViewerService::new(Some(base::get_mux_data_dir()), &broker);
-    viewer.install_global();
+    viewer.install_global(Arc::clone(&broker));
 
     let fleet_feed = Arc::new(
         crate::backend::fleet_feed::FleetFeed::new(
@@ -161,7 +161,7 @@ pub fn build_app_state(
         hostname: net.hostname.clone(),
         app_path: config.app_path.clone(),
         mstore: stores.mstore,
-        shared_store: stores.shared_store,
+        shared_store: stores.shared_store, move_staging: open_move_staging(),
         id_store: stores.id_store,
         identity_store: stores.identity_store,
         work_store: stores.work_store,
@@ -309,6 +309,20 @@ pub fn bind_srv_pipe_ipc(
                     );
                 }
             }
+        }
+    }
+}
+
+/// The staging area for agents moved here from another computer, under the data folder; swept of what has expired as it opens.
+fn open_move_staging() -> Option<Arc<crate::backend::agent_move::staging::Staging>> {
+    match crate::backend::agent_move::staging::Staging::open(base::get_mux_data_dir().join("move-staging"), Default::default()) {
+        Ok(staging) => {
+            staging.sweep(agentmux_common::time::now_ms());
+            Some(Arc::new(staging))
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "the staging area for incoming agents could not be opened");
+            None
         }
     }
 }

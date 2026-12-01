@@ -20,13 +20,13 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{fail, unauthorized};
+use super::act::fail;
 use super::cdp::CdpSession;
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -356,12 +356,8 @@ fn status(block_id: &str, live: Option<&str>) -> Value {
 /// `{ zoomed, factor, viewport_width, viewport_height, line }`.
 pub async fn zoom_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ZoomReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let op = match req.op() {
         Ok(o) => o,
         Err(e) => return fail(e),
@@ -381,7 +377,6 @@ pub async fn zoom_route(
             Ok(None)
         }
     };
-    let _ = cdp.close().await;
     match result {
         Ok(Some(p)) => (StatusCode::OK, Json(ApiResponse::ok(zoomed_json(&p)))),
         Ok(None) => (

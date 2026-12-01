@@ -1,0 +1,64 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A harness AgentMux no longer offers is in no provider list, catalog, access guide or seed, and an agent that used it is
+ * told the same sentence srv refuses with.
+ */
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { getCliCatalogEntry } from "@/app/view/agent/defaults/cli-catalog";
+import { getProviderAccess, PROVIDER_ACCESS } from "@/app/view/agent/defaults/provider-access";
+import { PROVIDERS } from "./catalog";
+import { getProvider } from "./index";
+import { retiredProviderFormat, retiredProviderReason } from "./retired-providers";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
+const old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
+
+describe("a harness AgentMux no longer offers", () => {
+    it("is not a provider under any of its names", () => {
+        for (const id of old) expect(getProvider(id), id).toBeUndefined();
+        expect(Object.keys(PROVIDERS).filter((id) => /antigravity|agy/i.test(id))).toEqual([]);
+        for (const p of Object.values(PROVIDERS)) {
+            expect(p.cliCommand).not.toBe("agy");
+            expect(p.styledOutputFormat).not.toBe("agy-stream-json");
+        }
+    });
+
+    it("is in no card catalog and no free-access guide", () => {
+        for (const id of old) {
+            expect(getCliCatalogEntry(id), id).toBeNull();
+            expect(getProviderAccess(id), id).toBeUndefined();
+        }
+        for (const id of Object.keys(PROVIDERS)) expect(getCliCatalogEntry(id)?.popoverMarkdown ?? "").not.toMatch(/antigravity/i);
+        expect(PROVIDER_ACCESS.filter((e) => /antigravity|agy/i.test(e.provider))).toEqual([]);
+        expect(JSON.stringify(PROVIDER_ACCESS).toLowerCase()).not.toContain("antigravity");
+    });
+
+    it("is not in the agent seed", () => {
+        const seed = readFileSync(join(ROOT, "crates/srv-core/agent-seed.json"), "utf8").toLowerCase();
+        expect(seed).not.toContain("antigravity");
+    });
+
+    it("has a reason for an agent that used it, and none for a harness that is offered", () => {
+        for (const id of old) expect(retiredProviderReason(id), id).toMatch(/Google's terms.*API key.*another harness/);
+        for (const id of Object.keys(PROVIDERS)) expect(retiredProviderReason(id), id).toBeUndefined();
+        expect(retiredProviderReason(undefined)).toBeUndefined();
+    });
+
+    it("still reads its history with the translator it was written for", () => {
+        for (const id of old) expect(retiredProviderFormat(id), id).toBe("agy-stream-json");
+        for (const id of Object.keys(PROVIDERS)) expect(retiredProviderFormat(id), id).toBeUndefined();
+    });
+
+    it("is told the sentence srv refuses with", () => {
+        const rust = readFileSync(join(ROOT, "crates/srv-core/src/backend/providers.rs"), "utf8");
+        const said = rust.match(/const RETIRED_ANTIGRAVITY: &str = "([^"]*)";/)?.[1];
+        expect(said, "RETIRED_ANTIGRAVITY in providers.rs").toBeTruthy();
+        expect(retiredProviderReason("antigravity")).toBe(said);
+    });
+});

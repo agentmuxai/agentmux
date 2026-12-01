@@ -17,13 +17,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
-use super::routes::authorized_pub as authorized;
 use super::types::ApiResponse;
 use crate::state::AppState;
 
@@ -70,19 +69,12 @@ pub struct ResetReq {
     pub agent: String,
 }
 
-type Reply = (StatusCode, Json<ApiResponse<Value>>);
+pub(super) type Reply = (StatusCode, Json<ApiResponse<Value>>);
 
 /// How many dialogs are open in the page.
 const DIALOGS: &str = r#"document.querySelectorAll("[role=dialog]").length"#;
 
-fn unauthorized() -> Reply {
-    (
-        StatusCode::UNAUTHORIZED,
-        Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-    )
-}
-
-fn reply(r: Result<Value, String>) -> Reply {
+pub(super) fn reply(r: Result<Value, String>) -> Reply {
     (
         StatusCode::OK,
         Json(match r {
@@ -94,7 +86,7 @@ fn reply(r: Result<Value, String>) -> Reply {
 
 /// A CDP session on the AgentMux window that holds `block_id`. A dedicated
 /// browser pane is a page of its own, with no shortcut table in it.
-async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSession, String> {
+pub(super) async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSession, String> {
     let resolved = state.browser_api.target_cache.resolve(state, block_id).await?;
     if !resolved.scope_to_block {
         return Err(format!(
@@ -107,7 +99,7 @@ async fn open_app_window(state: &Arc<AppState>, block_id: &str) -> Result<CdpSes
 
 /// Evaluates `expr` in the page and returns its value, or the exception as
 /// an error.
-async fn eval(cdp: &mut CdpSession, expr: &str) -> Result<Value, String> {
+pub(super) async fn eval(cdp: &mut CdpSession, expr: &str) -> Result<Value, String> {
     let v = cdp
         // `plan` returns a Promise (it waits for the caret to land).
         .call("Runtime.evaluate", json!({ "expression": expr, "returnByValue": true, "awaitPromise": true }))
@@ -136,7 +128,7 @@ fn api_call(call: &str) -> String {
 }
 
 /// A JSON string literal for `s`, safe to splice into an expression.
-fn js_str(s: &str) -> String {
+pub(super) fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
 }
 
@@ -147,53 +139,39 @@ fn js_opt(s: Option<&str>) -> String {
 async fn with_window<F, Fut>(state: &Arc<AppState>, block_id: &str, f: F) -> Result<Value, String>
 where
     F: FnOnce(CdpSession) -> Fut,
-    Fut: std::future::Future<Output = (CdpSession, Result<Value, String>)>,
+    Fut: std::future::Future<Output = Result<Value, String>>,
 {
     let cdp = open_app_window(state, block_id).await?;
-    let (cdp, result) = f(cdp).await;
-    let _ = cdp.close().await;
-    result
+    f(cdp).await
 }
 
 /// `POST /agentmux/browser/list_shortcuts`
-pub async fn list_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ListReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn list_shortcuts(State(state): State<Arc<AppState>>, Json(req): Json<ListReq>) -> Reply {
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call("list()")).await;
-            (cdp, r.map(|list| json!({ "shortcuts": list })))
+            eval(&mut cdp, &api_call("list()")).await.map(|list| json!({ "shortcuts": list }))
         })
         .await,
     )
 }
 
 /// `POST /agentmux/browser/run_command`
-pub async fn run_command(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<RunReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn run_command(State(state): State<Arc<AppState>>, Json(req): Json<RunReq>) -> Reply {
     let call = format!("run({}, {})", js_str(&req.command), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )
 }
 
 /// `POST /agentmux/browser/press_keys`
-pub async fn press_keys(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<PressReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn press_keys(State(state): State<Arc<AppState>>, Json(req): Json<PressReq>) -> Reply {
     let plan_call = format!("plan({}, {})", js_str(&req.keys), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = press(&mut cdp, &plan_call).await;
-            (cdp, r)
+            press(&mut cdp, &plan_call).await
         })
         .await,
     )
@@ -201,32 +179,24 @@ pub async fn press_keys(State(state): State<Arc<AppState>>, headers: HeaderMap, 
 
 /// `POST /agentmux/browser/set_shortcut`: the page applies the same edit the Settings view makes, refuses what an
 /// agent may not do, and tells the person (which can undo it).
-pub async fn set_shortcut(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SetReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn set_shortcut(State(state): State<Arc<AppState>>, Json(req): Json<SetReq>) -> Reply {
     let request = json!({ "command": req.command, "bindings": req.bindings, "when": req.when });
     let call = format!("set({request}, {})", js_str(&req.agent));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )
 }
 
 /// `POST /agentmux/browser/reset_shortcuts`: one command, or every command, back on its defaults.
-pub async fn reset_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ResetReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn reset_shortcuts(State(state): State<Arc<AppState>>, Json(req): Json<ResetReq>) -> Reply {
     let request = json!({ "command": req.command, "all": req.all });
     let call = format!("reset({request}, {})", js_str(&req.agent));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
-            let r = eval(&mut cdp, &api_call(&call)).await;
-            (cdp, r)
+            eval(&mut cdp, &api_call(&call)).await
         })
         .await,
     )

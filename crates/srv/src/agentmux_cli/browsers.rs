@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What `agentmux status` says of the browsers signed in to a server that serves its own UI: how many, and how each recent
-//! confirm of a sign-in arrived (from a process outside every agent's process tree, from one that could not be found, or
+//! What `agentmux status` says of the browsers open on a server that serves its own UI: how many, and how each recent
+//! confirm of a browser arrived (from a process outside every agent's process tree, from one that could not be found, or
 //! refused because it came from inside an agent's tree). A line holds no code, cookie or token.
 
 use crate::{run_client, DataPaths};
@@ -14,7 +14,7 @@ pub struct Browsers {
     pub confirms: Vec<String>,
 }
 
-/// How many browsers are signed in now and how the recent confirms arrived, asked of the running server; None when it cannot
+/// How many browsers are open now and how the recent confirms arrived, asked of the running server; None when it cannot
 /// say (the server does not serve its own UI, or does not answer).
 pub fn asked(paths: &DataPaths) -> Option<Browsers> {
     let (code, out) = run_client(paths, "sessions", &[], true);
@@ -32,11 +32,11 @@ pub fn parse(out: &str) -> Option<Browsers> {
     Some(Browsers { count, confirms })
 }
 
-/// What `status` says of the browsers signed in.
+/// What `status` says of the browsers open.
 pub fn line(n: u64) -> String {
     match n {
-        0 => "none signed in (`agentmux open` signs one in)".to_string(),
-        n => format!("{n} signed in"),
+        0 => "none open (`agentmux open` opens one)".to_string(),
+        n => format!("{n} open"),
     }
 }
 
@@ -46,7 +46,7 @@ pub fn confirm_line(entry: &str) -> String {
     let (at, session, how) = (parts.next().unwrap_or(""), parts.next().unwrap_or("?"), parts.next().unwrap_or("?"));
     let when = at.parse::<u64>().ok().map(|ms| agentmux_common::time::now_secs_u64().saturating_sub(ms / 1000));
     let ago = when.map_or_else(|| "at an unknown time".to_string(), |s| format!("{} ago", crate::human_duration(s)));
-    format!("    sign-in {session}: confirmed {ago}, {how}")
+    format!("    browser {session}: confirmed {ago}, {how}")
 }
 
 pub fn print(b: &Browsers) {
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn the_browsers_line_says_none_or_how_many() {
         assert!(line(0).contains("none") && line(0).contains("agentmux open"));
-        assert_eq!(line(1), "1 signed in");
-        assert_eq!(line(3), "3 signed in");
+        assert_eq!(line(1), "1 open");
+        assert_eq!(line(3), "3 open");
     }
 }

@@ -7,6 +7,7 @@
 // "Don't show again" all turn `agent:outdatedidsnotice` off. Nothing runs
 // from here; the card is where the update is started.
 
+import { placeMessage } from "@/app/deeplinks/place-markup";
 import { setNotificationAction } from "@/app/notification/usenotification";
 import { pushNotification, settingsAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -53,7 +54,7 @@ export async function offerForkSlugUpdate(now: number = Date.now()): Promise<voi
         type: "info",
         icon: "id-badge",
         title: `${count} agent${count === 1 ? " has" : "s have"} an outdated id`,
-        message: "Forks made by older builds have ids that repeat every generation. Settings › Agents shows what would change, and updates them when you ask.",
+        ...placeMessage("agents.forkSlugs.toast"),
         timestamp: new Date(now).toISOString(),
         actions: [
             {

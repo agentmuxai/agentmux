@@ -6,7 +6,7 @@
 // command's name lists that command, not every command that looks like it.
 
 import type { CommandEntry } from "@/app/store/command-registry";
-import { literalFirstSearch } from "@/app/util/fuzzysearch";
+import { createFuzzySearch, literalFirstSearch } from "@/app/util/fuzzysearch";
 
 // Fuzzy fallback, used only when no command contains the query anywhere.
 const FUZZY_KEYS = [
@@ -27,10 +27,14 @@ const FUZZY_KEYS = [
  * `commands` unchanged for a blank query.
  */
 export function searchCommands(commands: CommandEntry[], query: string): CommandEntry[] {
-    return literalFirstSearch(
-        commands,
-        query,
-        (c) => [c.label, c.keywords, c.detail, c.category, c.id],
-        { keys: FUZZY_KEYS }
-    );
+    return createCommandSearch(commands)(query);
+}
+
+/**
+ * The search of one list, for a list searched on every keystroke: the fuzzy index is built the first time a query
+ * needs it (nothing contains it) and kept, so a typed typo costs one index per list, not one per character.
+ */
+export function createCommandSearch(commands: CommandEntry[]): (query: string) => CommandEntry[] {
+    const fuzzy = createFuzzySearch(commands, { keys: FUZZY_KEYS });
+    return (query) => literalFirstSearch(commands, query, (c) => [c.label, c.keywords, c.detail, c.category, c.id], { keys: FUZZY_KEYS }, fuzzy);
 }

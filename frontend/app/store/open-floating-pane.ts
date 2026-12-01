@@ -41,6 +41,14 @@ function hostCoord(css: number, w: FloaterWindow): number {
     return Math.round(w.isWindows ? css * (w.devicePixelRatio || 1) : css);
 }
 
+/** Where a background session's window is kept: above every display, so no screen shows it. */
+export const BACKGROUND_TOP = -32000;
+
+/** `r` kept off every screen: its size stays, its place is the top of the work area's left edge, far above it. */
+export function offScreen<T extends { left: number; top: number }>(r: T, area: Rect): T {
+    return { ...r, left: area.x, top: BACKGROUND_TOP };
+}
+
 /** About half the window, centered: where a floating pane goes when nothing says otherwise. */
 function defaultSize(w: FloaterWindow): { width: number; height: number } {
     return {
@@ -69,7 +77,8 @@ export async function openFloatingPane(data: OpenFloatingPaneEvent, w: FloaterWi
         return;
     }
     const area = workAreaOf(w);
-    const r = resolveFloaterRect(place, { area, fallback, anchor });
+    const placed = resolveFloaterRect(place, { area, fallback, anchor });
+    const r = place.background ? offScreen(placed, area) : placed;
     try {
         await deps.openFloatingPane({
             pane_id: data.block_id,
@@ -79,6 +88,7 @@ export async function openFloatingPane(data: OpenFloatingPaneEvent, w: FloaterWi
             width: r.width,
             height: r.height,
             activate: place.activate,
+            ...(place.background ? { background: true } : {}),
         });
     } catch (e) {
         await deps.answer({ request_id: place.request_id, error: String(e) });

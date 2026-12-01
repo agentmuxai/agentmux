@@ -49,6 +49,9 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "release", tool: "BrowserRelease", rename: &[] },
     Act { action: "request_auto_approve", tool: "BrowserRequestBypass", rename: &[] },
     Act { action: "stop_auto_approve", tool: "BrowserEndBypass", rename: &[] },
+    Act { action: "list", tool: "BrowserList", rename: &[] },
+    Act { action: "show", tool: "BrowserShow", rename: &[] },
+    Act { action: "hide", tool: "BrowserHide", rename: &[] },
     Act { action: "log", tool: "BrowserLog", rename: &[] },
     Act { action: "close", tool: "BrowserClose", rename: &[] },
 ];

@@ -89,6 +89,7 @@
  */
 
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
+import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import clsx from "clsx";
 import { onCleanup, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -110,7 +111,8 @@ export function PeekOverlay(props: PeekOverlayProps): JSX.Element {
     const { registerFloating } = usePeekTracking(s, placement, bridge);
 
     return (
-        <Show when={s.open()}>
+        // No peek while a pane or a tab is dragged (drag-session.ts), however it came to be open: it would cover the drop guides.
+        <Show when={s.open() && hoverPanelMayOpen()}>
             {/* The panel takes the colours of the pane its row is in (a pane with a backdrop): on the portal's own element. */}
             <Portal
                 ref={(mount) => {

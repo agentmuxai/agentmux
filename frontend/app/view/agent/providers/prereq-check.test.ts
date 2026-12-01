@@ -54,9 +54,4 @@ describe("prereq-check", () => {
         // Codex declares Node 16+, older than any Node npm still supports.
         expect(node("codex")?.minVersion).toBeUndefined();
     });
-
-    // A native binary from Google's own installer: no Node needed.
-    it("asks for no Node or npm for Antigravity", () => {
-        expect(PROVIDERS.antigravity?.systemPrereqs).toEqual([]);
-    });
 });

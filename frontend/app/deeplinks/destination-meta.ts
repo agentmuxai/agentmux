@@ -9,7 +9,8 @@
  */
 
 import { movedMeta, sectionMetaOf } from "@/app/store/pane-sections";
-import type { ParsedDeepLink } from "./parse";
+import { LINK_CLAIM_META } from "@/util/link-focus";
+import type { DeepLinkValue, ParsedDeepLink } from "./parse";
 import { deepLinkPlace, deepLinkView, paneViewOf } from "./registry";
 
 /** Meta keys the panes read. Each is the one the pane's own opener writes today. */
@@ -21,8 +22,19 @@ export const DEST_META = {
     settingsRevealAsk: "settings:reveal-ask",
     vaultRequest: "vault:request",
     vaultEntryLink: "vault:entry-link",
+    /** A pending use or ask on the Requests list, scrolled to and marked (vault-view.tsx). Cleared once shown. */
+    vaultFocus: "vault:focus",
+    /** A Connectors card to show, by its key (the section place's anchor). Cleared once shown. */
+    connectorsCard: "connectors:card",
     /** One-shot, beside a reveal: the open was the person's own, so the revealed place takes focus (G13). Cleared with the reveal. */
     placeFocus: "deeplink:focus",
+    /** The time a link asked for a place in the pane: its claim on the pane's default focus, from the pane's first
+     *  moment, until the view shows the place (util/link-focus.ts, SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, F2). */
+    placeClaim: LINK_CLAIM_META,
+    /** One-shot, the time of an open from another program in a view that is not public: the pane drops what it has
+     *  selected (G4e). Memory (native-memory-manager.tsx) and the Vault (its marked request, vault-view.tsx) read it;
+     *  the other selections are meta keys, cleared by `clearSelectionMeta`. */
+    selectionReset: "deeplink:reset",
     memoryAgent: "memory:agent",
     kanbanOpen: "kanban:open",
     kanbanBoard: "kanban:board",
@@ -34,6 +46,8 @@ export const DEST_META = {
     editorLine: "editor:line",
     editorOffset: "editor:offset",
     editorFollowFolder: "editor:follow_folder",
+    /** A saved drone whose graph the Drone pane shows (view/drone/open-drone.ts). Cleared once shown. */
+    droneOpen: "drone:open",
     filesPath: "files:path",
     filesSelect: "files:select",
 } as const;
@@ -50,6 +64,8 @@ export interface PanePlan {
     revealSetting?: string;
     /** A Vault entry to reveal, by its opaque link id (G2). */
     vaultEntry?: string;
+    /** A Connectors card to show, by its key (the anchor of a Connectors section). */
+    connectorCard?: string;
     /**
      * The place can't be shown by this build, so the view opens at its nearest place (§8): the words say which
      * part. The pane's own notice says it too where the pane has one.
@@ -62,6 +78,51 @@ export type PlanProblem = { code: "not_yet"; text: string };
 
 function str(v: unknown): string {
     return String(v);
+}
+
+/** F1: `link` names a place inside its pane (a row, an entry, a card, a task), so it claims the pane's default focus from
+ *  the pane's first moment (SPEC_DEEP_LINK_FOCUS_2026_11_30.md). `found` are the places the plan read off it. */
+function namesPlaceInPane(link: ParsedDeepLink, found: (string | undefined)[]): boolean {
+    if (found.some((p) => p !== undefined)) return true;
+    // A Kanban task, and an Audit row (SPEC_DEEP_LINK_FOCUS steps 3 and 4).
+    if (link.view === "kanban") return link.place === "task" || link.place === "board-task";
+    return link.view === "audit" && (link.place === "sound" || link.place === "message");
+}
+
+/** A time a link carries as digits (ms), or now: a link without one asks for a row from about now. */
+function timeOf(v: DeepLinkValue | undefined): number {
+    return typeof v === "string" && /^[0-9]{1,16}$/.test(v) ? Number(v) : Date.now();
+}
+
+/**
+ * An Audit row a link names, as the Audit pane reads it: the sound's ref "block|event|at|ask" (audit-sound.ts) or the
+ * message's "at|ask|msgid" (audit-message.ts). `ask` is the wall clock now, so the same row asked for again is a new
+ * ask, which the pane reads as fresh for a few seconds.
+ */
+function auditRowMeta(link: ParsedDeepLink): Record<string, string> {
+    const v = link.values;
+    const p = link.params;
+    const asked = Date.now();
+    if (link.place === "sound") return { [DEST_META.auditSound]: [str(v.sound), p.event === undefined ? "" : str(p.event), timeOf(p.at), asked].join("|") };
+    return { [DEST_META.auditMessage]: [timeOf(p.at), asked, str(v.message)].join("|") };
+}
+
+/** The Editor's file (and the Media view, the Editor following its folder) and the Files view's folder, into `focus`. */
+function fileViewMeta(link: ParsedDeepLink, focus: Record<string, unknown>): void {
+    const v = link.values;
+    const p = link.params;
+    if (link.view === "files") {
+        if (link.place !== "folder") return;
+        focus[DEST_META.filesPath] = str(v.path);
+        if (p.select !== undefined) focus[DEST_META.filesSelect] = [str(p.select)];
+        return;
+    }
+    if (link.place !== "file") return;
+    focus[DEST_META.editorFile] = str(v.path);
+    if (p.line !== undefined) focus[DEST_META.editorLine] = Number(p.line);
+    if (p.offset !== undefined) focus[DEST_META.editorOffset] = Number(p.offset);
+    // The Media view is the Editor following newer files in the file's folder.
+    if (link.view === "media") focus[DEST_META.editorFollowFolder] = true;
 }
 
 /**
@@ -79,6 +140,9 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
     let revealSetting: string | undefined;
     let missing: string | undefined;
     let vaultEntry: string | undefined;
+    let connectorCard: string | undefined;
+    let memoryAgent: string | undefined;
+    let swarmSection: string | undefined;
 
     // A place whose one enum segment is the pane's section (R14).
     if (place?.sections) {
@@ -104,13 +168,25 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             break;
         case "vault":
             if (link.place === "request") focus[DEST_META.vaultRequest] = str(v.request);
+            if (link.place === "waiting") focus[DEST_META.vaultFocus] = str(v.waiting);
             if (link.place === "entry") {
                 vaultEntry = str(v.entry);
                 focus[DEST_META.vaultEntryLink] = vaultEntry;
             }
             break;
+        case "connectors":
+            // The card is on the Accounts list, whichever section the link names (SPEC_DEEP_LINK_FOCUS step 6).
+            if (link.anchor) {
+                connectorCard = link.anchor;
+                focus[DEST_META.connectorsCard] = link.anchor;
+                Object.assign(focus, sectionMetaOf(paneView, "accounts"));
+            }
+            break;
         case "memory":
-            if (p.agent !== undefined) focus[DEST_META.memoryAgent] = str(p.agent);
+            if (p.agent !== undefined) {
+                memoryAgent = str(p.agent);
+                focus[DEST_META.memoryAgent] = memoryAgent;
+            }
             break;
         case "kanban":
             if (link.place === "task") focus[DEST_META.kanbanOpen] = str(v.task);
@@ -121,38 +197,55 @@ export function planDestination(link: ParsedDeepLink, now: number = Date.now()):
             if (link.place === "board-task") focus[DEST_META.kanbanOpen] = `${str(v.board)}#${str(v.task)}`;
             break;
         case "swarm":
-            if (link.place === "section") focus[`swarm:section`] = str(v.section);
+            if (link.place === "section") {
+                swarmSection = str(v.section);
+                focus[`swarm:section`] = swarmSection;
+            }
             break;
         case "audit":
             if (link.place === "agent") focus[DEST_META.auditAgent] = str(v.agent);
-            if (link.place === "sound") focus[DEST_META.auditSound] = str(v.sound);
-            if (link.place === "message") focus[DEST_META.auditMessage] = str(v.message);
+            if (link.place === "sound" || link.place === "message") Object.assign(focus, auditRowMeta(link));
             // Each of these places is a row of the Events list: a pane left on another section shows Events (as open-audit.ts does).
             if (link.place === "agent" || link.place === "sound" || link.place === "message") Object.assign(focus, sectionMetaOf(paneView, "events"));
             break;
+        case "drone":
+            if (link.place === "graph") focus[DEST_META.droneOpen] = str(v.drone);
+            break;
         case "editor":
         case "media":
-            if (link.place === "file") {
-                focus[DEST_META.editorFile] = str(v.path);
-                if (p.line !== undefined) focus[DEST_META.editorLine] = Number(p.line);
-                if (p.offset !== undefined) focus[DEST_META.editorOffset] = Number(p.offset);
-                // The Media view is the Editor following newer files in the file's folder.
-                if (link.view === "media") focus[DEST_META.editorFollowFolder] = true;
-            }
-            break;
         case "files":
-            if (link.place === "folder") {
-                focus[DEST_META.filesPath] = str(v.path);
-                if (p.select !== undefined) focus[DEST_META.filesSelect] = [str(p.select)];
-            }
+            fileViewMeta(link, focus);
             break;
     }
+
+    // The claim's clock is the wall clock whatever `now` is (the executor's is performance.now()): util/link-focus.ts
+    // ends it by Date.now().
+    if (namesPlaceInPane(link, [revealSetting, vaultEntry, connectorCard, memoryAgent, swarmSection])) focus[DEST_META.placeClaim] = Date.now();
 
     // A moved or retired section follows pane-sections.ts, as a saved pane does.
     const meta = movedMeta({ view: paneView, ...focus });
     const finalView = typeof meta.view === "string" ? meta.view : paneView;
     const { view: _v, ...focusMeta } = meta;
-    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(missing ? { missing } : {}) };
+    return { view: finalView, meta: { ...meta, view: finalView }, focusMeta, ...(revealSetting ? { revealSetting } : {}), ...(vaultEntry ? { vaultEntry } : {}), ...(connectorCard ? { connectorCard } : {}), ...(missing ? { missing } : {}) };
+}
+
+/**
+ * G4e: what an open from another program merges into a pane it reuses of a view that is not public, so the pane shows
+ * no entry or row: the places a link or the pane's own openers left in its meta, and for Memory the reset it reads.
+ * The Audit's agent filter is emptied (`""`: an absent key leaves the filter as it is). A form the person has open in
+ * the Vault, and Memory's open file with unsaved edits, are the person's own work and stay.
+ */
+export function clearSelectionMeta(view: string, now: number): Record<string, unknown> {
+    switch (view) {
+        case "memory":
+            return { [DEST_META.memoryAgent]: null, [DEST_META.selectionReset]: now };
+        case "audit":
+            return { [DEST_META.auditAgent]: "", [DEST_META.auditSound]: null, [DEST_META.auditMessage]: null };
+        case "vault":
+            return { [DEST_META.vaultRequest]: null, [DEST_META.vaultEntryLink]: null, [DEST_META.vaultFocus]: null, [DEST_META.selectionReset]: now };
+        default:
+            return {};
+    }
 }
 
 export function isPlanProblem(x: PanePlan | PlanProblem): x is PlanProblem {

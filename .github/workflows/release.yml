@@ -7,7 +7,7 @@ name: Release
 # on a tag someone made: that is why it holds no logic. It calls
 # release-core.yml on MAIN, and the signing role trusts only a job of that file at
 # refs/heads/main. Whoever makes a tag, the core refuses (before building or asking
-# for a signature) any commit that is not a `chore: release vX.Y.Z` commit on main
+# for a signature) any commit that is not a `chore: release vX.Y.Z` (or `release vX.Y.Z (patch|minor|major)`) commit on main
 # for that tag. See release-core.yml for the gate and the signing.
 #
 # The core reads the tag and commit from GitHub's own context for the run, not from

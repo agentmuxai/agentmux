@@ -1,0 +1,67 @@
+name: Windows service check
+
+# AgentMux Headless as a Windows service (docs/specs/SPEC_WINDOWS_HEADLESS_AS_A_SERVICE_2026_11_20.md, section F): a hosted Windows
+# runner is an administrator, so it can do what a person does with one UAC click. It builds the two programs, makes a package folder of
+# them, installs the service on a channel and a port of its own, asks /health on loopback, checks that the port is held exclusively,
+# reads `service status`, `doctor` and the Event Log, tries `service update` and `agentmux uninstall`, stops and starts it, and removes
+# it with its data. The steps are in scripts/ci-windows-service-check.ps1, which an administrator can also run by hand on a
+# test computer.
+#
+# It runs on pull requests that touch the service's code, the script or this file, and on request. It is not a required check: the
+# release does not wait for it, and a run that fails says which check did.
+
+on:
+  pull_request:
+    paths:
+      - 'crates/srv/src/agentmux_cli/win*.rs'
+      - 'crates/srv/src/agentmux_cli/doctor.rs'
+      - 'crates/srv/src/agentmux_cli/uninstall.rs'
+      - 'crates/srv/src/server/local_session_file.rs'
+      - 'crates/common/src/owner_only.rs'
+      - 'scripts/ci-windows-service-check.ps1'
+      - '.github/workflows/windows-service-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-service-check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  service:
+    name: Windows service install, use and removal
+    runs-on: windows-latest
+    # A cold debug build of the server, about three times what a warm one takes.
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      # Defender scanning every file rustc writes made the same build take about two and a half times as long (ci-pr.yml).
+      - name: Exclude build paths from Windows Defender
+        shell: powershell
+        run: |
+          foreach ($path in @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup")) {
+            try { Add-MpPreference -ExclusionPath $path -ErrorAction Stop } catch { Write-Warning "Defender exclusion failed ($path): $_" }
+          }
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the programs
+        run: cargo build --locked -p agentmux-srv --bin agentmux --bin agentmux-srv
+      # The package a person's `service install` reads: the command, the server and a web folder. /health answers without the
+      # built web UI, so a one-page stand-in is enough for the service.
+      - name: Make the package folder
+        shell: pwsh
+        run: |
+          $pkg = Join-Path $env:RUNNER_TEMP 'package'
+          New-Item -ItemType Directory -Force -Path (Join-Path $pkg 'bin'), (Join-Path $pkg 'web') | Out-Null
+          Copy-Item target\debug\agentmux.exe, target\debug\agentmux-srv.exe -Destination (Join-Path $pkg 'bin')
+          Set-Content -Path (Join-Path $pkg 'web\index.html') -Value '<html></html>'
+          $version = (& (Join-Path $pkg 'bin\agentmux.exe') --version) -replace '^\S+\s+', ''
+          Set-Content -Path (Join-Path $pkg 'VERSION') -Value $version.Trim()
+          "PACKAGE=$pkg" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
+      - name: Install, use, update and remove the service
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/ci-windows-service-check.ps1 -Package $env:PACKAGE

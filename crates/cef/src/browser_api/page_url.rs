@@ -14,12 +14,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{fail, unauthorized};
+use super::act::fail;
 use super::types::ApiResponse;
 use crate::state::AppState;
 
@@ -32,18 +32,13 @@ pub struct PageUrlReq {
 /// `{ url }`.
 pub async fn page_url_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<PageUrlReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "page_url").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let history = cdp.call("Page.getNavigationHistory", json!({})).await;
-    let _ = cdp.close().await;
     match history.map_err(|e| e.to_string()).and_then(|h| current_url(&h).ok_or_else(|| "couldn't read the page's address".to_string())) {
         Ok(url) => (StatusCode::OK, Json(ApiResponse::ok(json!({ "url": url })))),
         Err(e) => fail(e),

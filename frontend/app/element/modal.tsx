@@ -77,11 +77,13 @@ import {
 import { Portal } from "solid-js/web";
 
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
+import { afterPaint } from "@/perf/instant-path";
+import { holdFloatersBelowModal } from "@/app/platform/modal-floaters";
 import { usePaneOverlay } from "@/app/platform/pane-overlay";
 
 import { nudgeDismissControl } from "./modal-dismiss-nudge";
 import { fadeOutBackdrop } from "./modal-exit-fade";
-import { createBackdropDismiss, createModalCaret } from "./modal-caret";
+import { createBackdropDismiss, createModalCaret, type ModalCaret } from "./modal-caret";
 import { firstFocusable, lastFocusable } from "./modal-focus-trap";
 import { ModalTitleIdContext } from "./modal-parts";
 import { acquireRegionLock, releaseRegionLock } from "./modal-region-lock";
@@ -149,8 +151,12 @@ const ModalRootBindings: Component<{
     /** The element whose rect is cut out of native browser panes: the root, or the panel of a modal with no backdrop. */
     getClipEl: Accessor<HTMLElement | null | undefined>;
     mount: HTMLElement;
+    paintFirst?: boolean;
+    scope: ModalScope;
 }> = (p) => {
-    usePaneOverlay(p.getClipEl);
+    usePaneOverlay(p.getClipEl, p.paintFirst ? { firstReadAfterLayout: true } : undefined);
+    // A floater set to stay on top would cover a tab or window modal (it is its own OS window): it steps under for now.
+    if (p.scope !== "pane") onCleanup(holdFloatersBelowModal());
     onMount(() => {
         const el = p.getEl();
         const stop = el ? carryPaneScope(el, p.mount) : undefined;
@@ -202,6 +208,9 @@ export interface ModalProps {
      *  only the panel's own rectangle out of native browser panes. A click on the empty region still closes the
      *  modal and does nothing else. The command palette hangs from the top bar this way. */
     backdrop?: "dim" | "none";
+    /** The modal answers a press before anything else: its clip rectangle is read after the frame's layout, and on close
+     *  the page's lock and the caret's return follow the frame that removed it, not the key's task. For a surface the person opens and closes by keystroke (the command palette). */
+    paintFirst?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
     panelClass?: string;
@@ -236,6 +245,26 @@ export interface ModalProps {
 function reportFallback(message: string): void {
     if (import.meta.env.DEV) console.error(message, new Error("modal scope fallback").stack);
     else console.warn(message);
+}
+
+/**
+ * The end of a modal's close: `unmount` takes it off the screen, the page's lock is released and the caret goes back.
+ * A `paintFirst` modal's lock and caret follow the frame that shows it gone. What the key asked for next (a command the
+ * palette ran) is asked for after this, so it finds the page live and the caret where it put it: the caret goes back
+ * only if nothing took it meanwhile.
+ */
+function closeWith(paintFirst: boolean | undefined, region: HTMLElement | null, caret: ModalCaret, unmount: () => void): void {
+    const release = (): void => region && releaseRegionLock(region);
+    if (!paintFirst) {
+        release();
+        unmount();
+        return caret.closed();
+    }
+    unmount();
+    afterPaint(() => {
+        release();
+        caret.closed({ onlyIfFree: true });
+    });
 }
 
 export const Modal: Component<ModalProps> = (props) => {
@@ -344,13 +373,13 @@ export const Modal: Component<ModalProps> = (props) => {
 
         // Release the per-region lock. If this was the last modal in
         // its region, the cleanup also restores scroll and clears inert.
-        if (lockRegion) releaseRegionLock(lockRegion);
+        const region = lockRegion;
         lockRegion = null;
         mountNode = null;
-
-        setMounted(false);
-        setPortalMount(null);
-        caret.closed();
+        closeWith(props.paintFirst, region, caret, () => {
+            setMounted(false);
+            setPortalMount(null);
+        });
     };
 
     // Key handling. ESC fires on the *reachable topmost* — modals lower
@@ -429,7 +458,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             tabIndex={-1}
                             onKeyDown={handleKeyDown}
                         >
-                            <ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} />
+                            <ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} />
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
                             <span
                                 class="modal-focus-sentinel"

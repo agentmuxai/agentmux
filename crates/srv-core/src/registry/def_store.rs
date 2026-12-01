@@ -24,7 +24,7 @@ use thiserror::Error;
 
 use super::atomic::{rename_atomic, write_atomic};
 use super::def_slug_index::{SlugEntry, SlugIndex};
-use super::def_schema::{validate, AgentSeat, DefValidationError, DefinitionRecord, DEF_MAX_SUPPORTED_SCHEMA};
+use super::def_schema::{validate, AgentSeat, DefValidationError, Handover, DefinitionRecord, DEF_MAX_SUPPORTED_SCHEMA};
 
 #[derive(Debug, Error)]
 pub enum DefStoreError {
@@ -314,6 +314,49 @@ impl DefinitionStore {
     }
 }
 
+impl DefinitionStore {
+    /// Record `id`'s hand-over mark, read so that it fails closed: from the file's own JSON, whatever else in the record
+    /// this build can or cannot read (a newer schema, a field it does not know). `Ok(None)`: no record, or a record
+    /// with no mark. `Err`: the file could not be read or parsed, so nobody can say the agent is not handed over.
+    pub fn handover_of(&self, id: &str) -> Result<Option<Handover>, DefStoreError> {
+        let raw = match std::fs::read(self.active_path(id)) {
+            Ok(raw) => raw,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let value: Value = serde_json::from_slice(&raw)?;
+        let Some(mark) = value.pointer("/data/handover").filter(|m| !m.is_null()) else { return Ok(None) };
+        Ok(Some(match serde_json::from_value::<Handover>(mark.clone()) {
+            Ok(h) if !h.state.is_empty() => h,
+            _ => Handover { state: Handover::HANDED_OVER.to_string(), ..Handover::default() },
+        }))
+    }
+
+    /// Set (`Some`) or remove (`None`) record `id`'s hand-over mark, leaving every other field as it is on disk. The one
+    /// writer of `handover`: [`Self::upsert`] keeps the file's copy, so a mirror write can't clear it. `Ok(false)` when
+    /// there is no active record.
+    pub fn set_handover(&self, id: &str, mark: Option<&Handover>) -> Result<bool, DefStoreError> {
+        self.with_record_locked(id, |locked| {
+            let Some(raw) = locked.raw()? else { return Ok(false) };
+            let mut value: Value = serde_json::from_slice(&raw)?;
+            let data = value
+                .get_mut("data")
+                .and_then(Value::as_object_mut)
+                .ok_or(DefValidationError::MissingField("data"))?;
+            match mark {
+                Some(mark) => {
+                    data.insert("handover".to_string(), serde_json::to_value(mark)?);
+                }
+                None => {
+                    data.remove("handover");
+                }
+            }
+            locked.replace_raw(&record_bytes(&value)?)?;
+            Ok(true)
+        })
+    }
+}
+
 /// A held host-wide lock: slug allocation ([`DefinitionStore::lock_slug_allocation`])
 /// or seat changes ([`DefinitionStore::lock_seat_graph`]).
 pub struct SlugAllocationLock {
@@ -563,6 +606,7 @@ mod tests {
                 use_ambient_login: 0,
                 former_slugs: Vec::new(),
                 seat: None,
+                handover: None,
                 content: Vec::new(),
                 skills: Vec::new(),
             },
@@ -697,6 +741,62 @@ mod tests {
 
         assert!(!s.set_seat("missing", Some(&seat("leader"))).unwrap(), "no record, nothing written");
         assert!(!s.root().join("missing.json").exists());
+    }
+
+    /// `handover_of` fails closed: a mark is found in a record this build cannot otherwise read (a newer schema), and a
+    /// record that cannot be read at all is an error, never "no mark".
+    #[test]
+    fn the_handover_read_fails_closed() {
+        let (_t, s) = store();
+        assert_eq!(s.handover_of("missing").unwrap(), None, "no record: nothing is marked");
+        let newer = r#"{"schema_version":99,"data":{"id":"bbb","name":"B","handover":{"state":"moved","to":"Starpower"}}}"#;
+        std::fs::write(s.root().join("bbb.json"), newer).unwrap();
+        assert_eq!(s.handover_of("bbb").unwrap().map(|h| h.state), Some("moved".to_string()));
+        let plain = r#"{"schema_version":99,"data":{"id":"ccc","name":"C"}}"#;
+        std::fs::write(s.root().join("ccc.json"), plain).unwrap();
+        assert_eq!(s.handover_of("ccc").unwrap(), None);
+        std::fs::write(s.root().join("ddd.json"), b"{ not json").unwrap();
+        assert!(s.handover_of("ddd").is_err(), "an unreadable record is not permission to start");
+    }
+
+    fn mark(state: &str) -> Handover {
+        Handover { state: state.to_string(), to: "Starpower".into(), at_ms: 5, manifest_hash: "ab".repeat(32) }
+    }
+
+    /// The hand-over mark is set and cleared by `set_handover` alone: a mirror write that carries none keeps it, and a
+    /// mark this build cannot read stays a refusal to start (never an absent mark).
+    #[test]
+    fn the_handover_mark_is_set_cleared_kept_by_upserts_and_never_lost_to_a_bad_value() {
+        let (_t, s) = store();
+        let path = s.root().join("aaa.json");
+        let raw = serde_json::json!({
+            "schema_version": 1,
+            "data": { "id": "aaa", "name": "Demo", "provider": "claude", "slug": "demo", "future_field": "kept" }
+        });
+        std::fs::write(&path, serde_json::to_vec_pretty(&raw).unwrap()).unwrap();
+        assert!(s.set_handover("aaa", Some(&mark(Handover::HANDED_OVER))).unwrap());
+        assert_eq!(s.get("aaa").unwrap().unwrap().data.handover, Some(mark(Handover::HANDED_OVER)));
+
+        let mut mirror = s.get("aaa").unwrap().unwrap();
+        mirror.data.handover = None;
+        mirror.data.name = "Renamed".into();
+        s.upsert(&mirror).unwrap();
+        let got = s.get("aaa").unwrap().unwrap();
+        assert_eq!((got.data.name.as_str(), got.data.handover.clone()), ("Renamed", Some(mark(Handover::HANDED_OVER))), "a write that does not know the mark keeps it");
+
+        let on_disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(on_disk.pointer("/data/future_field"), Some(&serde_json::json!("kept")));
+
+        // A newer build's mark of a shape this one cannot read still refuses a start.
+        let mut value: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        value["data"]["handover"] = serde_json::json!("sealed");
+        std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+        let bad = s.get("aaa").unwrap().unwrap().data.handover.expect("an unreadable mark is not dropped");
+        assert_eq!(bad.state, Handover::HANDED_OVER);
+
+        assert!(s.set_handover("aaa", None).unwrap());
+        assert_eq!(s.get("aaa").unwrap().unwrap().data.handover, None);
+        assert!(!s.set_handover("missing", Some(&mark(Handover::MOVED))).unwrap(), "no record, nothing written");
     }
 
     /// A write that carries no seat, from this build's mirror or from an

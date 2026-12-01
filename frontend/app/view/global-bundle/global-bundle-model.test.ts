@@ -158,7 +158,7 @@ describe("GlobalBundleViewModel system/ordinary split", () => {
         const groups = model.filenameGroupsAtom();
         const byFilename = Object.fromEntries(groups.map((g) => [g.filename, g.providerNames]));
         expect(byFilename["CLAUDE.md"].sort()).toEqual(["Claude Code", "Mux Code"].sort());
-        expect(byFilename["GEMINI.md"].sort()).toEqual(["Antigravity (AGY)", "Gemini CLI"].sort());
+        expect(byFilename["GEMINI.md"].sort()).toEqual(["Gemini CLI"]);
         expect(byFilename["AGENTS.md"].sort()).toEqual(
             ["Codex CLI", "GitHub Copilot CLI", "OpenClaw", "Pi", "Kilo Code CLI", "Cline CLI", "OpenCode", "goose", "Grok Build", "DeepSeek Harness", "Aider", "Crush", "Muse Code"].sort()
         );

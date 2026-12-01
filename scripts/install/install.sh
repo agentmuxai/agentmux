@@ -562,7 +562,7 @@ install_server() {
     if [ "$SETUP" = 1 ]; then
         "$HOME/.local/bin/$cmd" setup --yes --no-open --service || die "setup did not finish: run  $cmd doctor  to see why"
     else
-        say "next: run  $cmd setup  to choose a port, start AgentMux Headless and sign in"
+        say "next: run  $cmd setup  to choose a port, start AgentMux Headless and open it in your browser"
     fi
 }
 

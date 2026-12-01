@@ -8,6 +8,9 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { reportSave, saveResult } from "./settings-saved";
+import { DESCRIPTION_KEYS } from "./settings-model";
+import { placeText } from "@/app/deeplinks/place-markup";
+import { PlaceText } from "@/app/element/PlaceLink";
 
 // Settings' controls, built on the shared line-style set in element/ui/
 // (SPEC_UI_LINE_STYLE_COMPONENT_SYSTEM_2026_10_05.md §8, PR 2). The names
@@ -42,6 +45,13 @@ function SavedFlag(p: { settingKey: string }): JSX.Element {
 
 // ── SettingRow primitive ──────────────────────────────────────────────────────
 
+/** A setting's own description with its place links drawn (R17), when it is the one its index entry gives. */
+function linkedDescription(id: string | undefined, description: string | undefined): JSX.Element | undefined {
+    const key = id ? DESCRIPTION_KEYS.get(id) : undefined;
+    if (!key || description === undefined || !t(key).includes("<place")) return description;
+    return description === placeText(key) ? <PlaceText k={key} /> : description;
+}
+
 /**
  * One setting: a `Field` (label, description, control) inside the row the
  * search scrolls to and highlights, by its `setting-<id>` id.
@@ -61,7 +71,7 @@ export function SettingRow(p: {
         <div id={p.id ? `setting-${p.id}` : undefined} class="setting-row" classList={{ "setting-row--indent": p.indent }}>
             <Field
                 label={p.label}
-                description={p.description}
+                description={linkedDescription(p.id, p.description)}
                 layout={p.stacked ? "stacked" : "inline"}
                 adornment={p.settingKey ? <SavedFlag settingKey={p.settingKey} /> : undefined}
                 error={failed() ? t("settings.saveFailed") : undefined}

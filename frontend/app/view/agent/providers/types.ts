@@ -74,7 +74,7 @@ export interface ProviderDefinition {
     // "oauth": a per-account login AgentMux isolates and binds to the agent
     // (launch is blocked until an account is chosen). "api-key": a key from
     // the agent's bound account. "cli-managed": the CLI keeps its own sign-in for
-    // the whole machine (Antigravity's `agy`), so there is nothing to bind;
+    // the whole machine (Grok's, OpenCode's), so there is nothing to bind;
     // the auth check still runs.
     authType: "oauth" | "api-key" | "cli-managed";
     authCheckCommand: string[];  // e.g. ["auth", "status", "--json"]
@@ -106,7 +106,7 @@ export interface ProviderDefinition {
     // The user message is written to subprocess stdin; these args put the CLI in non-interactive mode.
     launchArgs: string[];
     // Set for a CLI that ignores stdin and takes the prompt as an argument
-    // (`agy -p <prompt>`): the flag that carries it. Written to pane meta as
+    // (`<cli> -p <prompt>`): the flag that carries it. No provider sets it now. Written to pane meta as
     // `agent:prompt_arg_flag`; mirrors `ProviderConfig::prompt_arg_flag` in
     // crates/srv-core/src/backend/providers.rs.
     promptArgFlag?: string;

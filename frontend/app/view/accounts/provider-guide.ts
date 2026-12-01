@@ -69,7 +69,6 @@ const CHATGPT_PRICING = "https://chatgpt.com/pricing";
 const OPENAI_QUICKSTART = "https://developers.openai.com/api/docs/quickstart";
 const GEMINI_README = "https://github.com/google-gemini/gemini-cli";
 const GEMINI_AUTH = "https://geminicli.com/docs/get-started/authentication/";
-const ANTIGRAVITY_INSTALL = "https://antigravity.google/docs/install/";
 const COPILOT_PLANS = "https://docs.github.com/en/copilot/get-started/plans";
 const COPILOT_SIGN_IN = "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli";
 const GROK_AUTH =
@@ -168,17 +167,17 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         options: [
             {
                 kind: "inside",
-                title: "Google's coding agents sign in inside the agent",
+                title: "Gemini CLI signs in inside the agent",
                 what: fact(
-                    "Antigravity signs in with the Google account that holds your Google AI plan. Gemini CLI is for organisations with Gemini Code Assist licences. Open an agent of that kind and it asks you.",
+                    "Gemini CLI runs on a Gemini API key from Google AI Studio or a Gemini Enterprise key; an organisation can use a Gemini Code Assist licence instead. Open an agent of that kind and it asks you.",
                     GEMINI_README
                 ),
-                plans: fact(["Free", "Pro", "Ultra"], ANTIGRAVITY_INSTALL),
+                plans: fact(["Gemini API key", "Gemini Enterprise", "Gemini Code Assist"], GEMINI_AUTH),
                 key: {
                     calledOnVendorSite: "Gemini API key",
                     createAt: fact("https://aistudio.google.com/apikey", GEMINI_AUTH),
                 },
-                pickWhen: "A Gemini API key from Google AI Studio also works there.",
+                pickWhen: "A Gemini API key from Google AI Studio is the simplest start.",
             },
         ],
         pointers: [],
@@ -229,6 +228,7 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
                 title: "Kimi Code signs in inside the agent",
                 what: read2("Kimi Code has its own sign-in: open a Kimi agent and run /login.", KIMI_CODE_PROVIDERS),
                 drives: ["Kimi Code CLI"],
+                pickWhen: "You work in the pane yourself: a Kimi Code login is for interactive use. For unattended work, use an API key.",
             },
         ],
         pointers: [{ label: "Kimi API Platform docs", url: read2(KIMI_PLATFORM, KIMI_PLATFORM) }],

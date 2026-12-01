@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Where the page's websocket time goes, by kind of message. `ws-slow-handler.ts` names a message that took 200 ms or
+ * Where the page's websocket time goes, by kind of message. `ws-slow-handler.ts` names a message that took 40 ms or
  * more; a stretch of thousands of 12 ms messages never reaches it, and is what keeps a page over its frame budget. This
  * tallies every message's listener time under its kind (an event by name, an RPC request by command, an RPC response),
  * and once a window (a minute) with enough handling in it, writes one `[perf] ws-handler-cost` line naming the kinds
@@ -12,7 +12,7 @@
 /** The window the tally is written for. */
 export const COST_WINDOW_MS = 60_000;
 /** A window whose messages took less than this in all writes no line. */
-export const COST_MIN_TOTAL_MS = 500;
+export const COST_MIN_TOTAL_MS = 100;
 /** The kinds named in a line, most expensive first. */
 export const COST_TOP_KINDS = 5;
 /** More kinds than this in one window and the rest are counted under "other", so the tally stays bounded. */

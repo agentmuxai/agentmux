@@ -738,7 +738,8 @@ export class LayoutModel {
         // committed to localTreeStateAtom at all, so there is nothing
         // fresh for refocusNode() to read yet.
         if (shouldRequestFocus && setState) {
-            focusManager.requestNodeFocus();
+            // The model is passed so a selection in the pin band's layout moves the caret there, not to the showing tab.
+            focusManager.requestNodeFocus(this);
         }
     }
 
@@ -806,6 +807,11 @@ export class LayoutModel {
 
     releaseContainerRect(): void {
         this.heldContainerRect = undefined;
+    }
+
+    /** The rect held for the drag in progress, where the container was when the hold began; undefined when nothing is held (containerRect.ts). */
+    heldContainerClientRect(): { top: number; left: number; width: number; height: number } | undefined {
+        return this.heldContainerRect;
     }
 
     /**

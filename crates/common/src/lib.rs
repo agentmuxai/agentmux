@@ -32,6 +32,7 @@ pub mod jekt_sign;
 pub mod lan_install_binding;
 pub mod layout_intent;
 pub mod layout_types;
+pub mod pin;
 pub mod log_retention;
 pub mod muxbus_reconnect;
 pub mod incidents;
@@ -93,6 +94,7 @@ pub use data_paths::{
 };
 pub use errors::{AgentMuxError, AmxCode};
 pub use settings_path::{settings_dir_for, SETTINGS_FILE};
+pub use pin::{PinEdge, PinRecord};
 pub use layout_intent::{LayoutEdge, LayoutIntent, LayoutResizeOp, LayoutViewState};
 pub use layout_types::{
     FlexDirection, LayoutClientSlices, LayoutNode, LayoutNodeData, SplitPosition,

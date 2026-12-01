@@ -45,7 +45,7 @@ function RemotesSection(props: { pane: SectionPaneModel<ConnectorsSection> }): J
 }
 
 const CONNECTORS_SPEC = sectionPaneSpec<ConnectorsSection>(CONNECTORS_VIEW, "Connectors section", CONNECTORS_SECTIONS, {
-    accounts: () => <ConnectorsList />,
+    accounts: (pane) => <ConnectorsList pane={pane} />,
     mcp: () => <McpManager />,
     remotes: (pane) => <RemotesSection pane={pane} />,
 });

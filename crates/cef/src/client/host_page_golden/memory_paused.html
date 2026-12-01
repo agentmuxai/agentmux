@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>AgentMux — Low memory</title>
+<style>
+:root { color-scheme: dark; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+       background: #1e1e2e; color: #cdd6f4;
+       display: flex; justify-content: center; align-items: center;
+       min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; }
+.box { text-align: center; max-width: 560px; padding: 36px;
+       background: #181825; border: 1px solid #313244; border-radius: 10px;
+       box-shadow: 0 8px 32px rgba(0,0,0,0.4); }
+.icon { font-size: 36px; line-height: 1; margin-bottom: 12px; }
+h1 { color: #f9e2af; font-size: 22px; margin: 0 0 6px 0; }
+.reason { color: #a6adc8; font-size: 14px; margin: 0 0 20px 0; font-style: italic; }
+p { color: #bac2de; line-height: 1.55; margin: 0 0 12px 0; font-size: 14px; }
+strong { color: #f9e2af; }
+.actions { display: flex; gap: 10px; justify-content: center; margin-top: 24px; flex-wrap: wrap; }
+button { padding: 10px 22px; border: 1px solid #45475a; border-radius: 6px;
+         background: #313244; color: #cdd6f4; cursor: pointer;
+         font-size: 13px; font-family: inherit; }
+button:hover { background: #45475a; border-color: #585b70; }
+button.primary { background: #89b4fa; color: #1e1e2e; border-color: #89b4fa; font-weight: 600; }
+button.primary:hover { background: #74a0f8; border-color: #74a0f8; }
+.footer { color: #6c7086; font-size: 11px; margin-top: 18px; font-family: ui-monospace, monospace; }
+</style></head>
+<body><div class="box" role="alertdialog">
+<div class="icon">⏳</div>
+<h1>Paused — system memory low</h1>
+<p class="reason">Reason: renderer &lt;crashed&gt; &amp; &quot;quit&quot; it&#39;s</p>
+<p>This window paused because the system ran out of memory
+(only 137 MB of commit was free). <strong>Your work is safe</strong> —
+everything is saved in the background and will be restored exactly when this
+window resumes.</p>
+<p><strong>Free some memory first</strong> — close other AgentMux windows or
+other apps — then click Resume. Resuming before memory recovers will just
+pause again.</p>
+<div class="actions">
+<button id="amx-resume" class="primary">Resume</button>
+<button id="amx-quit">Quit this window</button>
+</div>
+<div class="footer">error_code=-536870904 · commit_free=137MB</div>
+</div>
+<script>
+(function(){
+  var r = document.getElementById('amx-resume');
+  if (r) r.addEventListener('click', function () { location.href = "http://127.0.0.1:63627/?ipc_port=63627\u0026windowLabel=a'b\u003c/script\u003e"; });
+  var q = document.getElementById('amx-quit');
+  if (q) q.addEventListener('click', function () { window.close(); });
+})();
+</script>
+</body></html>

@@ -244,6 +244,9 @@ export const cefWindows: WindowHostApi = {
     setFloatingAlwaysOnTop: async (windowLabel, blockId, on) => {
         await invokeCommand("set_floating_always_on_top", { label: windowLabel, block_id: blockId, on });
     },
+    setModalOpen: async (windowLabel, open) => {
+        await invokeCommand("set_modal_open", { label: windowLabel, open });
+    },
     getFloatingRedockTarget: (windowLabel) =>
         invokeCommand<{ block_id?: string; dir?: number }>("get_floating_redock_target", { window_label: windowLabel }),
     updateFloatingRedockHover: (args) =>
@@ -253,6 +256,9 @@ export const cefWindows: WindowHostApi = {
     },
     setFloatingRedockTarget: async (windowLabel, blockId, dir) => {
         await invokeCommand("set_floating_redock_target", { window_label: windowLabel, block_id: blockId, dir });
+    },
+    setFloaterFade: async (floaterLabel, windowLabel, faded) => {
+        await invokeCommand("set_floater_fade", { floater_label: floaterLabel, window_label: windowLabel, faded });
     },
     poolWindowReady: async (windowLabel) => {
         await invokeCommand("pool_window_ready", { label: windowLabel });

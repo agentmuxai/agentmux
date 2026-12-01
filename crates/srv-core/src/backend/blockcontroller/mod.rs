@@ -417,6 +417,14 @@ pub trait Controller: Send + Sync {
         false
     }
 
+    /// What waits in this agent, as a paired device is told it
+    /// (SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §2): the request parked for the
+    /// user's answer, by id and kind, and how many of the person's messages wait to be sent. Never their text: a
+    /// queued message is the person's draft until it is sent.
+    fn pending_for_devices(&self) -> PendingFacts {
+        PendingFacts::default()
+    }
+
     /// Refresh this block's own captured jekt/muxbus identity (see
     /// [`agent_id`](Controller::agent_id)'s doc comment). Called whenever
     /// `ReactiveHandler::register_agent`/`register_agent_with_nonce`
@@ -462,6 +470,24 @@ pub trait Controller: Send + Sync {
 
     /// Downcast support for concrete controller types.
     fn as_any(&self) -> &dyn Any;
+}
+
+/// What [`Controller::pending_for_devices`] reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PendingFacts {
+    /// The request waiting for the user's answer, if any (the first by id when there are several).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<PendingRequest>,
+    /// How many of the person's messages wait to be sent to the agent.
+    pub queued: usize,
+}
+
+/// A request parked for the user's answer: its id as the transcript names it (the tool use, or the App Server's
+/// item), and its kind: `question` (a question for the person) or `approval` (a tool or command to allow).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct PendingRequest {
+    pub id: String,
+    pub kind: &'static str,
 }
 
 // ---- Global controller registry ----
@@ -824,9 +850,11 @@ pub fn deliver_agent_message_from(
 ) -> Result<AgentDelivery, String> {
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
+    // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
+    let message = from.as_model_text(message);
     // srv's held `[AgentMux]` notes go with this message; they are held
     // again if it doesn't go, or goes as keystrokes.
-    let (message, held) = crate::backend::reactive::held_notes::attach(block_id, message);
+    let (message, held) = crate::backend::reactive::held_notes::attach(block_id, &message);
 
     if let Some(persistent_ctrl) = ctrl
         .as_any()

@@ -8,7 +8,7 @@
 import { createMemo, createSignal } from "solid-js";
 
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 
 import { WAITS_FILTERS } from "./kanban-columns";
 import { KanbanSection } from "./kanban-section";
@@ -40,12 +40,13 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     });
     return {
         component: () => (
-            <div class="kanban-pane" style={{ zoom: readZoom(ctx.meta()) }}>
+            <div class="kanban-pane" style={{ zoom: paneZoom(ctx.blockId, ctx.meta()) }}>
                 <KanbanSection
                     visible={ctx.visibility() === "active"}
                     openRequest={open()}
+                    openFocus={ctx.meta()?.["deeplink:focus"] === true}
                     placeBlockId={ctx.blockId}
-                    onOpenHandled={() => void ctx.setMeta({ "kanban:open": null, "reviews:task": null })}
+                    onOpenHandled={() => void ctx.setMeta({ "kanban:open": null, "reviews:task": null, "deeplink:focus": null })}
                     waits={waits()}
                     onWaits={(w) => void ctx.setMeta({ "kanban:waits": w })}
                     onNeedsCount={setNeeds}

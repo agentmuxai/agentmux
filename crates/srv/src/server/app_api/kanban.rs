@@ -301,6 +301,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         for t in &mut tasks {
             fill_media_paths(t);
         }
+        super::kanban_tokens::mark_not_measured(&work, &mstore, &mut tasks);
         let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
         let stamp = work.work_board_stamp().unwrap_or(0);
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
@@ -396,10 +397,16 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let id = resolve_id(state, id);
     let mut t = state.work_store.work_board_get(&id).map_err(|e| e.to_string())?.ok_or("no such task")?;
     fill_media_paths(&mut t);
+    super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
-    Ok(json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) }))
+    let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
+    if let Ok(Some(detail)) = state.work_store.work_tokens_detail(&t.item.id) {
+        out["tokens_detail"] = detail.for_card();
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -546,7 +553,7 @@ async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor, text: Str
     if from.is_operator {
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
     }
-    let text = format!("[From {}, an agent; not the operator]\n{text}", quote_in_system_note(&from.name));
+    let text = crate::backend::reactive::sanitize::kanban_agent_message(&from.name, &text);
     super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_sender(&from.name)).await
 }
 
@@ -841,6 +848,49 @@ mod tests {
     async fn task_of(state: &AppState, id: &str) -> Value {
         let board = list(state, &Value::Null).await.unwrap();
         board["tasks"].as_array().unwrap().iter().find(|t| t["id"] == id).cloned().expect("on the board")
+    }
+
+    #[tokio::test]
+    async fn the_task_answer_carries_where_its_tokens_went_beside_the_card_figure() {
+        use crate::backend::storage::work_spend::{SpendAdd, SpendKey};
+        let state = test_state();
+        let made = act(&state, json!({"action": "create", "title": "Count it", "payload": "do it"})).await.unwrap();
+        let id = made["id"].as_str().unwrap().to_string();
+        let key = SpendKey { work_id: id.clone(), stage: "progress".into(), agent: "tess".into(), host: "h".into(), provider: "claude".into(), model: "sonnet".into(), cause: "user".into(), basis: "held".into() };
+        let buckets = crate::backend::usage_of::Buckets { uncached_input: 10, cache_read: 80, output: 10, ..Default::default() };
+        state.work_store.work_spend_apply(&[SpendAdd { key, calls: 2, buckets, at: 5 }], &[], &[]).unwrap();
+        let one = task(&state, &json!({ "id": id })).await.unwrap();
+        assert_eq!(one["task"]["card"]["tokens"]["total"], 100, "{one}");
+        assert!(one["task"]["card"]["tokens"].get("stages").is_none(), "the card figure stays as it was: {one}");
+        assert_eq!(one["tokens_detail"]["stages"][0]["name"], "progress", "{one}");
+        assert_eq!(one["tokens_detail"]["agents"][0]["name"], "tess sonnet", "{one}");
+        assert_eq!(one["tokens_detail"]["waste"]["rework_rounds"], 0, "{one}");
+        assert!(one["tokens_detail"].get("tokens").is_none(), "{one}");
+    }
+
+    #[tokio::test]
+    async fn a_card_names_the_agents_whose_tokens_are_not_counted() {
+        let state = test_state();
+        for (id, name, provider) in [("nm-gem", "Gemmy", "gemini"), ("nm-cla", "Clarke", "claude")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(id, name, provider, "host", 1, "");
+            def.slug = id.to_string();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+        }
+        let mut ids = Vec::new();
+        for (slug, title) in [("nm-gem", "Gemini's task"), ("nm-cla", "Claude's task")] {
+            let made = act(&state, json!({"action": "create", "title": title, "payload": "do it"})).await.unwrap();
+            let id = made["id"].as_str().unwrap().to_string();
+            let claimed = crate::backend::storage::work_board::WorkEvent { work_id: id.clone(), at: now_ms(), actor: slug.into(), kind: "claimed".into(), ..Default::default() };
+            state.work_store.work_event_add(&claimed).unwrap();
+            ids.push(id);
+        }
+        let gem = task_of(&state, &ids[0]).await;
+        assert_eq!(gem["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{gem}");
+        let claude = task_of(&state, &ids[1]).await;
+        assert!(claude["card"]["tokens"].get("not_measured").is_none(), "{claude}");
+        // The one-task answer says it too.
+        let one = task(&state, &json!({ "id": ids[0] })).await.unwrap();
+        assert_eq!(one["task"]["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{one}");
     }
 
     #[tokio::test]

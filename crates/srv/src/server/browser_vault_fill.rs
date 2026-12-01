@@ -206,6 +206,37 @@ fn reason_given(req: &VaultFillRequest) -> Result<String, Response> {
     vault::history::require_reason(req.reason.as_deref()).map_err(|e| err_response(StatusCode::BAD_REQUEST, e))
 }
 
+/// One fill, as the steps after the field is known see it.
+struct Fill<'a> {
+    state: &'a AppState,
+    block_id: &'a str,
+    agent: &'a str,
+    reason_given: &'a str,
+    target: &'a FillTarget,
+    field: &'a Field,
+    /// Where the use is logged: the site and the field's label.
+    site: String,
+}
+
+impl Fill<'_> {
+    /// Writes the use into the Vault's Activity and the pane's Log, with what became of it.
+    fn record(&self, outcome: &str) {
+        record(self.state, self.block_id, self.target, self.agent, &self.site, outcome, self.reason_given);
+    }
+}
+
+/// What the person's answer, or the standing grant, settled.
+struct Approval {
+    always: bool,
+    went_ahead: bool,
+    /// A value the person typed because no entry exists.
+    typed_answer: Option<UseAnswer>,
+    /// Whether the field looks like what the entry is.
+    fits: bool,
+    /// Whether the person asked to keep a typed value.
+    save: bool,
+}
+
 /// `POST /api/v1/ui/browser/vault_fill`.
 pub(crate) async fn handle_vault_fill(
     State(state): State<AppState>,
@@ -225,31 +256,76 @@ pub(crate) async fn handle_vault_fill(
     if let Some(done) = card::whole_card(&state, caller.as_deref(), &req, &block_id, &agent, &reason_given).await {
         return done;
     }
-    // The entry and part, by name only: nothing here reads the value yet.
+    let target = match find_target(&state, &req, &agent).await {
+        Ok(t) => t,
+        Err(refused) => return refused,
+    };
+    tracing::info!(agent = %agent, block_id = %block_id, entry = %target.id, "[vault] a web form fill was asked for");
+
+    let field = match field_of(&state, &block_id, &req.ref_).await {
+        Ok(f) => f,
+        Err(refused) => return refused,
+    };
+    let fill = Fill { state: &state, block_id: &block_id, agent: &agent, reason_given: &reason_given, target: &target, field: &field, site: format!("{} ({})", field.grant_key(), field.label) };
+    let Approval { always, went_ahead, typed_answer, fits, save } = match approve(&fill, caller.as_deref(), &req.auth).await {
+        Ok(a) => a,
+        Err(refused) => return refused,
+    };
+    if always {
+        let (store, entry, origin, created) = (state.identity_store.clone(), target.id.clone(), field.grant_key(), target.created_at);
+        let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &origin, agentmux_common::time::now_ms(), created)).await;
+    }
+
+    // The value leaves the sealed row only now, for the host's request.
+    let value = match value_to_type(&fill, typed_answer).await {
+        Ok(v) => v,
+        Err(refused) => return refused,
+    };
+    // Kept only if the person asked, and only once the page has taken it.
+    let to_keep = save.then(|| value.clone());
+    let (filled, invalid) = type_into_field(&fill, &req.ref_, value).await;
+    match filled {
+        Ok(data) => {
+            fill.record(if target.typed { "done (typed by the person)" } else { "done" });
+            let (entry_id, saved_note) = keep_or_touch(&fill, to_keep, fits).await;
+            let out = answer_body(&fill, &entry_id, saved_note, &data, invalid, (save, went_ahead));
+            (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
+        }
+        Err((code, e)) => {
+            fill.record("failed");
+            err_response(code, e)
+        }
+    }
+}
+
+/// The entry and part, by name only: nothing here reads the value yet.
+async fn find_target(state: &AppState, req: &VaultFillRequest, agent: &str) -> Result<FillTarget, Response> {
     let store = state.identity_store.clone();
-    let (wanted, kind, label, who) = (req.vault.clone(), req.request_kind.clone(), req.request_label.clone(), agent.clone());
-    let target = match tokio::task::spawn_blocking(move || match (wanted, kind) {
+    let (wanted, kind, label, who) = (req.vault.clone(), req.request_kind.clone(), req.request_label.clone(), agent.to_string());
+    match tokio::task::spawn_blocking(move || match (wanted, kind) {
         (Some(v), None) => vault::fill_target(&store, &v, Some(&who)),
         (None, Some(k)) => vault::request_target(&k, &label.unwrap_or_default()),
         _ => Err("name an entry (vault), or ask for a value (request_value), not both".to_string()),
     })
     .await
     {
-        Ok(Ok(t)) => t,
-        Ok(Err(e)) => return err_response(StatusCode::BAD_REQUEST, e),
-        Err(e) => return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    tracing::info!(agent = %agent, block_id = %block_id, entry = %target.id, "[vault] a web form fill was asked for");
+        Ok(Ok(t)) => Ok(t),
+        Ok(Err(e)) => Err(err_response(StatusCode::BAD_REQUEST, e)),
+        Err(e) => Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
 
-    let field = match proxy_value(&state, "field_info", json!({ "block_id": block_id, "ref": req.ref_ }), HOST_WAIT).await {
-        Ok(v) => match parse_field(&v) {
-            Ok(f) => f,
-            Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
-        },
-        Err((code, e)) => return err_response(code, e),
-    };
-    let site = format!("{} ({})", field.grant_key(), field.label);
+/// What the host says about the field `ref_` of the pane `block_id`.
+async fn field_of(state: &AppState, block_id: &str, ref_: &str) -> Result<Field, Response> {
+    match proxy_value(state, "field_info", json!({ "block_id": block_id, "ref": ref_ }), HOST_WAIT).await {
+        Ok(v) => parse_field(&v).map_err(|e| err_response(StatusCode::BAD_GATEWAY, e)),
+        Err((code, e)) => Err(err_response(code, e)),
+    }
+}
 
+/// Whether the field is refused, filled on a standing grant, or the person is asked, and what they answered.
+async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>, auth: &UiAutomationAuth) -> Result<Approval, Response> {
+    let (state, target, field) = (fill.state, fill.target, fill.field);
     let store = state.identity_store.clone();
     let (entry, origin) = (target.id.clone(), field.grant_key());
     let granted = !target.typed && tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &origin).unwrap_or(false)).await.unwrap_or(false);
@@ -264,61 +340,62 @@ pub(crate) async fn handle_vault_fill(
     }
     match decided {
         Plan::Refuse(why) => {
-            record(&state, &block_id, &target, &agent, &site, "refused", &reason_given);
-            return err_response(StatusCode::BAD_REQUEST, why.to_string());
+            fill.record("refused");
+            return Err(err_response(StatusCode::BAD_REQUEST, why.to_string()));
         }
         Plan::Go => {}
         Plan::Ask { offer_always, reason } => {
-            let request = fill_request(&agent, super::vault_ask::agent_pane(&state, caller.as_deref(), &req.auth), &target, &field, (offer_always, reason), &reason_given);
-            let headline = format!("{agent} wants to fill your {} on {}", target.what, field.origin);
-            let (ended, answer) = super::vault_ask::ask(&state, &block_id, request, ANSWER_WAIT, &headline).await;
+            let request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
+            let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
+            let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {
-                record(&state, &block_id, &target, &agent, &site, ended.outcome(), &reason_given);
+                fill.record(ended.outcome());
                 let code = if ended == Ended::NoAnswer { StatusCode::REQUEST_TIMEOUT } else { StatusCode::FORBIDDEN };
-                return err_response(code, ended.refusal("nothing was typed"));
+                return Err(err_response(code, ended.refusal("nothing was typed")));
             }
             always = ended == Ended::Always;
             went_ahead = ended == Ended::WentAhead;
             typed_answer = answer;
         }
     }
-    if always {
-        let (store, entry, origin, created) = (state.identity_store.clone(), target.id.clone(), field.grant_key(), target.created_at);
-        let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &origin, agentmux_common::time::now_ms(), created)).await;
-    }
-
-    // The value leaves the sealed row only now, for the host's request.
     let save = target.typed && typed_answer.as_ref().is_some_and(|a| a.save);
-    let value = if target.typed {
-        match typed_answer.and_then(|a| a.value).filter(|v| !v.is_empty()) {
-            Some(v) => v,
-            None => return err_response(StatusCode::BAD_REQUEST, "the person didn't type a value: nothing was typed".to_string()),
+    Ok(Approval { always, went_ahead, typed_answer, fits, save })
+}
+
+/// The value to type: what the person typed, or the entry's, read from the sealed row.
+async fn value_to_type(fill: &Fill<'_>, typed_answer: Option<UseAnswer>) -> Result<zeroize::Zeroizing<String>, Response> {
+    let target = fill.target;
+    if target.typed {
+        return match typed_answer.and_then(|a| a.value).filter(|v| !v.is_empty()) {
+            Some(v) => Ok(v),
+            None => Err(err_response(StatusCode::BAD_REQUEST, "the person didn't type a value: nothing was typed".to_string())),
+        };
+    }
+    let store = fill.state.identity_store.clone();
+    let (entry, part, created) = (target.id.clone(), target.part, target.created_at);
+    match tokio::task::spawn_blocking(move || vault::value_for_fill(&store, &entry, created, part)).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => {
+            fill.record("failed");
+            Err(err_response(StatusCode::BAD_REQUEST, e))
         }
-    } else {
-        let store = state.identity_store.clone();
-        let (entry, part, created) = (target.id.clone(), target.part, target.created_at);
-        match tokio::task::spawn_blocking(move || vault::value_for_fill(&store, &entry, created, part)).await {
-            Ok(Ok(v)) => v,
-            Ok(Err(e)) => {
-                record(&state, &block_id, &target, &agent, &site, "failed", &reason_given);
-                return err_response(StatusCode::BAD_REQUEST, e);
-            }
-            Err(e) => {
-                record(&state, &block_id, &target, &agent, &site, "failed", &reason_given);
-                return err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-            }
+        Err(e) => {
+            fill.record("failed");
+            Err(err_response(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
         }
-    };
-    // Kept only if the person asked, and only once the page has taken it.
-    let to_keep = save.then(|| value.clone());
+    }
+}
+
+/// Asks the host to type `value`; returns its answer and whether the page flagged the value as invalid.
+async fn type_into_field(fill: &Fill<'_>, ref_: &str, value: zeroize::Zeroizing<String>) -> (Result<Value, (StatusCode, String)>, bool) {
     let body = json!({
-        "block_id": block_id,
-        "ref": req.ref_,
+        "block_id": fill.block_id,
+        "ref": ref_,
         "text": value.as_str(),
-        "expect_origin": field.origin,
-        "expect_fingerprint": field.fingerprint,
+        "expect_origin": fill.field.origin,
+        "expect_fingerprint": fill.field.fingerprint,
     });
-    let filled = proxy_value(&state, "vault_fill", body, HOST_WAIT).await;
+    let filled = proxy_value(fill.state, "vault_fill", body, HOST_WAIT).await;
     // Whatever the host says, the value isn't in it: an error that quotes it (a
     // parser's, a page's) is cleaned before the agent can see it.
     let filled = filled.map_err(|(code, e)| (code, if value.is_empty() { e } else { e.replace(value.as_str(), "[hidden]") }));
@@ -327,68 +404,72 @@ pub(crate) async fn handle_vault_fill(
     // replacement of the original finds it. The agent is told only that there is one.
     let invalid = filled.as_ref().ok().and_then(|d| d.get("validation").and_then(Value::as_str)).is_some_and(|v| !v.is_empty());
     drop(value);
-    match filled {
-        Ok(data) => {
-            record(&state, &block_id, &target, &agent, &site, if target.typed { "done (typed by the person)" } else { "done" }, &reason_given);
-            let mut entry_id = target.id.clone();
-            let mut saved_note = None;
-            if let Some(kept) = to_keep {
-                let (store, kind, label, part) = (state.identity_store.clone(), target.kind.to_string(), target.label.clone(), target.part);
-                let (origin, fit) = (field.grant_key(), fits);
-                let made = tokio::task::spawn_blocking(move || {
-                    let parts = vault::seal::Parts([(part.to_string(), kept.to_string())].into());
-                    let id = vault::create(&store, vault::NewEntry { kind, label, fields: Default::default(), tags: vec![], parts })?;
-                    if fit {
-                        let created = store.vault_get(&id).map_err(|e| e.to_string())?.map(|r| r.created_at).unwrap_or(0);
-                        store.vault_grant_add(&id, &origin, agentmux_common::time::now_ms(), created).map_err(|e| e.to_string())?;
-                    }
-                    Ok::<String, String>(id)
-                })
-                .await;
-                match made {
-                    Ok(Ok(id)) => {
-                        entry_id = id;
-                        super::vault_handlers::publish(&state);
-                    }
-                    Ok(Err(e)) => saved_note = Some(format!("it was typed in but couldn't be kept in the Vault: {e}")),
-                    Err(e) => saved_note = Some(format!("it was typed in but couldn't be kept in the Vault: {e}")),
-                }
-            } else if !target.id.is_empty() {
-                let (store, entry) = (state.identity_store.clone(), target.id.clone());
-                let _ = tokio::task::spawn_blocking(move || store.vault_touch(&entry, agentmux_common::time::now_ms())).await;
+    (filled, invalid)
+}
+
+/// After the page took the value: keep a typed one in the Vault if the person asked (the new entry's id, or a note
+/// saying why not), or mark the entry used.
+async fn keep_or_touch(fill: &Fill<'_>, to_keep: Option<zeroize::Zeroizing<String>>, fits: bool) -> (String, Option<String>) {
+    let (state, target, field) = (fill.state, fill.target, fill.field);
+    let mut entry_id = target.id.clone();
+    let mut saved_note = None;
+    if let Some(kept) = to_keep {
+        let (store, kind, label, part) = (state.identity_store.clone(), target.kind.to_string(), target.label.clone(), target.part);
+        let origin = field.grant_key();
+        let made = tokio::task::spawn_blocking(move || {
+            let parts = vault::seal::Parts([(part.to_string(), kept.to_string())].into());
+            let id = vault::create(&store, vault::NewEntry { kind, label, fields: Default::default(), tags: vec![], parts })?;
+            if fits {
+                let created = store.vault_get(&id).map_err(|e| e.to_string())?.map(|r| r.created_at).unwrap_or(0);
+                store.vault_grant_add(&id, &origin, agentmux_common::time::now_ms(), created).map_err(|e| e.to_string())?;
             }
-            let mut out = json!({
-                "filled_from_vault": entry_id,
-                "part": target.part,
-                "value": "[secret: hidden]",
-                "site": field.origin,
-                "field": field.label,
-            });
-            if let Some(o) = out.as_object_mut() {
-                if invalid {
-                    o.insert("validation".into(), json!("the page flagged the value as invalid (its message isn't shown, since a page can put the value in it)"));
-                }
-                if data.get("changed_by_page").and_then(Value::as_bool) == Some(true) {
-                    o.insert("note".into(), json!("the page shortened or reformatted the value"));
-                }
-                if target.typed {
-                    o.insert("typed_by_the_person".into(), json!(true));
-                    o.insert("kept_in_vault".into(), json!(save && saved_note.is_none()));
-                }
-                if let Some(n) = saved_note {
-                    o.insert("kept_note".into(), json!(n));
-                }
-                if went_ahead {
-                    o.insert("approval".into(), json!(uses::WENT_AHEAD));
-                }
+            Ok::<String, String>(id)
+        })
+        .await;
+        match made {
+            Ok(Ok(id)) => {
+                entry_id = id;
+                super::vault_handlers::publish(state);
             }
-            (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
+            Ok(Err(e)) => saved_note = Some(format!("it was typed in but couldn't be kept in the Vault: {e}")),
+            Err(e) => saved_note = Some(format!("it was typed in but couldn't be kept in the Vault: {e}")),
         }
-        Err((code, e)) => {
-            record(&state, &block_id, &target, &agent, &site, "failed", &reason_given);
-            err_response(code, e)
+    } else if !target.id.is_empty() {
+        let (store, entry) = (state.identity_store.clone(), target.id.clone());
+        let _ = tokio::task::spawn_blocking(move || store.vault_touch(&entry, agentmux_common::time::now_ms())).await;
+    }
+    (entry_id, saved_note)
+}
+
+/// What the agent is told: that the field was filled, never with what.
+fn answer_body(fill: &Fill<'_>, entry_id: &str, saved_note: Option<String>, data: &Value, invalid: bool, (save, went_ahead): (bool, bool)) -> Value {
+    let (target, field) = (fill.target, fill.field);
+    let mut out = json!({
+        "filled_from_vault": entry_id,
+        "part": target.part,
+        "value": "[secret: hidden]",
+        "site": field.origin,
+        "field": field.label,
+    });
+    if let Some(o) = out.as_object_mut() {
+        if invalid {
+            o.insert("validation".into(), json!("the page flagged the value as invalid (its message isn't shown, since a page can put the value in it)"));
+        }
+        if data.get("changed_by_page").and_then(Value::as_bool) == Some(true) {
+            o.insert("note".into(), json!("the page shortened or reformatted the value"));
+        }
+        if target.typed {
+            o.insert("typed_by_the_person".into(), json!(true));
+            o.insert("kept_in_vault".into(), json!(save && saved_note.is_none()));
+        }
+        if let Some(n) = saved_note {
+            o.insert("kept_note".into(), json!(n));
+        }
+        if went_ahead {
+            o.insert("approval".into(), json!(uses::WENT_AHEAD));
         }
     }
+    out
 }
 
 mod card;

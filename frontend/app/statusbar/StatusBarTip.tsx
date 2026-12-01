@@ -24,6 +24,7 @@
  * Mount exactly once (in `StatusBar.tsx`).
  */
 
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { createSignal, onCleanup, Show, type JSX } from "solid-js";
 import "./StatusBarTip.scss";
@@ -76,7 +77,7 @@ export const StatusBarTip = (): JSX.Element => {
 
     const onMouseOver = (e: MouseEvent) => {
         const el = findTipEl(e.target);
-        if (el && el !== activeEl()) setActiveEl(el);
+        if (el && el !== activeEl() && hoverPanelMayOpen()) setActiveEl(el);
     };
     const onMouseOut = (e: MouseEvent) => {
         const el = findTipEl(e.target);
@@ -98,12 +99,15 @@ export const StatusBarTip = (): JSX.Element => {
     // onto a status-bar control shows its tip too, not just hover.
     const onFocusIn = (e: FocusEvent) => {
         const el = findTipEl(e.target);
-        if (el && el.matches(":focus-visible")) setActiveEl(el);
+        if (el && el.matches(":focus-visible") && hoverPanelMayOpen()) setActiveEl(el);
     };
     const onFocusOut = (e: FocusEvent) => {
         const el = findTipEl(e.target);
         if (el && el === activeEl()) setActiveEl(null);
     };
+
+    // A pane or a tab is dragged (drag-session.ts): the balloon goes now (a drag delivers no mouseout).
+    onCleanup(onHoverPanelsBlocked(() => setActiveEl(null)));
 
     document.addEventListener("mouseover", onMouseOver);
     document.addEventListener("mouseout", onMouseOut);

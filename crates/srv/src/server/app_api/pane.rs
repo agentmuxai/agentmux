@@ -97,17 +97,8 @@ pub(super) async fn open_pane_floating(
     source_tab_id: String,
     meta: MetaMapType,
 ) -> Result<PaneOpenResult, String> {
-    use agentmux_common::ipc::{Command, Event};
     let view = cmd.view.clone();
-
-    // An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made.
-    let open_already = match cmd.opener.as_deref() {
-        Some(agent) => super::floater_place::live_floaters(state, agent).await,
-        None => Vec::new(),
-    };
-    if open_already.len() >= super::floater_place::MAX_FLOATERS {
-        return Err(super::floater_place::limit_text(&open_already));
-    }
+    let open_already = floaters_under_the_cap(state, cmd).await?;
 
     // Source workspace from the reducer's canonical tab→workspace map.
     let source_ws_id = {
@@ -118,65 +109,8 @@ pub(super) async fn open_pane_floating(
             .ok_or_else(|| format!("pane.open: floating: tab {source_tab_id} not in reducer state"))?
     };
 
-    // Create the block through the reducer (NOT wcore-direct) so it lands in
-    // `state.blocks` — the `tear_off_block` saga's pre-condition checks the
-    // reducer-canonical block map. The `BlockCreated` event also carries the
-    // meta, which `persist_subscriber::apply_block_created` writes into the
-    // mstore Block so the editor renders with its file + tree state. We skip
-    // layout placement, so the block never renders docked before the saga
-    // moves it into the floating workspace (no flash).
-    let meta_val = serde_json::to_value(&meta)
-        .map_err(|e| format!("pane.open: floating: meta serialize: {e}"))?;
-    let create_events = crate::server::service::dispatch_to_reducer(
-        state,
-        Command::CreateBlock {
-            tab_id: source_tab_id.clone(),
-            meta: meta_val,
-        },
-    )
-    .await;
-    if let Some(msg) = create_events.iter().find_map(|e| match e {
-        Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("pane.open: floating: CreateBlock: {msg}"));
-    }
-    let block_id = create_events
-        .iter()
-        .find_map(|e| match e {
-            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| "pane.open: floating: CreateBlock emitted no BlockCreated".to_string())?;
-    for ev in &create_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, mstore) {
-            tracing::warn!("pane.open: floating: CreateBlock mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &create_events);
-
-    // Tear the block off into a fresh floating workspace + tab (reuses the
-    // exact saga the drag tear-off uses: CreateWorkspace → CreateTab → MoveBlock).
-    let saga_val = crate::sagas::tear_off_block::run(
-        state,
-        block_id.clone(),
-        source_tab_id.clone(),
-        source_ws_id.clone(),
-    )
-    .await?;
-    let new_ws_id = saga_val
-        .get("new_workspace_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    let new_tab_id = saga_val
-        .get("new_tab_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or_default()
-        .to_string();
-    if new_ws_id.is_empty() || new_tab_id.is_empty() {
-        return Err("pane.open: floating: tear_off_block returned empty ids".to_string());
-    }
+    let block_id = create_floater_block(state, &source_tab_id, &meta).await?;
+    let (new_ws_id, new_tab_id) = tear_off_into_floater(state, &block_id, &source_tab_id, &source_ws_id).await?;
 
     // Make the moved block the new tab's single root node so it renders.
     if let Err(e) =
@@ -187,58 +121,63 @@ pub(super) async fn open_pane_floating(
             "pane.open: floating: layout setup failed: {e} (block moved but layout malformed)"
         );
     }
-
-    // Broadcast the new workspace + layout + tab + block so any frontend syncs
-    // its MuxObj cache (mirrors the docked path + the tear-off DnD handler).
-    {
-        let mut updates: Vec<obj::MuxObjUpdate> = Vec::new();
-        if let Ok(ws) = mstore.must_get::<Workspace>(&new_ws_id) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "workspace".into(),
-                oid: new_ws_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&ws)),
-            });
-        }
-        if let Ok(t) = mstore.must_get::<Tab>(&new_tab_id) {
-            if let Ok(layout) = mstore.must_get::<obj::LayoutState>(&t.layoutstate) {
-                updates.push(obj::MuxObjUpdate {
-                    updatetype: "update".into(),
-                    otype: "layout".into(),
-                    oid: t.layoutstate.clone(),
-                    obj: Some(obj::mux_obj_to_value(&layout)),
-                });
-            }
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "tab".into(),
-                oid: new_tab_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&t)),
-            });
-        }
-        if let Ok(b) = mstore.must_get::<Block>(&block_id) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "block".into(),
-                oid: block_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&b)),
-            });
-        }
-        // One batched frame so the renderer applies all of them in a single
-        // reactive flush — see EventBus::broadcast_mux_obj_updates.
-        event_bus.broadcast_mux_obj_updates(&updates);
-    }
+    super::open_updates::broadcast_new_floater(mstore, event_bus, &new_ws_id, &new_tab_id, &block_id);
 
     // Ask the source window's frontend to open the floating OS window — scoped
     // to that window (mirrors the window-scoped `userinput` event) so exactly
     // one window acts. The frontend handler calls the host
     // `open_floating_pane_window` command.
     if let Some(agent) = cmd.opener.as_deref() {
-        crate::server::pane_openers::record(&block_id, agent, true);
+        crate::server::browser_sessions::note_opened(state, &block_id, agent, cmd);
     }
     let mut result = PaneOpenResult::docked(block_id.clone(), new_tab_id, view, true);
     announce_floater(state, &source_ws_id, &new_ws_id, cmd, &mut result, open_already.len()).await;
     Ok(result)
+}
+
+/// An agent has at most `MAX_FLOATERS` floating panes open: checked before anything is made. Returns the ones
+/// it has open now.
+async fn floaters_under_the_cap(state: &AppState, cmd: &CommandPaneOpenData) -> Result<Vec<String>, String> {
+    let open_already = match cmd.opener.as_deref() {
+        Some(agent) => super::floater_place::live_floaters(state, agent).await,
+        None => Vec::new(),
+    };
+    if open_already.len() >= super::floater_place::MAX_FLOATERS {
+        return Err(super::floater_place::limit_text(&open_already));
+    }
+    Ok(open_already)
+}
+
+/// Create the block through the reducer (NOT wcore-direct) so it lands in
+/// `state.blocks` — the `tear_off_block` saga's pre-condition checks the
+/// reducer-canonical block map. The `BlockCreated` event also carries the
+/// meta, which `persist_subscriber::apply_block_created` writes into the
+/// mstore Block so the editor renders with its file + tree state. We skip
+/// layout placement, so the block never renders docked before the saga
+/// moves it into the floating workspace (no flash).
+async fn create_floater_block(state: &AppState, source_tab_id: &str, meta: &MetaMapType) -> Result<String, String> {
+    let meta_val = serde_json::to_value(meta)
+        .map_err(|e| format!("pane.open: floating: meta serialize: {e}"))?;
+    crate::server::service::create_block_in_tab(state, source_tab_id, meta_val, "pane.open: floating").await
+}
+
+/// Tear the block off into a fresh floating workspace + tab (reuses the
+/// exact saga the drag tear-off uses: CreateWorkspace → CreateTab → MoveBlock).
+/// Returns the new workspace's and tab's ids.
+async fn tear_off_into_floater(state: &AppState, block_id: &str, source_tab_id: &str, source_ws_id: &str) -> Result<(String, String), String> {
+    let saga_val = crate::sagas::tear_off_block::run(
+        state,
+        block_id.to_string(),
+        source_tab_id.to_string(),
+        source_ws_id.to_string(),
+    )
+    .await?;
+    let id_of = |key: &str| saga_val.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let (new_ws_id, new_tab_id) = (id_of("new_workspace_id"), id_of("new_tab_id"));
+    if new_ws_id.is_empty() || new_tab_id.is_empty() {
+        return Err("pane.open: floating: tear_off_block returned empty ids".to_string());
+    }
+    Ok((new_ws_id, new_tab_id))
 }
 
 /// Tell the source window to open the floater. For an agent's open the event carries what it asked for, and
@@ -573,6 +512,8 @@ pub(super) async fn maybe_reuse_editor_pane(
     // A named Editor is in its own tab; otherwise the caller's tab is searched.
     let Some(tab_of) = target_block_id.or(caller_block_id) else { return Ok(None) };
     let tab_id = match super::resolve_tab_id_for_block(mstore, tab_of) {
+        // A pinned caller sees the tab that is showing: the Editor to reuse is in that tab, not in the pin shelf.
+        Ok(id) if target_block_id.is_none() => crate::server::service::pin_shelf::showing_tab(mstore, &id),
         Ok(id) => id,
         Err(_) if target_block_id.is_some() => {
             return Err(format!("INVALID_ARG: {tab_of} is not a pane in any tab; target_id takes a block_id from layout"))
@@ -949,17 +890,9 @@ pub(crate) async fn close_pane_as(
 mod close_pane_tests {
     use super::*;
     use axum::response::IntoResponse;
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::api_types::{ClosePaneRequest, UiAutomationAuth};
     use agentmux_common::ipc::{Command, Event};
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &evs {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        evs
-    }
 
     /// Seed a workspace + tab + block, same shape as
     /// `sagas::delete_block::tests::seed` — duplicated rather than shared
@@ -1344,6 +1277,7 @@ async fn open_checked(state: &AppState, mut cmd: CommandPaneOpenData) -> Result<
         cmd.split_reference_block_id.as_deref(),
         cmd.origin_tab_id.as_deref(),
     )?;
+    let tab_id = super::pane_open_tab::leave_pinned_anchors(&mstore, &mut cmd, tab_id);
 
     // A management pane the window already has is returned, not opened again.
     if bring_back {

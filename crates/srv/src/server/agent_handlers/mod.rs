@@ -19,7 +19,7 @@ mod template_image;
 mod fork_history;
 pub(crate) mod fork_slugs;
 // Builds a fork's and a worker's definition ("Fork, spawn and worker" above).
-pub(crate) use template::copy_definition;
+pub(crate) use template::{copy_definition, name_available};
 pub(crate) use template_create::create_from_template;
 // The image a created container agent runs in (`Agents create` checks the same choices as the picker).
 pub(crate) use template_image::chosen_container_image;
@@ -29,6 +29,8 @@ mod build_slot;
 mod identity;
 #[cfg(test)]
 mod identity_register_tests;
+#[cfg(test)]
+mod template_create_tests;
 mod identity_delete;
 pub(crate) use identity_delete::delete_identity_account;
 mod endpoint;
@@ -83,6 +85,7 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::sensitive_window::register(engine, state);
     crate::sagas::agent_notice::register(engine, state);
     crate::sagas::pane_confirm::register(engine);
+    crate::server::browser_sessions::register(engine, state);
     crate::sagas::deeplink_open::register(engine);
     crate::sagas::capture_mask::register(engine);
     crate::sagas::sensitive_runners::register_all();
@@ -373,6 +376,7 @@ mod recent_sessions_tests {
             app_path: String::new(),
             mstore: mstore.clone(),
             shared_store: None,
+            move_staging: None,
             id_store: mstore.clone(),
             identity_store: mstore.clone(),
             work_store: mstore.clone(),
@@ -456,36 +460,9 @@ mod recent_sessions_tests {
         // db_agents fold semantics require the seed shape to avoid
         // the collision.
         let def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-claude".to_string(),
             slug: "claude-code".to_string(),
-            name: "Claude Code".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-claude", "Claude Code", "claude", "host", 0, "")
         };
         let mut def_mut = def.clone();
         mstore.agent_def_insert(&mut def_mut).unwrap();
@@ -735,6 +712,7 @@ mod recent_sessions_tests {
             app_path: String::new(),
             mstore: mstore.clone(),
             shared_store: None,
+            move_staging: None,
             id_store: mstore.clone(),
             identity_store: mstore.clone(),
             work_store: mstore.clone(),
@@ -806,70 +784,17 @@ mod recent_sessions_tests {
 
         // One seeded template + one already-user-owned definition.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-claude".to_string(),
             slug: String::new(),
-            name: "Claude Code".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
             description: "Anthropic's coding agent".to_string(),
-            working_directory: String::new(),
-            shell: String::new(),
             provider_flags: "--model haiku".to_string(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1_700_000_000_000,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1_700_000_000_000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-claude", "Claude Code", "claude", "host", 1_700_000_000_000, "")
         };
         mstore.agent_def_insert(&mut tpl).unwrap();
 
         let mut user_a = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "user-a".to_string(),
             slug: String::new(),
-            name: "Maks".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1_700_000_001_000,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1_700_000_001_000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("user-a", "Maks", "claude", "host", 1_700_000_001_000, "")
         };
         mstore.agent_def_insert(&mut user_a).unwrap();
 

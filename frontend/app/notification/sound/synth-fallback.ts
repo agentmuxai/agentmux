@@ -61,6 +61,17 @@ export function synthParamsFor(category: SoundCategory): SynthParams {
     }
 }
 
+/**
+ * What one synth tone puts on the bus, for the voice gate (sound-limiter.ts): how long it sounds (the onset of its last
+ * note, the decay, and a margin) and the sum of its notes' peaks. The two notes of a two-note tone overlap, so the sum
+ * is what the bus can carry while both sound.
+ */
+export function synthLoad(category: SoundCategory): { lengthMs: number; peak: number } {
+    const p = synthParamsFor(category);
+    const lastOnsetS = p.second ? p.second.delayMs / 1000 : 0;
+    return { lengthMs: (lastOnsetS + SYNTH_DECAY_END_S + 0.1) * 1000, peak: p.peak * (p.second ? 2 : 1) };
+}
+
 function playTone(
     ctx: AudioContext,
     out: AudioNode,

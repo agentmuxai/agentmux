@@ -703,7 +703,7 @@ async fn the_sign_in_page_and_its_files_carry_the_policy_and_cannot_be_framed() 
     let no_code = js.find("if (!code) {").expect("a visit with no code is handled apart");
     let no_code_end = js[no_code..].find("return;").unwrap() + no_code;
     let block = &js[no_code..no_code_end];
-    assert!(block.contains("not signed in") && block.contains("agentmux open") && !block.contains("fail()") && !block.contains("not accepted"), "{block}");
+    assert!(block.contains("not open to AgentMux") && block.contains("agentmux open") && !block.contains("fail()") && !block.contains("not accepted"), "{block}");
     assert_eq!(js.matches("not accepted").count(), 1, "one refusal text, for every failed attempt");
     // A new code in the fragment of the same tab (a hash-only navigation) starts a new attempt and ends the last: the refusal of an old
     // attempt is never shown over the new one.

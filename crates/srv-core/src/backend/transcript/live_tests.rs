@@ -263,3 +263,192 @@ fn a_write_without_an_agent_stream_is_not_split() {
     assert!(fs.read_file("term-1", LIVE_FILE).unwrap().is_none());
     assert!(String::from_utf8(fs.read_file("term-1", "output").unwrap().unwrap()).unwrap().contains("stream_event"));
 }
+
+/// Make every write to the store fail (not as damage: a refusal that goes away), and let them through again.
+fn refuse_writes(fs: &FileStore, refuse: bool) {
+    let on = if refuse { "ON" } else { "OFF" };
+    fs.conn().lock().unwrap().execute_batch(&format!("PRAGMA query_only={on};")).unwrap();
+}
+
+#[test]
+fn a_fragment_is_kept_once_while_the_shared_store_takes_it() {
+    let e = env("blk-fb-1");
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "one copy")] {
+        e.write(None, &[l]);
+    }
+    assert!(e.live().contains("one copy"));
+    assert!(e.text(&e.fs, "blk-fb-1", LIVE_FILE).is_none(), "a defined agent's fragment is not also written to the block's own copy");
+}
+
+#[test]
+fn a_fragment_the_shared_store_refused_is_kept_in_the_blocks_own_live_file_and_recovered_after_a_kill() {
+    let e = env("blk-fb-2");
+    e.write(None, &[user("go")]);
+    refuse_writes(&e.gfs, true);
+    for l in [start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "streamed while the store refused")] {
+        e.write(None, &[l]);
+    }
+    assert!(e.live().is_empty(), "the shared store took nothing");
+    assert!(e.text(&e.fs, "blk-fb-2", LIVE_FILE).unwrap_or_default().contains("streamed while the store refused"), "the block's own copy has it");
+
+    // The process is killed; the next one finds the shared store working again.
+    forget("blk-fb-2");
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("streamed while the store refused"), "recovered into the shared transcript: {out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant", "system"]);
+    assert!(e.text(&e.fs, "blk-fb-2", LIVE_FILE).is_none(), "the block's live file is emptied once recovered");
+}
+
+#[test]
+fn a_line_the_shared_store_refused_reaches_it_before_the_next_one_so_the_transcript_is_not_split() {
+    let e = env("blk-fb-3");
+    e.write(None, &[user("first")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("second")]);
+    e.write(None, &[user("third")]);
+    assert!(!e.output().contains("second"), "nothing reached the shared store yet");
+    let own = e.text(&e.fs, "blk-fb-3", "output").unwrap_or_default();
+    assert!(own.contains("second") && own.contains("third"), "the block's copy holds what the shared store refused: {own}");
+
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("fourth")]);
+    let out = e.output();
+    let at = |w: &str| out.find(w).unwrap_or_else(|| panic!("{w} is missing from the shared transcript: {out}"));
+    assert!(at("first") < at("second") && at("second") < at("third") && at("third") < at("fourth"), "in order: {out}");
+    assert_eq!(out.matches("second").count(), 1, "each line once: {out}");
+
+    // Caught up: the next line goes straight through and nothing is sent twice.
+    e.write(None, &[user("fifth")]);
+    assert_eq!(e.output().matches("second").count(), 1);
+    assert!(e.output().contains("fifth"));
+}
+
+#[test]
+fn a_line_still_refused_after_a_catch_up_stays_held_and_arrives_in_order() {
+    let e = env("blk-fb-4");
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("a")]);
+    e.write(None, &[user("b")]);
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("c")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("d")]);
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[user("e")]);
+    let out = e.output();
+    let order: Vec<usize> = ["\"a\"", "\"b\"", "\"c\"", "\"d\"", "\"e\""].iter().map(|w| out.find(w).unwrap_or_else(|| panic!("{w} missing: {out}"))).collect();
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "in order: {out}");
+    assert_eq!(out.lines().count(), 5, "each line once: {out}");
+}
+
+#[test]
+fn lines_held_for_a_zone_go_to_it_before_its_archive_and_never_into_the_next_conversation() {
+    let e = env("blk-fb-5");
+    e.write(None, &[user("first")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[user("refused")]);
+    refuse_writes(&e.gfs, false);
+    assert!(!e.output().contains("refused"));
+
+    // The conversation is archived before another append: what was held belongs to it.
+    assert!(settle(&e.gfs, ZONE));
+    assert_eq!(e.output().matches("refused").count(), 1, "the archive has the line: {}", e.output());
+    // The next conversation starts empty, and its first append does not bring the old line again.
+    e.gfs.delete_file(ZONE, "output").unwrap();
+    e.write(None, &[user("fresh")]);
+    let out = e.output();
+    assert!(out.contains("fresh") && !out.contains("refused") && !out.contains("first"), "{out}");
+}
+
+#[test]
+fn fragments_the_shared_store_refused_are_sent_to_it_ahead_of_the_next_ones_and_the_own_file_is_emptied() {
+    let e = env("blk-fb-6");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" }))]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "early ")]);
+    assert!(e.text(&e.fs, "blk-fb-6", LIVE_FILE).unwrap_or_default().contains("early "));
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[text_delta(0, "late")]);
+    let live = e.live();
+    assert!(live.find("early ").unwrap_or(usize::MAX) < live.find("late").unwrap_or(0), "in order in the shared live file: {live}");
+    assert!(e.text(&e.fs, "blk-fb-6", LIVE_FILE).is_none(), "the block's own file is emptied once the shared one has them");
+
+    // A kill now loses nothing: the shared live file alone holds the whole reply.
+    forget("blk-fb-6");
+    e.write(None, &[init()]);
+    assert!(e.output().contains("early late"), "{}", e.output());
+}
+
+#[test]
+fn fragments_kept_only_in_the_blocks_file_are_added_to_the_ones_the_shared_file_has_when_the_process_is_killed() {
+    let e = env("blk-fb-7");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "first part, ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "second part")]);
+    forget("blk-fb-7"); // killed during the outage
+    refuse_writes(&e.gfs, false);
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("first part, second part"), "both parts, in order, in one reply: {out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant", "system"]);
+    assert!(e.text(&e.fs, "blk-fb-7", LIVE_FILE).is_none() && e.live().is_empty());
+}
+
+#[test]
+fn an_archive_keeps_the_fragments_of_an_unfinished_reply_the_shared_store_refused() {
+    let e = env("blk-fb-8");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "kept ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "refused part")]);
+    refuse_writes(&e.gfs, false);
+    assert!(e.live().contains("kept ") && !e.live().contains("refused part"), "the shared live file lacks the refused part: {}", e.live());
+
+    // The conversation is archived before another fragment arrives: the interrupted reply is whole.
+    assert!(settle(&e.gfs, ZONE));
+    let out = e.output();
+    assert!(out.contains("kept refused part"), "{out}");
+    assert_eq!(kinds(&out), vec!["user", "assistant"]);
+    assert_eq!(e.live(), "");
+    assert!(e.text(&e.fs, "blk-fb-8", LIVE_FILE).is_none(), "the block's own live file is gone");
+}
+
+#[test]
+fn a_quick_launch_streams_block_copy_that_lacks_the_end_is_a_prefix_not_more_fragments() {
+    // Both copies are written the same; the block's store refuses a later fragment while the shared one takes it.
+    let (fs, gfs) = (Arc::new(FileStore::open_in_memory().unwrap()), Arc::new(FileStore::open_in_memory().unwrap()));
+    let (block_id, zone) = ("blk-ql-1", "agent:claude:current");
+    let w = |l: String| append_transcript(None, block_id, format!("{l}\n").as_bytes(), Some(&fs), Some((&gfs, zone)), true, None);
+    for l in [user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "early ")] {
+        w(l);
+    }
+    refuse_writes(&fs, true);
+    w(text_delta(0, "later text"));
+    refuse_writes(&fs, false);
+    let shared_live = String::from_utf8(gfs.read_file(zone, LIVE_FILE).unwrap().unwrap()).unwrap();
+    assert!(shared_live.contains("early ") && shared_live.contains("later text"), "{shared_live}");
+
+    forget(block_id);
+    w(init());
+    let out = String::from_utf8(gfs.read_file(zone, "output").unwrap().unwrap()).unwrap();
+    assert!(out.contains("early later text"), "the later text is kept: {out}");
+    assert_eq!(out.matches("early").count(), 1, "the prefix is not replayed over it: {out}");
+}
+
+#[test]
+fn a_kill_between_the_catch_up_and_the_deletion_does_not_replay_the_held_fragments() {
+    let e = env("blk-fb-9");
+    e.write(None, &[user("go"), start("m1"), block(0, json!({ "type": "text", "text": "" })), text_delta(0, "early ")]);
+    refuse_writes(&e.gfs, true);
+    e.write(None, &[text_delta(0, "held part")]);
+    refuse_writes(&e.gfs, false);
+    // The catch-up appended the held fragments to the shared live file, and the process died before the block's own file was deleted.
+    let own = e.fs.read_file("blk-fb-9", LIVE_FILE).unwrap().expect("the block's own live file holds the refused fragment");
+    e.gfs.append_data(ZONE, LIVE_FILE, &own).unwrap();
+    forget("blk-fb-9");
+    e.write(None, &[init()]);
+    let out = e.output();
+    assert!(out.contains("early held part"), "{out}");
+    assert_eq!(out.matches("held part").count(), 1, "each fragment once: {out}");
+}

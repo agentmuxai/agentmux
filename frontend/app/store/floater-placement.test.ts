@@ -8,7 +8,7 @@ import type { FloaterPlace } from "@/types/rpc/FloaterPlace";
 const area: Rect = { x: 0, y: 40, width: 1920, height: 1040 };
 const anchor: Rect = { x: 200, y: 100, width: 1400, height: 800 };
 const fallback = { width: 700, height: 480 };
-const ask = (p: Partial<FloaterPlace> = {}): FloaterPlace => ({ request_id: "r", cascade: 0, activate: false, ...p });
+const ask = (p: Partial<FloaterPlace> = {}): FloaterPlace => ({ request_id: "r", cascade: 0, activate: false, background: false, ...p });
 const at = (p: Partial<FloaterPlace> = {}, a: Rect = area) => resolveFloaterRect(ask(p), { area: a, fallback, anchor });
 
 describe("the place a named spot gives", () => {

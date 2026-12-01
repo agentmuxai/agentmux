@@ -107,7 +107,7 @@ describe("CLI pin consistency across registries", () => {
     // (docs/specs/SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md §5.1 #4).
     // Every provider srv defines, found from the source rather than listed by
     // hand, so a new provider can't be missed (ReAgent P1 on #4029: an earlier
-    // hand-written list skipped pi, muxcode, copilot and antigravity).
+    // hand-written list skipped pi, muxcode and copilot).
     const argRegistries: Array<[keyof typeof PROVIDERS & string, string]> = [
         ...srvSource.matchAll(/static ([A-Z_]+): ProviderConfig = ProviderConfig \{\n\s+id: "([^"]+)"/g),
     ].map((m) => [m[2] as keyof typeof PROVIDERS & string, m[1]]);

@@ -21,12 +21,7 @@ pub(super) fn handle_create_workspace(state: &mut State, workspace_id: String, n
     }
     state.workspaces.insert(
         workspace_id.clone(),
-        WorkspaceRecord {
-            workspace_id: workspace_id.clone(),
-            name: name.clone(),
-            tab_ids: Vec::new(),
-            active_tab_id: None,
-        },
+        WorkspaceRecord::new(workspace_id.clone(), name.clone()),
     );
     let v = state.bump_version();
     vec![Event::WorkspaceCreated {
@@ -65,7 +60,8 @@ pub(super) fn handle_delete_workspace(
     // live/loaded in a window (issue #2218, B.4) — same rationale as
     // TabDeleted's `block_ids` (reducer/tab.rs::handle_delete_tab).
     let mut cascaded_block_ids: Vec<String> = Vec::new();
-    for tab_id in &removed.tab_ids {
+    // The pin shelf goes with the workspace, and its blocks with it.
+    for tab_id in removed.all_tab_ids() {
         if let Some(tab) = state.tabs.remove(tab_id) {
             cascaded_block_ids.extend(tab.block_ids.iter().cloned());
             for block_id in &tab.block_ids {

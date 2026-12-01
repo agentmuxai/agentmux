@@ -4,12 +4,12 @@
 // A Toolchain pane's instance, loaded with the first one (toolchain.tsx).
 
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { ToolchainView } from "./toolchain-view";
 
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     return {
-        component: () => <ToolchainView zoom={() => readZoom(ctx.meta())} />,
+        component: () => <ToolchainView zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
         liveTitle: () => ({ text: "Toolchain" }),
     };
 }

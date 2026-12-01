@@ -102,8 +102,8 @@ pub(super) async fn dock(state: &AppState, agent: &str, req: &PanePlaceRequest) 
         return refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: dock takes no size or place: it takes split (right, left, down, up) to say which side of your pane, or nothing");
     }
     let target = req.target_id.as_str();
-    if !super::pane_openers::opened_by(target, agent) {
-        return refuse(StatusCode::FORBIDDEN, super::pane_place::NOT_YOURS);
+    if let Some((status, text)) = super::pane_place::placement_refusal(agent, target) {
+        return refuse(status, text);
     }
     if !super::pane_openers::is_floating(target) {
         return refuse(StatusCode::CONFLICT, format!("NOT_FLOATING: {target} is already docked in a tab"));
@@ -161,8 +161,8 @@ pub(crate) async fn float_pane(
         ..Default::default()
     };
     floater_place::check(&cmd).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    if !super::pane_openers::opened_by(target, agent) {
-        return Err((StatusCode::FORBIDDEN, super::pane_place::NOT_YOURS.to_string()));
+    if let Some(refusal) = super::pane_place::placement_refusal(agent, target) {
+        return Err(refusal);
     }
     if super::pane_openers::is_floating(target) {
         return Err((StatusCode::CONFLICT, format!("NOT_DOCKED: {target} is already a floating window: use resize, move or place")));

@@ -12,8 +12,9 @@ vi.mock("@floating-ui/dom", () => ({
     shift: vi.fn(() => ({})),
 }));
 
-import { computePosition, type VirtualElement } from "@floating-ui/dom";
+import { autoUpdate, computePosition, type VirtualElement } from "@floating-ui/dom";
 import { giveTitleBack, initTitleTooltips, takeTitle, tipTarget } from "./title-tooltip";
+import { beginDrag, endDrag } from "@/app/drag/drag-session";
 import { claimOpen, forgetOpen, isWarm, resetTooltipTiming } from "./tooltip-timing";
 
 let stop: () => void;
@@ -343,11 +344,41 @@ describe("an instant tip (tip(text, { instant: true }))", () => {
     it("shows when the keyboard focuses the element, and goes when focus leaves", async () => {
         const el = add(INSTANT);
         keyboardFocus(el, true);
-        await settle(0);
+        await settle(20);
         expect(panel()!.textContent).toBe("Folds it");
         expect(body().style.opacity).toBe("1");
         el.dispatchEvent(new Event("focusout", { bubbles: true }));
         expect(panel()).toBeNull();
+    });
+
+    it("keyboard focus measures nothing in its own task: the first placement waits for the next frame", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        vi.mocked(computePosition).mockClear();
+        keyboardFocus(el, true);
+        expect(panel()).not.toBeNull();
+        expect(vi.mocked(autoUpdate)).not.toHaveBeenCalled();
+        expect(vi.mocked(computePosition)).not.toHaveBeenCalled();
+        await settle(20);
+        expect(vi.mocked(autoUpdate)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(computePosition)).toHaveBeenCalled();
+    });
+
+    it("focus that leaves before the frame cancels the placement", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        keyboardFocus(el, true);
+        el.dispatchEvent(new Event("focusout", { bubbles: true }));
+        await settle(20);
+        expect(vi.mocked(autoUpdate)).not.toHaveBeenCalled();
+        expect(panel()).toBeNull();
+    });
+
+    it("a pointer opening still places in its own task", async () => {
+        const el = add(INSTANT);
+        vi.mocked(autoUpdate).mockClear();
+        over(el);
+        expect(vi.mocked(autoUpdate)).toHaveBeenCalledTimes(1);
     });
 
     it("moves along a row with the arrow keys: a key press closes it and the next focus shows the next at once", async () => {
@@ -359,7 +390,7 @@ describe("an instant tip (tip(text, { instant: true }))", () => {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
         a.dispatchEvent(new Event("focusout", { bubbles: true }));
         keyboardFocus(b, true);
-        await settle(0);
+        await settle(20);
         expect(panel()!.textContent).toBe("Two");
         expect(body().style.opacity).toBe("1");
     });
@@ -503,5 +534,37 @@ describe("where a tip goes (tipTarget)", () => {
         expect(options.placement).toBe("left");
         expect(reference.getBoundingClientRect().left).toBe(300);
         expect(reference.contextElement).toBe(button);
+    });
+});
+
+describe("the delegated tooltip in the drag mode of a pane or a tab", () => {
+    afterEach(() => endDrag("cancel"));
+
+    it("opens nothing while a pane or a tab is dragged, and leaves the element's title where it was", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        beginDrag("pane-tab");
+        over(el);
+        await settle(200);
+        expect(panel()).toBeNull();
+        expect(el.getAttribute("title")).toBe("Cancel sign-in");
+    });
+
+    it("closes the open tip when a drag starts and gives the title back", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
+        beginDrag("tile");
+        expect(panel()).toBeNull();
+        expect(el.getAttribute("title")).toBe("Cancel sign-in");
+    });
+
+    it("shows a tip again for a hover after the drag has ended", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        const drag = beginDrag("window-tab");
+        endDrag("drop", drag.dragId);
+        over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
     });
 });

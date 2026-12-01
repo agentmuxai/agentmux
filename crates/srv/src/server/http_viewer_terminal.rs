@@ -35,7 +35,7 @@ use super::http_viewer::{agent_hidden, ViewerCaller, FEED_HEARTBEAT, HEARTBEAT, 
 use super::*;
 use crate::backend::viewer::feed::{self, HubEvent, TERM_FILE};
 use crate::backend::viewer::terminal::{self, TermStep};
-use crate::backend::viewer::{FeedLease, FeedRefused};
+use crate::backend::viewer::FeedLease;
 
 /// Settings key: let paired devices watch this computer's terminals. Off
 /// unless set.
@@ -107,12 +107,9 @@ pub(super) async fn handle_viewer_terminal_feed(
     if !matches!(watchable, Ok(Ok(()))) {
         return refused(StatusCode::NOT_FOUND, "no such terminal");
     }
-    let lease = match state.viewer.open_feed(&caller.device_id) {
+    let lease = match state.viewer.open_feed(&caller.device_id, None) {
         Ok(lease) => lease,
-        Err(FeedRefused::PerDevice) => {
-            return refused(StatusCode::SERVICE_UNAVAILABLE, "too many open feeds for this device")
-        }
-        Err(FeedRefused::Total) => return refused(StatusCode::SERVICE_UNAVAILABLE, "too many open feeds"),
+        Err(why) => return super::http_viewer::feed_refused(why),
     };
     let last_event_id = headers
         .get("last-event-id")

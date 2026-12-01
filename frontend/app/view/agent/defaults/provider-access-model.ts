@@ -171,7 +171,7 @@ export interface FreeGuide {
     checked: CheckedNote;
     /** Set while the Free claims are stale: the guide still shows, but says so. */
     stale: boolean;
-    /** A card whose free route moved: "For a personal Google account, use Antigravity." */
+    /** A card whose free route moved: "For a personal account, use the other provider." */
     successor?: string;
 }
 

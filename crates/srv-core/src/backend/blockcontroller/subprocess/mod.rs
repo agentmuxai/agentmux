@@ -57,6 +57,7 @@ use crate::backend::mps;
 pub mod argv;
 pub mod codex_compact;
 pub mod codex_context;
+pub mod codex_usage;
 pub mod codex_mcp;
 pub mod codex_fresh;
 pub mod gemini_mcp;
@@ -96,7 +97,7 @@ pub struct SubprocessSpawnConfig {
     /// existed by inferring `flag` from a non-empty `resume_flag`.
     pub resume_strategy: String,
     /// When non-empty, the flag that passes the prompt as an argument
-    /// (`agy -p <prompt>`) instead of on stdin; stdin then gets nothing.
+    /// (`<cli> -p <prompt>`) instead of on stdin; stdin then gets nothing.
     /// From `agent:prompt_arg_flag`, see `ProviderConfig::prompt_arg_flag`.
     pub prompt_arg_flag: String,
     /// JSON field name in the CLI's init event that contains the session/thread ID.

@@ -710,11 +710,9 @@ describe("a card's actions and details", () => {
         open(card("claude"));
         await screen.findByText(/AgentMux's own copy of .* is not installed/);
         expect(screen.queryByText("Install command")).toBeNull();
-        // Installed by AgentMux itself (goose, Aider, Kimi, Grok, Muse, Antigravity): no installer command to copy.
+        // Installed by AgentMux itself (goose, Aider, Kimi, Grok, Muse): no installer command to copy.
         open(card("grok"));
         expect(screen.queryByText("curl -fsSL https://x.ai/cli/install.sh | bash")).toBeNull();
-        open(card("antigravity"));
-        expect(screen.queryByText("curl -fsSL https://antigravity.google/cli/install.sh | bash")).toBeNull();
     });
 
     it("uses the Windows installer on Windows", async () => {

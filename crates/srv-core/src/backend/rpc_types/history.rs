@@ -15,18 +15,29 @@ pub struct HistoryUsageReq {
     pub refresh: bool,
 }
 
-/// One place agent history is kept.
+/// One part of the total: what kind of conversation the bytes are.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct HistoryUsageStore {
-    /// `provider-files`, `pane-history`, `channel-copies` (listed, not in the
-    /// total), `archives` or `audit`.
+pub struct HistoryUsageKind {
+    /// `messages`, `jekts`, `thinking`, `tool_calls`, `tool_results` or `other`.
     pub key: String,
-    pub label: String,
+    /// About this many stored bytes: the kind's share of the history, applied to the stored
+    /// total (kinds compress differently, so it is proportional, not exact). The kinds add up to
+    /// `total_bytes`.
     #[ts(type = "number")]
     pub bytes: u64,
-    #[ts(type = "number")]
-    pub files: u64,
+}
+
+/// Something a person can act on, shown beside the total. One at a time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HistoryUsageProblem {
+    /// `compression_waiting` (a running build cannot read compressed history yet; `detail` names
+    /// it), `store_unreadable` (the store's size could not be read) or `breakdown_unreadable`.
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
 }
 
 /// An agent and the size of its pane history.
@@ -37,46 +48,6 @@ pub struct HistoryUsageAgent {
     pub name: String,
     #[ts(type = "number")]
     pub bytes: u64,
-}
-
-/// How compressed the shared pane-history store is (`transcript::framer`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
-#[ts(export, export_to = "../../../frontend/types/rpc/")]
-pub struct HistoryCompression {
-    /// `agent:transcriptframes` is on (the default; `false` turns it off).
-    pub enabled: bool,
-    /// Compressed frames in the store.
-    #[ts(type = "number")]
-    pub frames: u64,
-    /// The transcript bytes those frames hold.
-    #[ts(type = "number")]
-    pub logical_bytes: u64,
-    /// What the frames take on disk.
-    #[ts(type = "number")]
-    pub stored_bytes: u64,
-    /// Why compression waits, when it does: a running build that can't read it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub waiting: Option<String>,
-    /// Space inside the store's file that holds nothing (SQLite's free pages),
-    /// which a reclaim gives back to the disk.
-    #[serde(default)]
-    #[ts(type = "number")]
-    pub free_bytes: u64,
-    /// The store's file size, without its WAL.
-    #[serde(default)]
-    #[ts(type = "number")]
-    pub file_bytes: u64,
-    /// The store gives freed pages back by itself (`auto_vacuum=INCREMENTAL`,
-    /// after a reclaim).
-    #[serde(default)]
-    pub incremental: bool,
-    /// Compression has caught up (off, or its last pass framed little), so a
-    /// reclaim now won't need doing again.
-    #[serde(default)]
-    pub steady: bool,
-    #[serde(default)]
-    pub reclaim: HistoryReclaim,
 }
 
 /// Giving the shared store's free space back (`history.reclaim`;
@@ -118,23 +89,23 @@ pub struct HistoryReclaimReq {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct HistoryUsage {
+    /// The conversation history: the shared store's data in use. The CLI's own session files,
+    /// old copies and the audit trail are not conversation history and are not in it.
     #[ts(type = "number")]
     pub total_bytes: u64,
-    pub stores: Vec<HistoryUsageStore>,
+    /// What the total is made of, in the order the panel lists it. Empty when the store is not
+    /// open or its size cannot be read.
+    #[serde(default)]
+    pub kinds: Vec<HistoryUsageKind>,
+    /// The one thing a person could act on, if there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub problem: Option<HistoryUsageProblem>,
     /// The agents with the most pane history, largest first.
     pub agents: Vec<HistoryUsageAgent>,
     /// When this was measured, in Unix milliseconds.
     #[ts(type = "number")]
     pub computed_at_ms: u64,
-    /// The shared pane-history store's compression; absent when that store isn't open.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub compression: Option<HistoryCompression>,
-    /// Free space inside the shared pane-history store's file. Not in `total_bytes`
-    /// or in any store's `bytes`: the store reuses it, and a reclaim gives it back.
-    #[serde(default)]
-    #[ts(type = "number")]
-    pub reclaimable_bytes: u64,
 }
 
 /// `history.agents`'s request: the History pane lists every agent

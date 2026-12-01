@@ -21,6 +21,9 @@ mod google_ops;
 pub(crate) mod identity_ops;
 mod live_facts_ops;
 pub(crate) mod memory;
+pub(crate) mod move_consent;
+mod move_ops;
+mod moved_ops;
 pub(crate) mod op;
 mod disk_cleanup_op;
 pub(crate) mod log_ops;
@@ -33,6 +36,7 @@ pub(crate) mod signin_ops;
 pub(crate) mod sync_loop;
 mod sync_ops;
 pub(crate) mod tasks;
+mod zoom_ops;
 
 use futures_util::future::BoxFuture;
 use serde_json::Value;
@@ -201,6 +205,13 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // A collection's membership and records, between a person's own machines: write ops (a certificate from an
         // approved install), answered only by the install that holds the computer's sync lock and only to a member of the
         // collection named. A push and a membership offer carry a batch, so they take more params than the default.
+        "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
+        "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
+        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.moved" => Op::write(|state, caller, params| Box::pin(moved_ops::moved(state, caller, params))),
+        "agent.move.commit" => Op::write(|state, caller, params| Box::pin(move_ops::commit(state, caller, params))),
+        "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
+        "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),
         "sync.hello" => Op::write(|state, caller, params| Box::pin(sync_ops::hello(state, caller, params))),
         "sync.pull" => Op::write(|state, caller, params| Box::pin(sync_ops::pull(state, caller, params))),
         "sync.push" => Op::write(|state, caller, params| Box::pin(sync_ops::push(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),
@@ -221,6 +232,14 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "app.upgrade" => Op::write(|state, caller, params| Box::pin(upgrade_op::upgrade(state, caller, params))),
         // Files the `disk_cleanup` sensitive request here: its super agent decides and the person can veto the countdown.
         "app.disk.cleanup" => Op::write(|state, caller, params| Box::pin(disk_cleanup_op::disk_cleanup(state, caller, params))),
+        // Zoom on the window the person last used. A `get` and a `check` return which panes are open and text from the
+        // screen (labels), so they take a certificate from an approved install like the logs do; a change needs it too.
+        "zoom.get" => Op::read_personal(|state, caller, params| Box::pin(zoom_ops::get(state, caller, params))),
+        "zoom.check" => Op::read_personal(|state, caller, params| Box::pin(zoom_ops::check(state, caller, params))),
+        "zoom.set" => Op::write(|state, caller, params| Box::pin(zoom_ops::set(state, caller, params))),
+        "zoom.fit" => Op::write(|state, caller, params| Box::pin(zoom_ops::fit(state, caller, params))),
+        "zoom.reset" => Op::write(|state, caller, params| Box::pin(zoom_ops::reset(state, caller, params))),
+        "zoom.undo" => Op::write(|state, caller, params| Box::pin(zoom_ops::undo(state, caller, params))),
         #[cfg(test)]
         "test.change" => Op::write(|_, caller, _| Box::pin(async move { Ok(serde_json::json!({ "changed_by": caller.actor() })) })),
         _ => return None,

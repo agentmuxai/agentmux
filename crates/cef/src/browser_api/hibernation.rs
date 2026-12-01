@@ -147,7 +147,6 @@ pub async fn check(state: &Arc<AppState>, block_id: &str, handlers: Handlers) ->
     };
     let beforeunload = seen != Seen::No;
     let activated = facts.get("activated").and_then(Value::as_bool).unwrap_or(true);
-    cdp.close().await;
     Ok(json!({
         "live": true,
         "media": media,

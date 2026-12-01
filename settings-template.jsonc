@@ -171,6 +171,13 @@
     // (cream + cyan/blue), gruvbox-light (retro warm cream + orange)
     // "window:theme": "default",
 
+    // The agent's name, large and faint in the agent's own colour, repeated behind each agent
+    // pane's conversation (docs/specs/SPEC_AGENT_PANE_WATERMARK_2026_11_30.md): off, subtle (5
+    // percent) or strong (10 percent), so which agent a pane belongs to is clear from across
+    // the screen. It shows in screenshots and recordings, so turn it off before a demo.
+    // Default: subtle.
+    // "agent:watermark": "subtle",
+
     // -- Panes and tabs --
 
     // Color per widget type, keyed by view ("term", "agent", "browser", ...): a palette color
@@ -588,6 +595,12 @@
     // is proved to hold what they hold. Off until the history migration turns it on. See
     // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "history:sessionfilesweep": false,
+
+    // Write a table beside the history store that lists the Claude session files no segment log
+    // names, with each one's size and age and why it can or cannot be removed, and log the
+    // totals. It removes nothing and changes nothing. See
+    // docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.3.
+    // "history:sessionfilereport": false,
 
     // Rewrite each agent's saved conversation into its compact form in the background (the
     // streaming fragments are removed; every other line is kept byte for byte), one file at a
@@ -1032,6 +1045,14 @@
     // hidden from paired devices stays hidden. Turning it off closes feeds already open.
     // "viewer:shareterminals": false,
 
+    // Allow other computers to watch agents here: another computer can pair with this one and
+    // show its agents in remote panes, seeing what this computer's agent panes show. Default
+    // false (absent means off): while it is off, a computer can't pair, and a computer that
+    // paired is refused and its open views close. Phones are not affected. Only the person at
+    // this computer changes it. See
+    // docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.
+    // "viewer:allowcomputers": false,
+
     // Publish this computer to my devices: while signed in to MuxBus Cloud, tell the cloud this
     // computer is online so your signed-in devices can list it from anywhere. Default true; set
     // false to stop, which also tells the cloud this computer went offline. Dev builds,
@@ -1161,7 +1182,7 @@
     // older ones roll off into the History tab (with agent:livefeed on). Unset: no turn limit;
     // the pane keeps about 1 MB of finished turns. Takes effect when a pane is next opened.
     // messaging:discord:target: Agent ID that receives Discord messages. Unset: they are
-    // logged, not forwarded.
+    // logged, not forwarded. Use a plan or API key whose provider does not train on inputs.
     // messaging:discord:guild: Guild ID for guild-scoped slash commands.
     // messaging:telegram:default_chat: Chat ID that outbound sends go to when a request names
     // none.

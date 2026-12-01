@@ -11,7 +11,7 @@
  * 2. the shape: view, segments, query and anchor, no empty part;
  * 3. each part, left to right: its characters, its percent-encoding (decoded once), control characters, its one
  *    written form;
- * 4. the view (an alias is rewritten first), its build, the place, the parameters, the anchor.
+ * 4. the view (an alias is rewritten first), its build, the place, `host`, the parameters, the anchor.
  */
 
 import { DEEPLINK_REGISTRY } from "./registry.generated";
@@ -48,6 +48,8 @@ export interface ParsedDeepLink {
     values: Record<string, DeepLinkValue>;
     params: Record<string, DeepLinkValue>;
     anchor: string | null;
+    /** The computer the place is on (`host=machine[/channel]`, build 4d), when the link names one. */
+    host?: string;
     /** The link's one written form (R7): what copying it gives. */
     canonical: string;
 }
@@ -65,6 +67,9 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const INT = /^(0|[1-9][0-9]{0,9})$/;
 const OPAQUE = /^e_[a-z0-9]{8,32}$/;
 const PARAM_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+/** The parameter every link may take, last: the computer its place is on, `machine[/channel]`, lower case. */
+export const HOST_PARAM = "host";
+const HOST = /^[a-z0-9][a-z0-9._-]{0,62}(\/[a-z0-9][a-z0-9._-]{0,62})?$/;
 const PACKAGE = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9-]*$/;
 /** Windows device names, which open a device whatever folder or extension they are written with. */
 const DEVICE = /^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3]|conin\$|conout\$)$/i;
@@ -269,6 +274,19 @@ function matchPlace(view: DeepLinkView, segments: string[]): { place: DeepLinkPl
     throw first!;
 }
 
+/** `given` without `host`, and its value: once, last, `machine[/channel]` in lower case. */
+function takeHost(given: [string, string][]): { rest: [string, string][]; host?: string } {
+    const at = given.findIndex(([k]) => k === HOST_PARAM);
+    if (at < 0) return { rest: given };
+    if (given.filter(([k]) => k === HOST_PARAM).length > 1) refuse("duplicate_param");
+    if (at !== given.length - 1) refuse("not_canonical");
+    const text = given[at][1];
+    // A machine's name, never an address: digits and dots alone are an IPv4 address.
+    if (/^[0-9.]+(\/|$)/.test(text)) refuse("bad_value");
+    if (!HOST.test(text)) refuse(HOST.test(text.toLowerCase()) ? "not_canonical" : "bad_value");
+    return { rest: given.slice(0, at), host: text };
+}
+
 function readParams(place: DeepLinkPlace | null, values: Record<string, DeepLinkValue>, given: [string, string][]): Record<string, DeepLinkValue> {
     const declared = place?.params ?? [];
     const seen = new Set<string>();
@@ -294,7 +312,14 @@ function headOf(view: DeepLinkView, values: Record<string, DeepLinkValue>): stri
 
 /** The one written form of a destination (R7): what copying a link gives, and what the app writes. */
 export function formatLink(
-    dest: { view: string; place?: string | null; values?: Record<string, DeepLinkValue>; params?: Record<string, DeepLinkValue>; anchor?: string | null },
+    dest: {
+        view: string;
+        place?: string | null;
+        values?: Record<string, DeepLinkValue>;
+        params?: Record<string, DeepLinkValue>;
+        anchor?: string | null;
+        host?: string | null;
+    },
     reg: DeepLinkRegistry = DEEPLINK_REGISTRY
 ): string {
     const view = reg.views.find((v) => v.id === dest.view);
@@ -305,7 +330,9 @@ export function formatLink(
     const parts = [headOf(view, values), ...(place?.segments ?? []).map((s) => (typeof s === "string" ? s : String(values[s.var])))];
     let link = SCHEME + parts.map(encodePart).join("/");
     const params = (place?.params ?? []).filter((p) => dest.params?.[p.name] !== undefined);
-    if (params.length) link += "?" + params.map((p) => `${p.name}=${encodePart(String(dest.params![p.name]))}`).join("&");
+    const written = params.map((p) => `${p.name}=${encodePart(String(dest.params![p.name]))}`);
+    if (dest.host) written.push(`${HOST_PARAM}=${encodePart(dest.host)}`);
+    if (written.length) link += "?" + written.join("&");
     if (dest.anchor) link += `#${encodePart(dest.anchor)}`;
     return link;
 }
@@ -324,12 +351,13 @@ export function parseLink(link: string, reg: DeepLinkRegistry = DEEPLINK_REGISTR
             ({ place, values } = matchPlace(view, shape.segments));
         }
         if (pkg) values = { package: pkg, ...values };
-        const params = readParams(place, values, shape.params);
+        const { rest, host } = takeHost(shape.params);
+        const params = readParams(place, values, rest);
         if (shape.anchor !== null) {
             if (!place?.anchor) refuse("unknown_anchor");
             typedValue({ kind: "id" }, shape.anchor, "bad_value");
         }
-        const parsed = { view: view.id, place: place?.id ?? null, values, params, anchor: shape.anchor };
+        const parsed = { view: view.id, place: place?.id ?? null, values, params, anchor: shape.anchor, ...(host ? { host } : {}) };
         return { ok: true, link: { ...parsed, canonical: formatLink(parsed, reg) } };
     } catch (err) {
         if (!(err instanceof Refusal)) throw err;

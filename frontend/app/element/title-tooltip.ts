@@ -12,6 +12,7 @@
 
 import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement } from "@floating-ui/dom";
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress } from "@/app/util/pointer-drag-state";
 import { claimOpen, HIDE_DELAY_MS, isWarm, releaseOpen, SHOW_DELAY_MS, type OpenTip } from "./tooltip-timing";
 import "./anchored-popover.scss";
@@ -231,7 +232,23 @@ function closeNow(t: TipState, keepTitle = false): void {
     t.shell?.remove();
 }
 
-function openFor(t: TipState, el: HTMLElement, text: string): void {
+/**
+ * Starts keeping the tip placed against `el`, and places it. autoUpdate measures the element and the panel at once, so
+ * done in the task that inserted the panel it forces a layout of whatever that task (a key, a focus move) just wrote.
+ * With `afterPaint` the first measure waits for the next frame; closing before then cancels it.
+ */
+function startPlacing(t: TipState, el: HTMLElement, afterPaint: boolean): void {
+    const start = (): void => {
+        if (t.current !== el || !t.shell) return;
+        t.stopAutoUpdate = autoUpdate(el, t.shell, () => void place(t));
+        void place(t);
+    };
+    if (!afterPaint || typeof requestAnimationFrame !== "function") return start();
+    const frame = requestAnimationFrame(start);
+    t.stopAutoUpdate = () => cancelAnimationFrame(frame);
+}
+
+function openFor(t: TipState, el: HTMLElement, text: string, afterPaint = false): void {
     // Moving straight from one titled element to the next is a hand-over, whatever the shared state says.
     const handOver = t.current !== null;
     if (t.current && t.current !== el) giveTitleBack(t.current);
@@ -249,13 +266,12 @@ function openFor(t: TipState, el: HTMLElement, text: string): void {
     t.stopScope = carryPaneScope(t.shell, el) ?? null;
     setOverlayAnchor(t.shell, el);
     t.doc.body.append(t.shell);
-    t.stopAutoUpdate = autoUpdate(el, t.shell, () => void place(t));
     // A label that changes with the pointer resting (a live update) shows without a pointer move.
     if (typeof MutationObserver !== "undefined") {
         t.watcher = new MutationObserver(() => refreshLabel(t));
         t.watcher.observe(el, { attributes: true, attributeFilter: ["title", "data-hover-tip"] });
     }
-    void place(t);
+    startPlacing(t, el, afterPaint);
     const delay = handOver || el.hasAttribute(INSTANT) || isWarm(t.self) ? 0 : SHOW_DELAY_MS;
     const show = () => {
         t.visible = true;
@@ -292,7 +308,7 @@ function onPointerOver(t: TipState, e: Event): void {
         // A reactive label may have changed while it is open.
         return refreshLabel(t);
     }
-    if (isPrimaryButtonDown()) return;
+    if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
     const text = takeTitle(el);
     if (!text) return scheduleClose(t);
     if (isRestingAtPress(e as PointerEvent)) {
@@ -317,10 +333,11 @@ function focusIsFromKeyboard(el: HTMLElement): boolean {
 /** Keyboard focus reaches an element with an instant tip: it shows at once, as it would for the pointer. */
 function onFocusIn(t: TipState, e: Event): void {
     const el = e.target instanceof Element ? e.target.closest<HTMLElement>(`[${INSTANT}]`) : null;
-    if (!el || el.matches(KEEP_NATIVE) || !focusIsFromKeyboard(el)) return;
+    if (!el || el.matches(KEEP_NATIVE) || !focusIsFromKeyboard(el) || !hoverPanelMayOpen()) return;
     if (t.held) letGo(t);
     const text = takeTitle(el);
-    if (text) openFor(t, el, text);
+    // Not measured in this task: a focus move is often a key's, and the panel is only needed painted.
+    if (text) openFor(t, el, text, true);
 }
 
 /** Focus leaves the element whose tip it showed. */
@@ -358,8 +375,11 @@ export function initTitleTooltips(doc: Document = document): () => void {
     doc.addEventListener("wheel", hideNow, { capture: true, passive: true });
     doc.documentElement.addEventListener("pointerleave", onLeave);
     win.addEventListener("blur", hideAll);
+    // A pane or a tab is dragged (drag-session.ts): the open tip goes now, with its title given back.
+    const stopDragGuard = onHoverPanelsBlocked(hideAll);
 
     const stop = () => {
+        stopDragGuard();
         hideAll();
         doc.removeEventListener("pointerover", onOver, true);
         doc.removeEventListener("focusin", onFocus, true);

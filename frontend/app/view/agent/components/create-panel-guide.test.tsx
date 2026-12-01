@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The create panel's free-guide check must not suspend. Antigravity's sign-in check (`agy models`) takes a
+ * The create panel's free-guide check must not suspend. OpenCode's sign-in check (`opencode models`) takes a
  * second; read as a resource it hid the whole pane behind the loading spinner for that second, remounted
  * the panel when it came back, and so asked again without end: a black pane, and the CLI run once a second.
  */
@@ -19,12 +19,12 @@ vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ListIdentityAccountsCommand: l
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("../flows/login-and-confirm", () => ({ checkCliAuth }));
 vi.mock("../install-check-cache", () => ({
-    checkProviderInstalled: vi.fn(async () => ({ installed: true, path: "agy.exe" })),
+    checkProviderInstalled: vi.fn(async () => ({ installed: true, path: "opencode.exe" })),
 }));
 vi.mock("../providers", () => ({
     getProvider: (id: string) =>
-        id === "antigravity"
-            ? { id, cliCommand: "agy", npmPackage: "", authType: "cli-managed", authCheckCommand: ["models"] }
+        id === "opencode"
+            ? { id, cliCommand: "opencode", npmPackage: "", authType: "cli-managed", authCheckCommand: ["models"] }
             : undefined,
 }));
 
@@ -35,7 +35,7 @@ let guide: ReturnType<typeof useFreeGuide> | undefined;
 
 function Panel(props: { providerId: () => string | undefined }) {
     created++;
-    guide = useFreeGuide({ providerId: props.providerId, props: { template: { provider: "antigravity" } } } as never);
+    guide = useFreeGuide({ providerId: props.providerId, props: { template: { provider: "opencode" } } } as never);
     // Read the way the real view reads it, in the markup: that is what suspends a resource.
     return <div data-testid="panel">{guide.showFreeGuide() ? "guide" : "no guide"}</div>;
 }
@@ -57,7 +57,7 @@ describe("useFreeGuide", () => {
         checkCliAuth.mockReturnValue(new Promise((resolve) => (answer = resolve)));
         const { queryByText, getByTestId } = render(() => (
             <Suspense fallback={<div>spinner</div>}>
-                <Panel providerId={() => "antigravity"} />
+                <Panel providerId={() => "opencode"} />
             </Suspense>
         ));
         await waitFor(() => expect(checkCliAuth).toHaveBeenCalledTimes(1));
@@ -71,14 +71,14 @@ describe("useFreeGuide", () => {
 
     it("shows no guide to someone already signed in to the CLI", async () => {
         checkCliAuth.mockResolvedValue({ authenticated: true });
-        render(() => <Panel providerId={() => "antigravity"} />);
+        render(() => <Panel providerId={() => "opencode"} />);
         await waitFor(() => expect(checkCliAuth).toHaveBeenCalled());
         await new Promise((resolve) => setTimeout(resolve, 20));
         expect(guide?.showFreeGuide()).toBe(false);
     });
 
     it("asks again for another provider, and never shows an answer meant for the first", async () => {
-        const [id, setId] = createSignal<string | undefined>("antigravity");
+        const [id, setId] = createSignal<string | undefined>("opencode");
         checkCliAuth.mockResolvedValue({ authenticated: false });
         render(() => <Panel providerId={id} />);
         await waitFor(() => expect(guide?.showFreeGuide()).toBe(true));

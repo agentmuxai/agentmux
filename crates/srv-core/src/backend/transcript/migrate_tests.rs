@@ -213,6 +213,25 @@ fn a_reply_cut_off_before_its_complete_line_becomes_an_interrupted_line() {
 }
 
 #[test]
+fn a_file_that_ends_in_a_torn_line_is_migrated_once_it_has_been_idle() {
+    let old = old_transcript(3);
+    let fs = store(&old);
+    fs.append_data(ZONE, "output", b"{\"type\"").unwrap();
+    // Just written: the end may still be being written, so the pass waits (and gives up, to try again later).
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Failed(_)), "{:?}", report.outcome);
+    assert!(text(&fs, "output").ends_with("{\"type\""), "nothing changed");
+    // Idle for the limit: the torn fragment is left out and the rest is the compact form.
+    std::thread::sleep(Duration::from_millis(30));
+    let opts = Options { settle_ms: 1, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let (want, _) = compact::compact_lines(&old, WindowEnd::Open);
+    assert_eq!(text(&fs, "output"), join(&want));
+    assert_eq!(done(&fs)["ok"], true);
+}
+
+#[test]
 fn windows_of_any_size_give_the_same_file() {
     let old = old_transcript(5);
     let whole = store(&old);
@@ -443,4 +462,68 @@ fn a_cursor_in_the_copied_tail_moves_past_the_blank_lines_the_copy_leaves_out() 
 
 fn report_gen_before(all: &[crate::backend::transcript::consol::Map]) -> String {
     all.last().expect("a map").gen_before.clone()
+}
+
+fn bytes(fs: &FileStore, name: &str) -> Vec<u8> {
+    let size = fs.line_state(ZONE, name).unwrap().map_or(0, |s| s.size);
+    fs.read_bytes_db(ZONE, name, 0, size).unwrap()
+}
+
+#[test]
+fn a_line_that_is_not_utf8_is_kept_byte_for_byte_and_the_lines_around_it_still_compact() {
+    let (first, second) = (old_transcript(2), old_transcript(2));
+    let stray: Vec<u8> = [b"{\"type\":\"x\",\"t\":\"".as_slice(), &[0xff, 0xfe, 0x80], b"\"}".as_slice()].concat();
+    let mut old = join(&first).into_bytes();
+    old.extend_from_slice(&stray);
+    old.push(b'\n');
+    old.extend_from_slice(join(&second).as_bytes());
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output", &old).unwrap();
+    let dry = migrate_zone(&fs, ZONE, &Options { dry_run: true, ..quick() }, &never());
+    assert_eq!(dry.outcome, Outcome::DryRun, "a dry run plans it all the same");
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let mut want = join(&compact::compact_lines(&first, WindowEnd::Open).0).into_bytes();
+    want.extend_from_slice(&stray);
+    want.push(b'\n');
+    want.extend_from_slice(join(&compact::compact_lines(&second, WindowEnd::Open).0).as_bytes());
+    assert_eq!(bytes(&fs, "output"), want);
+    assert_eq!(report.stats.dropped_fragments, 4 * 6);
+    assert_eq!(done(&fs)["ok"], true);
+}
+
+#[test]
+fn a_stretch_with_no_turn_boundary_is_cut_where_no_reply_is_in_flight() {
+    // Six replies after one init and no `result`: no turn boundary for the whole file.
+    let mut old = vec![init(), user("q")];
+    for i in 0..6 {
+        old.extend(fragments(&format!("m{i}"), &format!("answer number {i} with some words in it")));
+        old.push(assistant(&format!("m{i}"), &format!("answer number {i} with some words in it")));
+    }
+    let small = Options { window_bytes: 600, quiet_after_bytes: 600, max_window_bytes: 1200, max_tail: 0, ..quick() };
+    let fs = store(&old);
+    let report = migrate_zone(&fs, ZONE, &small, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(report.windows > 1, "the file went through in several windows");
+    assert_eq!(text(&fs, "output"), join(&compact::compact_lines(&old, WindowEnd::Open).0));
+    assert_eq!(report.stats.dropped_fragments, 36);
+    // The same file without the quiet cut cannot find a window: the zone is left as it was, and says why.
+    let fs = store(&old);
+    let report = migrate_zone(&fs, ZONE, &Options { quiet_after_bytes: i64::MAX, ..small }, &never());
+    assert!(matches!(&report.outcome, Outcome::Failed(why) if why.contains("no turn boundary")), "{:?}", report.outcome);
+    assert_eq!(text(&fs, "output"), join(&old));
+}
+
+#[test]
+fn a_dry_run_plans_a_legacy_file_that_was_never_counted_and_writes_nothing() {
+    let old = old_transcript(3);
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    fs.make_file(ZONE, "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output", join(&old).as_bytes()).unwrap();
+    let before = bytes(&fs, "output");
+    let report = migrate_zone(&fs, ZONE, &Options { dry_run: true, ..quick() }, &never());
+    assert_eq!(report.outcome, Outcome::DryRun);
+    assert_eq!(report.stats.dropped_fragments, 18, "planned, not only sized");
+    assert_eq!(bytes(&fs, "output"), before);
 }

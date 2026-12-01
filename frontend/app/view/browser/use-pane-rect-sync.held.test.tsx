@@ -24,7 +24,7 @@ vi.mock("@/app/platform/pane-backend", () => ({ isViewsPanesOnWindows: () => fal
 vi.mock("@/app/store/focusManager", () => ({ focusManager: { claimFocusOnMount: () => {} } }));
 const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
 vi.mock("@/app/block/pane-tab-visibility", () => ({ usePaneTabVisibility: () => visibility }));
-vi.mock("@/app/platform/pane-rect-registry", () => ({ registerPaneRect: () => {}, unregisterPaneRect: () => {} }));
+vi.mock("@/app/platform/pane-rect-registry", () => ({ registerPaneRect: () => {}, unregisterPaneRect: () => {}, onPaneRectAdded: () => () => {} }));
 vi.mock("@/app/platform/pane-anim", () => ({ paneReflowActive: () => false, notifyPaneReflow: () => {} }));
 
 import { usePaneRectSync, type PaneRectSync } from "./use-pane-rect-sync";

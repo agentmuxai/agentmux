@@ -64,7 +64,8 @@ run_normally() {
         # wins, else the channel baked into this build at compile time.
         CHANNEL="$(desktop_channel)"
         APP_ID="agentmux-${CHANNEL}-${VERSION}"
-        bash "$this_dir/install-linux-desktop.sh" "$APPIMAGE" "$APP_ID" || true
+        # An installed AgentMux also takes agentmux:// links (a dev build's run of the script doesn't).
+        AGENTMUX_REGISTER_LINKS=1 bash "$this_dir/install-linux-desktop.sh" "$APPIMAGE" "$APP_ID" || true
     fi
     # libcef.so + EGL/GLESv2 sit in usr/bin alongside agentmux-cef. Binary
     # is built without RPATH so we set LD_LIBRARY_PATH explicitly.

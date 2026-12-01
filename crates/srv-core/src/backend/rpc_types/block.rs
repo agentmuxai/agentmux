@@ -954,6 +954,11 @@ pub struct CommandPaneOpenData {
     #[serde(skip)]
     #[ts(skip)]
     pub floater_default_place: bool,
+    /// The floating window is a background session's: kept off every screen, set by srv for a browser opened
+    /// with `visible: false`.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub background: bool,
 }
 
 /// Response from pane.open.
@@ -1362,6 +1367,7 @@ mod app_api_manifest_contract_tests {
             opener: None,
             floater_max_share: None,
             floater_default_place: false,
+            background: false,
             connection: None,
             auth: None,
         };

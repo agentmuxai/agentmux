@@ -1,0 +1,113 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Agents export` (`POST /api/v1/agent/export`), through the handler.
+
+use super::*;
+use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
+use crate::backend::reactive::handler::get_global_handler;
+use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::AgentDefinition;
+use crate::registry::{AgentSeat, DefinitionStore};
+use crate::server::tests::test_state;
+use std::sync::Arc;
+
+fn seated_state() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+fn agent(state: &AppState, name: &str, agent_type: &str, workdir: &std::path::Path) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, name, "claude", agent_type, 1, "");
+    def.working_directory = workdir.to_string_lossy().to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+async fn call(state: &AppState, caller: Option<&AgentDefinition>, body: Value) -> (StatusCode, Value) {
+    let caller = caller.map(|d| Extension(Caller::Agent { uid: d.id.clone() }));
+    let req: ExportRequest = serde_json::from_value(body).unwrap();
+    let resp = handle_agent_export(State(state.clone()), caller, Json(req)).await;
+    let status = resp.status();
+    let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+fn audited(by: &AgentDefinition) -> Vec<crate::backend::reactive::AuditLogEntry> {
+    get_global_handler().get_audit_log(usize::MAX).into_iter().filter(|e| e.source_agent.as_deref() == Some(by.slug.as_str())).collect()
+}
+
+#[tokio::test]
+async fn an_agent_saves_itself_under_its_own_folder_and_the_file_reads_back() {
+    let (state, _keep) = seated_state();
+    let work = tempfile::tempdir().unwrap();
+    let me = agent(&state, "Exporter", "host", work.path());
+    state.id_store.agent_native_memory_upsert(&me.id, "notes.md", "remember", None, "", 8, 1).unwrap();
+
+    let (status, body) = call(&state, Some(&me), json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    let root = plain(work.path().canonicalize().unwrap());
+    assert!(path.starts_with(&root), "{path:?} is not under {root:?}");
+    assert_eq!(path.extension().and_then(|e| e.to_str()), Some("abf"));
+    assert_eq!(body["memory_files"], json!(1));
+    assert!(body["not_in_it"].as_str().unwrap().contains("history is carried as it is"));
+
+    let mut r = ArchiveReader::open(std::fs::File::open(&path).unwrap(), Limits::default()).unwrap();
+    r.verify_all().unwrap();
+    assert_eq!(r.manifest().agent.uid, me.id);
+    assert_eq!(r.read_part_bytes("memory/notes.md", 1 << 20).unwrap(), b"remember");
+    assert_eq!(body["signed"].as_bool().unwrap(), matches!(r.signature(), SignatureState::Valid { .. }));
+    assert!(audited(&me).iter().any(|e| e.success), "{:?}", audited(&me));
+
+    // A second export to the same name is refused, and the file is untouched.
+    let (status, body) = call(&state, Some(&me), json!({ "to": path.to_string_lossy() })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn only_the_agent_itself_or_its_leader_may_export_and_nothing_is_written_otherwise() {
+    let (state, _keep) = seated_state();
+    let (w_me, w_other, w_worker) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let me = agent(&state, "Lead", "host", w_me.path());
+    let stranger = agent(&state, "Stranger", "host", w_other.path());
+    let worker = agent(&state, "Worker", "host", w_worker.path());
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(me.id.clone()), ..AgentSeat::default() })).unwrap();
+
+    // Not itself, not its leader.
+    let (status, body) = call(&state, Some(&stranger), json!({ "agent": worker.slug })).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("its own visibility setting"), "{body}");
+    assert!(!w_other.path().join("exports").exists(), "nothing was written");
+    assert!(audited(&stranger).iter().any(|e| !e.success));
+
+    // Its leader.
+    let (status, body) = call(&state, Some(&me), json!({ "agent": worker.slug, "include": ["history"] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["memory_files"], json!(0));
+
+    // No agent token at all.
+    let (status, _) = call(&state, None, json!({ "agent": worker.slug })).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_container_agent_is_told_why_and_a_path_outside_the_folder_is_refused() {
+    let (state, _keep) = seated_state();
+    let work = tempfile::tempdir().unwrap();
+    let boxed = agent(&state, "Boxed", "container", work.path());
+    let (status, body) = call(&state, Some(&boxed), json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(body["error"].as_str().unwrap().contains("no folder on this computer"), "{body}");
+
+    let me = agent(&state, "Native", "host", work.path());
+    for to in ["../escape.abf", "notes.txt"] {
+        let (status, body) = call(&state, Some(&me), json!({ "to": to })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{to}: {body}");
+    }
+    let (status, _) = call(&state, Some(&me), json!({ "include": ["workspace"] })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}

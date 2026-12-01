@@ -84,6 +84,12 @@ fn an_assistant_line_gives_a_row_per_tool_call_and_thought_and_none_for_text() {
 }
 
 #[test]
+fn a_result_line_with_a_usage_this_does_not_know_has_no_cost_not_a_zero_one() {
+    let row = parse(&json!({"type": "result", "subtype": "success", "usage": {"surprise": 4}}).to_string()).remove(0);
+    assert_eq!((row.kind, row.cost), ("turn", None));
+}
+
+#[test]
 fn a_result_line_ends_a_turn_with_its_outcome_length_and_measured_cost() {
     let line = json!({"type": "result", "subtype": "success", "is_error": false, "duration_ms": 12_345, "total_cost_usd": 0.25,
         "usage": {"input_tokens": 100, "cache_creation_input_tokens": 20, "cache_read_input_tokens": 5000, "output_tokens": 300}})
@@ -93,6 +99,7 @@ fn a_result_line_ends_a_turn_with_its_outcome_length_and_measured_cost() {
     assert_eq!(row.summary, "turn ended (success) in 12.3 s");
     let cost = row.cost.unwrap();
     assert_eq!((cost.input, cost.cache_read, cost.output, cost.usd, cost.basis.as_str()), (120, 5000, 300, Some(0.25), "measured"));
+    assert_eq!(cost.cache_write, Some(20), "the cache write stays apart inside `input`");
 
     let failed = parse(&json!({"type": "result", "subtype": "error_max_turns", "is_error": true}).to_string()).remove(0);
     assert_eq!(failed.outcome.as_deref(), Some("error_max_turns"));

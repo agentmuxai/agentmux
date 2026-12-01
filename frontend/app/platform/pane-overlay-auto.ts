@@ -46,6 +46,22 @@ function sweep(): void {
     }
 }
 
+/**
+ * Whether a scroll of `target` can have moved one of the tracked overlays: the page itself scrolled, or the scroller holds
+ * an overlay. A transcript or a tool log scrolling moves nothing that is tagged outside it, and the sweep is a style and
+ * layout read per overlay, forced on every frame of a wheel (it was the largest forced-layout block in the scroll runs).
+ */
+export function scrollMovesOverlay(target: EventTarget | null, overlays: Iterable<Element>): boolean {
+    if (!(target instanceof Node) || target === document || target === document.documentElement || target === document.body) return true;
+    for (const el of overlays) if (target.contains(el)) return true;
+    return false;
+}
+
+function onScroll(e: Event): void {
+    if (trackedList.size === 0 || !scrollMovesOverlay(e.target, trackedList)) return;
+    scheduleSweep();
+}
+
 function scheduleSweep(): void {
     if (sweepScheduled) return;
     sweepScheduled = true;
@@ -174,5 +190,5 @@ export function startPaneOverlayAutoService(): void {
     __setAutoOverlaySweep(sweep);
     startHiddenTabWatcher();
     window.addEventListener("resize", scheduleSweep, { passive: true });
-    window.addEventListener("scroll", scheduleSweep, { passive: true, capture: true });
+    window.addEventListener("scroll", onScroll, { passive: true, capture: true });
 }

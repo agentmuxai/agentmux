@@ -17,9 +17,16 @@
  * measured, one layout a step however many there are. While a window is resized, an element that
  * is still narrower than its tier below needed is not put back to the full set first: it is only
  * measured, which costs no layout, and is fitted from the full set once the resizing has stopped.
+ *
+ * A latched element (the status bar) never goes back to fewer tiers because its content changed: a value whose text
+ * is a character longer or shorter, right where the content just fits, would otherwise flip it between two tiers
+ * for as long as the value keeps changing. It goes up when its content needs it, and comes down only when its width
+ * changes (a resize, a chrome zoom step) or `fitToWidth` is called for it. The agent pane's composer strip has the
+ * same rule (view/agent/components/composer-row-latch.ts).
  */
 
 import { createEffect, onCleanup, onMount } from "solid-js";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 
 /** Sub-pixel rounding at a fractional zoom is not an overflow. */
 const SLACK_PX = 1;
@@ -37,6 +44,10 @@ interface Fit {
     at: number;
     /** The width its content needed at the tier below `at`, where it did not fit. */
     neededBelow: number | undefined;
+    /** Whether a change in what the element holds can only raise its tier (see the top of the file). */
+    latch: boolean;
+    /** The width its observer last reported, so a change of height alone (a row added) is not taken for a resize. */
+    lastWidth: number | undefined;
 }
 
 const fits = new WeakMap<HTMLElement, Fit>();
@@ -48,10 +59,10 @@ const fits = new WeakMap<HTMLElement, Fit>();
  */
 export type Overrun = (el: HTMLElement) => number;
 
-function fitOf(el: HTMLElement, tiers: readonly string[], overrun?: Overrun): Fit {
+function fitOf(el: HTMLElement, tiers: readonly string[], overrun?: Overrun, latch = false): Fit {
     let fit = fits.get(el);
-    if (!fit || fit.tiers !== tiers || fit.overrun !== overrun) {
-        fit = { el, tiers, overrun, at: 0, neededBelow: undefined };
+    if (!fit || fit.tiers !== tiers || fit.overrun !== overrun || fit.latch !== latch) {
+        fit = { el, tiers, overrun, at: 0, neededBelow: undefined, latch, lastWidth: undefined };
         fits.set(el, fit);
     }
     return fit;
@@ -84,6 +95,15 @@ function stillTooNarrow(fit: Fit): boolean {
     return fit.neededBelow - fit.el.clientWidth > SLACK_PX;
 }
 
+/**
+ * Where a fitting starts: `full` from the full set (a part changed, a zoom step); `resize` at the element's own tier
+ * while it is still too narrow for the one below (the element's width is moving); `keep` at its own tier whatever the
+ * tier below needs (what a latched element holds changed).
+ */
+type Start = "full" | "resize" | "keep";
+const RANK: Record<Start, number> = { keep: 0, resize: 1, full: 2 };
+const stronger = (a: Start | undefined, b: Start): Start => (a !== undefined && RANK[a] >= RANK[b] ? a : b);
+
 /** Elements measured without being put back to the full set, to be fitted from it once sizes stop changing. */
 const unsettled = new Set<Fit>();
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
@@ -94,21 +114,24 @@ function settleSoon(): void {
         settleTimer = undefined;
         const waiting = [...unsettled].filter((fit) => fit.el.isConnected);
         unsettled.clear();
-        fitAll(new Map(waiting.map((fit) => [fit, true])));
+        fitAll(new Map<Fit, Start>(waiting.map((fit) => [fit, "full"])));
     }, SETTLE_MS);
 }
 
 /**
  * Fits every element of `work`, a step at a time: each element's tier for the step is written, then
- * each is measured, so a step costs one layout. `true` fits an element from the full set; `false`
- * lets one that is still too narrow for its tier below start at its own tier.
+ * each is measured, so a step costs one layout. `Start` says where each element begins.
  */
-function fitAll(work: Map<Fit, boolean>): void {
+function fitAll(work: Map<Fit, Start>): void {
     let open: { fit: Fit; at: number }[] = [];
-    for (const [fit, fromFullSet] of work) {
-        const stay = !fromFullSet && stillTooNarrow(fit);
-        if (stay) unsettled.add(fit);
-        else unsettled.delete(fit);
+    for (const [fit, start] of work) {
+        const stay = start === "keep" ? fit.at > 0 : start === "resize" && stillTooNarrow(fit);
+        // A fitting that keeps its tier because the width is moving is finished from the full set when it stops; one
+        // that keeps it because a value changed leaves a pending finish as it was.
+        if (start !== "keep") {
+            if (stay) unsettled.add(fit);
+            else unsettled.delete(fit);
+        }
         open.push({ fit, at: stay ? fit.at : 0 });
     }
     if (unsettled.size > 0) settleSoon();
@@ -136,20 +159,39 @@ function fitAll(work: Map<Fit, boolean>): void {
 }
 
 /** Sets `el`'s `data-fit` to the first of `tiers` at which it no longer overflows (the last one if none does). */
-export function fitToWidth(el: HTMLElement, tiers: readonly string[], overrun?: Overrun): void {
-    fitAll(new Map([[fitOf(el, tiers, overrun), true]]));
+export function fitToWidth(el: HTMLElement, tiers: readonly string[], overrun?: Overrun, latch = false): void {
+    fitAll(new Map<Fit, Start>([[fitOf(el, tiers, overrun, latch), "full"]]));
 }
 
 /** What the window's observer watches: a fitted element itself, or a part whose size says its content changed. */
 const observed = new Map<Element, { fit: Fit; part: boolean }>();
 let observer: ResizeObserver | undefined;
 
+/** What the observer says of one target, and whether it moves its latched element's width (a height change alone does not). */
+interface SizeEntry {
+    target: Element;
+    contentRect?: { width: number };
+}
+
+function startFor(entry: SizeEntry, watched: { fit: Fit; part: boolean }): Start | undefined {
+    const { fit, part } = watched;
+    if (part) return fit.latch ? "keep" : "full";
+    const width = entry.contentRect?.width;
+    if (fit.latch && width !== undefined) {
+        const same = fit.lastWidth !== undefined && Math.abs(width - fit.lastWidth) < SLACK_PX / 2;
+        fit.lastWidth = width;
+        if (same) return undefined;
+    }
+    return "resize";
+}
+
 /** One callback for every fitted element whose size changed in a frame, so they are fitted together. */
-function onSizes(entries: readonly { target: Element }[]): void {
-    const work = new Map<Fit, boolean>();
+function onSizes(entries: readonly SizeEntry[]): void {
+    const work = new Map<Fit, Start>();
     for (const entry of entries) {
         const watched = observed.get(entry.target);
-        if (watched) work.set(watched.fit, (work.get(watched.fit) ?? false) || watched.part);
+        const start = watched && startFor(entry, watched);
+        if (watched && start) work.set(watched.fit, stronger(work.get(watched.fit), start));
     }
     fitAll(work);
 }
@@ -169,6 +211,37 @@ function unobserve(target: Element): void {
     }
 }
 
+/** Elements whose trigger changed, to be fitted together by the next frame. */
+const dueAtFrame = new Set<Fit>();
+let dueFrame: number | undefined;
+
+/**
+ * The elements of a window whose trigger changes together (every pane header and the status bar, at a chrome zoom
+ * step) are fitted by ONE frame callback: a callback each would write a tier and measure it one element at a time,
+ * a layout of the whole window per element and per tier, where `fitAll` costs one layout a step.
+ */
+function fitAtNextFrame(fit: Fit): void {
+    dueAtFrame.add(fit);
+    if (dueFrame !== undefined) return;
+    dueFrame = -1; // set before the call: a frame that runs at once must find it set
+    const id = requestAnimationFrame(() => {
+        dueFrame = undefined;
+        const work = new Map<Fit, Start>();
+        for (const due of dueAtFrame) work.set(due, "full");
+        dueAtFrame.clear();
+        fitAll(work);
+    });
+    if (dueFrame === -1) dueFrame = id;
+}
+
+function unfitAtNextFrame(fit: Fit): void {
+    dueAtFrame.delete(fit);
+    if (dueAtFrame.size === 0 && dueFrame !== undefined) {
+        if (dueFrame !== -1) cancelAnimationFrame(dueFrame);
+        dueFrame = undefined;
+    }
+}
+
 /**
  * Fits the element `getEl` returns once mounted, again when it or any of `watch(el)` changes size
  * (the parts whose own width follows what a view puts in them), and after `trigger()` changes (a
@@ -180,11 +253,15 @@ export function useWidthFit(
     watch: (el: HTMLElement) => Element[] = () => [],
     trigger?: () => unknown,
     overrun?: Overrun,
+    latch = false,
 ): void {
+    // A window tab that is not shown skips layout while the chrome zoom steps (workspace.tsx), and measuring it
+    // would make the browser lay it out: it is fitted when the tab is shown.
+    const displayed = useWindowTabDisplayed();
     onMount(() => {
         const el = getEl();
         if (!el) return;
-        const fit = fitOf(el, tiers, overrun);
+        const fit = fitOf(el, tiers, overrun, latch);
         if (typeof ResizeObserver !== "undefined") {
             const parts = watch(el);
             observe(el, fit, false);
@@ -197,9 +274,11 @@ export function useWidthFit(
         if (!trigger) return;
         createEffect(() => {
             trigger();
-            // The new zoom is written to the page after the signal changes: measure once it is.
-            const frame = requestAnimationFrame(() => fitToWidth(el, tiers, overrun));
-            onCleanup(() => cancelAnimationFrame(frame));
+            if (!displayed()) return;
+            // The new zoom is written to the page after the signal changes: measure once it is. Every element
+            // whose trigger changed in this frame is fitted by the one frame callback, together (`fitAll`).
+            fitAtNextFrame(fit);
+            onCleanup(() => unfitAtNextFrame(fit));
         });
     });
 }

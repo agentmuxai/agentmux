@@ -14,7 +14,7 @@
  */
 
 /** A message handled in this long, or longer, is logged. */
-export const SLOW_WS_HANDLER_MS = 200;
+export const SLOW_WS_HANDLER_MS = 40;
 /** At most this many lines in a window, so a stretch of slow messages does not make the log pipe part of the problem. */
 export const SLOW_WS_LOG_MAX = 20;
 export const SLOW_WS_LOG_WINDOW_MS = 10_000;

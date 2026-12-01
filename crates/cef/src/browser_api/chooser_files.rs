@@ -12,12 +12,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::act::{fail, page_url, unauthorized, UploadFile};
+use super::act::{fail, page_url, UploadFile};
 use super::frames::{current_frames, RawFrame};
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -33,19 +32,14 @@ pub struct ChooserFilesReq {
 /// `POST /agentmux/browser/chooser_files` — answers `{ after: [{ name, size }] }`.
 pub async fn chooser_files_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ChooserFilesReq>,
 ) -> (axum::http::StatusCode, Json<ApiResponse<serde_json::Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "chooser_files").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let now = page_url(&mut cdp).await;
     let (frames, _) = current_frames(&mut cdp).await;
-    let _ = cdp.close().await;
     if !agentmux_common::allowed_origins::allows(&req.allowed_origins, &now) {
         return fail("no file chooser was filled: the page is off the sites the person granted");
     }

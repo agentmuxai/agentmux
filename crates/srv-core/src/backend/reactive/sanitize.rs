@@ -794,6 +794,40 @@ pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &st
     )
 }
 
+/// The head of the mark srv puts on what the person typed in an agent's pane (or on a paired device, or
+/// clicked in the Kanban): `[USER:FROM=user TS=<unix secs>]` on its own line, then their words. The model
+/// reads it as the first line of a delivered message; the stored record and every view drop it
+/// ([`strip_user_mark`]). Only srv writes it, and only where the person is proven (`MessageOrigin::as_model_text`):
+/// `neutralize_markers` quotes `[USER:` inside every delivered body, so a jekt, a note or a bridge message
+/// cannot carry one. See `docs/specs/SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md`.
+pub const USER_MARK_HEAD: &str = "[USER:FROM=user TS=";
+
+/// The person's words with the mark in front, as the model receives them.
+pub fn user_turn_message(body: &str) -> String {
+    let ts_secs = agentmux_common::time::now_secs_u64();
+    format!("{USER_MARK_HEAD}{ts_secs}]\n{body}")
+}
+
+/// The text another agent's action on the Kanban (start, send back, answer, reassign) puts in the target
+/// agent's input: `[KANBAN:FROM=<agent> BY=agent]` on its own line, then the text. The person's own clicks
+/// carry the user mark instead. Only srv writes it: `neutralize_markers` quotes `[KANBAN:` inside every
+/// delivered body, and the text itself goes through it here.
+pub fn kanban_agent_message(from: &str, text: &str) -> String {
+    let from = marker_field(from);
+    format!("[KANBAN:FROM={from} BY=agent]\n{}", neutralize_markers(text))
+}
+
+/// `text` without a leading user mark: only the exact shape srv writes counts, so a lookalike stays as written.
+pub fn strip_user_mark(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix(USER_MARK_HEAD) else { return text };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return text;
+    }
+    let after = &rest[digits..];
+    after.strip_prefix("]\r\n").or_else(|| after.strip_prefix("]\n")).unwrap_or(text)
+}
+
 /// The opening of the Swarm Supervisor's continuation header. Only srv writes
 /// it (`supervisor_turn_message`): `neutralize_markers` quotes `[SUPERVISOR:`
 /// inside every delivered body, so a jekt or a broadcast cannot start one.
@@ -890,13 +924,15 @@ fn fold(c: char) -> char {
 }
 
 /// Marker words whose delimiters a delivered body must not be able to write:
-/// the jekt block, the Swarm broadcast header (`broadcast_turn_message`), the
+/// the jekt block, the person's own mark (`user_turn_message`), the Swarm broadcast header (`broadcast_turn_message`), the
 /// Swarm Supervisor's continuation header (`supervisor_turn_message`), and
 /// the `[AgentMux]` that begins srv's own system notes
 /// (`muxbus::delivery_status::notes::NOTE_MARKER`; only srv writes one, and
 /// delivers it without a jekt block). Each is quoted as `[<WORD>-QUOTED...`.
 const MARKER_WORDS: &[(&str, &str)] = &[
     ("jekt", "JEKT"),
+    ("user", "USER"),
+    ("kanban", "KANBAN"),
     ("broadcast", "BROADCAST"),
     ("supervisor", "SUPERVISOR"),
     ("agentmux", "AGENTMUX"),

@@ -157,14 +157,14 @@ fn result_text(content: &Value) -> String {
 /// frame, not something a person typed.
 fn user_text(content: &Value) -> Option<String> {
     match content {
-        Value::String(s) => Some(s.clone()).filter(|s| !s.trim().is_empty()),
+        Value::String(s) => Some(crate::backend::reactive::sanitize::strip_user_mark(s).to_string()).filter(|s| !s.trim().is_empty()),
         Value::Array(blocks) => {
             let parts: Vec<&str> = blocks
                 .iter()
                 .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
                 .filter_map(|b| b.get("text").and_then(Value::as_str))
                 .collect();
-            (!parts.is_empty()).then(|| parts.join("\n"))
+            (!parts.is_empty()).then(|| crate::backend::reactive::sanitize::strip_user_mark(&parts.join("\n")).to_string())
         }
         _ => None,
     }

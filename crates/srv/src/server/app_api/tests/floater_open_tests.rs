@@ -6,18 +6,10 @@
 
 use super::*;
 use crate::backend::rpc_types::{CommandPaneOpenData, Placed};
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// A workspace with one tab and a window on it; the tab's id.
 async fn tab_in_a_window(state: &AppState) -> String {
@@ -149,4 +141,67 @@ async fn a_window_that_does_not_answer_leaves_the_open_queued() {
     assert_eq!(res.placed, None);
     let id = seen.lock().unwrap()[0]["place"]["request_id"].as_str().unwrap().to_string();
     assert!(!crate::server::app_api::floater_place::answered(&id, Err("late".into())), "the wait was dropped");
+}
+
+#[tokio::test]
+async fn a_floating_open_moves_the_new_block_into_a_workspace_and_tab_of_its_own() {
+    let state = test_state();
+    let tab = tab_in_a_window(&state).await;
+    let source_ws = state.srv_state.lock().await.tabs[&tab].workspace_id.clone();
+    watch_floaters(&state, None);
+
+    let res = open_pane(&state, floating(&tab, None)).await.expect("a floating open");
+
+    assert_eq!((res.view.as_str(), res.created), ("sysinfo", true));
+    assert_ne!(res.tab_id, tab, "the pane is not in the tab it was opened from");
+    let srv = state.srv_state.lock().await;
+    assert_eq!(srv.blocks[&res.block_id].tab_id, res.tab_id);
+    assert_ne!(srv.tabs[&res.tab_id].workspace_id, source_ws, "the floater has a workspace of its own");
+    let root = srv.tabs[&res.tab_id].rootnode.as_ref().expect("the floater's tab has a layout");
+    assert!(crate::backend::layout::find_leaf_containing_block(root, &res.block_id).is_some(), "and the block is its pane");
+    drop(srv);
+    let source = state.mstore.must_get::<crate::backend::obj::Tab>(&tab).unwrap();
+    assert!(!source.blockids.contains(&res.block_id), "the source tab no longer holds it");
+    let floater = state.mstore.must_get::<crate::backend::obj::Tab>(&res.tab_id).unwrap();
+    assert!(floater.blockids.contains(&res.block_id));
+}
+
+#[tokio::test]
+async fn a_floating_open_on_a_tab_the_reducer_does_not_know_is_refused_and_makes_nothing() {
+    let state = test_state();
+    let blocks_before = state.srv_state.lock().await.blocks.len();
+
+    let refused = open_pane(&state, floating("no-such-tab", None)).await.unwrap_err();
+
+    assert!(refused.contains("no-such-tab"), "{refused}");
+    assert_eq!(state.srv_state.lock().await.blocks.len(), blocks_before);
+}
+
+#[tokio::test]
+async fn a_floating_open_in_a_workspace_with_no_window_makes_the_pane_and_waits_for_nobody() {
+    let state = test_state();
+    let ws = dispatch_apply(&state, Command::CreateWorkspace { name: "no window".into() }).await;
+    let ws_id = ws
+        .iter()
+        .find_map(|e| match e {
+            Event::WorkspaceCreated { workspace_id, .. } => Some(workspace_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let made = dispatch_apply(&state, Command::CreateTab { workspace_id: ws_id, name: "t".into() }).await;
+    let tab = made
+        .iter()
+        .find_map(|e| match e {
+            Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let seen = watch_floaters(&state, None);
+    let agent = an_agent();
+
+    let res = open_pane(&state, floating(&tab, Some(&agent))).await.expect("the pane is still made");
+
+    assert!(seen.lock().unwrap().is_empty(), "no window was told");
+    assert_eq!((res.placed, res.queued), (None, false), "and nothing waited for an answer");
+    assert_eq!(state.srv_state.lock().await.blocks[&res.block_id].tab_id, res.tab_id);
 }

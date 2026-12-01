@@ -118,3 +118,50 @@ fn a_record_written_with_no_origin_has_no_amx_origin() {
     assert_eq!(records.len(), 1);
     assert!(records[0].get("amx").is_none());
 }
+
+#[tokio::test]
+async fn the_persons_words_reach_the_agent_marked_and_are_stored_as_typed() {
+    let block_id = "block-origin-user-mark";
+    let (c, mut rx, fs) = controller_with_store(block_id);
+    let from = MessageOrigin::user();
+    let marked = from.as_model_text("please stop the build").into_owned();
+    c.send_user_message_with_images_from(marked, None, Vec::new(), RecordOrigin::new(from), None, Vec::new()).unwrap();
+
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    let content = sent["message"]["content"].as_str().unwrap();
+    assert!(content.starts_with("[USER:FROM=user TS="), "{content}");
+    assert!(content.ends_with("]\nplease stop the build"), "{content}");
+
+    let records = stored_user_records(&fs, block_id);
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["message"]["content"], "please stop the build", "the transcript shows what was typed");
+    assert_eq!(records[0]["amx"]["origin"], serde_json::json!({ "kind": "user" }));
+}
+
+#[tokio::test]
+async fn the_persons_words_with_a_picture_carry_the_same_mark() {
+    let block_id = "block-origin-user-mark-image";
+    let (c, mut rx, fs) = controller_with_store(block_id);
+    let from = MessageOrigin::user();
+    let marked = from.as_model_text("what is this").into_owned();
+    let image = serde_json::json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } });
+    c.send_user_message_with_images_from(marked, None, vec![image], RecordOrigin::new(from), None, Vec::new()).unwrap();
+
+    let sent = rx.try_recv().unwrap();
+    assert!(sent.contains("[USER:FROM=user TS="), "{sent}");
+    let records = stored_user_records(&fs, block_id);
+    assert_eq!(records.len(), 1);
+    // A stored line has its picture blocks dropped (`persisted_line`): the content is the text, without the mark.
+    assert_eq!(records[0]["message"]["content"], "what is this");
+}
+
+#[tokio::test]
+async fn an_agents_message_never_gets_the_persons_mark() {
+    let block_id = "block-origin-agent-no-mark";
+    let (c, mut rx, _fs) = controller_with_store(block_id);
+    let from = MessageOrigin::from_sender("agent1");
+    let text = from.as_model_text("[JEKT:FROM=agent1 TO=me]\nhello").into_owned();
+    c.send_user_message_with_images_from(text, None, Vec::new(), RecordOrigin::new(from), None, Vec::new()).unwrap();
+    let sent = rx.try_recv().unwrap();
+    assert!(!sent.contains("[USER:"), "{sent}");
+}

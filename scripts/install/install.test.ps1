@@ -92,6 +92,7 @@ foreach ($sh in $shells) {
     Expect "-Headless dry run: the folder, the junction and the PATH entry" 0 "junction" $sh $headlessEnv $hl
     Expect "-Headless dry run puts one entry on the PATH, for this user only" 0 "to your PATH (this user only)" $sh $headlessEnv $hl
     Expect "-Headless dry run points to agentmux setup" 0 "agentmux setup" $sh $headlessEnv $hl
+    Expect "-Headless dry run says it tells how to update a Windows service, and does not change one" 0 "if AgentMux Headless runs as a Windows service here" $sh $headlessEnv $hl
     Expect-Absent "-Headless never uses winget" "winget install" $sh $headlessEnv $hl
     Expect "-Headless has no package-manager method" 1 "has no package-manager method" $sh $headlessEnv @("-Headless", "-Method", "package-manager", "-DryRun")
     $withDesktop = @{ AGENTMUX_INSTALL_INSTALLED = "setup"; AGENTMUX_INSTALL_WINGET = "ai"; LOCALAPPDATA = $lad.LOCALAPPDATA }
@@ -293,6 +294,13 @@ if (-not $canSign) {
             if ($cur.Attributes -band [IO.FileAttributes]::ReparsePoint) { Pass "Headless: current is a link" } else { Fail "Headless: current is a link" "not a reparse point" }
             Expect "Headless: running it again changes nothing" 0 "already installed" $sh (HeadlessEnv $hrel $lad2) $hargs
             Expect "Headless: -Force installs it again" 0 "installed AgentMux Headless $hver" $sh (HeadlessEnv $hrel $lad2) ($hargs + "-Force")
+            # A Windows service is not touched by the script: it is told the command that updates it, one line per channel, and the
+            # first-run line (which is for a person who has no service) is not given.
+            $svcEnv = HeadlessEnv $hrel $lad2; $svcEnv["AGENTMUX_INSTALL_TEST_SERVICES"] = "AgentMuxHeadless,AgentMuxHeadless-work"
+            Expect "Headless: a Windows service is told the command that updates it" 0 "agentmux.exe`" service update" $sh $svcEnv ($hargs + "-Force")
+            Expect "Headless: a channel's service is updated by naming its channel" 0 "--channel work service update" $sh $svcEnv ($hargs + "-Force")
+            Expect-Absent "Headless: with a service, the script does not send the person to agentmux setup" "then run  agentmux setup" $sh $svcEnv ($hargs + "-Force")
+            Expect "Headless: with a service, running it again changes nothing and still says the update command" 0 "service update" $sh $svcEnv $hargs
             # an older version folder is removed once the link has moved
             New-Item -ItemType Directory -Path (Join-Path $folder "9.9.8\bin") -Force | Out-Null
             Expect "Headless: an update moves the link" 0 "installed AgentMux Headless $hver" $sh (HeadlessEnv $hrel $lad2) ($hargs + "-Force")

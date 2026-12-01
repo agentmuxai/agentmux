@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>AgentMux — Recovery</title>
+    <style>
+        :root {
+            color-scheme: dark;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #1e1e2e;
+            color: #cdd6f4;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            padding: 24px;
+            box-sizing: border-box;
+        }
+        .recovery {
+            text-align: center;
+            max-width: 540px;
+            padding: 36px;
+            background: #181825;
+            border: 1px solid #313244;
+            border-radius: 10px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+        }
+        .icon {
+            font-size: 36px;
+            line-height: 1;
+            margin-bottom: 12px;
+        }
+        h1 {
+            color: #f9e2af;
+            font-size: 22px;
+            margin: 0 0 6px 0;
+        }
+        .reason {
+            color: #a6adc8;
+            font-size: 14px;
+            margin: 0 0 20px 0;
+            font-style: italic;
+        }
+        p {
+            color: #bac2de;
+            line-height: 1.55;
+            margin: 0 0 12px 0;
+            font-size: 14px;
+        }
+        .detail code {
+            display: inline-block;
+            background: #313244;
+            color: #f38ba8;
+            padding: 6px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-family: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+            word-break: break-all;
+            text-align: left;
+            max-width: 100%;
+        }
+        .actions {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+            margin-top: 24px;
+            flex-wrap: wrap;
+        }
+        button {
+            padding: 10px 22px;
+            border: 1px solid #45475a;
+            border-radius: 6px;
+            background: #313244;
+            color: #cdd6f4;
+            cursor: pointer;
+            font-size: 13px;
+            font-family: inherit;
+            transition: background 0.1s, border-color 0.1s;
+        }
+        button:hover {
+            background: #45475a;
+            border-color: #585b70;
+        }
+        button.primary {
+            background: #89b4fa;
+            color: #1e1e2e;
+            border-color: #89b4fa;
+            font-weight: 600;
+        }
+        button.primary:hover {
+            background: #74a0f8;
+            border-color: #74a0f8;
+        }
+        .footer {
+            color: #6c7086;
+            font-size: 11px;
+            margin-top: 18px;
+            font-family: ui-monospace, monospace;
+        }
+    </style>
+</head>
+<body>
+    <div class="recovery" role="alertdialog" aria-labelledby="title">
+        <div class="icon">⚠</div>
+        <h1 id="title">AgentMux hit a problem</h1>
+        <p class="reason">Reason: renderer &lt;crashed&gt; &amp; &quot;quit&quot; it&#39;s</p>
+        <p class="detail"><code>status=&lt;PROCESS_CRASHED&gt; &amp; &quot;more&quot;</code></p>
+        <p>Your open sessions are saved on disk. Reloading will bring you back where you left off.</p>
+        <div class="actions">
+            <button class="primary" id="reload-btn">Reload window</button>
+            <button onclick="window.close()">Quit</button>
+        </div>
+        <div class="footer">error_code=-1073741819</div>
+    </div>
+    <script>
+        // The Reload button navigates to the live app URL (not
+        // location.reload, which would just re-render this data: page).
+        // The URL is injected by the host at HTML-build time.
+        document.getElementById('reload-btn').addEventListener('click', function() {
+            location.href = "http://127.0.0.1:63627/?ipc_port=63627\u0026windowLabel=a'b\u003c/script\u003e";
+        });
+    </script>
+</body>
+</html>

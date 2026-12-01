@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openDestination } from "@/app/deeplinks/open";
 
 /** The pane meta that asks a Drone pane to open a saved drone; the pane clears it once the graph is shown. */
 export const DRONE_OPEN_META_KEY = "drone:open";
@@ -12,8 +12,10 @@ export function droneOpenRequest(meta: Record<string, unknown> | null | undefine
     return typeof id === "string" && id ? id : null;
 }
 
-/** Opens the Drone pane (this tab's, or a new one) with this drone's graph on the canvas. */
-export function openDroneGraph(droneId: string): Promise<void> {
-    const meta = { [DRONE_OPEN_META_KEY]: droneId };
-    return openOrFocusPaneByView("drone", { meta: { view: "drone", ...meta } }, meta);
+/** Opens the Drone pane (this tab's, or a new one) with this drone's graph on the canvas, through the resolver (R15):
+ *  `agentmux://drone/graph/<id>`. An id a link can't carry opens the Drone pane as it is. */
+export async function openDroneGraph(droneId: string): Promise<void> {
+    const person = { source: { kind: "person", via: "click" } } as const;
+    const out = await openDestination({ view: "drone", place: "graph", values: { drone: droneId } }, person);
+    if (out.outcome === "refused" && out.reason?.code === "invalid_link") await openDestination({ view: "drone" }, person);
 }

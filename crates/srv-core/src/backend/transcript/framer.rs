@@ -16,10 +16,12 @@
 //! frame, so an older build started later refuses the store and runs from its
 //! own copy (`filestore::core`, `GLOBAL_TRANSCRIPT_STORE_FRAMES_VERSION`).
 //!
-//! Only `output` of agent zones is framed, 16 parts (1 MiB) at a time, never
-//! within 8 MiB of the end of the file or a line received in the last 24
-//! hours. `frame_parts` writes each frame, reads it back, compares every byte
-//! and only then removes the rows, in one transaction.
+//! What is framed (SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30.md section 4): every
+//! append-only stream of an agent's zones (`output`, its sidecars, the provider copy and the imported session files), up
+//! to 16 parts (1 MiB) at a time, never the part a reader still tails. A live file keeps its last [`TAIL_BYTES`] raw; a
+//! file nobody has written to for [`QUIET_MS`] keeps only its last part, and its last group may be smaller than 16 parts.
+//! There is no longer a wait of hours: a block is framed as soon as it is behind the tail. `frame_parts` writes each frame,
+//! reads it back, compares every byte and only then removes the rows, in one transaction.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -37,10 +39,13 @@ pub const SETTING_DELTAS: &str = "agent:transcriptdeltas";
 
 const OUTPUT: &str = "output";
 const TSIDX: &str = "output.tsidx";
-/// Nothing within this many bytes of a transcript's end is framed.
-const MARGIN_BYTES: i64 = 8 << 20;
-/// Nothing received this recently is framed.
-const MARGIN_MS: i64 = 24 * 60 * 60 * 1000;
+/// A live file keeps this many bytes of its end raw: the part appends go to and the lines a tail read wants first.
+const TAIL_BYTES: i64 = 1 << 20;
+/// A conversation whose last line was received longer ago than this is not being written: its files keep only their last
+/// part raw.
+const QUIET_MS: i64 = 10 * 60 * 1000;
+/// The part size of the store's files.
+const PART_BYTES: i64 = 65536;
 /// Frames written per pass, so a pass stays short (about 64 MiB).
 pub const PASS_FRAMES: usize = 64;
 /// The wait after each frame, so another srv's writes get the lock between frames.
@@ -102,7 +107,10 @@ pub(crate) fn scan_processes() -> sysinfo::System {
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,
         true,
-        sysinfo::ProcessRefreshKind::nothing().without_tasks().with_cmd(sysinfo::UpdateKind::Always),
+        sysinfo::ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cmd(sysinfo::UpdateKind::Always)
+            .with_exe(sysinfo::UpdateKind::Always),
     );
     sys
 }
@@ -190,11 +198,71 @@ pub fn who_blocks(store_dir: &Path) -> Option<String> {
         }
         let file = dir.join(format!("{}.json", pid.as_u32()));
         let ok = std::fs::read(&file).ok().is_some_and(|b| reads_frames(&b, process.start_time()));
-        if !ok {
-            return Some(format!("{name} (pid {}) can't read compressed history; compression waits until it exits", pid.as_u32()));
+        if !ok && !keeps_its_own_store(pid.as_u32(), store_dir) {
+            return Some(blocker_sentence(&name, pid.as_u32(), process.start_time(), process.exe()));
         }
     }
     None
+}
+
+/// Who blocks, for the person: the build, its pid, when it started and where it runs from. A dev or headless build left
+/// running for days is the usual blocker, and the person can only end it if they can tell which one it is.
+fn blocker_sentence(name: &str, pid: u32, started_s: u64, exe: Option<&Path>) -> String {
+    let since = chrono::DateTime::from_timestamp(started_s as i64, 0).map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string());
+    let mut facts = vec![format!("pid {pid}")];
+    if let Some(since) = since.filter(|_| started_s > 0) {
+        facts.push(format!("running since {since}"));
+    }
+    if let Some(exe) = exe {
+        facts.push(exe.display().to_string());
+    }
+    format!("{name} ({}) can't read compressed history; compression waits until it exits", facts.join(", "))
+}
+
+/// The shared transcripts folder a srv's own environment points at, or `None` when it points nowhere (no override set,
+/// or its environment couldn't be read): such a srv is taken to use the machine's own store, as every srv did before.
+/// A srv started with `AGENTMUX_HOME_OVERRIDE` or `AGENTMUX_SHARED_DIR` (every `task dev` instance and lab home) keeps its
+/// shared data, this store's twin, in a folder of its own (`registry::paths::shared_root_ignoring_deferral`, same order).
+fn store_dir_named_by(env: &[std::ffi::OsString]) -> Option<PathBuf> {
+    let var = |key: &str| {
+        env.iter().find_map(|kv| {
+            let kv = kv.to_string_lossy();
+            let (k, v) = kv.split_once('=')?;
+            (k.eq_ignore_ascii_case(key) && !v.is_empty()).then(|| PathBuf::from(v))
+        })
+    };
+    let shared = match var("AGENTMUX_HOME_OVERRIDE") {
+        Some(home) => home.join("shared"),
+        None => var("AGENTMUX_SHARED_DIR")?,
+    };
+    Some(shared.join("agents").join("transcripts"))
+}
+
+/// Whether two folder names are one folder: the same path, or the same after the system resolves links, ignoring case
+/// and separators on the systems that do.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = p.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/");
+        let s = s.trim_start_matches("//?/").trim_end_matches('/').to_string();
+        if cfg!(any(windows, target_os = "macos")) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+/// Whether the srv `pid` keeps its shared data in another folder than `store_dir`: it never opens this store, so it cannot
+/// be reading frames from it, and waiting for it would hold compression off for as long as it runs. A srv whose environment
+/// can't be read, or that names no folder, still counts as a reader of this store.
+fn keeps_its_own_store(pid: u32, store_dir: &Path) -> bool {
+    let id = sysinfo::Pid::from_u32(pid);
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[id]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_environ(sysinfo::UpdateKind::Always),
+    );
+    let Some(theirs) = sys.process(id).and_then(|p| store_dir_named_by(p.environ())) else { return false };
+    !same_folder(&theirs, store_dir)
 }
 
 /// Whether a readers file says its process (started at `started_s`) reads
@@ -287,6 +355,135 @@ fn is_busy(e: &StoreError) -> bool {
     )
 }
 
+/// Whole groups of a live file that lie behind its tail when it is `size` bytes long.
+fn groups_behind(size: i64) -> i64 {
+    ((size - TAIL_BYTES).max(0) / PART_BYTES) / FRAME_PARTS as i64
+}
+
+/// Whether an append that took `name` in `zone` from `old` to `new` bytes put a whole group behind the tail: the moment a
+/// block leaves the live conversation.
+fn crosses_the_boundary(zone: &str, name: &str, old: i64, new: i64) -> bool {
+    (zone.starts_with("agent:") || zone.starts_with("agent-uid:")) && kind_of(name).is_some() && groups_behind(new) > groups_behind(old)
+}
+
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Called after an append commits: when it pushed a group behind the live tail, the framer's loop is woken at once instead
+/// of at its next turn, so a block is compressed seconds after it leaves the live conversation. Cheap: two integer
+/// operations and a name check on every append, a wake only when a group is ready.
+pub fn appended(zone: &str, name: &str, old_size: i64, new_size: i64) {
+    if crosses_the_boundary(zone, name, old_size, new_size) {
+        WAKE.notify_one();
+    }
+}
+
+/// Resolves when an append has put a group behind a tail (see [`appended`]). A wake that came while nobody waited is kept.
+pub async fn woken() {
+    WAKE.notified().await;
+}
+
+/// How a stream of a zone is treated.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// The transcript: the delta codecs apply.
+    Output,
+    /// Written beside the transcript, in step with it: framed like it, as plain zstd.
+    Sidecar,
+    /// Written once and never appended to after it is read back (an imported session file, the provider copy): no tail.
+    Final,
+}
+
+/// The streams the framer takes, by file name.
+fn kind_of(name: &str) -> Option<Kind> {
+    match name {
+        OUTPUT => Some(Kind::Output),
+        "output.tsidx" | "output.idx" | "output.consol" | "continuity.state.jsonl" => Some(Kind::Sidecar),
+        "output.provider" => Some(Kind::Final),
+        _ if name.starts_with("import/") => Some(Kind::Final),
+        _ => None,
+    }
+}
+
+/// Whether the conversation in `zone` has had no line for [`QUIET_MS`] (by its receive-time sidecar). A zone with none is
+/// not quiet: its files keep the byte tail.
+fn zone_is_quiet(store: &FileStore, zone: &str, now_ms: i64) -> bool {
+    let Ok(Some(file)) = store.stat(zone, OUTPUT) else { return false };
+    file.size > 0 && received_ms(store, zone, file.size - 1).is_some_and(|ms| now_ms - ms >= QUIET_MS)
+}
+
+/// The groups to frame: runs of consecutive part rows cut into groups of at most `step`. A group shorter than `step` is
+/// taken only when `quiet`: a live file waits for a whole group.
+fn groups_of(raw: &[i32], step: i32, quiet: bool) -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < raw.len() {
+        let mut j = i;
+        while j + 1 < raw.len() && raw[j + 1] == raw[j] + 1 && (j + 1 - i) < step as usize {
+            j += 1;
+        }
+        let count = (j - i + 1) as i32;
+        if count == step || quiet {
+            out.push((raw[i], count));
+        }
+        i = j + 1;
+    }
+    out
+}
+
+/// Frame what one file has behind its tail. `true` when the pass's budget is spent.
+#[allow(clippy::too_many_arguments)]
+fn frame_file(
+    store: &FileStore,
+    zone: &str,
+    name: &str,
+    size: i64,
+    quiet: bool,
+    codec: i64,
+    skip: &mut HashSet<(String, i32)>,
+    report: &mut PassReport,
+    budget: usize,
+) -> Result<bool, StoreError> {
+    if size <= 0 {
+        return Ok(false);
+    }
+    // The file's last part takes appends and never goes into a frame; a live file also keeps its tail.
+    let last_part = ((size - 1) / PART_BYTES) as i32;
+    let below = if quiet { last_part } else { ((size - TAIL_BYTES).max(0) / PART_BYTES) as i32 };
+    if below <= 0 {
+        return Ok(false);
+    }
+    let raw = store.raw_parts_below(zone, name, below)?;
+    // A skipped group is remembered by (zone, first part); another stream of the same zone has its own name in the key.
+    let key_zone = if name == OUTPUT { zone.to_string() } else { format!("{zone}/{name}") };
+    for (first, count) in groups_of(&raw, FRAME_PARTS, quiet) {
+        let key = (key_zone.clone(), first);
+        if skip.contains(&key) {
+            continue;
+        }
+        match store.frame_parts(zone, name, first, count, codec)? {
+            FrameOutcome::Framed { raw, stored, codec } => {
+                report.frames += 1;
+                report.raw_bytes += raw as u64;
+                report.stored_bytes += stored as u64;
+                report.codec2 += usize::from(codec == CODEC_DELTAS || codec == CODEC_DELTA_API);
+            }
+            FrameOutcome::Skipped(why) => {
+                tracing::debug!(zone = %zone, name, first, why, "framer: skipped");
+                report.skipped += 1;
+                skip.insert(key);
+            }
+        }
+        if report.frames >= budget {
+            return Ok(true);
+        }
+        // Between frames, with no lock held: SQLite's busy wait is a sleep and retry, not a queue, so a writer that frames
+        // back to back keeps the lock from another srv's writes (and its framer) for as long as it runs, past their busy
+        // timeout.
+        std::thread::sleep(FRAME_PAUSE);
+    }
+    Ok(false)
+}
+
 /// The body of [`pass_with`], filling `report` as it goes so a pass that fails
 /// part-way still reports the frames it wrote.
 fn pass_into(
@@ -319,50 +516,21 @@ fn pass_into(
     }
     // Asking for codec 3 is codec 2 that also takes the lines that carry an `api_message_id`: a frame with none of them
     // is still codec 2, and a frame with no delta line at all is codec 1.
-    let codec = if deltas { CODEC_DELTA_API } else { CODEC_ZSTD };
-    let pds = 65536i64;
-    let step = FRAME_PARTS;
-    for zone in store.zone_ids_with_prefix("agent:")? {
-        let Some(file) = store.stat(&zone, OUTPUT)? else { continue };
-        let limit = file.size - MARGIN_BYTES;
-        if limit <= 0 {
-            continue;
-        }
-        let parts_before_limit = (limit / pds) as i32;
-        let framed = store.frame_starts(&zone, OUTPUT)?;
-        let mut first = 0i32;
-        while first + step <= parts_before_limit {
-            let key = (zone.clone(), first);
-            if framed.contains(&first) || skip.contains(&key) {
-                first += step;
-                continue;
-            }
-            let end_byte = (first + step) as i64 * pds - 1;
-            if received_ms(store, &zone, end_byte).is_some_and(|ms| now_ms - ms < MARGIN_MS) {
-                break; // later parts are newer still
-            }
-            match store.frame_parts(&zone, OUTPUT, first, step, codec)? {
-                FrameOutcome::Framed { raw, stored, codec } => {
-                    report.frames += 1;
-                    report.raw_bytes += raw as u64;
-                    report.stored_bytes += stored as u64;
-                    report.codec2 += usize::from(codec == CODEC_DELTAS || codec == CODEC_DELTA_API);
-                }
-                FrameOutcome::Skipped(why) => {
-                    tracing::debug!(zone = %zone, first, why, "framer: skipped");
-                    report.skipped += 1;
-                    skip.insert(key);
-                }
-            }
-            if report.frames >= budget {
+    let output_codec = if deltas { CODEC_DELTA_API } else { CODEC_ZSTD };
+    let mut zones = store.zone_ids_with_prefix("agent:")?;
+    zones.extend(store.zone_ids_with_prefix("agent-uid:")?);
+    for zone in zones {
+        let quiet_zone = zone_is_quiet(store, &zone, now_ms);
+        for file in store.list_files(&zone)? {
+            let Some(kind) = kind_of(&file.name) else { continue };
+            let quiet = match kind {
+                Kind::Final => true,
+                Kind::Output | Kind::Sidecar => quiet_zone,
+            };
+            let codec = if matches!(kind, Kind::Output) { output_codec } else { CODEC_ZSTD };
+            if frame_file(store, &zone, &file.name, file.size, quiet, codec, skip, report, budget)? {
                 return Ok(());
             }
-            // Between frames, with no lock held: SQLite's busy wait is a sleep and
-            // retry, not a queue, so a writer that frames back to back keeps the
-            // lock from another srv's writes (and its framer) for as long as it
-            // runs, past their busy timeout.
-            std::thread::sleep(FRAME_PAUSE);
-            first += step;
         }
     }
     report.done = true;

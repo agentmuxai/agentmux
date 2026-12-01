@@ -13,7 +13,7 @@ import { createMemo, For, type Accessor, type JSX } from "solid-js";
 import { sectionKeyOf, sectionOf, type PaneSections } from "@/app/store/pane-sections";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { TabbedPane } from "@/app/element/ui";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import "./section-pane.scss";
 
 export interface PaneSection<Id extends string> {
@@ -78,7 +78,7 @@ export class SectionPaneModel<Id extends string> {
         this.setMeta = (patch) => void ctx.setMeta(patch);
         const meta = ctx.meta;
         this.meta = meta;
-        this.zoomAtom = createMemo<number>(() => readZoom(meta()));
+        this.zoomAtom = createMemo<number>(() => paneZoom(ctx.blockId, meta()));
         const sections = sectionsOfSpec(spec);
         this.sectionAtom = createMemo<Id>(() => sectionOf(sections, spec.view, meta() as Record<string, unknown> | undefined));
         this.viewName = createMemo<string>(

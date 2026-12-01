@@ -334,10 +334,7 @@ impl AgentMuxHandler {
         // and tell srv, which records which agent (if any) may drive it
         // (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §4).
         if is_popup {
-            if let Some((Some(opener), url)) = self.pending_popup_openers.pop_front() {
-                self.state.popup_openers.lock().insert(label.clone(), opener.clone());
-                report_popup_window(&self.state, "opened", &label, &opener, &url);
-            }
+            super::popup_created::note_created(&self.state, &mut self.pending_popup_openers, &browser, &label);
         }
 
         // A user window that arrived after the instance already decided to
@@ -524,9 +521,7 @@ impl AgentMuxHandler {
                     // tacked floaters (topmost only while those are, re-raised
                     // on every re-stack) and are ordinary windows otherwise.
                     // SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §3.1.
-                    if self.state.is_approval_window(&label) {
-                        crate::floating_pane::register_keep_above_floaters(label.clone(), hwnd as isize);
-                    }
+                    crate::floating_pane::register_window(label.clone(), hwnd as isize, self.state.is_approval_window(&label));
                 }
             }
         }
@@ -839,11 +834,8 @@ impl AgentMuxHandler {
             let asked = asked_from(target_disposition);
             if asked != Asked::Other {
                 let popup_host = crate::commands::platform::url_host(&url);
-                let sign_in = popup_host
-                    .as_deref()
-                    .map(crate::commands::platform::is_known_idp_host)
-                    .unwrap_or(false)
-                    && crate::commands::platform::is_oauth_authorization_url(&url);
+                let idp_host = popup_host.as_deref().map(crate::commands::platform::is_known_idp_host).unwrap_or(false);
+                let sign_in = idp_host && crate::commands::platform::is_oauth_authorization_url(&url);
                 let opener = browser.as_deref().and_then(|b| self.opener_pane_of(b));
                 // Our stopped page's link: system browser; off an agent's site list: not opened (allowed_origins.rs).
                 if browser.as_deref().is_some_and(|b| self.popup_from_our_page(b, &url)) || opener.as_deref().is_some_and(|o| self.stop_off_list_popup(o, &url)) {
@@ -876,6 +868,7 @@ impl AgentMuxHandler {
                     opener_owned,
                     windows_open,
                     sign_in,
+                    idp_host,
                     external: is_external,
                     own_origins: &own_origins,
                 });
@@ -1518,7 +1511,7 @@ impl AgentMuxHandler {
             self.state.window_meta.lock().remove(lbl);
             self.state.approval_windows.lock().remove(lbl);
             #[cfg(target_os = "windows")]
-            crate::floating_pane::unregister_keep_above_floaters(lbl);
+            crate::floating_pane::window_closed(lbl);
         }
         if let Some(meta) = &closing_meta {
             if meta.kind == WindowKind::FullInstance {

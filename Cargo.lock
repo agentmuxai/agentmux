@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-bashwrap"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -109,7 +109,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-cef"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-common"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -184,7 +184,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-launcher"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "base64 0.22.1",
@@ -216,7 +216,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-mcp"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "anyhow",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-procstats"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "libc",
@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-remote"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -260,7 +260,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "agentmux-common",
  "agentmux-procstats",
@@ -323,7 +323,7 @@ dependencies = [
 
 [[package]]
 name = "agentmux-srv-core"
-version = "0.60.45"
+version = "0.60.49"
 dependencies = [
  "aes 0.8.4",
  "age",
@@ -343,7 +343,7 @@ dependencies = [
  "cron",
  "csv",
  "ctor",
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "dirs 5.0.1",
  "ed25519-dalek",
  "encoding_rs",
@@ -1770,9 +1770,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -2038,7 +2038,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ebaa1a2bf1290ab3bfe5a7b771d050ebffab2711c19a81691c683a5144a25de"
 dependencies = [
- "curve25519-dalek 5.0.0",
+ "curve25519-dalek 5.1.0",
  "ed25519",
  "serde",
  "sha2 0.11.0",

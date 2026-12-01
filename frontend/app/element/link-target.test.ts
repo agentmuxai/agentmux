@@ -46,6 +46,15 @@ describe("classifyHref", () => {
         }
     });
 
+    it("reads any other agentmux: URL that is a place in AgentMux as a place, and blocks one that isn't", () => {
+        const place = classifyHref("agentmux://settings/recording#recording.engine");
+        expect(place.kind).toBe("place");
+        expect(place.kind === "place" && place.link.canonical).toBe("agentmux://settings/recording#recording.engine");
+        for (const href of ["agentmux://nowhere", "agentmux://settings/recording?connection=wsl", "agentmux://vault/entry/My%20SSN"]) {
+            expect(classifyHref(href)).toEqual({ kind: "blocked" });
+        }
+    });
+
     it("reads agentmux://file?path=<path> as a file a message names, and blocks every other form of it", () => {
         expect(classifyHref("agentmux://file?path=docs%2Fa%20b.md")).toEqual({ kind: "entityfile", path: "docs/a b.md" });
         for (const href of ["agentmux://file", "agentmux://file?path=", "agentmux://file/docs/a.md", "agentmux://file?path=a.md&x=1", "agentmux://file?path=a b"]) {

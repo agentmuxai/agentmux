@@ -15,6 +15,7 @@ import { resetPaneCaptureGateForTests } from "@/app/drag/pane-capture-gate";
 import { resetPaneSizeHoldForTests } from "@/app/platform/pane-size-hold";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { shownPx } from "@/layout/lib/liveReflow";
+import { guideIn } from "@/layout/lib/dropGuides";
 import { pillDragIn, pillPlacingIn } from "@/layout/lib/pillDragState";
 import { beginPillPlacement, dropPill, followPill, panePillZone, paneReadsPill, registerPillPane, releasePill } from "@/layout/lib/pillPlacement";
 import { FlexDirection, type LayoutNode } from "@/layout/lib/types";
@@ -98,6 +99,10 @@ const blocksOf = (m: LayoutModel) => m.leafs().map((n) => n.data?.blockId);
  */
 const LEFT_OF_B = { x: 839, y: 200 };
 const MIDDLE_OF_B = { x: 900, y: 200 };
+/** On b's header, where a tab joins the pane (b stands at 600,0; its header is 33 high). */
+const HEADER_OF_B = { x: 640, y: 10 };
+const registerB = (m: ReturnType<typeof layout>) =>
+    registerPillPane(m, "b", { headerEl: { getBoundingClientRect: () => ({ height: 33 }) } as HTMLElement, hasBody: () => true, place: () => "b", release: () => {} });
 const RIGHT_OF_B = { x: 961, y: 200 };
 /** Longer than the pending action's throttle holds a clearing back. */
 const CLEARED_MS = 100;
@@ -186,8 +191,9 @@ describe("a tab that leaves other tabs behind", () => {
     it("released where the tab would join a pane, nothing is placed and the release is the pane's", () => {
         vi.useFakeTimers();
         const m = layout(true);
+        registerB(m);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        expect(dropPill(m, MIDDLE_OF_B)).toBe(false);
+        expect(dropPill(m, HEADER_OF_B)).toBe(false);
         expect(pillPlacingIn(m)).toBe(false);
         expect(h.payloadCleared).toBe(0);
         vi.advanceTimersByTime(CLEARED_MS);
@@ -241,15 +247,26 @@ describe("giving the drag back to the panes", () => {
     it("ends the placing where the tab would join a pane instead, and for a moment only that pane reads the pointer", () => {
         vi.useFakeTimers();
         const m = layout(true);
+        registerB(m);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
         expect(m.showOverlay()).toBe(false);
         // The panes are still gliding home: the one on screen under the pointer may not be b yet.
-        expect(paneReadsPill(m, "b", MIDDLE_OF_B)).toBe(true);
-        expect(paneReadsPill(m, "c", MIDDLE_OF_B)).toBe(false);
+        expect(paneReadsPill(m, "b", HEADER_OF_B)).toBe(true);
+        expect(paneReadsPill(m, "c", HEADER_OF_B)).toBe(false);
         vi.advanceTimersByTime(CLEARED_MS);
         expect(m.futureLayout()).toBeUndefined();
+    });
+
+    it("keeps placing over a body's middle, off the spots: the guide stays up for the pointer to find a spot, and no drop is shown", () => {
+        vi.useFakeTimers();
+        const m = layout(true);
+        beginPillPlacement(m, "a2", LEFT_OF_B);
+        followPill(m, MIDDLE_OF_B);
+        expect(pillPlacingIn(m)).toBe(true);
+        expect(guideIn(m)?.targetId).toBe("b");
+        expect(pillDragIn(m)?.armed).toBeUndefined();
     });
 
     it("reads the header band where the pane stands in the layout, not where the reflow shows it", () => {
@@ -319,9 +336,9 @@ describe("a release the layout's catcher gets", () => {
         const release = vi.fn();
         registerPillPane(m, "b", { headerEl: header, hasBody: () => true, place: () => "b", release });
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
-        releasePill(m, dropAt(MIDDLE_OF_B));
+        releasePill(m, dropAt(HEADER_OF_B));
         expect(release).toHaveBeenCalledTimes(1);
     });
 });
@@ -355,7 +372,7 @@ describe("a pane reading the pointer itself", () => {
         const m = layout(true);
         registerPillPane(m, "b", pane);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
         // By the header on screen this point is in the body, not the header.
         expect(panePillZone(input(m, "b", HEADER_OF_B))).toEqual({ kind: "join" });
@@ -396,5 +413,68 @@ describe("a tab that is not in this layout (it comes from another window tab)", 
         // Nothing stays shown: the pane arrives with the layout's own update.
         expect(pillPlacingIn(m)).toBe(false);
         expect(m.futureLayout()).toBeUndefined();
+    });
+});
+
+// A drag does not change the layout's container, so the container is measured once for the drag and every
+// pointer sample is read against that: a measure per sample, after the drag's own writes, lays the page out again.
+describe("the container during a tab's placing", () => {
+    /** The layout, with its container counting how often it is measured. */
+    function counted() {
+        const m = layout(true);
+        const measured = { count: 0 };
+        m.displayContainerRef.current = {
+            getBoundingClientRect: () => {
+                measured.count++;
+                return { x: 0, y: 0, top: 0, left: 0, width: 1200, height: 800 };
+            },
+        } as any;
+        return { m, measured };
+    }
+    const samples = [LEFT_OF_B, { x: 850, y: 210 }, RIGHT_OF_B, { x: 950, y: 190 }, LEFT_OF_B];
+
+    it("is measured once for a held drag, however many samples are read, and the samples read the same drop", () => {
+        const { m, measured } = counted();
+        registerB(m);
+        m.holdContainerRect();
+        expect(measured.count).toBe(1);
+        // The pane reads the pointer itself until the layout takes the drag, then the layout does.
+        for (const at of samples) {
+            expect(panePillZone({ model: m, nodeId: "b", blockId: "a2", pointer: at, ownPane: false, hasBody: true }).kind).toBe("place");
+        }
+        expect(beginPillPlacement(m, "a2", LEFT_OF_B)).toBe(true);
+        for (const at of samples) followPill(m, at);
+        expect(measured.count).toBe(1);
+        // The same drop as without the hold: the pane b gives up its left half.
+        expect(shownPx(m.futureLayout()!.rects["pill:a2"])).toEqual({ left: 600, top: 0, width: 300, height: 400 });
+
+        // Released: the container is measured afresh again.
+        m.releaseContainerRect();
+        followPill(m, RIGHT_OF_B);
+        expect(measured.count).toBeGreaterThan(1);
+    });
+
+    it("reads a held container where it was measured, not where the page has it now", () => {
+        const { m } = counted();
+        const now = { x: 0, y: 0 };
+        m.displayContainerRef.current = {
+            getBoundingClientRect: () => ({ x: now.x, y: now.y, top: now.y, left: now.x, width: 1200, height: 800 }),
+        } as any;
+        m.holdContainerRect();
+        // Nothing moves a container during a drag; if a later measure differed, the drag would still read its own.
+        now.x = 300;
+        beginPillPlacement(m, "a2", LEFT_OF_B);
+        const shown = m.futureLayout()?.rects["pill:a2"];
+        expect(shown && shownPx(shown)).toEqual({ left: 600, top: 0, width: 300, height: 400 });
+    });
+
+    it("is measured again once the container changes size, which ends what the drag held", () => {
+        const { m, measured } = counted();
+        m.holdContainerRect();
+        m.onContainerResize(undefined, { borderBoxSize: [{ inlineSize: 1200, blockSize: 800 }] } as any);
+        measured.count = 0;
+        expect(beginPillPlacement(m, "a2", LEFT_OF_B)).toBe(true);
+        followPill(m, RIGHT_OF_B);
+        expect(measured.count).toBeGreaterThan(0);
     });
 });

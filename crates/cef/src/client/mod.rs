@@ -77,6 +77,7 @@ pub(crate) mod menu_keys;
 pub(crate) mod helpers;
 pub(crate) mod srv_failure;
 mod lifecycle;
+mod popup_created;
 pub(crate) mod popup_route;
 // The one raw-TCP `/agentmux/service` transport `helpers.rs`'s backend_*
 // wrappers share — see service_call.rs's module doc.
@@ -85,6 +86,7 @@ mod display;
 pub(crate) mod navigation;
 mod crash_recovery;
 mod unresponsive;
+pub(crate) mod host_page;
 mod recovery_pages;
 pub(crate) mod error_catalog;
 mod context_menu;
@@ -106,7 +108,7 @@ pub(crate) use wndproc::install_main_window_floater_cascade_hook;
 // pool-window browsers).
 pub(crate) use helpers::{
     backend_browser_attention, backend_browser_bypass, backend_browser_pause, backend_vault, backend_google, backend_widget_approval, backend_upgrade_request, backend_desktop_request, backend_desktop_stop, backend_operator_attest, backend_app_update, backend_browser_navigation, backend_browser_popup, backend_browser_popup_window,
-    backend_browser_dialog, backend_browser_permission,
+    backend_browser_dialog, backend_browser_permission, backend_deeplink_open,
 };
 pub(crate) use helpers::backend_close_window;
 // Saving every window before a quit closes them (`commands/window/lifecycle.rs`).

@@ -110,6 +110,18 @@ describe("openOrFocusHistoryTab concurrency (reagent P2 / codex P2 on PR #2539)"
         });
     });
 
+    it("an agent on a harness AgentMux no longer offers still reads its history with the translator it was written for", async () => {
+        getObjectValue.mockReturnValue({ meta: { view: "warden" } });
+        openBlockInStack.mockResolvedValue("history-block-1");
+        await openOrFocusHistoryTab({ currentBlockId: "warden-block", agentId: "agent-1", provider: "antigravity", agentName: "Ann" });
+        expect(openBlockInStack).toHaveBeenCalledWith(
+            expect.anything(),
+            { blockId: "warden-block" },
+            "agent",
+            expect.objectContaining({ agentOutputFormat: "agy-stream-json" })
+        );
+    });
+
     it("a requested position goes on a new tab's meta, and on an existing tab's meta when it is only focused", async () => {
         const at = { at_ms: 5, at_byte: 99, n: 1 };
         openBlockInStack.mockResolvedValue("history-block-1");

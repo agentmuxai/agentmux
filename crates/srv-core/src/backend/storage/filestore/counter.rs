@@ -452,7 +452,10 @@ impl FileStore {
         mode: AppendMode,
         now: i64,
     ) -> Result<(AppendPos, i64), StoreError> {
-        self.write_txn(|tx| Self::append_in_tx(tx, zone_id, name, data, mode, now))
+        let (pos, new_size) = self.write_txn(|tx| Self::append_in_tx(tx, zone_id, name, data, mode, now))?;
+        // After the commit: a group that is now behind the live tail is the framer's to take (transcript/framer.rs).
+        crate::backend::transcript::framer::appended(zone_id, name, pos.offset, new_size);
+        Ok((pos, new_size))
     }
 
     /// One append inside a caller's transaction: parts, size and counter.
@@ -748,6 +751,85 @@ impl FileStore {
             self.note_appended(zone_id, stamp_file, size, now);
         }
         Ok(pos)
+    }
+
+    /// [`Self::append_lines`] with receive-time records the caller already knows, in the same
+    /// transaction: each `(off, ms)` is written to `stamp_file` as `{"off":<where the data landed + off>,
+    /// "ms":<ms>}`, so the lines of a conversation moved here keep the times they were received at.
+    /// `data` must be whole newline-terminated lines (as moved from another file), so the offsets hold.
+    ///
+    /// Only if no zone of the conversation holds a line yet: `zone_id`, and every zone whose name starts with
+    /// `archive_prefix`, are looked at in the transaction that writes. `Ok(None)`: one does, nothing was written. Seeds an agent's conversation from a copy without
+    /// landing inside one that another srv began, or two copies both seeding it.
+    #[track_caller]
+    pub fn append_lines_with_stamps_if_unused(
+        &self,
+        zone_id: &str,
+        name: &str,
+        data: &[u8],
+        stamp_file: &str,
+        stamps: &[(i64, i64)],
+        archive_prefix: &str,
+    ) -> Result<Option<AppendPos>, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let written = self.write_txn(|tx| {
+            let used: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM db_wave_file WHERE name = ?1 AND size > 0
+                   AND (zoneid = ?2 OR substr(zoneid, 1, length(?3)) = ?3)",
+                params![name, zone_id, archive_prefix],
+                |r| r.get(0),
+            )?;
+            if used > 0 {
+                return Ok(None);
+            }
+            Ok(Some(Self::append_stamped_in_tx(tx, zone_id, name, data, stamp_file, stamps, now)?))
+        })?;
+        Ok(self.noted_after_stamped_append(zone_id, name, stamp_file, written, now))
+    }
+
+    /// The append and its records, inside a caller's transaction.
+    fn append_stamped_in_tx(
+        tx: &Transaction<'_>,
+        zone_id: &str,
+        name: &str,
+        data: &[u8],
+        stamp_file: &str,
+        stamps: &[(i64, i64)],
+        now: i64,
+    ) -> Result<(AppendPos, i64, Option<i64>), StoreError> {
+        let (pos, new_size) = Self::append_in_tx(tx, zone_id, name, data, AppendMode::Lines, now)?;
+        if new_size == pos.offset || stamps.is_empty() {
+            return Ok((pos, new_size, None));
+        }
+        let opts_json = serde_json::to_string(&super::FileOpts::default())?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_wave_file (zoneid, name, size, createdts, modts, opts, meta,
+                 gen, lines, lines_size, lines_tail, lines_modts, lines_rev)
+             VALUES (?1, ?2, 0, ?3, ?3, ?4, '{}', ?5, 0, 0, 0, ?3, 0)",
+            params![zone_id, stamp_file, now, opts_json, new_gen()],
+        )?;
+        let records: String = stamps.iter().map(|(off, ms)| format!("{{\"off\":{},\"ms\":{ms}}}\n", pos.offset.max(0) + off)).collect();
+        let (_, stamp_size) = Self::append_in_tx(tx, zone_id, stamp_file, records.as_bytes(), AppendMode::Raw, now)?;
+        Ok((pos, new_size, Some(stamp_size)))
+    }
+
+    /// What the cache is told after a stamped append committed.
+    fn noted_after_stamped_append(
+        &self,
+        zone_id: &str,
+        name: &str,
+        stamp_file: &str,
+        written: Option<(AppendPos, i64, Option<i64>)>,
+        now: i64,
+    ) -> Option<AppendPos> {
+        let (pos, new_size, stamp_size) = written?;
+        if new_size > pos.offset {
+            self.note_appended(zone_id, name, new_size, now);
+        }
+        if let Some(size) = stamp_size {
+            self.note_appended(zone_id, stamp_file, size, now);
+        }
+        Some(pos)
     }
 
     /// Append transcript lines. `data` is normalized to complete, non-blank,

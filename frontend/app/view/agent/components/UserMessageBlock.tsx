@@ -100,7 +100,7 @@ export const UserMessageBlock = (props: UserMessageBlockProps): JSX.Element => {
                 </Show>
                 <Show when={props.node.message}>
                     <pre>
-                        <LinkifiedText text={props.node.message} />
+                        <LinkifiedText text={props.node.message} places />
                     </pre>
                 </Show>
             </div>

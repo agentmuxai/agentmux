@@ -9,7 +9,9 @@
 //! - `POST /agentmux/viewer/pair`: a pairing code for a viewer token. The
 //!   only route without a token.
 //! - `GET /agentmux/viewer/hello`, `GET /agentmux/viewer/agents`,
-//!   `GET /agentmux/viewer/agents/:name/feed`, `GET /agentmux/viewer/panes`,
+//!   `GET /agentmux/viewer/agents/:name/feed`, `…/history`
+//!   (`server::http_viewer_history`), `…/attachments/:id`
+//!   (`server::http_viewer_attachments`), `GET /agentmux/viewer/panes`,
 //!   `GET /agentmux/viewer/terminals/:block_id/feed`
 //!   (`server::http_viewer_terminal`), `GET /agentmux/viewer/procs`, and
 //!   `GET /agentmux/viewer/sysinfo` and `…/sysinfo/feed`
@@ -35,7 +37,9 @@ use futures_util::Stream;
 use serde::Deserialize;
 
 use super::*;
+use crate::backend::blockcontroller::PendingFacts;
 use crate::backend::rpc_types::CommandBlockfileReadRangeData;
+use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::viewer::feed::{self, AppendStep, Cursor, HubEvent};
 use crate::backend::viewer::{pairing, signing, FeedLease, FeedRefused};
 
@@ -70,6 +74,11 @@ pub fn build_viewer_router(state: AppState) -> Router {
         .route("/agentmux/viewer/hello", get(handle_viewer_hello))
         .route("/agentmux/viewer/agents", get(handle_viewer_agents))
         .route("/agentmux/viewer/agents/:name/feed", get(handle_viewer_feed))
+        .route("/agentmux/viewer/agents/:name/history", get(super::http_viewer_history::handle_viewer_history))
+        .route(
+            "/agentmux/viewer/agents/:name/attachments/:id",
+            get(super::http_viewer_attachments::handle_viewer_attachment),
+        )
         .route(
             "/agentmux/viewer/agents/:name/input",
             post(super::http_viewer_input::handle_viewer_input)
@@ -121,6 +130,14 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
     let Some(device_id) = device_id else {
         return unauthorized();
     };
+    if let Some(refused) = super::http_viewer_computers::admit(&state, &device_id, req.uri().path()) {
+        return refused;
+    }
+    // Stopped by the host's person (`viewer.stop-watching`): nothing but `hello` until allowed again, so a device
+    // can't read history, an attachment or the list, or send, with what it had before the stop.
+    if state.viewer.viewing_stopped(&device_id) && req.uri().path() != "/agentmux/viewer/hello" {
+        return feed_refused(FeedRefused::Stopped);
+    }
     let now = agentmux_common::time::now_ms();
     if state.viewer.last_seen_due(&device_id, now) {
         if let Err(e) = state.mstore.viewer_device_touch(&device_id, now) {
@@ -137,6 +154,9 @@ pub(crate) struct PairBody {
     device_name: String,
     #[serde(default)]
     device_key: Option<String>,
+    /// `phone` (the default) or `computer`.
+    #[serde(default)]
+    device_kind: Option<String>,
 }
 
 fn bad_request(msg: &str) -> Response {
@@ -167,6 +187,17 @@ async fn handle_viewer_pair(
             Err(msg) => return bad_request(msg),
         },
     };
+    let kind = match body.device_kind.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        None => DeviceKind::Phone,
+        Some(k) => match DeviceKind::parse(k) {
+            Some(kind) => kind,
+            None => return bad_request("device_kind must be phone or computer"),
+        },
+    };
+    // Before the code is spent: a computer that isn't let in keeps the code for when its person allows it.
+    if !super::http_viewer_computers::kind_admitted(&state, kind) {
+        return super::http_viewer_computers::refused();
+    }
     let from = peer.map(|Extension(ConnectInfo(addr))| addr.ip());
     match state.viewer.pairing.redeem(&body.code, from) {
         pairing::Redeem::Accepted => {}
@@ -180,13 +211,13 @@ async fn handle_viewer_pair(
     let device_id = uuid::Uuid::new_v4().to_string();
     let now = agentmux_common::time::now_ms();
     if let Err(e) =
-        state.mstore.viewer_device_insert(&device_id, &pairing::token_hash(&token), &device_name, &device_key, now)
+        state.mstore.viewer_device_insert_kind(&device_id, &pairing::token_hash(&token), &device_name, &device_key, now, kind)
     {
         tracing::warn!(error = %e, "viewer: could not record a paired device");
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "could not record the device" })))
             .into_response();
     }
-    tracing::info!(%device_id, %device_name, "viewer: device paired");
+    tracing::info!(%device_id, %device_name, kind = kind.as_str(), "viewer: device paired");
     // The desktop shows a toast and closes the QR (frontend `viewer:paired`).
     let paired = crate::backend::mps_events::ViewerPairedEvent { device_id: device_id.to_string(), device_name: device_name.to_string() };
     state.event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::ViewerPaired>(&paired, String::new()));
@@ -228,6 +259,7 @@ async fn handle_viewer_hello(State(state): State<AppState>, Extension(caller): E
         "version": state.version,
         "device_id": caller.device_id,
         "send": send,
+        "remote_panes": super::http_viewer_computers::REMOTE_PANES_VERSION,
     });
     if let Some(id) = crate::backend::fleet_source::install_id() {
         out["install_id"] = json!(id);
@@ -247,6 +279,32 @@ pub(crate) fn agent_hidden(state: &AppState, block_id: &str) -> bool {
     };
     let def_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
     !def_id.is_empty() && state.mstore.agent_hide_from_devices_get(&def_id).unwrap_or(true)
+}
+
+/// Who the agent registered as `name` is, for the top of a device's pane
+/// (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §2): `{name, color?, seat?}`, its name as registered, the colour its own pane is drawn in (`ui:color`), and its seat
+/// as the LAN shares it with peers (`agent_seat::summarize`). Nothing else of its definition.
+pub(crate) fn identity_of(state: &AppState, name: &str) -> serde_json::Value {
+    let registration = state.reactive_handler.get_agent(name);
+    let mut agent = json!({ "name": registration.as_ref().map_or(name, |a| a.agent_id.as_str()) });
+    // Its definition, as `agent_hidden` finds it: the block's `agentId`, else the registration's.
+    let of_block = |block_id: &str| {
+        let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten()?;
+        Some(crate::backend::obj::meta_get_string(&block.meta, "agentId", ""))
+    };
+    let uid = registration.and_then(|a| of_block(&a.block_id).filter(|id| !id.is_empty()).or(a.uid));
+    let Some(uid) = uid.filter(|u| !u.is_empty()) else {
+        return agent;
+    };
+    let color = state.mstore.agent_content_get(&uid, "ui:color").ok().flatten().map(|c| c.content.trim().to_string());
+    if let Some(color) = color.filter(|c| crate::backend::agent_color::is_valid_agent_color(c)) {
+        agent["color"] = json!(color);
+    }
+    if let Some(seat) = crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &uid) {
+        let name_of = |id: &str| state.mstore.agent_def_get(id).ok().flatten().map(|d| d.name);
+        agent["seat"] = json!(crate::backend::agent_seat::summarize(&seat, name_of));
+    }
+    agent
 }
 
 /// The agent's provider id (`claude`, `codex`, …), '' when unknown.
@@ -402,6 +460,7 @@ async fn handle_viewer_feed(
     State(state): State<AppState>,
     Extension(caller): Extension<ViewerCaller>,
     Path(name): Path<String>,
+    uri: axum::http::Uri,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let Some(agent) = state.reactive_handler.get_agent(&name) else {
@@ -410,15 +469,12 @@ async fn handle_viewer_feed(
     if agent_hidden(&state, &agent.block_id) {
         return not_found();
     }
-    let lease = match state.viewer.open_feed(&caller.device_id) {
+    if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, uri.path(), &headers) {
+        return refused;
+    }
+    let lease = match state.viewer.open_feed(&caller.device_id, Some(&agent.agent_id)) {
         Ok(lease) => lease,
-        Err(refused) => {
-            let error = match refused {
-                FeedRefused::PerDevice => "too many open feeds for this device",
-                FeedRefused::Total => "too many open feeds",
-            };
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))).into_response();
-        }
+        Err(refused) => return feed_refused(refused),
     };
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let provider = provider_of(&state, &agent.block_id);
@@ -435,7 +491,7 @@ async fn handle_viewer_feed(
         last_event_id,
         lease,
         FeedTiming::default(),
-        AgentProbe::of(&state, &name),
+        AgentProbe::of(&state, &name).for_device(&state, &caller.device_id),
     );
     (
         [(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-cache")],
@@ -444,7 +500,21 @@ async fn handle_viewer_feed(
         .into_response()
 }
 
-fn not_found() -> Response {
+/// The answer to a feed open that got no lease: 503 past the caps, 403 `stopped_by_host` when the host's person
+/// stopped this device's viewing.
+pub(crate) fn feed_refused(refused: FeedRefused) -> Response {
+    let (status, body) = match refused {
+        FeedRefused::PerDevice => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds for this device" })),
+        FeedRefused::Total => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds" })),
+        FeedRefused::Stopped => (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "this computer's person stopped your viewing", "reason": "stopped_by_host" }),
+        ),
+    };
+    (status, Json(body)).into_response()
+}
+
+pub(super) fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "no such agent" }))).into_response()
 }
 
@@ -467,30 +537,49 @@ type StatusProbe = Box<dyn Fn(&str) -> Option<crate::backend::agent_state::Agent
 
 /// What a feed asks about its agent while it runs: the block it runs in now,
 /// whether it has been hidden from paired devices, its state, and the
-/// provider of a block it moves to.
+/// provider of a block it moves to, who it is for each snapshot, and what
+/// waits in it (its controller's `pending_for_devices`).
 pub(crate) struct AgentProbe {
     pub block: Box<dyn Fn() -> Option<String> + Send>,
     pub hidden: Box<dyn Fn(&str) -> bool + Send>,
     pub status: StatusProbe,
     pub provider: Box<dyn Fn(&str) -> String + Send>,
+    pub identity: Box<dyn Fn() -> serde_json::Value + Send>,
+    pub pending: Box<dyn Fn(&str) -> PendingFacts + Send>,
 }
 
 impl AgentProbe {
     /// The agent registered as `name`: its block from the registry (it moves
     /// on a respawn), hidden per its definition, its state from the tracker
-    /// the LAN feed uses (`agent_state::agent_status_of_block`), and the
-    /// provider per the block's meta.
+    /// the LAN feed uses (`agent_state::agent_status_of_block`), the
+    /// provider per the block's meta, and who it is per [`identity_of`].
     pub(crate) fn of(state: &AppState, name: &str) -> Self {
         let (registry, name) = (state.reactive_handler, name.to_string());
         let hidden_state = state.clone();
         let provider_state = state.clone();
+        let (identity_state, identity_name) = (state.clone(), name.clone());
         let mstore = state.mstore.clone();
         Self {
             block: Box::new(move || registry.get_agent(&name).map(|a| a.block_id.clone())),
             hidden: Box::new(move |block_id| agent_hidden(&hidden_state, block_id)),
             status: Box::new(move |block_id| crate::backend::agent_state::agent_status_of_block(&mstore, block_id)),
             provider: Box::new(move |block_id| provider_of(&provider_state, block_id)),
+            identity: Box::new(move || identity_of(&identity_state, &identity_name)),
+            pending: Box::new(|block_id| {
+                crate::backend::blockcontroller::get_controller(block_id).map(|c| c.pending_for_devices()).unwrap_or_default()
+            }),
         }
+    }
+
+    /// The same probe for `device_id`'s feed: the agent also counts as hidden once the device is no longer let in
+    /// (a computer, after its host's person stopped allowing computers), so the feed ends at its next event or
+    /// heartbeat, as it does when the agent is hidden.
+    pub(crate) fn for_device(mut self, state: &AppState, device_id: &str) -> Self {
+        let (state, device_id, hidden) = (state.clone(), device_id.to_string(), self.hidden);
+        self.hidden = Box::new(move |block_id| {
+            hidden(block_id) || !super::http_viewer_computers::device_admitted(&state, &device_id)
+        });
+        self
     }
 }
 
@@ -524,12 +613,20 @@ impl FeedSource {
         }
     }
 
-    async fn read(&self, offset: u64, expect_gen: &str, tail: bool) -> Option<crate::backend::rpc_types::BlockfileReadRangeResult> {
+    /// Up to `limit` lines from `offset` (the newest of them as a snapshot, with `tail`), as a device may be shown
+    /// them; `None` when the transcript is another generation than `expect_gen` now, or can't be read.
+    pub(super) async fn read(
+        &self,
+        offset: u64,
+        limit: u64,
+        expect_gen: &str,
+        tail: bool,
+    ) -> Option<crate::backend::rpc_types::BlockfileReadRangeResult> {
         let cmd = CommandBlockfileReadRangeData {
             block_id: self.block_id.clone(),
             filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),
             offset,
-            limit: READ_LIMIT,
+            limit,
             expect_gen: Some(expect_gen.to_string()),
             tail_turns: tail.then_some(SNAPSHOT_TAIL_TURNS),
             tail_bytes: tail.then_some(SNAPSHOT_TAIL_BYTES),
@@ -546,19 +643,22 @@ impl FeedSource {
         .ok()?;
         // What srv holds secret is not shown to a device, in a line written before it was withheld too.
         crate::backend::transcript::withhold::in_place(&mut result.lines);
+        crate::backend::viewer::filter::for_viewer(&mut result.lines);
         (result.gen_mismatch != Some(true)).then_some(result)
     }
 
     /// `lines` of this feed's transcript as a device may be shown them: an
-    /// `amx` only as srv signed it (`origin_sig`), and nothing srv holds secret
-    /// (`transcript::withhold`).
+    /// `amx` only as srv signed it (`origin_sig`), nothing srv holds secret
+    /// (`transcript::withhold`), and none of what `viewer::filter` keeps from a
+    /// device (a memory re-delivery, a host path, inline bytes, a token).
     fn vet(&self, lines: &mut [String]) {
         let owner = crate::backend::transcript::origin_sig::owner_for_block(&self.mstore, &self.block_id);
         crate::backend::transcript::attribution::vet_for_viewer(&self.mstore, &self.filestore, &owner, lines);
         crate::backend::transcript::withhold::in_place(lines);
+        crate::backend::viewer::filter::for_viewer(lines);
     }
 
-    async fn position(&self) -> Option<(String, String, u64)> {
+    pub(super) async fn position(&self) -> Option<(String, String, u64)> {
         super::app_api::blockfile::transcript_position(&self.filestore, &self.global_store, &self.mstore, &self.block_id)
             .await
     }
@@ -575,7 +675,7 @@ impl FeedSource {
                 return Some(Snapshot { cursor, from_line: 0, lines: Vec::new() });
             };
             let offset = total.saturating_sub(READ_LIMIT);
-            let Some(result) = self.read(offset, &gen, true).await else { continue };
+            let Some(result) = self.read(offset, READ_LIMIT, &gen, true).await else { continue };
             let from_line = result.offset.unwrap_or(offset);
             let next_line = from_line + result.lines.len() as u64;
             let cursor = Cursor { stream: result.stream.unwrap_or(stream), gen, next_line };
@@ -592,7 +692,7 @@ impl FeedSource {
         if current != gen || line > total || total - line > READ_LIMIT {
             return None;
         }
-        let result = self.read(line, gen, false).await?;
+        let result = self.read(line, READ_LIMIT, gen, false).await?;
         let bytes: usize = result.lines.iter().map(|l| feed::wire_size(l.as_bytes())).sum();
         if bytes > feed::MAX_BEHIND_BYTES {
             return None;
@@ -634,7 +734,7 @@ impl FeedSource {
         }
         // Replaced since the count: the next poll, or the event that
         // announces it, resyncs.
-        let Some(result) = self.read(cursor.next_line, &gen, false).await else {
+        let Some(result) = self.read(cursor.next_line, READ_LIMIT, &gen, false).await else {
             return CatchUp::Nothing;
         };
         let bytes: usize = result.lines.iter().map(|l| feed::wire_size(l.as_bytes())).sum();
@@ -660,13 +760,15 @@ enum CatchUp {
     Resync(&'static str),
 }
 
-fn snapshot_event(snapshot: Snapshot, provider: &str) -> Bytes {
+/// The snapshot event; `agent` is who the agent is ([`identity_of`]), so the first event a device gets says it.
+fn snapshot_event(snapshot: Snapshot, provider: &str, agent: serde_json::Value) -> Bytes {
     let id = snapshot.cursor.event_id();
     feed::sse_event(
         "snapshot",
         Some(&id),
         &json!({
             "provider": provider,
+            "agent": agent,
             "gen": snapshot.cursor.gen,
             "from_line": snapshot.from_line,
             "next_line": snapshot.cursor.next_line,
@@ -689,6 +791,40 @@ fn reset_event(reason: &str) -> Bytes {
 
 /// `status` `{state, since_ms, now_ms}`; `state` and `since_ms` are null when
 /// a state the device was shown has gone (it drops its chip).
+/// What a feed last told its device about the agent.
+#[derive(Default)]
+struct Shown {
+    status: Option<crate::backend::agent_state::AgentStatus>,
+    /// `None` until the first look.
+    pending: Option<PendingFacts>,
+}
+
+/// Whether to send what waits in the agent now: when it changed since it was last sent, and after a snapshot (which
+/// starts the device over) when anything waits. Nothing while nothing has waited yet.
+fn pending_step(shown: &mut Option<PendingFacts>, now: PendingFacts, after_snapshot: bool) -> Option<PendingFacts> {
+    let waits = now != PendingFacts::default();
+    let send = match shown.as_ref() {
+        Some(last) => *last != now || (after_snapshot && waits),
+        None => waits,
+    };
+    *shown = Some(now.clone());
+    send.then_some(now)
+}
+
+/// The events that tell the device what changed about the agent in `block_id`: its state (`status`,
+/// [`feed::status_step`]) and what waits in it (`pending`, [`pending_step`]): the request waiting for the user's
+/// answer by id and kind, and how many messages wait to be sent, never their text (§2).
+fn facts_events(shown: &mut Shown, probe: &AgentProbe, block_id: &str, after_snapshot: bool) -> Vec<Bytes> {
+    let mut out = Vec::new();
+    if let Some(status) = feed::status_step(&mut shown.status, (probe.status)(block_id), after_snapshot) {
+        out.push(status_event(status));
+    }
+    if let Some(pending) = pending_step(&mut shown.pending, (probe.pending)(block_id), after_snapshot) {
+        out.push(feed::sse_event("pending", None, &pending));
+    }
+    out
+}
+
 fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Bytes {
     feed::sse_event(
         "status",
@@ -706,8 +842,9 @@ fn status_event(status: Option<crate::backend::agent_state::AgentStatus>) -> Byt
 /// `append` per published transcript append, `reset` + `snapshot` when the
 /// transcript is rewritten or the feed loses its place, and a heartbeat on a
 /// quiet stream. A `status` follows each `snapshot` and every change of the
-/// agent's state ([`feed::status_step`]). Ends with `reset` when the device falls more than 1 MB
-/// behind or the agent is hidden, and silently when the device is revoked
+/// agent's state, and a `pending` every change of what waits in it ([`facts_events`]). Ends with `reset` when the device falls more than 1 MB
+/// behind, or the agent is hidden or, for a computer, its host's person stops allowing computers
+/// (`hidden` both: [`AgentProbe::for_device`]), and silently when the device is revoked
 /// (its lease's token) or goes away. The lease is held until the stream is
 /// dropped.
 ///
@@ -727,8 +864,8 @@ pub(crate) fn feed_stream(
         let lease = lease;
         let mut source = source;
         let mut provider = provider;
-        // The state last sent to the device; `None` until one exists.
-        let mut shown = None;
+        // The state and what waits, as last sent to the device.
+        let mut shown = Shown::default();
         // Subscribed before anything is read, so nothing published between
         // the read and the first event is missed.
         let mut sub = source.hub.subscribe(&source.block_id);
@@ -749,9 +886,9 @@ pub(crate) fn feed_stream(
             None => match source.snapshot().await {
                 Some(snapshot) => {
                     let cursor = snapshot.cursor.clone();
-                    yield Ok(snapshot_event(snapshot, &provider));
-                    if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                        yield Ok(status_event(status));
+                    yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
+                    for event in facts_events(&mut shown, &probe, &source.block_id, true) {
+                        yield Ok(event);
                     }
                     Some(cursor)
                 }
@@ -784,6 +921,12 @@ pub(crate) fn feed_stream(
                     Some(HubEvent::Rewritten { fileop }) => resync = Some(fileop),
                     Some(HubEvent::Append { pos, records, .. }) => match feed::apply_append(current, &pos, &records) {
                         AppendStep::Send { line, mut lines } => {
+                            // Checked before anything new leaves: the agent may have been hidden, or the device
+                            // shut out, since the last tick.
+                            if (probe.hidden)(&source.block_id) {
+                                yield Ok(reset_event("hidden"));
+                                break;
+                            }
                             source.vet(&mut lines);
                             yield Ok(append_event(current, line, lines))
                         }
@@ -798,8 +941,8 @@ pub(crate) fn feed_stream(
                     },
                 },
                 _ = status_tick.tick() => {
-                    if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), false) {
-                        yield Ok(status_event(status));
+                    for event in facts_events(&mut shown, &probe, &source.block_id, false) {
+                        yield Ok(event);
                     }
                 }
                 _ = follow_tick.tick() => {
@@ -842,14 +985,19 @@ pub(crate) fn feed_stream(
                 }
             }
             if let Some(reason) = resync {
+                // A fresh snapshot is new content too: checked as an append is.
+                if (probe.hidden)(&source.block_id) {
+                    yield Ok(reset_event("hidden"));
+                    break;
+                }
                 tracing::info!(block = %source.block_id, %reason, "viewer feed: reset; sending a fresh snapshot");
                 yield Ok(reset_event(&reason));
                 match source.snapshot().await {
                     Some(snapshot) => {
                         cursor = Some(snapshot.cursor.clone());
-                        yield Ok(snapshot_event(snapshot, &provider));
-                        if let Some(status) = feed::status_step(&mut shown, (probe.status)(&source.block_id), true) {
-                            yield Ok(status_event(status));
+                        yield Ok(snapshot_event(snapshot, &provider, (probe.identity)()));
+                        for event in facts_events(&mut shown, &probe, &source.block_id, true) {
+                            yield Ok(event);
                         }
                     }
                     None => {

@@ -5,10 +5,13 @@
 // while recording Long Animation Frames in-page, then print an attribution
 // summary. Removes the need for a human to type during a capture.
 //
-//   node scripts/ui-screenshots/synthetic-typing-loaf.mjs <port> <targetIdSubstr> <seconds> [keysPerSec=20] [char=f]
+// Default pace: 100 keys a second. A fast rate exposes the bottleneck: at a slow pace the page finishes each key's work before the next
+// one arrives, so a slow path hides; at 100 a second it cannot, and what is slow shows. Ask for a slower pace by name when a run needs one.
+//
+//   node scripts/ui-screenshots/synthetic-typing-loaf.mjs <port> <targetIdSubstr> <seconds> [keysPerSec=100] [char=f]
 import WebSocket from "ws";
 
-const [port = "9223", targetSel = "", secs = "10", kps = "20", ch = "f"] = process.argv.slice(2);
+const [port = "9223", targetSel = "", secs = "10", kps = "100", ch = "f"] = process.argv.slice(2);
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = targets.find((t) => t.type === "page" && (t.id.includes(targetSel) || t.url.includes(targetSel)));
 if (!page) { console.error("no page target matching", targetSel); process.exit(1); }

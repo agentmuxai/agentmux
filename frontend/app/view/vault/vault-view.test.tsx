@@ -6,7 +6,7 @@
  *  agents' captures (docs/specs/SPEC_VAULT_PANE_AGENTS_USE_SECRETS_UNSEEN_2026_10_19.md §5). */
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
@@ -27,8 +27,10 @@ const vault = vi.fn(async (op: string, _args?: Record<string, unknown>): Promise
 vi.mock("@/util/app-api", () => ({ getApi: () => ({ approvals: { vault } }) }));
 
 import { setPlatform } from "@/util/platformutil";
+import { focusHeldPlace } from "@/util/link-focus";
 import { VaultViewModel } from "./vault-model";
-import { VaultView } from "./vault-view";
+import { focusedRequest, VaultView } from "./vault-view";
+import { refreshVault } from "./vault-store";
 
 const [blockMeta, setBlockMeta] = createSignal<Record<string, unknown>>({});
 const [visibility, setVisibility] = createSignal<"active" | "dormant">("active");
@@ -238,6 +240,57 @@ describe("the Vault pane", () => {
         });
         expect(document.activeElement).toBe(row);
         expect(blockMeta()["deeplink:focus"]).toBeNull();
+    });
+
+    it("marks the linked row again when a refresh of the list re-creates it, and gives the new row the focus the old one had", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef", "deeplink:focus": true });
+        const { container } = renderVault();
+        const first = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(first);
+        // A list read again (another pane, an agent's change): new objects, so new rows.
+        entries = entries.map((e) => ({ ...e }));
+        await refreshVault();
+        const again = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el).not.toBe(first);
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        expect(document.activeElement).toBe(again);
+    });
+
+    it("keeps an agent's linked row against the pane's filter: whoever focuses the pane while it is marked focuses the row (#48887)", async () => {
+        entries = [ssn(), apiKey({ id: "api-key-new", link_id: "e_0123456789abcdef" })];
+        setBlockMeta({ "vault:entry-link": "e_0123456789abcdef" });
+        const { container } = render(() => {
+            model = new VaultViewModel({ blockId: "vault-block", meta: blockMeta as any, setMeta, isFocused: () => false, visibility } as any);
+            return (
+                <div data-blockid="vault-block">
+                    <VaultView model={model} />
+                </div>
+            );
+        });
+        const row = await waitFor(() => {
+            const el = container.querySelector<HTMLElement>('[data-entry="api-key-new"]');
+            expect(el?.classList.contains("deeplink-place-mark")).toBe(true);
+            return el!;
+        });
+        const filter = container.querySelector<HTMLInputElement>("input[data-pane-focus]");
+        expect(filter).not.toBeNull();
+        // An agent's open takes no focus by itself.
+        expect(document.activeElement).not.toBe(row);
+        // The focus manager's pane focus (giveBlockFocus, a view's focus on mount) asks this first.
+        expect(focusHeldPlace("vault-block")).toBe(true);
+        expect(document.activeElement).toBe(row);
+        expect(document.activeElement).not.toBe(filter);
+        // The person's next key is theirs: the pane's own first field gets its focus again.
+        fireEvent.keyDown(document.body, { key: "a" });
+        expect(focusHeldPlace("vault-block")).toBe(false);
     });
 
     it("leaves the Vault as it is for a link id no entry has, once a fresh list lacks it too", async () => {
@@ -459,5 +512,22 @@ describe("the Vault pane", () => {
         await screen.findByText("Their SSN");
         fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
         await waitFor(() => expect(calls("decline_request")).toEqual([{ request_id: "req-2" }]));
+    });
+});
+
+describe("the request the Requests list marks", () => {
+    it("is the one asked for, until a link from another program opens the pane (deep links G4e)", () => {
+        const [focus, setFocus] = createSignal("");
+        const [reset, setReset] = createSignal<number | undefined>();
+        const written: Record<string, unknown>[] = [];
+        const [focused, dispose] = createRoot((dispose) => [focusedRequest({ focusAtom: focus, resetAtom: reset, setMeta: (patch) => void written.push(patch) }), dispose] as const);
+        setFocus("use-4f2a");
+        expect(focused()).toBe("use-4f2a");
+        setFocus("");
+        expect(focused()).toBe("use-4f2a");
+        setReset(1_000);
+        expect(focused()).toBe("");
+        expect(written).toEqual([{ "vault:focus": null }, { "deeplink:reset": null }]);
+        dispose();
     });
 });

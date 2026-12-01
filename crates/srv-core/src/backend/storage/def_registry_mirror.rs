@@ -67,6 +67,8 @@ pub(super) fn agent_definition_to_record(
         // file's copy, so no definition save (`updateagent`, `agent.define`,
         // a content refresh) can drop or roll back a seat.
         seat: None,
+        // Likewise the hand-over mark: only `Store::agent_handover_set` writes it.
+        handover: None,
         content: content
             .iter()
             .map(|c| DefContentBlob {
@@ -429,6 +431,27 @@ impl Store {
         }
     }
 
+    /// The hand-over mark of agent `id` (`handed_over` or `moved`), from its shared definition record. `Ok(None)`: not
+    /// handed over, or no shared record. `Err`: the record could not be read, which a start must treat as a refusal,
+    /// never as permission.
+    pub fn agent_handover_get(&self, id: &str) -> Result<Option<crate::registry::Handover>, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(None) };
+        reg.handover_of(id).map_err(|e| StoreError::Other(format!("the shared definition record of agent {id} could not be read: {e}")))
+    }
+
+    /// Set (`Some`) or clear (`None`) agent `id`'s hand-over mark on its shared definition record, the only place it is
+    /// kept. An agent with no shared record can't be handed over, and that is an error.
+    pub fn agent_handover_set(&self, id: &str, mark: Option<&crate::registry::Handover>) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else {
+            return Err(StoreError::Other("no shared definition store, so no agent can be handed over".into()));
+        };
+        match reg.set_handover(id, mark) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(StoreError::Other(format!("agent {id} has no shared definition, so it can't be handed over"))),
+            Err(e) => Err(StoreError::Other(format!("could not save the hand-over mark of agent {id}: {e}"))),
+        }
+    }
+
     /// The host-wide seat lock ([`crate::registry::DefinitionStore::lock_seat_graph`]):
     /// `agent.setSeat` holds it from reading the seats it validates against
     /// to writing its own.
@@ -657,36 +680,8 @@ mod tests {
 
     fn local_def(id: &str, name: &str) -> AgentDefinition {
         AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
-            slug: id.to_string(),
-            name: name.to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 1, "")
         }
     }
 
@@ -950,21 +945,8 @@ mod tests {
         assert!(!def_store.exists("tpl-1"));
 
         let launch = crate::backend::storage::store::AgentInstance {
-            id: "launch-1".to_string(),
-            definition_id: "tpl-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1,
-            ended_at: 0,
-            created_at: 1,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "Coder".to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-1", "tpl-1", "", 1)
         };
         let canonical = store.instance_create(&launch).unwrap();
         assert_eq!(canonical.id, "launch-1", "sanity: a template launch creates its own row");

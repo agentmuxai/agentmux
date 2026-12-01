@@ -46,6 +46,8 @@ struct Member {
 struct Group {
     /// The asking agent, its pane and the call's own id, so one agent's call can't be joined by another.
     key: String,
+    /// The asking agent's uid: the one the group's note is for.
+    owner: String,
     block_id: String,
     members: Vec<Member>,
     /// The call has filed all its requests. Until then a request that ends early does not finish the group.
@@ -91,13 +93,27 @@ pub(crate) fn add(key: &str, block_id: &str, request_id: &str, app: &str) -> Add
     if groups.len() >= MAX_GROUPS {
         return Added::No;
     }
-    groups.push(Group { key: key.to_string(), block_id: block_id.to_string(), members: vec![member], sealed: false });
+    let owner = key.split('|').next().unwrap_or_default().to_string();
+    groups.push(Group { key: key.to_string(), owner, block_id: block_id.to_string(), members: vec![member], sealed: false });
     Added::Created
 }
 
-/// Whether `request_id` is part of a group, so its own notes are held.
+/// Whether `request_id` is part of a group, whoever asks for it now.
+#[cfg(test)]
 pub(crate) fn is_member(request_id: &str) -> bool {
     GROUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g.members.iter().any(|m| m.request_id == request_id))
+}
+
+/// Whether `request_id` is already one of the requests of the group `key`: the call named a second window of an
+/// app it already asked for.
+pub(crate) fn in_group(key: &str, request_id: &str) -> bool {
+    GROUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g.key == key && g.members.iter().any(|m| m.request_id == request_id))
+}
+
+/// Whether the group's agent is the only one that asks for the request now. A request another agent joined, or one
+/// the group's agent withdrew, is the other agents' to be told about, so it is not the group's.
+fn owned_by(g: &Group, askers: &[&str]) -> bool {
+    askers == [g.owner.as_str()]
 }
 
 /// The pane and the note to send when the group is finished, and the group is gone.
@@ -126,23 +142,21 @@ pub(crate) fn flush(key: &str, is_open: &dyn Fn(&str) -> bool) -> Option<Done> {
     Some((g.block_id.clone(), note(&g, is_open)))
 }
 
-/// Record how `request_id` ended. Returns whether it is a member, and the note to send when that
-/// finished its group. Both come from one look at the groups, so a deadline that ends the group in
-/// between can't make a request look held when it is not.
-pub(crate) fn settle_member(request_id: &str, outcome: Settled, is_open: &dyn Fn(&str) -> bool) -> (bool, Option<Done>) {
+/// Record how `request_id` ended, with `askers`, the agents that ask for it now. Returns whether its own note is left
+/// out (it is a member and the group's agent is the only asker), and the note to send when that finished its group.
+/// Both come from one look at the groups, so a deadline that ends the group in between can't make a request look held
+/// when it is not. A request the group's agent no longer asks for alone is recorded as not decided for the group, so
+/// the group's note never reports an answer that was another agent's.
+pub(crate) fn settle_member(request_id: &str, outcome: Settled, askers: &[&str], is_open: &dyn Fn(&str) -> bool) -> (bool, Option<Done>) {
     let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
     let Some(at) = groups.iter().position(|g| g.members.iter().any(|m| m.request_id == request_id)) else {
         return (false, None);
     };
+    let owned = owned_by(&groups[at], askers);
     if let Some(m) = groups[at].members.iter_mut().find(|m| m.request_id == request_id) {
-        m.outcome.get_or_insert(outcome);
+        m.outcome.get_or_insert(if owned { outcome } else { Settled::Ended });
     }
-    (true, take_if_finished(&mut groups, at, is_open))
-}
-
-/// Record how `request_id` ended. Returns the note to send when that finished its group.
-pub(crate) fn settle(request_id: &str, outcome: Settled, is_open: &dyn Fn(&str) -> bool) -> Option<Done> {
-    settle_member(request_id, outcome, is_open).1
+    (owned, take_if_finished(&mut groups, at, is_open))
 }
 
 /// The call has filed every request: from now on the group may finish. Returns the note when every one
@@ -177,18 +191,14 @@ pub(crate) fn request_is_open(request_id: &str) -> bool {
     requests::registry().get(request_id).is_some_and(|r| r.status.is_open())
 }
 
-/// Whether a request's own note is left out because its group says it: the request was a member when
-/// it ended (even if it was the one that finished the group, which is then gone), and its group's
-/// agent is the only one that asked for it. One that another agent joined sends its own note to every
-/// asker.
-pub(crate) fn keeps_own_note_out(was_member: bool, askers: usize) -> bool {
-    was_member && askers == 1
+/// A request's progress notes (approved, counting down) are held while it is in a group and the group's agent
+/// is the only one that asks for it.
+pub(crate) fn holds(request: &Request) -> bool {
+    holds_for(&request.id, &request.askers())
 }
 
-/// A request's progress notes (approved, counting down) are held while it is in a group and nobody
-/// else asked for it.
-pub(crate) fn holds(request: &Request) -> bool {
-    keeps_own_note_out(is_member(&request.id), request.askers().len())
+fn holds_for(request_id: &str, askers: &[&str]) -> bool {
+    GROUPS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|g| g.members.iter().any(|m| m.request_id == request_id) && owned_by(g, askers))
 }
 
 #[cfg(test)]
@@ -202,6 +212,13 @@ mod tests {
 
     fn fresh(name: &str) -> String {
         key("agent-uid", "block-1", name)
+    }
+
+    /// The group's agent asks for the request alone.
+    const OWNER: &[&str] = &["agent-uid"];
+
+    fn settle(request_id: &str, outcome: Settled, is_open: &dyn Fn(&str) -> bool) -> Option<Done> {
+        settle_member(request_id, outcome, OWNER, is_open).1
     }
 
     #[test]
@@ -327,13 +344,13 @@ mod tests {
     fn settling_says_whether_the_request_was_in_a_group() {
         let k = fresh("member");
         assert!(add(&k, "block-1", "mem-a", "one").grouped());
-        assert_eq!(settle_member("not-in-a-group", Settled::Allowed, &|_| true), (false, None));
-        let (member, done) = settle_member("mem-a", Settled::Allowed, &|_| true);
+        assert_eq!(settle_member("not-in-a-group", Settled::Allowed, OWNER, &|_| true), (false, None));
+        let (member, done) = settle_member("mem-a", Settled::Allowed, OWNER, &|_| true);
         assert!(member);
         assert_eq!(done, None, "an unsealed group does not finish");
         flush(&k, &|_| true);
         // After the deadline took the group, the same request is no longer a member.
-        assert_eq!(settle_member("mem-a", Settled::Allowed, &|_| true), (false, None));
+        assert_eq!(settle_member("mem-a", Settled::Allowed, OWNER, &|_| true), (false, None));
     }
 
     #[test]
@@ -342,14 +359,43 @@ mod tests {
         assert!(add(&k, "block-1", "last-a", "one").grouped());
         assert!(add(&k, "block-1", "last-b", "two").grouped());
         seal(&k, &|_| true);
-        settle_member("last-a", Settled::Allowed, &|_| true);
+        settle_member("last-a", Settled::Allowed, OWNER, &|_| true);
         // `last-b` is the one that ends the group: the group is gone when `settled` decides.
-        let (member, done) = settle_member("last-b", Settled::Vetoed, &|_| true);
+        let (held, done) = settle_member("last-b", Settled::Vetoed, OWNER, &|_| true);
         assert!(done.is_some() && !is_member("last-b"));
-        assert!(keeps_own_note_out(member, 1), "its own vetoed note is not sent after the combined one");
-        // A request that another agent also asked for keeps its notes for every asker.
-        assert!(!keeps_own_note_out(member, 2));
+        assert!(held, "its own vetoed note is not sent after the combined one");
         // A request that was never in a group sends its own.
-        assert!(!keeps_own_note_out(false, 1));
+        assert!(!settle_member("never-in-one", Settled::Vetoed, OWNER, &|_| true).0);
+    }
+
+    #[test]
+    fn a_request_another_agent_joined_or_the_group_agent_withdrew_is_not_the_groups() {
+        let k = fresh("shared");
+        assert!(add(&k, "block-1", "sh-a", "one").grouped());
+        assert!(add(&k, "block-1", "sh-b", "two").grouped());
+        seal(&k, &open_all);
+        // Both asked for `sh-a`: its notes go to each of them, not only into the group's note.
+        assert!(holds_for("sh-a", OWNER));
+        assert!(!holds_for("sh-a", &["agent-uid", "joiner-uid"]));
+        // The group's agent withdrew `sh-b` and the joiner is its only asker now: its notes are the joiner's own.
+        assert!(!holds_for("sh-b", &["joiner-uid"]));
+        let (held, done) = settle_member("sh-b", Settled::Allowed, &["joiner-uid"], &open_all);
+        assert!(!held, "the joiner is sent its own note");
+        assert_eq!(done, None, "the other request is still open");
+        // The group's agent is never told that app was allowed: the answer was the joiner's.
+        let (_, said) = settle_member("sh-a", Settled::Declined, OWNER, &open_all).1.expect("the last one ends the group");
+        assert!(said.contains("one: declined") && said.contains("two: not decided"), "{said}");
+        assert!(!said.contains("two: allowed"), "{said}");
+    }
+
+    #[test]
+    fn a_request_is_in_the_group_of_its_own_call_only() {
+        let k = fresh("same-app");
+        assert!(add(&k, "block-1", "same-a", "one").grouped());
+        assert!(in_group(&k, "same-a"));
+        assert!(!in_group(&k, "someone-elses"), "a request of no group of this call");
+        assert!(!in_group(&fresh("another-call"), "same-a"), "nor of another call's group");
+        flush(&k, &|_| true);
+        assert!(!in_group(&k, "same-a"), "once the group is gone");
     }
 }

@@ -16,7 +16,7 @@
 // host hides a whole pane while any overlay intersects it (see flushClip).
 
 import { getApi } from "@/util/app-api";
-import { anyPaneIntersects, getPaneRect, paneCount } from "@/app/platform/pane-rect-registry";
+import { anyPaneIntersects, getPaneRect, onPaneRectAdded, paneCount } from "@/app/platform/pane-rect-registry";
 import { usePaneStackMemberActive } from "@/app/tab/pane-stack-member";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
@@ -178,6 +178,12 @@ export interface PaneOverlayOptions {
      * whole window, as it does for a menu or a dialog. Ignored with `keys`, which takes the keyboard.
      */
     passive?: boolean;
+    /**
+     * Take the first rectangle from the ResizeObserver's first answer, which comes after the frame's layout, not from a
+     * read in the task that mounted the overlay: that read lays the whole page out where the person pressed a key
+     * (the command palette's open, 260 to 444 ms on a loaded window). Ignored where there is no ResizeObserver.
+     */
+    firstReadAfterLayout?: boolean;
 }
 let releaseScheduled = false;
 
@@ -213,6 +219,10 @@ function sendClip(): void {
         flushChain = flushChain.then(() => flushClipAndTell()).catch(() => {});
     });
 }
+
+// An overlay that mounted before its pane existed (the blank-page logo over a pane restored at app start) was skipped by
+// flushClip as touching no pane, and nothing else would send it: look again when a pane registers its rect.
+onPaneRectAdded(sendClip);
 
 /**
  * One flush, and then the word to the overlays that asked for it (`clipWaiters`) and whose rect the flush
@@ -582,11 +592,11 @@ export function usePaneOverlay(getEl: Accessor<HTMLElement | null | undefined>, 
     let observer: ResizeObserver | undefined;
     let styleObserver: MutationObserver | undefined;
     onMount(() => {
-        update();
+        const el = getEl();
+        if (!(opts?.firstReadAfterLayout && el && typeof ResizeObserver !== "undefined")) update();
         window.addEventListener("resize", update);
         overlayUpdaters.add(update);
         startHiddenTabWatcher();
-        const el = getEl();
         if (el && typeof ResizeObserver !== "undefined") {
             // An overlay's box changing size (including a collapse to 0 under
             // `display:none`) fires no `resize`, so a ResizeObserver drops or

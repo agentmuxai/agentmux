@@ -1173,12 +1173,13 @@ impl PersistentSubprocessController {
         config: &PersistentSpawnConfig,
         session_hint: Option<&str>,
     ) -> Result<Option<Arc<crate::backend::agent_admission::HeldAgentLease>>, String> {
-        let Some(store) = self.lease_store.as_ref() else { return Ok(None) };
         let uid = config
             .env_vars
             .get("AGENTMUX_AGENT_UID")
             .map(|u| u.trim().to_string())
             .filter(|u| !u.is_empty());
+        self.refuse_if_handed_over(config)?; // whatever the lease store says, an agent handed to another computer is not started here
+        let Some(store) = self.lease_store.as_ref() else { return Ok(None) };
         let Some(uid) = uid else {
             tracing::warn!(
                 block_id = %self.block_id,
@@ -1192,8 +1193,7 @@ impl PersistentSubprocessController {
             return Ok(Some(existing));
         }
         let agent = muxbus_agent_id_from_env(&config.env_vars).unwrap_or_default();
-        let inner = Arc::clone(&self.inner);
-        let block_id = self.block_id.clone();
+        let (inner, block_id) = (Arc::clone(&self.inner), self.block_id.clone());
         let held = crate::backend::agent_admission::acquire(
             store,
             &uid,
@@ -1480,6 +1480,10 @@ impl Controller for PersistentSubprocessController {
 
     fn awaiting_user_reply(&self) -> bool {
         self.has_parked_request()
+    }
+
+    fn pending_for_devices(&self) -> super::PendingFacts {
+        self.parked_for_devices()
     }
 
     fn controller_type(&self) -> &str {

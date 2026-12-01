@@ -1,0 +1,110 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The drawer's token line (kanban-tokens.tsx).
+
+.kanban-tokens {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: var(--text-sm);
+}
+
+.kanban-tokens__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+}
+
+.kanban-tokens__total {
+    color: var(--main-text-color);
+    font-weight: 600;
+}
+
+.kanban-tokens__kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    color: var(--secondary-text-color);
+}
+
+.kanban-tokens__final,
+.kanban-tokens__hit,
+.kanban-tokens__note {
+    color: var(--secondary-text-color);
+}
+
+.kanban-tokens__bar {
+    display: flex;
+    height: 8px;
+    margin-top: 4px;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    background: var(--border-color);
+}
+
+.kanban-tokens__seg {
+    min-width: 2px;
+    background: var(--secondary-text-color);
+}
+
+// The stage's own theme colour, the one its column wears on the board.
+.kanban-tokens__seg--backlog { background: var(--kanban-stage-backlog); }
+.kanban-tokens__seg--research { background: var(--kanban-stage-research); }
+.kanban-tokens__seg--specd { background: var(--kanban-stage-specd); }
+.kanban-tokens__seg--progress { background: var(--kanban-stage-progress); }
+.kanban-tokens__seg--needs { background: var(--kanban-stage-needs); }
+.kanban-tokens__seg--review { background: var(--kanban-stage-review); }
+.kanban-tokens__seg--merged { background: var(--kanban-stage-merged); }
+.kanban-tokens__seg--released { background: var(--kanban-stage-released); }
+
+.kanban-tokens__legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    color: var(--secondary-text-color);
+}
+
+.kanban-tokens__dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+
+.kanban-tokens__tabs {
+    margin-top: 6px;
+}
+
+.kanban-tokens__rows {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.kanban-tokens__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 3em;
+    gap: 8px;
+}
+
+.kanban-tokens__rowname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.kanban-tokens__rowpct {
+    text-align: right;
+    color: var(--secondary-text-color);
+}
+
+.kanban-tokens__look {
+    margin-top: 4px;
+}
+
+.kanban-tokens__lookhead {
+    font-weight: 600;
+}

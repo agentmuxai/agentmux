@@ -439,6 +439,8 @@ declare global {
         /** Tack / untack a floating pane: "Always on top" within this instance.
          *  The host also records `pane:floating_ontop` on the block. */
         setFloatingAlwaysOnTop(windowLabel: string, blockId: string, on: boolean): Promise<void>;
+        /** A tab- or window-level modal is open in this window (or not any more): tacked floaters step down under it. */
+        setModalOpen(windowLabel: string, open: boolean): Promise<void>;
         /** Where a floating pane dragged over `windowLabel` would re-dock. */
         getFloatingRedockTarget(windowLabel: string): Promise<{ block_id?: string; dir?: number }>;
         updateFloatingRedockHover(args: {
@@ -449,6 +451,12 @@ declare global {
         clearFloatingRedockHover(): Promise<void>;
         /** Record (or clear, with nulls) where this window's re-dock ghost would drop a floating pane. */
         setFloatingRedockTarget(windowLabel: string, blockId: string | null, dir: number | null): Promise<void>;
+        /**
+         * The window under a dragged floater makes the floater see-through while it shows a drop, and gives it back
+         * after (the host keeps what the floater had). `windowLabel` is the window showing the drop: a window that
+         * asks for it back after another took the drop is ignored.
+         */
+        setFloaterFade(floaterLabel: string, windowLabel: string, faded: boolean): Promise<void>;
         /** A pre-warmed pool window is listening and ready to be promoted. */
         poolWindowReady(windowLabel: string): Promise<void>;
         /** A pre-warmed pane-pool window is listening and ready to be promoted. */

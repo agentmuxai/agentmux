@@ -45,7 +45,7 @@ fn card(s: &Store, id: &str, holder: &str, repo: &str, number: u64) {
 }
 
 fn note(agent: &str, repo_id: u64, number: u64, at_ms: i64, fact: FlowFact) -> FlowNote {
-    FlowNote { agent: agent.into(), repo_id, number, at_ms, fact }
+    FlowNote { id: format!("n{at_ms}"), agent: agent.into(), repo_id, number, at_ms, fact }
 }
 
 fn review(by: &str, state: &str, head: &str) -> FlowFact {
@@ -348,7 +348,8 @@ fn a_kept_notice_is_not_applied_twice_when_it_is_the_notice_that_teaches_the_id(
     let (s, _d) = store();
     card(&s, "a", "pell", "o/r", 7);
     let recent = PrFlowSnapshot { review: vec![kept_review("pell", 42, 7, 100)], ..Default::default() };
-    let first = note("pell", 42, 7, 100, review("bot", "approved", "0123456789ab"));
+    // The same notice as the kept one, so it has the kept one's id.
+    let first = FlowNote { id: "pell7".into(), ..note("pell", 42, 7, 100, review("bot", "approved", "0123456789ab")) };
     assert_eq!(applied_against(&s, &first, &recent), 1, "one row changed, once");
 }
 
@@ -370,4 +371,46 @@ fn a_new_link_takes_the_id_its_repository_already_has() {
     let rows = s.work_card_prs("a").unwrap();
     assert_eq!(rows.iter().find(|p| p.repo == "o/r").unwrap().review, "approved");
     assert_eq!(rows.iter().find(|p| p.repo == "o/other").unwrap().review, "none");
+}
+
+#[test]
+fn failed_checks_and_the_outside_reviewers_reviews_are_rounds_each_counted_once_per_commit() {
+    let (s, _d) = store();
+    card(&s, "t1", "loap", "o/r", 7);
+    let apply = |at, fact| s.work_card_pr_flow_apply(&note("loap", 9, 7, at, fact), at).unwrap();
+    apply(10, review("bot", "changes_requested", "aaa111"));
+    apply(20, checks("failing", "aaa111"));
+    apply(30, checks("passing", "bbb222"));
+    apply(40, review("bot", "approved", "bbb222"));
+    apply(50, review("codex", "commented", "bbb222"));
+    // A person's review is no outside round; a failing result for a commit already counted is the same round.
+    apply(60, review("person", "approved", "bbb222"));
+    apply(70, checks("failing", "aaa111"));
+    apply(80, checks("failing", "ccc333"));
+    let w = s.work_waste_of("t1").unwrap();
+    assert_eq!((w.outside_review_rounds, w.ci_rounds), (3, 2));
+    let card = s.work_board_get("t1").unwrap().unwrap().card;
+    assert_eq!(card.tokens.and_then(|t| t.outside_review_rounds), Some(3));
+}
+
+#[test]
+fn a_task_with_no_outside_review_sends_no_round_count() {
+    let (s, _d) = store();
+    card(&s, "t1", "loap", "o/r", 7);
+    s.work_card_pr_flow_apply(&note("loap", 9, 7, 10, review("person", "approved", "aaa")), 10).unwrap();
+    assert_eq!(s.work_board_get("t1").unwrap().unwrap().card.tokens.and_then(|t| t.outside_review_rounds), None);
+}
+
+#[test]
+fn a_notice_with_no_commit_redelivered_later_is_still_one_round() {
+    let (s, _d) = store();
+    card(&s, "t1", "loap", "o/r", 7);
+    let headless = |id: &str, at| FlowNote { id: id.into(), ..note("loap", 9, 7, at, review("bot", "commented", "")) };
+    s.work_card_pr_flow_apply(&headless("relay-1", 10), 10).unwrap();
+    // Delivered again, accepted at a later time: the same notice.
+    s.work_card_pr_flow_apply(&headless("relay-1", 500), 500).unwrap();
+    assert_eq!(s.work_waste_of("t1").unwrap().outside_review_rounds, 1);
+    // A different notice is another round.
+    s.work_card_pr_flow_apply(&headless("relay-2", 900), 900).unwrap();
+    assert_eq!(s.work_waste_of("t1").unwrap().outside_review_rounds, 2);
 }

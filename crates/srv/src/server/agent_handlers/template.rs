@@ -145,6 +145,12 @@ fn name_in_use(store: &crate::backend::storage::store::Store, defs: &[AgentDefin
         || store.former_name_reserved(name)
 }
 
+/// Whether no agent goes by `name` and no agent was renamed from it: the name a new agent may take.
+pub(crate) fn name_available(store: &crate::backend::storage::store::Store, name: &str) -> bool {
+    let defs = store.agent_def_list().unwrap_or_default();
+    !name_in_use(store, &defs, name)
+}
+
 /// Whether `name` addresses an agent other than `own_id` as a name it was
 /// renamed from, so no other agent may take it as a display name.
 pub(super) fn former_name_of_another(store: &crate::backend::storage::store::Store, name: &str, own_id: &str) -> bool {
@@ -569,36 +575,10 @@ mod tests {
     // carries "codex".
     fn seed_drifted_template(state: &AppState, def_id: &str, bundle_id: &str) {
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: def_id.to_string(),
             slug: String::new(),
-            name: "Drifted Template".to_string(),
-            icon: String::new(),
-            provider: "codex".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
             memory_id: bundle_id.to_string(),
+            ..crate::backend::storage::agents::test_agent_def(def_id, "Drifted Template", "codex", "host", 0, "")
         };
         state.mstore.agent_def_insert(&mut def).unwrap();
     }

@@ -2,7 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { addLine, eventGroup, newBucket, percentile, slowestScript, stat, versionOf } from "./host-log-summary.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+    addLine,
+    decodeLine,
+    eventGroup,
+    maxOf,
+    newBucket,
+    percentile,
+    slowestScript,
+    splitFrameNotes,
+    stat,
+    summarize,
+    versionOf,
+} from "./host-log-summary.mjs";
 
 const read = (...lines) => {
     const bucket = newBucket();
@@ -69,5 +84,50 @@ describe("host-log-summary", () => {
         const { bucket } = read("INFO something else", "[perf] unknown-tag 12ms");
         expect(bucket.values.size).toBe(0);
         expect(bucket.counts.size).toBe(0);
+    });
+
+    it("takes the text and the day from a JSON host record, and uses a plain line as it is", () => {
+        const msg = "[fe] [perf] slow-flush block=7b494fd0 420ms";
+        const rec = JSON.stringify({ timestamp: "2026-11-28T20:10:01.123Z", level: "WARN", fields: { message: msg }, threadId: "ThreadId(12)" });
+        expect(decodeLine(rec)).toEqual({ text: msg, day: "2026-11-28" });
+        expect(decodeLine("plain [perf] line")).toEqual({ text: "plain [perf] line", day: undefined });
+        expect(decodeLine("{not json [perf]")).toEqual({ text: "{not json [perf]", day: undefined });
+    });
+
+    it("gives the same result for a JSON record as for the plain line, and keeps a script's name free of the record's fields", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "hls-"));
+        const frame = "[perf] long-frame 800ms (blocking 700ms): scripts 790ms, render 5ms; 780ms user-callback FrameRequestCallback OWe @ index-abc.js:1234";
+        const rec = (i) => JSON.stringify({ timestamp: "2026-11-28T20:10:0" + i + "Z", level: "WARN", fields: { message: "[console.warn] " + frame }, threadId: "ThreadId(" + (10 + i) + ")" });
+        const json = join(dir, "agentmux-host-v0.60.45.log");
+        const plain = join(dir, "agentmux-host-v0.60.46.log.2026-11-28");
+        writeFileSync(json, [rec(1), rec(2)].join("\n"));
+        writeFileSync(plain, ["[console.warn] " + frame, "[console.warn] " + frame].join("\n"));
+        const v = await summarize([json, plain]);
+        for (const ver of ["0.60.45", "0.60.46"]) {
+            expect(stat(v.get(ver).total, "frame.ms")).toBe("2/800/800");
+            expect([...v.get(ver).scripts.keys()]).toEqual(["user-callback FrameRequestCallback OWe @ index-abc.js"]);
+        }
+        expect([...v.get("0.60.45").days.keys()]).toEqual(["2026-11-28"]);
+    });
+
+    it("finds the maximum of a very long list without overflowing the call stack", () => {
+        const list = Array.from({ length: 300_000 }, (_, i) => i);
+        expect(maxOf(list)).toBe(299_999);
+        const bucket = newBucket();
+        bucket.values.set("flush.ms", list);
+        expect(stat(bucket, "flush.ms")).toBe("300000/284999/299999");
+    });
+    it("takes the page-state and not-logged notes off a long-frame line before it names the slowest script", () => {
+        const notes = " [window not focused] (+3 long frames not logged)";
+        expect(splitFrameNotes("scripts 90ms; 90ms event-listener onclick W @ web.js:12251" + notes)).toEqual({
+            body: "scripts 90ms; 90ms event-listener onclick W @ web.js:12251",
+            notLogged: 3,
+            state: "window not focused",
+        });
+        expect(splitFrameNotes("scripts 9ms; 9ms a b @ c.js:1 [page hidden]").state).toBe("page hidden");
+        expect(splitFrameNotes("scripts 9ms; 9ms a b @ c.js:1")).toEqual({ body: "scripts 9ms; 9ms a b @ c.js:1", notLogged: 0, state: "" });
+        const one = " scripts 300ms; 300ms event-listener onclick W @ web.js:12251 (forced layout 250ms)";
+        expect(slowestScript(one + notes)).toBe("event-listener onclick W @ web.js");
+        expect(slowestScript(one)).toBe("event-listener onclick W @ web.js");
     });
 });

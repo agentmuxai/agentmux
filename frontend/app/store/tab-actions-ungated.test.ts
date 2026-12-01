@@ -100,7 +100,7 @@ describe("setActiveTab reveal gate", () => {
         expect(swapLines()).toEqual([]);
         for (let i = 0; i < 6 && frames.length > 0; i++) frames.splice(0).forEach((cb) => cb(0));
         expect(swapLines()).toHaveLength(1);
-        expect(swapLines()[0]).toMatch(/^\[perf\] tab-switch-swap to=tab-b kind=warm swap=\d+ms longest-task=(n\/a|\d+ms)$/);
+        expect(swapLines()[0]).toMatch(/^\[perf\] tab-switch-swap to=tab-b kind=warm swap=\d+ms longest-task=(n\/a|\d+ms) first-frame=\d+ms$/);
         info.mockRestore();
         vi.unstubAllGlobals();
     });

@@ -22,6 +22,7 @@
 
 import { batch } from "solid-js";
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
+import { containerRectOf } from "./containerRect";
 import { onSessionEnded } from "@/app/drag/drag-session";
 import { nearestPane } from "./dropOptions";
 import type { LayoutModel } from "./layoutModel";
@@ -30,7 +31,8 @@ import { landingPictureOf } from "./paneLandingPicture";
 import { pillSubject, pillZone, placePill, type PillZone, type PillZoneInput } from "./paneBodyDrop";
 import { currentPillDrag, pillDragIn, pillReflowIn, setPillDrag, type PillDrag } from "./pillDragState";
 import { tabTearOffShown } from "./tabTearOff";
-import { clearPlacement, previewPlacement, resetDropIntent, settleDropIntent, sideOfDirection } from "./placementPreview";
+import { guideIn } from "./dropGuides";
+import { clearPlacement, clearPlacementKeepGuide, previewPlacement, resetDropIntent, settleDropIntent, sideOfDirection } from "./placementPreview";
 
 type PlaceZone = Extract<PillZone, { kind: "place" }>;
 
@@ -74,7 +76,7 @@ interface Hit {
 function paneAt(model: LayoutModel, client: { x: number; y: number }): Hit | undefined {
     const container = model.displayContainerRef?.current;
     if (!container) return undefined;
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(model, container);
     const near = nearestPane(model, { x: client.x - box.x, y: client.y - box.y });
     return near && { nodeId: near.nodeId, pointer: { x: box.x + near.offset.x, y: box.y + near.offset.y } };
 }
@@ -96,7 +98,7 @@ function standingHeader(model: LayoutModel, nodeId: string): PillZoneInput["head
     const rect = model.getNodeRectById(nodeId);
     const height = panes.get(model)?.get(nodeId)?.headerEl.getBoundingClientRect().height ?? 0;
     if (!container || !rect || height <= 0) return undefined;
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(model, container);
     const [left, top] = [box.x + rect.left, box.y + rect.top];
     return { left, top, right: left + rect.width, bottom: top + height };
 }
@@ -171,11 +173,17 @@ export function followPill(model: LayoutModel, client: { x: number; y: number })
     const at = zoneAt(pill, client);
     const container = model.displayContainerRef?.current;
     const rect = at && model.getNodeRectById(at.hit.nodeId);
+    // Over a body, off the spots: the guide stays up for the pointer to find a spot, with no drop shown.
+    if (at && at.zone.kind === "none" && container && rect && guideIn(model)?.targetId === at.hit.nodeId) {
+        clearPlacementKeepGuide(model);
+        pill.armed = undefined;
+        return;
+    }
     if (!at || at.zone.kind !== "place" || !container || !rect) {
         endPillPlacement(model);
         return;
     }
-    const box = container.getBoundingClientRect();
+    const box = containerRectOf(model, container);
     previewPlacement(model, {
         targetId: at.hit.nodeId,
         rect,
@@ -183,8 +191,8 @@ export function followPill(model: LayoutModel, client: { x: number; y: number })
         draggedId: pill.draggedId,
         foreignNode: pill.lone ? undefined : pill.standIn,
         pill: true,
-        // As the pane itself reads it (`pillZone`): the same drops, so the same spots.
-        center: at.ownPane ? "none" : "join",
+        // As the pane itself reads it (`pillZone`): the same drops, so the same spots. No join from the body.
+        center: "none",
     });
 }
 

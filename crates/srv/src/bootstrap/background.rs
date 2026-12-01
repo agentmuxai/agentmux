@@ -104,7 +104,8 @@ pub fn spawn_background_subsystems(
     start_session_archiver(mstore, filestore);
 
     start_provider_session_sweep(mstore, &config_watcher);
-    start_history_compact_migration(&config_watcher);
+    start_provider_session_report(&config_watcher);
+    start_history_compact_migration(&config_watcher, mstore, filestore);
 
     BackgroundSubsystems {
         event_bus,
@@ -587,13 +588,48 @@ fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::Confi
     }));
 }
 
-/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly,
-/// when `history:compactmigrate` or its dry run is set. Each zone is rewritten beside its old file and
-/// swapped in one transaction; a zone that fails a check is left as it was.
-fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>) {
+/// The report-only pass over the provider session files no segment log names (`history:sessionfilereport`, off
+/// unless set): the sweep's own owner test and proof, a table of sessions beside the store and one totals line in the
+/// log. It removes, imports and locks nothing, and does nothing while the setting is off.
+fn start_provider_session_report(config: &Arc<wconfig::ConfigState>) {
     let config = Arc::clone(config);
     tokio::spawn(run_archive_sweeps(move || {
         let config = Arc::clone(&config);
+        async move {
+            let extra = config.get_settings().extra.clone();
+            if !backend::provider_sessions::report_enabled(&extra) {
+                return;
+            }
+            let idle_days = backend::provider_sessions::Policy::from_extra(&extra).idle_days;
+            let done = tokio::task::spawn_blocking(move || {
+                backend::provider_sessions::report_global(&backend::provider_sessions::Roots::from_env(), idle_days, agentmux_common::time::now_ms())
+            })
+            .await;
+            match done {
+                Ok(Some(Ok(totals))) => tracing::info!(
+                    sessions = totals.sessions,
+                    bytes = totals.bytes,
+                    removable_bytes = totals.removable_bytes(),
+                    by_why = ?totals.by_why,
+                    "provider session report complete"
+                ),
+                Ok(Some(Err(why))) => tracing::warn!(why, "provider session report skipped"),
+                Ok(None) => tracing::debug!("provider session report skipped: no global transcript store"),
+                Err(e) => tracing::warn!(error = %e, "provider session report failed"),
+            }
+        }
+    }));
+}
+
+/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly,
+/// when `history:compactmigrate` or its dry run is set. Each zone is rewritten beside its old file and
+/// swapped in one transaction; a zone that fails a check is left as it was.
+fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
+    let config = Arc::clone(config);
+    let (mstore, filestore) = (Arc::clone(mstore), Arc::clone(filestore));
+    tokio::spawn(run_archive_sweeps(move || {
+        let config = Arc::clone(&config);
+        let (mstore, filestore) = (Arc::clone(&mstore), Arc::clone(&filestore));
         async move {
             let policy = backend::transcript::migrate_run::Policy::from_extra(&config.get_settings().extra);
             if !policy.enabled {
@@ -614,11 +650,22 @@ fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>) {
                     }
                 })
             };
-            let ran = tokio::task::spawn_blocking(move || backend::transcript::migrate_run::pass_global(&policy, &stop)).await;
+            let ran = tokio::task::spawn_blocking(move || {
+                use backend::transcript::migrate_run::{pass_copies, pass_global};
+                let reduced = pass_global(&policy, &stop);
+                // Then the per-channel copies, each checked against the store the pass just reduced.
+                (reduced, pass_copies(&policy, &stop, &filestore, &mstore))
+            })
+            .await;
             watcher.abort();
             match ran {
-                Ok(Some(summary)) => tracing::info!(?summary, "history compact migration pass complete"),
-                Ok(None) => tracing::debug!("history compact migration skipped: no global transcript store"),
+                Ok((Some(summary), copies)) => {
+                    tracing::info!(?summary, "history compact migration pass complete");
+                    if let Some(copies) = copies {
+                        tracing::info!(?copies, "history per-channel copies pass complete");
+                    }
+                }
+                Ok((None, _)) => tracing::debug!("history compact migration skipped: no global transcript store"),
                 Err(e) => tracing::warn!(error = %e, "history compact migration pass failed"),
             }
         }

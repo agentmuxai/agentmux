@@ -45,6 +45,9 @@ pub struct Options {
     /// the next turn boundary, up to `max_window_bytes`.
     pub window_bytes: i64,
     pub max_window_bytes: i64,
+    /// A window that has grown to this and holds no turn boundary is cut after the last line where no reply is in
+    /// flight (`compact::last_quiet_line`) instead of growing to `max_window_bytes`.
+    pub quiet_after_bytes: i64,
     /// The most the swap copies across from the end of the old file, as it is.
     pub max_tail: i64,
     /// Read, plan and check everything; write nothing. The report has the counts.
@@ -56,6 +59,10 @@ pub struct Options {
     /// A half-built file written to within this many ms belongs to a pass that is still running (in
     /// another srv on the same store); an older one is a crash's leftover and is discarded.
     pub busy_ms: i64,
+    /// An old file that has not been written to for this many ms and ends in an unterminated line ends in
+    /// a torn write nobody will finish (the process died mid-line): the swap leaves that fragment out
+    /// instead of waiting for it for ever. 0 or less: never.
+    pub settle_ms: i64,
 }
 
 impl Default for Options {
@@ -63,11 +70,13 @@ impl Default for Options {
         Self {
             window_bytes: 16 << 20,
             max_window_bytes: 256 << 20,
+            quiet_after_bytes: 64 << 20,
             max_tail: 8 << 20,
             dry_run: false,
             pause: Duration::from_millis(50),
             swap_attempts: 5,
             busy_ms: 10 * 60 * 1000,
+            settle_ms: 60 * 60 * 1000,
         }
     }
 }
@@ -132,17 +141,18 @@ fn stopped(stop: &AtomicBool) -> bool {
     stop.load(Ordering::Relaxed)
 }
 
-/// The old file's state in one snapshot: `(size, gen)`; `None` for no counted file.
+/// The old file's state in one snapshot: `(size, gen)`; `None` for no file. A legacy file that was never counted
+/// has an empty generation: a dry run plans it all the same, a real pass counts it first.
 fn old_state(fs: &FileStore, zone: &str) -> Result<Option<(i64, String)>, String> {
     let file = fs.read_snapshot(|s| s.file(zone, "output")).map_err(|e| format!("read: {e}"))?;
-    Ok(file.and_then(|f| f.gen.map(|g| (f.size, g))))
+    Ok(file.map(|f| (f.size, f.gen.unwrap_or_default())))
 }
 
 /// The bytes `[pos, pos + len)` of `output`, only if it is still generation `gen`.
 fn read_old(fs: &FileStore, zone: &str, gen: &str, pos: i64, len: i64) -> Result<Option<Vec<u8>>, String> {
     fs.read_snapshot(|s| {
         let Some(file) = s.file(zone, "output")? else { return Ok(None) };
-        if file.gen.as_deref() != Some(gen) || file.size < pos + len {
+        if file.gen.as_deref().unwrap_or("") != gen || file.size < pos + len {
             return Ok(None);
         }
         s.bytes(zone, "output", pos, len)
@@ -216,7 +226,67 @@ impl Build<'_> {
     /// Plan, check and append one window of whole lines (the last of them a turn boundary, or the
     /// window is the open end of the file: `end`).
     fn window(&mut self, chunk: &[u8], end: WindowEnd) -> Result<(), String> {
-        let text = std::str::from_utf8(chunk).map_err(|e| format!("window at byte {}: not UTF-8 ({e})", self.pos))?;
+        if let Ok(text) = std::str::from_utf8(chunk) {
+            return self.window_text(text, end);
+        }
+        // A line that is not UTF-8 (a stray byte in a captured line) is kept as it is, byte for byte. The lines
+        // around it are planned as windows of their own, with `Open` so that no fragment whose message may
+        // continue past the line is dropped.
+        let (mut at, mut from) = (0usize, 0usize);
+        for raw in chunk.split_inclusive(|c| *c == b'\n') {
+            let to = at + raw.len();
+            if std::str::from_utf8(raw).is_err() {
+                if from < at {
+                    self.window_text(utf8(&chunk[from..at], self.pos)?, WindowEnd::Open)?;
+                }
+                self.window_raw(raw)?;
+                from = to;
+            }
+            at = to;
+        }
+        if from < chunk.len() {
+            self.window_text(utf8(&chunk[from..], self.pos)?, end)?;
+        }
+        Ok(())
+    }
+
+    /// One line that is not UTF-8, appended as it is. It is kept (never planned), hashed, and given the receive
+    /// times its offset has.
+    fn window_raw(&mut self, raw: &[u8]) -> Result<(), String> {
+        self.pull_stamps();
+        let window_end = self.pos + raw.len() as i64;
+        while let Some(&(off, ms, _)) = self.stamps.front() {
+            if off >= window_end {
+                break;
+            }
+            self.stamps.pop_front();
+            match self.stamps_out.last_mut() {
+                Some(last) if last.0 == self.new_size => last.1 = ms,
+                _ => self.stamps_out.push((self.new_size, ms)),
+            }
+        }
+        self.hash.update(raw.strip_suffix(b"\n").unwrap_or(raw));
+        self.hash.update(b"\n");
+        if !self.opts.dry_run {
+            self.fs.append_lines(self.zone, NEXT, raw).map_err(|e| format!("write: {e}"))?;
+            if !self.stamps_out.is_empty() {
+                let stamps: String = self.stamps_out.iter().map(|(off, ms)| format!("{{\"off\":{off},\"ms\":{ms}}}\n")).collect();
+                self.fs.append_lines(self.zone, NEXT_TSIDX, stamps.as_bytes()).map_err(|e| format!("write: {e}"))?;
+            }
+        }
+        self.stamps_out.clear();
+        self.pos = window_end;
+        self.old_lines += 1;
+        self.new_size += raw.len() as i64;
+        self.new_lines += 1;
+        self.report.windows += 1;
+        self.report.stats.lines += 1;
+        self.report.stats.kept += 1;
+        Ok(())
+    }
+
+    /// Plan, check and append the whole lines of `text`, valid UTF-8.
+    fn window_text(&mut self, text: &str, end: WindowEnd) -> Result<(), String> {
         // Counted lines only, each with the byte offset it starts at.
         let mut lines: Vec<&str> = Vec::new();
         let mut starts: Vec<i64> = Vec::new();
@@ -260,7 +330,7 @@ impl Build<'_> {
         if let Some(r) = run.take() {
             self.runs.push(r);
         }
-        self.byte_runs.extend(byte_runs_of(&lines, &starts, self.pos, self.pos + chunk.len() as i64, &plan));
+        self.byte_runs.extend(byte_runs_of(&lines, &starts, self.pos, self.pos + text.len() as i64, &plan));
         // Receive times of the lines in this window, at their new offsets (the last record per new offset).
         let window_end = at;
         while let Some(&(off, ms, _)) = self.stamps.front() {
@@ -277,7 +347,7 @@ impl Build<'_> {
             }
         }
         // Append, hashing what is kept (the conversation sequence, the record's evidence).
-        let mut out = String::with_capacity(chunk.len());
+        let mut out = String::with_capacity(text.len());
         for l in &new_lines {
             out.push_str(l);
             out.push('\n');
@@ -297,7 +367,7 @@ impl Build<'_> {
             }
         }
         self.stamps_out.clear();
-        self.pos += chunk.len() as i64;
+        self.pos += text.len() as i64;
         self.old_lines += lines.len() as u64;
         self.new_size += out.len() as i64;
         self.new_lines += new_lines.len() as u64;
@@ -309,6 +379,9 @@ impl Build<'_> {
         r.dropped_fragments += s.dropped_fragments;
         r.interrupted_lines += s.interrupted_lines;
         r.unproven_fragments += s.unproven_fragments;
+        for (why, n) in &s.unproven_by_cause {
+            *r.unproven_by_cause.entry(why).or_default() += n;
+        }
         r.pending_fragments += s.pending_fragments;
         r.orphan_fragments += s.orphan_fragments;
         Ok(())
@@ -425,6 +498,11 @@ pub fn migrate_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &Atom
     report
 }
 
+/// `part` as text, or why it is not.
+fn utf8(part: &[u8], pos: i64) -> Result<&str, String> {
+    std::str::from_utf8(part).map_err(|e| format!("window at byte {pos}: not UTF-8 ({e})"))
+}
+
 /// The next window of the old file: whole lines, ending at the last turn boundary in what was read.
 /// It grows until it holds one or reaches the end of the file; the end of the file with none is a
 /// reply in progress (`false`).
@@ -435,12 +513,12 @@ fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, 
             return Ok((Vec::new(), false));
         }
         let bytes = read_old(fs, zone, gen, pos, want)?.ok_or("the file changed while it was read")?;
-        let whole_len = bytes.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1);
-        let text = std::str::from_utf8(&bytes[..whole_len]).map_err(|e| format!("window at byte {pos}: not UTF-8 ({e})"))?;
+        let whole = &bytes[..bytes.iter().rposition(|c| *c == b'\n').map_or(0, |p| p + 1)];
+        // A line that is not UTF-8 is never a turn boundary: it is kept as it is.
         let (mut cut, mut at) = (None, 0usize);
-        for raw in text.split_inclusive('\n') {
+        for raw in whole.split_inclusive(|c| *c == b'\n') {
             at += raw.len();
-            if compact::is_turn_boundary(raw.trim_end_matches('\n')) {
+            if std::str::from_utf8(raw).is_ok_and(|t| compact::is_turn_boundary(t.trim_end_matches('\n'))) {
                 cut = Some(at);
             }
         }
@@ -448,13 +526,32 @@ fn next_window(fs: &FileStore, zone: &str, gen: &str, pos: i64, remaining: i64, 
             return Ok((bytes[..cut].to_vec(), true));
         }
         if want >= remaining {
-            return Ok((bytes[..whole_len].to_vec(), false));
+            return Ok((whole.to_vec(), false));
+        }
+        if want >= opts.quiet_after_bytes {
+            if let Some(cut) = quiet_cut(whole) {
+                return Ok((bytes[..cut].to_vec(), true));
+            }
         }
         if want >= opts.max_window_bytes {
-            return Err(format!("no turn boundary within {want} bytes after byte {pos}"));
+            return Err(format!("no turn boundary and no quiet line within {want} bytes after byte {pos}"));
         }
         want = (want * 2).min(remaining).min(opts.max_window_bytes);
     }
+}
+
+/// The byte just past the last line of `whole` after which no reply is in flight, for a stretch with no turn
+/// boundary. A line that is not UTF-8 is read as a line of no meaning.
+fn quiet_cut(whole: &[u8]) -> Option<usize> {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    let mut at = 0usize;
+    for raw in whole.split_inclusive(|c| *c == b'\n') {
+        at += raw.len();
+        ends.push(at);
+        lines.push(std::str::from_utf8(raw).map_or("", |t| t.trim_end_matches('\n')));
+    }
+    compact::last_quiet_line(&lines).map(|i| ends[i])
 }
 
 fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, report: &mut Report) -> Result<Outcome, String> {
@@ -467,17 +564,15 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     if stat.size == 0 {
         return Ok(Outcome::Empty);
     }
-    if opts.dry_run {
-        // A preview writes nothing, and counting a legacy file writes its epoch: a file with none is
-        // left for the real pass, and the report says only how big it is.
-        if old_state(fs, zone)?.is_none() {
-            report.bytes_before = stat.size;
-            return Ok(Outcome::DryRun);
-        }
-    } else if !super::counting::ensure_counted(fs, zone, Duration::from_secs(30)) {
+    // A preview writes nothing, and counting a legacy file writes its epoch: a preview plans a legacy file
+    // without counting it (its generation is empty), and a real pass counts it first.
+    if !opts.dry_run && !super::counting::ensure_counted(fs, zone, Duration::from_secs(30)) {
         return Err("the file has no line count yet".to_string());
     }
     let Some((size0, gen)) = old_state(fs, zone)? else { return Err("the file has no line count".to_string()) };
+    if gen.is_empty() && !opts.dry_run {
+        return Err("the file has no line count".to_string());
+    }
     report.bytes_before = size0;
     if already_compact(fs, zone, &gen, size0) {
         return Ok(Outcome::AlreadyCompact);
@@ -572,7 +667,9 @@ fn tail_copy(fs: &FileStore, zone: &str, base: &SwapBase, old_size: i64, opts: &
         if let Some(tail) = read_old(fs, zone, &base.gen, base.size, bytes)? {
             let mut at = base.size;
             for raw in tail.split_inclusive(|b| *b == b'\n') {
-                if raw.ends_with(b"\n") && is_blank_line(raw) {
+                if (raw.ends_with(b"\n") && is_blank_line(raw)) || !raw.ends_with(b"\n") {
+                    // A blank line is not carried over; neither is a torn last line the swap leaves out (it
+                    // does that only for a file idle for `settle_ms`; otherwise the swap is `Behind`).
                     dropped.push(ByteRun { old_at: at, old_len: raw.len() as i64, new_len: 0 });
                 }
                 at += raw.len() as i64;
@@ -608,6 +705,7 @@ fn swap_with_record(fs: &FileStore, zone: &str, base: &SwapBase, b: &Build<'_>, 
         records: vec![(CONSOL, b.record(base, &new_gen, old_size, &tail))],
         rewrite: vec![(SNAPSHOT, &snapshot)],
         max_tail: opts.max_tail,
+        settle_ms: opts.settle_ms,
         stamps: Some(SwapStamps { old: "output.tsidx", read_to: b.stamps_from() }),
     };
     fs.swap_in_next(zone, base, &plan).map_err(|e| format!("swap: {e}"))

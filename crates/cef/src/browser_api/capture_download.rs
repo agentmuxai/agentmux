@@ -23,13 +23,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{check_click, click_element, fail, isolated_context, resolve, unauthorized, ClickCheck};
+use super::act::{check_click, click_element, fail, isolated_context, resolve, ClickCheck};
 use super::cdp::{subscribe, CdpSession};
 use super::types::ApiResponse;
 use super::vault_fill::locate;
@@ -70,18 +70,13 @@ pub struct Downloaded {
 /// `POST /agentmux/browser/capture_download`.
 pub async fn capture_download_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<DownloadReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-capture-download").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let result = download(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

@@ -8,6 +8,7 @@ import { PaneMediaPermissionPrompt } from "@/app/window/pane-media-permission-pr
 import { PaneMediaCaptureIndicator } from "@/app/window/pane-media-capture-indicator";
 import { StatusBar } from "@/app/statusbar/StatusBar";
 import { statusBarVisible } from "@/app/statusbar/status-bar-visibility";
+import { startViewingNotices } from "@/app/statusbar/viewing-notices";
 import { WindowHeader } from "@/app/window/window-header";
 import { TabContent } from "@/app/tab/tabcontent";
 import { runInViewTransition } from "@/app/util/view-transition";
@@ -34,6 +35,7 @@ import { focusManager } from "@/store/focusManager";
 import { markLoadedTabsShownWhenSettled } from "@/app/tab/tab-content-settled";
 import { drainWhenIdle, installWindowResizeTracking, windowResizing } from "@/app/platform/window-resize";
 import { startAgentPrewarm } from "./agent-prewarm-driver";
+import { PinBand, pinDirection } from "./pin-band-view";
 import { createDisplayWatchdog } from "./display-watchdog";
 import { createPaneWatchdog } from "./pane-watchdog";
 import { mountedPaneIds } from "./mounted-panes";
@@ -264,6 +266,7 @@ function WorkspaceElem(): JSX.Element {
     // Draws never-shown tabs' agent panes while the window is idle, when the
     // setting is on (agent-prewarm-driver.ts).
     onCleanup(startAgentPrewarm());
+    startViewingNotices(); // a paired device's first watch and drive, told whether or not the status bar is shown
 
     // All tab IDs (pinned + regular). Keep every tab mounted so terminals
     // preserve their xterm.js instance and scrollback across tab switches.
@@ -335,6 +338,7 @@ function WorkspaceElem(): JSX.Element {
                 class="flex flex-row flex-grow overflow-hidden"
                 style={{
                     "min-height": 0,
+                    "flex-direction": pinDirection(),
                     position: "relative",
                     // Scopes the view transition above to just this region —
                     // see app.scss's ::view-transition-old/new(workspace-tab-content)
@@ -349,7 +353,9 @@ function WorkspaceElem(): JSX.Element {
                     reason={() => chosenReloadOffer({ tabs: tabDisplayStuck(), panes: panesMissing(), errors: errorBurst() })}
                     onDismiss={() => setErrorBurst(false)}
                 />
+                <PinBand />
                 <ErrorBoundary>
+                    <div data-pin-area style={{ flex: "1 1 0", position: "relative", "min-width": 0, "min-height": 0 }}>
                     <Show when={allTabIds().length > 0} fallback={<CenteredDiv>No Active Tab</CenteredDiv>}>
                         <For each={allTabIds()}>
                             {(tid) => {
@@ -495,6 +501,7 @@ function WorkspaceElem(): JSX.Element {
                             }}
                         </For>
                     </Show>
+                    </div>
                     <ModalsRenderer />
                     {/* Camera/mic prompts for browser panes. Mounted in the
                         main window's DOM so the requesting page cannot draw or

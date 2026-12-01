@@ -22,6 +22,11 @@ retaken when the UI changes. The design and the reasons behind it are in
    node scripts/ui-screenshots/demo-env.mjs --home <that folder> --demo D:/demo/acme-web
    ```
 
+   The Terminal widget is drawn with WebGL, which a CDP screenshot does not capture (the pane comes out blank): set
+   `"term:disablewebgl": true` in the capture instance's `settings.json` (restart it once) before the capture. Run a
+   capture on a host with plenty of free disk: the status bar shows the disk, and a low-disk warning must not end up
+   in the docs.
+
 3. **Retake everything and publish it into agentmux-docs and agentmux-landing clones:**
 
    ```bash

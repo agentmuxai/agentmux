@@ -110,36 +110,8 @@ use crate::backend::rpc_types::{RpcMessage};
 
 pub(super) fn agent_def(id: &str, working_directory: &str) -> AgentDefinition {
     AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: id.to_string(),
-        slug: id.to_string(),
-        name: "Test Agent".to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
         working_directory: working_directory.to_string(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: "host".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(id, "Test Agent", "claude", "host", 0, "")
     }
 }
 
@@ -731,6 +703,42 @@ async fn write_file_honors_caller_supplied_provenance() {
     assert!(history.versions[0].source_detail.contains("network-claimed"));
 }
 
+/// A write names its own source, but the labels only srv assigns (a revert, a change found on disk, a dream's) are not
+/// recorded for a caller: they are recorded as a write with no provenance.
+#[tokio::test]
+async fn write_file_does_not_record_a_label_only_srv_assigns() {
+    let tmp = tempfile::NamedTempFile::new().unwrap();
+    let shared_id_store = Arc::new(Store::open_shared(tmp.path()).unwrap());
+    let config = tempfile::tempdir().unwrap();
+    let (engine, mut rx) = build_channel_state("agent-ver-3", "/work/channel-a", config.path(), shared_id_store.clone());
+    for (i, claimed) in ["dream", "Revert", "external_fs_write", "human"].into_iter().enumerate() {
+        call_rpc::<Option<serde_json::Value>>(
+            &engine,
+            &mut rx,
+            COMMAND_NATIVE_MEMORY_WRITE_FILE,
+            serde_json::json!({
+                "agent_id": "agent-ver-3",
+                "filename": format!("note-{i}.md"),
+                "content": "text",
+                "provenance": { "source": claimed },
+            }),
+        )
+        .await;
+    }
+    let mut recorded = Vec::new();
+    for i in 0..4 {
+        let history: NativeMemoryHistoryResult = call_rpc(
+            &engine,
+            &mut rx,
+            COMMAND_NATIVE_MEMORY_HISTORY,
+            serde_json::json!({ "agent_id": "agent-ver-3", "filename": format!("note-{i}.md") }),
+        )
+        .await;
+        recorded.push(history.versions[0].source.clone());
+    }
+    assert_eq!(recorded, ["agent_inferred", "agent_inferred", "agent_inferred", "human"]);
+}
+
 /// A blank working directory with no spawn on record resolves only to a
 /// guess — the name-derived default, which a same-named agent can share.
 /// Reads still find it (the list test below), but a write is refused with
@@ -1161,36 +1169,8 @@ async fn list_all_memory_targets_dedupes_an_agent_present_in_both_db_agents_and_
     let state = crate::server::tests::test_state();
     let config_dir = tempfile::tempdir().unwrap();
     let mut def = crate::backend::storage::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: "dup-agent".to_string(),
-        slug: "dup-agent".to_string(),
-        name: "Test".to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
         working_directory: "/work/dup-agent".to_string(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: "host".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def("dup-agent", "Test", "claude", "host", 0, "")
     };
     state.mstore.agent_def_insert(&mut def).unwrap();
     state

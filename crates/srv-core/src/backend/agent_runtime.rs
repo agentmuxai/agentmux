@@ -501,7 +501,7 @@ pub fn seed_launch(
                 cli_args.extend(["--effort".to_string(), effort.clone()]);
             }
         }
-        "codex" | "antigravity" => {
+        "codex" => {
             if flag_model.is_none() && !model.is_empty() {
                 cli_args.extend(["--model".to_string(), model.clone()]);
             }
@@ -629,9 +629,6 @@ fn with_runtime_flags_listed(meta: &MetaMapType, args: Vec<String>, listed: &[St
                 // A model no Codex account lists any more (gpt-5.5 on
                 // 2026-10-22) would fail every turn: the default instead.
                 "codex" => !is_claude_model(m) && (listed.is_empty() || listed.iter().any(|l| l == m)),
-                // agy's own ids include `claude-sonnet-4-6`; only the bare
-                // Claude aliases, carried over from a Claude pane, are foreign.
-                "antigravity" => !matches!(m.as_str(), "opus" | "sonnet" | "haiku"),
                 _ => true,
             })
             .unwrap_or_else(|| default_model.clone())
@@ -655,11 +652,6 @@ fn with_runtime_flags_listed(meta: &MetaMapType, args: Vec<String>, listed: &[St
                 let marker = out.iter().rposition(|a| a == "-").map(|i| out.remove(i));
                 out.extend(["--model".to_string(), model]);
                 out.extend(marker);
-            }
-        }
-        "antigravity" => {
-            if have_model.is_none() {
-                out.extend(["--model".to_string(), model]);
             }
         }
         _ => {}
@@ -1348,29 +1340,6 @@ mod tests {
             with_runtime_flags(&meta, s(&["exec", "--json", "-"])),
             s(&["exec", "--json", "--model", "gpt-5.4", "-"])
         );
-    }
-
-    /// agy takes `--model` (SPEC_ANTIGRAVITY_HARNESS_REAL_CLI_2026_10_06.md).
-    /// A bare Claude alias left in a pane's runtime is not an agy model; agy's
-    /// own `claude-…` ids are.
-    #[test]
-    fn antigravity_gets_its_model_and_never_a_bare_claude_alias() {
-        let seeded = seed_launch("antigravity", s(&["--output-format", "stream-json"]), "");
-        assert_eq!(after(&seeded.cli_args, "--model").as_deref(), Some("gemini-3.8-flash-medium"));
-        assert_eq!(seeded.runtime.unwrap()["model"], "gemini-3.8-flash-medium");
-
-        let base = s(&["--output-format", "stream-json"]);
-        let model = |m: &str| {
-            let out = with_runtime_flags(&meta_with("antigravity", Some(json!({ "model": m }))), base.clone());
-            after(&out, "--model")
-        };
-        assert_eq!(model("gemini-3.1-pro-high").as_deref(), Some("gemini-3.1-pro-high"));
-        assert_eq!(model("claude-sonnet-4-6").as_deref(), Some("claude-sonnet-4-6"));
-        assert_eq!(model("sonnet").as_deref(), Some("gemini-3.8-flash-medium"));
-        // No --effort: agy has one (low/medium/high), but the runtime menu does
-        // not wire it for Antigravity yet.
-        let out = with_runtime_flags(&meta_with("antigravity", None), base.clone());
-        assert!(!out.iter().any(|a| a == "--effort"), "{out:?}");
     }
 
     #[test]

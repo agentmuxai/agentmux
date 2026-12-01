@@ -1,0 +1,371 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn store_at(dir: &tempfile::TempDir) -> Store {
+    Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()
+}
+
+fn dream(id: &str, agent: &str, at: i64) -> Dream {
+    Dream::queued(id, memory_kind::PERSONAL, agent, trigger::NIGHTLY, at)
+}
+
+fn op_on(id: &str, file: &str) -> DreamOp {
+    DreamOp {
+        id: id.into(),
+        dream_id: String::new(),
+        seq: 0,
+        op: op::REWRITE.into(),
+        filename: file.into(),
+        merged_from: "[]".into(),
+        base_hash: "h1".into(),
+        base_text: "old".into(),
+        new_text: "new".into(),
+        reason: "stale".into(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+    }
+}
+
+#[test]
+fn a_dream_round_trips_and_is_recorded_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    let mut d = dream("d1", "agent-a", NOW);
+    d.requested_by = "person".into();
+    s.dream_insert(&d).unwrap();
+    assert_eq!(s.dream_get("d1").unwrap(), Some(d.clone()));
+    assert_eq!(s.dream_get("nope").unwrap(), None);
+    assert!(
+        s.dream_insert(&d).is_err(),
+        "the same id is not recorded twice"
+    );
+}
+
+#[test]
+fn the_list_is_newest_first_and_narrowed_by_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("a1", "agent-a", NOW)).unwrap();
+    s.dream_insert(&dream("b1", "agent-b", NOW + 1)).unwrap();
+    s.dream_insert(&Dream::queued(
+        "g1",
+        memory_kind::GLOBAL,
+        "",
+        trigger::NIGHTLY,
+        NOW + 2,
+    ))
+    .unwrap();
+    s.dream_insert(&dream("a2", "agent-a", NOW + 3)).unwrap();
+    let ids = |v: Vec<Dream>| v.into_iter().map(|d| d.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(s.dream_list(None, None, None, 10).unwrap()),
+        ["a2", "g1", "b1", "a1"]
+    );
+    assert_eq!(
+        ids(s
+            .dream_list(Some(memory_kind::PERSONAL), Some("agent-a"), None, 10)
+            .unwrap()),
+        ["a2", "a1"]
+    );
+    assert_eq!(
+        ids(s
+            .dream_list(Some(memory_kind::GLOBAL), None, None, 10)
+            .unwrap()),
+        ["g1"]
+    );
+    assert_eq!(
+        ids(s.dream_list(None, None, Some((NOW + 2, "g1")), 10).unwrap()),
+        ["b1", "a1"],
+        "a page continues from the last one shown"
+    );
+    assert_eq!(s.dream_list(None, None, None, 2).unwrap().len(), 2);
+}
+
+#[test]
+fn a_dream_moves_only_along_the_allowed_states_and_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    // Two callers saw it queued: only one starts it.
+    assert!(s
+        .dream_move("d1", state::QUEUED, state::RUNNING, "", "srv", NOW + 1)
+        .unwrap());
+    assert!(!s
+        .dream_move("d1", state::QUEUED, state::RUNNING, "", "srv", NOW + 2)
+        .unwrap());
+    let running = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(
+        (
+            running.state.as_str(),
+            running.started_at_ms,
+            running.ended_at_ms
+        ),
+        ("running", Some(NOW + 1), None)
+    );
+    // Not a move the table allows: a running dream is never applied.
+    assert!(!s
+        .dream_move("d1", state::RUNNING, state::APPLIED, "", "person", NOW + 3)
+        .unwrap());
+    assert!(s
+        .dream_move("d1", state::RUNNING, state::READY, "", "srv", NOW + 4)
+        .unwrap());
+    assert_eq!(
+        s.dream_get("d1").unwrap().unwrap().ended_at_ms,
+        Some(NOW + 4)
+    );
+    assert!(s
+        .dream_move("d1", state::READY, state::APPLIED, "", "a person", NOW + 5)
+        .unwrap());
+    let applied = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(
+        (applied.decided_at_ms, applied.decided_by.as_str()),
+        (Some(NOW + 5), "a person")
+    );
+    assert!(
+        !s.dream_move("d1", state::APPLIED, state::REJECTED, "", "person", NOW + 6)
+            .unwrap(),
+        "an applied dream can only be reverted"
+    );
+    assert!(s
+        .dream_move(
+            "d1",
+            state::APPLIED,
+            state::REVERTED,
+            "",
+            "a person",
+            NOW + 7
+        )
+        .unwrap());
+    for to in [
+        state::QUEUED,
+        state::RUNNING,
+        state::READY,
+        state::APPLIED,
+        state::HELD,
+    ] {
+        assert!(
+            !state::can_move(state::REVERTED, to),
+            "a reverted dream is final"
+        );
+        assert!(
+            !state::can_move(state::REJECTED, to),
+            "a rejected dream is final"
+        );
+        assert!(
+            !state::can_move(state::FAILED, to),
+            "a failed dream is final"
+        );
+    }
+}
+
+#[test]
+fn a_held_dream_says_why_and_a_failed_one_says_what_broke() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("h", "agent-a", NOW)).unwrap();
+    assert!(s
+        .dream_move(
+            "h",
+            state::QUEUED,
+            state::HELD,
+            "account out of quota",
+            "srv",
+            NOW
+        )
+        .unwrap());
+    let held = s.dream_get("h").unwrap().unwrap();
+    assert_eq!(
+        (
+            held.state.as_str(),
+            held.hold_reason.as_str(),
+            held.error.as_str()
+        ),
+        ("held", "account out of quota", "")
+    );
+    // What held it passes: back to the queue, with no reason left over.
+    assert!(s
+        .dream_move("h", state::HELD, state::QUEUED, "ignored", "srv", NOW + 1)
+        .unwrap());
+    assert_eq!(s.dream_get("h").unwrap().unwrap().hold_reason, "");
+    assert!(s
+        .dream_move("h", state::QUEUED, state::RUNNING, "", "srv", NOW + 2)
+        .unwrap());
+    assert!(s
+        .dream_move(
+            "h",
+            state::RUNNING,
+            state::FAILED,
+            "model call timed out",
+            "srv",
+            NOW + 3
+        )
+        .unwrap());
+    let failed = s.dream_get("h").unwrap().unwrap();
+    assert_eq!(
+        (
+            failed.state.as_str(),
+            failed.error.as_str(),
+            failed.decided_at_ms
+        ),
+        ("failed", "model call timed out", None)
+    );
+}
+
+#[test]
+fn what_a_pass_read_and_cost_is_kept_and_an_unknown_price_is_not_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("r", "agent-a", NOW)).unwrap();
+    let result = DreamResult {
+        model: "small".into(),
+        account_id: "login-1".into(),
+        read_set: r#"[{"name":"MEMORY.md","bytes":900}]"#.into(),
+        caps_hit: "[]".into(),
+        input_tokens: 5_200,
+        output_tokens: 800,
+        cost: Some(0.01),
+    };
+    assert!(s.dream_set_result("r", &result).unwrap());
+    let got = s.dream_get("r").unwrap().unwrap();
+    assert_eq!(
+        (
+            got.model.as_str(),
+            got.input_tokens,
+            got.output_tokens,
+            got.cost_known
+        ),
+        ("small", 5_200, 800, true)
+    );
+    assert_eq!(got.read_set, result.read_set);
+    assert!((got.cost_usd - 0.01).abs() < 1e-9);
+    assert!(s
+        .dream_set_result(
+            "r",
+            &DreamResult {
+                cost: None,
+                ..result
+            }
+        )
+        .unwrap());
+    assert!(
+        !s.dream_get("r").unwrap().unwrap().cost_known,
+        "a login's quota has no dollar price"
+    );
+    assert!(!s
+        .dream_set_result("missing", &DreamResult::default())
+        .unwrap());
+}
+
+#[test]
+fn the_proposal_is_kept_whole_in_order_and_written_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("p", "agent-a", NOW)).unwrap();
+    let ops = vec![op_on("o-b", "b.md"), op_on("o-a", "a.md")];
+    s.dream_ops_insert("p", &ops).unwrap();
+    let got = s.dream_ops("p").unwrap();
+    assert_eq!(
+        got.iter()
+            .map(|o| (o.id.as_str(), o.seq, o.filename.as_str()))
+            .collect::<Vec<_>>(),
+        [("o-b", 0, "b.md"), ("o-a", 1, "a.md")]
+    );
+    assert_eq!(
+        (
+            got[0].base_text.as_str(),
+            got[0].new_text.as_str(),
+            got[0].base_hash.as_str()
+        ),
+        ("old", "new", "h1")
+    );
+    assert!(
+        s.dream_ops_insert("p", &[op_on("o-c", "c.md")]).is_err(),
+        "a proposal is written once"
+    );
+    assert_eq!(
+        s.dream_ops("p").unwrap().len(),
+        2,
+        "a failed write leaves the proposal as it was"
+    );
+    assert!(s.dream_ops("other").unwrap().is_empty());
+}
+
+#[test]
+fn a_proposal_is_all_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("p", "agent-a", NOW)).unwrap();
+    // The second operation repeats the first one's id: the whole proposal is refused, the first row included.
+    assert!(s
+        .dream_ops_insert("p", &[op_on("same", "a.md"), op_on("same", "b.md")])
+        .is_err());
+    assert!(s.dream_ops("p").unwrap().is_empty());
+}
+
+#[test]
+fn an_operation_takes_the_version_it_wrote_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("p", "agent-a", NOW)).unwrap();
+    s.dream_ops_insert("p", &[op_on("o1", "a.md")]).unwrap();
+    assert!(s.dream_op_set_applied("o1", "v-9").unwrap());
+    assert!(
+        !s.dream_op_set_applied("o1", "v-10").unwrap(),
+        "the first version is the one a revert undoes"
+    );
+    assert!(!s.dream_op_set_applied("nope", "v-1").unwrap());
+    assert_eq!(s.dream_ops("p").unwrap()[0].applied_version_id, "v-9");
+}
+
+#[test]
+fn the_record_is_kept_by_a_second_handle_on_the_same_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (a, b) = (store_at(&dir), store_at(&dir));
+    a.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    assert!(
+        b.dream_get("d1").unwrap().is_some(),
+        "every instance on the computer sees one record"
+    );
+}
+
+// The record is read through `id_store`, which is the shared store, or the channel's own store when there is none:
+// every store that can be one must have the tables, not only the identity store.
+#[test]
+fn the_record_is_there_in_every_store_the_server_can_read_it_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let stores = [
+        ("channel store", Store::open(&dir.path().join("objects.db")).unwrap()),
+        ("shared store", Store::open_shared(&dir.path().join("store.db")).unwrap()),
+        ("identity store", Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()),
+        ("in memory", Store::open_in_memory().unwrap()),
+    ];
+    for (name, s) in stores {
+        s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        s.dream_ops_insert("d1", &[op_on("o1", "a.md")]).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(s.dream_get("d1").unwrap().map(|d| d.id), Some("d1".into()), "{name}");
+        assert_eq!(s.dream_ops("d1").unwrap().len(), 1, "{name}");
+    }
+}
+
+#[test]
+fn dreams_made_in_one_millisecond_are_all_reachable_across_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for id in ["d1", "d2", "d3", "d4", "d5"] {
+        s.dream_insert(&dream(id, "agent-a", NOW)).unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut cursor: Option<(i64, String)> = None;
+    loop {
+        let page = s.dream_list(None, None, cursor.as_ref().map(|(ms, id)| (*ms, id.as_str())), 2).unwrap();
+        let Some(last) = page.last() else { break };
+        cursor = Some((last.created_at_ms, last.id.clone()));
+        seen.extend(page.into_iter().map(|d| d.id));
+    }
+    assert_eq!(seen, ["d5", "d4", "d3", "d2", "d1"], "every dream once, newest id first");
+}

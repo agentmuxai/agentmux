@@ -53,6 +53,8 @@ impl Drop for Host {
 pub(crate) struct Seeded {
     pub name: String,
     pub block_id: String,
+    /// Its definition's id.
+    pub def_id: String,
 }
 
 impl Host {
@@ -63,8 +65,8 @@ impl Host {
 
     /// An agent on the host, registered the way the viewer tests register one.
     pub(crate) fn seed_agent(&self, prefix: &str) -> Seeded {
-        let (name, block_id, _def) = crate::server::http_viewer::tests::register_defined(&self.state, prefix);
-        Seeded { name, block_id }
+        let (name, block_id, def_id) = crate::server::http_viewer::tests::register_defined(&self.state, prefix);
+        Seeded { name, block_id, def_id }
     }
 
     /// Appends a line to the agent's transcript on the host.
@@ -75,6 +77,14 @@ impl Host {
     /// The host's owner lets the device send (the grant `Settings > Paired devices` gives).
     pub(crate) fn allow_send(&self, device: &Paired) {
         self.state.mstore.viewer_device_set_can_send(&device.device_id, true).unwrap();
+    }
+
+    /// The host's person allows other computers to watch its agents, or stops allowing them (`viewer:allowcomputers`).
+    pub(crate) fn allow_computers(&self, on: bool) {
+        let mut settings = self.state.config_watcher.get_settings();
+        let key = crate::server::http_viewer_computers::SETTING_ALLOW_COMPUTERS.to_string();
+        settings.extra.insert(key, serde_json::json!(on));
+        self.state.config_watcher.update_settings(settings);
     }
 
     /// The host's owner revokes the device: its next request is refused and its feeds end.
@@ -149,17 +159,28 @@ impl Viewer {
     /// Pairs with `host` the way a phone does: a one-time code, the device's public key; the host answers with
     /// the device's id and token.
     pub(crate) async fn pair(&self, host: &Host, name: &str) -> Result<Paired, String> {
+        self.pair_as(host, name, None).await
+    }
+
+    /// Pairs as a device of `kind` (`"computer"` for a remote-pane viewer; `None` sends no kind, as a phone does).
+    /// A refusal's text carries the status and the host's `reason`.
+    pub(crate) async fn pair_as(&self, host: &Host, name: &str, kind: Option<&str>) -> Result<Paired, String> {
         let rng = SystemRandom::new();
         let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).map_err(|e| e.to_string())?;
         let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng).map_err(|e| e.to_string())?;
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "code": host.new_pairing_code(),
             "device_name": name,
             "device_key": b64(key.public_key().as_ref()),
         });
+        if let Some(kind) = kind {
+            body["device_kind"] = serde_json::json!(kind);
+        }
         let resp = self.client.post(self.url("/agentmux/viewer/pair")).json(&body).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("pairing refused: {}", resp.status()));
+            let status = resp.status();
+            let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
+            return Err(format!("pairing refused: {status} {}", reason.unwrap_or_default()));
         }
         let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
         let field = |k: &str| json[k].as_str().map(str::to_string).ok_or_else(|| format!("the answer has no {k}"));
@@ -176,6 +197,60 @@ impl Viewer {
         let resp = self.get(device, &format!("/agentmux/viewer/agents/{agent}/feed")).await?;
         if !resp.status().is_success() {
             return Err(format!("the feed was refused: {}", resp.status()));
+        }
+        Ok(Feed { resp, buf: String::new() })
+    }
+
+    /// A read as a computer makes it: signed (`signing::open_signed_text`) over `path_and_query` for `host`, now,
+    /// with a fresh nonce.
+    pub(crate) async fn get_as_computer(&self, device: &Paired, host: &Host, path_and_query: &str) -> Result<reqwest::Response, String> {
+        let (nonce, now) = (uuid::Uuid::new_v4().simple().to_string(), now_ms());
+        let text = signing::open_signed_text("GET", path_and_query, now, &nonce, &host.fingerprint);
+        let sig = device.key.sign(&SystemRandom::new(), text.as_bytes()).map_err(|e| e.to_string())?;
+        self.client
+            .get(self.url(path_and_query))
+            .bearer_auth(&device.token)
+            .header("X-Amxv-Timestamp", now.to_string())
+            .header("X-Amxv-Nonce", nonce)
+            .header("X-Amxv-Signature", b64(sig.as_ref()))
+            .send()
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    /// Opens an agent's feed as a computer does: signed (`signing::open_signed_text`) for `host` with a fresh nonce.
+    pub(crate) async fn open_feed_as_computer(&self, device: &Paired, host: &Host, agent: &str) -> Result<Feed, String> {
+        let nonce = format!("n-{}", uuid::Uuid::new_v4().simple());
+        self.open_feed_signed(device, agent, &host.fingerprint, &nonce, now_ms()).await
+    }
+
+    /// Opens an agent's feed signed over `fingerprint`, `nonce` and `timestamp_ms` as given, which a test may make
+    /// wrong. A refusal's text carries the status and the host's `reason`.
+    pub(crate) async fn open_feed_signed(
+        &self,
+        device: &Paired,
+        agent: &str,
+        fingerprint: &str,
+        nonce: &str,
+        timestamp_ms: i64,
+    ) -> Result<Feed, String> {
+        let path = format!("/agentmux/viewer/agents/{agent}/feed");
+        let text = signing::open_signed_text("GET", &path, timestamp_ms, nonce, fingerprint);
+        let sig = device.key.sign(&SystemRandom::new(), text.as_bytes()).map_err(|e| e.to_string())?;
+        let resp = self
+            .client
+            .get(self.url(&path))
+            .bearer_auth(&device.token)
+            .header("X-Amxv-Timestamp", timestamp_ms.to_string())
+            .header("X-Amxv-Nonce", nonce)
+            .header("X-Amxv-Signature", b64(sig.as_ref()))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
+            return Err(format!("the feed was refused: {status} {}", reason.unwrap_or_default()));
         }
         Ok(Feed { resp, buf: String::new() })
     }

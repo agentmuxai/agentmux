@@ -197,12 +197,14 @@ fn cases() -> Vec<Case> {
                     "after": [{ "num": 47723, "title": "Spec", "state": "done", "doc": "C:/specs/P.md" }],
                 },
                 "history": [{ "at": 1, "actor": "AgentY", "kind": "created", "from_state": "", "to_state": "open", "body": "" }],
+                "token_line": "tokens: 1.2M total (fresh 80k, cache read 1.0M, cache write 90k, output 30k), progress 71%, cache hit 94%, rework 2",
             }),
             "/agentmux/work/47738",
             json!({}),
             &[
                 "task #47738 (claimed, held by naki-2)",
                 "Title: Tasks get",
+                "tokens: 1.2M total (fresh 80k, cache read 1.0M, cache write 90k, output 30k), progress 71%, cache hit 94%, rework 2",
                 "Links: repo: agentmuxai/agentmux; branch: naki-2/tasks-get; PR: https://github.com/agentmuxai/agentmux/pull/9; document: C:/specs/S.md",
                 "Kind: build",
                 "Holder's last note: half done",
@@ -214,6 +216,15 @@ fn cases() -> Vec<Case> {
                 "History (last 1):",
                 "AgentY created open",
             ],
+        ),
+        // The tally of one task, as srv words it.
+        c(
+            "WorkTokens",
+            json!({ "id": "7" }),
+            json!({ "text": "task #7: 1.2M tokens (so far), 140 calls\nBy stage: progress 1.1M (92%)", "detail": {} }),
+            "/agentmux/work/7/tokens",
+            json!({}),
+            &["task #7: 1.2M tokens (so far), 140 calls", "By stage: progress 1.1M (92%)"],
         ),
         // A task on another board is asked for by its ref, and one for someone else says who.
         c(

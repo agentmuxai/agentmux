@@ -83,6 +83,9 @@ const CARD_COLUMNS: [&str; 2] = [
 /// Run on every open of the identity store, with no schema version bump (see `work_claims::SCHEMA`).
 pub(crate) fn apply_schema(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(super::work_board::SCHEMA)?;
+    conn.execute_batch(super::work_spend::SCHEMA)?;
+    conn.execute_batch(super::work_waste::SCHEMA)?;
+    super::migrations::apply_additive_columns(conn, super::work_spend::CALL_COLUMNS)?;
     conn.execute_batch(SCHEMA)?;
     super::migrations::apply_additive_columns(conn, BOARD_COLUMNS)?;
     super::migrations::apply_additive_columns(conn, CARD_COLUMNS)?;

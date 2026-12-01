@@ -79,13 +79,8 @@ export async function openPathLink(path: string, opts: { floating?: boolean; own
 
 /** The Kanban (the one open, else a new one) with task #`num`'s card open; with `floating`, a new Kanban
  *  in a window of its own. */
-export async function openTaskLink(num: number, opts: { floating?: boolean } = {}): Promise<void> {
-    if (!opts.floating) return openKanbanTask(String(num));
-    await RpcApi.PaneOpenCommand(
-        TabRpcClient,
-        { view: "kanban", meta: { view: "kanban", "kanban:open": String(num) }, tab_id: atoms.activeTabId(), floating: true },
-        {}
-    );
+export function openTaskLink(num: number, opts: { floating?: boolean } = {}): Promise<void> {
+    return openKanbanTask({ number: num }, opts);
 }
 
 /** A web page in a browser pane of its own window. */

@@ -16,12 +16,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call, describe, fail, page_url, unauthorized};
+use super::act::{call, describe, fail, page_url};
 use super::cdp::CdpSession;
 use super::frames::{self, FrameLayout, FrameRef};
 use super::types::ApiResponse;
@@ -162,10 +162,7 @@ async fn hit_test(root: &mut CdpSession, layout: &[FrameLayout], x: f64, y: f64)
 }
 
 /// `POST /agentmux/browser/locate`.
-pub async fn locate_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<LocateReq>) -> (StatusCode, Json<ApiResponse<LocateData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn locate_route(State(state): State<Arc<AppState>>, Json(req): Json<LocateReq>) -> (StatusCode, Json<ApiResponse<LocateData>>) {
     if !req.x.is_finite() || !req.y.is_finite() || req.x < 0.0 || req.y < 0.0 {
         return fail("x and y are positions in the page, counted from its top left corner");
     }
@@ -176,7 +173,6 @@ pub async fn locate_route(State(state): State<Arc<AppState>>, headers: HeaderMap
         Err(e) => return fail(e),
     };
     let result = locate(&state, &mut cdp, &req, epoch).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

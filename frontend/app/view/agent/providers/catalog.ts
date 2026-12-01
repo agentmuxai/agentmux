@@ -22,7 +22,7 @@ const GIT_PREREQ: SystemPrereq = {
 };
 
 /** Shared Node.js prereq. Every provider below except kimi (pip-based) and
- *  antigravity (a native binary from Google's own installer) is
+ *  the native-binary ones (goose, grok, muse) is
  *  installed via `npm install <npmPackage>` (the new-agent panel's Install step ->
  *  install.start -> `Command::new("npm.cmd"/"npm")`, agentmux-srv's
  *  install_handlers.rs) — on a machine with no Node.js/npm, that spawn
@@ -529,65 +529,6 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // needs 20+).
         systemPrereqs: [{ ...NODE_PREREQ, minVersion: "22.19.0" }, NPM_PREREQ],
     },
-    // Antigravity (AGY) — Google's agentic coding CLI harness. Checked against
-    // agy 1.1.11 (SPEC_ANTIGRAVITY_HARNESS_REAL_CLI_2026_10_06.md): its
-    // stream-json is its own schema, so it has its own translator
-    // (`agy-stream-json`); it ignores stdin and takes the prompt as `-p
-    // <prompt>` (`promptArgFlag`); auto-approve is
-    // `--dangerously-skip-permissions` and resume is `--conversation <id>`.
-    // Mirrors crates/srv-core/src/backend/providers.rs `static ANTIGRAVITY`.
-    antigravity: {
-        id: "antigravity",
-        tier: "preview",
-        displayName: "Antigravity (AGY)",
-        cliCommand: "agy",
-        defaultArgs: [],
-        styledArgs: ["--output-format", "stream-json", "--dangerously-skip-permissions"],
-        outputFormat: "raw",
-        styledOutputFormat: "agy-stream-json",
-        // agy signs in once per machine (system keyring, else Google
-        // Sign-In) and reads no per-account config dir, so there is no
-        // account to bind. `agy models` needs a signed-in account; signing
-        // in is plain `agy`, which does it on first run. It has no `auth`
-        // subcommand.
-        authType: "cli-managed",
-        authCheckCommand: ["models"],
-        authLoginCommand: [],
-        // Not on npm: `agy` is a native binary. AgentMux downloads the pinned build
-        // itself (managedInstall; Google's server lists only the latest, so the build
-        // current on 2026-11-06 is the pin); the install command below is for a copy
-        // the person installs on their own.
-        npmPackage: "",
-        managedInstall: true,
-        pinnedVersion: "1.5.2",
-        docsUrl: "https://antigravity.google/",
-        windowsInstallCommand: "irm https://antigravity.google/cli/install.ps1 | iex",
-        unixInstallCommand: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-        icon: "zap",
-        authConfigDirEnvVar: "ANTIGRAVITY_CONFIG_DIR",
-        authDirName: "antigravity",
-        authExtraEnv: { AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
-        supportedVendors: ["google"],
-        startupInstructionsFilename: "GEMINI.md",
-        launchArgs: ["--output-format", "stream-json", "--dangerously-skip-permissions"],
-        promptArgFlag: "-p",
-        resumeFlag: "--conversation",
-        sessionIdField: "conversation_id",
-        controllerType: "subprocess",
-        // A native binary: no Node.js or npm needed.
-        systemPrereqs: [],
-        // From `agy models` (agy 1.1.11); the newest of each family.
-        models: [
-            { value: "gemini-3.8-flash-medium", label: "Gemini 3.8 Flash (Medium)", default: true, description: "Fast, balanced" },
-            { value: "gemini-3.8-flash-high", label: "Gemini 3.8 Flash (High)", description: "Fast, more reasoning" },
-            { value: "gemini-3.8-flash-low", label: "Gemini 3.8 Flash (Low)", description: "Fastest, least reasoning" },
-            { value: "gemini-3.1-pro-high", label: "Gemini 3.1 Pro (High)", description: "Deepest reasoning" },
-            { value: "gemini-3.1-pro-low", label: "Gemini 3.1 Pro (Low)", description: "Pro model, lighter reasoning" },
-            { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6 (Thinking)", description: "Anthropic, via Antigravity" },
-            { value: "claude-opus-4-6-thinking", label: "Claude Opus 4.6 (Thinking)", description: "Anthropic, via Antigravity" },
-            { value: "gpt-oss-120b-medium", label: "GPT-OSS 120B (Medium)", description: "OpenAI's open-weight model" },
-        ],
-    },
     kilo: {
         id: "kilo",
         tier: "preview",
@@ -951,9 +892,6 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "copilot_cli": "copilot",
     "mux-code": "muxcode",
     "mux_code": "muxcode",
-    "agy": "antigravity",
-    "antigravity-cli": "antigravity",
-    "antigravity_cli": "antigravity",
     "kilocode": "kilo",
     "kilo-code": "kilo",
     "cline-cli": "cline",

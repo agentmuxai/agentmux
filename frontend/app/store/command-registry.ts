@@ -5,6 +5,8 @@
 // Both the Ctrl+P UI and the `run_command` IPC endpoint use this registry.
 
 import { atoms, getApi } from "@/app/store/global";
+import { togglePin } from "@/app/store/pin-actions";
+import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
 import { switchTab } from "@/app/store/keymodel-nav";
@@ -25,9 +27,9 @@ import { keyCommandEntries } from "@/app/store/palette-key-commands";
 import { clearRecentEntry } from "@/app/store/palette-recent";
 import { openNewWindowFromHere } from "@/app/store/window-appearance";
 import { userInThisWindow } from "@/app/store/input-owner";
-import { openConnectors, openMemory } from "@/app/store/section-panes";
+import { destinationCommands } from "@/app/store/palette-destination-commands";
 import { runViewAction } from "@/app/store/view-actions";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openSectionForPerson, openViewForPerson } from "@/app/deeplinks/open-view";
 import { openKeyboardSettings } from "@/app/store/keyboard-focus-request";
 import { toggleStatusBar } from "@/app/statusbar/status-bar-visibility";
 import { devModeOn, toggleDevMode } from "@/app/store/dev-mode";
@@ -141,7 +143,7 @@ export const commandRegistry = new CommandRegistry();
 // Registration
 // ---------------------------------------------------------------------------
 
-/** The "Open" commands for a terminal, an agent, system info, Tower and Kanban. */
+/** The "Open" commands for a terminal, an agent, the places the deep-link registry names, and Tower. */
 function registerOpenCommands(): void {
     commandRegistry.register({
         id: "open:terminal",
@@ -159,13 +161,8 @@ function registerOpenCommands(): void {
         execute: () =>
             createBlock({ meta: { view: "agent", controller: "cmd", cmd: "", "cmd:args": [], "cmd:interactive": true, "cmd:runonstart": false } }),
     });
-    commandRegistry.register({
-        id: "open:sysinfo",
-        label: "Open System Info",
-        category: "Open",
-        icon: "chart-line",
-        execute: () => createBlock({ meta: { view: "sysinfo" } }),
-    });
+    // Settings, the Vault, Connectors, Memory, Kanban, the Swarm, System Info and Files: from the deep-link registry.
+    for (const entry of destinationCommands()) commandRegistry.register(entry);
     commandRegistry.register({
         id: "open:tower",
         label: "Open Tower (Task Manager)",
@@ -181,13 +178,6 @@ function registerOpenCommands(): void {
         execute: () => openPane({ meta: { view: "tower" } }, true),
     });
     commandRegistry.register({
-        id: "open:kanban",
-        label: "Open Kanban",
-        category: "Open",
-        icon: "table-columns",
-        execute: (opts) => openPane({ meta: { view: "kanban" } }, opts?.forceNew),
-    });
-    commandRegistry.register({
         id: "new:kanban",
         label: "New Kanban",
         category: "Open",
@@ -196,15 +186,8 @@ function registerOpenCommands(): void {
     });
 }
 
-/** The "Open" commands for the other views: Vault, Audit, Jobs, Help, Swarm, Files and Remotes. */
+/** The "Open" commands for the other views: Audit, Jobs, Help, Atlas and Remotes. */
 function registerOpenViewCommands(): void {
-    commandRegistry.register({
-        id: "open:vault",
-        label: "Open Vault",
-        category: "Open",
-        icon: "lock",
-        execute: (opts) => openPane({ meta: { view: "vault" } }, opts?.forceNew),
-    });
     // The History pane is the Audit pane's Conversations section. The command stays for a key binding saved
     // against it (Ctrl+Shift+O then H), and is not listed in the palette: "Open Audit" is.
     commandRegistry.register({
@@ -213,11 +196,9 @@ function registerOpenViewCommands(): void {
         category: "Open",
         icon: "users",
         hidden: true,
-        // An Audit pane already open is switched to Conversations (focusMeta sets the section on it); Shift opens another.
-        execute: (opts) => {
-            const meta = sectionMetaOf("audit", "conversations");
-            return opts?.forceNew ? openPane({ meta: { view: "audit", ...meta } }, true) : openOrFocusPaneByView("audit", { meta: { view: "audit", ...meta } }, meta);
-        },
+        // An Audit pane already open is switched to Conversations, through the resolver; Shift opens another.
+        execute: (opts) =>
+            opts?.forceNew ? openPane({ meta: { view: "audit", ...sectionMetaOf("audit", "conversations") } }, true) : openSectionForPerson("audit", "conversations", "palette"),
     });
     commandRegistry.register({
         id: "open:audit",
@@ -255,27 +236,12 @@ function registerOpenViewCommands(): void {
         execute: (opts) => openPane({ meta: { view: "atlas" } }, opts?.forceNew),
     });
     commandRegistry.register({
-        id: "open:swarm",
-        label: "Open Swarm",
-        category: "Open",
-        icon: "people-group",
-        iconColor: "#f59e0b",
-        execute: (opts) => openPane({ meta: { view: "swarm" } }, opts?.forceNew),
-    });
-    commandRegistry.register({
         id: "new:swarm",
         label: "New Swarm",
         category: "Open",
         icon: "people-group",
         iconColor: "#f59e0b",
         execute: () => openPane({ meta: { view: "swarm" } }, true),
-    });
-    commandRegistry.register({
-        id: "open:files",
-        label: "Open Files",
-        category: "Open",
-        icon: "folder-open",
-        execute: () => createBlock({ meta: { view: "files" } }),
     });
     commandRegistry.register({
         id: "open:remotes",
@@ -483,11 +449,22 @@ function registerPaneCommands(): void {
         category: "Pane",
         icon: "up-right-and-down-left-from-center",
         execute: () => {
-            const layoutModel = getLayoutModelForStaticTab();
+            const layoutModel = focusedLayoutModel();
             const focusedNode = layoutModel.focusedNode?.();
             if (focusedNode != null) {
                 layoutModel.magnifyNodeToggle(focusedNode.id);
             }
+        },
+    });
+    commandRegistry.register({
+        id: "pane:togglePin",
+        label: "Pin or Unpin Pane",
+        category: "Pane",
+        icon: "thumbtack",
+        // Keeps the focused pane on screen in every tab of the window, or leaves it in the tab that is showing.
+        execute: () => {
+            const blockId = focusedPaneBlockId();
+            if (blockId) void togglePin(blockId);
         },
     });
     commandRegistry.register({
@@ -659,22 +636,6 @@ function registerViewCommands(): void {
 
 /** The app-level commands the native macOS menu bar also runs (Phase 1). */
 function registerAppCommands(): void {
-    commandRegistry.register({
-        id: "app:connectors",
-        label: "Connectors",
-        category: "App",
-        icon: "plug",
-        keywords: "accounts sign in login mcp servers remotes ssh",
-        execute: () => openConnectors(),
-    });
-    commandRegistry.register({
-        id: "app:memory",
-        label: "Memory",
-        category: "App",
-        icon: "brain",
-        keywords: "global personal memory skills bundles abf",
-        execute: () => openMemory(),
-    });
     // The person's emergency stop on every pane an agent drives. srv refuses both ids to an agent
     // (`UI run_command`, ui_shortcuts.rs), so only this window's own user runs them.
     // The status bar item reads the switch from srv and keeps `browserPauseAll` current.
@@ -696,17 +657,7 @@ function registerAppCommands(): void {
         when: () => browserPauseAll().paused,
         execute: () => setAgentBrowsingPaused(false),
     });
-    // Settings and Toolchain left the ☰ menu (SPEC_WORKSPACES_2026_10_23.md
-    // §3); the palette is one of their ways in. The key binding's own handler
-    // (keymodel.ts) runs first for Ctrl+, / Cmd+,.
-    commandRegistry.register({
-        id: "app:settings",
-        label: "Settings",
-        category: "App",
-        icon: "cog",
-        keywords: "preferences options configure",
-        execute: () => fireAndForget(() => openOrFocusPaneByView("settings")),
-    });
+    // Toolchain left the ☰ menu (SPEC_WORKSPACES_2026_10_23.md §3); the palette is one of its ways in.
     commandRegistry.register({
         id: "settings:keyboard",
         label: "Customize keyboard shortcuts",
@@ -721,7 +672,7 @@ function registerAppCommands(): void {
         category: "Open",
         icon: "wrench",
         keywords: "cli install node npm git docker providers",
-        execute: () => fireAndForget(() => openOrFocusPaneByView("toolchain")),
+        execute: () => fireAndForget(() => openViewForPerson("toolchain", "palette")),
     });
     commandRegistry.register({
         id: "help:docs",
