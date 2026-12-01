@@ -4,6 +4,8 @@
 //! The route audience table against the routes the main router serves. These tests read the server's own route
 //! table, so they live in the server layer; the audiences and their other tests stay in `backend/route_audience.rs`.
 
+use std::collections::BTreeSet;
+
 use crate::backend::audience::Audience;
 use crate::backend::route_audience::*;
 
@@ -119,4 +121,87 @@ fn a_container_agent_is_refused_the_streamed_browser_in_words() {
     let why = refusal("/agentmux/streamed-browser").expect("refused");
     assert!(why.contains("server's own network reach"), "{why}");
     assert!(why.contains("Use your own Browser tool"), "{why}");
+}
+
+const AUDIENCE_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/route_audience.snapshot.txt");
+const UPDATE_AUDIENCE_SNAPSHOT: &str = "UPDATE_ROUTE_AUDIENCE_SNAPSHOT";
+
+/// Paths that are not routes of the main router, or sit beside one: what answers them must not move either.
+const PROBES: [&str; 25] = [
+    "/.well-known/agentmux",
+    "/agentmux/agents/self/keys",
+    "/agentmux/not-a-route-yet",
+    "/agentmux/viewer/agents",
+    "/agentmux/viewer/agents/x/feed",
+    "/agentmux/viewer/hello",
+    "/agentmux/viewer/pair",
+    "/agentmux/work/",
+    "/agentmux/work/x/more",
+    "/api/v1/agent/desktops",
+    "/api/v1/hostile",
+    "/api/v1/not-a-route-yet",
+    "/api/v1/shells",
+    "/api/v1/vault/",
+    "/api/v1/vault/more",
+    "/assets/index-abc.js",
+    "/auth/enter",
+    "/auth/enter.js",
+    "/auth/hello",
+    "/auth/sessions",
+    "/docsite/",
+    "/favicon.ico",
+    "/index.html",
+    "/nope",
+    "/ws",
+];
+
+/// One line per path: the path, who it is for, and what a container agent that calls it is told.
+/// The paths are every route the main router serves (`:name` and `*name` filled in), every path and prefix
+/// a refusal names, and [`PROBES`].
+fn rendered_audiences() -> String {
+    let mut paths: BTreeSet<String> = served_paths().into_iter().map(sample).collect();
+    for (m, _) in todays_refused() {
+        match m {
+            Match::Exact(p) => paths.extend([p.to_string()]),
+            Match::Prefix(p) => paths.extend([p.to_string(), format!("{p}more")]),
+            Match::Route(p) => paths.extend([sample(p)]),
+        }
+    }
+    paths.extend(PROBES.iter().map(|p| p.to_string()));
+    let mut out = String::new();
+    for path in paths {
+        let audience = match audience_of(&path) {
+            Some(Audience::Everyone) => "everyone".to_string(),
+            Some(a @ Audience::NativeOnly(..)) => format!("native only ({})", a.cap_name()),
+            Some(Audience::AppOnly(_)) => "app only".to_string(),
+            Some(Audience::ContainerOnly) => "container only".to_string(),
+            None => "no entry".to_string(),
+        };
+        let answer = refusal(&path).map_or("open".to_string(), |why| format!("refused: {why}"));
+        out.push_str(&format!("{path}\t{audience}\t{answer}\n"));
+    }
+    out
+}
+
+/// Who may call a route is decided once and is never a side effect: moving where a route's
+/// audience is written must leave this file as it is, and a change that means to open or close a
+/// route, or adds a route, rewrites the file in the same commit, where the diff shows who the
+/// route is for.
+#[test]
+fn every_route_answers_a_container_agent_as_the_snapshot_says() {
+    let now = rendered_audiences();
+    if std::env::var_os(UPDATE_AUDIENCE_SNAPSHOT).is_some() {
+        std::fs::write(AUDIENCE_SNAPSHOT, &now).expect("write the snapshot");
+        return;
+    }
+    let was = std::fs::read_to_string(AUDIENCE_SNAPSHOT).expect("read the snapshot").replace("\r\n", "\n");
+    let (a, b): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i));
+    assert!(
+        first.is_none(),
+        "who may call the routes differs from {AUDIENCE_SNAPSHOT}, first at line {}\n  snapshot: {}\n  code:     {}\nIf the change is meant, rewrite the snapshot and commit it:\n  {UPDATE_AUDIENCE_SNAPSHOT}=1 cargo test -p agentmux-srv every_route_answers_a_container_agent_as_the_snapshot_says",
+        first.unwrap_or(0) + 1,
+        first.and_then(|i| a.get(i)).unwrap_or(&"<end>"),
+        first.and_then(|i| b.get(i)).unwrap_or(&"<end>"),
+    );
 }
