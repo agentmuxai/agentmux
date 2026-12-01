@@ -87,35 +87,14 @@ pub(super) async fn open_stacked(state: &AppState, cmd: &CommandPaneOpenData, ta
         .map_err(|e| format!("pane.open: stack_onto_block_id: {e}"))?;
     let meta_val = serde_json::to_value(&meta)
         .map_err(|e| format!("pane.open: stack_onto_block_id: meta serialize: {e}"))?;
-    let events = crate::server::service::dispatch_to_reducer(
-        state,
-        agentmux_common::ipc::Command::CreateBlockInStack {
-            tab_id: tab_id.clone(),
-            target_block_id: target.clone(),
-            meta: meta_val,
-            activate,
-        },
-    )
-    .await;
-    if let Some(msg) = events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("pane.open: {msg}"));
-    }
-    let block_id = events
-        .iter()
-        .find_map(|e| match e {
-            agentmux_common::ipc::Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| "pane.open: CreateBlockInStack emitted no BlockCreated".to_string())?;
-    for ev in &events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &mstore) {
-            tracing::warn!("pane.open: stack_onto_block_id: mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &events);
+    let create = agentmux_common::ipc::Command::CreateBlockInStack {
+        tab_id: tab_id.clone(),
+        target_block_id: target.clone(),
+        meta: meta_val,
+        activate,
+    };
+    let block_id =
+        crate::server::service::create_via_reducer(state, create, "pane.open", "pane.open: CreateBlockInStack", "pane.open: stack_onto_block_id:").await?;
     if let Err(e) =
         crate::server::service::layout_helpers::queue_target_stack_push(state, &tab_id, &block_id, &target, activate).await
     {
@@ -128,76 +107,21 @@ pub(super) async fn open_stacked(state: &AppState, cmd: &CommandPaneOpenData, ta
 /// Skip-placement path (SPEC_PANE_TAB_STRIP_AGENT_TERMINAL_2026_07_20.md §4.2): create the block through the reducer and
 /// return at once, with no layout action; the caller attaches it to an existing pane's block stack.
 pub(super) async fn open_unplaced(state: &AppState, view: String, tab_id: String, meta: MetaMapType) -> Result<PaneOpenResult, String> {
-    let mstore = state.mstore.clone();
     let meta_val = serde_json::to_value(&meta)
         .map_err(|e| format!("pane.open: skip_placement: meta serialize: {e}"))?;
-    let create_events = crate::server::service::dispatch_to_reducer(
-        state,
-        agentmux_common::ipc::Command::CreateBlock {
-            tab_id: tab_id.clone(),
-            meta: meta_val,
-        },
-    )
-    .await;
-    if let Some(msg) = create_events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("pane.open: skip_placement: CreateBlock: {msg}"));
-    }
-    let block_id = create_events
-        .iter()
-        .find_map(|e| match e {
-            agentmux_common::ipc::Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| "pane.open: skip_placement: CreateBlock emitted no BlockCreated".to_string())?;
-    for ev in &create_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &mstore) {
-            tracing::warn!("pane.open: skip_placement: CreateBlock mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &create_events);
+    let block_id = crate::server::service::create_block_in_tab(state, &tab_id, meta_val, "pane.open: skip_placement").await?;
     tracing::info!(block_id = %block_id, view = %view, "pane.open: block created, placement skipped");
     Ok(PaneOpenResult::docked(block_id, tab_id, view, true))
 }
 
 /// Docked path: create the block through the reducer, place it (split if asked, else appended), and tell every window.
 pub(super) async fn open_docked(state: &AppState, cmd: &CommandPaneOpenData, tab_id: String, meta: MetaMapType) -> Result<PaneOpenResult, String> {
-    let mstore = state.mstore.clone();
-    let event_bus = state.event_bus.clone();
     // Create the block through the reducer (#1681), not wcore-direct: a store-only `create_block` never reaches the
     // reducer's `state.blocks`, so a later TearOffBlock / RedockFloatingPane is rejected "block not found".
     // Mirrors the open_pane_floating path.
     let meta_val = serde_json::to_value(&meta)
         .map_err(|e| format!("pane.open: meta serialize: {e}"))?;
-    let create_events = crate::server::service::dispatch_to_reducer(
-        state,
-        agentmux_common::ipc::Command::CreateBlock {
-            tab_id: tab_id.clone(),
-            meta: meta_val,
-        },
-    )
-    .await;
-    if let Some(msg) = create_events.iter().find_map(|e| match e {
-        agentmux_common::ipc::Event::Error { message, .. } => Some(message.clone()),
-        _ => None,
-    }) {
-        return Err(format!("pane.open: CreateBlock: {msg}"));
-    }
-    let block_id = create_events
-        .iter()
-        .find_map(|e| match e {
-            agentmux_common::ipc::Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| "pane.open: CreateBlock emitted no BlockCreated".to_string())?;
-    for ev in &create_events {
-        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &mstore) {
-            tracing::warn!("pane.open: CreateBlock mstore apply failed: {e}");
-        }
-    }
-    crate::server::service::publish_events(state, &create_events);
+    let block_id = crate::server::service::create_block_in_tab(state, &tab_id, meta_val, "pane.open").await?;
 
     // Place it, split if requested, else append: srv's tree, then the queued
     // action for the window. Best-effort: a failure leaves the block created
@@ -217,37 +141,7 @@ pub(super) async fn open_docked(state: &AppState, cmd: &CommandPaneOpenData, tab
         "pane.open: block created + layout updated"
     );
 
-    // Broadcast block + tab + layout updates
-    {
-        let mut updates = Vec::new();
-        if let Ok(updated_block) = mstore.must_get::<Block>(&block_id) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "block".into(),
-                oid: block_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&updated_block)),
-            });
-        }
-        if let Ok(updated_tab) = mstore.must_get::<Tab>(&tab_id) {
-            updates.push(obj::MuxObjUpdate {
-                updatetype: "update".into(),
-                otype: "tab".into(),
-                oid: tab_id.clone(),
-                obj: Some(obj::mux_obj_to_value(&updated_tab)),
-            });
-            if let Ok(updated_layout) = mstore.must_get::<obj::LayoutState>(&updated_tab.layoutstate) {
-                updates.push(obj::MuxObjUpdate {
-                    updatetype: "update".into(),
-                    otype: "layout".into(),
-                    oid: updated_tab.layoutstate.clone(),
-                    obj: Some(obj::mux_obj_to_value(&updated_layout)),
-                });
-            }
-        }
-        // One batched frame so the renderer applies all of them in a single
-        // reactive flush — see EventBus::broadcast_mux_obj_updates.
-        event_bus.broadcast_mux_obj_updates(&updates);
-    }
+    super::open_updates::broadcast_block_in_tab(state, &block_id, &tab_id);
 
     Ok(PaneOpenResult::docked(block_id, tab_id, cmd.view.clone(), true))
 }

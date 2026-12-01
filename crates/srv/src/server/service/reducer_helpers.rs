@@ -53,6 +53,50 @@ pub(crate) fn publish_events(state: &AppState, events: &[agentmux_common::ipc::E
     }
 }
 
+/// Run a command that creates a block and return the new block's id: the reducer's refusal is the error, the events
+/// are written to the store (a write that fails is logged and the open goes on, as every caller did) and published.
+/// Each caller keeps its own words: a refusal reads "`refused`: <the reducer's message>", a reducer that answered
+/// without a block "`missing` emitted no BlockCreated", and a failed write is logged as "`apply` mstore apply failed".
+pub(crate) async fn create_via_reducer(
+    state: &AppState,
+    cmd: agentmux_common::ipc::Command,
+    refused: &str,
+    missing: &str,
+    apply: &str,
+) -> Result<String, String> {
+    use agentmux_common::ipc::Event;
+    let events = dispatch_to_reducer(state, cmd).await;
+    if let Some(msg) = events.iter().find_map(|e| match e {
+        Event::Error { message, .. } => Some(message.clone()),
+        _ => None,
+    }) {
+        return Err(format!("{refused}: {msg}"));
+    }
+    let block_id = events
+        .iter()
+        .find_map(|e| match e {
+            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| format!("{missing} emitted no BlockCreated"))?;
+    for ev in &events {
+        if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore) {
+            tracing::warn!("{apply} mstore apply failed: {e}");
+        }
+    }
+    publish_events(state, &events);
+    Ok(block_id)
+}
+
+/// A new block in `tab_id` with `meta`, through the reducer (never the store alone: a block the reducer does not
+/// know cannot be torn off or redocked later). `caller` starts its messages ("pane.open", "agent.open"), followed by
+/// ": CreateBlock". The block has no place in the layout yet: placing it is the caller's next step.
+pub(crate) async fn create_block_in_tab(state: &AppState, tab_id: &str, meta: serde_json::Value, caller: &str) -> Result<String, String> {
+    let what = format!("{caller}: CreateBlock");
+    let cmd = agentmux_common::ipc::Command::CreateBlock { tab_id: tab_id.to_string(), meta };
+    create_via_reducer(state, cmd, &what, &what, &what).await
+}
+
 /// Compensation helper: dispatch a command into the reducer and
 /// apply its emitted events to mstore best-effort. Used when an
 /// earlier sync apply partially wrote SQLite and we need to undo
