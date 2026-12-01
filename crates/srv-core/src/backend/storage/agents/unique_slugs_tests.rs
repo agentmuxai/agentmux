@@ -78,23 +78,7 @@ fn template(uid: &str, slug: &str) -> AgentDefinition {
 }
 
 fn launch(id: &str, template_id: &str) -> crate::backend::storage::store::AgentInstance {
-    crate::backend::storage::store::AgentInstance {
-        id: id.to_string(),
-        definition_id: template_id.to_string(),
-        parent_instance_id: String::new(),
-        block_id: String::new(),
-        session_id: String::new(),
-        status: "running".to_string(),
-        github_context: String::new(),
-        started_at: 1,
-        ended_at: 0,
-        created_at: 1,
-        identity_id: String::new(),
-        memory_id: String::new(),
-        instance_name: String::new(),
-        working_directory: String::new(),
-        display_hidden: false,
-    }
+    crate::backend::storage::agents::test_agent_instance(id, template_id, "", 1)
 }
 
 /// Every creating path: `agent_def_insert` (createagent, create from a
