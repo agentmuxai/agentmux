@@ -102,7 +102,6 @@ pub async fn card_form_route(State(state): State<Arc<AppState>>, headers: Header
         Err(e) => return fail(e),
     };
     let found = card_form(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match found {
         Ok(form) => (StatusCode::OK, Json(ApiResponse::ok(form))),
         Err(e) => fail(e),

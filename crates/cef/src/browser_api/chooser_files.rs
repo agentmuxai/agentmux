@@ -45,7 +45,6 @@ pub async fn chooser_files_route(
     };
     let now = page_url(&mut cdp).await;
     let (frames, _) = current_frames(&mut cdp).await;
-    let _ = cdp.close().await;
     if !agentmux_common::allowed_origins::allows(&req.allowed_origins, &now) {
         return fail("no file chooser was filled: the page is off the sites the person granted");
     }

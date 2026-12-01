@@ -90,7 +90,6 @@ pub async fn capture_value_route(
         Err(e) => return fail(e),
     };
     let result = capture(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),
@@ -130,7 +129,6 @@ pub async fn capture_mark_route(
         Err(e) => return fail(e),
     };
     let result = mark(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(()) => (StatusCode::OK, Json(ApiResponse::ok(json!({ "marked": true })))),
         Err(e) => fail(e),

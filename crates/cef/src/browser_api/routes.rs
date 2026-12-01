@@ -49,19 +49,8 @@ pub async fn query(
     let mut cdp = CdpSession::attach(&state, &resolved.label);
 
     // Inject the helper (idempotent — it guards on `window.__amq_query`).
-    let helper = include_str!("scripts/query.js");
-    if let Err(e) = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({
-                "expression": helper,
-                "returnByValue": false,
-            }),
-        )
-        .await
-    {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+    if let Err(e) = inject_query_helper(&mut cdp).await {
+        return ok_body(ApiResponse::err(e));
     }
 
     // Call the helper. Serializing the selector through serde_json
@@ -95,12 +84,10 @@ pub async fn query(
     {
         Ok(v) => v,
         Err(e) => {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP call __amq_query: {e}")));
         }
     };
 
-    let _ = cdp.close().await;
 
     // CDP Runtime.evaluate reply shape (with returnByValue):
     //   { result: { type, value } } or { result: { type, value: { error } } }
@@ -144,16 +131,8 @@ pub async fn focus_info(
     };
 
     // Inject helpers (idempotent).
-    let helper = include_str!("scripts/query.js");
-    if let Err(e) = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({ "expression": helper, "returnByValue": false }),
-        )
-        .await
-    {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+    if let Err(e) = inject_query_helper(&mut cdp).await {
+        return ok_body(ApiResponse::err(e));
     }
 
     // Scoped to this block's own [data-blockid] subtree on a shared page —
@@ -181,12 +160,10 @@ pub async fn focus_info(
     {
         Ok(v) => v,
         Err(e) => {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP call __amq_focus_info: {e}")));
         }
     };
 
-    let _ = cdp.close().await;
 
     let value = eval_result
         .get("result")
@@ -224,18 +201,13 @@ pub async fn eval(
         );
     }
 
-    let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
-        Ok(c) => c,
+    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "eval").await {
+        Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
-    if let Err(e) = reject_if_shared_target(scope_to_block, "eval", &req.block_id) {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(e));
-    }
     // Once a Vault value was typed into the page, no script runs in it, whatever the page did to the field's mark
     // since: the value could be read back from wherever the page put it (spec G4).
     if super::typed_value::typed_into_now(&state, &mut cdp, &req.block_id).await {
-        let _ = cdp.close().await;
         return ok_body(ApiResponse::err(
             "eval is refused on this tab: a Vault value was typed into this page, and a script could read it back from wherever the page shows it; use snapshot or find to read the page, or navigate the tab away (eval is allowed again then)".to_string(),
         ));
@@ -244,7 +216,6 @@ pub async fn eval(
     // page shows once, which every other read hides (spec §10.1, §15.1).
     let scan = super::page_state::secret_boxes(&mut cdp, None).await;
     if scan.vault_values > 0 || !scan.complete || !scan.read_all {
-        let _ = cdp.close().await;
         let why = if scan.vault_values > 0 {
             "eval is refused on this tab while it holds a Vault value or shows a secret once: use snapshot or find to read it, or Browser capture to save the secret; it is allowed again once the tab navigates away"
         } else {
@@ -266,12 +237,10 @@ pub async fn eval(
     {
         Ok(v) => v,
         Err(e) => {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP eval: {e}")));
         }
     };
 
-    let _ = cdp.close().await;
 
     // CDP shape: { result: { type, value } } on success,
     //            { exceptionDetails: { ... } } on throw.
@@ -320,7 +289,6 @@ pub async fn capture_window_viewport(state: &Arc<AppState>, label: &str, quality
             json!({ "format": "jpeg", "quality": quality.min(100), "fromSurface": true }),
         )
         .await;
-    let _ = cdp.close().await;
     let cap = cap.map_err(|e| format!("CDP Page.captureScreenshot: {e}"))?;
     cap.get("data")
         .and_then(|d| d.as_str())
@@ -371,16 +339,8 @@ pub async fn screenshot(
     let mut clip = serde_json::Value::Null;
     let mut crop = None;
     if scope_to_block {
-        let helper = include_str!("scripts/query.js");
-        if let Err(e) = cdp
-            .call(
-                "Runtime.evaluate",
-                json!({ "expression": helper, "returnByValue": false }),
-            )
-            .await
-        {
-            let _ = cdp.close().await;
-            return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+        if let Err(e) = inject_query_helper(&mut cdp).await {
+            return ok_body(ApiResponse::err(e));
         }
         let block_id_js = serde_json::to_string(&req.block_id).unwrap_or_else(|_| "\"\"".to_string());
         let rect_expr = format!("__amq_rect_of({block_id_js})");
@@ -409,7 +369,6 @@ pub async fn screenshot(
                 clip_width = Some(width);
             }
             None => {
-                let _ = cdp.close().await;
                 return ok_body(ApiResponse::err(format!(
                     "pane not found: no [data-blockid=\"{}\"] element on this page",
                     req.block_id
@@ -434,7 +393,6 @@ pub async fn screenshot(
             cap = match cdp.call("Page.captureScreenshot", params.clone()).await {
                 Ok(v) => v,
                 Err(e) => {
-                    let _ = cdp.close().await;
                     return ok_body(ApiResponse::err(format!("CDP Page.captureScreenshot: {e}")));
                 }
             };
@@ -452,7 +410,6 @@ pub async fn screenshot(
         cap = match cdp.call("Page.captureScreenshot", params.clone()).await {
             Ok(v) => v,
             Err(e) => {
-                let _ = cdp.close().await;
                 return ok_body(ApiResponse::err(format!("CDP Page.captureScreenshot: {e}")));
             }
         };
@@ -475,7 +432,6 @@ pub async fn screenshot(
     } else {
         None
     };
-    let _ = cdp.close().await;
 
     let data = match cap.get("data").and_then(|d| d.as_str()) {
         Some(s) => s.to_string(),
@@ -554,16 +510,8 @@ pub async fn click_element(
     };
 
     // Inject helpers so __amq_centroid_of is available.
-    let helper = include_str!("scripts/query.js");
-    if let Err(e) = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({ "expression": helper, "returnByValue": false }),
-        )
-        .await
-    {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+    if let Err(e) = inject_query_helper(&mut cdp).await {
+        return ok_body(ApiResponse::err(e));
     }
 
     // Ask the helper for the element's centroid in viewport coords,
@@ -589,7 +537,6 @@ pub async fn click_element(
     {
         Ok(v) => v,
         Err(e) => {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP centroid query: {e}")));
         }
     };
@@ -600,7 +547,6 @@ pub async fn click_element(
         .cloned()
         .unwrap_or(serde_json::Value::Null);
     if let Some(msg) = centroid_refusal(&cent, &req.selector) {
-        let _ = cdp.close().await;
         return ok_body(ApiResponse::err(msg));
     }
 
@@ -624,12 +570,10 @@ pub async fn click_element(
             )
             .await
         {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP dispatchMouseEvent {event_type}: {e}")));
         }
     }
 
-    let _ = cdp.close().await;
     ok_body(ApiResponse::ok(AckData::new()))
 }
 
@@ -653,16 +597,8 @@ pub async fn focus_element(
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
 
-    let helper = include_str!("scripts/query.js");
-    if let Err(e) = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({ "expression": helper, "returnByValue": false }),
-        )
-        .await
-    {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+    if let Err(e) = inject_query_helper(&mut cdp).await {
+        return ok_body(ApiResponse::err(e));
     }
 
     let selector_js = serde_json::to_string(&req.selector).unwrap_or_else(|_| "\"\"".into());
@@ -685,11 +621,9 @@ pub async fn focus_element(
     {
         Ok(v) => v,
         Err(e) => {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP focus_element: {e}")));
         }
     };
-    let _ = cdp.close().await;
 
     let got = reply
         .get("result")
@@ -735,16 +669,8 @@ pub async fn dispatch_key(
     // Helper is needed on every path below (selector-focus AND the
     // no-selector ownership check), so inject it unconditionally
     // up front rather than duplicating the injection in both branches.
-    let helper = include_str!("scripts/query.js");
-    if let Err(e) = cdp
-        .call(
-            "Runtime.evaluate",
-            json!({ "expression": helper, "returnByValue": false }),
-        )
-        .await
-    {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(format!("CDP inject helper: {e}")));
+    if let Err(e) = inject_query_helper(&mut cdp).await {
+        return ok_body(ApiResponse::err(e));
     }
     let block_id_js = if scope_to_block {
         serde_json::to_string(&req.block_id).unwrap_or_else(|_| "null".to_string())
@@ -770,7 +696,6 @@ pub async fn dispatch_key(
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         if !ok_focus {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!(
                 "dispatch_key: selector {sel:?} matched no element"
             )));
@@ -800,7 +725,6 @@ pub async fn dispatch_key(
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
         if !owned {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(
                 "dispatch_key: no `selector` was given, and the element currently \
                  focused on this shared page isn't in your own pane (or nothing is \
@@ -818,7 +742,6 @@ pub async fn dispatch_key(
     let writes = req.text.is_some() || matches!(req.key.as_deref(), Some("Space") | Some("Backspace"));
     if writes && !scope_to_block {
         if let Err(e) = super::act::refuse_typing_into_secret_field(&mut cdp).await {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(e));
         }
     }
@@ -829,7 +752,6 @@ pub async fn dispatch_key(
         // Input.insertText is atomic and handles IME / composition
         // correctly. Preferred over key-by-key dispatch for strings.
         if let Err(e) = cdp.call("Input.insertText", json!({ "text": text })).await {
-            let _ = cdp.close().await;
             return ok_body(ApiResponse::err(format!("CDP Input.insertText: {e}")));
         }
     } else if let Some(key) = &req.key {
@@ -844,7 +766,6 @@ pub async fn dispatch_key(
             "ArrowRight" => ("ArrowRight", "ArrowRight", 39),
             "Space" => (" ", "Space", 32),
             other => {
-                let _ = cdp.close().await;
                 return ok_body(ApiResponse::err(format!(
                     "dispatch_key: unsupported key name {other:?} — supported: \
                      Enter, Tab, Escape, Backspace, ArrowUp/Down/Left/Right, Space"
@@ -866,7 +787,6 @@ pub async fn dispatch_key(
                 )
                 .await
             {
-                let _ = cdp.close().await;
                 return ok_body(ApiResponse::err(format!(
                     "CDP Input.dispatchKeyEvent {event_type}: {e}"
                 )));
@@ -879,7 +799,6 @@ pub async fn dispatch_key(
         Some(_) => Some(super::page_state::focused_state(&mut cdp).await),
         None => None,
     };
-    let _ = cdp.close().await;
     let effect = before.as_ref().zip(after.as_ref()).and_then(|(b, a)| super::page_state::key_effect(b, a));
     let (changed, focus_moved, was) = effect.map_or((None, None, None), |e| (Some(e.changed), Some(e.focus_moved), e.was));
     ok_body(ApiResponse::ok(DispatchKeyData { ok: true, after, changed, focus_moved, was }))
@@ -902,17 +821,12 @@ pub async fn navigate(
         );
     }
 
-    let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
-        Ok(c) => c,
+    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "navigate").await {
+        Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
-    if let Err(e) = reject_if_shared_target(scope_to_block, "navigate", &req.block_id) {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(e));
-    }
 
     let reply = cdp.call("Page.navigate", json!({ "url": req.url })).await;
-    let _ = cdp.close().await;
 
     // After navigation the target's URL changes — forget the cache
     // entry so the next resolver probe re-matches against the new URL.
@@ -967,17 +881,12 @@ pub async fn back(
         );
     }
 
-    let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
-        Ok(c) => c,
+    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "back").await {
+        Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
-    if let Err(e) = reject_if_shared_target(scope_to_block, "back", &req.block_id) {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(e));
-    }
 
     let reply = step_history(&mut cdp, -1).await;
-    let _ = cdp.close().await;
 
     state.browser_api.target_cache.forget(&req.block_id);
 
@@ -1001,17 +910,12 @@ pub async fn forward(
         );
     }
 
-    let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
-        Ok(c) => c,
+    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "forward").await {
+        Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
-    if let Err(e) = reject_if_shared_target(scope_to_block, "forward", &req.block_id) {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(e));
-    }
 
     let reply = step_history(&mut cdp, 1).await;
-    let _ = cdp.close().await;
 
     state.browser_api.target_cache.forget(&req.block_id);
 
@@ -1143,19 +1047,14 @@ pub async fn reload(
         );
     }
 
-    let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
-        Ok(c) => c,
+    let mut cdp = match open_dedicated_pane(&state, &req.block_id, "reload").await {
+        Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
-    if let Err(e) = reject_if_shared_target(scope_to_block, "reload", &req.block_id) {
-        let _ = cdp.close().await;
-        return ok_body(ApiResponse::err(e));
-    }
 
     let reply = cdp
         .call("Page.reload", json!({ "ignoreCache": req.ignore_cache }))
         .await;
-    let _ = cdp.close().await;
 
     match reply {
         Ok(_) => ok_body(ApiResponse::ok(AckData::new())),
@@ -1224,11 +1123,20 @@ pub(super) fn authorized_pub(headers: &HeaderMap, expected: &str) -> bool {
 /// `op` acts on the whole page (see `reject_if_shared_target`).
 pub(super) async fn open_dedicated_pane(state: &Arc<AppState>, block_id: &str, op: &str) -> Result<CdpSession, String> {
     let (cdp, scope_to_block) = open_cdp_for_block(state, block_id).await?;
-    if let Err(e) = reject_if_shared_target(scope_to_block, op, block_id) {
-        let _ = cdp.close().await;
-        return Err(e);
-    }
+    reject_if_shared_target(scope_to_block, op, block_id)?;
     Ok(cdp)
+}
+
+/// Puts the query helper (`scripts/query.js`, the `__amq_*` functions) in the
+/// page. Safe to repeat: the script guards on `window.__amq_query`.
+async fn inject_query_helper(cdp: &mut CdpSession) -> Result<(), String> {
+    cdp.call(
+        "Runtime.evaluate",
+        json!({ "expression": include_str!("scripts/query.js"), "returnByValue": false }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("CDP inject helper: {e}"))
 }
 
 fn authorized(headers: &HeaderMap, expected: &str) -> bool {

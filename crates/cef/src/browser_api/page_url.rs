@@ -43,7 +43,6 @@ pub async fn page_url_route(
         Err(e) => return fail(e),
     };
     let history = cdp.call("Page.getNavigationHistory", json!({})).await;
-    let _ = cdp.close().await;
     match history.map_err(|e| e.to_string()).and_then(|h| current_url(&h).ok_or_else(|| "couldn't read the page's address".to_string())) {
         Ok(url) => (StatusCode::OK, Json(ApiResponse::ok(json!({ "url": url })))),
         Err(e) => fail(e),

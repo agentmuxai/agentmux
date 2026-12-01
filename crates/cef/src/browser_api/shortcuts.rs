@@ -151,7 +151,6 @@ where
 {
     let cdp = open_app_window(state, block_id).await?;
     let (cdp, result) = f(cdp).await;
-    let _ = cdp.close().await;
     result
 }
 

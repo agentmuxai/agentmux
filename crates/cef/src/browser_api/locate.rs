@@ -176,7 +176,6 @@ pub async fn locate_route(State(state): State<Arc<AppState>>, headers: HeaderMap
         Err(e) => return fail(e),
     };
     let result = locate(&state, &mut cdp, &req, epoch).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),

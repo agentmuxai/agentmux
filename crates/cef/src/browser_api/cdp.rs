@@ -603,10 +603,6 @@ impl CdpSession {
             }
         }
     }
-
-    /// Kept for call-site symmetry with the old socket client; there is
-    /// nothing to tear down per session.
-    pub async fn close(self) {}
 }
 
 #[cfg(test)]
