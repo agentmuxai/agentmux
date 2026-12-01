@@ -205,13 +205,13 @@ fn a_fragment_that_differs_from_its_complete_line_is_not_lost() {
 fn what_the_module_cannot_reassemble_is_kept_whole() {
     let old: Vec<String> = vec![
         start("m1"),
-        block_start(0, json!({ "type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {} })),
-        delta(0, json!({ "type": "input_json_delta", "partial_json": "{}" })),
+        block_start(0, json!({ "type": "future_block", "id": "f_1" })),
+        delta(0, json!({ "type": "future_delta", "x": 1 })),
         stop(0),
-        assistant("m1", vec![json!({ "type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {} })]),
+        assistant("m1", vec![json!({ "type": "future_block", "id": "f_1", "x": 1 })]),
         start("m2"),
         block_start(0, json!({ "type": "text", "text": "" })),
-        delta(0, json!({ "type": "citations_delta", "citation": {} })),
+        delta(0, json!({ "type": "future_delta", "x": 2 })),
         stop(0),
         assistant("m2", vec![json!({ "type": "text", "text": "" })]),
         result(),
@@ -407,11 +407,68 @@ fn the_last_quiet_line_is_where_every_message_with_fragments_has_its_complete_li
 }
 
 #[test]
+fn a_kind_with_a_proof_is_dropped_with_its_complete_line_and_a_kind_without_one_is_named() {
+    // The kinds a real stream carries that the reduce did not rebuild: a server tool, citations on a text block, a result block
+    // that came whole in its start event, a ping, and an event of a kind nobody has heard of.
+    let search_result = json!({ "type": "web_search_tool_result", "tool_use_id": "srv_1", "content": [{ "type": "web_search_result", "url": "u" }] });
+    let old: Vec<String> = vec![
+        user("go"),
+        start("m1"),
+        ev(Value::Null, json!({ "type": "ping" })),
+        block_start(0, json!({ "type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": {} })),
+        delta(0, json!({ "type": "input_json_delta", "partial_json": "{\"q\":\"x\"}" })),
+        stop(0),
+        block_start(1, search_result.clone()),
+        stop(1),
+        block_start(2, json!({ "type": "text", "text": "" })),
+        delta(2, json!({ "type": "text_delta", "text": "found it" })),
+        delta(2, json!({ "type": "citations_delta", "citation": { "url": "u" } })),
+        stop(2),
+        ev(Value::Null, json!({ "type": "future_event", "x": 1 })),
+        assistant(
+            "m1",
+            vec![
+                json!({ "type": "server_tool_use", "id": "srv_1", "name": "web_search", "input": { "q": "x" } }),
+                search_result,
+                json!({ "type": "text", "text": "found it", "citations": [{ "url": "u" }] }),
+            ],
+        ),
+        result(),
+    ];
+    let (new, plan) = check(&old, WindowEnd::Final);
+    assert_eq!(no_fragments(&new), Ok(()), "{new:?}");
+    assert_eq!(plan.stats.unproven_fragments, 0);
+    assert_eq!(plan.stats.unknown_kinds.get("event:future_event"), Some(&1));
+    assert_eq!(plan.stats.unknown_kinds.len(), 1, "a ping is a known event with nothing in it: {:?}", plan.stats.unknown_kinds);
+}
+
+#[test]
+fn an_error_event_and_a_cut_off_reply_with_an_unknown_event_are_kept() {
+    let with_error: Vec<String> = vec![
+        start("m1"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "hi"),
+        stop(0),
+        ev(Value::Null, json!({ "type": "error", "error": { "type": "overloaded_error" } })),
+        assistant("m1", vec![json!({ "type": "text", "text": "hi" })]),
+        result(),
+    ];
+    let (new, plan) = check(&with_error, WindowEnd::Final);
+    assert_eq!(new, with_error, "an error is data no complete line holds");
+    assert_eq!(plan.stats.unproven_by_cause.get("error_event"), Some(&5));
+    // A reply cut off (no complete line) that also names an unknown event: not rebuilt, since nothing says the event holds nothing.
+    let cut_off: Vec<String> = vec![start("m2"), block_start(0, json!({ "type": "text", "text": "" })), text_delta(0, "half"), ev(Value::Null, json!({ "type": "future_event" })), result()];
+    let (new, plan) = check(&cut_off, WindowEnd::Final);
+    assert_eq!(new, cut_off);
+    assert_eq!(plan.stats.unproven_by_cause.get("cut_off_message_with_unknown_event"), Some(&4));
+}
+
+#[test]
 fn the_fragments_kept_as_unproven_are_counted_by_why() {
     // A message of another role, and a reply with a delta of a kind this module cannot reassemble.
     let other_role = ev(Value::Null, json!({ "type": "message_start", "message": { "id": "u", "role": "user", "content": [] } }));
     let mut lines = vec![other_role];
-    lines.extend([start("w"), block_start(0, json!({ "type": "text", "text": "" })), delta(0, json!({ "type": "citations_delta", "citation": {} }))]);
+    lines.extend([start("w"), block_start(0, json!({ "type": "text", "text": "" })), delta(0, json!({ "type": "future_delta", "x": 1 }))]);
     lines.push(assistant("w", vec![json!({ "type": "text", "text": "x" })]));
     lines.push(result());
     let plan = plan_window(&lines, WindowEnd::Open);
