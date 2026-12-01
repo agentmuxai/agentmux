@@ -7,14 +7,15 @@
  * catch up afterwards (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md).
  */
 
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { gestureOn, gestureSource, gesturesOn } from "@/app/drag/gesture";
 import { setChromeZoomSignal } from "@/app/store/chrome-zoom";
 import {
     drainWhenIdle,
     installWindowResizeTracking,
     layoutBehind,
     markLayoutBehind,
-    noteSplitterDrag,
     noteWindowResize,
     resetWindowResizeForTests,
     WINDOW_RESIZE_SETTLE_MS,
@@ -130,17 +131,29 @@ describe("layoutBehind", () => {
 describe("a splitter drag during the catch-up", () => {
     const behind = (ids: string[]) => ids.map(layoutBehind);
 
+    const named: (() => void)[] = [];
+    /** One layout's splitter drag, as the window is asked about it (gesture.ts): call it with true, then false. */
+    function splitterDrag(): (on: boolean) => void {
+        const [on, set] = createSignal(false);
+        named.push(gestureSource("splitter", on));
+        return set;
+    }
+    afterEach(() => {
+        for (const remove of named.splice(0)) remove();
+    });
+
     it("pauses the drain and keeps the queue, then releases one per idle period after the drag ends", () => {
         vi.useFakeTimers();
         vi.stubGlobal("requestIdleCallback", undefined);
+        const drag = splitterDrag();
         noteWindowResize();
         for (const id of ["a", "b", "c", "d"]) markLayoutBehind(id);
         vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS + 16);
         expect(behind(["a", "b", "c", "d"])).toEqual([false, true, true, true]);
-        noteSplitterDrag(true);
+        drag(true);
         vi.advanceTimersByTime(500);
         expect(behind(["a", "b", "c", "d"])).toEqual([false, true, true, true]);
-        noteSplitterDrag(false);
+        drag(false);
         vi.advanceTimersByTime(16);
         expect(behind(["a", "b", "c", "d"])).toEqual([false, false, true, true]);
         vi.advanceTimersByTime(16);
@@ -151,13 +164,14 @@ describe("a splitter drag during the catch-up", () => {
     it("keeps the queue when the window's resize settles while the drag goes on", () => {
         vi.useFakeTimers();
         vi.stubGlobal("requestIdleCallback", undefined);
-        noteSplitterDrag(true);
+        const drag = splitterDrag();
+        drag(true);
         noteWindowResize();
         for (const id of ["a", "b", "c"]) markLayoutBehind(id);
         vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS + 200);
         expect(windowResizing()).toBe(false);
         expect(behind(["a", "b", "c"])).toEqual([true, true, true]);
-        noteSplitterDrag(false);
+        drag(false);
         vi.advanceTimersByTime(16);
         expect(behind(["a", "b", "c"])).toEqual([false, true, true]);
         vi.unstubAllGlobals();
@@ -166,27 +180,42 @@ describe("a splitter drag during the catch-up", () => {
     it("waits for the last of two overlapping drags", () => {
         vi.useFakeTimers();
         vi.stubGlobal("requestIdleCallback", undefined);
+        const first = splitterDrag();
+        const second = splitterDrag();
         markLayoutBehind("a");
-        noteSplitterDrag(true);
-        noteSplitterDrag(true);
-        noteSplitterDrag(false);
+        first(true);
+        second(true);
+        first(false);
         vi.advanceTimersByTime(200);
         expect(layoutBehind("a")).toBe(true);
-        noteSplitterDrag(false);
+        second(false);
         vi.advanceTimersByTime(16);
         expect(layoutBehind("a")).toBe(false);
         vi.unstubAllGlobals();
     });
 
-    it("ignores an end with no drag counted", () => {
+    it("does not start the catch-up for a layout that goes away with no drag on", () => {
         vi.useFakeTimers();
         vi.stubGlobal("requestIdleCallback", undefined);
+        const [on] = createSignal(false);
+        const remove = gestureSource("splitter", on);
+        noteWindowResize();
         markLayoutBehind("a");
-        noteSplitterDrag(false);
-        noteSplitterDrag(true);
-        vi.advanceTimersByTime(200);
+        remove();
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS - 1);
         expect(layoutBehind("a")).toBe(true);
         vi.unstubAllGlobals();
+    });
+});
+
+describe("the window's resize as a gesture", () => {
+    it("is on from the first resize until the window settles", () => {
+        vi.useFakeTimers();
+        expect(gestureOn("window-resize")).toBe(false);
+        noteWindowResize();
+        expect(gesturesOn()).toEqual(["window-resize"]);
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS);
+        expect(gestureOn()).toBe(false);
     });
 });
 

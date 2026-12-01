@@ -14,7 +14,7 @@ import { WorkspaceService } from "../store/services";
 import {
     computeInsertionPoint,
     insertionPointToIndex,
-    setBouncingTabId,
+    markTabLanded,
     setInsertionPoint,
 } from "./tabbar-dnd";
 import { Logger } from "@/util/logger";
@@ -133,8 +133,7 @@ export function useTabTearOffEvents(
                     } else {
                         await WorkspaceService.MoveTabToWorkspace(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
                     }
-                    setBouncingTabId(payload.tabId);
-                    setTimeout(() => setBouncingTabId(null), 400);
+                    markTabLanded(payload.tabId);
                     Logger.info("dnd", `${via} complete`, {
                         tabId: payload.tabId,
                         fromWsId: payload.fromWsId,
