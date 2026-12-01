@@ -33,9 +33,27 @@ export const MUX_OBJ_UPDATE_EVENT: string = WpsEvent.MuxObjUpdate;
 /**
  * Events whose handlers do not read objects the pending updates carry, so they do not make the queue flush first: the
  * agent output stream and telemetry, which are the traffic a streaming fleet sends all the time (thousands a minute) and
- * which would otherwise apply every pending update at once and undo the grouping. Anything not listed flushes first.
+ * which would otherwise apply every pending update at once and undo the grouping, and the status events whose handlers
+ * only copy the event's own payload into a signal (`controllerstatus`, `container-status`, and one agent's
+ * `agentruntime:changed:<id>`). Each handler of those was read for a read of a block, tab or workspace object. Anything
+ * not listed flushes first.
  */
-export const ORDER_INDEPENDENT_EVENTS: ReadonlySet<string> = new Set(["blockfile", "tool_chunk", "sysinfo", "blockstats"]);
+export const ORDER_INDEPENDENT_EVENTS: ReadonlySet<string> = new Set([
+    "blockfile",
+    "tool_chunk",
+    "sysinfo",
+    "blockstats",
+    "controllerstatus",
+    "container-status",
+]);
+
+/** The event names that carry an id after a fixed prefix and are order independent as a family. */
+const ORDER_INDEPENDENT_PREFIXES: readonly string[] = ["agentruntime:changed:"];
+
+/** Whether the event's handlers leave pending updates pending (see ORDER_INDEPENDENT_EVENTS). */
+export function isOrderIndependentEvent(event: string): boolean {
+    return ORDER_INDEPENDENT_EVENTS.has(event) || ORDER_INDEPENDENT_PREFIXES.some((p) => event.startsWith(p));
+}
 
 /** The time one slice of updates (the writes and the reactive flush they cause) should stay within: a frame. */
 export const FLUSH_BUDGET_MS = 16;

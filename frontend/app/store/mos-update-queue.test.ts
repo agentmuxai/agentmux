@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import {
     FLUSH_BUDGET_MS,
-    ORDER_INDEPENDENT_EVENTS,
+    isOrderIndependentEvent,
     SLOW_SLICE_MS,
     createMuxUpdateQueue,
 } from "./mos-update-queue";
@@ -167,10 +167,14 @@ describe("mux update queue", () => {
         expect(SLOW_SLICE_MS).toBeGreaterThan(FLUSH_BUDGET_MS);
     });
 
-    it("the output stream and telemetry leave updates pending; everything else flushes first", () => {
-        for (const kind of ["blockfile", "tool_chunk", "sysinfo", "blockstats"]) expect(ORDER_INDEPENDENT_EVENTS.has(kind)).toBe(true);
-        for (const kind of ["waveobj:batchedupdates", "config", "agentruntime:changed", "layout:action"]) {
-            expect(ORDER_INDEPENDENT_EVENTS.has(kind)).toBe(false);
+    it("the output stream, telemetry and status events leave updates pending; everything else flushes first", () => {
+        for (const kind of ["blockfile", "tool_chunk", "sysinfo", "blockstats", "controllerstatus", "container-status"]) {
+            expect(isOrderIndependentEvent(kind)).toBe(true);
+        }
+        expect(isOrderIndependentEvent("agentruntime:changed:agent-7")).toBe(true);
+        for (const kind of ["waveobj:batchedupdates", "config", "agentruntime:changed", "agentruntime", "layout:action"]) {
+            expect(isOrderIndependentEvent(kind)).toBe(false);
         }
     });
+
 });
