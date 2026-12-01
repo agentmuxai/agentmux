@@ -27,6 +27,8 @@ use crate::backend::storage::store::Store;
 
 /// The most writes (`set`, `reset`) one agent makes in a minute.
 const WRITES_PER_MINUTE: usize = 30;
+/// The least a pane may be zoomed to: a `max` below it names no zoom a pane can have.
+const PANE_FLOOR: f64 = 0.5;
 
 /// The write times of each agent in the last minute.
 static WRITES: Mutex<Option<HashMap<String, VecDeque<Instant>>>> = Mutex::new(None);
@@ -76,6 +78,34 @@ fn panes_asked(body: &Value) -> Result<Option<Vec<String>>, Response> {
         "" | "all" => Ok(None),
         one => Ok(Some(vec![one.to_string()])),
     }
+}
+
+/// The options of a `fit` or `check`, refused when they are not what the search can use: an `axis` other than x, y or both
+/// would skip every scroller and call a pane clean; a `max` that is not a number from the pane floor up would be searched as
+/// NaN or refused as "too narrow"; a `min_text_px` that is not above zero would pass any text.
+fn fit_options(body: &Value) -> Result<(), Response> {
+    let bad = |what: &str, why: &str| -> Result<(), Response> { Err(refuse("not_found", format!("{what} {why}"), json!({}))) };
+    match body.get("axis") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(a)) if matches!(a.as_str(), "x" | "y" | "both") => {}
+        Some(_) => return bad("axis", "is \"x\", \"y\" or \"both\""),
+    }
+    match body.get("max") {
+        None | Some(Value::Null) => {}
+        Some(v) if v.as_f64().is_some_and(|m| m.is_finite() && m >= PANE_FLOOR) => {}
+        Some(_) => return bad("max", &format!("is a zoom of {PANE_FLOOR} or more")),
+    }
+    match body.get("min_text_px") {
+        None | Some(Value::Null) => Ok(()),
+        Some(v) if v.as_f64().is_some_and(|m| m.is_finite() && m > 0.0 && m <= 100.0) => Ok(()),
+        Some(_) => bad("min_text_px", "is a size in pixels above 0, up to 100"),
+    }
+}
+
+/// `fit_options`, then the panes a `fit` or `check` names (`panes_asked`).
+fn fit_request(body: &Value) -> Result<Option<Vec<String>>, Response> {
+    fit_options(body)?;
+    panes_asked(body)
 }
 
 /// The panes of the tab that holds a pane in tab `own_tab`: the tab itself (the one showing, for a pinned pane) and the
@@ -196,10 +226,11 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
             )
         }
         "check" | "fit" => {
-            let wanted = match panes_asked(body) {
+            let wanted = match fit_request(body) {
                 Ok(w) => w,
                 Err(e) => return e,
             };
+            let all = wanted.is_none();
             let blocks: Vec<String> = match wanted {
                 None => panes.clone(),
                 Some(w) => {
@@ -210,7 +241,7 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
                 }
             };
             // `check` reads only blocks, axis and minTextPx; the rest is for `fit`.
-            (action, json!({ "agent": agent, "blocks": blocks, "max": body.get("max"), "axis": body.get("axis"), "minTextPx": body.get("min_text_px"), "apply": body.get("apply") }))
+            (action, json!({ "agent": agent, "blocks": blocks, "max": body.get("max"), "axis": body.get("axis"), "minTextPx": body.get("min_text_px"), "apply": body.get("apply"), "all": all }))
         }
         // The panes in the caller's tab now: a pane that has moved to another tab since is left alone.
         _ => ("undo", json!({ "agent": agent, "token": body.get("token"), "panes": panes })),
@@ -291,6 +322,28 @@ mod tests {
             assert!(!names_one_pane("set", &json!({ "block": "b", "target": target })), "{target}");
         }
         assert!(!names_one_pane("undo", &json!({ "block": "b", "target": "pane" })));
+    }
+
+    #[test]
+    fn fit_and_check_refuse_options_the_search_cannot_use() {
+        assert!(fit_options(&json!({})).is_ok());
+        assert!(fit_options(&json!({ "axis": "both", "max": 1.2, "min_text_px": 10 })).is_ok());
+        assert!(fit_options(&json!({ "axis": null, "max": null, "min_text_px": null })).is_ok());
+        for bad in [
+            json!({ "axis": "z" }),
+            json!({ "axis": 1 }),
+            json!({ "max": "big" }),
+            json!({ "max": 0 }),
+            json!({ "max": 0.4 }),
+            json!({ "max": -1 }),
+            json!({ "min_text_px": 0 }),
+            json!({ "min_text_px": -3 }),
+            json!({ "min_text_px": "8" }),
+            json!({ "min_text_px": 5000 }),
+        ] {
+            assert!(fit_options(&bad).is_err(), "{bad}");
+        }
+        assert!(fit_request(&json!({ "axis": "z", "block": "a" })).is_err(), "options are read before the panes");
     }
 
     #[test]
