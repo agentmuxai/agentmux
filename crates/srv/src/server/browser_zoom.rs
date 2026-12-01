@@ -71,6 +71,10 @@ pub(crate) async fn handle_ui_browser_zoom(
 }
 
 /// Remember the host's answer: the pane is zoomed (with the line to show), or it is not.
+pub(crate) fn remember(block_id: &str, agent: &str, data: &Value) {
+    set(block_id, agent, data);
+}
+
 fn set(block_id: &str, agent: &str, data: &Value) {
     let mut map = zoomed().lock().unwrap_or_else(|p| p.into_inner());
     match (data.get("zoomed").and_then(|z| z.as_bool()), data.get("line").and_then(|l| l.as_str())) {
