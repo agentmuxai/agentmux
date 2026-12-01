@@ -301,6 +301,7 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         for t in &mut tasks {
             fill_media_paths(t);
         }
+        super::kanban_tokens::mark_not_measured(&work, &mstore, &mut tasks);
         let accepts = work.work_delegate_accepts(now - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
         let stamp = work.work_board_stamp().unwrap_or(0);
         let states: Vec<Option<AgentState>> = regs.iter().map(|r| agent_state::current_state(&mstore, &r.block_id)).collect();
@@ -396,6 +397,7 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let id = resolve_id(state, id);
     let mut t = state.work_store.work_board_get(&id).map_err(|e| e.to_string())?.ok_or("no such task")?;
     fill_media_paths(&mut t);
+    super::kanban_tokens::mark_not_measured(&state.work_store, &state.mstore, std::slice::from_mut(&mut t));
     let events = state.work_store.work_events(&t.item.id, 200).map_err(|e| e.to_string())?;
     let accepts = state.work_store.work_delegate_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
@@ -864,6 +866,31 @@ mod tests {
         assert_eq!(one["tokens_detail"]["agents"][0]["name"], "tess sonnet", "{one}");
         assert_eq!(one["tokens_detail"]["waste"]["rework_rounds"], 0, "{one}");
         assert!(one["tokens_detail"].get("tokens").is_none(), "{one}");
+    }
+
+    #[tokio::test]
+    async fn a_card_names_the_agents_whose_tokens_are_not_counted() {
+        let state = test_state();
+        for (id, name, provider) in [("nm-gem", "Gemmy", "gemini"), ("nm-cla", "Clarke", "claude")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(id, name, provider, "host", 1, "");
+            def.slug = id.to_string();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+        }
+        let mut ids = Vec::new();
+        for (slug, title) in [("nm-gem", "Gemini's task"), ("nm-cla", "Claude's task")] {
+            let made = act(&state, json!({"action": "create", "title": title, "payload": "do it"})).await.unwrap();
+            let id = made["id"].as_str().unwrap().to_string();
+            let claimed = crate::backend::storage::work_board::WorkEvent { work_id: id.clone(), at: now_ms(), actor: slug.into(), kind: "claimed".into(), ..Default::default() };
+            state.work_store.work_event_add(&claimed).unwrap();
+            ids.push(id);
+        }
+        let gem = task_of(&state, &ids[0]).await;
+        assert_eq!(gem["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{gem}");
+        let claude = task_of(&state, &ids[1]).await;
+        assert!(claude["card"]["tokens"].get("not_measured").is_none(), "{claude}");
+        // The one-task answer says it too.
+        let one = task(&state, &json!({ "id": ids[0] })).await.unwrap();
+        assert_eq!(one["task"]["card"]["tokens"]["not_measured"], json!(["Gemmy"]), "{one}");
     }
 
     #[tokio::test]
