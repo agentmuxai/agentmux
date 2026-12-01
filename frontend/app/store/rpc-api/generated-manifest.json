@@ -121,11 +121,13 @@
         },
         {
             "command": "agent.move-to-computer",
-            "method": "AgentMoveToComputerCommand"
+            "method": "AgentMoveToComputerCommand",
+            "opts": "{ timeout: 900000, ...opts }"
         },
         {
             "command": "agent.bring-back",
-            "method": "AgentBringBackCommand"
+            "method": "AgentBringBackCommand",
+            "opts": "{ timeout: 120000, ...opts }"
         },
         {
             "command": "agent.move-status",

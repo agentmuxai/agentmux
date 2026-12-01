@@ -881,11 +881,11 @@ export const GeneratedApi = {
     data: CommandAgentMoveToComputerData,
     opts?: RpcOpts
   ): Promise<AgentMoveAnswer> {
-    return client.rpcCall("agent.move-to-computer", data, opts);
+    return client.rpcCall("agent.move-to-computer", data, { timeout: 900000, ...opts });
   },
   // command "agent.bring-back"
   AgentBringBackCommand(client: RpcClient, data: CommandAgentBringBackData, opts?: RpcOpts): Promise<AgentMoveAnswer> {
-    return client.rpcCall("agent.bring-back", data, opts);
+    return client.rpcCall("agent.bring-back", data, { timeout: 120000, ...opts });
   },
   // command "agent.move-status"
   AgentMoveStatusCommand(
