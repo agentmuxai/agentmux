@@ -311,7 +311,13 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
     let verified = match moved::verify(state, &scratch, &expect) {
         Ok(v) => v,
         Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),
-        Err(Why::Blocked(why)) => return Err(RemoteRefusal::new("blocked", format!("the agent cannot be placed here now: {why}"))),
+        Err(Why::Blocked(why)) => {
+            // A commit that was begun before a restart is not left reserved: the move is staged again, to be tried or ended.
+            if was == MoveState::Committing {
+                let _ = staging.end_commit_failed(&req.move_id, who);
+            }
+            return Err(RemoteRefusal::new("blocked", format!("the agent cannot be placed here now: {why}")));
+        }
     };
     if was == MoveState::Receiving {
         staging.mark_staged(&req.move_id, who, req.attempt).map_err(refuse)?;

@@ -6,18 +6,10 @@
 
 use super::*;
 use crate::backend::rpc_types::{CommandPaneOpenData, Placed};
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// A workspace with one tab and a window on it; the tab's id.
 async fn tab_in_a_window(state: &AppState) -> String {

@@ -326,16 +326,8 @@ pub(crate) fn source_delete_action(block_id: &str) -> LayoutActionData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::{Command, Event};
-
-    async fn dispatch_apply(state: &crate::server::AppState, cmd: Command) -> Vec<Event> {
-        let events = super::super::reducer_helpers::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
 
     /// A reducer-known tab (the queue helpers dispatch through the reducer,
     /// which rejects unknown tabs) holding one pane of block `target`.

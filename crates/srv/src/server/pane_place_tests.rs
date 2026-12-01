@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::server::pane_openers;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use std::sync::{Arc, Mutex};
 
@@ -46,14 +46,6 @@ fn a_resize_keeps_the_position_a_move_keeps_the_size_and_a_place_keeps_neither()
     assert_eq!(check("resize", &args(json!({ "width": 700 }))).unwrap().0.keep(), Some("position"));
     assert_eq!(check("move", &args(json!({ "spot": "left" }))).unwrap().0.keep(), Some("size"));
     assert_eq!(check("place", &args(json!({ "width": 700 }))).unwrap().0.keep(), None);
-}
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
 }
 
 /// A block alone in a workspace that has a window: what a floating pane is once its window is open.

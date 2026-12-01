@@ -8676,6 +8676,44 @@
     }
   },
   {
+    "command": "viewer.stop-watching",
+    "request": "agentmux_srv_core::backend::rpc_types::viewer::CommandViewerStopWatchingData",
+    "requestName": "CommandViewerStopWatchingData",
+    "requestTs": {
+      "imports": [
+        "CommandViewerStopWatchingData"
+      ],
+      "name": "CommandViewerStopWatchingData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::viewer::ViewerStopWatchingResult",
+    "responseName": "ViewerStopWatchingResult",
+    "responseTs": {
+      "imports": [
+        "ViewerStopWatchingResult"
+      ],
+      "name": "ViewerStopWatchingResult"
+    }
+  },
+  {
+    "command": "viewer.watching",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::viewer::ViewerWatchingResult",
+    "responseName": "ViewerWatchingResult",
+    "responseTs": {
+      "imports": [
+        "ViewerWatchingResult"
+      ],
+      "name": "ViewerWatchingResult"
+    }
+  },
+  {
     "command": "voice.checkPath",
     "request": "agentmux_srv_core::backend::rpc_types::misc::CommandVoiceCheckPathData",
     "requestName": "CommandVoiceCheckPathData",

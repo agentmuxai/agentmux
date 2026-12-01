@@ -141,7 +141,7 @@ pub fn build_app_state(
     // data directory, and its port is advertised on the fleet feed and the
     // UDP replies while a viewer listener is up.
     let viewer = crate::backend::viewer::ViewerService::new(Some(base::get_mux_data_dir()), &broker);
-    viewer.install_global();
+    viewer.install_global(Arc::clone(&broker));
 
     let fleet_feed = Arc::new(
         crate::backend::fleet_feed::FleetFeed::new(

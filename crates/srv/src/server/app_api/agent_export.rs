@@ -51,6 +51,17 @@ pub(crate) struct ExportRequest {
     /// it would keep running; its leader or a person does it. A failed export puts the mark back as it was.
     #[serde(default)]
     hand_over: bool,
+    /// Where the agent is going, for the mark (`Agents move`: the computer's name; default `a file`). Not an argument of
+    /// the tool: only the move sets it.
+    #[serde(skip)]
+    hand_over_to: Option<String>,
+}
+
+impl ExportRequest {
+    /// The export a move makes: the agent stopped, marked handed over to the computer `to`, and written to a file.
+    pub(super) fn for_move(agent: &str, to: &str) -> Self {
+        Self { agent: Some(agent.to_string()), include: None, scrub: None, to: None, hand_over: true, hand_over_to: Some(to.to_string()) }
+    }
 }
 
 pub(crate) async fn handle_agent_export(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<ExportRequest>) -> Response {
@@ -83,7 +94,7 @@ fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<
     state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, &block_id, AUDIT_ACTION, ok, error, &request_id, Some(&reason));
 }
 
-async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<Value, Refusal> {
+pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<Value, Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
     let (memory, history) = parse_include(req.include.as_deref())?;
     let scrub_shape = req.scrub.unwrap_or(true);
@@ -138,15 +149,17 @@ async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) -> Result<V
     };
 
     let signed = report.manifest.signature.is_some();
+    let manifest_hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
     let handed_over = if req.hand_over {
-        let hash = crate::backend::memory::record::sha256_hex(&report.manifest.signed_bytes());
-        super::agent_handover::mark_handed_over(state, &target, "a file", &hash).map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
+        super::agent_handover::mark_handed_over(state, &target, req.hand_over_to.as_deref().unwrap_or("a file"), &manifest_hash)
+            .map_err(|e| internal(format!("the file is written, but the agent could not be marked as handed over: {e}")))?;
         true
     } else {
         false
     };
     Ok(json!({
         "handed_over": handed_over,
+        "manifest_hash": manifest_hash,
         "path": file.to_string_lossy().replace('\\', "/"),
         "bytes": bytes,
         "agent": { "uid": report.manifest.agent.uid, "name": report.manifest.agent.name },
