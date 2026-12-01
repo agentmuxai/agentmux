@@ -20,13 +20,12 @@ import {
     startDocTabDrag,
     startPaneTabDrag,
 } from "@/app/drag/pane-tab-drag";
-import { asDocTabDragData, docTabItemType, paneTabItemType, type DocTabDragData } from "@/app/drag/drag-types";
+import { asDocTabDragData, docTabItemType, multiIdsOf, paneTabItemType, type DocTabDragData } from "@/app/drag/drag-types";
 import { cancelFlashPattern, flashElement, onActivityFlash } from "@/app/notification/activity-flash";
 import { LOCATE_PILL_FLASH, onPaneLocate, onPaneLocatePlay } from "@/app/util/pane-locate";
 import type { PaneTabProgress } from "@/app/store/pane-tab-progress";
 import { isModKey, isWindows } from "@/util/platformutil";
 import { classifyPillClick, markPillDragEnded, msSinceLastPillDrag } from "./pane-tab-gesture";
-import { multiIdsOf } from "./pane-tab-foreign-drop";
 import { markLanded } from "./pane-tab-landing";
 import type { PaneTabSelectionApi } from "./pane-tab-selection";
 

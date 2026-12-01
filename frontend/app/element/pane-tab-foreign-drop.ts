@@ -10,7 +10,7 @@
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { getCurrentDragPayload, setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
-import { paneTabItemType } from "@/app/drag/drag-types";
+import { multiIdsOf, paneTabItemType } from "@/app/drag/drag-types";
 import { clearPillGhost, showPillGhost, type PillZone } from "@/layout/lib/paneBodyDrop";
 import { pillPlacingIn } from "@/layout/lib/pillDragState";
 import { beginPillPlacement, dropPill, followPill, panePillZone, registerPillPane, type PillRelease } from "@/layout/lib/pillPlacement";
@@ -58,12 +58,6 @@ export function incomingTabLabel(data: Record<string | symbol, unknown>, here: R
     const blockId = data.blockId;
     if (typeof blockId !== "string" || here.has(blockId)) return null;
     return typeof data.label === "string" && data.label ? data.label : "Tab";
-}
-
-/** The block ids a pane-tab drag carries when it carries several (a Ctrl/Cmd+click selection), else undefined. */
-export function multiIdsOf(data: Record<string | symbol, unknown>): readonly string[] | undefined {
-    const ids = data.blockIds;
-    return Array.isArray(ids) && ids.length > 1 && ids.every((x) => typeof x === "string") ? (ids as string[]) : undefined;
 }
 
 /** Selector for the Pane header row that a header-hosted strip lives in —

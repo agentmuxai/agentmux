@@ -121,33 +121,6 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
     return { beforeTabId: tabs[tabs.length - 1].tabId, afterTabId: null };
 }
 
-/**
- * Kept for unit tests. Production code uses computeInsertionPoint.
- */
-export function computeNearestTab(
-    clientX: number,
-    _clientY: number
-): { tabId: string; side: "left" | "right" } | null {
-    let bestTabId: string | null = null;
-    let bestDist = Infinity;
-    let bestSide: "left" | "right" = "left";
-    const dragged = draggedWindowTabId();
-
-    for (const [tabId, el] of tabWrapperRefs) {
-        if (tabId === dragged) continue;
-        const rect = el.getBoundingClientRect();
-        const midX = rect.left + rect.width / 2;
-        const dist = Math.abs(clientX - midX);
-        if (dist < bestDist) {
-            bestDist = dist;
-            bestTabId = tabId;
-            bestSide = clientX < midX ? "left" : "right";
-        }
-    }
-    if (!bestTabId) return null;
-    return { tabId: bestTabId, side: bestSide };
-}
-
 // Pixels past the tab strip's bottom edge before a drag becomes a
 // tear-off (Chrome uses a similar small threshold). 24 px is enough
 // to filter out brief excursions while the user is still hunting for
@@ -193,22 +166,10 @@ export function decideTabRelease(r: {
 }
 
 /**
- * Computes the backend insertion index for ReorderTab (remove-then-insert semantics).
- */
-export function computeInsertIndex(
-    sourceIndex: number,
-    targetIndex: number,
-    side: "left" | "right"
-): number {
-    const rawIndex = side === "left" ? targetIndex : targetIndex + 1;
-    return sourceIndex < rawIndex ? rawIndex - 1 : rawIndex;
-}
-
-/**
  * Convert an insertion point to a numeric index into `tabs` for a tab
  * arriving from ANOTHER workspace (cross-window merge / remount). The
  * incoming tab isn't in `tabs`, so no removal-shift adjustment is needed
- * (unlike computeInsertIndex above, which handles in-strip reorders).
+ * (unlike an in-strip reorder, `executeReorder` in tab-reorder.ts).
  * A null insertion point (or unknown afterTabId) appends at the end.
  */
 export function insertionPointToIndex(ip: InsertionPoint | null, tabs: string[]): number {
