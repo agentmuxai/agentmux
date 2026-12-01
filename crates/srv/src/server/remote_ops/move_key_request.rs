@@ -47,8 +47,8 @@ mod tests {
         assert!(r.block_id.is_empty(), "the agent has no pane here yet");
     }
 
-    #[test]
-    fn asking_leaves_one_request_open_for_the_person() {
+    #[tokio::test]
+    async fn asking_leaves_one_request_open_for_the_person() {
         let state = crate::server::tests::test_state();
         let label = format!("Move key test {}", uuid::Uuid::new_v4());
         ask(&state.broker, "beta", "Beta", &label);
