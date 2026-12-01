@@ -303,6 +303,10 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         Err(Assembly::NotThisMove(why)) => return Err(over(why)),
         Err(Assembly::Local(why)) => return Err(RemoteRefusal::failed(format!("this computer could not open the archive: {why}"))),
     }
+    if was == MoveState::Committing {
+        // The commit was begun and not finished (a restart in between), and the agent is not here: what it placed is taken back.
+        moved::undo_partial(state, &scratch);
+    }
     let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name };
     let verified = match moved::verify(state, &scratch, &expect) {
         Ok(v) => v,

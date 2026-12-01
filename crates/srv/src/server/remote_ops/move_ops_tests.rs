@@ -344,6 +344,9 @@ fn archive_of(uid: &str, name: &str, signer_seed: [u8; 32]) -> (String, Vec<u8>)
     let mut w = ArchiveWriter::new(std::io::Cursor::new(Vec::new()), crate::backend::agent_archive::Limits::default());
     w.add_bytes("agent.json", &PortableDefinition::from_definition(&def, None).to_json().unwrap()).unwrap();
     w.add_bytes("memory/notes.md", b"remember the plan").unwrap();
+    if crate::backend::agent_session::is_valid_definition_id(uid) {
+        w.add_bytes("history/current.jsonl", b"{\"type\":\"user\"}\n").unwrap();
+    }
     let signing = ed25519_dalek::SigningKey::from_bytes(&signer_seed);
     let signer = |bytes: &[u8]| Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()));
     let source = Source { instance_id: "source".into(), host_hint: "source-host".into(), app_version: "0.0.0".into(), os: "linux".into() };
@@ -424,4 +427,26 @@ fn a_move_is_committed_by_one_call_at_a_time() {
     assert!(CommitClaim::take("claim-test-other").is_ok(), "another move is not held up");
     drop(first);
     assert!(CommitClaim::take("claim-test-move").is_ok(), "released when the commit ends");
+}
+
+#[tokio::test]
+async fn a_commit_that_was_interrupted_after_placing_the_conversation_can_be_asked_again() {
+    use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+    let (mut state, _keep) = with_identity();
+    state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+    let caller = source_caller(&state, "rop-restart");
+    let uid = uuid::Uuid::new_v4().to_string();
+    let sent = staged_move(&state, &caller, (&uid, "Restarter"), archive_of(&uid, "Restarter", SOURCE_SEED)).await;
+    // A restart between the conversation being placed and the agent being made: the move is `committing`, and a
+    // conversation of this agent is already here.
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    state.move_staging.as_ref().unwrap().mark_staged(&sent.move_id, &who, 1).unwrap();
+    state.move_staging.as_ref().unwrap().begin_commit(&sent.move_id, &who, 1).unwrap();
+    let gfs = state.global_transcript_store.clone().unwrap();
+    let zone = crate::backend::agent_archive::place::session_zone(&uid, "history/current.jsonl").expect("a uuid is an agent id");
+    gfs.make_file(&zone, crate::backend::agent_session::OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, crate::backend::agent_session::OUTPUT_FILE, b"{\"type\":\"user\"}\n").unwrap();
+    let answer = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!(answer["status"], "registered", "{answer}");
+    assert!(state.mstore.agent_def_get(&uid).unwrap().is_some());
 }

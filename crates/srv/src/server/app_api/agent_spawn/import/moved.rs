@@ -68,11 +68,34 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     if !plan.blockers.is_empty() {
         return Err(Why::Blocked(plan.blockers.join("; ")));
     }
+    // A paid model route the archive names is not installed by a move: the person who allowed it was shown the agent, not
+    // the billing behind a route, so the agent arrives on its harness's own sign-in and a route is chosen here.
+    let mut plan = plan;
+    if let Some(r) = plan.definition.route.take() {
+        plan.warnings.push(format!("its route {}/{} was not set: a route is chosen on this computer, so the agent uses its harness's own sign-in until then", r.route, r.model));
+        plan.route_line.clear();
+    }
     Ok(Verified { loaded, plan })
 }
 
 /// Makes the agent from the verified archive: its conversation, its memory, then the definition, last.
 pub(crate) fn place(state: &AppState, path: &Path, verified: Verified) -> Result<Placed, String> {
-    let (_, plan, extra) = apply(state, path, &verified.loaded, verified.plan).map_err(|e| e.message)?;
-    Ok(Placed { uid: plan.uid, name: plan.name, slug: extra.slug, warnings: extra.warnings })
+    let (_, plan, mut extra) = apply(state, path, &verified.loaded, verified.plan).map_err(|e| e.message)?;
+    // What was left out is said, never reported as an unqualified success.
+    let mut warnings = plan.warnings.clone();
+    warnings.extend(extra.memory_skipped.drain(..).map(|m| format!("memory not placed: {m}")));
+    warnings.append(&mut extra.warnings);
+    Ok(Placed { uid: plan.uid, name: plan.name, slug: extra.slug, warnings })
+}
+
+/// A commit that was interrupted after it placed a conversation and before the agent was made leaves conversations of this
+/// agent that the plan would refuse (it never places over a conversation). The archive's conversations are taken back so the
+/// placement can run again; none existed before the first check of this move, which refused otherwise.
+pub(crate) fn undo_partial(state: &AppState, path: &Path) {
+    let (Ok(loaded), Some(gfs)) = (load(path), state.global_transcript_store.as_deref()) else { return };
+    for part in &loaded.manifest.parts {
+        if let Some(zone) = crate::backend::agent_archive::place::session_zone(&loaded.manifest.agent.uid, &part.path) {
+            crate::backend::agent_archive::place::remove_session(gfs, &zone);
+        }
+    }
 }
