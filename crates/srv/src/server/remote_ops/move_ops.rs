@@ -15,16 +15,21 @@
 //! - **Chunk, status, abort** are accepted only from the source and requester that made the offer. Only `chunk` takes a
 //!   large body.
 //!
-//! The person's decision is `move_consent`. Registering the agent from a staged archive arrives in the next step.
+//! - **Commit** opens the staged chunks into the archive, checks it against what the source signed (`import::moved`), and
+//!   registers the agent here, stopped, with its memory and history. It answers `registered`, and answers the same again
+//!   when asked again, so a source that lost the answer can ask.
+//!
+//! The person's decision is `move_consent`.
 
 use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{AppState, RemoteCaller, RemoteRefusal, RemoteResult};
-use crate::backend::agent_move::seal::{ContentKey, MoveBinding};
+use crate::backend::agent_move::seal::{ContentKey, MoveBinding, Opener};
 use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
-use crate::backend::agent_move::staging::{Consent, Counterpart, Offer, StageError, Staging, Status};
+use crate::backend::agent_move::staging::{Consent, Counterpart, MoveState, Offer, StageError, Staging, Status};
+use crate::server::app_api::agent_spawn::import::moved::{self, Expect, Why};
 
 /// The largest `agent.move.chunk` body: one 256 KiB sealed chunk as base64, with the envelope around it.
 pub(super) const MAX_CHUNK_PARAMS: usize = 400 * 1024;
@@ -207,6 +212,166 @@ pub(super) async fn abort(state: &AppState, caller: &RemoteCaller, params: Value
     let who = counterpart(caller)?;
     staging(state)?.abort(&req.move_id, &who).map_err(refuse)?;
     Ok(json!({ "move_id": req.move_id, "aborted": true }))
+}
+
+#[derive(Deserialize)]
+struct CommitReq {
+    move_id: String,
+    attempt: u32,
+}
+
+fn registered(def: &crate::backend::storage::AgentDefinition, warnings: &[String]) -> Value {
+    json!({ "status": "registered", "agent": { "uid": def.id, "name": def.name, "slug": def.slug }, "warnings": warnings })
+}
+
+/// The chunks, opened and put together as one file at `path`: the archive the source wrote. Anything that does not open
+/// under the move's key, or does not add up to the offered size, is not an archive of this move.
+fn assemble(staging: &Staging, who: &Counterpart, summary: &OfferSummary, opener: &Opener, path: &std::path::Path) -> Result<(), Assembly> {
+    use std::io::Write;
+    let local = |e: &dyn std::fmt::Display| Assembly::Local(e.to_string());
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| local(&e))?);
+    let mut total = 0u64;
+    for index in 0..summary.total_chunks {
+        let sealed = staging.read_chunk(&summary.move_id, who, index).map_err(|e| local(&e))?;
+        let plain = opener.open(index, &sealed).map_err(|e| Assembly::NotThisMove(format!("chunk {index} does not open: {e}")))?;
+        total += plain.len() as u64;
+        out.write_all(&plain).map_err(|e| local(&e))?;
+    }
+    out.flush().map_err(|e| local(&e))?;
+    if total != summary.total_bytes {
+        return Err(Assembly::NotThisMove(format!("the chunks add up to {total} bytes, not the {} that were offered", summary.total_bytes)));
+    }
+    Ok(())
+}
+
+/// Why the chunks did not become the archive: they are not this move's (the move is over), or this computer could not
+/// read or write a file (the move stays staged to be tried again).
+enum Assembly {
+    NotThisMove(String),
+    Local(String),
+}
+
+/// The moves being committed here now: a second commit of a move that is being committed is refused, so two calls never
+/// share the opened archive or place the agent twice.
+fn committing() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    ACTIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct CommitClaim(String);
+
+impl CommitClaim {
+    fn take(move_id: &str) -> Result<Self, RemoteRefusal> {
+        if committing().insert(move_id.to_string()) {
+            Ok(Self(move_id.to_string()))
+        } else {
+            Err(RemoteRefusal::new("busy", "this move is being committed already; ask again for its answer in a moment"))
+        }
+    }
+}
+
+impl Drop for CommitClaim {
+    fn drop(&mut self) {
+        committing().remove(&self.0);
+    }
+}
+
+/// The opened archive never outlives the commit, whatever the outcome.
+struct Scratch<'a>(&'a std::path::Path);
+
+impl Drop for Scratch<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0);
+    }
+}
+
+/// The commit, on a blocking thread: it reads and writes files.
+fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: MoveState, summary: &OfferSummary, keys: ([u8; 32], [u8; 32], [u8; 32])) -> Result<Value, RemoteRefusal> {
+    let (source_public, my_public, my_private) = keys;
+    let staging = staging(state)?;
+    let binding = MoveBinding::new(&summary.move_id, summary.attempt, &summary.manifest_hash, &summary.source_install, &summary.dest_install, summary.total_chunks)
+        .map_err(|e| RemoteRefusal::new("bad_offer", e.to_string()))?;
+    let key = ContentKey::open_sealed(&summary.sealed_key, &binding, &my_public, &my_private).map_err(|_| RemoteRefusal::new("bad_offer", "the content key does not open here"))?;
+    let scratch = staging.scratch_file(&req.move_id, who).map_err(refuse)?;
+    let _scratch = Scratch(&scratch);
+    let over = |why: String| {
+        let _ = staging.abort(&req.move_id, who);
+        RemoteRefusal::new("bad_archive", format!("the archive is not the one that was offered, so the move is over: {why}"))
+    };
+    match assemble(staging, who, summary, &Opener::new(key, binding), &scratch) {
+        Ok(()) => {}
+        Err(Assembly::NotThisMove(why)) => return Err(over(why)),
+        Err(Assembly::Local(why)) => return Err(RemoteRefusal::failed(format!("this computer could not open the archive: {why}"))),
+    }
+    if was == MoveState::Committing {
+        // The commit was begun and not finished (a restart in between), and the agent is not here: what it placed is taken back.
+        moved::undo_partial(state, &scratch);
+    }
+    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name };
+    let verified = match moved::verify(state, &scratch, &expect) {
+        Ok(v) => v,
+        Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),
+        Err(Why::Blocked(why)) => return Err(RemoteRefusal::new("blocked", format!("the agent cannot be placed here now: {why}"))),
+    };
+    if was == MoveState::Receiving {
+        staging.mark_staged(&req.move_id, who, req.attempt).map_err(refuse)?;
+    }
+    staging.begin_commit(&req.move_id, who, req.attempt).map_err(refuse)?;
+    match moved::place(state, &scratch, verified) {
+        Ok(placed) => {
+            staging.mark_committed(&req.move_id, who).map_err(refuse)?;
+            tracing::info!(uid = %placed.uid, "agent move: registered here");
+            Ok(json!({ "status": "registered", "agent": { "uid": placed.uid, "name": placed.name, "slug": placed.slug }, "warnings": placed.warnings }))
+        }
+        Err(why) => {
+            let _ = staging.end_commit_failed(&req.move_id, who);
+            Err(RemoteRefusal::failed(format!("the agent could not be registered: {why}")))
+        }
+    }
+}
+
+pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
+    let req: CommitReq = parse("agent.move.commit", params)?;
+    let who = counterpart(caller)?;
+    // One commit of a move at a time, from before the state is read.
+    let claim = CommitClaim::take(&req.move_id)?;
+    let staging = staging(state)?;
+    let st = staging.status(&req.move_id, &who).map_err(refuse)?;
+    let summary: OfferSummary = serde_json::from_str(&staging.summary_of(&req.move_id, &who).map_err(refuse)?).map_err(|_| RemoteRefusal::failed("the offer on file does not read"))?;
+    if st.attempt != req.attempt {
+        return Err(refuse(StageError::WrongAttempt { staged: st.attempt }));
+    }
+    // Asked again after the agent was registered (the answer was lost, or a restart came between): the same answer.
+    let def_here = state.mstore.agent_def_get(&summary.agent_uid).ok().flatten();
+    match (st.state, def_here) {
+        (MoveState::Committed, Some(def)) => return Ok(registered(&def, &[])),
+        (MoveState::Committing, Some(def)) => {
+            staging.mark_committed(&req.move_id, &who).map_err(refuse)?;
+            return Ok(registered(&def, &[]));
+        }
+        _ => {}
+    }
+    // Only a move that is allowed, has every chunk and is not over is committed.
+    if !matches!(st.state, MoveState::Receiving | MoveState::Staged | MoveState::Committing) {
+        return Err(refuse(StageError::WrongState(st.state)));
+    }
+    if st.consent != Consent::Granted {
+        return Err(refuse(StageError::NotAllowed(st.consent)));
+    }
+    if !st.missing.is_empty() {
+        return Err(refuse(StageError::Incomplete { missing: st.missing.len() as u64 }));
+    }
+    let me = me(state)?;
+    let source_public = source_key(state, caller)?;
+    let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt });
+    let keys = (source_public, me.public_key, me.private_key);
+    let done = tokio::task::spawn_blocking(move || {
+        let _claim = claim;
+        commit_blocking(&st2, &who2, &req2, st.state, &summary, keys)
+    })
+    .await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    Ok(done)
 }
 
 #[cfg(test)]

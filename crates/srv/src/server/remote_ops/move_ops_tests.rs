@@ -54,10 +54,14 @@ struct Sent {
 }
 
 fn make_offer(state: &AppState, caller: &RemoteCaller, uid: &str, name: &str) -> Sent {
+    make_offer_of(state, caller, (uid, name), ("cd".repeat(32), CHUNK + 10, 2))
+}
+
+/// An offer for an archive of `(manifest hash, bytes, chunks)`.
+fn make_offer_of(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64)) -> Sent {
     let dest = me(state);
     let move_id = "0123456789abcdef0123456789abcdef".to_string();
-    let hash = "cd".repeat(32);
-    let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, 2).unwrap();
+    let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, chunks).unwrap();
     let key = ContentKey::generate().unwrap();
     let to = seal::recipient(&dest.public_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
     let sealed_key = key.seal_to(&binding, &to).unwrap();
@@ -65,8 +69,8 @@ fn make_offer(state: &AppState, caller: &RemoteCaller, uid: &str, name: &str) ->
         move_id: move_id.clone(),
         attempt: 1,
         manifest_hash: hash,
-        total_bytes: CHUNK + 10,
-        total_chunks: 2,
+        total_bytes: bytes,
+        total_chunks: chunks,
         agent_uid: uid.into(),
         agent_name: name.into(),
         runtime: "native".into(),
@@ -328,4 +332,121 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.unwrap();
     assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("granted"));
     assert!(super::super::move_consent::run_after_countdown(state.clone(), asked[0].clone()).await.is_err(), "used once");
+}
+
+/// A signed archive of an agent `name` as the source would write it, and what its offer must say: the manifest's hash and
+/// the file's bytes. `signer_seed` is the install key that signs it.
+fn archive_of(uid: &str, name: &str, signer_seed: [u8; 32]) -> (String, Vec<u8>) {
+    use crate::backend::agent_archive::definition::PortableDefinition;
+    use crate::backend::agent_archive::manifest::{AgentInfo, Source};
+    use crate::backend::agent_archive::writer::ArchiveWriter;
+    let def = crate::backend::storage::agents::test_agent_def(uid, name, "claude", "host", 1, "");
+    let mut w = ArchiveWriter::new(std::io::Cursor::new(Vec::new()), crate::backend::agent_archive::Limits::default());
+    w.add_bytes("agent.json", &PortableDefinition::from_definition(&def, None).to_json().unwrap()).unwrap();
+    w.add_bytes("memory/notes.md", b"remember the plan").unwrap();
+    if crate::backend::agent_session::is_valid_definition_id(uid) {
+        w.add_bytes("history/current.jsonl", b"{\"type\":\"user\"}\n").unwrap();
+    }
+    let signing = ed25519_dalek::SigningKey::from_bytes(&signer_seed);
+    let signer = |bytes: &[u8]| Some((signing.verifying_key().to_bytes(), ed25519_dalek::Signer::sign(&signing, bytes).to_bytes()));
+    let source = Source { instance_id: "source".into(), host_hint: "source-host".into(), app_version: "0.0.0".into(), os: "linux".into() };
+    let (manifest, out) = w.finish(AgentInfo { uid: uid.into(), name: name.into(), slug: name.to_lowercase() }, source, 1, Some(&signer)).unwrap();
+    (crate::backend::memory::record::sha256_hex(&manifest.signed_bytes()), out.into_inner())
+}
+
+/// An offer for `archive`, allowed by the person, with its one chunk sent.
+async fn staged_move(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, archive): (String, Vec<u8>)) -> Sent {
+    assert!((archive.len() as u64) <= CHUNK, "one chunk");
+    let mut sent = make_offer_of(state, caller, (uid, name), (hash, archive.len() as u64, 1));
+    offer(state, caller, offer_params(&sent)).await.unwrap();
+    super::super::move_consent::run_after_countdown(state.clone(), filed_request(caller, name)).await.unwrap();
+    let bytes = STD.encode(sent.sealer.seal(0, &archive).unwrap());
+    chunk(state, caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": bytes })).await.unwrap();
+    sent
+}
+
+#[tokio::test]
+async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_once_and_answers_again() {
+    let (mut state, _keep) = with_identity();
+    state.global_transcript_store = Some(Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap()));
+    let caller = source_caller(&state, "rop-commit");
+    let sent = staged_move(&state, &caller, ("uid-arrives", "Arriver"), archive_of("uid-arrives", "Arriver", SOURCE_SEED)).await;
+
+    let answer = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!(answer["status"], "registered", "{answer}");
+    assert_eq!((answer["agent"]["uid"].as_str(), answer["agent"]["name"].as_str()), (Some("uid-arrives"), Some("Arriver")));
+    let def = state.mstore.agent_def_get("uid-arrives").unwrap().expect("the agent is here, under its own id");
+    assert_eq!(def.name, "Arriver");
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("committed"));
+
+    // Asked again (the answer was lost): the same answer, nothing made twice.
+    let again = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!((again["status"].as_str(), again["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
+}
+
+#[tokio::test]
+async fn an_archive_that_is_not_the_one_that_was_offered_is_refused_and_ends_the_move_with_nothing_made() {
+    let (state, _keep) = with_identity();
+    // Signed by another install than the source.
+    let caller = source_caller(&state, "rop-wrongkey");
+    let sent = staged_move(&state, &caller, ("uid-forged", "Forged"), archive_of("uid-forged", "Forged", [9u8; 32])).await;
+    assert_eq!(commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap_err().code, "bad_archive");
+    assert!(state.mstore.agent_def_get("uid-forged").unwrap().is_none(), "nothing was made");
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+
+    // An archive whose manifest is not the offered hash: the offer was for another archive.
+    let (state, _keep2) = with_identity();
+    let other = source_caller(&state, "rop-wronghash");
+    let (_, archive) = archive_of("uid-swapped", "Swapped", SOURCE_SEED);
+    let sent = staged_move(&state, &other, ("uid-swapped", "Swapped"), ("ab".repeat(32), archive)).await;
+    assert_eq!(commit(&state, &other, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap_err().code, "bad_archive");
+    assert!(state.mstore.agent_def_get("uid-swapped").unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_commit_before_every_chunk_is_here_or_by_another_pair_or_for_another_attempt_is_refused() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-early");
+    let (hash, archive) = archive_of("uid-early", "Early", SOURCE_SEED);
+    let sent = make_offer_of(&state, &caller, ("uid-early", "Early"), (hash, archive.len() as u64, 1));
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let params = json!({ "move_id": sent.move_id, "attempt": 1 });
+    // Not allowed yet, and no chunk: nothing to commit.
+    assert!(commit(&state, &caller, params.clone()).await.is_err());
+    super::super::move_consent::run_after_countdown(state.clone(), filed_request(&caller, "Early")).await.unwrap();
+    assert!(commit(&state, &caller, params.clone()).await.is_err(), "the chunk is missing");
+    assert_eq!(commit(&state, &source_caller(&state, "rop-other-pair"), params.clone()).await.unwrap_err().code, "unknown_move");
+    assert_eq!(commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 2 })).await.unwrap_err().code, "wrong_state");
+    assert!(state.mstore.agent_def_get("uid-early").unwrap().is_none());
+}
+
+#[test]
+fn a_move_is_committed_by_one_call_at_a_time() {
+    let first = CommitClaim::take("claim-test-move").unwrap();
+    assert_eq!(CommitClaim::take("claim-test-move").err().map(|r| r.code), Some("busy"), "a second commit of the same move waits");
+    assert!(CommitClaim::take("claim-test-other").is_ok(), "another move is not held up");
+    drop(first);
+    assert!(CommitClaim::take("claim-test-move").is_ok(), "released when the commit ends");
+}
+
+#[tokio::test]
+async fn a_commit_that_was_interrupted_after_placing_the_conversation_can_be_asked_again() {
+    use crate::backend::storage::filestore::{FileMeta, FileOpts, FileStore};
+    let (mut state, _keep) = with_identity();
+    state.global_transcript_store = Some(Arc::new(FileStore::open_in_memory().unwrap()));
+    let caller = source_caller(&state, "rop-restart");
+    let uid = uuid::Uuid::new_v4().to_string();
+    let sent = staged_move(&state, &caller, (&uid, "Restarter"), archive_of(&uid, "Restarter", SOURCE_SEED)).await;
+    // A restart between the conversation being placed and the agent being made: the move is `committing`, and a
+    // conversation of this agent is already here.
+    let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    state.move_staging.as_ref().unwrap().mark_staged(&sent.move_id, &who, 1).unwrap();
+    state.move_staging.as_ref().unwrap().begin_commit(&sent.move_id, &who, 1).unwrap();
+    let gfs = state.global_transcript_store.clone().unwrap();
+    let zone = crate::backend::agent_archive::place::session_zone(&uid, "history/current.jsonl").expect("a uuid is an agent id");
+    gfs.make_file(&zone, crate::backend::agent_session::OUTPUT_FILE, FileMeta::default(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, crate::backend::agent_session::OUTPUT_FILE, b"{\"type\":\"user\"}\n").unwrap();
+    let answer = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
+    assert_eq!(answer["status"], "registered", "{answer}");
+    assert!(state.mstore.agent_def_get(&uid).unwrap().is_some());
 }
