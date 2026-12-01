@@ -20,6 +20,7 @@ import { paneRequests, type PaneRequestHandle } from "@/app/store/pane-requests"
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
+import { followSrvList } from "@/app/store/srv-list-feed";
 import type { WidgetInstallRequest } from "@/app/store/rpc-api/widgets";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { getApi } from "@/util/app-api";
@@ -103,13 +104,6 @@ export function startWidgetInstallRequests(): void {
     // What asks for each request, and the pane it named when it did: a request that later names none (agents in two
     // panes now wait on it) is asked in the window instead.
     const shown = new Map<string, { blockId: string; card: PaneRequestHandle | null }>();
-    // An event is newer than the first fetch: once one arrives, the fetch's
-    // answer is stale and is dropped.
-    let sawEvent = false;
-    onMuxEvent(WpsEvent.WidgetRequests, (data) => {
-        sawEvent = true;
-        setRequests(data.requests);
-    });
     createRoot(() =>
         createEffect(
             on(requests, (list) => {
@@ -128,9 +122,10 @@ export function startWidgetInstallRequests(): void {
             })
         )
     );
-    void RpcApi.WidgetsRequestsCommand(TabRpcClient)
-        .then((r) => {
-            if (!sawEvent) setRequests(r.requests);
-        })
-        .catch((e) => console.log("widget install requests: could not load them", e));
+    followSrvList({
+        name: "widget install requests",
+        subscribe: (onAnswer) => onMuxEvent(WpsEvent.WidgetRequests, onAnswer),
+        fetch: () => RpcApi.WidgetsRequestsCommand(TabRpcClient),
+        take: (answer) => setRequests(answer.requests),
+    });
 }
