@@ -6,7 +6,7 @@
 //! on them, so they are pinned to the letter here before the calls move to one client, and the
 //! client has to say the same.
 
-use super::test_stub::{no_srv, stub_srv, stub_srv_saying, Fixture, StubSrv};
+use super::test_stub::{no_srv, stub_srv, stub_srv_after, stub_srv_saying, Fixture, StubSrv};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +16,8 @@ enum Family {
     Accounts,
     Presets,
     History,
+    PtyShell,
+    Shell,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -56,6 +58,16 @@ fn calls() -> Vec<Call> {
         c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
         c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
         c(History, "ListConversations", json!({}), "conversations fetch", true),
+        c(PtyShell, "PtyShell", json!({}), "ptyshell/create", true),
+        c(PtyShell, "PtyShellInput", json!({ "shell_id": "s", "text": "ls" }), "ptyshell/input", true),
+        c(PtyShell, "PtyShellResize", json!({ "shell_id": "s", "rows": 24, "cols": 80 }), "ptyshell/resize", true),
+        c(PtyShell, "PtyShellRead", json!({ "shell_id": "s" }), "ptyshell/read", true),
+        c(PtyShell, "PtyShellStatus", json!({ "shell_id": "s" }), "ptyshell/status", true),
+        c(PtyShell, "PtyShellStop", json!({ "shell_id": "s" }), "ptyshell/stop", true),
+        c(Shell, "Shell", json!({ "cmd": "ls" }), "shell/create", true),
+        c(Shell, "ShellStop", json!({ "shell_id": "s" }), "shell/stop", true),
+        c(Shell, "ShellInput", json!({ "shell_id": "s", "text": "y" }), "shell/input", true),
+        c(Shell, "ShellStatus", json!({ "shell_id": "s" }), "shell/status", true),
     ]
 }
 
@@ -68,6 +80,8 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Accounts => accounts::call(call.tool, &call.args, &cx).await,
         Family::Presets => presets::call(call.tool, &call.args, &cx).await,
         Family::History => history::call(call.tool, &call.args, &cx).await,
+        Family::PtyShell => pty_shell::call(call.tool, &call.args, &cx).await,
+        Family::Shell => shell::call(call.tool, &call.args, &cx).await,
     }
 }
 
@@ -134,4 +148,20 @@ async fn the_preset_calls_ask_what_they_did_and_say_what_srv_said() {
         assert_eq!(said, "{\n  \"presets\": [\n    \"a\"\n  ]\n}", "{tool}");
         assert_eq!(srv.seen.lock().unwrap().clone(), vec![(path.to_string(), Value::Null)], "{tool}");
     }
+}
+
+/// A call srv may hold while it asks the person waits as long as the call says, not as long as
+/// the client does for every other call.
+#[tokio::test]
+async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
+    use std::time::Duration;
+    let srv = stub_srv_after(Duration::from_millis(400), "200 OK", json!({ "shell_id": "s-1" }).to_string());
+    let fx = Fixture::new(&srv);
+    let hasty = reqwest::Client::builder().timeout(Duration::from_millis(100)).build().unwrap();
+    let cx = ToolCtx { client: &hasty, ..fx.cx() };
+
+    let err = cx.post_as::<Value>("/api/v1/shell/create", &json!({}), "shell/create").await.unwrap_err().to_string();
+    assert!(err.starts_with("request failed: "), "{err}");
+    let said: Value = cx.post_as_within("/api/v1/shell/create", &json!({}), "shell/create", Duration::from_secs(10)).await.unwrap();
+    assert_eq!(said, json!({ "shell_id": "s-1" }));
 }

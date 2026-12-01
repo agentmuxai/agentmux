@@ -48,6 +48,11 @@ pub(super) fn stub_srv(status: &'static str, reply: Value) -> StubSrv {
 
 /// A srv that answers every request with `status` and the body `answer`, which need not be JSON.
 pub(super) fn stub_srv_saying(status: &'static str, answer: String) -> StubSrv {
+    stub_srv_after(std::time::Duration::ZERO, status, answer)
+}
+
+/// [`stub_srv_saying`], answering only after `wait`: a srv that is holding the request.
+pub(super) fn stub_srv_after(wait: std::time::Duration, status: &'static str, answer: String) -> StubSrv {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -62,6 +67,7 @@ pub(super) fn stub_srv_saying(status: &'static str, answer: String) -> StubSrv {
                 let (path, body, head) = read_request(&mut conn);
                 log.lock().unwrap().push((path, body));
                 head_log.lock().unwrap().push(head);
+                std::thread::sleep(wait);
                 let _ = write!(
                     conn,
                     "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",

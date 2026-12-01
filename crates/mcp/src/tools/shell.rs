@@ -25,7 +25,7 @@ async fn run_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 /// Starts a job: srv asks the person first for any Vault secrets it names.
 pub(super) async fn create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<ShellCreateResponse> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let cmd = arguments
         .get("cmd")
         .and_then(|v| v.as_str())
@@ -54,10 +54,6 @@ pub(super) async fn create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<ShellC
         .get("env")
         .and_then(|v| serde_json::from_value(v.clone()).ok());
 
-    let url = format!(
-        "{}/api/v1/shell/create",
-        local_url.trim_end_matches('/')
-    );
     let capture_stdin = arguments.get("capture_stdin").and_then(|v| v.as_bool());
     let connection = arguments.get("connection").and_then(|v| v.as_str()).map(str::to_string);
     let req = ShellCreateRequest {
@@ -87,26 +83,11 @@ pub(super) async fn create(arguments: &Value, cx: &ToolCtx<'_>) -> Result<ShellC
         },
     };
 
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .timeout(crate::srv_http::SHELL_CREATE_TIMEOUT)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("shell/create failed: HTTP {status} — {text}");
-    }
-
-    resp.json().await.map_err(|e| anyhow::anyhow!("response parse failed: {e}"))
+    cx.post_as_within("/api/v1/shell/create", &req, "shell/create", crate::srv_http::SHELL_CREATE_TIMEOUT).await
 }
 
 async fn run_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -119,25 +100,7 @@ async fn run_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         );
     }
 
-    let url = format!("{}/api/v1/shell/stop", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&ShellStopRequest { shell_id: shell_id.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("shell/stop failed: HTTP {status} — {text}");
-    }
-
-    let result: ShellStopResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: ShellStopResponse = cx.post_as("/api/v1/shell/stop", &ShellStopRequest { shell_id: shell_id.to_string() }, "shell/stop").await?;
     Ok(if result.stopped {
         format!("stopped shell {shell_id}")
     } else {
@@ -146,7 +109,7 @@ async fn run_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 }
 
 async fn run_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -163,25 +126,7 @@ async fn run_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
         );
     }
 
-    let url = format!("{}/api/v1/shell/input", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&ShellInputRequest { shell_id: shell_id.to_string(), text: text.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("shell/input failed: HTTP {status} — {body}");
-    }
-
-    let result: ShellInputResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: ShellInputResponse = cx.post_as("/api/v1/shell/input", &ShellInputRequest { shell_id: shell_id.to_string(), text: text.to_string() }, "shell/input").await?;
     Ok(if result.written {
         format!("wrote to shell {shell_id}")
     } else {
@@ -202,7 +147,7 @@ async fn run_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> 
 }
 
 async fn run_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -215,25 +160,7 @@ async fn run_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String>
         );
     }
 
-    let url = format!("{}/api/v1/shell/status", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&ShellStatusRequest { shell_id: shell_id.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("shell/status failed: HTTP {status} — {body}");
-    }
-
-    let result: ShellStatusResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: ShellStatusResponse = cx.post_as("/api/v1/shell/status", &ShellStatusRequest { shell_id: shell_id.to_string() }, "shell/status").await?;
     Ok(if result.running {
         format!("shell {shell_id} is running ({} lines so far)", result.line_count)
     } else {
