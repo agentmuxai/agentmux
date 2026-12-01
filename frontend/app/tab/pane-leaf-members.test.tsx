@@ -10,7 +10,8 @@
 
 import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { gestureSource } from "@/app/drag/gesture";
 import type { NodeModel } from "@/layout/index";
 import {
     noteWindowResize,
@@ -32,6 +33,8 @@ const slotOf = (container: HTMLElement, i: number) =>
 
 function mountSlots(ids: string[], initialActive: string, splitterDragging: () => boolean = () => false) {
     const [active, setActive] = createSignal(initialActive);
+    // The layout names its splitter drag to the window (gesture.ts), which the catch-up waits on.
+    onTestFinished(gestureSource("splitter", splitterDragging));
     const view = render(() =>
         renderPaneMembers({
             keepAlive: () => true,
