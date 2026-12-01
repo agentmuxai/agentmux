@@ -5,7 +5,8 @@
 // popover's "Pair a device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
-// working and closes what it is watching. Below it,
+// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other
+// computers to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). Below it,
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
@@ -32,6 +33,14 @@ export const DEVICES_SETTINGS = {
         descriptionKey: "settings.devices.pairedDevices.description",
         section: "devices",
         keywords: ["mobile", "device", "tablet", "pair", "revoke", "viewer", "live feed", "qr code", "send", "message"],
+    }),
+    allowComputers: settingEntry({
+        id: "devices.allow_computers",
+        labelKey: "settings.devices.allowComputers.label",
+        descriptionKey: "settings.devices.allowComputers.description",
+        section: "devices",
+        groupKey: "settings.devices.group.pairedDevices",
+        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "viewer", "viewer:allowcomputers"],
     }),
     shareTerminals: settingEntry({
         id: "devices.share_terminals",
@@ -78,6 +87,19 @@ export function DevicesSection(): JSX.Element {
                 s={s}
                 id={DEVICES_SETTINGS.pairedDevices.id}
                 description={DEVICES_SETTINGS.pairedDevices.description}
+            />
+            <SettingRow
+                settingKey="viewer:allowcomputers"
+                id={DEVICES_SETTINGS.allowComputers.id}
+                label={DEVICES_SETTINGS.allowComputers.label}
+                description={DEVICES_SETTINGS.allowComputers.description}
+                control={
+                    <ToggleControl
+                        checked={!!settingsAtom()?.["viewer:allowcomputers"]}
+                        // Off is the absent key, not false: off by default.
+                        onChange={(v) => set("viewer:allowcomputers", v ? true : null)}
+                    />
+                }
             />
             <SettingRow
                 settingKey="viewer:shareterminals"
