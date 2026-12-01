@@ -37,15 +37,17 @@ fn refuse(status: StatusCode, reason: &str, error: &str) -> Response {
     (status, Json(json!({ "error": error, "reason": reason }))).into_response()
 }
 
-/// Whether `line`, a transcript line as a device is shown it, is a person's message whose attachment list names `id`.
-/// A tool's output or the agent's own words that happen to hold the id don't count.
-pub(crate) fn names_attachment(line: &str, id: &str) -> bool {
+/// Whether `line`, a transcript line as a device is shown it, is a person's message whose attachment list names `id`:
+/// `None` when it doesn't, else the fingerprint the list's path for it carries (`<id>.<fp>.send.<ext>`), if any, so the
+/// copy the message was sent is the one served even after the send edge changed. A tool's output or the agent's own
+/// words that happen to hold the id don't count.
+pub(crate) fn named_attachment(line: &str, id: &str) -> Option<Option<String>> {
     if !line.contains(id) || !line.contains(BLOCK_OPEN) {
-        return false;
+        return None;
     }
-    let Ok(record) = serde_json::from_str::<Value>(line.trim_end()) else { return false };
+    let record = serde_json::from_str::<Value>(line.trim_end()).ok()?;
     if record["type"] != "user" {
-        return false;
+        return None;
     }
     let content = &record["message"]["content"];
     let texts: Vec<&str> = match content {
@@ -53,7 +55,23 @@ pub(crate) fn names_attachment(line: &str, id: &str) -> bool {
         Value::Array(blocks) => blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect(),
         _ => Vec::new(),
     };
-    texts.into_iter().any(|text| attachment_lists(text).any(|list| list.contains(id)))
+    let mut named = None;
+    for list in texts.into_iter().flat_map(attachment_lists) {
+        for (at, _) in list.match_indices(id) {
+            let fp = list[at + id.len()..].strip_prefix('.').and_then(|rest| rest.split('.').next()).filter(|fp| is_fingerprint(fp));
+            match fp {
+                Some(fp) => return Some(Some(fp.to_string())),
+                None => named = Some(None),
+            }
+        }
+    }
+    named
+}
+
+/// Whether `fp` has the shape `store::fingerprint` gives (`v<version>-e<edge>`), so a line can't name another path.
+fn is_fingerprint(fp: &str) -> bool {
+    let digits = |s: &str, max: usize| !s.is_empty() && s.len() <= max && s.bytes().all(|b| b.is_ascii_digit());
+    fp.strip_prefix('v').and_then(|rest| rest.split_once("-e")).is_some_and(|(v, e)| digits(v, 4) && digits(e, 6))
 }
 
 /// Each `<attached_files>` list in `text`: every one, not only the first (a person may quote a list before the one the
@@ -116,14 +134,15 @@ pub(crate) async fn handle_viewer_attachment(
         Some(_) => {}
     }
     let named = match source.read(line, 1, &gen, false).await {
-        Some(result) => result.lines.first().is_some_and(|l| names_attachment(l, &id)),
+        Some(result) => result.lines.first().and_then(|l| named_attachment(l, &id)),
         None => return refuse(StatusCode::CONFLICT, "gen_changed", "the conversation was replaced since"),
     };
-    if !named {
+    let Some(named_fp) = named else {
         return refuse(StatusCode::NOT_FOUND, "not_named", "that message doesn't name this attachment");
-    }
+    };
     let service = attachments::init(state.broker.clone(), state.config_watcher.clone());
-    serve(service.store(), &store::fingerprint(service.limits().send_max_edge), &id).await
+    let fp = named_fp.unwrap_or_else(|| store::fingerprint(service.limits().send_max_edge));
+    serve(service.store(), &fp, &id).await
 }
 
 /// Attachment `id` from `store` as a device is given it (see [`served_as`]), derived under the fingerprint `fp`.
@@ -169,30 +188,57 @@ mod tests {
         json!({ "type": "user", "message": { "role": "user", "content": content } }).to_string()
     }
 
+    fn names(line: &str, id: &str) -> bool {
+        named_attachment(line, id).is_some()
+    }
+
+    #[test]
+    fn the_fingerprint_is_the_one_the_list_names_and_only_in_its_shape() {
+        let line = |path: &str| user(json!(format!("{BLOCK_OPEN}\n1. a.png — /x/ab/{path}\n{BLOCK_CLOSE}")));
+        assert_eq!(named_attachment(&line(&format!("{ID}.v1-e1000.send.png")), ID), Some(Some("v1-e1000".into())));
+        assert_eq!(named_attachment(&line(&format!("{ID}.txt")), ID), Some(None), "a path with none: today's is used");
+        for bad in ["v1-e", "v-e2000", "v1-e2000x", "v1e2000", "v1-e1234567", "v1-e2000/..\\x"] {
+            assert_eq!(named_attachment(&line(&format!("{ID}.{bad}.send.png")), ID), Some(None), "{bad}");
+        }
+        let quoted_then_real = format!(
+            "{BLOCK_OPEN}\n1. a.png — {ID}.png\n{BLOCK_CLOSE}\n{BLOCK_OPEN}\n1. a.png — {ID}.v1-e800.send.png\n{BLOCK_CLOSE}"
+        );
+        assert_eq!(named_attachment(&user(json!(quoted_then_real)), ID), Some(Some("v1-e800".into())));
+    }
+
+    #[tokio::test]
+    async fn the_copy_under_the_fingerprint_the_message_named_is_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = stored(dir.path(), ID, meta("image", "image/png", None), b"the original", Some(b"the copy it was sent"));
+        let (status, _, bytes) = body_of(serve(&s, FP, ID).await).await;
+        assert_eq!((status, bytes.as_slice()), (StatusCode::OK, &b"the copy it was sent"[..]));
+        assert_eq!(body_of(serve(&s, "v1-e4000", ID).await).await.0, StatusCode::NOT_FOUND, "today's edge has no copy");
+    }
+
     #[test]
     fn only_a_persons_attachment_list_names_an_attachment() {
         let list = format!("look\n{BLOCK_OPEN}\n1. a.png — {ID}.v1-e2000.send.png\n{BLOCK_CLOSE}");
-        assert!(names_attachment(&user(json!(list)), ID));
-        assert!(names_attachment(&user(json!([{ "type": "text", "text": list }])), ID));
-        assert!(!names_attachment(&user(json!(list)), &ID.replace('c', "d")), "another id");
+        assert!(names(&user(json!(list)), ID));
+        assert!(names(&user(json!([{ "type": "text", "text": list }])), ID));
+        assert!(!names(&user(json!(list)), &ID.replace('c', "d")), "another id");
         let outside = format!("{ID}.png and then {BLOCK_OPEN}\n1. b.png — other.png\n{BLOCK_CLOSE}");
-        assert!(!names_attachment(&user(json!(outside)), ID), "the id outside the list");
+        assert!(!names(&user(json!(outside)), ID), "the id outside the list");
         let tool = user(json!([{ "type": "tool_result", "tool_use_id": "t1", "content": list }]));
-        assert!(!names_attachment(&tool, ID), "a tool's output");
+        assert!(!names(&tool, ID), "a tool's output");
         let assistant = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": list }] } }).to_string();
-        assert!(!names_attachment(&assistant, ID), "the agent's words");
-        assert!(!names_attachment("not json", ID));
+        assert!(!names(&assistant, ID), "the agent's words");
+        assert!(!names("not json", ID));
     }
 
     #[test]
     fn every_list_in_a_message_is_looked_at_and_an_open_quoted_one_ends_at_the_next() {
         let real = format!("{BLOCK_OPEN}\n1. a.png — {ID}.v1-e2000.send.png\n{BLOCK_CLOSE}");
         let quoted = format!("as before:\n{BLOCK_OPEN}\n1. old.png — other.png\n{BLOCK_CLOSE}\nnow this\n{real}");
-        assert!(names_attachment(&user(json!(quoted)), ID), "the list after a quoted one");
+        assert!(names(&user(json!(quoted)), ID), "the list after a quoted one");
         let left_open = format!("{BLOCK_OPEN}\n1. old.png — other.png\nsee {ID}\n{BLOCK_OPEN}\n1. b.png — b.png\n{BLOCK_CLOSE}");
-        assert!(names_attachment(&user(json!(left_open.clone())), ID), "inside the open list, before the next");
+        assert!(names(&user(json!(left_open.clone())), ID), "inside the open list, before the next");
         let words_after = format!("{BLOCK_OPEN}\n1. old.png — other.png\n{BLOCK_OPEN}\n1. b.png — b.png\n{BLOCK_CLOSE}\nsee {ID}");
-        assert!(!names_attachment(&user(json!(words_after)), ID), "the person's words after the last list");
+        assert!(!names(&user(json!(words_after)), ID), "the person's words after the last list");
         let lists: Vec<&str> = attachment_lists(&left_open).collect();
         assert_eq!(lists.len(), 2);
     }
