@@ -29,6 +29,7 @@ import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";
+import { afterControlPaint } from "@/layout/lib/controls/controlPath";
 import { counterInc } from "@/store/global";
 import { getBlockComponentModel, registerBlockComponentModel, unregisterBlockComponentModel } from "@/store/block-component-registry";
 import { getMuxObjectAtom, makeORef, useMuxObjectValue } from "@/store/mos";
@@ -191,6 +192,14 @@ function disposeViewModel(vm: ViewModel): void {
     vm.dispose?.();
     viewModelRoots.get(vm)?.();
     viewModelRoots.delete(vm);
+}
+
+/**
+ * Disposes a view model that has left the screen. Under a control's close its teardown (a terminal's GPU context, an
+ * editor's document, a widget's frame) runs after the frame that shows the pane gone, one view to a task.
+ */
+function retireViewModel(vm: ViewModel): void {
+    afterControlPaint(vm, "dispose", () => disposeViewModel(vm));
 }
 
 function getViewElem(
@@ -550,7 +559,7 @@ function Block(props: BlockProps): JSX.Element {
         // us, but never dispose someone else's live vm out from under them).
         const liveVm = getBlockComponentModel(props.nodeModel.blockId)?.viewModel;
         for (const vm of createdViewModels) {
-            if (vm && vm !== liveVm) disposeViewModel(vm);
+            if (vm && vm !== liveVm) retireViewModel(vm);
         }
     });
 

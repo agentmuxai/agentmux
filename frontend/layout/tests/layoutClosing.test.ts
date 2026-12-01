@@ -341,6 +341,68 @@ describe("closing state", () => {
         expect(isBlockClosing(model, "b2")).toBe(false);
     });
 
+    it("a tab's prompt shows the tab's normal look while it is open, and closing again on yes", async () => {
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+        let answer!: (go: boolean) => void;
+        const seen: boolean[] = [];
+        model.beforeNodeDelete = vi.fn(async (_data, hooks) => {
+            await Promise.resolve(); // the probes come first, the tab is closing meanwhile
+            const asked = hooks!.asking(new Promise<boolean>((resolve) => (answer = resolve)));
+            seen.push(isBlockClosing(model, "b2")); // the prompt is open
+            const yes = await asked;
+            seen.push(isBlockClosing(model, "b2")); // answered
+            return yes;
+        });
+
+        const closing = closeBlockInStack(model, nodeId, "b2");
+        expect(isBlockClosing(model, "b2")).toBe(true);
+        await Promise.resolve();
+        await Promise.resolve();
+        answer(true);
+        await closing;
+        expect(seen).toEqual([false, true]);
+        expect(model.beforeNodeDelete).toHaveBeenCalledWith({ blockId: "b2" }, expect.anything());
+    });
+
+    it("the trace of a pane and of a tab has the asks, then the prompt, then kept on a no", async () => {
+        const trace = () => (globalThis as { __closeTrace?: () => string[] }).__closeTrace!().at(-1)!;
+        const phases = (line: string) => ["probes+", "prompt+", "kept+"].map((p) => line.indexOf(p));
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        let answer!: (go: boolean) => void;
+        model.beforeNodeDelete = vi.fn(async (_data, hooks) => hooks!.asking(new Promise<boolean>((resolve) => (answer = resolve))));
+
+        for (const close of [() => closeNode(model, nodeId), () => closeBlockInStack(model, nodeId, "b2")]) {
+            const closing = close();
+            await Promise.resolve();
+            await Promise.resolve();
+            answer(false);
+            await closing;
+            await vi.advanceTimersByTimeAsync(50);
+            const [probes, prompt, kept] = phases(trace());
+            expect(probes).toBeGreaterThan(-1);
+            expect(prompt).toBeGreaterThan(probes);
+            expect(kept).toBeGreaterThan(prompt);
+        }
+    });
+
+    it("a close that asks nobody still records its asks, once", async () => {
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        model.onNodeDelete = vi.fn().mockResolvedValue(undefined);
+        model.beforeNodeDelete = vi.fn(async () => true);
+        await closeBlockInStack(model, nodeId, "b2");
+        await vi.advanceTimersByTimeAsync(50);
+        const line = (globalThis as { __closeTrace?: () => string[] }).__closeTrace!().at(-1)!;
+        expect(line.split("probes+").length).toBe(2);
+        expect(line).not.toContain("prompt+");
+    });
+
     it("a reader of the state follows it", async () => {
         const model = createLayoutModel();
         const nodeId = insertRootBlock(model, "b1");

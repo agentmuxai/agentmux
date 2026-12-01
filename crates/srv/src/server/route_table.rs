@@ -35,6 +35,16 @@ pub(super) const GROUPS: &[&[Declared]] = &[
     super::routes::GOOGLE_AGENT_ROUTES,
     super::routes::OS_LINK_ROUTES,
     super::routes::WIDGET_FILES_ROUTES,
+    super::routes::MUXSPECT_ROUTES,
+    super::routes::FORWARDABLE_MUXSPECT_ROUTES,
+    super::routes::UI_AND_HOST_ROUTES,
+    super::routes::FORWARD_MESSAGING_AND_WORK_ROUTES,
+    super::routes::AGENT_SELF_AND_FLEET_ROUTES,
+    super::routes::SERVICE_SHELL_AND_VAULT_ROUTES,
+    super::routes::AGENT_ROUTES,
+    super::routes::LAN_FORWARD_ROUTES,
+    super::routes::WHATSAPP_WEBHOOKS,
+    super::routes::STREAMED_BROWSER_ROUTES,
 ];
 
 /// Every declared route, group after group.
@@ -62,13 +72,16 @@ pub(super) fn policy(route: &str) -> Option<Policy> {
 ///
 /// A read (`GET`) takes no policy; a write (`POST`, `PUT`, `PATCH`, `DELETE`) takes one of
 /// `Always`, `Plumbing`, `Handler` and `Never`, and does not compile without it. Two lines may
-/// name the same path with different methods.
+/// name the same path with different methods. The path is a literal or a constant. A line may end
+/// with `, layer(..)` or `, route_layer(..)` for a layer on that one route's handler. What a group
+/// shares (a layer over all of it, another group merged in) is written in a function that calls
+/// the declared one.
 macro_rules! declared_routes {
-    ($(#[$attr:meta])* $vis:vis fn $name:ident, $table:ident; $($method:ident $path:literal $(, $policy:ident)? => $handler:expr;)+) => {
+    ($(#[$attr:meta])* $vis:vis fn $name:ident, $table:ident; $($method:ident $path:expr $(, $policy:ident)? => $handler:expr $(, layer($layer:expr))? $(, route_layer($route_layer:expr))?;)+) => {
         $(#[$attr])*
         $vis fn $name() -> axum::Router<$crate::server::AppState> {
             axum::Router::new()
-                $(.route($path, $crate::server::route_table::declared_routes!(@on $method)($handler)))+
+                $(.route($path, $crate::server::route_table::declared_routes!(@on $method)($handler)$(.layer($layer))?$(.route_layer($route_layer))?))+
         }
 
         /// The routes of the function above, as declared.
