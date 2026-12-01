@@ -16,6 +16,8 @@ enum Family {
     Accounts,
     Presets,
     History,
+    PtyShell,
+    Shell,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -56,6 +58,16 @@ fn calls() -> Vec<Call> {
         c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
         c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
         c(History, "ListConversations", json!({}), "conversations fetch", true),
+        c(PtyShell, "PtyShell", json!({}), "ptyshell/create", true),
+        c(PtyShell, "PtyShellInput", json!({ "shell_id": "s", "text": "ls" }), "ptyshell/input", true),
+        c(PtyShell, "PtyShellResize", json!({ "shell_id": "s", "rows": 24, "cols": 80 }), "ptyshell/resize", true),
+        c(PtyShell, "PtyShellRead", json!({ "shell_id": "s" }), "ptyshell/read", true),
+        c(PtyShell, "PtyShellStatus", json!({ "shell_id": "s" }), "ptyshell/status", true),
+        c(PtyShell, "PtyShellStop", json!({ "shell_id": "s" }), "ptyshell/stop", true),
+        c(Shell, "Shell", json!({ "cmd": "ls" }), "shell/create", true),
+        c(Shell, "ShellStop", json!({ "shell_id": "s" }), "shell/stop", true),
+        c(Shell, "ShellInput", json!({ "shell_id": "s", "text": "y" }), "shell/input", true),
+        c(Shell, "ShellStatus", json!({ "shell_id": "s" }), "shell/status", true),
     ]
 }
 
@@ -68,6 +80,8 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Accounts => accounts::call(call.tool, &call.args, &cx).await,
         Family::Presets => presets::call(call.tool, &call.args, &cx).await,
         Family::History => history::call(call.tool, &call.args, &cx).await,
+        Family::PtyShell => pty_shell::call(call.tool, &call.args, &cx).await,
+        Family::Shell => shell::call(call.tool, &call.args, &cx).await,
     }
 }
 
