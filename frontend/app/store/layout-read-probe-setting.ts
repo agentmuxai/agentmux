@@ -3,7 +3,7 @@
 
 import { getSettingsKeyAtom } from "@/store/global";
 import { createEffect, createRoot } from "solid-js";
-import { layoutReadProbe, wrapLayoutReads } from "./layout-read-probe";
+import { layoutReadProbe, watchInputEvents, wrapLayoutReads } from "./layout-read-probe";
 
 /**
  * Turns the layout-read probe (`layout-read-probe.ts`) on while `debug:layoutreadprobe` is true. Off, nothing on the page
@@ -11,12 +11,18 @@ import { layoutReadProbe, wrapLayoutReads } from "./layout-read-probe";
  */
 export function installLayoutReadProbe(): void {
     let unwrap: (() => void) | null = null;
+    let unwatch: (() => void) | null = null;
     createRoot(() =>
         createEffect(() => {
             const on = getSettingsKeyAtom("debug:layoutreadprobe")() === true;
             layoutReadProbe.setEnabled(on);
-            if (on && unwrap == null) unwrap = wrapLayoutReads(layoutReadProbe);
+            if (on && unwrap == null) {
+                unwrap = wrapLayoutReads(layoutReadProbe);
+                unwatch = watchInputEvents(layoutReadProbe, window);
+            }
             if (!on && unwrap != null) {
+                unwatch?.();
+                unwatch = null;
                 unwrap();
                 unwrap = null;
             }
