@@ -1,0 +1,67 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Tower's Tokens section, "Tasks" part (tower-token-rollup.tsx).
+
+.tower-token-rollup {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    font-size: var(--text-sm);
+}
+
+.tower-token-rollup__head {
+    margin-top: 6px;
+    color: var(--main-text-color);
+    font-weight: 600;
+}
+
+.tower-token-rollup__title {
+    margin-top: 8px;
+    font-weight: 600;
+}
+
+.tower-token-rollup__row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 3em;
+    gap: 8px;
+}
+
+.tower-token-rollup__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tower-token-rollup__pct,
+.tower-token-rollup__note {
+    color: var(--secondary-text-color);
+}
+
+.tower-token-rollup__pct {
+    text-align: right;
+}
+
+.tower-tokens {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    min-width: 0;
+}
+
+.tower-tokens__head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tower-tokens__title {
+    margin: 0;
+    font-size: var(--text-md);
+}
+
+.tower-tokens__error {
+    color: var(--error-color);
+}
