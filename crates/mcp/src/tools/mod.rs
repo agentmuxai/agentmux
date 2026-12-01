@@ -7,6 +7,7 @@
 //! `not_in_family()` for any other name, so no tool list is written twice.
 
 use super::*;
+use srv_calls::Named;
 
 mod accounts;
 mod aws_grants;
@@ -50,6 +51,7 @@ mod sensitive_tool;
 mod send_files;
 mod shell;
 mod skills_tool;
+mod srv_calls;
 mod stop_tool;
 mod tasks_tool;
 mod terminal;

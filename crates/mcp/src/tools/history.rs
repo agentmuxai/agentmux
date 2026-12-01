@@ -76,7 +76,7 @@ async fn run_search_history(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
 }
 
 async fn run_get_agent_transcript(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let agent = arguments
         .get("agent")
         .and_then(|v| v.as_str())
@@ -91,39 +91,18 @@ async fn run_get_agent_transcript(arguments: &Value, cx: &ToolCtx<'_>) -> Result
         );
     }
 
-    let url = format!(
-        "{}/agentmux/reactive/transcript",
-        local_url.trim_end_matches('/')
-    );
-    let mut query: Vec<(&str, String)> = vec![("agent", agent.to_string())];
-    if let Some(n) = max_lines {
-        query.push(("max_lines", n.to_string()));
+    let max_lines = max_lines.map(|n| n.to_string());
+    let mut query = vec![("agent", agent)];
+    if let Some(n) = max_lines.as_deref() {
+        query.push(("max_lines", n));
     }
-
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&query)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("transcript fetch failed: HTTP {status} — {text}");
-    }
-
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/agentmux/reactive/transcript", &query, "transcript fetch").await?;
 
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_list_conversations(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!(
             "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
@@ -131,27 +110,7 @@ async fn run_list_conversations(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<
         );
     }
 
-    let url = format!(
-        "{}/api/v1/muxspect/conversations",
-        local_url.trim_end_matches('/')
-    );
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("conversations fetch failed: HTTP {status} — {text}");
-    }
-
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/muxspect/conversations", &[], "conversations fetch").await?;
 
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }

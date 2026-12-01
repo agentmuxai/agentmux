@@ -99,31 +99,15 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 }
 
 async fn run_identity_accounts(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/identity/accounts", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("agent_id", agent_id.as_str()), ("scope", arguments.get("scope").and_then(|v| v.as_str()).unwrap_or(""))])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("identity/accounts failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/agent/identity/accounts", &[("agent_id", agent_id.as_str()), ("scope", arguments.get("scope").and_then(|v| v.as_str()).unwrap_or(""))], "identity/accounts").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_identity_validate(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let account_id = arguments
         .get("account_id")
         .and_then(|v| v.as_str())
@@ -131,27 +115,11 @@ async fn run_identity_validate(arguments: &Value, cx: &ToolCtx<'_>) -> Result<St
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: account_id"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/identity/validate", local_url.trim_end_matches('/'));
     let body = json!({
         "agent_id": agent_id,
         "account_id": account_id,
     });
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("identity/validate failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.post_json("/api/v1/agent/identity/validate", &body, "identity/validate").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
@@ -159,29 +127,16 @@ async fn run_identity_validate(arguments: &Value, cx: &ToolCtx<'_>) -> Result<St
 /// on each, and one that works clears the limit. For when the plan was raised or the quota refilled before
 /// the provider's reset, which nothing else notices.
 async fn run_identity_check_limits(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/identity/check-limits", local_url.trim_end_matches('/'));
     let account = arguments.get("account").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty());
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&json!({ "agent_id": agent_id, "account": account }))
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("identity/check-limits failed: HTTP {status} - {text}");
-    }
-    let result: Value = resp.json().await.map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.post_json("/api/v1/agent/identity/check-limits", &json!({ "agent_id": agent_id, "account": account }), Named::with_hyphen("identity/check-limits")).await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_identity_switch(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let account = arguments
         .get("account")
         .and_then(|v| v.as_str())
@@ -189,7 +144,6 @@ async fn run_identity_switch(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: account"))?;
     require_agent_env(local_url, auth_key, block_id)?;
     let agent_id = agent_slug()?;
-    let url = format!("{}/api/v1/agent/identity/switch", local_url.trim_end_matches('/'));
     let mut body = json!({ "agent_id": agent_id, "account": account });
     if let Some(target) = arguments.get("agent").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         body["target"] = json!(target);
@@ -197,22 +151,7 @@ async fn run_identity_switch(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     if let Some(when) = arguments.get("when").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
         body["when"] = json!(when);
     }
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("identity/switch failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.post_json("/api/v1/agent/identity/switch", &body, "identity/switch").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
