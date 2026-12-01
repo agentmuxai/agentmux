@@ -3758,5 +3758,10 @@
     "memory.dreams.op.add": "Add",
     "memory.dreams.op.merge": "Merge",
     "memory.dreams.op.rewrite": "Rewrite",
-    "memory.dreams.op.remove": "Remove"
+    "memory.dreams.op.remove": "Remove",
+    "memory.dreams.decision.apply": "Apply",
+    "memory.dreams.decision.reject": "Reject",
+    "memory.dreams.decision.revert": "Revert",
+    "memory.dreams.decision.failed": "Couldn't {{what}} this dream: {{error}}",
+    "memory.dreams.decision.stale": "Nothing was changed. These files are not as the dream found them: {{files}}"
 }

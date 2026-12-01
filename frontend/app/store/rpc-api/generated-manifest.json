@@ -1184,6 +1184,18 @@
             "method": "DreamGetCommand"
         },
         {
+            "command": "agent:memory:dream_apply",
+            "method": "DreamApplyCommand"
+        },
+        {
+            "command": "agent:memory:dream_reject",
+            "method": "DreamRejectCommand"
+        },
+        {
+            "command": "agent:memory:dream_revert",
+            "method": "DreamRevertCommand"
+        },
+        {
             "command": "agent:memory:diff",
             "method": "NativeMemoryDiffCommand"
         },
