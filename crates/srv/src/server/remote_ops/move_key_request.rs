@@ -6,7 +6,7 @@
 //! asked, in the Vault, to add the key. The request names the agent and the key's label and nothing else, and it is the same
 //! request an agent's own `Vault request` would file: the person fills the entry in or dismisses it, and nothing waits on the answer.
 
-use crate::backend::vault::requests::{requests, VaultRequest};
+use crate::backend::vault::requests::{requests, Asked, VaultRequest};
 
 /// The kind of entry a route's key is.
 const KEY_KIND: &str = "api-key";
@@ -26,9 +26,12 @@ pub(super) fn request_for(slug: &str, name: &str, key_label: &str) -> VaultReque
     }
 }
 
-/// Files the request and leaves it for the person; the agent does not wait on it.
-pub(super) fn ask(slug: &str, name: &str, key_label: &str) {
-    drop(requests().ask(request_for(slug, name, key_label), false));
+/// Files the request and leaves it for the person; the agent does not wait on it. A new request is published, so a Vault pane or an
+/// agent row that is already open lists it at once (they learn of requests only from the Vault event).
+pub(super) fn ask(broker: &crate::backend::mps::Broker, slug: &str, name: &str, key_label: &str) {
+    if let Asked::Waiting { new: true, .. } = requests().ask(request_for(slug, name, key_label), false) {
+        crate::server::vault_handlers::publish_change(broker);
+    }
 }
 
 #[cfg(test)]
@@ -46,8 +49,9 @@ mod tests {
 
     #[test]
     fn asking_leaves_one_request_open_for_the_person() {
+        let state = crate::server::tests::test_state();
         let label = format!("Move key test {}", uuid::Uuid::new_v4());
-        ask("beta", "Beta", &label);
+        ask(&state.broker, "beta", "Beta", &label);
         let open = requests().list().into_iter().filter(|r| r.label == label).count();
         assert_eq!(open, 1);
     }
