@@ -3,15 +3,21 @@
 
 //! The HTTP status of every error message the MuxAPI and naming routes answer with today, phrase
 //! by phrase. The status of a message that is still a plain string is read from its text
-//! (`app_api_error_status`); this table is what that reading gives, so a change to an error's
-//! type or to the reading cannot move a status without a line here changing.
+//! (`ErrorKind::of_text`); this table is what that reading gives, so a change to an error's
+//! type or to the reading cannot move a status without a line here changing. A message whose
+//! code gives it a kind is pinned below the table, through the code that makes it.
 //!
 //! Some of these statuses are not what one would choose (a missing skill is a 500, a missing
 //! blank row is a 404). They are pinned as they are: changing one is a decision of its own.
 
 use axum::http::StatusCode;
 
-use crate::server::http_app_api::app_api_error_status;
+use crate::server::api_error::ApiError;
+
+/// The status of a message that is a plain string when it reaches its route.
+fn app_api_error_status(message: &str) -> StatusCode {
+    ApiError::from(message.to_string()).status()
+}
 
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
@@ -87,4 +93,48 @@ fn a_refusal_is_read_at_the_start_and_before_anything_else() {
     assert_eq!(app_api_error_status("FORBIDDEN: the entry was not found"), FORBIDDEN);
     assert_eq!(app_api_error_status("memory.read: FORBIDDEN"), INTERNAL);
     assert_eq!(app_api_error_status("globalmemory.read: not found id=invalid"), NOT_FOUND);
+}
+
+const NO_TOKEN: &str = "FORBIDDEN: this acts for an agent, so the request must carry that agent's token (AGENTMUX_AGENT_TOKEN)";
+const TOKEN_NAMES_ANOTHER: &str = "FORBIDDEN: the request's token must name the agent this acts for, by a name only that agent answers to";
+
+/// The token guards say what kind their error is. The words an agent reads are the ones it read
+/// before, to the letter, and the status is still 403.
+#[tokio::test]
+async fn the_token_guards_refuse_in_the_same_words_with_a_403() {
+    use crate::server::actor::{require_token, require_token_actor, ActorSite};
+    use crate::server::caller::Caller;
+
+    let state = crate::server::tests::test_state();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-aes-alpha", "Alpha Agent", "claude", "agent", 1, "");
+    def.slug = "aes-alpha".to_string();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let alpha = Caller::Agent { uid: "uid-aes-alpha".to_string() };
+
+    let none = require_token(&state, None, ActorSite::MemoryList, "aes-alpha").unwrap_err();
+    assert_eq!((none.status(), none.to_string().as_str()), (FORBIDDEN, NO_TOKEN));
+    let unattributed = require_token(&state, Some(&Caller::Unattributed), ActorSite::MemoryList, "aes-alpha").unwrap_err();
+    assert_eq!((unattributed.status(), unattributed.to_string().as_str()), (FORBIDDEN, NO_TOKEN));
+    assert!(require_token(&state, Some(&alpha), ActorSite::MemoryList, "aes-alpha").is_ok());
+
+    let none = require_token_actor(&state, None, ActorSite::SkillManage, "aes-alpha").await.unwrap_err();
+    assert_eq!((none.status(), none.to_string().as_str()), (FORBIDDEN, NO_TOKEN));
+    let other = require_token_actor(&state, Some(&alpha), ActorSite::SkillManage, "someone-else").await.unwrap_err();
+    assert_eq!((other.status(), other.to_string().as_str()), (FORBIDDEN, TOKEN_NAMES_ANOTHER));
+    assert_eq!(require_token_actor(&state, Some(&alpha), ActorSite::SkillManage, "aes-alpha").await.unwrap(), ("aes-alpha".to_string(), "uid-aes-alpha".to_string()));
+}
+
+/// What the routes answer is the guard's error as it is: the status of its kind and the message as the body.
+#[tokio::test]
+async fn a_route_answers_a_guards_refusal_with_its_words_as_the_error() {
+    use axum::body::Body;
+    use axum::http::{Method, Request};
+    use tower::ServiceExt;
+
+    let state = crate::server::tests::test_state();
+    let request = Request::builder().method(Method::GET).uri("/api/v1/agent/memory/list?agent_id=anyone").header("X-AuthKey", "test-secret-key");
+    let response = crate::server::routes::build_router(state).oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), FORBIDDEN);
+    let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(body, serde_json::json!({ "error": NO_TOKEN }));
 }

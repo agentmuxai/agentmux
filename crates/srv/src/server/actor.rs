@@ -35,6 +35,7 @@ use crate::backend::storage::agents::AgentNameMatch;
 use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
+use super::api_error::ApiError;
 use super::caller::Caller;
 use super::AppState;
 
@@ -258,6 +259,11 @@ pub(crate) async fn require_actor(
     }
 }
 
+/// What a route that acts for an agent says to a request with no token of this srv's.
+const NO_TOKEN: &str = "FORBIDDEN: this acts for an agent, so the request must carry that agent's token (AGENTMUX_AGENT_TOKEN)";
+/// What it says when the token is another agent's, or the name is one more than one agent answers to.
+const TOKEN_NAMES_ANOTHER: &str = "FORBIDDEN: the request's token must name the agent this acts for, by a name only that agent answers to";
+
 /// Like [`require_actor`], but for a route that acts for an agent and has no
 /// meaning without one: the request must carry the token of the agent it
 /// names. A request with no token (or one this srv didn't mint) is refused
@@ -271,12 +277,12 @@ pub(crate) async fn require_token_naming(
 ) -> Result<(), String> {
     check_actor(state, caller, site, Some(actor));
     let Some(uid) = caller.and_then(Caller::uid) else {
-        return Err("FORBIDDEN: this acts for an agent, so the request must carry that agent's token (AGENTMUX_AGENT_TOKEN)".to_string());
+        return Err(NO_TOKEN.to_string());
     };
     let (mstore, uid, name) = (state.mstore.clone(), uid.to_string(), actor.trim().to_string());
     match tokio::task::spawn_blocking(move || proven_slug(&mstore, &uid, &name)).await {
         Ok(Some(_)) => Ok(()),
-        _ => Err("FORBIDDEN: the request's token must name the agent this acts for, by a name only that agent answers to".to_string()),
+        _ => Err(TOKEN_NAMES_ANOTHER.to_string()),
     }
 }
 
@@ -332,10 +338,10 @@ pub(crate) async fn require_token_actor(
     caller: Option<&Caller>,
     site: ActorSite,
     claimed: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), ApiError> {
     check_actor(state, caller, site, Some(claimed));
     let Some(uid) = caller.and_then(Caller::uid) else {
-        return Err("FORBIDDEN: this acts for an agent, so the request must carry that agent's token (AGENTMUX_AGENT_TOKEN)".to_string());
+        return Err(ApiError::refused(NO_TOKEN));
     };
     let (mstore, uid, claimed) = (state.mstore.clone(), uid.to_string(), claimed.trim().to_string());
     let who = uid.clone();
@@ -351,7 +357,7 @@ pub(crate) async fn require_token_actor(
     .flatten();
     match slug {
         Some(slug) => Ok((slug, uid)),
-        None => Err("FORBIDDEN: the request's token must name the agent this acts for, by a name only that agent answers to".to_string()),
+        None => Err(ApiError::refused(TOKEN_NAMES_ANOTHER)),
     }
 }
 
@@ -375,11 +381,11 @@ pub(crate) fn proven_slug(store: &Store, uid: &str, actor: &str) -> Option<Strin
 /// presets): the request must carry a token this srv minted. Without one the
 /// route has no one to act for, and a body's `agent_id` is only a claim, so it
 /// is refused instead of being taken at its word.
-pub(crate) fn require_token(state: &AppState, caller: Option<&Caller>, site: ActorSite, actor: &str) -> Result<(), String> {
+pub(crate) fn require_token(state: &AppState, caller: Option<&Caller>, site: ActorSite, actor: &str) -> Result<(), ApiError> {
     check_actor(state, caller, site, Some(actor));
     match caller.and_then(Caller::uid) {
         Some(_) => Ok(()),
-        None => Err("FORBIDDEN: this acts for an agent, so the request must carry that agent's token (AGENTMUX_AGENT_TOKEN)".to_string()),
+        None => Err(ApiError::refused(NO_TOKEN)),
     }
 }
 
