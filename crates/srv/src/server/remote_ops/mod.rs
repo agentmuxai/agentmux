@@ -206,6 +206,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
         "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
         "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.move.commit" => Op::write(|state, caller, params| Box::pin(move_ops::commit(state, caller, params))),
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
         "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),
         "sync.hello" => Op::write(|state, caller, params| Box::pin(sync_ops::hello(state, caller, params))),
