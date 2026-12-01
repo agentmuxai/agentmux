@@ -32,36 +32,8 @@ async fn skips_a_malformed_linked_account_instead_of_failing_the_whole_call() {
     let state = test_state();
 
     let mut def = AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: uuid::Uuid::new_v4().to_string(),
         slug: String::new(),
-        name: "test agent".to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        environment: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&(uuid::Uuid::new_v4().to_string()), "test agent", "claude", "", 0, "")
     };
     state.mstore.agent_def_insert(&mut def).unwrap();
 
@@ -107,36 +79,8 @@ async fn resolve_agent_definition_id_falls_back_to_the_registry_for_a_slug_only_
 
     let state = test_state();
     let mut def = AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: uuid::Uuid::new_v4().to_string(),
         slug: "agenty".to_string(),
-        name: "AgentY".to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        environment: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&(uuid::Uuid::new_v4().to_string()), "AgentY", "claude", "", 0, "")
     };
     state.mstore.agent_def_insert(&mut def).unwrap();
     state.mstore.identity_upsert(&sample_account("acct-good", "claude")).unwrap();
