@@ -90,3 +90,27 @@ fn a_refused_or_failed_answer_is_an_error_that_says_why_and_a_done_one_is_its_re
     let failed = done("h", "the commit", RemoteOpResult::failed("disk full")).unwrap_err();
     assert!(failed.message.contains("disk full"), "{}", failed.message);
 }
+
+#[tokio::test]
+async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Moving-lead");
+    let worker = agent(&state, "Moving-worker");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let claim = MoveClaim::take(&worker.id).ok().unwrap();
+    assert!(move_in_flight(&worker.id));
+    // A second move, or a resume, of the same agent is refused at once.
+    let again = ask(&state, &lead, request(Some(&worker.slug), "somewhere")).await.unwrap_err();
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.message);
+    assert!(again.message.contains("being moved right now"), "{}", again.message);
+    let mut resume = request(Some(&worker.slug), "somewhere");
+    resume.resume = true;
+    assert_eq!(ask(&state, &lead, resume).await.unwrap_err().status, StatusCode::CONFLICT);
+    // And bring_back waits for it.
+    let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
+    let req: super::super::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
+    let e = super::super::agent_handover::bring_back(&state, &actor, &req).unwrap_err();
+    assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
+    drop(claim);
+    assert!(!move_in_flight(&worker.id), "released when the move ends");
+}

@@ -42,6 +42,8 @@ const CONSENT_WAIT: Duration = Duration::from_secs(5 * 60);
 const POLL: Duration = Duration::from_secs(2);
 /// Tries for one chunk before the move stops (and can be resumed).
 const CHUNK_TRIES: u32 = 3;
+/// Questions in a row that may fail while waiting for the person's decision.
+const POLL_TRIES: u32 = 3;
 const STD: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -68,6 +70,36 @@ struct Journal {
     file: PathBuf,
     manifest_hash: String,
     contents: Vec<String>,
+}
+
+/// The agents being moved from here now. One move of an agent at a time, from its hand-over to its answer: a second `move` or
+/// `resume`, or a `bring_back`, of an agent in this set is refused, so the agent never has two lives and two attempts never race.
+fn moving() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    ACTIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a move of `uid` is running here now.
+pub(crate) fn move_in_flight(uid: &str) -> bool {
+    moving().contains(uid)
+}
+
+struct MoveClaim(String);
+
+impl MoveClaim {
+    fn take(uid: &str) -> Result<Self, Refusal> {
+        if moving().insert(uid.to_string()) {
+            Ok(Self(uid.to_string()))
+        } else {
+            Err(refuse(StatusCode::CONFLICT, "this agent is being moved right now: ask again when that has finished (Agents move_status says where it stands)"))
+        }
+    }
+}
+
+impl Drop for MoveClaim {
+    fn drop(&mut self) {
+        moving().remove(&self.0);
+    }
 }
 
 fn journal_path(uid: &str) -> PathBuf {
@@ -191,21 +223,41 @@ fn chunk_count(bytes: u64) -> u64 {
 
 /// The consent the person at the destination gives, or why not. Polled: the destination answers at once and the
 /// countdown runs there.
-async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &str) -> Result<(), Refusal> {
+async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &str) -> Result<(), Wait> {
     let deadline = tokio::time::Instant::now() + CONSENT_WAIT;
+    let mut failed_polls = 0;
     loop {
-        let st = done(host, "the question where the move stands", send::call(state, operator, host, "agent.move.status", json!({ "move_id": move_id }), "move an agent here").await)?;
-        match (st["consent"].as_str(), st["state"].as_str()) {
-            (Some("granted"), _) => return Ok(()),
-            (Some("refused"), _) | (_, Some("aborted")) => return Err(refuse(StatusCode::CONFLICT, format!("the person at {host} did not allow the move"))),
-            _ => {}
+        match done(host, "the question where the move stands", send::call(state, operator, host, "agent.move.status", json!({ "move_id": move_id }), "move an agent here").await) {
+            Ok(st) => {
+                failed_polls = 0;
+                match (st["consent"].as_str(), st["state"].as_str()) {
+                    (Some("granted"), _) => return Ok(()),
+                    (Some("refused"), _) | (_, Some("aborted")) => return Err(Wait::Declined(refuse(StatusCode::CONFLICT, format!("the person at {host} did not allow the move")))),
+                    _ => {}
+                }
+            }
+            // One poll that did not get through is not an answer: the destination still holds the offer. Several in a row
+            // stop the move, resumable.
+            Err(e) => {
+                failed_polls += 1;
+                if failed_polls >= POLL_TRIES {
+                    return Err(Wait::Failed(e));
+                }
+            }
         }
         if tokio::time::Instant::now() >= deadline {
             let _ = send::call(state, operator, host, "agent.move.abort", json!({ "move_id": move_id }), "the move was not decided in time").await;
-            return Err(refuse(StatusCode::REQUEST_TIMEOUT, format!("nobody at {host} decided on the move in time; it was withdrawn")));
+            return Err(Wait::Declined(refuse(StatusCode::REQUEST_TIMEOUT, format!("nobody at {host} decided on the move in time; it was withdrawn"))));
         }
         tokio::time::sleep(POLL).await;
     }
+}
+
+/// Why the wait for the person's decision ended without it: they (or the clock) said no, so the agent is returned; or the
+/// destination could not be reached, so the move is kept to be resumed.
+enum Wait {
+    Declined(Refusal),
+    Failed(Refusal),
 }
 
 /// Sends every chunk the destination is missing, one at a time, each tried a few times.
@@ -256,6 +308,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         return Err(refuse(StatusCode::CONFLICT, "an agent cannot move itself: it keeps running until it is stopped. Ask the agent that leads it, or the person in My Agents."));
     }
     let host = req.host.trim().to_string();
+    // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
+    let _claim = if req.dry_run { None } else { Some(MoveClaim::take(&target.id)?) };
     let peer = send::resolve_peer(&state.lan_discovery.get_instances(), &host).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
     let me = my_install(state)?;
     let operator = actor.slug().to_string();
@@ -321,8 +375,14 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         sealed_key,
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
-    done(&host, "the offer", send::call(state, &operator, &host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await).map_err(|e| declined(state, &target, e))?;
-    await_consent(state, &operator, &host, &journal.move_id).await.map_err(|e| declined(state, &target, e))?;
+    // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
+    let offered = send::call(state, &operator, &host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
+    let refused = offered.status == OpStatus::Refused;
+    done(&host, "the offer", offered).map_err(|e| if refused { declined(state, &target, &journal, e) } else { stopped(e) })?;
+    await_consent(state, &operator, &host, &journal.move_id).await.map_err(|w| match w {
+        Wait::Declined(e) => declined(state, &target, &journal, e),
+        Wait::Failed(e) => stopped(e),
+    })?;
     let status = done(&host, "the question where the move stands", send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
     let missing: Vec<u64> = status["missing"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
     let mut sealer = Sealer::new(key, binding);
@@ -338,15 +398,20 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
 }
 
 /// The destination refused, or nobody decided: the agent that was handed over for it is returned.
-fn declined(state: &AppState, target: &crate::backend::storage::AgentDefinition, e: Refusal) -> Refusal {
+fn declined(state: &AppState, target: &crate::backend::storage::AgentDefinition, journal: &Journal, e: Refusal) -> Refusal {
     let _ = state.mstore.agent_handover_set(&target.id, None);
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    // The archive holds the agent's memory and history: it does not stay in the folder it was written to.
+    let _ = std::fs::remove_file(&journal.file);
     let _ = std::fs::remove_file(journal_path(&target.id));
     refuse(e.status, format!("{} The agent was not moved and is back here: it starts when someone starts it.", e.message))
 }
 
 /// The destination registered the agent: it is marked moved here, and the file and the journal are removed.
 async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinition, host: &str, journal: &Journal) -> Result<Value, Refusal> {
+    // The mark is written whatever it was: the agent is registered there, so it must not start here. If someone had cleared
+    // the hand-over meanwhile it may be running here now, and that is said.
+    let brought_back = !super::agent_handover::current_mark(state, target)?.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash);
     super::agent_handover::mark_moved(state, target, host, &journal.manifest_hash).map_err(|e| internal(format!("the agent is registered at {host}, but the mark could not be written here: {e}")))?;
     let _ = std::fs::remove_file(&journal.file);
     let _ = std::fs::remove_file(journal_path(&target.id));
@@ -355,7 +420,11 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
         "agent": target.name,
         "agent_id": target.id,
         "to": host,
-        "note": "The agent is registered at the destination, stopped, with its memory and history; start it there. It starts nowhere here. Its history was carried as it is.",
+        "note": if brought_back {
+            "The agent is registered at the destination, but its hand-over was cleared here while the move ran, so it may be running here now: stop it here. It is marked moved and starts nowhere here from now on."
+        } else {
+            "The agent is registered at the destination, stopped, with its memory and history; start it there. It starts nowhere here. Its history was carried as it is."
+        },
     }))
 }
 
