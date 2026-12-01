@@ -171,8 +171,9 @@ struct StreamBlock {
     unknown: bool,
     /// How many deltas the stream sent for it (a block that came whole, in its start event, has none).
     deltas: usize,
-    /// It received citations, which are not rebuilt: only a complete block can carry them.
-    citations: bool,
+    /// The citations it received, in order. They are not rebuilt: only a complete block can carry them, and it must carry
+    /// these exactly.
+    citations: Vec<Value>,
 }
 
 impl StreamBlock {
@@ -189,7 +190,7 @@ impl StreamBlock {
             unknown,
             partial_json: String::new(),
             deltas: 0,
-            citations: false,
+            citations: Vec::new(),
         }
     }
 
@@ -213,7 +214,8 @@ impl StreamBlock {
         }
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
         match self.kind.as_str() {
-            "text" => s("text") == Some(self.text.as_str()),
+            // A block that received citations is the complete block only when that one carries the same citations.
+            "text" => s("text") == Some(self.text.as_str()) && (self.citations.is_empty() || complete.get("citations").and_then(Value::as_array) == Some(&self.citations)),
             "thinking" => s("thinking") == Some(self.thinking.as_str()) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
             "tool_use" | "server_tool_use" | "mcp_tool_use" => {
                 s("id") == self.start.get("id").and_then(Value::as_str)
@@ -378,9 +380,9 @@ impl Msg {
         b.deltas += 1;
         match (delta.get("type").and_then(Value::as_str), b.kind.as_str()) {
             (Some("text_delta"), "text") => b.text.push_str(s("text")),
-            // The citations of a text block are on its complete block; the text is what is compared. A reply cut off has no
+            // The citations of a text block are on its complete block, which must carry the same ones. A reply cut off has no
             // complete block to carry them, so a block with citations is never rebuilt (see `fate`).
-            (Some("citations_delta"), "text") => b.citations = true,
+            (Some("citations_delta"), "text") => b.citations.push(delta.get("citation").cloned().unwrap_or(Value::Null)),
             (Some("thinking_delta"), "thinking") => b.thinking.push_str(s("thinking")),
             (Some("signature_delta"), "thinking") => b.signature.push_str(s("signature")),
             (Some("input_json_delta"), "tool_use" | "server_tool_use" | "mcp_tool_use") => b.partial_json.push_str(s("partial_json")),
@@ -551,7 +553,7 @@ fn fate(id: &str, m: &Msg, end: WindowEnd) -> Fate {
     if unmatched.iter().any(|b| b.unknown || !matches!(b.kind.as_str(), "text" | "thinking" | "tool_use")) {
         return Fate::Unproven("cut_off_block_of_unknown_kind");
     }
-    if unmatched.iter().any(|b| b.citations) {
+    if unmatched.iter().any(|b| !b.citations.is_empty()) {
         return Fate::Unproven("cut_off_block_with_citations");
     }
     // An event kind that was only named has no block to rebuild, and nothing says it holds nothing the reply needs.
@@ -815,11 +817,16 @@ fn ids_of(v: &Value, out: &mut HashSet<String>) {
     }
 }
 
-/// What [`verify`] builds per dropped block: kind, text or thinking or partial json, signature, tool id and name, unknown.
+/// What [`verify`] builds per dropped block: kind, text or thinking or partial json, signature, tool id and name (a text
+/// block: the JSON array of the citations it received, empty when none), unknown.
 type VBlock = (String, String, String, String, bool);
 
-/// Marks, in a verified block's `extra`, that it received citations: only a kept complete line may hold it.
-const CITED: &str = "\u{2}cited";
+/// Add a received citation to the JSON array a text block keeps in its `extra`.
+fn add_citation(extra: &mut String, citation: Option<&Value>) {
+    let mut all: Vec<Value> = serde_json::from_str(extra).unwrap_or_default();
+    all.push(citation.cloned().unwrap_or(Value::Null));
+    *extra = Value::Array(all).to_string();
+}
 
 /// The lines of the new window told apart from what the old one had.
 struct Split<'a> {
@@ -925,7 +932,7 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
                     (Some("thinking_delta"), "thinking") => b.1.push_str(&ds("thinking")),
                     (Some("signature_delta"), "thinking") => b.2.push_str(&ds("signature")),
                     (Some("input_json_delta"), "tool_use" | "server_tool_use" | "mcp_tool_use") => b.1.push_str(&ds("partial_json")),
-                    (Some("citations_delta"), "text") => b.3.push_str(CITED),
+                    (Some("citations_delta"), "text") => add_citation(&mut b.3, d.get("citation")),
                     _ => return Err(l2("a dropped delta is of a kind the compact form does not reassemble")),
                 }
             }
@@ -949,7 +956,7 @@ fn block_is(c: &Value, b: &VBlock) -> bool {
     }
     let s = |k: &str| c.get(k).and_then(Value::as_str);
     match kind.as_str() {
-        "text" => s("text") == Some(body.as_str()),
+        "text" => s("text") == Some(body.as_str()) && (extra.is_empty() || serde_json::from_str::<Vec<Value>>(extra).is_ok_and(|all| c.get("citations").and_then(Value::as_array) == Some(&all))),
         "thinking" => s("thinking") == Some(body.as_str()) && (sig.is_empty() || s("signature") == Some(sig.as_str())),
         _ => {
             let (tid, name) = extra.split_once('\u{1}').unwrap_or(("", ""));
@@ -980,7 +987,7 @@ fn check_l2(split: &Split<'_>, by_msg: &HashMap<String, BTreeMap<u64, VBlock>>) 
         have.extend(synth_blocks.get(id).into_iter().flatten().map(|b| (b.clone(), false)));
         for b in blocks.values() {
             // A block that received citations is proven only by a kept complete line: an interrupted line cannot carry them.
-            let reach = if b.3.ends_with(CITED) { kept } else { have.len() };
+            let reach = if b.0 == "text" && !b.3.is_empty() { kept } else { have.len() };
             match have.iter_mut().take(reach).find(|(c, used)| !*used && block_is(c, b)) {
                 Some((_, used)) => *used = true,
                 None => return Err(CheckFailure::L2 { detail: format!("a dropped {} block of a message is in no kept line", b.0) }),
