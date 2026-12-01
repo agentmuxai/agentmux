@@ -191,7 +191,7 @@ async fn diff_rejects_a_version_from_a_different_agent() {
     let newest = versions[0].get("id").and_then(|v| v.as_str()).unwrap().to_string();
     let oldest = versions[1].get("id").and_then(|v| v.as_str()).unwrap().to_string();
 
-    let err = memory_diff_impl(&state, "agent-diff-b", &oldest, &newest).unwrap_err();
+    let err = memory_diff_impl(&state, "agent-diff-b", &oldest, &newest).unwrap_err().to_string();
     assert!(err.contains("do not belong to"), "unexpected error: {err}");
 }
 
@@ -300,7 +300,7 @@ async fn revert_rejects_a_version_from_a_different_agent() {
     let version_id = history.get("versions").and_then(|v| v.as_array()).unwrap()[0]
         .get("id").and_then(|v| v.as_str()).unwrap().to_string();
 
-    let err = memory_revert_impl(&state, "agent-app-5b", "MEMORY.md", &version_id).unwrap_err();
+    let err = memory_revert_impl(&state, "agent-app-5b", "MEMORY.md", &version_id).unwrap_err().to_string();
     assert!(err.contains("does not belong to"), "unexpected error: {err}");
 }
 
@@ -409,9 +409,9 @@ async fn an_attributed_memory_owner_is_the_callers_row_not_the_slug() {
         .unwrap()[0]
         .id
         .clone();
-    let err = memory_revert_impl(&state, as_y2, "MEMORY.md", &y_version).unwrap_err();
+    let err = memory_revert_impl(&state, as_y2, "MEMORY.md", &y_version).unwrap_err().to_string();
     assert!(err.contains("does not belong to"), "{err}");
-    let err = memory_diff_impl(&state, as_y2, &y_version, &y_version).unwrap_err();
+    let err = memory_diff_impl(&state, as_y2, &y_version, &y_version).unwrap_err().to_string();
     assert!(err.contains("do not belong to"), "{err}");
     let history = memory_history_impl(&state, as_y2, "MEMORY.md").unwrap();
     assert_eq!(history["versions"].as_array().unwrap().len(), 1);
@@ -420,11 +420,11 @@ async fn an_attributed_memory_owner_is_the_callers_row_not_the_slug() {
     // and never an empty list.
     let gone = SelfOwner::Uid("uid-mo-gone");
     for err in [
-        memory_list_impl(&state, gone).unwrap_err(),
-        memory_history_impl(&state, gone, "MEMORY.md").unwrap_err(),
-        memory_diff_impl(&state, gone, &y_version, &y_version).unwrap_err(),
-        memory_revert_impl(&state, gone, "MEMORY.md", &y_version).unwrap_err(),
-        memory_write_impl(&state, gone, "MEMORY.md", "x", None).unwrap_err(),
+        memory_list_impl(&state, gone).unwrap_err().to_string(),
+        memory_history_impl(&state, gone, "MEMORY.md").unwrap_err().to_string(),
+        memory_diff_impl(&state, gone, &y_version, &y_version).unwrap_err().to_string(),
+        memory_revert_impl(&state, gone, "MEMORY.md", &y_version).unwrap_err().to_string(),
+        memory_write_impl(&state, gone, "MEMORY.md", "x", None).unwrap_err().to_string(),
     ] {
         assert!(err.contains("not found"), "{err}");
     }
