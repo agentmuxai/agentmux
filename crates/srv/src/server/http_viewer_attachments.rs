@@ -53,10 +53,20 @@ pub(crate) fn names_attachment(line: &str, id: &str) -> bool {
         Value::Array(blocks) => blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect(),
         _ => Vec::new(),
     };
-    texts.into_iter().any(|text| {
-        let Some(open) = text.find(BLOCK_OPEN) else { return false };
-        let close = text[open..].find(BLOCK_CLOSE).map_or(text.len(), |at| open + at);
-        text[open..close].contains(id)
+    texts.into_iter().any(|text| attachment_lists(text).any(|list| list.contains(id)))
+}
+
+/// Each `<attached_files>` list in `text`: every one, not only the first (a person may quote a list before the one the
+/// writer appends, as `viewer::filter` allows for). A list ends at its close, or at the next list's open when it has no
+/// close, so a quoted list left open doesn't take in the person's own words after it.
+fn attachment_lists(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    std::iter::from_fn(move || {
+        let open = rest.find(BLOCK_OPEN)?;
+        let body = &rest[open + BLOCK_OPEN.len()..];
+        let end = [body.find(BLOCK_CLOSE), body.find(BLOCK_OPEN)].into_iter().flatten().min().unwrap_or(body.len());
+        rest = &body[end..];
+        Some(&body[..end])
     })
 }
 
@@ -172,6 +182,19 @@ mod tests {
         let assistant = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": list }] } }).to_string();
         assert!(!names_attachment(&assistant, ID), "the agent's words");
         assert!(!names_attachment("not json", ID));
+    }
+
+    #[test]
+    fn every_list_in_a_message_is_looked_at_and_an_open_quoted_one_ends_at_the_next() {
+        let real = format!("{BLOCK_OPEN}\n1. a.png — {ID}.v1-e2000.send.png\n{BLOCK_CLOSE}");
+        let quoted = format!("as before:\n{BLOCK_OPEN}\n1. old.png — other.png\n{BLOCK_CLOSE}\nnow this\n{real}");
+        assert!(names_attachment(&user(json!(quoted)), ID), "the list after a quoted one");
+        let left_open = format!("{BLOCK_OPEN}\n1. old.png — other.png\nsee {ID}\n{BLOCK_OPEN}\n1. b.png — b.png\n{BLOCK_CLOSE}");
+        assert!(names_attachment(&user(json!(left_open.clone())), ID), "inside the open list, before the next");
+        let words_after = format!("{BLOCK_OPEN}\n1. old.png — other.png\n{BLOCK_OPEN}\n1. b.png — b.png\n{BLOCK_CLOSE}\nsee {ID}");
+        assert!(!names_attachment(&user(json!(words_after)), ID), "the person's words after the last list");
+        let lists: Vec<&str> = attachment_lists(&left_open).collect();
+        assert_eq!(lists.len(), 2);
     }
 
     fn meta(kind: &str, send_mime: &str, text_ext: Option<&str>) -> store::StoredMeta {
