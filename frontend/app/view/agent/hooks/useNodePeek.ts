@@ -43,6 +43,7 @@
 import { createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { PEEK_ENTER_DELAY_MS } from "../components/hover-anchor";
 import { peekBridgeRow, peekPanelOpenAfterLeaveRow } from "../components/peek-bridge";
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 
 export interface NodePeek {
@@ -108,14 +109,14 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
             moveWait.start();
             return;
         }
-        if (isPrimaryButtonDown()) return;
+        if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
         clearTimeout(timer);
         // Re-checked when the delay elapses, not just at call time: the
         // primary button can go down during the delay window (enter fired
         // just before mousedown), and without this check the timeout would
         // still mount the overlay mid-drag.
         timer = setTimeout(() => {
-            if (isPrimaryButtonDown()) return;
+            if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
             const bridging = peekBridgeRow();
             // A bridge whose row has left the DOM is stale: ignore it.
             if (bridging && bridging !== rowEl() && bridging.isConnected) {
@@ -145,12 +146,23 @@ export function useNodePeek(delayMs: number = PEEK_ENTER_DELAY_MS): NodePeek {
                     // mount mid-drag (the reason for the checks in
                     // handlePeekEnter). The release resync below reopens it if
                     // the row is still hovered when the button comes up.
-                    if (isPrimaryButtonDown()) return;
+                    if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
                     setIsPeeking(true);
                 }
             },
             { defer: true },
         ),
+    );
+
+    // A pane or a tab is dragged (drag-session.ts): the peek and its timers go now. A drag delivers no leave, so
+    // the pointer is asked again where it is when the drag ends (the release resync below does it for a button).
+    onCleanup(
+        onHoverPanelsBlocked(() => {
+            moveWait.cancel();
+            clearTimeout(timer);
+            waitingForBridge = false;
+            setIsPeeking(false);
+        }),
     );
 
     // `handlePeekEnter` drops the enter that arrives mid-drag. If the drag

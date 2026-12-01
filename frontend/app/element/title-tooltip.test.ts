@@ -14,6 +14,7 @@ vi.mock("@floating-ui/dom", () => ({
 
 import { computePosition, type VirtualElement } from "@floating-ui/dom";
 import { giveTitleBack, initTitleTooltips, takeTitle, tipTarget } from "./title-tooltip";
+import { beginDrag, endDrag } from "@/app/drag/drag-session";
 import { claimOpen, forgetOpen, isWarm, resetTooltipTiming } from "./tooltip-timing";
 
 let stop: () => void;
@@ -503,5 +504,37 @@ describe("where a tip goes (tipTarget)", () => {
         expect(options.placement).toBe("left");
         expect(reference.getBoundingClientRect().left).toBe(300);
         expect(reference.contextElement).toBe(button);
+    });
+});
+
+describe("the delegated tooltip in the drag mode of a pane or a tab", () => {
+    afterEach(() => endDrag("cancel"));
+
+    it("opens nothing while a pane or a tab is dragged, and leaves the element's title where it was", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        beginDrag("pane-tab");
+        over(el);
+        await settle(200);
+        expect(panel()).toBeNull();
+        expect(el.getAttribute("title")).toBe("Cancel sign-in");
+    });
+
+    it("closes the open tip when a drag starts and gives the title back", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
+        beginDrag("tile");
+        expect(panel()).toBeNull();
+        expect(el.getAttribute("title")).toBe("Cancel sign-in");
+    });
+
+    it("shows a tip again for a hover after the drag has ended", async () => {
+        const el = add('<button title="Cancel sign-in">x</button>');
+        const drag = beginDrag("window-tab");
+        endDrag("drop", drag.dragId);
+        over(el);
+        await settle(200);
+        expect(panel()).not.toBeNull();
     });
 });

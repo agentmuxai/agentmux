@@ -9,6 +9,8 @@
 // through the same open-delay + safe-triangle close logic instead of each
 // hand-rolling instant, zero-grace-period open/close.
 
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
+
 const DEFAULT_OPEN_DELAY_MS = 90;
 const DEFAULT_CLOSE_SAFETY_TIMEOUT_MS = 300;
 
@@ -254,13 +256,20 @@ export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverContr
     /** Shared by onTriggerLeave/onSubmenuLeave: start (or restart) the close-intent window. */
     const beginCloseIntent = (e: Pointer) => tracker.begin({ x: e.clientX, y: e.clientY });
 
+    // A pane or a tab is dragged (drag-session.ts): nothing opens on hover, and what is open goes now.
+    const stopDragGuard = onHoverPanelsBlocked(() => {
+        clearOpenTimer();
+        doClose();
+    });
+
     return {
         onTriggerEnter() {
             tracker.cancel();
             triggerLeaveOrigin = null;
-            if (isOpen || openTimer !== null) return;
+            if (isOpen || openTimer !== null || !hoverPanelMayOpen()) return;
             openTimer = setTimeout(() => {
                 openTimer = null;
+                if (!hoverPanelMayOpen()) return;
                 isOpen = true;
                 opts.onOpen();
             }, openDelayMs);
@@ -322,6 +331,7 @@ export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverContr
         // instantly (skipping the open delay) the next time its ancestor
         // reopened (reagent P2 on PR #2525).
         dispose() {
+            stopDragGuard();
             clearOpenTimer();
             doClose();
         },

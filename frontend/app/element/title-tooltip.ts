@@ -12,6 +12,7 @@
 
 import { autoUpdate, computePosition, flip, offset, shift, type VirtualElement } from "@floating-ui/dom";
 import { carryPaneScope } from "@/app/backdrop/overlay-scope";
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress } from "@/app/util/pointer-drag-state";
 import { claimOpen, HIDE_DELAY_MS, isWarm, releaseOpen, SHOW_DELAY_MS, type OpenTip } from "./tooltip-timing";
 import "./anchored-popover.scss";
@@ -292,7 +293,7 @@ function onPointerOver(t: TipState, e: Event): void {
         // A reactive label may have changed while it is open.
         return refreshLabel(t);
     }
-    if (isPrimaryButtonDown()) return;
+    if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
     const text = takeTitle(el);
     if (!text) return scheduleClose(t);
     if (isRestingAtPress(e as PointerEvent)) {
@@ -317,7 +318,7 @@ function focusIsFromKeyboard(el: HTMLElement): boolean {
 /** Keyboard focus reaches an element with an instant tip: it shows at once, as it would for the pointer. */
 function onFocusIn(t: TipState, e: Event): void {
     const el = e.target instanceof Element ? e.target.closest<HTMLElement>(`[${INSTANT}]`) : null;
-    if (!el || el.matches(KEEP_NATIVE) || !focusIsFromKeyboard(el)) return;
+    if (!el || el.matches(KEEP_NATIVE) || !focusIsFromKeyboard(el) || !hoverPanelMayOpen()) return;
     if (t.held) letGo(t);
     const text = takeTitle(el);
     if (text) openFor(t, el, text);
@@ -358,8 +359,11 @@ export function initTitleTooltips(doc: Document = document): () => void {
     doc.addEventListener("wheel", hideNow, { capture: true, passive: true });
     doc.documentElement.addEventListener("pointerleave", onLeave);
     win.addEventListener("blur", hideAll);
+    // A pane or a tab is dragged (drag-session.ts): the open tip goes now, with its title given back.
+    const stopDragGuard = onHoverPanelsBlocked(hideAll);
 
     const stop = () => {
+        stopDragGuard();
         hideAll();
         doc.removeEventListener("pointerover", onOver, true);
         doc.removeEventListener("focusin", onFocus, true);

@@ -5,6 +5,7 @@ import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNodePeek } from "./useNodePeek";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
+import { beginDrag, endDrag } from "@/app/drag/drag-session";
 
 describe("useNodePeek", () => {
     beforeEach(() => vi.useFakeTimers());
@@ -231,6 +232,54 @@ describe("useNodePeek", () => {
             const el = document.createElement("div");
             peek.setRowEl(el);
             expect(peek.rowEl()).toBe(el);
+            dispose();
+        });
+    });
+});
+
+describe("useNodePeek in the drag mode of a pane or a tab", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        endDrag("cancel");
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    it("does not peek on an enter while a pane or a tab is dragged", () => {
+        createRoot((dispose) => {
+            const peek = useNodePeek(50);
+            beginDrag("pane-tab");
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(200);
+            expect(peek.isPeeking()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("does not peek when the drag started during the enter delay", () => {
+        createRoot((dispose) => {
+            const peek = useNodePeek(50);
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(30);
+            beginDrag("tile");
+            vi.advanceTimersByTime(200);
+            expect(peek.isPeeking()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("closes an open peek when a drag starts, and peeks again on an enter after the drag", () => {
+        createRoot((dispose) => {
+            const peek = useNodePeek(50);
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(50);
+            expect(peek.isPeeking()).toBe(true);
+            const drag = beginDrag("window-tab");
+            expect(peek.isPeeking()).toBe(false);
+            endDrag("drop", drag.dragId);
+            peek.handlePeekEnter();
+            vi.advanceTimersByTime(50);
+            expect(peek.isPeeking()).toBe(true);
             dispose();
         });
     });

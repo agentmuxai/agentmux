@@ -25,6 +25,7 @@ import { autoUpdate, computePosition } from "@floating-ui/dom";
 import { createSignal, Show } from "solid-js";
 import { Tooltip } from "./tooltip";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
+import { beginDrag, endDrag } from "@/app/drag/drag-session";
 
 vi.mock("@floating-ui/dom", () => ({
     // The real autoUpdate places the panel at once; AnchoredPopover places it only through it.
@@ -557,5 +558,47 @@ describe("Tooltip immediate", () => {
         await tick();
         expect(styleOf(overlay()!)).toContain("opacity: 1");
         expect(styleOf(overlay()!)).toContain("left: 5px");
+    });
+});
+
+describe("Tooltip in the drag mode of a pane or a tab", () => {
+    afterEach(() => {
+        cleanup();
+        endDrag("cancel");
+    });
+
+    it("does not open on hover while a pane or a tab is dragged", async () => {
+        beginDrag("pane-tab");
+        render(() => (
+            <Tooltip content={<span>tip content</span>}>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        fireEvent.mouseEnter(screen.getByText("anchor").parentElement!);
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
+    });
+
+    it("closes an open tooltip when a drag starts, and opens on the next hover after it ends", async () => {
+        render(() => (
+            <Tooltip content={<span>tip content</span>} delayMs={0}>
+                <span>anchor</span>
+            </Tooltip>
+        ));
+        const anchor = screen.getByText("anchor").parentElement!;
+        fireEvent.mouseEnter(anchor);
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
+        const drag = beginDrag("tile");
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
+        fireEvent.mouseEnter(anchor);
+        await tick();
+        expect(screen.queryByText("tip content")).toBeNull();
+        endDrag("dragend", drag.dragId);
+        fireEvent.mouseLeave(anchor);
+        fireEvent.mouseEnter(anchor);
+        await tick();
+        expect(screen.getByText("tip content")).toBeInTheDocument();
     });
 });
