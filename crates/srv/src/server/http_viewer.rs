@@ -9,7 +9,8 @@
 //! - `POST /agentmux/viewer/pair`: a pairing code for a viewer token. The
 //!   only route without a token.
 //! - `GET /agentmux/viewer/hello`, `GET /agentmux/viewer/agents`,
-//!   `GET /agentmux/viewer/agents/:name/feed`, `GET /agentmux/viewer/panes`,
+//!   `GET /agentmux/viewer/agents/:name/feed`, `…/history`
+//!   (`server::http_viewer_history`), `GET /agentmux/viewer/panes`,
 //!   `GET /agentmux/viewer/terminals/:block_id/feed`
 //!   (`server::http_viewer_terminal`), `GET /agentmux/viewer/procs`, and
 //!   `GET /agentmux/viewer/sysinfo` and `…/sysinfo/feed`
@@ -71,6 +72,7 @@ pub fn build_viewer_router(state: AppState) -> Router {
         .route("/agentmux/viewer/hello", get(handle_viewer_hello))
         .route("/agentmux/viewer/agents", get(handle_viewer_agents))
         .route("/agentmux/viewer/agents/:name/feed", get(handle_viewer_feed))
+        .route("/agentmux/viewer/agents/:name/history", get(super::http_viewer_history::handle_viewer_history))
         .route(
             "/agentmux/viewer/agents/:name/input",
             post(super::http_viewer_input::handle_viewer_input)
@@ -467,7 +469,7 @@ async fn handle_viewer_feed(
         .into_response()
 }
 
-fn not_found() -> Response {
+pub(super) fn not_found() -> Response {
     (StatusCode::NOT_FOUND, Json(json!({ "error": "no such agent" }))).into_response()
 }
 
@@ -558,12 +560,20 @@ impl FeedSource {
         }
     }
 
-    async fn read(&self, offset: u64, expect_gen: &str, tail: bool) -> Option<crate::backend::rpc_types::BlockfileReadRangeResult> {
+    /// Up to `limit` lines from `offset` (the newest of them as a snapshot, with `tail`), as a device may be shown
+    /// them; `None` when the transcript is another generation than `expect_gen` now, or can't be read.
+    pub(super) async fn read(
+        &self,
+        offset: u64,
+        limit: u64,
+        expect_gen: &str,
+        tail: bool,
+    ) -> Option<crate::backend::rpc_types::BlockfileReadRangeResult> {
         let cmd = CommandBlockfileReadRangeData {
             block_id: self.block_id.clone(),
             filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),
             offset,
-            limit: READ_LIMIT,
+            limit,
             expect_gen: Some(expect_gen.to_string()),
             tail_turns: tail.then_some(SNAPSHOT_TAIL_TURNS),
             tail_bytes: tail.then_some(SNAPSHOT_TAIL_BYTES),
@@ -595,7 +605,7 @@ impl FeedSource {
         crate::backend::viewer::filter::for_viewer(lines);
     }
 
-    async fn position(&self) -> Option<(String, String, u64)> {
+    pub(super) async fn position(&self) -> Option<(String, String, u64)> {
         super::app_api::blockfile::transcript_position(&self.filestore, &self.global_store, &self.mstore, &self.block_id)
             .await
     }
@@ -612,7 +622,7 @@ impl FeedSource {
                 return Some(Snapshot { cursor, from_line: 0, lines: Vec::new() });
             };
             let offset = total.saturating_sub(READ_LIMIT);
-            let Some(result) = self.read(offset, &gen, true).await else { continue };
+            let Some(result) = self.read(offset, READ_LIMIT, &gen, true).await else { continue };
             let from_line = result.offset.unwrap_or(offset);
             let next_line = from_line + result.lines.len() as u64;
             let cursor = Cursor { stream: result.stream.unwrap_or(stream), gen, next_line };
@@ -629,7 +639,7 @@ impl FeedSource {
         if current != gen || line > total || total - line > READ_LIMIT {
             return None;
         }
-        let result = self.read(line, gen, false).await?;
+        let result = self.read(line, READ_LIMIT, gen, false).await?;
         let bytes: usize = result.lines.iter().map(|l| feed::wire_size(l.as_bytes())).sum();
         if bytes > feed::MAX_BEHIND_BYTES {
             return None;
@@ -671,7 +681,7 @@ impl FeedSource {
         }
         // Replaced since the count: the next poll, or the event that
         // announces it, resyncs.
-        let Some(result) = self.read(cursor.next_line, &gen, false).await else {
+        let Some(result) = self.read(cursor.next_line, READ_LIMIT, &gen, false).await else {
             return CatchUp::Nothing;
         };
         let bytes: usize = result.lines.iter().map(|l| feed::wire_size(l.as_bytes())).sum();

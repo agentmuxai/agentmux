@@ -347,6 +347,7 @@ mod old_versions_handlers;
 mod http_fleet;
 mod http_viewer;
 mod http_viewer_computers;
+mod http_viewer_history;
 mod http_viewer_input;
 mod http_viewer_sysinfo;
 mod http_viewer_terminal;

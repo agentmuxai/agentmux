@@ -105,6 +105,12 @@ async fn no_canary_reaches_a_paired_viewer_in_the_snapshot_or_an_append() {
     assert!(text.contains(&format!("{ID}.v1-e2000.send.png")), "the attachment keeps its id: {text}");
     assert!(text.contains("amx_withheld"), "the memory re-delivery is replaced: {text}");
 
+    // The same lines paged back as history.
+    let path = format!("/agentmux/viewer/agents/{}/history?before={}:{}", agent.name, snapshot["gen"].as_str().unwrap(), lines.len());
+    let history: serde_json::Value = viewer.get(&device, &path).await.unwrap().json().await.unwrap();
+    assert_eq!(history["lines"].as_array().map(Vec::len), Some(lines.len()), "{history}");
+    canaries.assert_none_in("a history page", &history);
+
     // The same lines written while the viewer watches.
     for line in canaries.lines() {
         host.append(&agent, &line);

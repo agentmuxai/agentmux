@@ -15,6 +15,11 @@ fn now() -> i64 {
     agentmux_common::time::now_ms()
 }
 
+/// A nonce as a computer makes one: random, never a value written in the code.
+fn random_nonce() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_computers_signed_open_reads_the_feed_and_its_token_alone_does_not() {
     let host = start_host();
@@ -43,18 +48,19 @@ async fn a_replayed_stale_or_other_hosts_signature_is_refused() {
     let computer = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
     let refused = |result: Result<super::two_srv::Feed, String>| result.err().expect("refused");
 
-    let nonce = "n-replay-0123456789abcdef";
-    let _first = viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, nonce, now()).await.unwrap();
-    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, nonce, now()).await);
+    let nonce = random_nonce();
+    let _first = viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, &nonce, now()).await.unwrap();
+    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, &nonce, now()).await);
     assert!(err.contains("replayed"), "{err}");
 
-    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, "n-stale-0123456789abcdef", now() - 120_000).await);
+    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, &random_nonce(), now() - 120_000).await);
     assert!(err.contains("stale_timestamp"), "{err}");
 
     let other_host = "ab".repeat(32);
-    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &other_host, "n-otherhost-0123456789ab", now()).await);
+    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &other_host, &random_nonce(), now()).await);
     assert!(err.contains("bad_signature"), "made for another host: {err}");
 
-    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, "short", now()).await);
+    let short = random_nonce()[..8].to_string();
+    let err = refused(viewer.open_feed_signed(&computer, &agent.name, &host.fingerprint, &short, now()).await);
     assert!(err.contains("bad_signature"), "a malformed nonce: {err}");
 }
