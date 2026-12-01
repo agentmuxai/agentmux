@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ listings: new Map<string, { name: string; is_dir: 
 
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
-        ListEditorDirCommand: vi.fn(async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: h.listings.get(req.path) ?? [] })),
+        FsListCommand: vi.fn(async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: h.listings.get(req.path) ?? [] })),
     },
 }));
 

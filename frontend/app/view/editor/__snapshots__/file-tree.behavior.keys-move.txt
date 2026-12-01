@@ -3,9 +3,9 @@ model.collapseFolder /home/a/src
 ArrowLeft: prevented=true selected=/home/a/src focus elsewhere
 model.expandFolder /home/a/src
 ArrowRight: prevented=true selected=/home/a/src focus elsewhere
-model.setSelectedPath /home/a/src/main.ts
-model.setSelectedPath /home/a/src/main.ts
-ArrowRight: prevented=true selected=/home/a/src/main.ts focus on /home/a/src/main.ts
+model.setSelectedPath /home/a/src/deep
+model.setSelectedPath /home/a/src/deep
+ArrowRight: prevented=true selected=/home/a/src/deep focus on /home/a/src/deep
 model.setSelectedPath /home/a/src
 model.setSelectedPath /home/a/src
 ArrowLeft: prevented=true selected=/home/a/src focus on /home/a/src
@@ -15,18 +15,17 @@ model.setSelectedPath /home/a
 model.setSelectedPath /home/a
 ArrowLeft: prevented=true selected=/home/a focus on /home/a
 model.setSelectedPath /home/a
-model.setSelectedPath /home/a/docs
-model.setSelectedPath /home/a/docs
-ArrowRight: prevented=true selected=/home/a/docs focus on /home/a/docs
-model.setSelectedPath /home/a/docs/guide.md
-model.setSelectedPath /home/a/docs/guide.md
-ArrowRight: prevented=true selected=/home/a/docs/guide.md focus on /home/a/docs/guide.md
-ArrowRight: prevented=true selected=/home/a/docs/guide.md focus on /home/a/docs/guide.md
-model.setSelectedPath /home/a/docs
-model.setSelectedPath /home/a/docs
-ArrowLeft: prevented=true selected=/home/a/docs focus on /home/a/docs
+model.setSelectedPath /home/a/broken
+model.setSelectedPath /home/a/broken
+ArrowRight: prevented=true selected=/home/a/broken focus on /home/a/broken
+model.expandFolder /home/a/broken
+FsListCommand /home/a/broken
+ArrowRight: prevented=true selected=/home/a/broken focus on /home/a/broken
+ArrowRight: prevented=true selected=/home/a/broken focus on /home/a/broken
+model.collapseFolder /home/a/broken
+ArrowLeft: prevented=true selected=/home/a/broken focus on /home/a/broken
 model.setSelectedPath /home/a/README.md
-ArrowRight: prevented=true selected=/home/a/README.md focus on /home/a/docs
+ArrowRight: prevented=true selected=/home/a/README.md focus on /home/a/broken
 model.setSelectedPath /
 model.setSelectedPath /
 ArrowDown: prevented=true selected=/ focus on /
@@ -44,26 +43,26 @@ model.setSelectedPath /home/a
 model.setSelectedPath /home/a
 PageUp: prevented=true selected=/home/a focus on /home/a
 model.setSelectedPath /home/a
+model.setSelectedPath /home/a/broken
+model.setSelectedPath /home/a/broken
+ArrowDown: prevented=true selected=/home/a/broken focus on /home/a/broken
 model.setSelectedPath /home/a/docs
 model.setSelectedPath /home/a/docs
 ArrowDown: prevented=true selected=/home/a/docs focus on /home/a/docs
+(60 ms later: no preview yet)
 model.setSelectedPath /home/a/docs/guide.md
 model.setSelectedPath /home/a/docs/guide.md
 ArrowDown: prevented=true selected=/home/a/docs/guide.md focus on /home/a/docs/guide.md
-(60 ms later: no preview yet)
+(99 ms: no preview yet)
+onFileClick /home/a/docs/guide.md
+(a pause: preview)
 model.setSelectedPath /home/a/docs/notes.txt
 model.setSelectedPath /home/a/docs/notes.txt
 ArrowDown: prevented=true selected=/home/a/docs/notes.txt focus on /home/a/docs/notes.txt
-(99 ms: no preview yet)
-onFileClick /home/a/docs/notes.txt
-(a pause: preview)
-model.setSelectedPath /home/a/src
-model.setSelectedPath /home/a/src
-ArrowDown: prevented=true selected=/home/a/src focus on /home/a/src
-model.setSelectedPath /home/a/docs/notes.txt
-model.setSelectedPath /home/a/docs/notes.txt
-ArrowUp: prevented=true selected=/home/a/docs/notes.txt focus on /home/a/docs/notes.txt
-onFileClick /home/a/docs/notes.txt
+model.setSelectedPath /home/a/docs/guide.md
+model.setSelectedPath /home/a/docs/guide.md
+ArrowUp: prevented=true selected=/home/a/docs/guide.md focus on /home/a/docs/guide.md
+onFileClick /home/a/docs/guide.md
 -- after moving about
 <div>
   <div class="file-tree">
@@ -79,42 +78,42 @@ onFileClick /home/a/docs/notes.txt
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+          <i class="fa fa-chevron-right file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "broken"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "docs"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs/guide.md" tabindex="-1" aria-label="guide.md" aria-level="3" aria-posinset="1" aria-setsize="2">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/docs/guide.md" aria-description="/home/a/docs/guide.md">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs/guide.md" tabindex="0" aria-label="guide.md" aria-level="3" aria-posinset="1" aria-setsize="2" aria-selected="true">
+        <div class="file-tree-row file-tree-row--selected" style="padding-left: 36px;" data-hover-tip="/home/a/docs/guide.md" aria-description="/home/a/docs/guide.md">
           <span class="file-tree-chevron-spacer">
           <i aria-hidden="true" class="fa-brands fa-markdown file-tree-icon file-tree-icon--blue">
           <span class="file-tree-label">
             "guide.md"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs/notes.txt" tabindex="0" aria-label="notes.txt" aria-level="3" aria-posinset="2" aria-setsize="2" aria-selected="true">
-        <div class="file-tree-row file-tree-row--selected" style="padding-left: 36px;" data-hover-tip="/home/a/docs/notes.txt" aria-description="/home/a/docs/notes.txt">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs/notes.txt" tabindex="-1" aria-label="notes.txt" aria-level="3" aria-posinset="2" aria-setsize="2">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/docs/notes.txt" aria-description="/home/a/docs/notes.txt">
           <span class="file-tree-chevron-spacer">
           <i aria-hidden="true" class="fa-solid fa-file-lines file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "notes.txt"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
-          <i class="fa fa-chevron-right file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "src"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/slow" tabindex="-1" aria-label="slow" aria-level="2" aria-posinset="3" aria-setsize="6" aria-expanded="false">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/slow" aria-description="/home/a/slow">
           <i class="fa fa-chevron-right file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "slow"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-right file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
-            "broken"
+            "src"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/link" tabindex="-1" aria-label="link" aria-level="2" aria-posinset="5" aria-setsize="6">
         <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/link" aria-description="/home/a/link">
           <span class="file-tree-chevron-spacer">

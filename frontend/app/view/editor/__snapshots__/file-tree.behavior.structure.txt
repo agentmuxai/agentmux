@@ -13,7 +13,13 @@
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+          <i class="fa fa-chevron-right file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "broken"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -31,48 +37,42 @@
           <i aria-hidden="true" class="fa-solid fa-file-lines file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "notes.txt"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
-          <i class="fa fa-chevron-down file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "src"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="1" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "main.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "util.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "zeta.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="4" aria-setsize="4" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
-          <i class="fa fa-chevron-right file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "deep"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/slow" tabindex="-1" aria-label="slow" aria-level="2" aria-posinset="3" aria-setsize="6" aria-expanded="false">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/slow" aria-description="/home/a/slow">
           <i class="fa fa-chevron-right file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "slow"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="true">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
+          <i class="fa fa-chevron-down file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "src"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="1" aria-setsize="4" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
           <i class="fa fa-chevron-right file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
-            "broken"
+            "deep"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "main.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "util.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="4" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "zeta.ts"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/link" tabindex="-1" aria-label="link" aria-level="2" aria-posinset="5" aria-setsize="6">
         <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/link" aria-description="/home/a/link">
           <span class="file-tree-chevron-spacer">
@@ -94,9 +94,9 @@
           <span class="file-tree-label">
             "/"
 model.toggleExpand /home/a/slow
-ListEditorDirCommand /home/a/slow
+FsListCommand /home/a/slow
 model.toggleExpand /home/a/broken
-ListEditorDirCommand /home/a/broken
+FsListCommand /home/a/broken
 -- a folder still loading and one that failed
 <div>
   <div class="file-tree">
@@ -112,7 +112,16 @@ ListEditorDirCommand /home/a/broken
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="1" aria-setsize="6" aria-expanded="true">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+          <i class="fa fa-chevron-down file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "broken"
+      <div class="file-tree-error" style="padding-left: 36px;">
+        "⚠"
+        "cannot read /home/a/broken"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -130,36 +139,6 @@ ListEditorDirCommand /home/a/broken
           <i aria-hidden="true" class="fa-solid fa-file-lines file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "notes.txt"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
-          <i class="fa fa-chevron-down file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "src"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="1" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "main.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "util.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "zeta.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="4" aria-setsize="4" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
-          <i class="fa fa-chevron-right file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "deep"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/slow" tabindex="-1" aria-label="slow" aria-level="2" aria-posinset="3" aria-setsize="6" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/slow" aria-description="/home/a/slow">
           <i class="fa fa-chevron-down file-tree-chevron">
@@ -168,15 +147,36 @@ ListEditorDirCommand /home/a/broken
             "slow"
       <div class="file-tree-loading" style="padding-left: 36px;">
         "Loading…"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="4" aria-setsize="6" aria-expanded="true">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
-            "broken"
-      <div class="file-tree-error" style="padding-left: 36px;">
-        "⚠"
-        "cannot read /home/a/broken"
+            "src"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="1" aria-setsize="4" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
+          <i class="fa fa-chevron-right file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "deep"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "main.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "util.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="4" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "zeta.ts"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/link" tabindex="-1" aria-label="link" aria-level="2" aria-posinset="5" aria-setsize="6">
         <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/link" aria-description="/home/a/link">
           <span class="file-tree-chevron-spacer">
@@ -212,7 +212,22 @@ ListEditorDirCommand /home/a/broken
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "a"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="1" aria-setsize="9" aria-expanded="true">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/.git" tabindex="-1" aria-label=".git" aria-level="2" aria-posinset="1" aria-setsize="9" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/.git" aria-description="/home/a/.git">
+          <i class="fa fa-chevron-right file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            ".git"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="2" aria-setsize="9" aria-expanded="true">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+          <i class="fa fa-chevron-down file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "broken"
+      <div class="file-tree-error" style="padding-left: 36px;">
+        "⚠"
+        "cannot read /home/a/broken"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/docs" tabindex="-1" aria-label="docs" aria-level="2" aria-posinset="3" aria-setsize="9" aria-expanded="true">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/docs" aria-description="/home/a/docs">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
@@ -230,42 +245,6 @@ ListEditorDirCommand /home/a/broken
           <i aria-hidden="true" class="fa-solid fa-file-lines file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
             "notes.txt"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="2" aria-setsize="9" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
-          <i class="fa fa-chevron-down file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "src"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="1" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "main.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "util.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
-        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
-          <span class="file-tree-label">
-            "zeta.ts"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="4" aria-setsize="4" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
-          <i class="fa fa-chevron-right file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            "deep"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/.git" tabindex="-1" aria-label=".git" aria-level="2" aria-posinset="3" aria-setsize="9" aria-expanded="false">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/.git" aria-description="/home/a/.git">
-          <i class="fa fa-chevron-right file-tree-chevron">
-          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
-          <span class="file-tree-label">
-            ".git"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/node_modules" tabindex="-1" aria-label="node_modules" aria-level="2" aria-posinset="4" aria-setsize="9" aria-expanded="false">
         <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/node_modules" aria-description="/home/a/node_modules">
           <i class="fa fa-chevron-right file-tree-chevron">
@@ -280,16 +259,43 @@ ListEditorDirCommand /home/a/broken
             "slow"
       <div class="file-tree-loading" style="padding-left: 36px;">
         "Loading…"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/broken" tabindex="-1" aria-label="broken" aria-level="2" aria-posinset="6" aria-setsize="9" aria-expanded="true">
-        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/broken" aria-description="/home/a/broken">
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src" tabindex="-1" aria-label="src" aria-level="2" aria-posinset="6" aria-setsize="9" aria-expanded="true">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 20px;" data-hover-tip="/home/a/src" aria-description="/home/a/src">
           <i class="fa fa-chevron-down file-tree-chevron">
           <i aria-hidden="true" class="fa-solid fa-folder-open file-tree-icon file-tree-icon--steel">
           <span class="file-tree-label">
-            "broken"
-      <div class="file-tree-error" style="padding-left: 36px;">
-        "⚠"
-        "cannot read /home/a/broken"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/link" tabindex="-1" aria-label="link" aria-level="2" aria-posinset="7" aria-setsize="9">
+            "src"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/deep" tabindex="-1" aria-label="deep" aria-level="3" aria-posinset="1" aria-setsize="4" aria-expanded="false">
+        <div class="file-tree-row file-tree-row--dir" style="padding-left: 36px;" data-hover-tip="/home/a/src/deep" aria-description="/home/a/src/deep">
+          <i class="fa fa-chevron-right file-tree-chevron">
+          <i aria-hidden="true" class="fa-solid fa-folder file-tree-icon file-tree-icon--steel">
+          <span class="file-tree-label">
+            "deep"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/main.ts" tabindex="-1" aria-label="main.ts" aria-level="3" aria-posinset="2" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/main.ts" aria-description="/home/a/src/main.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "main.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/util.ts" tabindex="-1" aria-label="util.ts" aria-level="3" aria-posinset="3" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/util.ts" aria-description="/home/a/src/util.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "util.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/src/zeta.ts" tabindex="-1" aria-label="zeta.ts" aria-level="3" aria-posinset="4" aria-setsize="4">
+        <div class="file-tree-row" style="padding-left: 36px;" data-hover-tip="/home/a/src/zeta.ts" aria-description="/home/a/src/zeta.ts">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-file-code file-tree-icon file-tree-icon--blue">
+          <span class="file-tree-label">
+            "zeta.ts"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/.env" tabindex="-1" aria-label=".env" aria-level="2" aria-posinset="7" aria-setsize="9">
+        <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/.env" aria-description="/home/a/.env">
+          <span class="file-tree-chevron-spacer">
+          <i aria-hidden="true" class="fa-solid fa-key file-tree-icon file-tree-icon--yellow">
+          <span class="file-tree-label">
+            ".env"
+      <div role="treeitem" class="file-tree-item" data-path="/home/a/link" tabindex="-1" aria-label="link" aria-level="2" aria-posinset="8" aria-setsize="9">
         <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/link" aria-description="/home/a/link">
           <span class="file-tree-chevron-spacer">
           <i aria-hidden="true" class="fa-solid fa-file file-tree-icon file-tree-icon--grey">
@@ -297,12 +303,6 @@ ListEditorDirCommand /home/a/broken
             "link"
           <span class="file-tree-symlink" aria-label="symlink">
             "↗"
-      <div role="treeitem" class="file-tree-item" data-path="/home/a/.env" tabindex="-1" aria-label=".env" aria-level="2" aria-posinset="8" aria-setsize="9">
-        <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/.env" aria-description="/home/a/.env">
-          <span class="file-tree-chevron-spacer">
-          <i aria-hidden="true" class="fa-solid fa-key file-tree-icon file-tree-icon--yellow">
-          <span class="file-tree-label">
-            ".env"
       <div role="treeitem" class="file-tree-item" data-path="/home/a/README.md" tabindex="-1" aria-label="README.md" aria-level="2" aria-posinset="9" aria-setsize="9">
         <div class="file-tree-row" style="padding-left: 20px;" data-hover-tip="/home/a/README.md" aria-description="/home/a/README.md">
           <span class="file-tree-chevron-spacer">

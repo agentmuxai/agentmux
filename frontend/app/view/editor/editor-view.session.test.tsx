@@ -56,7 +56,7 @@ vi.mock("@/app/store/rpc-api", () => {
     };
     const specific: Record<string, (c: unknown, req: any) => unknown> = {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
-        ListEditorDirCommand: async (_c, req) => ({ path: req.path, entries: req.path === "/home/u" ? h.listing : [] }),
+        FsListCommand: async (_c, req) => ({ path: req.path, entries: req.path === "/home/u" ? h.listing : [] }),
         FileProbeCommand: async (_c, req) => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" }, read_only: h.readOnly.has(req.path) }),
         ReadEditorFileCommand: (_c, req) => track(Promise.resolve({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: h.readOnly.has(req.path) })),
         CreateScratchFileCommand: async () => ({ file_path: "/tmp/scratch-1.md", scratch_id: "scratch-1", display_name: "Untitled-1" }),
@@ -69,7 +69,7 @@ vi.mock("@/app/store/rpc-api", () => {
             return { new_path: to };
         },
     };
-    const quiet = new Set(["GetEditorRootsCommand", "ListEditorDirCommand", "FileProbeCommand"]);
+    const quiet = new Set(["GetEditorRootsCommand", "FsListCommand", "FileProbeCommand"]);
     return {
         RpcApi: new Proxy(specific, {
             get: (t, k: string) => async (c: unknown, req: any) => {
