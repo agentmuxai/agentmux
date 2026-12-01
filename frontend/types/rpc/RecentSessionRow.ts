@@ -93,6 +93,6 @@ agent_type: string,
 seat?: SeatSummary, 
 /**
  * Where the agent went, when it was handed over or moved to another computer: the My Agents tile reads
- * `Moved to <computer>` with Bring back. Absent for an agent that is here.
+ * `Moved to <computer>`. Absent for an agent that is here.
  */
 handover?: HandoverSummary, };

@@ -243,7 +243,7 @@ pub struct RecentSessionRow {
     #[ts(optional)]
     pub seat: Option<super::SeatSummary>,
     /// Where the agent went, when it was handed over or moved to another computer: the My Agents tile reads
-    /// `Moved to <computer>` with Bring back. Absent for an agent that is here.
+    /// `Moved to <computer>`. Absent for an agent that is here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub handover: Option<HandoverSummary>,
