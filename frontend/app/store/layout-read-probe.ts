@@ -7,7 +7,9 @@
  * `debug:layoutreadprobe` setting on (off by default), the calls that make the browser lay out so they can answer
  * (`getBoundingClientRect`, `offsetWidth`, `clientHeight`, `scrollTop` and the like) are timed while a message is being
  * handled, and one that took `READ_MIN_MS` or more writes a `[perf] layout-read` line: the message's kind, the call, the
- * place in the code that made it, and the milliseconds. Never message content: the kind is the event's or command's name
+ * place in the code that made it, and the milliseconds. A key or focus event's handling is timed the same way
+ * (`input:keydown`, `input:focusin`, ... from `watchInputEvents`), because a long frame that holds a forced layout in a
+ * `keydown` or `focusin` has the same question and no name for the caller. Never message content: the kind is the event's or command's name
  * (`ws-handler-cost.ts`), and the place is a script address and line from the call's stack.
  *
  * It is a measuring aid for one question, so it is bounded: a place is written at most once in `REPEAT_MS` (the line
@@ -111,6 +113,10 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
         enter(msg: unknown): void {
             if (enabled) kind = wsMessageKind(msg);
         },
+        /** Before an input event's handlers run (a key, a focus move): `input:<type>`. */
+        enterInput(type: string): void {
+            if (enabled) kind = `input:${type.slice(0, 20)}`;
+        },
         /** After them. */
         leave(): void {
             kind = null;
@@ -157,6 +163,37 @@ function stackAbove(above: Function): string {
     const holder: { stack?: string } = {};
     (Error as { captureStackTrace?: (o: object, f: Function) => void }).captureStackTrace?.(holder, above);
     return holder.stack ?? new Error().stack ?? "";
+}
+
+export const INPUT_EVENTS: readonly string[] = ["keydown", "keyup", "focusin", "focusout"];
+
+/**
+ * Names a key's or a focus move's forced layouts: from the window's capture phase (before any page handler) to its bubble
+ * phase (after them), or the end of the task when a handler stopped the event. Returns what stops it.
+ */
+export function watchInputEvents(
+    probe: LayoutReadProbe,
+    win: Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout">
+): () => void {
+    let timer: number | undefined;
+    const enter = (e: Event): void => {
+        probe.enterInput(e.type);
+        win.clearTimeout(timer);
+        timer = win.setTimeout(() => probe.leave(), 0);
+    };
+    const leave = (): void => probe.leave();
+    for (const type of INPUT_EVENTS) {
+        win.addEventListener(type, enter, true);
+        win.addEventListener(type, leave, false);
+    }
+    return () => {
+        win.clearTimeout(timer);
+        probe.leave();
+        for (const type of INPUT_EVENTS) {
+            win.removeEventListener(type, enter, true);
+            win.removeEventListener(type, leave, false);
+        }
+    };
 }
 
 /**
