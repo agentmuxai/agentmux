@@ -35,15 +35,16 @@ export function keepUnchanged<T>(prev: T, next: T): T {
         const nextKeys = Object.keys(next);
         // The order of the keys counts: a reader may list them in it.
         let same = prevKeys.length === nextKeys.length;
-        const out: Record<string, unknown> = {};
+        // Entries, not assignments: a key named `__proto__` must stay a key of its own, as the parsed config has it.
+        const out: [string, unknown][] = [];
         for (let i = 0; i < nextKeys.length; i++) {
             const key = nextKeys[i];
             const had = Object.hasOwn(prev, key);
             const kept = had ? keepUnchanged(prev[key], next[key]) : next[key];
             if (!had || kept !== prev[key] || prevKeys[i] !== key) same = false;
-            out[key] = kept;
+            out.push([key, kept]);
         }
-        return same ? prev : (out as T);
+        return same ? prev : (Object.fromEntries(out) as T);
     }
     return next;
 }
