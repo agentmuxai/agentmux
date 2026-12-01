@@ -226,21 +226,54 @@ fn registered(def: &crate::backend::storage::AgentDefinition, warnings: &[String
 
 /// The chunks, opened and put together as one file at `path`: the archive the source wrote. Anything that does not open
 /// under the move's key, or does not add up to the offered size, is not an archive of this move.
-fn assemble(staging: &Staging, who: &Counterpart, summary: &OfferSummary, opener: &Opener, path: &std::path::Path) -> Result<(), String> {
+fn assemble(staging: &Staging, who: &Counterpart, summary: &OfferSummary, opener: &Opener, path: &std::path::Path) -> Result<(), Assembly> {
     use std::io::Write;
-    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    let local = |e: &dyn std::fmt::Display| Assembly::Local(e.to_string());
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| local(&e))?);
     let mut total = 0u64;
     for index in 0..summary.total_chunks {
-        let sealed = staging.read_chunk(&summary.move_id, who, index).map_err(|e| e.to_string())?;
-        let plain = opener.open(index, &sealed).map_err(|e| format!("chunk {index} does not open: {e}"))?;
+        let sealed = staging.read_chunk(&summary.move_id, who, index).map_err(|e| local(&e))?;
+        let plain = opener.open(index, &sealed).map_err(|e| Assembly::NotThisMove(format!("chunk {index} does not open: {e}")))?;
         total += plain.len() as u64;
-        out.write_all(&plain).map_err(|e| e.to_string())?;
+        out.write_all(&plain).map_err(|e| local(&e))?;
     }
-    out.flush().map_err(|e| e.to_string())?;
+    out.flush().map_err(|e| local(&e))?;
     if total != summary.total_bytes {
-        return Err(format!("the chunks add up to {total} bytes, not the {} that were offered", summary.total_bytes));
+        return Err(Assembly::NotThisMove(format!("the chunks add up to {total} bytes, not the {} that were offered", summary.total_bytes)));
     }
     Ok(())
+}
+
+/// Why the chunks did not become the archive: they are not this move's (the move is over), or this computer could not
+/// read or write a file (the move stays staged to be tried again).
+enum Assembly {
+    NotThisMove(String),
+    Local(String),
+}
+
+/// The moves being committed here now: a second commit of a move that is being committed is refused, so two calls never
+/// share the opened archive or place the agent twice.
+fn committing() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    ACTIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct CommitClaim(String);
+
+impl CommitClaim {
+    fn take(move_id: &str) -> Result<Self, RemoteRefusal> {
+        if committing().insert(move_id.to_string()) {
+            Ok(Self(move_id.to_string()))
+        } else {
+            Err(RemoteRefusal::new("busy", "this move is being committed already; ask again for its answer in a moment"))
+        }
+    }
+}
+
+impl Drop for CommitClaim {
+    fn drop(&mut self) {
+        committing().remove(&self.0);
+    }
 }
 
 /// The opened archive never outlives the commit, whatever the outcome.
@@ -265,7 +298,11 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         let _ = staging.abort(&req.move_id, who);
         RemoteRefusal::new("bad_archive", format!("the archive is not the one that was offered, so the move is over: {why}"))
     };
-    assemble(staging, who, summary, &Opener::new(key, binding), &scratch).map_err(over)?;
+    match assemble(staging, who, summary, &Opener::new(key, binding), &scratch) {
+        Ok(()) => {}
+        Err(Assembly::NotThisMove(why)) => return Err(over(why)),
+        Err(Assembly::Local(why)) => return Err(RemoteRefusal::failed(format!("this computer could not open the archive: {why}"))),
+    }
     let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name };
     let verified = match moved::verify(state, &scratch, &expect) {
         Ok(v) => v,
@@ -292,6 +329,8 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
 pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let req: CommitReq = parse("agent.move.commit", params)?;
     let who = counterpart(caller)?;
+    // One commit of a move at a time, from before the state is read.
+    let claim = CommitClaim::take(&req.move_id)?;
     let staging = staging(state)?;
     let st = staging.status(&req.move_id, &who).map_err(refuse)?;
     let summary: OfferSummary = serde_json::from_str(&staging.summary_of(&req.move_id, &who).map_err(refuse)?).map_err(|_| RemoteRefusal::failed("the offer on file does not read"))?;
@@ -322,7 +361,11 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     let source_public = source_key(state, caller)?;
     let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt });
     let keys = (source_public, me.public_key, me.private_key);
-    let done = tokio::task::spawn_blocking(move || commit_blocking(&st2, &who2, &req2, st.state, &summary, keys)).await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;
+    let done = tokio::task::spawn_blocking(move || {
+        let _claim = claim;
+        commit_blocking(&st2, &who2, &req2, st.state, &summary, keys)
+    })
+    .await.map_err(|e| RemoteRefusal::failed(e.to_string()))??;
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     Ok(done)
 }

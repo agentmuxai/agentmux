@@ -416,3 +416,12 @@ async fn a_commit_before_every_chunk_is_here_or_by_another_pair_or_for_another_a
     assert_eq!(commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 2 })).await.unwrap_err().code, "wrong_state");
     assert!(state.mstore.agent_def_get("uid-early").unwrap().is_none());
 }
+
+#[test]
+fn a_move_is_committed_by_one_call_at_a_time() {
+    let first = CommitClaim::take("claim-test-move").unwrap();
+    assert_eq!(CommitClaim::take("claim-test-move").err().map(|r| r.code), Some("busy"), "a second commit of the same move waits");
+    assert!(CommitClaim::take("claim-test-other").is_ok(), "another move is not held up");
+    drop(first);
+    assert!(CommitClaim::take("claim-test-move").is_ok(), "released when the commit ends");
+}
