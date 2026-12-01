@@ -46,3 +46,32 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     let mut again = viewer.open_feed(&device, &agent.name).await.expect("allowed again");
     assert_eq!(again.next_event().await.expect("the snapshot").0, "snapshot");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_device_reads_and_sends_nothing_but_hello_until_allowed_again() {
+    let host = start_host();
+    let viewer = start_viewer(&host);
+    let agent = host.seed_agent("two-srv-watching-hold");
+    let line = serde_json::json!({ "type": "user", "message": { "role": "user", "content": "hello" } }).to_string();
+    host.append(&agent, &line);
+    let device = viewer.pair(&host, "Pixel").await.unwrap();
+    let mut feed = viewer.open_feed(&device, &agent.name).await.unwrap();
+    let (_, _, snapshot) = feed.next_event().await.expect("the snapshot");
+    let gen = snapshot["gen"].as_str().unwrap().to_string();
+    let history = format!("/agentmux/viewer/agents/{}/history?before={gen}:1", agent.name);
+    let attachment = format!("/agentmux/viewer/agents/{}/attachments/{}?at={gen}:0", agent.name, "c0ffee00".repeat(8));
+    assert_eq!(viewer.get(&device, &history).await.unwrap().status().as_u16(), 200, "before the stop");
+
+    stop_watching_impl(&host.state, &device.device_id, false);
+    for path in ["/agentmux/viewer/agents", history.as_str(), attachment.as_str()] {
+        let resp = viewer.get(&device, path).await.unwrap();
+        assert_eq!(resp.status().as_u16(), 403, "{path}");
+        assert_eq!(resp.json::<serde_json::Value>().await.unwrap()["reason"], "stopped_by_host", "{path}");
+    }
+    let (status, body) = viewer.send(&device, &agent.name, "still here?", true).await.unwrap();
+    assert_eq!((status.as_u16(), body["reason"].as_str()), (403, Some("stopped_by_host")), "a send");
+    assert_eq!(viewer.get(&device, "/agentmux/viewer/hello").await.unwrap().status().as_u16(), 200, "hello still answers");
+
+    stop_watching_impl(&host.state, &device.device_id, true);
+    assert_eq!(viewer.get(&device, &history).await.unwrap().status().as_u16(), 200, "allowed again");
+}

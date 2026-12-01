@@ -133,6 +133,11 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
     if let Some(refused) = super::http_viewer_computers::admit(&state, &device_id, req.uri().path()) {
         return refused;
     }
+    // Stopped by the host's person (`viewer.stop-watching`): nothing but `hello` until allowed again, so a device
+    // can't read history, an attachment or the list, or send, with what it had before the stop.
+    if state.viewer.viewing_stopped(&device_id) && req.uri().path() != "/agentmux/viewer/hello" {
+        return feed_refused(FeedRefused::Stopped);
+    }
     let now = agentmux_common::time::now_ms();
     if state.viewer.last_seen_due(&device_id, now) {
         if let Err(e) = state.mstore.viewer_device_touch(&device_id, now) {
