@@ -309,7 +309,7 @@
 281 frontend/app/tab/droppable-tab.tsx::DroppableTab
 111 frontend/app/tab/tab-reorder.ts::onDrop
 329 frontend/app/tab/tab-reorder.ts::useTabDragAndDrop
-351 frontend/app/tab/tab-tearoff-events.ts::useTabTearOffEvents
+332 frontend/app/tab/tab-tearoff-events.ts::useTabTearOffEvents
 179 frontend/app/tab/tab-tearoff-rpc.ts::requestTearOff
 224 frontend/app/tab/tab.tsx::Tab
 134 frontend/app/util/select-trace.ts::createSelectTrace
