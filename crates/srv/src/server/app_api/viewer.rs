@@ -39,6 +39,7 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
                 device_name: device.device_name.clone(),
                 device_kind: device.kind.as_str().to_string(),
                 device_id: w.device_id,
+                block_id: state.reactive_handler.get_agent(&w.agent).map(|a| a.block_id),
                 agent: w.agent,
                 since_ms: w.since_ms,
                 last_sent_ms: w.last_sent_ms,

@@ -22,6 +22,7 @@ async fn the_host_lists_who_watches_and_who_drove_and_stopping_holds_until_allow
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].device_name.as_str(), listed[0].device_kind.as_str(), listed[0].agent.as_str()), ("Pixel", "phone", agent.name.as_str()));
     assert_eq!(listed[0].last_sent_ms, None, "watching, not driving");
+    assert_eq!(listed[0].block_id.as_deref(), Some(agent.block_id.as_str()), "the agent's pane, for its strip");
 
     // What the input route records once a send is delivered (a seeded agent has no process to deliver to).
     host.state.viewer.note_sent(&device.device_id, &agent.name, 42);
