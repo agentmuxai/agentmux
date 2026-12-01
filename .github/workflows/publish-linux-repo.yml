@@ -133,21 +133,43 @@ jobs:
           bash scripts/ci-apt.sh update --strict
           bash scripts/ci-apt.sh install -y -qq --no-install-recommends gnupg apt-utils xz-utils createrepo-c rpm
 
-      # The repository as it is now (older versions stay), then the release's own files, checked against the
-      # SHA-256 GitHub lists for them.
+      # The repository as it is now, then the release's own files, checked against the SHA-256 GitHub lists for them.
+      #
+      # The repository keeps the newest KEEP_VERSIONS versions of each package kind (scripts/linux-repo-prune.sh
+      # decides which). While the repository variable LINUX_REPO_PRUNE is not "delete", this only prints the plan and
+      # collects everything as before; with it set to "delete", only the kept files are fetched, so the indices the
+      # build writes list just those, and the step after the upload removes the rest.
       - name: Collect the packages
         id: collect
         shell: bash
         env:
           VERSION: ${{ steps.pick.outputs.version }}
+          PRUNE: ${{ vars.LINUX_REPO_PRUNE }}
+          KEEP_VERSIONS: "5"
         run: |
           set -euo pipefail
           REPO_DIR="$RUNNER_TEMP/repo"
           POOL="$REPO_DIR/apt/pool/main/a/agentmux"
           RPMS="$REPO_DIR/rpm/x86_64"
           mkdir -p "$POOL" "$RPMS"
-          aws s3 sync "s3://${BUCKET}/apt/pool" "$REPO_DIR/apt/pool" --only-show-errors
-          aws s3 sync "s3://${BUCKET}/rpm/x86_64" "$RPMS" --exclude "*" --include "*.rpm" --only-show-errors
+          PLAN="$RUNNER_TEMP/prune-plan.txt"
+          { aws s3api list-objects-v2 --bucket "$BUCKET" --prefix apt/pool/ --query 'Contents[].Key' --output text
+            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix rpm/x86_64/ --query 'Contents[].Key' --output text; } \
+            | tr '\t' '\n' | { grep -E '\.(deb|rpm)$' || true; } \
+            | scripts/linux-repo-prune.sh --count "$KEEP_VERSIONS" --add "$VERSION" > "$PLAN"
+          echo "The repository keeps the newest $KEEP_VERSIONS versions of each package kind; $(grep -c '^keep ' "$PLAN" || true) file(s) kept, $(grep -c '^delete ' "$PLAN" || true) older."
+          if [ "$PRUNE" = "delete" ]; then
+            # A listing that failed would look like an empty repository: never go on from that.
+            [ "$(grep -c '^keep ' "$PLAN" || true)" -ge 2 ] || [ "$(grep -c '^delete ' "$PLAN" || true)" -eq 0 ] \
+              || { echo "::error::the package listing looks wrong; nothing was changed"; exit 1; }
+            while read -r _ key; do
+              mkdir -p "$REPO_DIR/$(dirname "$key")"
+              aws s3 cp "s3://${BUCKET}/${key}" "$REPO_DIR/${key}" --only-show-errors
+            done < <(grep '^keep ' "$PLAN")
+          else
+            aws s3 sync "s3://${BUCKET}/apt/pool" "$REPO_DIR/apt/pool" --only-show-errors
+            aws s3 sync "s3://${BUCKET}/rpm/x86_64" "$RPMS" --exclude "*" --include "*.rpm" --only-show-errors
+          fi
           for f in "AgentMux_${VERSION}_amd64.deb:$POOL" "AgentMux-${VERSION}-1.x86_64.rpm:$RPMS"; do
             name="${f%%:*}"; dir="${f#*:}"
             # A published package is immutable: a republish keeps the file (and its signature) that is there.
@@ -227,6 +249,30 @@ jobs:
           aws s3 cp rpm/x86_64/repodata/repomd.xml.asc "s3://${BUCKET}/rpm/x86_64/repodata/repomd.xml.asc" --only-show-errors
           aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION" --paths \
             "/apt/dists/*" "/rpm/x86_64/repodata/*" "/agentmux.asc" "/agentmux-archive-keyring.gpg" "/agentmux.sources" "/agentmux.repo" > /dev/null
+
+      # The versions older than the newest KEEP_VERSIONS, after the new indices (which no longer list them) are live. A
+      # dry run (LINUX_REPO_PRUNE is not "delete") prints what it would remove and removes nothing. A refused delete
+      # warns and does not fail the release: the repository is already published and correct.
+      - name: Remove the older versions
+        continue-on-error: true
+        shell: bash
+        env:
+          PRUNE: ${{ vars.LINUX_REPO_PRUNE }}
+        run: |
+          set -euo pipefail
+          PLAN="$RUNNER_TEMP/prune-plan.txt"
+          n="$(grep -c '^delete ' "$PLAN" || true)"
+          if [ "$n" -eq 0 ]; then echo "No older versions to remove."; exit 0; fi
+          if [ "$PRUNE" != "delete" ]; then
+            echo "Dry run: $n older file(s) would be removed (set the repository variable LINUX_REPO_PRUNE to delete to remove them):"
+            grep '^delete ' "$PLAN" | sed 's/^delete /  would remove /'
+            exit 0
+          fi
+          echo "Removing $n older file(s):"
+          while read -r _ key; do
+            echo "  remove $key"
+            aws s3 rm "s3://${BUCKET}/${key}" --only-show-errors
+          done < <(grep '^delete ' "$PLAN")
 
   # Real apt, dnf and zypper read the live repository with its signature checks on and must find this release.
   verify:
