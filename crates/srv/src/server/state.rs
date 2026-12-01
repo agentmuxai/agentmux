@@ -44,6 +44,8 @@ pub struct AppState {
     /// `None` when the shared root can't be resolved (CI / unusual envs).
     /// See `docs/specs/SPEC_GLOBAL_IDENTITY_MEMORY_DRONE_2026_06_24.md`.
     pub shared_store: Option<Arc<Store>>,
+    /// The destination's staging area for agents moved here from another computer (`agent_move::staging`).
+    pub move_staging: Option<Arc<crate::backend::agent_move::staging::Staging>>,
     /// Effective identity/memory/drone/muxbus store — `shared_store` when
     /// available, otherwise `mstore`. Handlers capture this instead of
     /// `mstore` for any operation that must survive across version upgrades.

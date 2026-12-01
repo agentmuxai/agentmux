@@ -77,6 +77,17 @@ impl MoveState {
     }
 }
 
+/// Whether the person (or a standing setting) at this computer has allowed the move to be received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consent {
+    /// Not decided: no chunk is taken.
+    #[default]
+    Pending,
+    Granted,
+    Refused,
+}
+
 /// The pair that owns a move: the source install and the requester (the agent or window that asked).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Counterpart {
@@ -94,6 +105,9 @@ pub struct Offer {
     pub total_chunks: u64,
     /// The plaintext size of the whole archive.
     pub total_bytes: u64,
+    /// The verified, signed summary of the offer (as the caller kept it), which the consent text and the later
+    /// verification are built from. Kept with the move; never read back from the wire.
+    pub summary: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,12 +121,17 @@ struct Record {
     state: MoveState,
     created_ms: i64,
     first_chunk_ms: Option<i64>,
+    #[serde(default)]
+    consent: Consent,
+    #[serde(default)]
+    summary: String,
 }
 
 /// What a caller is told about a move: its state and which chunks it still needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     pub state: MoveState,
+    pub consent: Consent,
     pub attempt: u32,
     pub total_chunks: u64,
     pub received: u64,
@@ -133,6 +152,8 @@ pub enum StageError {
     NotYours,
     /// The move is in a state that does not allow this (for example a chunk after `staged`, or a commit before it).
     WrongState(MoveState),
+    /// The move has not been allowed (or was refused) by the person at this computer: no chunk is taken.
+    NotAllowed(Consent),
     /// The call is for another attempt than the one staged.
     WrongAttempt { staged: u32 },
     /// The chunk's index or size is not one the offer declared.
@@ -154,6 +175,7 @@ impl std::fmt::Display for StageError {
             Self::Unknown => write!(f, "no such move here"),
             Self::NotYours => write!(f, "that move belongs to another computer or requester"),
             Self::WrongState(s) => write!(f, "the move is {s:?}, which does not allow that"),
+            Self::NotAllowed(c) => write!(f, "the move is not allowed here ({c:?})"),
             Self::WrongAttempt { staged } => write!(f, "this is not the attempt staged here (attempt {staged})"),
             Self::BadChunk(why) => write!(f, "the chunk is refused: {why}"),
             Self::ChunkConflict(i) => write!(f, "chunk {i} is already here with different bytes"),
@@ -237,6 +259,8 @@ impl Staging {
             let path = entry.path();
             let Some(id) = entry.file_name().to_str().map(str::to_string) else { continue };
             let drop_it = match self.read(&id) {
+                // A move whose agent is being registered stays until the outcome is recorded.
+                Ok(rec) if rec.state == MoveState::Committing => false,
                 Ok(rec) => {
                     now_ms - rec.created_ms > self.quotas.staging_ttl_ms || (rec.state == MoveState::Offered && now_ms - rec.created_ms > self.quotas.offer_ttl_ms)
                 }
@@ -297,6 +321,8 @@ impl Staging {
             state: MoveState::Offered,
             created_ms: now_ms,
             first_chunk_ms: None,
+            consent: Consent::Pending,
+            summary: offer.summary.clone(),
         })
     }
 
@@ -309,6 +335,9 @@ impl Staging {
         }
         if rec.attempt != attempt {
             return Err(StageError::WrongAttempt { staged: rec.attempt });
+        }
+        if rec.consent != Consent::Granted {
+            return Err(StageError::NotAllowed(rec.consent));
         }
         if rec.state == MoveState::Offered && now_ms - rec.created_ms > self.quotas.offer_ttl_ms {
             let _ = fs::remove_dir_all(self.dir(move_id));
@@ -333,18 +362,42 @@ impl Staging {
     fn status_of(&self, rec: &Record) -> Status {
         // An ended move keeps no chunks, which is not a reason to send them again: nothing is missing.
         match rec.state {
-            MoveState::Committed => return Status { state: rec.state, attempt: rec.attempt, total_chunks: rec.total_chunks, received: rec.total_chunks, missing: Vec::new() },
-            MoveState::Aborted => return Status { state: rec.state, attempt: rec.attempt, total_chunks: rec.total_chunks, received: 0, missing: Vec::new() },
+            MoveState::Committed => return Status { state: rec.state, consent: rec.consent, attempt: rec.attempt, total_chunks: rec.total_chunks, received: rec.total_chunks, missing: Vec::new() },
+            MoveState::Aborted => return Status { state: rec.state, consent: rec.consent, attempt: rec.attempt, total_chunks: rec.total_chunks, received: 0, missing: Vec::new() },
             _ => {}
         }
         let present = self.present(rec);
         Status {
             state: rec.state,
+            consent: rec.consent,
             attempt: rec.attempt,
             total_chunks: rec.total_chunks,
             received: present.iter().filter(|p| **p).count() as u64,
             missing: present.iter().enumerate().filter(|(_, p)| !**p).map(|(i, _)| i as u64).collect(),
         }
+    }
+
+    /// The signed summary the offer was filed with.
+    pub fn summary_of(&self, move_id: &str, who: &Counterpart) -> Result<String, StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(self.owned(move_id, who)?.summary)
+    }
+
+    /// Records the decision of the person at this computer on an offered move: `Granted` lets chunks in, `Refused` ends
+    /// the move. A decision is made once.
+    pub fn decide(&self, move_id: &str, who: &Counterpart, allow: bool) -> Result<(), StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rec = self.owned(move_id, who)?;
+        if !matches!(rec.state, MoveState::Offered) || rec.consent != Consent::Pending {
+            return Err(StageError::WrongState(rec.state));
+        }
+        if allow {
+            rec.consent = Consent::Granted;
+        } else {
+            rec.consent = Consent::Refused;
+            rec.state = MoveState::Aborted;
+        }
+        self.write(&rec)
     }
 
     /// Where the move stands, for a resume.
