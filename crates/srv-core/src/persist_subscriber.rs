@@ -34,6 +34,7 @@ use crate::state::State;
 pub mod layout_queue;
 pub mod parked;
 mod pins;
+mod tab_order;
 pub mod resync;
 
 use layout_queue::apply_layout_backend_actions_queued;
@@ -137,7 +138,7 @@ pub fn apply_event_to_mstore(
             tab_id,
             new_index,
             ..
-        } => apply_tab_reordered(mstore, workspace_id, tab_id, *new_index),
+        } => tab_order::apply_tab_reordered(mstore, workspace_id, tab_id, *new_index),
         Event::BlockCreated {
             tab_id,
             block_id,
@@ -376,45 +377,6 @@ fn apply_active_tab_changed(
     }
     ws.activetabid = new;
     mstore.update(&mut ws)?;
-    Ok(())
-}
-
-fn apply_tab_reordered(
-    mstore: &Store,
-    workspace_id: &str,
-    tab_id: &str,
-    new_index: u32,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    // Pinning was removed from AgentMux but legacy SQLite databases
-    // can still have entries in `Workspace.pinnedtabids`; bootstrap
-    // surfaces those as regular tabs in the reducer's `tab_ids`. The
-    // reducer can therefore emit a TabReordered for a tab that on
-    // disk still lives in `pinnedtabids`. Search both lists so the
-    // reorder lands wherever the tab actually is. (codex P2 #617.)
-    let target_index = new_index as usize;
-    if let Some(current_pos) = ws.tabids.iter().position(|t| t == tab_id) {
-        let len = ws.tabids.len();
-        let target = target_index.min(len.saturating_sub(1));
-        if current_pos == target {
-            return Ok(());
-        }
-        let id = ws.tabids.remove(current_pos);
-        ws.tabids.insert(target, id);
-        mstore.update(&mut ws)?;
-    } else if let Some(current_pos) = ws.pinnedtabids.iter().position(|t| t == tab_id) {
-        let len = ws.pinnedtabids.len();
-        let target = target_index.min(len.saturating_sub(1));
-        if current_pos == target {
-            return Ok(());
-        }
-        let id = ws.pinnedtabids.remove(current_pos);
-        ws.pinnedtabids.insert(target, id);
-        mstore.update(&mut ws)?;
-    }
-    // Tab not in either list — silent no-op (idempotent).
     Ok(())
 }
 
@@ -868,7 +830,8 @@ fn apply_tab_moved(
         // Skip insert if the tab is already present (idempotent on
         // duplicate delivery).
         if let Some(mut dst_ws) = tx.get::<Workspace>(dst_workspace_id)? {
-            let mut changed = false;
+            // `dst_index` counts the legacy pinned tabs too (tab_order.rs).
+            let mut changed = tab_order::fold_pinned_into_tabids(&mut dst_ws);
             if !dst_ws.tabids.iter().any(|id| id == tab_id) {
                 let clamped = (dst_index as usize).min(dst_ws.tabids.len());
                 dst_ws.tabids.insert(clamped, tab_id.to_string());
