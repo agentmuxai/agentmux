@@ -78,6 +78,29 @@ describe("measurePane", () => {
         expect(m.clipped.map((c) => c.label)).toEqual(["Token end"]);
     });
 
+    it("reports a wrapper that clips chips whose text is in child elements", () => {
+        root.innerHTML = `<div id="row" style="overflow-x: hidden"><span class="chip">Working</span><span class="chip">3 files</span></div>`;
+        size(root.querySelector("#row")!, { sw: 240, cw: 180 });
+        expect(measurePane(root, opts).clipped).toEqual([{ label: "Working 3 files", kind: "clipped", visible_px: 180, needed_px: 240 }]);
+    });
+
+    it("does not report a clipping wrapper whose only text is a secret's", () => {
+        root.innerHTML = `<div id="row" style="overflow-x: hidden"><span data-redact>hunter2</span></div>`;
+        size(root.querySelector("#row")!, { sw: 240, cw: 180 });
+        const m = measurePane(root, opts);
+        expect(m.clipped).toEqual([]);
+        expect(JSON.stringify(m)).not.toContain("hunter2");
+    });
+
+    it("reports text clipped at the bottom when the axis is y or both, not for x", () => {
+        root.innerHTML = `<p id="note" style="overflow-y: hidden">A long note that runs to a third line</p>`;
+        size(root.querySelector("#note")!, { sw: 100, cw: 100, sh: 60, ch: 40 });
+        const cut = [{ label: "A long note that runs to a third line", kind: "clipped", axis: "y", visible_px: 40, needed_px: 60 }];
+        expect(measurePane(root, { ...opts, axis: "y" }).clipped).toEqual(cut);
+        expect(measurePane(root, { ...opts, axis: "both" }).clipped).toEqual(cut);
+        expect(measurePane(root, opts).clipped).toEqual([]);
+    });
+
     it("finds the smallest text as the viewer sees it and whether it is under the floor", () => {
         root.innerHTML = `<p id="a" style="font-size: 12px">Big</p><p id="b" style="font-size: 10px">In review</p>`;
         size(root.querySelector("#a")!, { offsetWidth: 100, rect: [0, 0, 83, 10] });
