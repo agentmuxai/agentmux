@@ -10,12 +10,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{describe_markup, fail, isolated_context, page_url, unauthorized};
+use super::act::{describe_markup, fail, isolated_context, page_url};
 use super::cdp::CdpSession;
 use super::frames::{self, FrameRef, RawFrame};
 use super::types::ApiResponse;
@@ -168,12 +168,8 @@ fn still_waiting(secs: f64, url: &str, loading: bool) -> String {
 /// `POST /agentmux/browser/wait_for`.
 pub async fn wait_for_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<WaitForReq>,
 ) -> (StatusCode, Json<ApiResponse<WaitForData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let conditions = [req.text.is_some(), req.url_contains.is_some(), req.gone.is_some(), req.state.is_some()];
     if conditions.iter().filter(|c| **c).count() > 1 {
         return fail("give at most one of `text`, `url_contains`, `gone` or `state`");

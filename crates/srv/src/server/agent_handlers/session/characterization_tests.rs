@@ -54,21 +54,12 @@ fn local_def(id: &str) -> AgentDefinition {
 
 fn local_instance(id: &str, definition_id: &str, name: &str, session_id: &str, started_at: i64) -> AgentInstance {
     AgentInstance {
-        id: id.to_string(),
-        definition_id: definition_id.to_string(),
-        parent_instance_id: String::new(),
-        block_id: String::new(),
         session_id: session_id.to_string(),
         status: "available".to_string(),
-        github_context: String::new(),
-        started_at,
-        ended_at: 0,
         created_at: 1,
-        identity_id: String::new(),
-        memory_id: String::new(),
         instance_name: name.to_string(),
         working_directory: format!("/local/{id}"),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(id, definition_id, "", started_at)
     }
 }
 

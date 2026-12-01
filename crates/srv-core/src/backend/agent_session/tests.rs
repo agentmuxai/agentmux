@@ -629,7 +629,7 @@ fn block_zones_look_incomplete_is_false_with_no_blocks_empty_snapshots_or_popula
 
 // ---- Two-tier picker Phase 1 migration tests ----
 
-use crate::backend::storage::store::{AgentDefinition, AgentInstance, InstanceStatus};
+use crate::backend::storage::store::{AgentDefinition, AgentInstance};
 
 fn insert_template(
     mstore: &Arc<Store>,
@@ -655,21 +655,8 @@ fn insert_named_instance(
     started_at: i64,
 ) {
     let inst = AgentInstance {
-        id: id.to_string(),
-        definition_id: def_id.to_string(),
-        parent_instance_id: String::new(),
-        block_id: String::new(),
-        session_id: String::new(),
-        status: InstanceStatus::Running.as_str().to_string(),
-        github_context: String::new(),
-        started_at,
-        ended_at: 0,
-        created_at: started_at,
-        identity_id: String::new(),
-        memory_id: String::new(),
         instance_name: instance_name.to_string(),
-        working_directory: String::new(),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(id, def_id, "", started_at)
     };
     mstore.instance_create(&inst).unwrap();
 }

@@ -12,6 +12,7 @@ import { Button, Field, Select, TextInput, type SelectOption } from "@/app/eleme
 import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
+import { errorText } from "./vault-action";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
@@ -324,7 +325,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
             setAnswered(true);
             done();
         } catch (e) {
-            const message = e instanceof Error ? e.message : String(e);
+            const message = errorText(e);
             // The agent gave up, or another window answered: nothing is waiting any more.
             if (/no longer waiting/i.test(message)) {
                 done();

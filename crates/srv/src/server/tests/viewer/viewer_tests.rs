@@ -577,6 +577,8 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     assert_eq!(data["line"], 2);
     assert_eq!(lines_of(&data), vec!["{\"n\":2}", "{\"n\":3}", "{\"n\":4}"]);
     assert_eq!(id.as_deref(), Some(format!("{gen}:5").as_str()));
+    let (event, _, data) = next_event(&mut body).await.unwrap();
+    assert_eq!((event.as_str(), data), ("pending", serde_json::json!({ "queued": 0 })), "then what waits, once");
     append(&state, &block, "{\"n\":5}");
     let (_, _, next) = next_event(&mut body).await.unwrap();
     assert_eq!(next["line"], 5);
@@ -586,6 +588,7 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     // Up to date: nothing until something new.
     let (_, mut body) = open_feed(&state, &name, &token, Some(&format!("{gen}:6"))).await;
     assert_eq!(next_chunk(&mut body).await.unwrap(), "retry: 3000\n\n");
+    assert_eq!(next_event(&mut body).await.unwrap().0, "pending", "what waits, once");
     append(&state, &block, "{\"n\":6}");
     let (event, _, data) = next_event(&mut body).await.unwrap();
     assert_eq!((event.as_str(), data["line"].as_u64()), ("append", Some(6)));
@@ -1165,4 +1168,16 @@ fn what_waits_is_sent_when_it_changes_and_after_a_snapshot_when_anything_waits()
     assert_eq!(pending_step(&mut shown, question.clone(), true), Some(question.clone()), "the device started over");
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), Some(PendingFacts::default()), "answered");
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), true), None);
+}
+
+#[test]
+fn a_resumed_feed_is_told_what_waits_once_even_when_nothing_does() {
+    use crate::backend::blockcontroller::PendingRequest;
+    let mut shown = None;
+    let event = String::from_utf8(pending_on_resume(&mut shown, PendingFacts::default()).to_vec()).unwrap();
+    assert!(event.starts_with("event: pending\n"), "{event}");
+    assert!(event.contains(r#""queued":0"#) && !event.contains(r#""open""#), "nothing waits, said so: {event}");
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), None, "then only on a change");
+    let question = PendingFacts { open: Some(PendingRequest { id: "t1".into(), kind: "question" }), queued: 0 };
+    assert_eq!(pending_step(&mut shown, question.clone(), false), Some(question));
 }

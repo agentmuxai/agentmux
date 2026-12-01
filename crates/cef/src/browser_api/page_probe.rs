@@ -25,12 +25,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call, fail, isolated_context, unauthorized};
+use super::act::{call, fail, isolated_context};
 use super::cdp::{is_frozen, CdpSession};
 use super::types::ApiResponse;
 use crate::browser_panes::discard::DiscardOp;
@@ -292,12 +292,8 @@ async fn probe_one(state: Arc<AppState>, kind: BrowserKind, detail: bool) -> Pag
 /// `POST /agentmux/browser/page_probe` — `{ browsers: [PageProbe] }`, one per browser the host holds.
 pub async fn page_probe_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ProbeReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut set = tokio::task::JoinSet::new();
     for kind in crate::renderer_map::browser_kinds(&state) {
         set.spawn(probe_one(state.clone(), kind, req.detail));

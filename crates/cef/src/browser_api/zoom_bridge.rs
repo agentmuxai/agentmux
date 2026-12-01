@@ -9,13 +9,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::routes::authorized_pub as authorized;
-use super::shortcuts::{eval, js_str, open_app_window, reply, unauthorized, Reply};
+use super::shortcuts::{eval, js_str, open_app_window, reply, Reply};
 use crate::state::AppState;
 
 /// What the page's zoom API does; anything else is refused before a page is touched.
@@ -42,10 +40,7 @@ fn call_expr(op: &str, args: &Value) -> Result<String, String> {
 }
 
 /// `POST /agentmux/browser/zoom_op`
-pub async fn zoom_op(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ZoomOpReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn zoom_op(State(state): State<Arc<AppState>>, Json(req): Json<ZoomOpReq>) -> Reply {
     let expr = match call_expr(&req.op, &req.args) {
         Ok(e) => e,
         Err(e) => return reply(Err(e)),

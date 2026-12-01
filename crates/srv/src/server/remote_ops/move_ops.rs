@@ -74,7 +74,7 @@ fn me(state: &AppState) -> Result<crate::backend::storage::wan_identity::WanInst
 
 /// The public key of the install the caller's certificate names. The certificate must be one this computer holds for the
 /// caller's agent, name the same install the request was admitted under, and verify down to its own key.
-fn source_key(state: &AppState, caller: &RemoteCaller) -> Result<[u8; 32], RemoteRefusal> {
+pub(super) fn source_key(state: &AppState, caller: &RemoteCaller) -> Result<[u8; 32], RemoteRefusal> {
     let bad = || RemoteRefusal::new("needs_certificate", "the caller's install key could not be established");
     let cert = state.lan_discovery.cached_lan_cert(&caller.slug).ok_or_else(bad)?;
     if cert.instance_id != caller.instance_id || cert.check_chain().is_none() {
@@ -220,8 +220,14 @@ struct CommitReq {
     attempt: u32,
 }
 
-fn registered(def: &crate::backend::storage::AgentDefinition, warnings: &[String]) -> Value {
-    json!({ "status": "registered", "agent": { "uid": def.id, "name": def.name, "slug": def.slug }, "warnings": warnings })
+/// The agent's LAN key here (made when there is none): the key peers will see it sign with from now on, which the source
+/// names in its statement that the name moved.
+fn lan_key_of(state: &AppState, slug: &str) -> String {
+    state.mstore.agent_lan_key_ensure(slug).map(|k| k.public_key).unwrap_or_default()
+}
+
+fn registered(state: &AppState, def: &crate::backend::storage::AgentDefinition, warnings: &[String]) -> Value {
+    json!({ "status": "registered", "agent": { "uid": def.id, "name": def.name, "slug": def.slug }, "lan_key": lan_key_of(state, &def.slug), "warnings": warnings })
 }
 
 /// The chunks, opened and put together as one file at `path`: the archive the source wrote. Anything that does not open
@@ -327,7 +333,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         Ok(placed) => {
             staging.mark_committed(&req.move_id, who).map_err(refuse)?;
             tracing::info!(uid = %placed.uid, "agent move: registered here");
-            Ok(json!({ "status": "registered", "agent": { "uid": placed.uid, "name": placed.name, "slug": placed.slug }, "warnings": placed.warnings }))
+            Ok(json!({ "status": "registered", "agent": { "uid": placed.uid, "name": placed.name, "slug": placed.slug }, "lan_key": lan_key_of(state, &placed.slug), "warnings": placed.warnings }))
         }
         Err(why) => {
             let _ = staging.end_commit_failed(&req.move_id, who);
@@ -350,10 +356,10 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     // Asked again after the agent was registered (the answer was lost, or a restart came between): the same answer.
     let def_here = state.mstore.agent_def_get(&summary.agent_uid).ok().flatten();
     match (st.state, def_here) {
-        (MoveState::Committed, Some(def)) => return Ok(registered(&def, &[])),
+        (MoveState::Committed, Some(def)) => return Ok(registered(state, &def, &[])),
         (MoveState::Committing, Some(def)) => {
             staging.mark_committed(&req.move_id, &who).map_err(refuse)?;
-            return Ok(registered(&def, &[]));
+            return Ok(registered(state, &def, &[]));
         }
         _ => {}
     }

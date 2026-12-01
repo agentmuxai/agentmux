@@ -24,16 +24,8 @@ use crate::state::AppState;
 /// §5.2 for response shape.
 pub async fn query(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<QueryReq>,
 ) -> (StatusCode, Json<ApiResponse<QueryData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     // Resolve block_id → the browser whose page holds it.
     let resolved = match state
         .browser_api
@@ -114,16 +106,8 @@ pub async fn query(
 /// `document.activeElement` of the pane as an `Element`. See §5.2.
 pub async fn focus_info(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FocusInfoReq>,
 ) -> (StatusCode, Json<ApiResponse<FocusInfoData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
         Ok(c) => c,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -189,16 +173,8 @@ pub async fn focus_info(
 /// code execution in whatever origin the pane currently loads.
 pub async fn eval(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<EvalReq>,
 ) -> (StatusCode, Json<ApiResponse<EvalData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let mut cdp = match open_dedicated_pane(&state, &req.block_id, "eval").await {
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -298,16 +274,8 @@ pub async fn capture_window_viewport(state: &Arc<AppState>, label: &str, quality
 /// `Page.captureScreenshot`.
 pub async fn screenshot(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ScreenshotReq>,
 ) -> (StatusCode, Json<ApiResponse<ScreenshotData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
         Ok(c) => c,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -500,16 +468,8 @@ fn centroid_refusal(cent: &serde_json::Value, selector: &str) -> Option<String> 
 /// why the stress test uses this rather than eval'ing `.click()`.
 pub async fn click_element(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<ClickElementReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
         Ok(c) => c,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -588,16 +548,8 @@ pub async fn click_element(
 /// `click_element` when you want the full mouse-gesture semantics.
 pub async fn focus_element(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FocusElementReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let (mut cdp, scope_to_block) = match open_cdp_for_block(&state, &req.block_id).await {
         Ok(c) => c,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -650,16 +602,8 @@ pub async fn focus_element(
 /// first.
 pub async fn dispatch_key(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<DispatchKeyReq>,
 ) -> (StatusCode, Json<ApiResponse<DispatchKeyData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     // Exactly one of text / key must be set.
     if req.text.is_some() == req.key.is_some() {
         return ok_body(ApiResponse::err(
@@ -817,16 +761,8 @@ pub async fn dispatch_key(
 /// will re-probe `/json` if the target id changes.)
 pub async fn navigate(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<NavigateReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let mut cdp = match open_dedicated_pane(&state, &req.block_id, "navigate").await {
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -877,16 +813,8 @@ async fn step_history(cdp: &mut CdpSession, delta: i64) -> Result<(), String> {
 /// (or `eval("location.href")`) to confirm what happened.
 pub async fn back(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<HistoryReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let mut cdp = match open_dedicated_pane(&state, &req.block_id, "back").await {
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -906,16 +834,8 @@ pub async fn back(
 /// See `back` for the target-cache rationale.
 pub async fn forward(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<HistoryReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let mut cdp = match open_dedicated_pane(&state, &req.block_id, "forward").await {
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -963,16 +883,7 @@ pub struct OwnedPanesReq {
 
 /// `POST /agentmux/browser/renderer_map` — which renderer process serves
 /// which window or pane (`crate::renderer_map`), for srv's Tower pane.
-pub async fn renderer_map(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> (StatusCode, Json<ApiResponse<crate::renderer_map::RendererMapData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
+pub async fn renderer_map(State(state): State<Arc<AppState>>) -> (StatusCode, Json<ApiResponse<crate::renderer_map::RendererMapData>>) {
     let renderers = crate::renderer_map::snapshot(&state);
     ok_body(ApiResponse::ok(crate::renderer_map::RendererMapData { renderers }))
 }
@@ -983,15 +894,8 @@ pub async fn renderer_map(
 /// (SPEC_BROWSER_PANE_NATIVE_POPUPS_AGENT_DRIVEN_2026_10_08.md §3).
 pub async fn owned_panes(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<OwnedPanesReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
     {
         let mut owned = state.owned_panes.lock();
         owned.clear();
@@ -1022,17 +926,7 @@ pub struct DialogAnswerReq {
 /// `POST /agentmux/browser/dialog_answer` — srv's answer to a page dialog it
 /// asked the person about (SPEC_BROWSER_PANE_NATIVE_DIALOGS_2026_10_17.md
 /// §4.1). A dialog that already ended is nothing to do.
-pub async fn dialog_answer(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(req): Json<DialogAnswerReq>,
-) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
+pub async fn dialog_answer(Json(req): Json<DialogAnswerReq>) -> (StatusCode, Json<ApiResponse<AckData>>) {
     crate::client::jsdialog::answer(&req.id, req.accept);
     ok_body(ApiResponse::ok(AckData::new()))
 }
@@ -1043,16 +937,8 @@ pub async fn dialog_answer(
 /// target-cache invalidation is needed.
 pub async fn reload(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<HistoryReq>,
 ) -> (StatusCode, Json<ApiResponse<AckData>>) {
-    if !authorized(&headers, &state.ipc_token) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-        );
-    }
-
     let mut cdp = match open_dedicated_pane(&state, &req.block_id, "reload").await {
         Ok(cdp) => cdp,
         Err(e) => return ok_body(ApiResponse::err(e)),
@@ -1120,7 +1006,7 @@ fn reject_if_shared_target(scope_to_block: bool, op: &str, block_id: &str) -> Re
     Ok(())
 }
 
-/// `authorized` for the sibling `act` module's routes.
+/// `authorized` for the route layer that every request passes (`super::require_token`).
 pub(super) fn authorized_pub(headers: &HeaderMap, expected: &str) -> bool {
     authorized(headers, expected)
 }

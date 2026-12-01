@@ -16,12 +16,11 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{backend_of, call, call_on, check_click, click_element, describe, fail, insert_text, isolated_context, page_now, page_url, redact_secret, refuse_typing_into_secret_field, unauthorized, ClickCheck, READ_BACK};
+use super::act::{backend_of, call, call_on, check_click, click_element, describe, fail, insert_text, isolated_context, page_now, page_url, redact_secret, refuse_typing_into_secret_field, ClickCheck, READ_BACK};
 use super::snapshot::DomFacts;
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -143,10 +142,7 @@ fn refused(key: &str, why: &str) -> String {
 /// `needs_approval` when the click commits something; `resolved` says what the
 /// key was taken to mean. A space in a text field is typed here, after the
 /// secret-field guard.
-pub async fn press_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<PressReq>) -> (axum::http::StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn press_route(State(state): State<Arc<AppState>>, Json(req): Json<PressReq>) -> (axum::http::StatusCode, Json<ApiResponse<Value>>) {
     if req.key != "Enter" && req.key != "Space" {
         return fail("press takes Enter or Space");
     }

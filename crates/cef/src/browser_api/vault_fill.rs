@@ -17,12 +17,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call_on, describe, fail, isolated_context, page_url, resolve, unauthorized, PREPARE_FILL};
+use super::act::{call_on, describe, fail, isolated_context, page_url, resolve, PREPARE_FILL};
 use super::frames;
 use super::key_typing;
 use super::snapshot::{self, DomFacts};
@@ -160,12 +160,8 @@ pub(super) async fn locate(
 /// `POST /agentmux/browser/field_info`.
 pub async fn field_info_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FieldReq>,
 ) -> (StatusCode, Json<ApiResponse<FieldInfo>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-field").await {
         Ok(c) => c,
         Err(e) => return fail(e),
@@ -255,12 +251,8 @@ fn in_another_sites_frame(field_origin: &str, page: &str, frame: &Option<frames:
 /// `POST /agentmux/browser/vault_fill`.
 pub async fn vault_fill_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FillReq>,
 ) -> (StatusCode, Json<ApiResponse<FillData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-fill").await {
         Ok(c) => c,
         Err(e) => return fail(e),

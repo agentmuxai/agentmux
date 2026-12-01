@@ -17,13 +17,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
-use super::routes::authorized_pub as authorized;
 use super::types::ApiResponse;
 use crate::state::AppState;
 
@@ -74,13 +73,6 @@ pub(super) type Reply = (StatusCode, Json<ApiResponse<Value>>);
 
 /// How many dialogs are open in the page.
 const DIALOGS: &str = r#"document.querySelectorAll("[role=dialog]").length"#;
-
-pub(super) fn unauthorized() -> Reply {
-    (
-        StatusCode::UNAUTHORIZED,
-        Json(ApiResponse::err("unauthorized: missing or invalid bearer token")),
-    )
-}
 
 pub(super) fn reply(r: Result<Value, String>) -> Reply {
     (
@@ -154,10 +146,7 @@ where
 }
 
 /// `POST /agentmux/browser/list_shortcuts`
-pub async fn list_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ListReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn list_shortcuts(State(state): State<Arc<AppState>>, Json(req): Json<ListReq>) -> Reply {
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
             eval(&mut cdp, &api_call("list()")).await.map(|list| json!({ "shortcuts": list }))
@@ -167,10 +156,7 @@ pub async fn list_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderM
 }
 
 /// `POST /agentmux/browser/run_command`
-pub async fn run_command(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<RunReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn run_command(State(state): State<Arc<AppState>>, Json(req): Json<RunReq>) -> Reply {
     let call = format!("run({}, {})", js_str(&req.command), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
@@ -181,10 +167,7 @@ pub async fn run_command(State(state): State<Arc<AppState>>, headers: HeaderMap,
 }
 
 /// `POST /agentmux/browser/press_keys`
-pub async fn press_keys(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<PressReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn press_keys(State(state): State<Arc<AppState>>, Json(req): Json<PressReq>) -> Reply {
     let plan_call = format!("plan({}, {})", js_str(&req.keys), js_opt(req.target.as_deref()));
     reply(
         with_window(&state, &req.block_id, |mut cdp| async move {
@@ -196,10 +179,7 @@ pub async fn press_keys(State(state): State<Arc<AppState>>, headers: HeaderMap, 
 
 /// `POST /agentmux/browser/set_shortcut`: the page applies the same edit the Settings view makes, refuses what an
 /// agent may not do, and tells the person (which can undo it).
-pub async fn set_shortcut(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SetReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn set_shortcut(State(state): State<Arc<AppState>>, Json(req): Json<SetReq>) -> Reply {
     let request = json!({ "command": req.command, "bindings": req.bindings, "when": req.when });
     let call = format!("set({request}, {})", js_str(&req.agent));
     reply(
@@ -211,10 +191,7 @@ pub async fn set_shortcut(State(state): State<Arc<AppState>>, headers: HeaderMap
 }
 
 /// `POST /agentmux/browser/reset_shortcuts`: one command, or every command, back on its defaults.
-pub async fn reset_shortcuts(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ResetReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn reset_shortcuts(State(state): State<Arc<AppState>>, Json(req): Json<ResetReq>) -> Reply {
     let request = json!({ "command": req.command, "all": req.all });
     let call = format!("reset({request}, {})", js_str(&req.agent));
     reply(

@@ -577,7 +577,7 @@ mod tests {
     use super::*;
     use super::super::oauth_probe::oauth_status;
     use crate::backend::storage::store::{
-        AgentInstance, IdentityAccount, InstanceStatus, Bundle, SecretRef,
+        AgentInstance, IdentityAccount, Bundle, SecretRef,
     };
 
     fn make_store() -> Arc<Store> {
@@ -762,21 +762,8 @@ mod tests {
 
     fn make_instance(block_id: &str, identity_id: &str) -> AgentInstance {
         AgentInstance {
-            id: format!("inst-{block_id}"),
-            definition_id: "def-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block_id.to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: identity_id.to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(&format!("inst-{block_id}"), "def-1", block_id, 0)
         }
     }
 
@@ -1427,21 +1414,8 @@ mod tests {
         // creates a NEW row keyed by the launch id, not the template's —
         // exactly the shape that used to be invisible to `agent_def_get`.
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "launch-ambient".to_string(),
-            definition_id: "tpl-ambient".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-ambient".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-ambient".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-ambient", "tpl-ambient", "block-gate-ambient", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "launch-ambient", "sanity: a template launch creates its own row");
@@ -1486,21 +1460,8 @@ mod tests {
         store.agent_identity_link("tpl-bound", "acct-tpl", "claude").unwrap();
 
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "launch-bound".to_string(),
-            definition_id: "tpl-bound".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-bound".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-tpl-bound".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-bound", "tpl-bound", "block-gate-bound", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "launch-bound", "sanity: a template launch creates its own row");
@@ -1561,21 +1522,8 @@ mod tests {
         store.agent_def_insert(&mut fork).unwrap();
 
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "agent-fork".to_string(),
-            definition_id: "agent-fork".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-fork".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-fork".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("agent-fork", "agent-fork", "block-gate-fork", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "agent-fork", "sanity: a fork of a non-template agent folds into its own row");

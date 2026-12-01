@@ -387,7 +387,7 @@ cp -R dist/schema "$APP/Contents/Resources/schema"
 ln -s "../Resources/schema" "$APP/Contents/MacOS/schema"
 
 # GL libs (libvk_swiftshader, libvulkan, libcef_sandbox): the CEF framework carries its own copies in
-# Versions/A/Libraries, and that is where Chromium loads them from, with hardware GL and with the software fallback
+# Libraries (Versions/A/Libraries in a versioned framework; a flat cef-dll-sys one has no Versions/), and that is where Chromium loads them from, with hardware GL and with the software fallback
 # alike (measured on a packaged build: lsof on the GPU process names only the framework's copy, and the same run with
 # the copies next to the host exe and in the two GL helpers removed starts the GPU process, the renderers and a second
 # pane, with Metal and with --disable-gpu). Copies in Contents/MacOS and in the helper apps were never loaded and cost
@@ -395,7 +395,7 @@ ln -s "../Resources/schema" "$APP/Contents/MacOS/schema"
 # would otherwise be dropped without a word.
 shopt -s nullglob
 for f in dist/cef/*.dylib; do
-    [ -f "dist/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/$(basename "$f")" ] \
+    [ -f "dist/Frameworks/Chromium Embedded Framework.framework/Libraries/$(basename "$f")" ] \
         || { echo "ERROR: $(basename "$f") is in dist/cef but not in the CEF framework's Libraries; the app would lose it" >&2; exit 1; }
 done
 shopt -u nullglob
@@ -404,19 +404,15 @@ shopt -u nullglob
 ditto "dist/Frameworks/Chromium Embedded Framework.framework" \
       "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
 
-# CEF Helper apps — on macOS, Chromium launches renderer/GPU/utility
-# subprocesses as the standard per-type helper apps named "<App> Helper (<Type>)"
-# (CEF's canonical macOS layout). Each is a copy of the host binary (which
-# handles --type subprocess mode), with a distinct bundle id + LSUIElement, so
-# the macOS process model accepts them instead of re-execing the main bundle.
-# (The patched CEF framework additionally disables the Mach-port peer
-# process_requirement validation that failed on macOS 26 — the deeper fix.)
-# The patched from-source CEF 148 framework spawns renderer/GPU/utility
-# subprocesses as per-type named helpers (Renderer/GPU/Plugin/Alloy) regardless
-# of browser_subprocess_path — it derives the path from the bundle name directly.
-# Five variants are required:
-#   Generic  — fallback + resolve_browser_subprocess_path() target
-#   Renderer / GPU / Plugin / Alloy — spawned by the patched CEF 148 framework
+# CEF Helper app — on macOS, Chromium launches renderer/GPU/utility subprocesses from a helper app, a copy of the host
+# binary (which handles --type subprocess mode) with its own bundle id + LSUIElement, so the macOS process model
+# accepts it instead of re-execing the main bundle. The host points CEF at "AgentMux Helper" with
+# browser_subprocess_path (resolve_browser_subprocess_path in crates/cef/src/lib.rs), and that is the only helper that
+# runs: on a packaged build (CEF 148, this framework) every renderer, the GPU process and the network, storage and audio
+# processes all ran from "AgentMux Helper.app", on a clone with only that helper, with hardware GL and with --disable-gpu
+# (software GL), and in a second pane. The four per-type apps this script used to add (GPU, Plugin, Renderer, Alloy) were
+# never started, and each was a 9.5 MB copy of the host binary. If a framework update ever starts spawning them again,
+# add the names back here (the signing script signs whatever Contents/Frameworks/*Helper*.app holds).
 # Alerts (Chromium's native notification service) is intentionally excluded.
 # AgentMux never uses OS notifications; including the helper triggers macOS to
 # show a "Notifications may include alerts…" permission prompt on first launch
@@ -425,9 +421,8 @@ ditto "dist/Frameworks/Chromium Embedded Framework.framework" \
 # processing (crates/cef/src/app.rs) CEF never spawns the Alerts helper, so
 # omitting it from the bundle is safe and eliminates both prompts permanently.
 # See docs/retro/retro-macos-notification-double-prompt-regression-2026-06-22.md
-HELPER_NAMES=("AgentMux Helper" "AgentMux Helper (GPU)" "AgentMux Helper (Plugin)" \
-              "AgentMux Helper (Renderer)" "AgentMux Helper (Alloy)")
-HELPER_IDS=("helper" "helper.gpu" "helper.plugin" "helper.renderer" "helper.alloy")
+HELPER_NAMES=("AgentMux Helper")
+HELPER_IDS=("helper")
 HELPER_APPS=()
 shopt -s nullglob
 for i in "${!HELPER_NAMES[@]}"; do

@@ -220,11 +220,7 @@ mod tests {
         meta.insert("view".to_string(), serde_json::json!("agent"));
         let mut block = Block { oid: BLOCK.to_string(), parentoref: String::new(), version: 0, runtimeopts: None, stickers: None, meta, subblockids: None };
         store.insert(&mut block).unwrap();
-        let instance = crate::backend::storage::agents::AgentInstance {
-            id: "inst-pane".into(), definition_id: "def-pane".into(), parent_instance_id: String::new(), block_id: BLOCK.into(), session_id: String::new(),
-            status: crate::backend::storage::store::InstanceStatus::Running.as_str().to_string(), github_context: String::new(), started_at: 0, ended_at: 0, created_at: 0,
-            identity_id: String::new(), memory_id: String::new(), instance_name: String::new(), working_directory: String::new(), display_hidden: false,
-        };
+        let instance = crate::backend::storage::agents::test_agent_instance("inst-pane", "def-pane", BLOCK, 0);
         store.instance_create(&instance).unwrap();
         let shown = |store: &Store| store.get::<Block>(BLOCK).unwrap().unwrap().meta.get(BLOCK_META_KEY).cloned().unwrap_or(serde_json::Value::Null);
 

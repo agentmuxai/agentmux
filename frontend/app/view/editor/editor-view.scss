@@ -117,8 +117,8 @@
     padding: var(--space-1);
 }
 
-// A treeitem holds its row and, for an open folder, its children: the row
-// draws the item's state, so the item itself draws nothing.
+// A treeitem holds its row: the row draws the item's state, so the item itself
+// draws nothing.
 .file-tree-item:focus {
     outline: none;
 }

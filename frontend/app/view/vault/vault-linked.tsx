@@ -13,6 +13,7 @@ import { Field, IconButton, Pill, Switch, TextArea, TextInput } from "@/app/elem
 import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { writeText } from "@/util/clipboard";
+import { errorText } from "./vault-action";
 
 /** A linked entry nobody has checked for this many days is marked unchecked (srv's `UNCHECKED_DAYS`). */
 export const UNCHECKED_DAYS = 30;
@@ -124,7 +125,7 @@ export function CopyPlaceButton(props: { entry: VaultEntryInfo; onError: (messag
             await writeText(props.entry.fields.source_location ?? "");
             props.onError(null);
         } catch (err) {
-            props.onError(err instanceof Error ? err.message : String(err));
+            props.onError(errorText(err));
         }
     };
     return <IconButton icon="copy" label={t("vault.linked.copyPlace")} density="compact" onClick={() => copy()} />;

@@ -12,6 +12,7 @@ import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
+import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
 import { declineRequest, denyAllFrom, pendingFrom, vaultRequests, vaultUses } from "./vault-store";
 import { CLIP, Clipped, createUseAnswer, promptTitle, UseQuestion } from "./vault-use-question";
@@ -65,7 +66,7 @@ function VaultRequestItem(props: {
             await declineRequest(r.id);
             props.onError(null);
         } catch (e) {
-            props.onError(e instanceof Error ? e.message : String(e));
+            props.onError(errorText(e));
         }
     };
     return (

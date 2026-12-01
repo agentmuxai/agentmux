@@ -17,6 +17,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import type { VaultSection } from "@/types/rpc/VaultSection";
+import { createAsyncAction, errorText, type AsyncAction } from "./vault-action";
 import { SECTION_LABELS } from "./vault-kinds";
 import { isLinked } from "./vault-linked";
 import {
@@ -60,7 +61,7 @@ type Group = { section: VaultSection; entries: VaultEntryInfo[] };
 type Saved = { count: number; file_name: string; whole?: boolean };
 
 /** The dialog's signals and the entries it can export: which are chosen, the passphrase typed twice, the format, and for an unencrypted file the place and the word. */
-interface ExportState {
+interface ExportState extends AsyncAction {
     onClose: () => void;
     entries: () => VaultEntryInfo[];
     /** The entries the chosen format can hold: the linked ones for a file of links only, else all. */
@@ -73,10 +74,6 @@ interface ExportState {
     setAgain: Setter<string>;
     show: Accessor<boolean>;
     setShow: Setter<boolean>;
-    busy: Accessor<boolean>;
-    setBusy: Setter<boolean>;
-    error: Accessor<string | null>;
-    setError: Setter<string | null>;
     done: Accessor<Saved | null>;
     setDone: Setter<Saved | null>;
     // An AgentMux `.vault` file, or a KeePass database to take to another manager.
@@ -98,8 +95,6 @@ function createExportState(props: { onClose: () => void }): ExportState {
     const [pass, setPass] = createSignal("");
     const [again, setAgain] = createSignal("");
     const [show, setShow] = createSignal(false);
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
     const [done, setDone] = createSignal<Saved | null>(null);
     const [format, setFormat] = createSignal<Format>("vault");
     const [place, setPlace] = createSignal<PlainPlace | null>(null);
@@ -123,10 +118,7 @@ function createExportState(props: { onClose: () => void }): ExportState {
         setAgain,
         show,
         setShow,
-        busy,
-        setBusy,
-        error,
-        setError,
+        ...createAsyncAction(),
         done,
         setDone,
         format,
@@ -151,7 +143,6 @@ const confirmed = (s: ExportState) => s.typed().trim().toLowerCase() === PLAIN_C
 const today = () => new Date().toISOString().slice(0, 10);
 const chosenIds = (s: ExportState) =>
     selected(s).length === s.held().length ? undefined : selected(s).map((e) => e.id);
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function pickFormat(s: ExportState, f: Format) {
     // Changing format forgets a place chosen for another.
@@ -165,32 +156,20 @@ function pickFormat(s: ExportState, f: Format) {
 async function choosePlace(s: ExportState) {
     const f = plainFormat(s);
     if (!f) return;
-    s.setBusy(true);
-    s.setError(null);
-    try {
-        s.setPlace(await choosePlainPlace({ format: f, defaultName: `agentmux-${today()}` }));
-    } catch (e) {
-        s.setError(errorText(e));
-    } finally {
-        s.setBusy(false);
-    }
+    await s.run(async () => s.setPlace(await choosePlainPlace({ format: f, defaultName: `agentmux-${today()}` })));
 }
 
-async function exportUnencrypted(s: ExportState) {
+// Not `async`: the button that asks stops waiting in the turn the answer is shown, so a press right after a
+// refusal is taken. The run's own promise is handed back for that.
+function exportUnencrypted(s: ExportState): Promise<unknown> {
     const f = plainFormat(s);
     const at = s.place();
-    if (!f || !at || !confirmed(s)) return;
-    s.setBusy(true);
-    s.setError(null);
-    try {
+    if (!f || !at || !confirmed(s)) return Promise.resolve();
+    return s.run(async () => {
         s.setDone(await exportPlain({ format: f, pickId: at.pickId, ids: chosenIds(s) }));
         s.setPlace(null);
         s.setTyped("");
-    } catch (e) {
-        s.setError(errorText(e));
-    } finally {
-        s.setBusy(false);
-    }
+    });
 }
 
 function close(s: ExportState) {
@@ -219,10 +198,8 @@ async function suggest(s: ExportState) {
 }
 
 async function save(s: ExportState) {
-    s.setBusy(true);
-    s.setError(null);
     const links = s.format() === "links";
-    try {
+    await s.run(async () => {
         const res = await exportVault({
             ids: chosenIds(s),
             passphrase: s.pass(),
@@ -239,11 +216,7 @@ async function save(s: ExportState) {
             s.setPass("");
             s.setAgain("");
         }
-    } catch (e) {
-        s.setError(errorText(e));
-    } finally {
-        s.setBusy(false);
-    }
+    });
 }
 
 export function VaultExportDialog(props: { onClose: () => void }): JSX.Element {
