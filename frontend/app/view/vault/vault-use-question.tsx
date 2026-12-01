@@ -308,7 +308,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
 export type UseAnswerState = ReturnType<typeof createUseAnswer>;
 
 /** The value the person types for a use with no entry yet, and whether to keep it. */
-function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boolean }): JSX.Element {
+function TypedValue(props: { use: UseRequest; answer: UseAnswerState }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     // A card is typed whole, in the person's own form: number, expiry, code, name and ZIP.
@@ -319,7 +319,6 @@ function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boo
                 why={t("vault.use.askedBecause", { reason: clip(u.reason, CLIP.reason) })}
                 busy={a.busy()}
                 answered={a.answered()}
-                focus={props.focus}
                 save={a.save()}
                 onSave={a.setSave}
                 onText={a.setTyped}
@@ -337,7 +336,7 @@ function TypedValue(props: { use: UseRequest; answer: UseAnswerState; focus: boo
             }}
         >
             <Field label={clip(u.entry_label, CLIP.label)} layout="stacked" description={t("vault.use.askedBecause", { reason: clip(u.reason, CLIP.reason) })}>
-                <TextInput type="password" autocomplete="new-password" spellcheck={false} autofocus={props.focus} value={a.typed()} onInput={(e) => a.setTyped(e.currentTarget.value)} disabled={a.busy()} />
+                <TextInput type="password" autocomplete="new-password" spellcheck={false} value={a.typed()} onInput={(e) => a.setTyped(e.currentTarget.value)} disabled={a.busy()} />
             </Field>
             <label class="vault-check">
                 <input type="checkbox" checked={a.save()} onChange={(e) => a.setSave(e.currentTarget.checked)} disabled={a.busy()} />
@@ -396,7 +395,7 @@ function pickedExpired(u: UseRequest, a: UseAnswerState): boolean {
 }
 
 /** What a fill, sign-in, command or capture is about: where it goes, and whose value. */
-function UseSubject(props: { use: UseRequest; answer: UseAnswerState; focus: boolean }): JSX.Element {
+function UseSubject(props: { use: UseRequest; answer: UseAnswerState }): JSX.Element {
     const u = props.use;
     return (
         <>
@@ -431,16 +430,16 @@ function UseSubject(props: { use: UseRequest; answer: UseAnswerState; focus: boo
                     </Show>
                 }
             >
-                <TypedValue use={u} answer={props.answer} focus={props.focus} />
+                <TypedValue use={u} answer={props.answer} />
             </Show>
         </>
     );
 }
 
-/** The question and its answers, laid out by `Body` and `Actions` (the modal's
- *  parts, or the card's). `focus` lets a typed value's field take the focus: the
- *  window's prompt may, a card in the agent's pane never does (spec §4.4). */
-export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }>; focus: boolean }): JSX.Element {
+/** The question and its answers, laid out by `Body` and `Actions`: the Vault pane's item, or the card in the
+ *  agent's pane. A typed value's field never takes the focus: a question does not pull it from where the
+ *  person is typing (spec §4.4). */
+export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Body: Component<{ children: JSX.Element }>; Actions: Component<{ children: JSX.Element }> }): JSX.Element {
     const u = props.use;
     const a = props.answer;
     const held = holdOnActivity(u);
@@ -453,7 +452,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                         <>
                             <UseDeadline use={u} />
                             <UseSays use={u} />
-                            <UseSubject use={u} answer={a} focus={props.focus} />
+                            <UseSubject use={u} answer={a} />
                         </>
                     }
                 >
@@ -473,7 +472,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                 </Show>
             </props.Body>
             <props.Actions>
-                <Button data-modal-dismiss tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
+                <Button tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
                     {t("vault.use.deny")}
                 </Button>
                 {/* The yeses wrap as one group, so a narrow card never puts Always beside Deny. */}

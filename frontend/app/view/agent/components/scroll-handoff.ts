@@ -239,6 +239,8 @@ export function attachScrollHandoff(el: HTMLElement, opts: ScrollHandoffOptions 
         return true;
     };
 
+    /** The notches the edge absorbs, as the setting said when the gesture under way began. */
+    let limit: number | undefined;
     const onWheel = (e: WheelEvent): void => {
         // Ctrl/⌘+wheel is a ZOOM gesture (the pane zoom in app.tsx, which
         // takes either), never a scroll.
@@ -253,14 +255,19 @@ export function attachScrollHandoff(el: HTMLElement, opts: ScrollHandoffOptions 
         // The panel's own readings of "overflows" and "at its edge" (panel-wheel.ts), slack included.
         const overflows = hasRoom(el, "y");
         const atEdge = !canMove(el, "y", dir);
-        const { state, action } = nextSkid(skids.get(pane) ?? SKID_IDLE, {
+        const prev = skids.get(pane) ?? SKID_IDLE;
+        // The setting is read when a gesture begins and holds for it: the wheel comes over this box, or it turns
+        // again after the pause that ends a gesture. A change applies to panes already open, from the next gesture.
+        if (limit === undefined || prev.box !== el || e.timeStamp - prev.lastAt >= SKID_GESTURE_IDLE_MS) {
+            limit = resolveSkidNotches(getSettingsKeyAtom(SKID_NOTCHES_SETTING)());
+        }
+        const { state, action } = nextSkid(prev, {
             box: el,
             dir,
             deltaY: e.deltaY,
             scrollTop: el.scrollTop,
             atEdge,
-            // Read at each wheel event, so a change applies to panes already open.
-            limit: resolveSkidNotches(getSettingsKeyAtom(SKID_NOTCHES_SETTING)()),
+            limit,
             notches: wheelNotches(e),
             timeStamp: e.timeStamp,
         });

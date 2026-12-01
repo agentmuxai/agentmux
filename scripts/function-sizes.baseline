@@ -185,11 +185,9 @@
 238 crates/srv-core/src/backend/shell_node.rs::ShellNodeRunner::run
 111 crates/srv-core/src/backend/slug_migration/plan.rs::holder_of
 129 crates/srv-core/src/backend/spawn_env/build.rs::build_persistent_spawn_env
-129 crates/srv-core/src/backend/storage/agents/definition.rs::Store::agent_def_find_or_insert
 239 crates/srv-core/src/backend/storage/agents/instance.rs::Store::instance_create
 136 crates/srv-core/src/backend/storage/agents/instance.rs::Store::instance_get_active_for_block
-208 crates/srv-core/src/backend/storage/bundles.rs::Store::bundle_reseed_system_if_owned_unobserved
-102 crates/srv-core/src/backend/storage/bundles.rs::Store::bundle_upsert_with_version_based_unobserved
+174 crates/srv-core/src/backend/storage/bundles.rs::Store::bundle_reseed_system_if_owned_unobserved
 183 crates/srv-core/src/backend/storage/filestore/counter.rs::FileStore::append_in_tx
 143 crates/srv-core/src/backend/storage/filestore/offset_ops.rs::FileStore::write_at
 119 crates/srv-core/src/backend/storage/migrations.rs::run_filestore_migrations
@@ -249,7 +247,7 @@
 116 crates/srv/src/server/browser_bypass_routes.rs::handle_ui_browser_request_bypass
 121 crates/srv/src/server/http_health.rs::handle_discovery
 158 crates/srv/src/server/http_viewer.rs::feed_stream
-130 crates/srv/src/server/http_viewer_input.rs::handle_viewer_input
+118 crates/srv/src/server/http_viewer_input.rs::handle_viewer_input
 104 crates/srv/src/server/jekt_hold.rs::hold_with_reason
 124 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_conversations
 118 crates/srv/src/server/muxspect_handlers.rs::handle_muxspect_find
@@ -298,9 +296,9 @@
 108 frontend/app/platform/pane-overlay.ts::flushClip
 175 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
-139 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
+140 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 128 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel
-140 frontend/app/statusbar/HostPopover.tsx::HostPopover
+141 frontend/app/statusbar/HostPopover.tsx::HostPopover
 258 frontend/app/store/agent-pane-state-store.ts::dispatch
 118 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionBoundary
 103 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionStarted
@@ -309,7 +307,7 @@
 281 frontend/app/tab/droppable-tab.tsx::DroppableTab
 111 frontend/app/tab/tab-reorder.ts::onDrop
 329 frontend/app/tab/tab-reorder.ts::useTabDragAndDrop
-351 frontend/app/tab/tab-tearoff-events.ts::useTabTearOffEvents
+332 frontend/app/tab/tab-tearoff-events.ts::useTabTearOffEvents
 179 frontend/app/tab/tab-tearoff-rpc.ts::requestTearOff
 224 frontend/app/tab/tab.tsx::Tab
 134 frontend/app/util/select-trace.ts::createSelectTrace
@@ -391,8 +389,8 @@
 472 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
 170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
-154 frontend/layout/lib/layoutNodeModels.ts::getNodeModel
-232 frontend/layout/lib/layoutPersistence.ts::handleBackendAction
+142 frontend/layout/lib/layoutNodeModels.ts::getNodeModel
+185 frontend/layout/lib/layoutPersistence.ts::handleBackendAction
 135 frontend/layout/lib/layoutResize.ts::onResizeMove
 200 frontend/layout/lib/layoutTree.ts::computeMoveNode
 123 frontend/layout/lib/tilelayout-shared.tsx::OverlayNodeWrapper

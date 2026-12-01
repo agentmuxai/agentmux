@@ -853,7 +853,7 @@ mod tests {
         use crate::backend::viewer::origin::{self, DeviceOrigin};
         let (fs, ms) = stores();
         let block = "blk-sig-phone";
-        origin::expect(block, "from my phone", DeviceOrigin { device: "Pixel 9".into(), message_id: "m1".into() });
+        origin::expect(block, "from my phone", DeviceOrigin { device: "Pixel 9".into(), message_id: "m1".into(), sender: None });
         crate::backend::transcript::append::persist_user_line(None, block, &user_line("from my phone"), Some(&fs), None, Some(&RecordOrigin::new(MessageOrigin::user())));
         let read = tail(&fs, &ms, block);
         assert_eq!(read[0]["amx"]["via"], "viewer");

@@ -13,7 +13,9 @@ import {
 } from "@/store/app-update";
 import { atoms, getApi } from "@/store/global";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import { RestartToUpdatePopover } from "./RestartToUpdatePopover";
+import { StatusChip } from "./StatusChip";
 
 type ChipStatus = string | null | undefined;
 
@@ -84,7 +86,7 @@ const UpdateStatus = (): JSX.Element => {
     // since the restart can no longer be cancelled from here.
     const hasPanel = () => !!staged();
     const [panelOpen, setPanelOpen] = createSignal(false);
-    let chipRef: HTMLDivElement | undefined;
+    let chipRef: HTMLElement | undefined;
     const updaterStatus = () => (staged() ? "ready" : fromSrv() ? "available" : atoms.updaterStatusAtom());
     const updaterVersion = () => fromSrv()?.version ?? atoms.updaterVersionAtom();
     const clickable = () => updaterStatus() === "ready" || updaterStatus() === "available";
@@ -111,9 +113,14 @@ const UpdateStatus = (): JSX.Element => {
 
     return (
         <Show when={!fetching() && updaterStatus() !== "up-to-date" && updaterStatus() !== "checking" && iconFor(updaterStatus()) !== null}>
-            <div
-                ref={chipRef}
-                class={`status-bar-item${clickable() ? " clickable" : ""}`}
+            {/* A button while there is something to do (a release to get or a restart to make), so Tab reaches it;
+                a plain readout otherwise. */}
+            <Dynamic
+                component={clickable() ? StatusChip : "div"}
+                ref={(el: HTMLElement) => {
+                    chipRef = el;
+                }}
+                class={clickable() ? undefined : "status-bar-item"}
                 // Read when clicked, not when the chip is built: a read here would tie the whole chip and its
                 // panel to every status srv sends, and each one (every couple of seconds while a restart waits)
                 // would build them again, so the open panel blinked.
@@ -133,7 +140,7 @@ const UpdateStatus = (): JSX.Element => {
                     {iconFor(updaterStatus())}
                 </span>
                 <span style={{ color: color() ?? undefined }}>{label()}</span>
-            </div>
+            </Dynamic>
             <Show when={panelOpen() && hasPanel()}>
                 <RestartToUpdatePopover anchor={chipRef} onClose={() => setPanelOpen(false)} />
             </Show>

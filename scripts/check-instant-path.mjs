@@ -23,6 +23,9 @@ export const FILES = [
     "frontend/app/modals/palette-groups.ts",
     "frontend/app/modals/palette-row.tsx",
     "frontend/app/modals/palette-agent-entries.ts",
+    // The pane controls (docs/specs/SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md §3): their steps are afterControlPaint(...) calls.
+    "frontend/layout/lib/controls/controlPath.ts",
+    "frontend/layout/lib/controls/paneControls.ts",
 ];
 
 /** What must not run before the paint, with how it reads in the report. */
@@ -36,6 +39,8 @@ export const FORBIDDEN = [
     [/\.(?:offsetWidth|offsetHeight|clientWidth|clientHeight|scrollWidth|scrollHeight)\b/, "a layout read"],
     [/\bscrollIntoView\b/, "a layout read"],
     [/\bnew Fuse\b/, "a fuzzy index built"],
+    [/\bfireAndForget\b/, "a fire-and-forget call"],
+    [/\btoPng\b/, "a picture capture"],
 ];
 
 /** `source` with comments and `afterPaint( ... )` arguments replaced by spaces, line breaks kept. */
@@ -47,8 +52,8 @@ export function blankAllowed(source) {
     // Comments (the raw text is kept for the allow marker, read separately).
     const comment = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
     for (let m = comment.exec(source); m; m = comment.exec(source)) blank(m.index, m.index + m[0].length);
-    // The argument of each afterPaint call, to its closing parenthesis.
-    const call = /\bafterPaint\(/g;
+    // The argument of each afterPaint or afterControlPaint call, to its closing parenthesis.
+    const call = /\b(?:afterPaint|afterControlPaint)\(/g;
     for (let m = call.exec(source); m; m = call.exec(source)) {
         let depth = 1;
         let i = m.index + m[0].length;

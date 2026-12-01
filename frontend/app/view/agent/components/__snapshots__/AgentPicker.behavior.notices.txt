@@ -17,7 +17,7 @@ createPickerLaunch blk-1
           "onClear"
         <span data-cb="onSortChange">
           "onSortChange"
-      <div data-stand="MyAgentsList" data-props="{\"nameFilter\":\"\\\"\\\"\",\"onAttach\":\"<fn>\",\"onFirstLoad\":\"<fn>\",\"onFork\":\"<fn>\",\"onReattach\":\"<fn>\",\"onSwitchToExisting\":\"<fn>\",\"onViewHistory\":\"<fn>\",\"openDefinitions\":\"{\\\"c1\\\":\\\"blk-x\\\"}\",\"openLocations\":\"{\\\"c1\\\":{\\\"tab\\\":\\\"t1\\\"}}\",\"paneBlockId\":\"\\\"blk-1\\\"\",\"resolveOpenDefinitions\":\"<fn>\",\"runtimeOf\":\"<fn>\",\"sortBy\":\"\\\"recent\\\"\"}">
+      <div data-stand="MyAgentsList" data-props="{\"computerName\":\"<fn>\",\"nameFilter\":\"\\\"\\\"\",\"onAttach\":\"<fn>\",\"onFirstLoad\":\"<fn>\",\"onFork\":\"<fn>\",\"onReattach\":\"<fn>\",\"onSwitchToExisting\":\"<fn>\",\"onViewHistory\":\"<fn>\",\"openDefinitions\":\"{\\\"c1\\\":\\\"blk-x\\\"}\",\"openLocations\":\"{\\\"c1\\\":{\\\"tab\\\":\\\"t1\\\"}}\",\"paneBlockId\":\"\\\"blk-1\\\"\",\"resolveOpenDefinitions\":\"<fn>\",\"runtimeOf\":\"<fn>\",\"sortBy\":\"\\\"recent\\\"\"}">
         <span data-cb="onReattach">
           "onReattach"
         <span data-cb="onAttach">
@@ -92,7 +92,7 @@ createPickerLaunch blk-1
           "onClear"
         <span data-cb="onSortChange">
           "onSortChange"
-      <div data-stand="MyAgentsList" data-props="{\"nameFilter\":\"\\\"\\\"\",\"onAttach\":\"<fn>\",\"onFirstLoad\":\"<fn>\",\"onFork\":\"<fn>\",\"onReattach\":\"<fn>\",\"onSwitchToExisting\":\"<fn>\",\"onViewHistory\":\"<fn>\",\"openDefinitions\":\"{\\\"c1\\\":\\\"blk-x\\\"}\",\"openLocations\":\"{\\\"c1\\\":{\\\"tab\\\":\\\"t1\\\"}}\",\"paneBlockId\":\"\\\"blk-1\\\"\",\"resolveOpenDefinitions\":\"<fn>\",\"runtimeOf\":\"<fn>\",\"sortBy\":\"\\\"recent\\\"\"}">
+      <div data-stand="MyAgentsList" data-props="{\"computerName\":\"<fn>\",\"nameFilter\":\"\\\"\\\"\",\"onAttach\":\"<fn>\",\"onFirstLoad\":\"<fn>\",\"onFork\":\"<fn>\",\"onReattach\":\"<fn>\",\"onSwitchToExisting\":\"<fn>\",\"onViewHistory\":\"<fn>\",\"openDefinitions\":\"{\\\"c1\\\":\\\"blk-x\\\"}\",\"openLocations\":\"{\\\"c1\\\":{\\\"tab\\\":\\\"t1\\\"}}\",\"paneBlockId\":\"\\\"blk-1\\\"\",\"resolveOpenDefinitions\":\"<fn>\",\"runtimeOf\":\"<fn>\",\"sortBy\":\"\\\"recent\\\"\"}">
         <span data-cb="onReattach">
           "onReattach"
         <span data-cb="onAttach">

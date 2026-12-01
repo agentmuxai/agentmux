@@ -198,6 +198,29 @@ fn cors_layer() -> CorsLayer {
         .expose_headers(vec!["X-ZoneFileInfo".parse().unwrap(), "X-ZoneFileOffset".parse().unwrap(), header::CONTENT_RANGE])
 }
 
+declared_routes! {
+    /// The routes of `lan_forward_routes`, each with what is decided about it.
+    fn lan_forward_routes_declared, LAN_FORWARD_ROUTES;
+    POST "/agentmux/reactive/inject", Handler => reactive::handle_reactive_inject;
+    // A typed request from an agent on another machine, which this srv carries out itself
+    // (SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md). The signature authorizes it, never the key.
+    POST "/agentmux/remote/op", Always => super::remote_ops::receive::handle_remote_op;
+    // A jekt with its files after it, from another instance or a LAN peer
+    // (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §4). Streamed, never buffered.
+    POST "/agentmux/reactive/inject-files", Handler => super::jekt_files::handle_reactive_inject_files;
+    GET "/agentmux/reactive/agent" => reactive::handle_reactive_agent;
+    // Names, kinds and status only — see `handle_reactive_agent_names`' doc comment for why
+    // this is deliberately not `/agentmux/reactive/agents` (which stays
+    // behind full auth because it serializes internal routing fields).
+    GET "/agentmux/reactive/agent-names" => reactive::handle_reactive_agent_names;
+    // One live instance per agent, LAN tier (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24 §4.4).
+    GET "/agentmux/agent/holding" => agent_takeover::handle_agent_holding;
+    // The same names, as a versioned snapshot and an SSE stream, so a phone
+    // follows changes without polling (SPEC_LAN_FLEET_FEED_2026_10_03.md).
+    GET "/agentmux/fleet" => handle_fleet;
+    GET "/agentmux/fleet/events" => handle_fleet_events;
+}
+
 /// The routes an LAN peer actually calls when forwarding a jekt or
 /// looking up which agents this instance hosts
 /// (`LanDiscoveryController::find_agent`, `server/reactive.rs`'s Tier-3
@@ -209,40 +232,13 @@ fn cors_layer() -> CorsLayer {
 /// full `auth_key` only). See `lan_or_full_auth_middleware`'s doc
 /// comment for why this can't just be nested inside `authed_routes`.
 fn lan_forward_routes(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .route("/agentmux/reactive/inject", post(reactive::handle_reactive_inject))
-        // A typed request from an agent on another machine, which this srv carries out itself
-        // (SPEC_AGENTS_OPERATE_OTHER_MACHINES_2026_10_30.md). The signature authorizes it, never the key.
-        .route("/agentmux/remote/op", post(super::remote_ops::receive::handle_remote_op))
-        // A jekt with its files after it, from another instance or a LAN peer
-        // (SPEC_JEKT_FILE_TRANSFER_2026_10_05.md §4). Streamed, never buffered.
-        .route("/agentmux/reactive/inject-files", post(super::jekt_files::handle_reactive_inject_files))
-        .route("/agentmux/reactive/agent", get(reactive::handle_reactive_agent))
-        // Names, kinds and status only — see `handle_reactive_agent_names`' doc comment for why
-        // this is deliberately not `/agentmux/reactive/agents` (which stays
-        // behind full auth because it serializes internal routing fields).
-        .route(
-            "/agentmux/reactive/agent-names",
-            get(reactive::handle_reactive_agent_names),
-        )
-        // One live instance per agent, LAN tier (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24 §4.4).
-        .route("/agentmux/agent/holding", get(agent_takeover::handle_agent_holding))
-        // The same names, as a versioned snapshot and an SSE stream, so a phone
-        // follows changes without polling (SPEC_LAN_FLEET_FEED_2026_10_03.md).
-        .route("/agentmux/fleet", get(handle_fleet))
-        .route("/agentmux/fleet/events", get(handle_fleet_events))
+    lan_forward_routes_declared()
         // Who did what (`http_action`): inner to the caller layer, which names the caller.
         .route_layer(middleware::from_fn_with_state(state.clone(), super::http_action::record_action))
         // Identity M4a: inner to the auth layer (route_layer order: the
         // last one added runs first), so it sees which key authenticated.
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            caller::caller_middleware,
-        ))
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            lan_or_full_auth_middleware,
-        ))
+        .route_layer(middleware::from_fn_with_state(state.clone(), caller::caller_middleware))
+        .route_layer(middleware::from_fn_with_state(state.clone(), lan_or_full_auth_middleware))
         // Outermost, so a refusal by the layers above is seen too: a line for a request to a
         // route a peer posts to that is refused, hangs or times out (`lan_watch`).
         .route_layer(middleware::from_fn_with_state(state.clone(), super::lan_watch::watch))
@@ -262,6 +258,8 @@ declared_routes! {
     GET "/agentmux/reactive/audit" => reactive::handle_reactive_audit;
     // What this channel keeps in its own audit file, for another channel on this computer listing every channel
     // (SPEC_AUDIT_LIVE_LOG_OF_EVERY_AGENT_ACTION_2026_11_03.md §3.6 point 5).
+    // Not recorded: the Audit's read of another channel's own rows, every ten seconds while it is listed. A record of
+    // each would be rows in the Audit it reads.
     POST "/agentmux/audit/own", Never => app_api::audit_query::handle_audit_own;
     POST "/agentmux/reactive/register", Always => reactive::handle_reactive_register;
     // Holder side of a takeover — full auth only, never LAN (spec §4.6).
@@ -283,6 +281,54 @@ declared_routes! {
     GET "/agentmux/reactive/history/search" => reactive::handle_reactive_history_search;
 }
 
+declared_routes! {
+    /// The routes of `agent_routes`, each with what is decided about it.
+    fn agent_routes_declared, AGENT_ROUTES;
+    POST "/agentmux/jobs", Always => cron::handle_cron_create;
+    DELETE "/agentmux/jobs/:id", Always => cron::handle_cron_delete;
+    PATCH "/agentmux/jobs/:id", Always => cron::handle_cron_patch;
+    POST "/agentmux/jobs/:id/run", Always => cron::handle_cron_run_now;
+    POST "/agentmux/jobs/runs/:run_id/report", Always => cron::handle_cron_report;
+    POST "/agentmux/cron", Always => cron::handle_cron_create;
+    DELETE "/agentmux/cron/:id", Always => cron::handle_cron_delete;
+    PATCH "/agentmux/cron/:id", Always => cron::handle_cron_patch;
+    POST "/agentmux/cron/:id/run", Always => cron::handle_cron_run_now;
+    POST "/agentmux/cron/runs/:run_id/report", Always => cron::handle_cron_report;
+    POST "/agentmux/work", Always => work_queue::handle_work_enqueue;
+    POST "/agentmux/work/claim", Always => bulletin_handlers::handle_work_claim_with_bulletins;
+    POST "/agentmux/work/boards", Always => work_boards::handle_boards_act;
+    POST "/agentmux/work/:id/heartbeat", Always => work_queue::handle_work_heartbeat;
+    POST "/agentmux/work/:id/complete", Always => work_queue::handle_work_complete;
+    POST "/agentmux/work/:id/release", Always => work_queue::handle_work_release;
+    POST "/agentmux/work/:id/update", Always => work_tasks::handle_work_update;
+    POST "/agentmux/work/:id/ask", Always => work_tasks::handle_work_ask;
+    POST "/agentmux/work/:id/submit", Always => work_tasks::handle_work_submit;
+    POST "/agentmux/work/:id/hold", Always => work_tasks::handle_work_hold;
+    POST "/agentmux/work/:id/unhold", Always => work_tasks::handle_work_unhold;
+    POST "/agentmux/work/act", Always => work_act::handle_work_act;
+    // A sensitive operation: the agent asks, the super agent decides, the person can veto
+    // (SPEC_SUPER_AGENT_2026_10_25.md).
+    POST "/api/v1/sensitive/:action", Always => sensitive_handlers::handle_sensitive;
+    // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
+    // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
+    POST "/api/v1/drone/:action", Always => drone_agent::handle_drone;
+    // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
+    POST "/api/v1/ui/zoom/:action", Always => zoom::handle_zoom;
+    // Presence claims and posts to a repository's coordination channel
+    // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md); reading is open.
+    POST "/api/v1/work-claims", Always => work_claims_handlers::handle_claim_work;
+    POST "/api/v1/work-claims/release", Always => work_claims_handlers::handle_release_work;
+    // Presence status: the agent's own one-line account of what it is doing now.
+    POST "/api/v1/agent/status", Always => agent_status_handlers::handle_agent_status;
+    // An agent asks for a pending workspace stop to be put back (recorded as that agent).
+    POST "/api/v1/agent/keep-running", Always => app_api::workspace_stop::handle_keep_running;
+    POST "/api/v1/coord/posts", Always => coord_channel_handlers::handle_post_to_channel;
+    POST "/api/v1/bulletin", Always => bulletin_handlers::handle_post_bulletin;
+    GET "/api/v1/bulletin" => bulletin_handlers::handle_read_bulletin;
+    POST "/api/v1/quota-mode", Always => quota_mode_handler::handle_set_quota_mode;
+    GET "/api/v1/quota-mode" => quota_mode_handler::handle_get_quota_mode;
+}
+
 /// Routes that act for an agent: each needs the agent's token (`agent_only`).
 /// Jobs (SPEC_JOBS_AND_TEMPLATES_2026_10_24.md §5.1) and the cron scheduler
 /// under them (`/agentmux/cron` is kept as an alias for one release), and
@@ -291,48 +337,7 @@ declared_routes! {
 /// Kanban's holder routes (SPEC_WARDEN_KANBAN_2026_10_20.md) and an agent's
 /// hold and unhold (SPEC_KANBAN_AGENTS_HOLD_AND_UNHOLD_2026_10_22.md).
 fn agent_routes(state: &AppState) -> Router<AppState> {
-    Router::new()
-        .route("/agentmux/jobs", post(cron::handle_cron_create))
-        .route("/agentmux/jobs/:id", delete(cron::handle_cron_delete))
-        .route("/agentmux/jobs/:id", patch(cron::handle_cron_patch))
-        .route("/agentmux/jobs/:id/run", post(cron::handle_cron_run_now))
-        .route("/agentmux/jobs/runs/:run_id/report", post(cron::handle_cron_report))
-        .route("/agentmux/cron", post(cron::handle_cron_create))
-        .route("/agentmux/cron/:id", delete(cron::handle_cron_delete))
-        .route("/agentmux/cron/:id", patch(cron::handle_cron_patch))
-        .route("/agentmux/cron/:id/run", post(cron::handle_cron_run_now))
-        .route("/agentmux/cron/runs/:run_id/report", post(cron::handle_cron_report))
-        .route("/agentmux/work", post(work_queue::handle_work_enqueue))
-        .route("/agentmux/work/claim", post(bulletin_handlers::handle_work_claim_with_bulletins))
-        .route("/agentmux/work/boards", post(work_boards::handle_boards_act))
-        .route("/agentmux/work/:id/heartbeat", post(work_queue::handle_work_heartbeat))
-        .route("/agentmux/work/:id/complete", post(work_queue::handle_work_complete))
-        .route("/agentmux/work/:id/release", post(work_queue::handle_work_release))
-        .route("/agentmux/work/:id/update", post(work_tasks::handle_work_update))
-        .route("/agentmux/work/:id/ask", post(work_tasks::handle_work_ask))
-        .route("/agentmux/work/:id/submit", post(work_tasks::handle_work_submit))
-        .route("/agentmux/work/:id/hold", post(work_tasks::handle_work_hold))
-        .route("/agentmux/work/:id/unhold", post(work_tasks::handle_work_unhold))
-        .route("/agentmux/work/act", post(work_act::handle_work_act))
-        // A sensitive operation: the agent asks, the super agent decides, the person can veto
-        // (SPEC_SUPER_AGENT_2026_10_25.md).
-        .route("/api/v1/sensitive/:action", post(sensitive_handlers::handle_sensitive))
-        // The Drone tool: an agent lists and reads the drones here, fires one with a payload and reads its
-        // runs; a fire is recorded as that agent (SPEC_DRONE_REAL_WORLD_JOBS_2026_11_11.md §6.5).
-        .route("/api/v1/drone/:action", post(drone_agent::handle_drone))
-        // The Zoom tool: an agent reads and sets zoom in its own tab and window (SPEC_MUXAPI_ZOOM_2026_11_24.md).
-        .route("/api/v1/ui/zoom/:action", post(zoom::handle_zoom))
-        // Presence claims and posts to a repository's coordination channel
-        // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md); reading is open.
-        .route("/api/v1/work-claims", post(work_claims_handlers::handle_claim_work))
-        .route("/api/v1/work-claims/release", post(work_claims_handlers::handle_release_work))
-        // Presence status: the agent's own one-line account of what it is doing now.
-        .route("/api/v1/agent/status", post(agent_status_handlers::handle_agent_status))
-        // An agent asks for a pending workspace stop to be put back (recorded as that agent).
-        .route("/api/v1/agent/keep-running", post(app_api::workspace_stop::handle_keep_running))
-        .route("/api/v1/coord/posts", post(coord_channel_handlers::handle_post_to_channel))
-        .route("/api/v1/bulletin", post(bulletin_handlers::handle_post_bulletin).get(bulletin_handlers::handle_read_bulletin))
-        .route("/api/v1/quota-mode", post(quota_mode_handler::handle_set_quota_mode).get(quota_mode_handler::handle_get_quota_mode))
+    agent_routes_declared()
         .route_layer(middleware::from_fn_with_state(state.clone(), agent_only::require_agent_token))
 }
 
@@ -352,6 +357,7 @@ declared_routes! {
     /// A deep link another program handed to AgentMux, sent by the host and proven by its token: the operating system's
     /// rules (G4e).
     fn os_link_routes, OS_LINK_ROUTES;
+    // Records itself, with the link's source (`deeplink_os::record`).
     POST "/api/v1/host/deeplink_open", Handler => super::deeplink_os::handle_os_open_link;
 }
 
@@ -382,97 +388,93 @@ fn authed_routes(state: &AppState) -> Router<AppState> {
         ))
 }
 
-/// The streamed Browser pane of a headless server's web UI; 404 unless switched on.
-fn streamed_browser_routes() -> Router<AppState> {
-    Router::new().route(
-        "/agentmux/streamed-browser",
-        get(super::streamed_browser::handle).route_layer(middleware::from_fn(ws_origin_guard)),
-    )
+declared_routes! {
+    /// The streamed Browser pane of a headless server's web UI; 404 unless switched on.
+    fn streamed_browser_routes, STREAMED_BROWSER_ROUTES;
+    GET "/agentmux/streamed-browser" => super::streamed_browser::handle, route_layer(middleware::from_fn(ws_origin_guard));
+}
+
+declared_routes! {
+    /// The routes of `service_shell_and_vault_routes`, each with what is decided about it.
+    fn service_shell_and_vault_routes_declared, SERVICE_SHELL_AND_VAULT_ROUTES;
+    GET "/ws" => websocket::handle_ws, route_layer(middleware::from_fn(ws_origin_guard));
+    POST "/agentmux/service", Plumbing => service::handle_service;
+    GET "/agentmux/file" => files::handle_mux_file;
+    GET "/agentmux/stream-file" => stub_501;
+    GET "/agentmux/stream-file/*path" => stub_501;
+    GET "/agentmux/stream-local-file" => files::handle_stream_local_file;
+    GET "/agentmux/file-icon" => super::file_icons::handle_file_icon;
+    GET "/api/post-chat-message" => stub_501;
+    POST "/api/post-chat-message", Never => stub_501;
+    GET "/docsite/*path" => files::handle_docsite;
+    GET "/schema/*path" => files::handle_schema;
+    GET "/api/lan-instances" => handle_lan_instances;
+    GET "/agentmux/discovery" => super::live_facts::handler::handle;
+    GET "/agentmux/old-versions" => super::old_versions_handlers::handle_get;
+    POST "/agentmux/old-versions", Always => super::old_versions_handlers::handle_post;
+    GET "/agentmux/reactive/availability" => super::availability_view::handle_availability;
+    GET "/agentmux/diag/sagas" => handle_diag_sagas;
+    // Streaming-bash wrapper publish endpoint
+    // (SPEC_STREAMING_BASH_RUNNER_2026_05_11.md §4.3). agentmux-bashwrap
+    // POSTs `{event, scopes, data}` here while a PreToolUse-rewritten
+    // Bash command is running; we forward to the in-process MPS broker.
+    // Auth-gated like the other reactive routes (PR #801 pattern).
+    POST "/agentmux/wps/publish", Never => handle_wps_publish;
+    // A container agent's bashwrap: its own pane's `tool_chunk` only (the generic relay above
+    // is refused to a container token).
+    POST "/api/v1/agent/tool-chunk", Never => container_tool_chunk::handle_container_tool_chunk, layer(axum::extract::DefaultBodyLimit::max(container_tool_chunk::MAX_BODY_BYTES));
+    // A container agent's PreCompact hook: its own pane's `compaction_started` only.
+    POST "/api/v1/agent/compaction-started", Never => container_compaction_started::handle_container_compaction_started, layer(axum::extract::DefaultBodyLimit::max(container_compaction_started::MAX_BODY_BYTES));
+    // Persistent shell launch endpoint
+    // (SPEC_PERSISTENT_SHELL_NODE_2026_06_11.md §5.3). agentmux-mcp's
+    // Shell tool POSTs here; we publish shell_node_create + spawn a
+    // ShellNodeRunner that streams shell_chunk events to the frontend.
+    POST "/api/v1/shell/create", Always => handle_shell_create;
+    // Stop a persistent shell (Phase 3). agentmux-mcp's `ShellStop` tool
+    // POSTs here; tree-kills the shell's process group.
+    POST "/api/v1/shell/stop", Always => handle_shell_stop;
+    // Phase 3b — write to a running shell's stdin (for interactive prompts).
+    POST "/api/v1/shell/input", Always => handle_shell_input;
+    // Phase 3b — query running state, exit code, and line count.
+    POST "/api/v1/shell/status", Never => handle_shell_status;
+    POST "/api/v1/shell/output", Never => handle_shell_output;
+    // Real PTY-backed shell, for genuinely interactive programs the
+    // piped /api/v1/shell/* family above can't drive (see
+    // docs/specs/SPEC_AGENT_INTERACTIVE_PTY_SHELL_API_2026_09_10.md).
+    // agentmux-mcp's `PtyShell*` tools POST here.
+    POST "/api/v1/ptyshell/create", Always => handle_pty_shell_create;
+    POST "/api/v1/ptyshell/input", Always => handle_pty_shell_input;
+    POST "/api/v1/ptyshell/resize", Always => handle_pty_shell_resize;
+    POST "/api/v1/ptyshell/read", Never => handle_pty_shell_read;
+    POST "/api/v1/ptyshell/status", Never => handle_pty_shell_status;
+    POST "/api/v1/ptyshell/stop", Always => handle_pty_shell_stop;
+    // Open a pane (editor/term/browser/…) from an agent tool call.
+    // agentmux-mcp's OpenEditor tool POSTs `{view:"editor", file, …}` here;
+    // shares the exact pane.open logic with the WebSocket RPC handler
+    // (app_api::open_pane). See ANALYSIS_AGENT_APP_API_OPEN_IN_EDITOR_2026_05_30.
+    POST "/api/v1/pane/open", Always => handle_pane_open;
+    // A deep link an agent opens (`Pane` open with `link`): srv's guard, then the window's executor.
+    // Records itself: every open it decides, refused and queued ones too, with the link and the reason
+    // (`deeplink_guard::record`, G9).
+    POST "/api/v1/pane/open_link", Handler => super::deeplink_guard::handle_pane_open_link;
+    // Widgets for agents (WidgetList, WidgetInstall): an install waits
+    // for the user's answer, which only the host can carry.
+    GET "/api/v1/widgets" => super::widget_agent_handlers::handle_widgets_list;
+    POST "/api/v1/widgets/install", Always => super::widget_agent_handlers::handle_widgets_install;
+    // An agent's `Browser` `fill` with `vault`: the person says where it may go.
+    POST "/api/v1/ui/browser/vault_fill", Always => super::browser_vault_fill::handle_vault_fill;
+    // An agent's `Browser` `signin`: the person says yes, or a grant and a notice.
+    POST "/api/v1/ui/browser/signin", Always => super::browser_signin::handle_signin;
+    // An agent's `Browser` `generate_password`: the person says yes, then a countdown with Stop.
+    POST "/api/v1/ui/browser/generate_password", Always => super::browser_account::handle_generate_password;
+    POST "/api/v1/ui/browser/capture", Always => super::browser_capture::handle_capture;
 }
 
 /// The websocket and service calls, files, shells, widgets, the Vault and Google.
 fn service_shell_and_vault_routes() -> Router<AppState> {
-    Router::new()
-        .route(
-            "/ws",
-            get(websocket::handle_ws).route_layer(middleware::from_fn(ws_origin_guard)),
-        )
-        .route("/agentmux/service", post(service::handle_service))
-        .route("/agentmux/file", get(files::handle_mux_file))
-        .route("/agentmux/stream-file", get(stub_501))
-        .route("/agentmux/stream-file/*path", get(stub_501))
-        .route("/agentmux/stream-local-file", get(files::handle_stream_local_file))
-        .route("/agentmux/file-icon", get(super::file_icons::handle_file_icon))
-        .route("/api/post-chat-message", get(stub_501).post(stub_501))
-        .route("/docsite/*path", get(files::handle_docsite))
-        .route("/schema/*path", get(files::handle_schema))
-        .route("/api/lan-instances", get(handle_lan_instances))
-        .route("/agentmux/discovery", get(super::live_facts::handler::handle))
-        .route("/agentmux/old-versions", get(super::old_versions_handlers::handle_get).post(super::old_versions_handlers::handle_post))
-        .route("/agentmux/reactive/availability", get(super::availability_view::handle_availability))
-        .route("/agentmux/diag/sagas", get(handle_diag_sagas))
-        // Streaming-bash wrapper publish endpoint
-        // (SPEC_STREAMING_BASH_RUNNER_2026_05_11.md §4.3). agentmux-bashwrap
-        // POSTs `{event, scopes, data}` here while a PreToolUse-rewritten
-        // Bash command is running; we forward to the in-process MPS broker.
-        // Auth-gated like the other reactive routes (PR #801 pattern).
-        .route("/agentmux/wps/publish", post(handle_wps_publish))
-        // A container agent's bashwrap: its own pane's `tool_chunk` only (the generic relay above
-        // is refused to a container token).
-        .route(
-            "/api/v1/agent/tool-chunk",
-            post(container_tool_chunk::handle_container_tool_chunk)
-                .layer(axum::extract::DefaultBodyLimit::max(container_tool_chunk::MAX_BODY_BYTES)),
-        )
-        // A container agent's PreCompact hook: its own pane's `compaction_started` only.
-        .route(
-            "/api/v1/agent/compaction-started",
-            post(container_compaction_started::handle_container_compaction_started)
-                .layer(axum::extract::DefaultBodyLimit::max(container_compaction_started::MAX_BODY_BYTES)),
-        )
-        // Persistent shell launch endpoint
-        // (SPEC_PERSISTENT_SHELL_NODE_2026_06_11.md §5.3). agentmux-mcp's
-        // Shell tool POSTs here; we publish shell_node_create + spawn a
-        // ShellNodeRunner that streams shell_chunk events to the frontend.
-        .route("/api/v1/shell/create", post(handle_shell_create))
-        // Stop a persistent shell (Phase 3). agentmux-mcp's `ShellStop` tool
-        // POSTs here; tree-kills the shell's process group.
-        .route("/api/v1/shell/stop", post(handle_shell_stop))
-        // Phase 3b — write to a running shell's stdin (for interactive prompts).
-        .route("/api/v1/shell/input", post(handle_shell_input))
-        // Phase 3b — query running state, exit code, and line count.
-        .route("/api/v1/shell/status", post(handle_shell_status))
-        .route("/api/v1/shell/output", post(handle_shell_output))
-        // Real PTY-backed shell, for genuinely interactive programs the
-        // piped /api/v1/shell/* family above can't drive (see
-        // docs/specs/SPEC_AGENT_INTERACTIVE_PTY_SHELL_API_2026_09_10.md).
-        // agentmux-mcp's `PtyShell*` tools POST here.
-        .route("/api/v1/ptyshell/create", post(handle_pty_shell_create))
-        .route("/api/v1/ptyshell/input", post(handle_pty_shell_input))
-        .route("/api/v1/ptyshell/resize", post(handle_pty_shell_resize))
-        .route("/api/v1/ptyshell/read", post(handle_pty_shell_read))
-        .route("/api/v1/ptyshell/status", post(handle_pty_shell_status))
-        .route("/api/v1/ptyshell/stop", post(handle_pty_shell_stop))
-        // Open a pane (editor/term/browser/…) from an agent tool call.
-        // agentmux-mcp's OpenEditor tool POSTs `{view:"editor", file, …}` here;
-        // shares the exact pane.open logic with the WebSocket RPC handler
-        // (app_api::open_pane). See ANALYSIS_AGENT_APP_API_OPEN_IN_EDITOR_2026_05_30.
-        .route("/api/v1/pane/open", post(handle_pane_open))
-        // A deep link an agent opens (`Pane` open with `link`): srv's guard, then the window's executor.
-        .route("/api/v1/pane/open_link", post(super::deeplink_guard::handle_pane_open_link))
-        // Widgets for agents (WidgetList, WidgetInstall): an install waits
-        // for the user's answer, which only the host can carry.
-        .route("/api/v1/widgets", get(super::widget_agent_handlers::handle_widgets_list))
-        .route("/api/v1/widgets/install", post(super::widget_agent_handlers::handle_widgets_install))
+    service_shell_and_vault_routes_declared()
         // The Vault for agents, declared with its policies in `vault_routes.rs`.
         .merge(super::vault_routes::vault_routes())
-        // An agent's `Browser` `fill` with `vault`: the person says where it may go.
-        .route("/api/v1/ui/browser/vault_fill", post(super::browser_vault_fill::handle_vault_fill))
-        // An agent's `Browser` `signin`: the person says yes, or a grant and a notice.
-        .route("/api/v1/ui/browser/signin", post(super::browser_signin::handle_signin))
-        // An agent's `Browser` `generate_password`: the person says yes, then a countdown with Stop.
-        .route("/api/v1/ui/browser/generate_password", post(super::browser_account::handle_generate_password))
-        .route("/api/v1/ui/browser/capture", post(super::browser_capture::handle_capture))
         .merge(google_agent_routes())
 }
 
@@ -572,58 +574,76 @@ declared_routes! {
     POST "/api/v1/pane/place", Always => super::pane_place::handle_pane_place;
 }
 
+declared_routes! {
+    /// The routes of `muxspect_routes`, each with what is decided about it.
+    fn muxspect_routes_declared, MUXSPECT_ROUTES;
+    // The live AgentMux instances on this machine, for `muxspect instances` and `--channel`
+    // (SPEC_MUXSPECT_CROSS_TIER_INSTANCE_INSPECTION_2026_09_02.md, Phase 2a). Read-only.
+    GET "/api/v1/muxspect/instances" => muxspect_instances::handle_muxspect_instances;
+    // Cross-instance lookup — Ext 4 of
+    // docs/reports/REPORT_MUXSPECT_MUXLOG_CROSS_CHANNEL_INSPECTION_2026_08_22.md.
+    // Checks this instance first, then every other channel via the shared
+    // reactive registry (same mechanism `conversations` below already
+    // uses) — see the handler's own doc comment.
+    GET "/api/v1/muxspect/find" => muxspect_handlers::handle_muxspect_find;
+    // `dock/clear` is this module's one mutating route (narrowly scoped; see the handler's own
+    // doc comment) and is deliberately not behind the `?channel=` forward.
+    POST "/api/v1/muxspect/dock/clear", Always => muxspect_handlers::handle_muxspect_dock_clear;
+    // Migration doctor — `migrate --verify`'s report from inside a live
+    // instance (SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md Phase 1c).
+    // Read-only; see the handler's own doc comment.
+    GET "/api/v1/muxspect/migrations" => muxspect_handlers::handle_muxspect_migrations;
+    // All-tier conversation glance (host/cross-channel previews, LAN/WAN
+    // liveness) — see the handler's own doc comment
+    // (SPEC_MUXSPECT_CROSS_TIER_CONVERSATION_VISIBILITY_2026_08_21.md Phase A).
+    GET "/api/v1/muxspect/conversations" => muxspect_handlers::handle_muxspect_conversations;
+    // Agents' work facts, and WhoIsWorkingOn over them
+    // (SPEC_AGENT_OVERLAP_AWARENESS_2026_10_10.md §3.1, §3.2). Read-only.
+    GET "/api/v1/work-facts" => work_facts_handlers::handle_work_facts;
+    GET "/api/v1/work-facts/who" => work_facts_handlers::handle_who_is_working_on;
+    // What messages cost per agent per day (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 7). Read-only.
+    GET "/api/v1/message-stats" => message_stats_handler::handle_message_stats;
+    // The recent messages between agents, ids and times only, for the Atlas map on open (`backend::message_flow`). Read-only.
+    GET "/api/v1/message-flow" => message_flow_handler::handle_message_flow;
+    // This machine's agent containers and the container runtime's state, names and states only (`backend::container_status`). Read-only.
+    GET "/api/v1/containers" => containers_handler::handle_containers;
+    // The recent task filings and hand-overs on the boards the caller sees, names and numbers only (`backend::task_flow`). Read-only.
+    GET "/api/v1/task-flow" => task_flow_handler::handle_task_flow;
+    // The recent reviews, check results and merges of agents' PRs, ids, states and times only, for the Atlas map's review bot and
+    // CI nodes on open (`backend::pr_flow`). Read-only.
+    GET "/api/v1/pr-flow" => pr_flow_handler::handle_pr_flow;
+    // Every PR a task names, with its review, checks and merge state and what it waits on (`backend::reviews`). Read-only.
+    GET "/api/v1/reviews" => reviews_handler::handle_reviews;
+    // ClaimWork / ReleaseWork (same spec, §3.4): informational claims,
+    // never a lock.
+    // PostToChannel / ReadChannel: a repository's coordination channel
+    // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md).
+    GET "/api/v1/coord/posts" => coord_channel_handlers::handle_read_channel;
+}
+
 /// `muxspect`, work facts and the coordination channel.
 fn muxspect_routes() -> Router<AppState> {
-    Router::new()
+    muxspect_routes_declared()
         .merge(forwardable_muxspect_routes())
-        // The live AgentMux instances on this machine, for `muxspect instances` and `--channel`
-        // (SPEC_MUXSPECT_CROSS_TIER_INSTANCE_INSPECTION_2026_09_02.md, Phase 2a). Read-only.
-        .route("/api/v1/muxspect/instances", get(muxspect_instances::handle_muxspect_instances))
-        // Cross-instance lookup — Ext 4 of
-        // docs/reports/REPORT_MUXSPECT_MUXLOG_CROSS_CHANNEL_INSPECTION_2026_08_22.md.
-        // Checks this instance first, then every other channel via the shared
-        // reactive registry (same mechanism `conversations` below already
-        // uses) — see the handler's own doc comment.
-        .route("/api/v1/muxspect/find", get(muxspect_handlers::handle_muxspect_find))
-        // `dock/clear` is this module's one mutating route (narrowly scoped; see the handler's own
-        // doc comment) and is deliberately not behind the `?channel=` forward.
-        .route("/api/v1/muxspect/dock/clear", post(muxspect_handlers::handle_muxspect_dock_clear))
-        // Migration doctor — `migrate --verify`'s report from inside a live
-        // instance (SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md Phase 1c).
-        // Read-only; see the handler's own doc comment.
-        .route(
-            "/api/v1/muxspect/migrations",
-            get(muxspect_handlers::handle_muxspect_migrations),
-        )
-        // All-tier conversation glance (host/cross-channel previews, LAN/WAN
-        // liveness) — see the handler's own doc comment
-        // (SPEC_MUXSPECT_CROSS_TIER_CONVERSATION_VISIBILITY_2026_08_21.md Phase A).
-        .route(
-            "/api/v1/muxspect/conversations",
-            get(muxspect_handlers::handle_muxspect_conversations),
-        )
-        // Agents' work facts, and WhoIsWorkingOn over them
-        // (SPEC_AGENT_OVERLAP_AWARENESS_2026_10_10.md §3.1, §3.2). Read-only.
-        .route("/api/v1/work-facts", get(work_facts_handlers::handle_work_facts))
-        .route("/api/v1/work-facts/who", get(work_facts_handlers::handle_who_is_working_on))
-        // What messages cost per agent per day (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md section 7). Read-only.
-        .route("/api/v1/message-stats", get(message_stats_handler::handle_message_stats))
-        // The recent messages between agents, ids and times only, for the Atlas map on open (`backend::message_flow`). Read-only.
-        .route("/api/v1/message-flow", get(message_flow_handler::handle_message_flow))
-        // This machine's agent containers and the container runtime's state, names and states only (`backend::container_status`). Read-only.
-        .route("/api/v1/containers", get(containers_handler::handle_containers))
-        // The recent task filings and hand-overs on the boards the caller sees, names and numbers only (`backend::task_flow`). Read-only.
-        .route("/api/v1/task-flow", get(task_flow_handler::handle_task_flow))
-        // The recent reviews, check results and merges of agents' PRs, ids, states and times only, for the Atlas map's review bot and
-        // CI nodes on open (`backend::pr_flow`). Read-only.
-        .route("/api/v1/pr-flow", get(pr_flow_handler::handle_pr_flow))
-        // Every PR a task names, with its review, checks and merge state and what it waits on (`backend::reviews`). Read-only.
-        .route("/api/v1/reviews", get(reviews_handler::handle_reviews))
-        // ClaimWork / ReleaseWork (same spec, §3.4): informational claims,
-        // never a lock.
-        // PostToChannel / ReadChannel: a repository's coordination channel
-        // (SPEC_AGENT_COORDINATION_CHANNEL_2026_10_15.md).
-        .route("/api/v1/coord/posts", get(coord_channel_handlers::handle_read_channel))
+}
+
+declared_routes! {
+    /// The routes of `forwardable_muxspect_routes`, each with what is decided about it.
+    fn forwardable_muxspect_routes_declared, FORWARDABLE_MUXSPECT_ROUTES;
+    // Live-state introspection for the `muxspect` CLI (Phase 1 of
+    // docs/specs/SPEC_MUXSPECT_LIVE_INTROSPECTION_TOOL_2026_08_01.md): read-only, diagnostic-only,
+    // reached like every other /api/v1/* route (X-AuthKey from the caller's own environment).
+    GET "/api/v1/muxspect/list" => muxspect_handlers::handle_muxspect_list;
+    GET "/api/v1/muxspect/layout" => muxspect_handlers::handle_muxspect_layout;
+    GET "/api/v1/muxspect/describe" => muxspect_handlers::handle_muxspect_describe;
+    // Which page each renderer draws, with CPU and what the page is doing (SPEC_RELEASE_BUILD_BROWSER_PAGE_DIAGNOSTIC_2026_11_13.md).
+    GET "/api/v1/muxspect/browsers" => muxspect_browsers::handle_muxspect_browsers;
+    // Dock: the cached ToolNode status snapshot (2026-08-06 dock diagnosis spec).
+    GET "/api/v1/muxspect/dock" => muxspect_handlers::handle_muxspect_dock;
+    // Durable declared-background task registry (see the handler for why it is not the dock).
+    GET "/api/v1/muxspect/background-tasks" => muxspect_handlers::handle_muxspect_background_tasks;
+    // Sender-liveness verdict for a jekt's claimed FROM (SPEC_MUXSPECT_VERIFY_SENDER_2026_08_21.md).
+    GET "/api/v1/muxspect/verify-sender" => muxspect_handlers::handle_muxspect_verify_sender;
 }
 
 /// The muxspect reads that can be asked of another instance on this machine with `?channel=<name>`
@@ -631,27 +651,7 @@ fn muxspect_routes() -> Router<AppState> {
 /// is a read; `dock/clear`, the one write, is deliberately not, and `find` and `conversations`
 /// already look across channels themselves.
 fn forwardable_muxspect_routes() -> Router<AppState> {
-    Router::new()
-        // Live-state introspection for the `muxspect` CLI (Phase 1 of
-        // docs/specs/SPEC_MUXSPECT_LIVE_INTROSPECTION_TOOL_2026_08_01.md): read-only, diagnostic-only,
-        // reached like every other /api/v1/* route (X-AuthKey from the caller's own environment).
-        .route("/api/v1/muxspect/list", get(muxspect_handlers::handle_muxspect_list))
-        .route("/api/v1/muxspect/layout", get(muxspect_handlers::handle_muxspect_layout))
-        .route("/api/v1/muxspect/describe", get(muxspect_handlers::handle_muxspect_describe))
-        // Which page each renderer draws, with CPU and what the page is doing (SPEC_RELEASE_BUILD_BROWSER_PAGE_DIAGNOSTIC_2026_11_13.md).
-        .route("/api/v1/muxspect/browsers", get(muxspect_browsers::handle_muxspect_browsers))
-        // Dock: the cached ToolNode status snapshot (2026-08-06 dock diagnosis spec).
-        .route("/api/v1/muxspect/dock", get(muxspect_handlers::handle_muxspect_dock))
-        // Durable declared-background task registry (see the handler for why it is not the dock).
-        .route(
-            "/api/v1/muxspect/background-tasks",
-            get(muxspect_handlers::handle_muxspect_background_tasks),
-        )
-        // Sender-liveness verdict for a jekt's claimed FROM (SPEC_MUXSPECT_VERIFY_SENDER_2026_08_21.md).
-        .route(
-            "/api/v1/muxspect/verify-sender",
-            get(muxspect_handlers::handle_muxspect_verify_sender),
-        )
+    forwardable_muxspect_routes_declared()
         .route_layer(axum::middleware::from_fn(muxspect_instances::forward_to_channel))
 }
 
@@ -722,239 +722,241 @@ declared_routes! {
     POST "/api/v1/host/notice", Plumbing => super::host_control::handle_notice;
 }
 
+declared_routes! {
+    /// The routes of `ui_and_host_routes`, each with what is decided about it.
+    fn ui_and_host_routes_declared, UI_AND_HOST_ROUTES;
+    // Agent UI automation (SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md)
+    // — proxies to the paired CEF host's browser_api CDP routes. `block_id`
+    // is stamped by agentmux-mcp from AGENTMUX_BLOCKID, same trust model as
+    // the agent/memory/preset/identity routes just above.
+    POST "/api/v1/ui/screenshot", Never => ui_handlers::handle_ui_screenshot;
+    // A `UI` window capture reads what each window blacks out, just before and just after its frame.
+    // Not recorded: it asks the windows what a window capture blacks out; the capture itself is recorded by the
+    // agent's MCP.
+    POST "/api/v1/ui/capture_mask", Never => super::capture_mask_route::handle_capture_mask;
+    POST "/api/v1/ui/record", Never => ui_record::handle_ui_record;
+    POST "/api/v1/ui/click", Always => ui_handlers::handle_ui_click;
+    POST "/api/v1/ui/query", Never => ui_handlers::handle_ui_query;
+    // Shortcuts (PLAN_SHORTCUTS_VERIFIED_AND_APP_API_2026_10_10.md §4) —
+    // in the window that holds the caller's own pane.
+    POST "/api/v1/ui/shortcuts/list", Never => ui_shortcuts::handle_ui_shortcuts_list;
+    POST "/api/v1/ui/shortcuts/run", Always => ui_shortcuts::handle_ui_run_command;
+    POST "/api/v1/ui/shortcuts/press", Always => ui_shortcuts::handle_ui_press_keys;
+    POST "/api/v1/ui/shortcuts/set", Always => ui_shortcuts::handle_ui_set_shortcut;
+    POST "/api/v1/ui/shortcuts/reset", Always => ui_shortcuts::handle_ui_reset_shortcuts;
+    // Browser-pane deep control (SPEC_AGENT_BROWSER_PANE_DEEP_CONTROL_2026_09_20.md)
+    // — own-pane-only, same identity model as the ui/* routes above.
+    // navigate/back/forward/reload/eval additionally require the
+    // caller's own pane to be a dedicated browser pane (checked
+    // host-side in browser_api::routes::reject_if_shared_target).
+    POST "/api/v1/ui/browser/open", Always => ui_handlers::handle_ui_browser_open;
+    POST "/api/v1/ui/browser/snapshot", Never => ui_handlers::handle_ui_browser_snapshot;
+    POST "/api/v1/ui/browser/find", Never => crate::server::browser_find::handle_ui_browser_find;
+    POST "/api/v1/ui/browser/locate", Never => crate::server::browser_locate::handle_ui_browser_locate;
+    POST "/api/v1/ui/browser/act", Always => ui_handlers::handle_ui_browser_act;
+    POST "/api/v1/ui/browser/set_files", Always => ui_handlers::handle_ui_browser_set_files;
+    POST "/api/v1/ui/browser/wait_for", Never => ui_handlers::handle_ui_browser_wait_for;
+    POST "/api/v1/host/browser_attention", Plumbing => ui_handlers::handle_host_browser_attention;
+    POST "/api/v1/ui/browser/request_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_request_bypass;
+    POST "/api/v1/ui/browser/end_bypass", Always => crate::server::browser_bypass_routes::handle_ui_browser_end_bypass;
+    POST "/api/v1/ui/browser/close", Always => crate::server::browser_close_route::handle_ui_browser_close;
+    POST "/api/v1/ui/browser/terminal", Always => crate::server::browser_terminal::handle_ui_browser_terminal;
+    POST "/api/v1/host/browser_bypass", Plumbing => crate::server::browser_bypass_routes::handle_host_browser_bypass;
+    // The pane's action log (Browser's log) and the person's Pause / Resume.
+    POST "/api/v1/ui/browser/actions", Never => crate::server::browser_actions::handle_ui_browser_actions;
+    POST "/api/v1/host/browser_pause", Plumbing => crate::server::browser_actions::handle_host_browser_pause;
+    POST "/api/v1/host/widget_approval", Plumbing => super::widget_handlers::handle_host_widget_approval;
+    POST "/api/v1/host/job_templates", Plumbing => super::job_template_handlers::handle_host_job_templates;
+    POST "/api/v1/host/jobs", Plumbing => super::cron::handle_host_jobs;
+    // Everything the Vault pane does, relayed by the host.
+    POST "/api/v1/host/vault", Plumbing => super::vault_handlers::handle_host_vault;
+    // The Google account panel (who may use which service), relayed by the host.
+    POST "/api/v1/host/google", Plumbing => super::google_handlers::handle_host_google;
+    // The user's clicks in the version panel (Download, Upgrade & restart,
+    // Cancel), and their answer to an agent's upgrade request, relayed by the host.
+    POST "/api/v1/host/app_update", Plumbing => app_api::app_update::handle_host_app_update;
+    POST "/api/v1/host/upgrade_request", Plumbing => app_api::app_update::handle_host_upgrade_request;
+    // The user's answer to an agent's request to drive a native app, and
+    // their Stop (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4, §5.6).
+    POST "/api/v1/host/desktop_request", Plumbing => app_api::desktop::handle_host_request;
+    POST "/api/v1/host/desktop_stop", Plumbing => app_api::desktop::handle_host_stop;
+    // The host vouches for the AgentMux window's websocket connection.
+    POST "/api/v1/host/operator_attest", Plumbing => super::operator_proof::handle_host_attest;
+    POST "/api/v1/host/browser_navigation", Plumbing => crate::server::browser_allowlist::handle_host_browser_navigation;
+    POST "/api/v1/host/browser_dialog", Plumbing => crate::server::browser_dialog::handle_host_browser_dialog;
+    POST "/api/v1/host/browser_permission", Plumbing => crate::server::browser_permission::handle_host_browser_permission;
+    POST "/api/v1/ui/browser/dialogs", Never => crate::server::browser_dialog::handle_ui_browser_dialogs;
+    POST "/api/v1/ui/browser/zoom", Always => crate::server::browser_zoom::handle_ui_browser_zoom;
+    POST "/api/v1/ui/browser/scroll", Always => crate::server::browser_scroll::handle_ui_browser_scroll;
+    POST "/api/v1/ui/browser/list", Never => crate::server::browser_sessions::handle_ui_browser_list;
+    POST "/api/v1/ui/browser/show", Always => crate::server::browser_sessions::handle_ui_browser_show;
+    POST "/api/v1/ui/browser/hide", Always => crate::server::browser_sessions::handle_ui_browser_hide;
+    POST "/api/v1/host/browser_popup", Plumbing => ui_handlers::handle_host_browser_popup;
+    POST "/api/v1/host/browser_popup_window", Plumbing => ui_handlers::handle_host_browser_popup_window;
+    POST "/api/v1/ui/browser/navigate", Always => ui_handlers::handle_ui_browser_navigate;
+    POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
+    POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
+    POST "/api/v1/ui/browser/reload", Always => ui_handlers::handle_ui_browser_reload;
+    POST "/api/v1/ui/browser/eval", Always => ui_handlers::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/dispatch_key", Always => ui_handlers::handle_ui_browser_dispatch_key;
+    POST "/api/v1/ui/browser/focus_element", Always => ui_handlers::handle_ui_browser_focus_element;
+    POST "/api/v1/ui/browser/focus_info", Never => ui_handlers::handle_ui_browser_focus_info;
+    // Pane lifecycle (SPEC_AGENT_PANE_LIFECYCLE_CONTROL_2026_09_10.md) —
+    // `ClosePane`. Own-pane identity is verified the same way as the
+    // ui/* routes above (`verified_block_id`); the target pane, when
+    // acting on another agent's pane, is fleet-tier (see the
+    // fleet/bulk-stop comment below) — no ownership check on the
+    // target, but the caller is never anonymous in the audit log the
+    // way `FleetBulkStop`'s calls are today.
+    POST "/api/v1/agent/pane/close", Always => app_api::pane::handle_close_pane;
+    POST "/api/v1/agent/self/quit", Always => app_api::pane::handle_quit_self;
+    // The App tool: what AgentMux runs and whether a newer release is out,
+    // and asking to upgrade (SPEC_UPGRADE_FOR_USERS_AND_AGENTS §5.1).
+    GET "/api/v1/app/update-status" => app_api::app_update::handle_update_status;
+    // An agent asks this srv to run an operation on another machine (the `host` argument).
+    POST "/api/v1/agent/remote/op", Always => super::remote_ops::send::handle_agent_remote_op;
+    GET "/api/v1/app/connectivity" => app_api::connectivity::handle_status;
+    GET "/api/v1/app/health" => super::remote_ops::app_ops::handle_health;
+    // This workspace's pending stop, for any agent to read.
+    GET "/api/v1/app/workspace" => app_api::workspace_stop::handle_workspace;
+    GET "/api/v1/app/logs" => super::remote_ops::log_ops::handle_local_logs;
+    // The record of AgentMux's own size over weeks (SPEC_LONG_RUNNING_ZERO_DEGRADATION §6).
+    GET "/api/v1/app/record" => app_api::record_read::handle_record;
+    POST "/api/v1/agent/self/upgrade", Always => app_api::app_update::handle_request_upgrade;
+}
+
 /// UI automation, the browser pane and the host relays.
 fn ui_and_host_routes() -> Router<AppState> {
-    Router::new()
-        // Agent UI automation (SPEC_AGENT_UI_AUTOMATION_CLICK_SCREENSHOT_2026_08_18.md)
-        // — proxies to the paired CEF host's browser_api CDP routes. `block_id`
-        // is stamped by agentmux-mcp from AGENTMUX_BLOCKID, same trust model as
-        // the agent/memory/preset/identity routes just above.
-        .route("/api/v1/ui/screenshot", post(ui_handlers::handle_ui_screenshot))
-        // A `UI` window capture reads what each window blacks out, just before and just after its frame.
-        .route("/api/v1/ui/capture_mask", post(super::capture_mask_route::handle_capture_mask))
-        .route("/api/v1/ui/record", post(ui_record::handle_ui_record))
-        .route("/api/v1/ui/click", post(ui_handlers::handle_ui_click))
-        .route("/api/v1/ui/query", post(ui_handlers::handle_ui_query))
-        // Shortcuts (PLAN_SHORTCUTS_VERIFIED_AND_APP_API_2026_10_10.md §4) —
-        // in the window that holds the caller's own pane.
-        .route("/api/v1/ui/shortcuts/list", post(ui_shortcuts::handle_ui_shortcuts_list))
-        .route("/api/v1/ui/shortcuts/run", post(ui_shortcuts::handle_ui_run_command))
-        .route("/api/v1/ui/shortcuts/press", post(ui_shortcuts::handle_ui_press_keys))
-        .route("/api/v1/ui/shortcuts/set", post(ui_shortcuts::handle_ui_set_shortcut))
-        .route("/api/v1/ui/shortcuts/reset", post(ui_shortcuts::handle_ui_reset_shortcuts))
-        // Browser-pane deep control (SPEC_AGENT_BROWSER_PANE_DEEP_CONTROL_2026_09_20.md)
-        // — own-pane-only, same identity model as the ui/* routes above.
-        // navigate/back/forward/reload/eval additionally require the
-        // caller's own pane to be a dedicated browser pane (checked
-        // host-side in browser_api::routes::reject_if_shared_target).
-        .route("/api/v1/ui/browser/open", post(ui_handlers::handle_ui_browser_open))
-        .route("/api/v1/ui/browser/snapshot", post(ui_handlers::handle_ui_browser_snapshot))
-        .route("/api/v1/ui/browser/find", post(crate::server::browser_find::handle_ui_browser_find))
-        .route("/api/v1/ui/browser/locate", post(crate::server::browser_locate::handle_ui_browser_locate))
-        .route("/api/v1/ui/browser/act", post(ui_handlers::handle_ui_browser_act))
-        .route("/api/v1/ui/browser/set_files", post(ui_handlers::handle_ui_browser_set_files))
-        .route("/api/v1/ui/browser/wait_for", post(ui_handlers::handle_ui_browser_wait_for))
+    ui_and_host_routes_declared()
         .merge(browser_control_routes())
-        .route("/api/v1/host/browser_attention", post(ui_handlers::handle_host_browser_attention))
-        .route("/api/v1/ui/browser/request_bypass", post(crate::server::browser_bypass_routes::handle_ui_browser_request_bypass))
-        .route("/api/v1/ui/browser/end_bypass", post(crate::server::browser_bypass_routes::handle_ui_browser_end_bypass))
-        .route("/api/v1/ui/browser/close", post(crate::server::browser_close_route::handle_ui_browser_close))
-        .route("/api/v1/ui/browser/terminal", post(crate::server::browser_terminal::handle_ui_browser_terminal))
-        .route("/api/v1/host/browser_bypass", post(crate::server::browser_bypass_routes::handle_host_browser_bypass))
-        // The pane's action log (Browser's log) and the person's Pause / Resume.
-        .route("/api/v1/ui/browser/actions", post(crate::server::browser_actions::handle_ui_browser_actions))
-        .route("/api/v1/host/browser_pause", post(crate::server::browser_actions::handle_host_browser_pause))
-        .route("/api/v1/host/widget_approval", post(super::widget_handlers::handle_host_widget_approval))
-        .route("/api/v1/host/job_templates", post(super::job_template_handlers::handle_host_job_templates))
-        .route("/api/v1/host/jobs", post(super::cron::handle_host_jobs))
-        // Everything the Vault pane does, relayed by the host.
-        .route("/api/v1/host/vault", post(super::vault_handlers::handle_host_vault))
-        // The Google account panel (who may use which service), relayed by the host.
-        .route("/api/v1/host/google", post(super::google_handlers::handle_host_google))
-        // The user's clicks in the version panel (Download, Upgrade & restart,
-        // Cancel), and their answer to an agent's upgrade request, relayed by the host.
-        .route("/api/v1/host/app_update", post(app_api::app_update::handle_host_app_update))
-        .route("/api/v1/host/upgrade_request", post(app_api::app_update::handle_host_upgrade_request))
-        // The user's answer to an agent's request to drive a native app, and
-        // their Stop (SPEC_DESKTOP_DRIVING_2026_10_20.md §5.4, §5.6).
-        .route("/api/v1/host/desktop_request", post(app_api::desktop::handle_host_request))
-        .route("/api/v1/host/desktop_stop", post(app_api::desktop::handle_host_stop))
-        // The host vouches for the AgentMux window's websocket connection.
-        .route("/api/v1/host/operator_attest", post(super::operator_proof::handle_host_attest))
         .merge(external_host_routes())
-        .route("/api/v1/host/browser_navigation", post(crate::server::browser_allowlist::handle_host_browser_navigation))
-        .route("/api/v1/host/browser_dialog", post(crate::server::browser_dialog::handle_host_browser_dialog))
-        .route("/api/v1/host/browser_permission", post(crate::server::browser_permission::handle_host_browser_permission))
-        .route("/api/v1/ui/browser/dialogs", post(crate::server::browser_dialog::handle_ui_browser_dialogs))
-        .route("/api/v1/ui/browser/zoom", post(crate::server::browser_zoom::handle_ui_browser_zoom))
-        .route("/api/v1/ui/browser/scroll", post(crate::server::browser_scroll::handle_ui_browser_scroll))
-        .route("/api/v1/ui/browser/list", post(crate::server::browser_sessions::handle_ui_browser_list))
-        .route("/api/v1/ui/browser/show", post(crate::server::browser_sessions::handle_ui_browser_show))
-        .route("/api/v1/ui/browser/hide", post(crate::server::browser_sessions::handle_ui_browser_hide))
-        .route("/api/v1/host/browser_popup", post(ui_handlers::handle_host_browser_popup))
-        .route("/api/v1/host/browser_popup_window", post(ui_handlers::handle_host_browser_popup_window))
-        .route("/api/v1/ui/browser/navigate", post(ui_handlers::handle_ui_browser_navigate))
-        .route("/api/v1/ui/browser/back", post(ui_handlers::handle_ui_browser_back))
-        .route("/api/v1/ui/browser/forward", post(ui_handlers::handle_ui_browser_forward))
-        .route("/api/v1/ui/browser/reload", post(ui_handlers::handle_ui_browser_reload))
-        .route("/api/v1/ui/browser/eval", post(ui_handlers::handle_ui_browser_eval))
-        .route("/api/v1/ui/browser/dispatch_key", post(ui_handlers::handle_ui_browser_dispatch_key))
-        .route("/api/v1/ui/browser/focus_element", post(ui_handlers::handle_ui_browser_focus_element))
-        .route("/api/v1/ui/browser/focus_info", post(ui_handlers::handle_ui_browser_focus_info))
-        // Pane lifecycle (SPEC_AGENT_PANE_LIFECYCLE_CONTROL_2026_09_10.md) —
-        // `ClosePane`. Own-pane identity is verified the same way as the
-        // ui/* routes above (`verified_block_id`); the target pane, when
-        // acting on another agent's pane, is fleet-tier (see the
-        // fleet/bulk-stop comment below) — no ownership check on the
-        // target, but the caller is never anonymous in the audit log the
-        // way `FleetBulkStop`'s calls are today.
-        .route("/api/v1/agent/pane/close", post(app_api::pane::handle_close_pane))
-        .route("/api/v1/agent/self/quit", post(app_api::pane::handle_quit_self))
-        // The App tool: what AgentMux runs and whether a newer release is out,
-        // and asking to upgrade (SPEC_UPGRADE_FOR_USERS_AND_AGENTS §5.1).
-        .route("/api/v1/app/update-status", get(app_api::app_update::handle_update_status))
-        // An agent asks this srv to run an operation on another machine (the `host` argument).
-        .route("/api/v1/agent/remote/op", post(super::remote_ops::send::handle_agent_remote_op))
-        .route("/api/v1/app/connectivity", get(app_api::connectivity::handle_status))
-        .route("/api/v1/app/health", get(super::remote_ops::app_ops::handle_health))
-        // This workspace's pending stop, for any agent to read.
-        .route("/api/v1/app/workspace", get(app_api::workspace_stop::handle_workspace))
-        .route("/api/v1/app/logs", get(super::remote_ops::log_ops::handle_local_logs))
-        // The record of AgentMux's own size over weeks (SPEC_LONG_RUNNING_ZERO_DEGRADATION §6).
-        .route("/api/v1/app/record", get(app_api::record_read::handle_record))
-        .route("/api/v1/agent/self/upgrade", post(app_api::app_update::handle_request_upgrade))
+}
+
+declared_routes! {
+    /// The routes of `agent_self_and_fleet_routes`, each with what is decided about it.
+    fn agent_self_and_fleet_routes_declared, AGENT_SELF_AND_FLEET_ROUTES;
+    // The Desktop tool: the gate in front of looking at and controlling a
+    // native app (SPEC_DESKTOP_DRIVING_2026_10_20.md §6).
+    POST "/api/v1/agent/desktop/policy", Always => app_api::desktop::handle_policy;
+    POST "/api/v1/agent/desktop/authorize", Always => app_api::desktop::handle_authorize;
+    POST "/api/v1/agent/desktop/record", Always => app_api::desktop::handle_record;
+    POST "/api/v1/agent/desktop/release", Always => app_api::desktop::handle_release;
+    // `agentmux-mcp doctor`, from the agent's shell: its own pane by token.
+    POST "/api/v1/agent/self/mcp-health", Never => app_api::mcp_health::handle_mcp_health;
+    POST "/api/v1/agent/self/mcp-heal", Always => app_api::mcp_health::handle_mcp_heal;
+    POST "/api/v1/agent/self/mcp-beat", Never => app_api::mcp_health::handle_mcp_beat;
+    // An agent's own context, and compacting itself (SPEC_AGENT_SELF_COMPACTION §3.3).
+    POST "/api/v1/agent/self/context", Never => app_api::agent_context::handle_context_self;
+    POST "/api/v1/agent/self/compact", Always => app_api::agent_context::handle_compact_self;
+    POST "/api/v1/agent/self/fresh", Always => app_api::agent_context::handle_fresh_self;
+    // An agent answering the window a user action gave it to prepare (SPEC_AGENT_PREP_BEFORE_SESSION_RESTART).
+    POST "/api/v1/agent/self/ready", Always => crate::server::prep::handle_ready_self;
+    // An agent reading and editing a definition's extra environment variables.
+    POST "/api/v1/agent/env", Handler => app_api::agent_env::handle_agent_env;
+    // The GitHub App's installation token for an agent's git and gh, through
+    // agentmux-bashwrap (identity::github_tokens).
+    POST "/api/v1/github/token", Always => app_api::github_token::handle_github_token;
+    // A container agent's push, judged as data by the host's publish guard (a container's pre-push hook).
+    POST "/api/v1/github/push-scan", Always => app_api::push_scan::handle_push_scan, layer(axum::extract::DefaultBodyLimit::max(app_api::push_scan::MAX_BODY_BYTES));
+    // A container agent's `gh pr merge`, run by the host's gh-agent: the container's own token cannot write contents.
+    POST "/api/v1/github/pr-merge", Always => app_api::pr_merge::handle_pr_merge;
+    // Records itself (`app_api::aws_credentials`): a fresh session and every refusal, but not a cache hit, which the
+    // AWS CLI asks for on every command and the layer would record each time.
+    POST "/api/v1/aws/credentials", Never => app_api::aws_credentials::handle_aws_credentials;
+    // The grants a host shares with its container agents: which are in force, and the answer to a new or wider one.
+    GET "/api/v1/aws/grants" => app_api::aws_grants::handle_aws_grants;
+    POST "/api/v1/aws/grants/decide", Always => app_api::aws_grants::handle_aws_grant_decide;
+    // An agent asks for the shared pane-history store's free space to be given back at the next
+    // start, withdraws that, or reads where it stands (`App history_reclaim`).
+    POST "/api/v1/agent/history/reclaim", Always => app_api::agent_history_reclaim::handle_history_reclaim;
+    GET "/api/v1/agent/history/reclaim" => app_api::agent_history_reclaim::handle_history_reclaim_status;
+    // The outcome of a shutdown waiting on the user's override (§6.5):
+    // the MCP tools poll it after their 202.
+    // axum 0.7: a path parameter is `:name`; `{name}` would be a literal.
+    GET "/api/v1/agent/shutdown/:request_id" => app_api::pane::handle_shutdown_status;
+    // Native dev-proxy registration (SPEC_NATIVE_CONTAINER_DEV_PROXY_2026_09_19.md)
+    // — `RegisterDevServer`. Same `verified_block_id` identity model as
+    // the ui/* and pane/close routes above; the backend address it
+    // actually stores is resolved server-side from the CALLER's own
+    // container, never taken from the request body.
+    POST "/api/v1/agent/dev_server/register", Always => app_api::dev_server::handle_register_dev_server;
+    // Fleet control (SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md) —
+    // bulk-stop is the one fleet action exposed to agentmux-mcp (see
+    // `FleetBulkStop`): stopping a controller involves no jekt signing,
+    // unlike broadcast (which an agent instead sends by looping the
+    // existing single-target signed SendMessage path client-side —
+    // see `server/app_api/fleet.rs`'s module doc comment for why no
+    // `/api/v1/fleet/broadcast` route exists). Same MCP-facing App-API
+    // trust model as the routes above: gated by the general X-AuthKey
+    // middleware wrapping this whole router, no additional per-agent
+    // scoping — fleet actions target OTHER agents' panes by design, so
+    // "own pane only" doesn't apply here the way it does to `ui/*`.
+    POST "/api/v1/fleet/bulk-stop", Always => handle_fleet_bulk_stop;
+    // Cross-channel bulk-stop forward target
+    // (SPEC_FLEET_BULK_STOP_CROSS_CHANNEL_2026_08_22.md): when
+    // `fleet_bulk_stop_impl` can't find a target block_id in ITS OWN
+    // in-process controller registry, it checks the shared
+    // cross-channel registry and forwards here — same trust model as
+    // `/agentmux/reactive/inject`'s own cross-channel forward (same
+    // host, same user, the target channel's own auth_key from the
+    // shared registry). Loopback-only by construction: the caller only
+    // ever forwards to a `local_url` it already verified is loopback.
+    POST "/agentmux/agent/stop", Always => handle_agent_stop_forward;
 }
 
 /// An agent acting on itself, and fleet control.
 fn agent_self_and_fleet_routes() -> Router<AppState> {
-    Router::new()
-        // The Desktop tool: the gate in front of looking at and controlling a
-        // native app (SPEC_DESKTOP_DRIVING_2026_10_20.md §6).
-        .route("/api/v1/agent/desktop/policy", post(app_api::desktop::handle_policy))
-        .route("/api/v1/agent/desktop/authorize", post(app_api::desktop::handle_authorize))
-        .route("/api/v1/agent/desktop/record", post(app_api::desktop::handle_record))
-        .route("/api/v1/agent/desktop/release", post(app_api::desktop::handle_release))
-        // `agentmux-mcp doctor`, from the agent's shell: its own pane by token.
-        .route("/api/v1/agent/self/mcp-health", post(app_api::mcp_health::handle_mcp_health))
-        .route("/api/v1/agent/self/mcp-heal", post(app_api::mcp_health::handle_mcp_heal))
-        .route("/api/v1/agent/self/mcp-beat", post(app_api::mcp_health::handle_mcp_beat))
-        // An agent's own context, and compacting itself (SPEC_AGENT_SELF_COMPACTION §3.3).
-        .route("/api/v1/agent/self/context", post(app_api::agent_context::handle_context_self))
-        .route("/api/v1/agent/self/compact", post(app_api::agent_context::handle_compact_self))
-        .route("/api/v1/agent/self/fresh", post(app_api::agent_context::handle_fresh_self))
-        // An agent answering the window a user action gave it to prepare (SPEC_AGENT_PREP_BEFORE_SESSION_RESTART).
-        .route("/api/v1/agent/self/ready", post(crate::server::prep::handle_ready_self))
-        // An agent reading and editing a definition's extra environment variables.
-        .route("/api/v1/agent/env", post(app_api::agent_env::handle_agent_env))
-        // The GitHub App's installation token for an agent's git and gh, through
-        // agentmux-bashwrap (identity::github_tokens).
-        .route("/api/v1/github/token", post(app_api::github_token::handle_github_token))
-        // A container agent's push, judged as data by the host's publish guard (a container's pre-push hook).
-        .route(
-            "/api/v1/github/push-scan",
-            post(app_api::push_scan::handle_push_scan).layer(axum::extract::DefaultBodyLimit::max(app_api::push_scan::MAX_BODY_BYTES)),
-        )
-        // A container agent's `gh pr merge`, run by the host's gh-agent: the container's own token cannot write contents.
-        .route("/api/v1/github/pr-merge", post(app_api::pr_merge::handle_pr_merge))
-        .route("/api/v1/aws/credentials", post(app_api::aws_credentials::handle_aws_credentials))
-        // The grants a host shares with its container agents: which are in force, and the answer to a new or wider one.
-        .route("/api/v1/aws/grants", get(app_api::aws_grants::handle_aws_grants))
-        .route("/api/v1/aws/grants/decide", post(app_api::aws_grants::handle_aws_grant_decide))
+    agent_self_and_fleet_routes_declared()
         // An agent sets or clears seats, several at once; recorded under its name.
         .merge(agent_definition_routes())
-        // An agent asks for the shared pane-history store's free space to be given back at the next
-        // start, withdraws that, or reads where it stands (`App history_reclaim`).
-        .route(
-            "/api/v1/agent/history/reclaim",
-            post(app_api::agent_history_reclaim::handle_history_reclaim).get(app_api::agent_history_reclaim::handle_history_reclaim_status),
-        )
-        // The outcome of a shutdown waiting on the user's override (§6.5):
-        // the MCP tools poll it after their 202.
-        // axum 0.7: a path parameter is `:name`; `{name}` would be a literal.
-        .route("/api/v1/agent/shutdown/:request_id", get(app_api::pane::handle_shutdown_status))
-        // Native dev-proxy registration (SPEC_NATIVE_CONTAINER_DEV_PROXY_2026_09_19.md)
-        // — `RegisterDevServer`. Same `verified_block_id` identity model as
-        // the ui/* and pane/close routes above; the backend address it
-        // actually stores is resolved server-side from the CALLER's own
-        // container, never taken from the request body.
-        .route("/api/v1/agent/dev_server/register", post(app_api::dev_server::handle_register_dev_server))
-        // Fleet control (SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md) —
-        // bulk-stop is the one fleet action exposed to agentmux-mcp (see
-        // `FleetBulkStop`): stopping a controller involves no jekt signing,
-        // unlike broadcast (which an agent instead sends by looping the
-        // existing single-target signed SendMessage path client-side —
-        // see `server/app_api/fleet.rs`'s module doc comment for why no
-        // `/api/v1/fleet/broadcast` route exists). Same MCP-facing App-API
-        // trust model as the routes above: gated by the general X-AuthKey
-        // middleware wrapping this whole router, no additional per-agent
-        // scoping — fleet actions target OTHER agents' panes by design, so
-        // "own pane only" doesn't apply here the way it does to `ui/*`.
-        .route("/api/v1/fleet/bulk-stop", post(handle_fleet_bulk_stop))
-        // Cross-channel bulk-stop forward target
-        // (SPEC_FLEET_BULK_STOP_CROSS_CHANNEL_2026_08_22.md): when
-        // `fleet_bulk_stop_impl` can't find a target block_id in ITS OWN
-        // in-process controller registry, it checks the shared
-        // cross-channel registry and forwards here — same trust model as
-        // `/agentmux/reactive/inject`'s own cross-channel forward (same
-        // host, same user, the target channel's own auth_key from the
-        // shared registry). Loopback-only by construction: the caller only
-        // ever forwards to a `local_url` it already verified is loopback.
-        .route("/agentmux/agent/stop", post(handle_agent_stop_forward))
 }
 
-/// The forwards other instances call, messaging, job reads and the Kanban.
-fn forward_messaging_and_work_routes() -> Router<AppState> {
-    Router::new()
-        // A Job run's timeout or cancel, forwarded to the AgentMux that follows it
-        // (same trust model as the stop forward above).
-        .route(super::jobs_remote_stop::STOP_RUN_PATH, post(super::jobs_remote_stop::handle_jobs_stop_run))
-        // A Swarm broadcast's cross-channel forward target
-        // (SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md §5.2):
-        // same trust model as the stop forward above. The caller sends only the
-        // body; this instance writes the header.
-        .route("/agentmux/agent/broadcast", post(handle_agent_broadcast_forward))
-        // The receiving instance asks the sending one whether it sent the forward from the operator's window.
-        .route("/agentmux/agent/broadcast/confirm", post(handle_agent_broadcast_confirm))
-        // The same forward, for an agent's FleetBulkStop: this instance's
-        // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
-        .route("/agentmux/agent/stop-pending", post(handle_agent_stop_pending_forward))
-        .route("/api/messaging/status", get(messaging_handlers::handle_status))
-        .route("/api/messaging/discord/send", post(messaging_handlers::handle_discord_send))
-        .route("/api/messaging/telegram/send", post(messaging_handlers::handle_telegram_send))
-        .route("/api/messaging/slack/send", post(messaging_handlers::handle_slack_send))
-        .route("/api/messaging/whatsapp/send", post(messaging_handlers::handle_whatsapp_send))
-        // Reading jobs; changing them is in `agent_routes`. Auth-gated like reactive routes.
-        .route("/agentmux/jobs", get(cron::handle_cron_list))
-        .route("/agentmux/jobs/:id/runs", get(cron::handle_cron_runs))
-        .route("/agentmux/cron", get(cron::handle_cron_list))
-        .route("/agentmux/cron/:id/runs", get(cron::handle_cron_runs))
-        .route(
-            "/agentmux/identity/fallbacks",
-            get(caller::handle_identity_fallbacks),
-        )
-        .route(
-            "/agentmux/agents/self/keys",
-            get(agent_self_keys::handle_agent_self_keys),
-        )
-        // What the launcher asks before the tray's Quit.
-        .route("/agentmux/quit-question", get(super::quit_question::handle_quit_question))
-        .route("/agentmux/work", get(work_queue::handle_work_list))
-        .route("/agentmux/work/boards", get(work_boards::handle_boards_list))
-        .route("/agentmux/work/:id", get(work_tasks::handle_work_get))
-        .route("/agentmux/work/:id/tokens", get(work_tasks::handle_work_tokens))
-        // Kanban: an agent's decision on a task in review (signed, not a token).
-        .route("/agentmux/work/:id/accept", post(work_delegate::handle_work_accept))
-        .route("/agentmux/work/:id/send_back", post(work_delegate::handle_work_send_back))
+declared_routes! {
+    /// The forwards other instances call, messaging, job reads and the Kanban.
+    fn forward_messaging_and_work_routes, FORWARD_MESSAGING_AND_WORK_ROUTES;
+    // A Job run's timeout or cancel, forwarded to the AgentMux that follows it
+    // (same trust model as the stop forward above).
+    POST super::jobs_remote_stop::STOP_RUN_PATH, Always => super::jobs_remote_stop::handle_jobs_stop_run;
+    // A Swarm broadcast's cross-channel forward target
+    // (SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md §5.2):
+    // same trust model as the stop forward above. The caller sends only the
+    // body; this instance writes the header.
+    POST "/agentmux/agent/broadcast", Always => handle_agent_broadcast_forward;
+    // The receiving instance asks the sending one whether it sent the forward from the operator's window.
+    // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
+    POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
+    // The same forward, for an agent's FleetBulkStop: this instance's
+    // user gets the 30 s override window (SPEC_AGENT_SELF_QUIT §6.5).
+    POST "/agentmux/agent/stop-pending", Always => handle_agent_stop_pending_forward;
+    GET "/api/messaging/status" => messaging_handlers::handle_status;
+    POST "/api/messaging/discord/send", Always => messaging_handlers::handle_discord_send;
+    POST "/api/messaging/telegram/send", Always => messaging_handlers::handle_telegram_send;
+    POST "/api/messaging/slack/send", Always => messaging_handlers::handle_slack_send;
+    POST "/api/messaging/whatsapp/send", Always => messaging_handlers::handle_whatsapp_send;
+    // Reading jobs; changing them is in `agent_routes`. Auth-gated like reactive routes.
+    GET "/agentmux/jobs" => cron::handle_cron_list;
+    GET "/agentmux/jobs/:id/runs" => cron::handle_cron_runs;
+    GET "/agentmux/cron" => cron::handle_cron_list;
+    GET "/agentmux/cron/:id/runs" => cron::handle_cron_runs;
+    GET "/agentmux/identity/fallbacks" => caller::handle_identity_fallbacks;
+    GET "/agentmux/agents/self/keys" => agent_self_keys::handle_agent_self_keys;
+    // What the launcher asks before the tray's Quit.
+    GET "/agentmux/quit-question" => super::quit_question::handle_quit_question;
+    GET "/agentmux/work" => work_queue::handle_work_list;
+    GET "/agentmux/work/boards" => work_boards::handle_boards_list;
+    GET "/agentmux/work/:id" => work_tasks::handle_work_get;
+    GET "/agentmux/work/:id/tokens" => work_tasks::handle_work_tokens;
+    // Kanban: an agent's decision on a task in review (signed, not a token).
+    POST "/agentmux/work/:id/accept", Always => work_delegate::handle_work_accept;
+    POST "/agentmux/work/:id/send_back", Always => work_delegate::handle_work_send_back;
 }
 
-/// WhatsApp Cloud API webhook receiver (no auth). Meta's servers call it directly and cannot supply the
-/// X-AuthKey header `auth_middleware` requires, so it is merged outside `authed_routes`.
-fn whatsapp_webhooks() -> Router<AppState> {
-    Router::new().route(
-        "/webhook/whatsapp",
-        get(crate::messaging::whatsapp::handle_verify)
-            .post(crate::messaging::whatsapp::handle_inbound),
-    )
+declared_routes! {
+    /// WhatsApp Cloud API webhook receiver (no auth). Meta's servers call it directly and cannot supply the
+    /// X-AuthKey header `auth_middleware` requires, so it is merged outside `authed_routes`.
+    fn whatsapp_webhooks, WHATSAPP_WEBHOOKS;
+    GET "/webhook/whatsapp" => crate::messaging::whatsapp::handle_verify;
+    POST "/webhook/whatsapp", Never => crate::messaging::whatsapp::handle_inbound;
 }
 
 declared_routes! {

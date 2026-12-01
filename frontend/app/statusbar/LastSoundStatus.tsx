@@ -10,6 +10,7 @@ import { openAuditAtSound } from "@/app/view/audit/open-audit";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { refitStatusBar } from "./status-bar-fit";
+import { StatusChip } from "./StatusChip";
 
 /** The item redraws for a new sound at most this often. */
 export const SOUND_REFRESH_MS = 1000;
@@ -64,15 +65,14 @@ export function LastSoundStatus(props: { rows?: Accessor<AgentRuntime[]> }): JSX
     return (
         <Show when={sound()}>
             {(s) => (
-                <div
-                    class="status-bar-item clickable status-last-sound"
-                    onClick={(e) => (e.shiftKey ? void revealBlock(s().blockId, { source: "audit" }) : void openAuditAtSound(s()))}
+                <StatusChip
+                    class="status-last-sound"
+                    onClick={(e) => (e.shiftKey ? revealBlock(s().blockId, { source: "audit" }) : openAuditAtSound(s()))}
                     data-tip={LAST_SOUND_TIP}
                     aria-label={`${line(s())}. ${LAST_SOUND_TIP}`}
-                    role="button"
                 >
                     {line(s())}
-                </div>
+                </StatusChip>
             )}
         </Show>
     );

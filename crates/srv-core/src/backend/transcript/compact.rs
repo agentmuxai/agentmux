@@ -23,7 +23,7 @@
 //!   its input with its own, separate reassembly (checks L1 to L3 of the spec), and [`no_fragments`]
 //!   is check L4. Nothing calls this module yet.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 
@@ -89,6 +89,31 @@ pub struct Stats {
     pub pending_fragments: usize,
     /// Fragments kept because no message start was seen for them.
     pub orphan_fragments: usize,
+    /// The event and delta kinds this module does not reassemble, by name (`event:<type>`, `delta:<type>`), each with the
+    /// number of messages that named it. Protocol names only, no content.
+    pub unknown_kinds: BTreeMap<String, usize>,
+}
+
+impl Stats {
+    /// Add the counts of another window to these.
+    pub fn absorb(&mut self, s: &Stats) {
+        self.lines += s.lines;
+        self.kept += s.kept;
+        self.dropped_fragments += s.dropped_fragments;
+        self.interrupted_lines += s.interrupted_lines;
+        self.unproven_fragments += s.unproven_fragments;
+        for (why, n) in &s.unproven_by_cause {
+            *self.unproven_by_cause.entry(why).or_default() += n;
+        }
+        self.pending_fragments += s.pending_fragments;
+        self.orphan_fragments += s.orphan_fragments;
+        for (kind, n) in &s.unknown_kinds {
+            // Bounded: a stream cannot make the report grow.
+            if self.unknown_kinds.len() < 32 || self.unknown_kinds.contains_key(kind) {
+                *self.unknown_kinds.entry(kind.clone()).or_default() += n;
+            }
+        }
+    }
 }
 
 /// The result of planning one window of lines.
@@ -144,12 +169,16 @@ struct StreamBlock {
     partial_json: String,
     /// A delta or block kind this module does not reassemble.
     unknown: bool,
+    /// How many deltas the stream sent for it (a block that came whole, in its start event, has none).
+    deltas: usize,
+    /// It received citations, which are not rebuilt: only a complete block can carry them.
+    citations: bool,
 }
 
 impl StreamBlock {
     fn new(start: &Value) -> Self {
         let kind = start.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-        let unknown = !matches!(kind.as_str(), "text" | "thinking" | "tool_use");
+        let unknown = !matches!(kind.as_str(), "text" | "thinking" | "tool_use" | "server_tool_use" | "mcp_tool_use");
         let take = |k: &str| start.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         StreamBlock {
             text: if kind == "text" { take("text") } else { String::new() },
@@ -159,6 +188,8 @@ impl StreamBlock {
             kind,
             unknown,
             partial_json: String::new(),
+            deltas: 0,
+            citations: false,
         }
     }
 
@@ -172,14 +203,19 @@ impl StreamBlock {
 
     /// Whether `complete` (a content block of a complete line) is this block.
     fn matches(&self, complete: &Value) -> bool {
-        if self.unknown || complete.get("type").and_then(Value::as_str) != Some(self.kind.as_str()) {
+        // A block of a kind this module does not know, with no delta, came whole in its start event: it is the complete block
+        // when the two are equal. One with a delta of an unknown kind has content that was not reassembled: not provable.
+        if self.unknown {
+            return self.deltas == 0 && complete == &self.start;
+        }
+        if complete.get("type").and_then(Value::as_str) != Some(self.kind.as_str()) {
             return false;
         }
         let s = |k: &str| complete.get(k).and_then(Value::as_str);
         match self.kind.as_str() {
             "text" => s("text") == Some(self.text.as_str()),
             "thinking" => s("thinking") == Some(self.thinking.as_str()) && (self.signature.is_empty() || s("signature") == Some(self.signature.as_str())),
-            "tool_use" => {
+            "tool_use" | "server_tool_use" | "mcp_tool_use" => {
                 s("id") == self.start.get("id").and_then(Value::as_str)
                     && s("name") == self.start.get("name").and_then(Value::as_str)
                     && self.input().is_some_and(|i| complete.get("input") == Some(&i))
@@ -230,6 +266,8 @@ struct Msg {
     /// The first reason it became unproven.
     why: Option<&'static str>,
     closed: bool,
+    /// The event and delta kinds it named that this module does not reassemble (`event:<type>`, `delta:<type>`).
+    kinds: BTreeSet<String>,
     /// Its `message_stop` fragment was seen.
     stopped: bool,
     session_id: Option<Value>,
@@ -306,8 +344,19 @@ impl Msg {
             },
             "content_block_delta" => self.take_delta(index, event.get("delta")),
             "message_stop" => self.stopped = true,
-            "content_block_stop" | "message_delta" => {}
-            _ => self.mark_unproven("unknown_event_kind"),
+            "content_block_stop" | "message_delta" | "ping" => {}
+            // An error carries what no complete line holds.
+            "error" => self.mark_unproven("error_event"),
+            // Any other event adds no block of its own: the proof that the complete line holds the reply is the blocks, so
+            // the kind is named for the report and does not keep the message.
+            other => self.name_kind(format!("event:{other}")),
+        }
+    }
+
+    fn name_kind(&mut self, name: String) {
+        // Bounded: a stream cannot make the report grow.
+        if self.kinds.len() < 8 {
+            self.kinds.insert(name.chars().take(64).collect());
         }
     }
 
@@ -326,13 +375,19 @@ impl Msg {
             return;
         };
         let s = |k: &str| delta.get(k).and_then(Value::as_str).unwrap_or("");
+        b.deltas += 1;
         match (delta.get("type").and_then(Value::as_str), b.kind.as_str()) {
             (Some("text_delta"), "text") => b.text.push_str(s("text")),
+            // The citations of a text block are on its complete block; the text is what is compared. A reply cut off has no
+            // complete block to carry them, so a block with citations is never rebuilt (see `fate`).
+            (Some("citations_delta"), "text") => b.citations = true,
             (Some("thinking_delta"), "thinking") => b.thinking.push_str(s("thinking")),
             (Some("signature_delta"), "thinking") => b.signature.push_str(s("signature")),
-            (Some("input_json_delta"), "tool_use") => b.partial_json.push_str(s("partial_json")),
-            _ => {
+            (Some("input_json_delta"), "tool_use" | "server_tool_use" | "mcp_tool_use") => b.partial_json.push_str(s("partial_json")),
+            (kind, _) => {
                 b.unknown = true;
+                let name = format!("delta:{}", kind.unwrap_or(""));
+                self.name_kind(name);
                 self.mark_unproven("unknown_delta_kind");
             }
         }
@@ -493,8 +548,15 @@ fn fate(id: &str, m: &Msg, end: WindowEnd) -> Fate {
     if !m.closed && end == WindowEnd::Open {
         return Fate::Pending;
     }
-    if unmatched.iter().any(|b| b.unknown) {
+    if unmatched.iter().any(|b| b.unknown || !matches!(b.kind.as_str(), "text" | "thinking" | "tool_use")) {
         return Fate::Unproven("cut_off_block_of_unknown_kind");
+    }
+    if unmatched.iter().any(|b| b.citations) {
+        return Fate::Unproven("cut_off_block_with_citations");
+    }
+    // An event kind that was only named has no block to rebuild, and nothing says it holds nothing the reply needs.
+    if !m.kinds.is_empty() {
+        return Fate::Unproven("cut_off_message_with_unknown_event");
     }
     Fate::Drop(Some(interrupted_line(id, m, &unmatched)))
 }
@@ -530,6 +592,9 @@ pub fn plan_window<S: AsRef<str>>(lines: &[S], end: WindowEnd) -> Plan {
         let n = m.fragment_lines.len();
         if n == 0 {
             continue;
+        }
+        for kind in &m.kinds {
+            *stats.unknown_kinds.entry(kind.clone()).or_default() += 1;
         }
         match fate(id, m, end) {
             Fate::Unproven(why) => {
@@ -753,6 +818,9 @@ fn ids_of(v: &Value, out: &mut HashSet<String>) {
 /// What [`verify`] builds per dropped block: kind, text or thinking or partial json, signature, tool id and name, unknown.
 type VBlock = (String, String, String, String, bool);
 
+/// Marks, in a verified block's `extra`, that it received citations: only a kept complete line may hold it.
+const CITED: &str = "\u{2}cited";
+
 /// The lines of the new window told apart from what the old one had.
 struct Split<'a> {
     /// Kept lines, including interrupted lines the old window already held.
@@ -833,8 +901,16 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
             "content_block_start" => {
                 let b = ev.get("content_block").cloned().unwrap_or(Value::Null);
                 let kind = b.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-                let extra = if kind == "tool_use" { format!("{}\u{1}{}", b.get("id").and_then(Value::as_str).unwrap_or(""), b.get("name").and_then(Value::as_str).unwrap_or("")) } else { String::new() };
-                let unknown = !matches!(kind.as_str(), "text" | "thinking" | "tool_use");
+                let tool = matches!(kind.as_str(), "tool_use" | "server_tool_use" | "mcp_tool_use");
+                let unknown = !tool && !matches!(kind.as_str(), "text" | "thinking");
+                // A tool block is known by its id and name; a block of a kind not known here, by the whole start event (it came whole).
+                let extra = if tool {
+                    format!("{}\u{1}{}", b.get("id").and_then(Value::as_str).unwrap_or(""), b.get("name").and_then(Value::as_str).unwrap_or(""))
+                } else if unknown {
+                    b.to_string()
+                } else {
+                    String::new()
+                };
                 // A block may start with text, thinking or a signature already in it, as the planner's does.
                 let seed = |k: &str| if kind == "text" && k == "text" || kind == "thinking" && k != "text" { b.get(k).and_then(Value::as_str).unwrap_or("").to_string() } else { String::new() };
                 let (body, sig) = (if kind == "text" { seed("text") } else { seed("thinking") }, seed("signature"));
@@ -848,12 +924,15 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
                     (Some("text_delta"), "text") => b.1.push_str(&ds("text")),
                     (Some("thinking_delta"), "thinking") => b.1.push_str(&ds("thinking")),
                     (Some("signature_delta"), "thinking") => b.2.push_str(&ds("signature")),
-                    (Some("input_json_delta"), "tool_use") => b.1.push_str(&ds("partial_json")),
+                    (Some("input_json_delta"), "tool_use" | "server_tool_use" | "mcp_tool_use") => b.1.push_str(&ds("partial_json")),
+                    (Some("citations_delta"), "text") => b.3.push_str(CITED),
                     _ => return Err(l2("a dropped delta is of a kind the compact form does not reassemble")),
                 }
             }
-            "content_block_stop" | "message_delta" | "message_stop" => {}
-            _ => return Err(l2("a dropped fragment is of an event kind the compact form does not reassemble")),
+            "content_block_stop" | "message_delta" | "message_stop" | "ping" => {}
+            "error" => return Err(l2("a dropped fragment is an error event, which no kept line holds")),
+            // An event kind that adds no block: the blocks are what the kept lines are checked against.
+            _ => {}
         }
     }
     Ok(by_msg)
@@ -861,9 +940,12 @@ fn reassemble_dropped(dropped: &[&str]) -> Result<HashMap<String, BTreeMap<u64, 
 
 /// Whether the content block `c` of a kept line is the reassembled block `b`.
 fn block_is(c: &Value, b: &VBlock) -> bool {
-    let (kind, body, sig, extra, _) = b;
+    let (kind, body, sig, extra, unknown) = b;
     if c.get("type").and_then(Value::as_str) != Some(kind.as_str()) {
         return false;
+    }
+    if *unknown {
+        return serde_json::from_str::<Value>(extra).is_ok_and(|start| &start == c);
     }
     let s = |k: &str| c.get(k).and_then(Value::as_str);
     match kind.as_str() {
@@ -894,12 +976,12 @@ fn check_l2(split: &Split<'_>, by_msg: &HashMap<String, BTreeMap<u64, VBlock>>) 
     }
     for (id, blocks) in by_msg {
         let mut have: Vec<(Value, bool)> = kept_blocks.get(id).into_iter().flatten().map(|b| (b.clone(), false)).collect();
+        let kept = have.len();
         have.extend(synth_blocks.get(id).into_iter().flatten().map(|b| (b.clone(), false)));
         for b in blocks.values() {
-            if b.4 {
-                return Err(CheckFailure::L2 { detail: "a dropped block is of a kind the compact form does not reassemble".into() });
-            }
-            match have.iter_mut().find(|(c, used)| !*used && block_is(c, b)) {
+            // A block that received citations is proven only by a kept complete line: an interrupted line cannot carry them.
+            let reach = if b.3.ends_with(CITED) { kept } else { have.len() };
+            match have.iter_mut().take(reach).find(|(c, used)| !*used && block_is(c, b)) {
                 Some((_, used)) => *used = true,
                 None => return Err(CheckFailure::L2 { detail: format!("a dropped {} block of a message is in no kept line", b.0) }),
             }
