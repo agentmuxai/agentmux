@@ -247,6 +247,12 @@
         }
     }
 
+    // The floating panes' icons were the kit's buttons before the other chips, and keep its 1px line (unseen), so the
+    // icon row keeps its size.
+    .status-bar-item.status-chip.floater-chip {
+        border: 1px solid transparent;
+    }
+
     // A floating pane's icon stands a little larger than a readout's: it is the whole item.
     .status-bar-item.floater-chip .status-icon {
         font-size: var(--text-2xs);

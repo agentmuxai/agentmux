@@ -23,6 +23,13 @@ describe("the status chips' stylesheet", () => {
         expect(ruleBody(/\.status-bar \.status-bar-item\.status-chip/)).toMatch(/border:\s*0;/);
     });
 
+    it("keeps the floating panes' icons at their size, with the kit's unseen 1px line they always had", () => {
+        const floater = css.search(/\.status-bar \.status-bar-item\.status-chip\.floater-chip\s*\{[^}]*border:\s*1px solid transparent;/);
+        const chip = css.search(/\.status-bar \.status-bar-item\.status-chip\s*\{[^}]*border:\s*0;/);
+        expect(chip).toBeGreaterThanOrEqual(0);
+        expect(floater).toBeGreaterThan(chip);
+    });
+
     it("keeps the hover tint on a press, with no accent frame and the bar's colour", () => {
         const pressed = css.match(/\.status-bar \.status-bar-item\.status-chip:active\s*\{[^}]*\}/g)?.join("\n") ?? "";
         expect(pressed).toMatch(/box-shadow:\s*none;/);
