@@ -1,0 +1,296 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Windows Firewall rules that let LAN peers reach AgentMux, and what to change to get from the rules a machine
+//! has to those rules (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1). Pure: it reads and writes nothing.
+//! The elevated helper in the launcher reads the machine's rules into [`Existing`], asks [`plan`] what to do and
+//! applies the answer; running it twice changes nothing the second time.
+
+/// The inbound TCP rule: the fixed block LAN listeners and the viewer take their ports from.
+pub const TCP_RULE_NAME: &str = "AgentMux LAN (TCP)";
+/// The inbound UDP rule: mDNS, the desktop peer discovery and the mobile broadcast responder.
+pub const UDP_RULE_NAME: &str = "AgentMux LAN (UDP)";
+/// `lan::ports::LAN_PORT_RANGE` as the firewall spells a range.
+pub const TCP_PORTS: &str = "29700-29799";
+/// mDNS (5353), the desktop discovery port (29700) and the mobile responder (47891).
+pub const UDP_PORTS: &str = "5353,29700,47891";
+/// `NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE`. Public is never in these rules: a Public network is the
+/// person's decision, one network at a time (spec 4.4).
+pub const PROFILES_PRIVATE_DOMAIN: i32 = 1 | 2;
+/// What the firewall calls "my own subnet".
+pub const REMOTE_LOCAL_SUBNET: &str = "LocalSubnet";
+/// IANA protocol numbers, which is how the firewall stores them.
+pub const PROTO_TCP: i32 = 6;
+pub const PROTO_UDP: i32 = 17;
+
+/// One rule to create.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spec {
+    pub name: &'static str,
+    pub protocol: i32,
+    pub local_ports: &'static str,
+}
+
+/// The two port rules, in the order they are created.
+pub const SPECS: [Spec; 2] = [
+    Spec { name: TCP_RULE_NAME, protocol: PROTO_TCP, local_ports: TCP_PORTS },
+    Spec { name: UDP_RULE_NAME, protocol: PROTO_UDP, local_ports: UDP_PORTS },
+];
+
+/// A rule the machine already has, as far as the plan needs to know it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Existing {
+    pub name: String,
+    pub enabled: bool,
+    pub inbound: bool,
+    pub allow: bool,
+    /// `NET_FW_PROFILE2_*` bits.
+    pub profiles: i32,
+    /// The program the rule is bound to; empty for any program.
+    pub program: String,
+    pub protocol: i32,
+    pub local_ports: String,
+    pub remote: String,
+    /// The program file is still on disk. Meaningless when `program` is empty.
+    pub program_exists: bool,
+}
+
+/// What the helper is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Make the machine's rules the ones above, remove the blocks a cancelled prompt left, and the rules of programs
+    /// that are gone.
+    Configure,
+    /// Remove the two port rules and nothing else (uninstall).
+    Remove,
+}
+
+/// One change, in the order to make it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    /// Remove every rule of this name, whatever else is wrong with it.
+    RemoveNamed(&'static str),
+    /// Remove the rule at this position of the list given to [`plan`]. A name another rule shares cannot say which
+    /// one, so the rule is switched off instead and its block stops counting.
+    Delete(usize),
+    /// Create this rule.
+    Add(Spec),
+}
+
+/// Whether a rule path is one of our own binaries: `agentmux.exe`, `agentmux-srv-<version>-....exe`, and so on.
+pub fn is_agentmux_program(path: &str) -> bool {
+    let base = path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    base.starts_with("agentmux") && base.ends_with(".exe")
+}
+
+fn same_ports(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.split_whitespace().collect::<String>().to_ascii_lowercase();
+    !a.trim().is_empty() && norm(a) == norm(b)
+}
+
+/// Whether `rules` already hold `spec`, once and exactly: enabled, inbound, Allow, Private and Domain only, any
+/// program, our ports, the local subnet. One that differs in any way (a widened profile, another port list) is not it.
+fn satisfied(spec: &Spec, rules: &[&Existing]) -> bool {
+    match rules {
+        [r] => {
+            r.enabled
+                && r.inbound
+                && r.allow
+                && r.profiles == PROFILES_PRIVATE_DOMAIN
+                && r.program.trim().is_empty()
+                && r.protocol == spec.protocol
+                && same_ports(&r.local_ports, spec.local_ports)
+                && r.remote.trim().eq_ignore_ascii_case(REMOTE_LOCAL_SUBNET)
+        }
+        _ => false,
+    }
+}
+
+/// What to change so that `existing` is what `mode` asks for. Empty when nothing needs changing, which is how the
+/// helper knows to ask for no elevation.
+pub fn plan(mode: Mode, existing: &[Existing]) -> Vec<Op> {
+    let mut removals = Vec::new();
+    let mut additions = Vec::new();
+    for spec in &SPECS {
+        let ours: Vec<&Existing> = existing.iter().filter(|e| e.name == spec.name).collect();
+        match mode {
+            Mode::Remove if !ours.is_empty() => removals.push(Op::RemoveNamed(spec.name)),
+            Mode::Configure if !satisfied(spec, &ours) => {
+                if !ours.is_empty() {
+                    removals.push(Op::RemoveNamed(spec.name));
+                }
+                additions.push(Op::Add(spec.clone()));
+            }
+            _ => {}
+        }
+    }
+    if mode == Mode::Configure {
+        let is_ours = |e: &Existing| SPECS.iter().any(|s| s.name == e.name);
+        for (i, e) in existing.iter().enumerate() {
+            if is_ours(e) || !e.inbound || !is_agentmux_program(&e.program) {
+                continue;
+            }
+            // A Block a cancelled Windows prompt left overrides every Allow, ours included. An Allow of a program
+            // that is gone matches nothing, and the 600 of them on a machine that built a lot are noise.
+            if !e.allow || !e.program_exists {
+                removals.push(Op::Delete(i));
+            }
+        }
+    }
+    removals.extend(additions);
+    removals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRV: &str = r"C:\Users\user\AppData\Local\AgentMux\runtime\agentmux-srv-0.60.49-windows.x64.exe";
+
+    fn ours(spec: &Spec) -> Existing {
+        Existing {
+            name: spec.name.into(),
+            enabled: true,
+            inbound: true,
+            allow: true,
+            profiles: PROFILES_PRIVATE_DOMAIN,
+            program: String::new(),
+            protocol: spec.protocol,
+            local_ports: spec.local_ports.into(),
+            remote: REMOTE_LOCAL_SUBNET.into(),
+            program_exists: false,
+        }
+    }
+
+    fn both() -> Vec<Existing> {
+        SPECS.iter().map(ours).collect()
+    }
+
+    fn prompt_rule(allow: bool, exists: bool) -> Existing {
+        Existing {
+            name: "agentmux-srv-0.60.49-windows.x64.exe".into(),
+            enabled: true,
+            inbound: true,
+            allow,
+            profiles: 4,
+            program: SRV.into(),
+            protocol: 256,
+            local_ports: "*".into(),
+            remote: "*".into(),
+            program_exists: exists,
+        }
+    }
+
+    /// Apply a plan to a model of the machine's rules, as the helper would: positions are those of the list the plan
+    /// was made from, so the helper takes them before it removes by name.
+    fn apply(rules: Vec<Existing>, ops: &[Op]) -> Vec<Existing> {
+        let gone: Vec<usize> = ops.iter().filter_map(|o| if let Op::Delete(i) = o { Some(*i) } else { None }).collect();
+        let mut rules: Vec<Existing> = rules.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, r)| r).collect();
+        for op in ops {
+            match op {
+                Op::RemoveNamed(n) => rules.retain(|r| r.name != *n),
+                Op::Add(s) => rules.push(ours(s)),
+                Op::Delete(_) => {}
+            }
+        }
+        rules
+    }
+
+    #[test]
+    fn a_machine_with_no_rules_gets_both_and_a_second_run_changes_nothing() {
+        let first = plan(Mode::Configure, &[]);
+        assert_eq!(first, vec![Op::Add(SPECS[0].clone()), Op::Add(SPECS[1].clone())]);
+        let after = apply(Vec::new(), &first);
+        assert_eq!(plan(Mode::Configure, &after), Vec::new(), "idempotent");
+    }
+
+    #[test]
+    fn the_rules_already_right_ask_for_nothing_so_no_elevation_is_asked() {
+        assert_eq!(plan(Mode::Configure, &both()), Vec::new());
+    }
+
+    #[test]
+    fn a_rule_that_differs_in_any_way_is_replaced_not_kept() {
+        let wrong: Vec<(&str, Box<dyn Fn(&mut Existing)>)> = vec![
+            ("public added", Box::new(|e| e.profiles = 7)),
+            ("private only", Box::new(|e| e.profiles = 2)),
+            ("disabled", Box::new(|e| e.enabled = false)),
+            ("outbound", Box::new(|e| e.inbound = false)),
+            ("block", Box::new(|e| e.allow = false)),
+            ("one program", Box::new(|e| e.program = SRV.into())),
+            ("other ports", Box::new(|e| e.local_ports = "29700-29710".into())),
+            ("any remote", Box::new(|e| e.remote = "*".into())),
+            ("other protocol", Box::new(|e| e.protocol = 256)),
+        ];
+        for (what, change) in wrong {
+            let mut rules = both();
+            change(&mut rules[0]);
+            let ops = plan(Mode::Configure, &rules);
+            assert!(ops.contains(&Op::RemoveNamed(TCP_RULE_NAME)) && ops.contains(&Op::Add(SPECS[0].clone())), "{what}: {ops:?}");
+            assert!(!ops.iter().any(|o| matches!(o, Op::Add(s) if s.name == UDP_RULE_NAME)), "{what}: the other rule is right");
+            assert_eq!(plan(Mode::Configure, &apply(rules, &ops)), Vec::new(), "{what}: not idempotent");
+        }
+    }
+
+    #[test]
+    fn two_rules_of_our_name_are_one_after_a_run() {
+        let mut rules = both();
+        rules.push(rules[0].clone());
+        let ops = plan(Mode::Configure, &rules);
+        assert_eq!(apply(rules, &ops).iter().filter(|r| r.name == TCP_RULE_NAME).count(), 1);
+    }
+
+    #[test]
+    fn a_block_a_cancelled_prompt_left_is_removed_and_a_live_allow_is_kept() {
+        let mut rules = both();
+        rules.push(prompt_rule(false, true));
+        rules.push(prompt_rule(true, true));
+        let ops = plan(Mode::Configure, &rules);
+        assert_eq!(ops, vec![Op::Delete(2)], "{ops:?}");
+    }
+
+    #[test]
+    fn an_allow_for_a_program_that_is_gone_is_removed() {
+        let mut rules = both();
+        rules.push(prompt_rule(true, false));
+        assert_eq!(plan(Mode::Configure, &rules), vec![Op::Delete(2)]);
+    }
+
+    #[test]
+    fn rules_of_other_programs_are_never_touched() {
+        let mut rules = both();
+        for program in [r"C:\Program Files\Google\Chrome\Application\chrome.exe", r"C:\tools\agentmuxish.dll", r"C:\x\my-agentmux.exe", ""] {
+            rules.push(Existing { program: program.into(), allow: false, program_exists: false, ..prompt_rule(false, false) });
+        }
+        assert_eq!(plan(Mode::Configure, &rules), Vec::new());
+        // An outbound block of ours is not an inbound problem.
+        rules.push(Existing { inbound: false, ..prompt_rule(false, true) });
+        assert_eq!(plan(Mode::Configure, &rules), Vec::new());
+    }
+
+    #[test]
+    fn a_program_name_is_ours_by_its_file_name_whatever_the_slash() {
+        assert!(is_agentmux_program(SRV));
+        assert!(is_agentmux_program("C:/x/AgentMux.EXE"));
+        assert!(!is_agentmux_program(r"C:\agentmux\tools\other.exe"));
+        assert!(!is_agentmux_program(""));
+    }
+
+    #[test]
+    fn remove_takes_our_two_rules_and_nothing_else() {
+        let mut rules = both();
+        rules.push(prompt_rule(false, false));
+        let ops = plan(Mode::Remove, &rules);
+        assert_eq!(ops, vec![Op::RemoveNamed(TCP_RULE_NAME), Op::RemoveNamed(UDP_RULE_NAME)]);
+        assert_eq!(plan(Mode::Remove, &apply(rules, &ops)), Vec::new());
+        assert_eq!(plan(Mode::Remove, &[]), Vec::new(), "nothing to remove asks for no elevation");
+    }
+
+    #[test]
+    fn the_port_lists_are_the_ones_the_listeners_use() {
+        // The range the listeners take their ports from, and the ports the firewall check needs, are in the rules:
+        // see `srv-core` `lan::firewall` for the test that pins them to `LAN_PORT_RANGE` and the discovery ports.
+        assert_eq!(TCP_PORTS, "29700-29799");
+        assert_eq!(UDP_PORTS, "5353,29700,47891");
+    }
+}

@@ -112,6 +112,21 @@ async fn first_two_free(
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_firewall_rules_name_the_ports_the_listeners_and_discovery_use() {
+        use agentmux_common::lan_firewall_rules::{TCP_PORTS, UDP_PORTS};
+        // The rule the helper writes is the range the listeners take their ports from, and its UDP list holds every
+        // UDP port the firewall check needs: a change to either must change the rules, or LAN breaks silently.
+        assert_eq!(TCP_PORTS, format!("{}-{}", LAN_PORT_RANGE.start(), LAN_PORT_RANGE.end()));
+        let udp: Vec<u16> = UDP_PORTS.split(',').map(|p| p.parse().unwrap()).collect();
+        let needed = [5353, super::super::discovery::UDP_DISCOVERY_PORT, super::super::discovery::DESKTOP_DISCOVERY_PORT];
+        for port in needed {
+            assert!(udp.contains(&port), "UDP port {port} is not in the firewall rule");
+        }
+        assert_eq!(udp.len(), needed.len(), "the rule names a UDP port nothing needs: {udp:?}");
+    }
+
+
     /// These tests bind and release ports to learn which are free. Run in
     /// parallel, one can be handed a port another just released, and the
     /// candidate list it built then holds fewer free ports than it thinks.
