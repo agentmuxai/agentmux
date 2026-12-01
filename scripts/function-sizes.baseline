@@ -258,7 +258,7 @@
 132 crates/srv/src/server/service/tab_lifecycle.rs::handle_create_tab
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
-110 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
+111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 124 crates/srv/src/server/service/window_close.rs::handle_close_window
 129 crates/srv/src/server/shell_secrets.rs::inject
 135 crates/srv/src/server/system_install_handlers.rs::spawn_system_install_task
