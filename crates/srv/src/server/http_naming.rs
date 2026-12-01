@@ -19,7 +19,7 @@ pub(super) async fn handle_window_name(
     // window:displayname is documented as ≤64 chars (window-title.ts).
     let name: String = req.name.trim().chars().take(64).collect();
     if name.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "name must not be empty" }))).into_response();
+        return ApiError::bad_request("name must not be empty").into_response();
     }
 
     let window_id = match req.window_id.filter(|w| !w.is_empty()) {
@@ -27,20 +27,16 @@ pub(super) async fn handle_window_name(
         None => {
             let block_id = req.block_id.unwrap_or_default();
             if block_id.is_empty() {
-                return (StatusCode::BAD_REQUEST, Json(json!({ "error": "provide window_id or block_id" }))).into_response();
+                return ApiError::bad_request("provide window_id or block_id").into_response();
             }
             match service::resolve_agent_context(&state.mstore, &block_id) {
                 Ok(ctx) => match ctx.window_id {
                     Some(w) => w,
                     None => {
-                        return (
-                            StatusCode::NOT_FOUND,
-                            Json(json!({ "error": "no live window for this agent (tab not attached to a window)" })),
-                        )
-                            .into_response()
+                        return ApiError::not_found("no live window for this agent (tab not attached to a window)").into_response()
                     }
                 },
-                Err(e) => return (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response(),
+                Err(e) => return ApiError::not_found(e).into_response(),
             }
         }
     };
@@ -80,7 +76,7 @@ pub(super) async fn handle_tab_name(
 ) -> impl IntoResponse {
     let name = match clean_name(&req.name, 128) {
         Some(n) => n,
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "name must not be empty" }))).into_response(),
+        None => return ApiError::bad_request("name must not be empty").into_response(),
     };
     let tab_id = match req.tab_id.filter(|t| !t.is_empty()) {
         Some(t) => t,
@@ -107,11 +103,11 @@ pub(super) async fn handle_pane_title(
 ) -> impl IntoResponse {
     let title = match clean_name(&req.title, 128) {
         Some(t) => t,
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "title must not be empty" }))).into_response(),
+        None => return ApiError::bad_request("title must not be empty").into_response(),
     };
     let block_id = match req.block_id.filter(|b| !b.is_empty()) {
         Some(b) => b,
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "missing block_id" }))).into_response(),
+        None => return ApiError::bad_request("missing block_id").into_response(),
     };
     let call = crate::backend::service::WebCallType {
         service: "object".to_string(),
@@ -134,7 +130,7 @@ pub(super) async fn handle_workspace_name(
 ) -> impl IntoResponse {
     let name = match clean_name(&req.name, 128) {
         Some(n) => n,
-        None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "name must not be empty" }))).into_response(),
+        None => return ApiError::bad_request("name must not be empty").into_response(),
     };
     let workspace_id = match req.workspace_id.filter(|w| !w.is_empty()) {
         Some(w) => w,
@@ -162,17 +158,11 @@ pub(super) fn resolve_own(
 ) -> Result<String, Response> {
     let block_id = block_id.unwrap_or_default();
     if block_id.is_empty() {
-        return Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "provide an explicit target id or block_id" }))).into_response());
+        return Err(ApiError::bad_request("provide an explicit target id or block_id").into_response());
     }
     let ctx = service::resolve_agent_context(&state.mstore, &block_id)
-        .map_err(|e| (StatusCode::NOT_FOUND, Json(json!({ "error": e }))).into_response())?;
-    pick(&ctx).filter(|s| !s.is_empty()).ok_or_else(|| {
-        (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "no such target resolved for this agent" })),
-        )
-            .into_response()
-    })
+        .map_err(|e| ApiError::not_found(e).into_response())?;
+    pick(&ctx).filter(|s| !s.is_empty()).ok_or_else(|| ApiError::not_found("no such target resolved for this agent").into_response())
 }
 
 /// Run a naming service call and map the result to a JSON HTTP response.
@@ -183,7 +173,7 @@ pub(super) async fn finish_name_call(
 ) -> Response {
     let result = service::run_service_call(state, &call).await;
     if let Some(err) = result.error {
-        return (app_api_error_status(&err), Json(json!({ "error": err }))).into_response();
+        return ApiError::from(err).into_response();
     }
     Json(ok_body).into_response()
 }
