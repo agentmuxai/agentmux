@@ -631,3 +631,116 @@ export function computeStatsInline(
 ): boolean {
     return rowCount === 1 && (statsWidth === 0 || slotsTotalWidth + statsWidth + gapPx <= availableWidth);
 }
+
+// ── The strip's layout from its slots ──────────────────────────────────────
+// What AgentComposerStrip.tsx asks for: the measured layout, and the single row it shows until it can measure.
+
+/** What the layout needs of a slot: its key, the side it falls back to, and whether it is something you click. */
+export interface LayoutSlot {
+    key: string;
+    side: "left" | "right";
+    interactive: boolean;
+}
+
+/** The strip's rows, and whether the CPU and memory readout shares the single row's line. */
+export interface ComposerLayout {
+    rows: ComposerRow[];
+    statsInline: boolean;
+}
+
+/** Edge priority: reorders a row's keys so a slot you click sits on the outer end (see `orderKeysForEdgePriority`). */
+export function edgeOrderer(list: LayoutSlot[]): (r: ComposerRow) => ComposerRow {
+    const interactiveByKey = new Map(list.map((s) => [s.key, s.interactive]));
+    const edgeOrdered = (r: ComposerRow): ComposerRow => ({
+        left: orderKeysForEdgePriority(r.left, "left", (k) => interactiveByKey.get(k) ?? false),
+        right: orderKeysForEdgePriority(r.right, "right", (k) => interactiveByKey.get(k) ?? false),
+    });
+    return edgeOrdered;
+}
+
+/**
+ * The single fixed-side row for when real measurement isn't available (first paint, a layout engine that
+ * reports 0-width elements, or no strip width yet).
+ */
+export function fallbackLayout(list: LayoutSlot[], edgeOrdered: (r: ComposerRow) => ComposerRow): ComposerLayout {
+    const left = list.filter((s) => s.side === "left").map((s) => s.key);
+    const right = list.filter((s) => s.side === "right").map((s) => s.key);
+    // statsInline true in the fallback — matches the pre-split
+    // rendering every environment without measurement (JSDOM,
+    // first paint) always had.
+    if (left.length === 0 && right.length > 0) {
+        return { rows: [edgeOrdered({ left: [right[0]], right: right.slice(1) })], statsInline: true };
+    }
+    return { rows: [edgeOrdered({ left, right })], statsInline: true };
+}
+
+/** The slots that take room: all but those the strip's own rules hide (0 px; Shell is never one of them). */
+export function visibleSlots(list: LayoutSlot[], widths: Record<string, number>): LayoutSlot[] {
+    return list.filter((s) => s.key === "hostShell" || (widths[s.key] ?? 0) > 0);
+}
+
+/**
+ * The rows for these slots at these widths. The CPU and memory readout rides with the context reading, as one
+ * unit that is never split across lines (the readout, then the reading); the rest is `computeComposerRows`:
+ * runtime/Shell anchored on the last row, account/context pinned left/right (Rev 9, see
+ * docs/specs/SPEC_COMPOSER_STRIP_AUTH_COMPACT_SIDE_STABILITY_2026_09_16.md).
+ */
+export function buildRows(visible: LayoutSlot[], widths: Record<string, number>, width: number, gapPx: number): ComposerRow[] {
+    const beside = visible.some((s) => s.key === "stats") && visible.some((s) => s.key === "ctx");
+    const units = visible
+        .filter((s) => !(beside && s.key === "stats"))
+        .map((s) => ({ key: s.key, width: (widths[s.key] ?? 0) + (beside && s.key === "ctx" ? (widths.stats ?? 0) + gapPx : 0) }));
+    const rows = computeComposerRows(units, "hostShell", width, gapPx, "runtime", [{ leftKey: "auth", rightKey: "ctx" }]);
+    if (!beside) return rows;
+    const expand = (keys: string[]) => keys.flatMap((k) => (k === "ctx" ? ["stats", "ctx"] : [k]));
+    return rows.map((r) => ({ left: expand(r.left), right: expand(r.right) }));
+}
+
+/** What these slots' layout costs at these widths: its rows, and a half more for each that overflows (what the forms are chosen by). */
+export function rowCountFor(list: LayoutSlot[], widths: Record<string, number>, width: number, gapPx: number): number {
+    return rowsCost(buildRows(visibleSlots(list, widths), widths, width, gapPx), widths, gapPx, width);
+}
+
+/**
+ * The layout from real measurements: the rows for the slots that take room, where the readout goes, and the
+ * slots the strip's own rules hide folded back into the last row. `gapPx` is the row's column gap and
+ * `statsWidth` the readout's width, both in the same (zoomed) pixels as `widths` and `width`.
+ */
+export function measuredLayout(
+    list: LayoutSlot[],
+    widths: Record<string, number>,
+    width: number,
+    statsWidth: number,
+    gapPx: number,
+    edgeOrdered: (r: ComposerRow) => ComposerRow,
+): ComposerLayout {
+    // A slot the stylesheet hides measures a real 0 px. It is left out of the pairing, where it would take a
+    // partner and leave a row with one side empty, but never out of the rendering: it keeps its place in the
+    // last row, on its own side, so it is measured again when the strip widens.
+    const visible = visibleSlots(list, widths);
+    const shed = list.filter((s) => s.key !== "hostShell" && (widths[s.key] ?? 0) === 0);
+
+    const built = buildRows(visible, widths, width, gapPx);
+
+    // Stats share the single row's line only when slots PLUS stats
+    // (plus the stats' own gap) genuinely fit — the check Codex P1
+    // (PR #2812) originally put inside computeComposerRows, now the
+    // answer to a different question: not "how do slots split" but
+    // "where do the stats go." On failure the stats move to their
+    // own line above the rows (the multi mount position) while the slots stay
+    // exactly where the slot-only decision put them. See
+    // `computeStatsInline`'s own doc comment.
+    const slotsTotal = visible.reduce((sum, s) => sum + (widths[s.key] ?? 0), 0) + Math.max(0, visible.length - 1) * gapPx;
+    const statsInline = computeStatsInline(built.length, slotsTotal, statsWidth, gapPx, width);
+
+    if (shed.length === 0) return { rows: built.map(edgeOrdered), statsInline };
+    const target = built[built.length - 1] ?? { left: [], right: [] };
+    for (const s of shed) {
+        if (s.side === "left") target.left = [...target.left, s.key];
+        else target.right = [...target.right, s.key];
+    }
+    return {
+        rows: (built.length === 0 ? [target] : [...built.slice(0, -1), target]).map(edgeOrdered),
+        statsInline,
+    };
+}
