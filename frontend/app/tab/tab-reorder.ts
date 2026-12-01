@@ -26,7 +26,7 @@ import { WorkspaceService } from "../store/services";
 import {
     insertionPoint,
     setInsertionPoint,
-    setBouncingTabId,
+    markTabLanded,
     computeInsertionPoint,
     InsertionPoint,
     dragActivatedTabIds,
@@ -264,8 +264,7 @@ export function useTabDragAndDrop(
                     executeReorder(ip, draggedTabId, tabs, wsId);
 
                     // Trigger bounce on the dragged tab at its new position
-                    setBouncingTabId(draggedTabId);
-                    setTimeout(() => setBouncingTabId(null), 400);
+                    markTabLanded(draggedTabId);
 
                     Logger.info("dnd", "tab drop", {
                         draggedTabId,
