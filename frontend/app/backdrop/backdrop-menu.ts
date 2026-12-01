@@ -14,10 +14,30 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { openMenuAt } from "@/app/element/ui/open-menu-at";
 import { slotById } from "@/app/theme/palette";
 import { isLightThemeActive } from "../block/pane-identity";
+import { t } from "@/app/i18n/i18n";
 import { parseBackdrop } from "./meta";
 import { builtinOptions, builtinRecord, schemeFor } from "./picker-model";
+import { backdropOffReason, type BackdropOffReason } from "./usePaneBackdrop";
 
 type LiveBlock = () => Block | undefined;
+
+const OFF_KEYS: Record<BackdropOffReason, { label: string; hint: string }> = {
+    "window-theme": { label: "pane.backdrop.off.window", hint: "pane.backdrop.off.windowHint" },
+    "app-theme": { label: "pane.backdrop.off.app", hint: "pane.backdrop.off.appHint" },
+    "forced-colors": { label: "pane.backdrop.off.forced", hint: "pane.backdrop.off.forcedHint" },
+};
+
+/**
+ * While backdrops are suppressed (High Contrast, or the system's forced colors: usePaneBackdrop.ts) a pick is saved but draws
+ * nothing, which reads as a menu that does nothing. A disabled row on top says so and where to change it; the picks stay, so a pane
+ * keeps the backdrop it is given for when the theme changes.
+ */
+function offNotice(): ContextMenuItem[] {
+    const reason = backdropOffReason();
+    if (!reason) return [];
+    const keys = OFF_KEYS[reason];
+    return [{ label: t(keys.label), description: t(keys.hint), icon: "circle-info", enabled: false }, { type: "separator" }];
+}
 
 /** The backdrop rows: None, the 12 hues, a divider, Black and White; the checked row follows the pane while the menu is open. */
 export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMenuItem[] {
@@ -36,6 +56,7 @@ export function backdropMenuItems(blockData: Block, live?: LiveBlock): ContextMe
     const options = builtinOptions(scheme);
     const neutral = (o: { value: string }) => !!slotById(o.value)?.neutral;
     return [
+        ...offNotice(),
         {
             label: "None",
             checked: !record(blockData),

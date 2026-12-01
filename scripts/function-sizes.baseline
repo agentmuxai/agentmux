@@ -319,7 +319,7 @@
 179 frontend/app/tab/tab-tearoff-rpc.ts::requestTearOff
 224 frontend/app/tab/tab.tsx::Tab
 134 frontend/app/util/select-trace.ts::createSelectTrace
-104 frontend/app/util/submenu-hover.ts::createSubmenuHover
+104 frontend/app/util/submenu-hover.ts::createHoverCore
 104 frontend/app/view/accounts/GoogleServicesSection.tsx::GoogleServicesSection
 123 frontend/app/view/agent/buildRuntimeArgs.ts::buildRuntimeArgs
 140 frontend/app/view/agent/cli-notice.ts::parseCliNoticeFrame
