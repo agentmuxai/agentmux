@@ -95,4 +95,9 @@ seat?: SeatSummary,
  * Where the agent went, when it was handed over or moved to another computer: the My Agents tile reads
  * `Moved to <computer>`. Absent for an agent that is here.
  */
-handover?: HandoverSummary, };
+handover?: HandoverSummary, 
+/**
+ * The Vault key (its label) the agent's model route waits for after a move, when it has one: the My Agents tile reads `Needs a key`.
+ * The route is taken when the key lands. Absent for an agent that waits for none.
+ */
+needs_key?: string, };
