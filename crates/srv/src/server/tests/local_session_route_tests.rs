@@ -7,7 +7,7 @@ use tower::ServiceExt;
 
 use super::*;
 use crate::server::local_proof::{self, Client, HelloReply};
-use crate::server::route_scan::registered_routes;
+use crate::server::route_table::declared;
 use crate::server::routes::build_router;
 use crate::server::tests::test_state;
 
@@ -593,7 +593,7 @@ fn the_token_is_a_header_or_on_the_websocket_the_protocol_beside_the_fixed_name(
 #[test]
 fn the_streamed_browser_socket_carries_its_token_as_a_protocol_too() {
     use crate::server::streamed_browser::ROUTE;
-    assert!(crate::server::route_scan::registered_routes().iter().any(|r| r.path == ROUTE), "{ROUTE} is not the registered route");
+    assert!(declared().any(|r| r.path == ROUTE), "{ROUTE} is not the registered route");
     let ws = headers(&[("sec-websocket-protocol", "amx-session, tok123")]);
     assert_eq!(session_token(&ws, ROUTE), Some("tok123"));
     assert_eq!(session_token(&headers(&[("sec-websocket-protocol", "amx-session")]), ROUTE), None);
@@ -619,25 +619,17 @@ fn the_cookie_name_is_per_instance_and_safe() {
 #[test]
 fn every_route_takes_both_the_cookie_and_the_token_unless_it_is_named_cookie_only() {
     let sample = |p: &str| p.split('/').map(|s| if s.starts_with(':') || s.starts_with('*') { "x" } else { s }).collect::<Vec<_>>().join("/");
-    let routes = registered_routes();
-    assert!(routes.len() > 100, "the scan found the route table");
-    for route in &routes {
-        for (name, method) in [("get", Method::GET), ("post", Method::POST), ("put", Method::PUT), ("patch", Method::PATCH), ("delete", Method::DELETE)] {
-            if !route.methods.contains(&format!("{name}(")) {
-                continue;
-            }
-            let class = route_class(&method, &sample(&route.path));
-            let named = method == Method::GET && COOKIE_ONLY_GET.contains(&route.path.as_str());
-            let want = if named { RouteClass::CookieOnly } else { RouteClass::Both };
-            assert_eq!(class, want, "{method} {}", route.path);
-        }
+    assert!(declared().count() > 100, "the route table was found");
+    for route in declared().filter(|route| route.method != "ANY") {
+        let method = Method::from_bytes(route.method.as_bytes()).expect("a method");
+        let class = route_class(&method, &sample(route.path));
+        let named = method == Method::GET && COOKIE_ONLY_GET.contains(&route.path);
+        let want = if named { RouteClass::CookieOnly } else { RouteClass::Both };
+        assert_eq!(class, want, "{method} {}", route.path);
     }
     for listed in COOKIE_ONLY_GET {
-        let route = routes.iter().find(|r| r.path == *listed).unwrap_or_else(|| panic!("{listed} is not a registered route"));
-        assert!(route.methods.contains("get("), "{listed} is not a GET");
-        for other in ["post(", "put(", "patch(", "delete("] {
-            assert!(!route.methods.contains(other), "{listed} also takes {other}");
-        }
+        let methods: Vec<&str> = declared().filter(|r| r.path == *listed).map(|r| r.method).collect();
+        assert_eq!(methods, ["GET"], "{listed} is a route that takes GET and nothing else");
     }
 }
 

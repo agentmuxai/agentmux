@@ -16,7 +16,6 @@ pub mod agent_handlers;
 mod agent_only;
 pub(crate) mod dispatch_guard;
 mod http_action;
-mod http_action_routes;
 pub(crate) mod agent_move_here;
 pub(crate) mod lan_watch;
 pub(crate) mod quiet_remote;
@@ -290,9 +289,6 @@ mod quit_window_only_tests;
 #[cfg(test)]
 #[path = "tests/rpc_attribution_tests.rs"]
 mod rpc_attribution_tests;
-#[cfg(test)]
-#[path = "tests/route_scan.rs"]
-pub(crate) mod route_scan;
 #[cfg(test)]
 #[path = "tests/http_action_tests.rs"]
 mod http_action_tests;
