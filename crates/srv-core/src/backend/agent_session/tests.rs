@@ -638,36 +638,10 @@ fn insert_template(
     provider: &str,
 ) -> AgentDefinition {
     let mut def = AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: id.to_string(),
         slug: String::new(),
-        name: name.to_string(),
-        icon: String::new(),
-        provider: provider.to_string(),
         description: format!("{name} template"),
-        working_directory: String::new(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 1_700_000_000_000,
-        agent_type: "host".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 1, // template
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 1_700_000_000_000,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        is_seeded: 1,
+        ..crate::backend::storage::agents::test_agent_def(id, name, provider, "host", 1_700_000_000_000, "")
     };
     mstore.agent_def_insert(&mut def).unwrap();
     def
@@ -935,36 +909,17 @@ fn template_promote_does_not_reuse_clone_with_active_zone() {
     // own zone.
     let now = now_ms() as i64;
     let mut user_clone = crate::backend::storage::store::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: "user-made-clone".to_string(),
         slug: String::new(),
-        name: "MyAgent".to_string(),
         icon: template.icon.clone(),
-        provider: template.provider.clone(),
         description: template.description.clone(),
-        working_directory: String::new(),
         shell: template.shell.clone(),
         provider_flags: template.provider_flags.clone(),
-        auto_start: 0,
         restart_on_crash: template.restart_on_crash,
         idle_timeout_minutes: template.idle_timeout_minutes,
-        created_at: now - 2_000,
-        agent_type: template.agent_type.clone(),
         environment: template.environment.clone(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
         parent_id: template.id.clone(),
-        branch_label: String::new(),
-        updated_at: now - 2_000,
-        user_hidden: 0,
         container_image: template.container_image.clone(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def("user-made-clone", "MyAgent", &template.provider, &template.agent_type, now - 2_000, "")
     };
     mstore.agent_def_insert(&mut user_clone).unwrap();
     // The user's clone has its OWN active conversation.
@@ -1046,36 +1001,17 @@ fn template_promote_preserves_user_continuation_on_clone() {
     let promote_target_id = format!("template-promote-v1-{}", template.id);
     let now = now_ms() as i64;
     let mut prior_target = crate::backend::storage::store::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: promote_target_id.clone(),
         slug: String::new(),
-        name: "Claude Code".to_string(),
         icon: template.icon.clone(),
-        provider: template.provider.clone(),
         description: template.description.clone(),
-        working_directory: String::new(),
         shell: template.shell.clone(),
         provider_flags: template.provider_flags.clone(),
-        auto_start: 0,
         restart_on_crash: template.restart_on_crash,
         idle_timeout_minutes: template.idle_timeout_minutes,
-        created_at: now - 1_000,
-        agent_type: template.agent_type.clone(),
         environment: template.environment.clone(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
         parent_id: template.id.clone(),
-        branch_label: String::new(),
-        updated_at: now - 1_000,
-        user_hidden: 0,
         container_image: template.container_image.clone(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&promote_target_id, "Claude Code", &template.provider, &template.agent_type, now - 1_000, "")
     };
     mstore.agent_def_insert(&mut prior_target).unwrap();
     // Seeded `:current` has the OLDER stale snapshot the prior
@@ -1149,36 +1085,17 @@ fn template_promote_recovers_partial_copy_at_zone() {
     let promote_target_id = format!("template-promote-v1-{}", template.id);
     let now = now_ms() as i64;
     let mut prior_target = crate::backend::storage::store::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: promote_target_id.clone(),
         slug: String::new(),
-        name: "Claude Code".to_string(),
         icon: template.icon.clone(),
-        provider: template.provider.clone(),
         description: template.description.clone(),
-        working_directory: String::new(),
         shell: template.shell.clone(),
         provider_flags: template.provider_flags.clone(),
-        auto_start: 0,
         restart_on_crash: template.restart_on_crash,
         idle_timeout_minutes: template.idle_timeout_minutes,
-        created_at: now - 1_000,
-        agent_type: template.agent_type.clone(),
         environment: template.environment.clone(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
         parent_id: template.id.clone(),
-        branch_label: String::new(),
-        updated_at: now - 1_000,
-        user_hidden: 0,
         container_image: template.container_image.clone(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&promote_target_id, "Claude Code", &template.provider, &template.agent_type, now - 1_000, "")
     };
     mstore.agent_def_insert(&mut prior_target).unwrap();
 
@@ -1254,36 +1171,17 @@ fn template_promote_promotes_newer_source_over_stale_destination() {
     let promote_target_id = format!("template-promote-v1-{}", template.id);
     let now = now_ms() as i64;
     let mut prior_target = crate::backend::storage::store::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: promote_target_id.clone(),
         slug: String::new(),
-        name: "Claude Code".to_string(),
         icon: template.icon.clone(),
-        provider: template.provider.clone(),
         description: template.description.clone(),
-        working_directory: String::new(),
         shell: template.shell.clone(),
         provider_flags: template.provider_flags.clone(),
-        auto_start: 0,
         restart_on_crash: template.restart_on_crash,
         idle_timeout_minutes: template.idle_timeout_minutes,
-        created_at: now - 1_000,
-        agent_type: template.agent_type.clone(),
         environment: template.environment.clone(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
         parent_id: template.id.clone(),
-        branch_label: String::new(),
-        updated_at: now - 1_000,
-        user_hidden: 0,
         container_image: template.container_image.clone(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&promote_target_id, "Claude Code", &template.provider, &template.agent_type, now - 1_000, "")
     };
     mstore.agent_def_insert(&mut prior_target).unwrap();
 
@@ -1378,36 +1276,17 @@ fn template_promote_idempotent_under_partial_failure_at_archive_move() {
     let promote_target_id = format!("template-promote-v1-{}", template.id);
     let now = now_ms() as i64;
     let mut prior_target = crate::backend::storage::store::AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: promote_target_id.clone(),
         slug: String::new(),
-        name: "Maks".to_string(),
         icon: template.icon.clone(),
-        provider: template.provider.clone(),
         description: template.description.clone(),
-        working_directory: String::new(),
         shell: template.shell.clone(),
         provider_flags: template.provider_flags.clone(),
-        auto_start: 0,
         restart_on_crash: template.restart_on_crash,
         idle_timeout_minutes: template.idle_timeout_minutes,
-        created_at: now - 1_000,
-        agent_type: template.agent_type.clone(),
         environment: template.environment.clone(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
         parent_id: template.id.clone(),
-        branch_label: String::new(),
-        updated_at: now - 1_000,
-        user_hidden: 0,
         container_image: template.container_image.clone(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&promote_target_id, "Maks", &template.provider, &template.agent_type, now - 1_000, "")
     };
     mstore.agent_def_insert(&mut prior_target).unwrap();
     // Realistic partial-failure shape: run 1 copied :current
@@ -1528,36 +1407,8 @@ fn template_promote_skips_already_user_owned_definitions() {
     // A user-owned definition (is_seeded = 0) with a session — the
     // migration should leave it alone.
     let mut user_def = AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: "user-abc".to_string(),
         slug: String::new(),
-        name: "My Agent".to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 1_700_000_000_000,
-        agent_type: "host".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 1_700_000_000_000,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def("user-abc", "My Agent", "claude", "host", 1_700_000_000_000, "")
     };
     mstore.agent_def_insert(&mut user_def).unwrap();
     write_session_state(&filestore, &user_def.id, br#"{"nodes":[]}"#).unwrap();

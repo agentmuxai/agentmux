@@ -795,36 +795,8 @@ mod tests {
         let config_b = tempfile::tempdir().unwrap();
         for (id, dir) in [("sweep-agent-a", config_a.path()), ("sweep-agent-b", config_b.path())] {
             let mut def = crate::backend::storage::AgentDefinition {
-                seat: None,
-                conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-                id: id.to_string(),
-                slug: id.to_string(),
-                name: "Test".to_string(),
-                icon: String::new(),
-                provider: "claude".to_string(),
-                description: String::new(),
                 working_directory: format!("/work/{id}"),
-                shell: String::new(),
-                provider_flags: String::new(),
-                auto_start: 0,
-                restart_on_crash: 0,
-                idle_timeout_minutes: 0,
-                created_at: 0,
-                agent_type: "host".to_string(),
-                environment: String::new(),
-                agent_bus_id: String::new(),
-                is_seeded: 0,
-                accounts: String::new(),
-                parent_id: String::new(),
-                branch_label: String::new(),
-                updated_at: 0,
-                user_hidden: 0,
-                container_image: String::new(),
-                container_volumes: "[]".to_string(),
-                container_name: String::new(),
-                use_ambient_login: 0,
-                model_vendor_base_url: String::new(),
-                memory_id: String::new(),
+                ..crate::backend::storage::agents::test_agent_def(id, "Test", "claude", "host", 0, "")
             };
             state.mstore.agent_def_insert(&mut def).unwrap();
             state
@@ -874,36 +846,8 @@ mod tests {
         let config = tempfile::tempdir().unwrap();
 
         let mut def = crate::backend::storage::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "sweep-delete-agent".to_string(),
-            slug: "sweep-delete-agent".to_string(),
-            name: "Test".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
             working_directory: "/work/sweep-delete-agent".to_string(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("sweep-delete-agent", "Test", "claude", "host", 0, "")
         };
         state.mstore.agent_def_insert(&mut def).unwrap();
         state
