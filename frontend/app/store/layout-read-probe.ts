@@ -66,6 +66,16 @@ export function callerOf(stack: string): string {
 export function createLayoutReadProbe(clock: Clock = realClock) {
     let enabled = false;
     let kind: string | null = null;
+    // The kinds an outer window had when an inner one began (a focus() inside a key's handler dispatches focusout and focusin
+    // inside the keydown; a message's handler can move focus too): leaving the inner restores the outer, not nothing.
+    const outer: { kind: string | null; id: number }[] = [];
+    let lastId = 0;
+    const begin = (next: string): number => {
+        const id = ++lastId;
+        outer.push({ kind, id });
+        kind = next;
+        return id;
+    };
     let places = new Map<string, Place>();
     let linesAt = clock.now();
     let lines = 0;
@@ -106,20 +116,33 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
             enabled = on;
             if (!on) {
                 kind = null;
+                outer.length = 0;
                 places = new Map();
             }
         },
         /** Before a message's handlers run. */
         enter(msg: unknown): void {
-            if (enabled) kind = wsMessageKind(msg);
+            if (enabled) begin(wsMessageKind(msg));
         },
         /** Before an input event's handlers run (a key, a focus move): `input:<type>`. */
-        enterInput(type: string): void {
-            if (enabled) kind = `input:${type.slice(0, 20)}`;
+        enterInput(type: string): number {
+            return enabled ? begin(`input:${type.slice(0, 20)}`) : -1;
         },
-        /** After them. */
-        leave(): void {
-            kind = null;
+        /**
+         * After them: back to what the enclosing window had, or to none. With the `token` an enter gave, to what was there
+         * before that enter (an inner window still open goes with it), and a token whose window has already ended does nothing,
+         * so a late timer cannot end a later window.
+         */
+        leave(token?: number): void {
+            if (token === undefined) {
+                kind = outer.length > 0 ? outer.pop()!.kind : null;
+                return;
+            }
+            const at = outer.findIndex((o) => o.id === token);
+            if (at >= 0) {
+                kind = outer[at].kind;
+                outer.length = at;
+            }
         },
         /** Whether a read now is inside a message's handling. */
         active: (): boolean => kind !== null,
@@ -175,20 +198,36 @@ export function watchInputEvents(
     probe: LayoutReadProbe,
     win: Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout">
 ): () => void {
-    let timer: number | undefined;
+    const tokens = new WeakMap<Event, number>();
+    const timers = new Set<number>();
+    const open = new Set<number>();
     const enter = (e: Event): void => {
-        probe.enterInput(e.type);
-        win.clearTimeout(timer);
-        timer = win.setTimeout(() => probe.leave(), 0);
+        const token = probe.enterInput(e.type);
+        tokens.set(e, token);
+        open.add(token);
+        // A handler may stop the event before the bubble phase: the end of the task closes this window then.
+        const timer = win.setTimeout(() => {
+            timers.delete(timer);
+            open.delete(token);
+            probe.leave(token);
+        }, 0);
+        timers.add(timer);
     };
-    const leave = (): void => probe.leave();
+    const leave = (e: Event): void => {
+        const token = tokens.get(e);
+        if (token === undefined) return;
+        open.delete(token);
+        probe.leave(token);
+    };
     for (const type of INPUT_EVENTS) {
         win.addEventListener(type, enter, true);
         win.addEventListener(type, leave, false);
     }
     return () => {
-        win.clearTimeout(timer);
-        probe.leave();
+        for (const timer of timers) win.clearTimeout(timer);
+        timers.clear();
+        for (const token of open) probe.leave(token);
+        open.clear();
         for (const type of INPUT_EVENTS) {
             win.removeEventListener(type, enter, true);
             win.removeEventListener(type, leave, false);
