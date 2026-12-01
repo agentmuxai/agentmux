@@ -1238,9 +1238,7 @@ pub(crate) fn show_load_error_page(
 /// Navigate `frame` to `html` as a `data:` URI marked with `failed_url` (see
 /// `failed_url_fragment`): the load-error page and the stopped page.
 pub(crate) fn load_html_page(frame: &mut Frame, html: &str, failed_url: &str) {
-    let b64 = cef::base64_encode(Some(html.as_bytes()));
-    let b64_str = CefString::from(&b64).to_string();
-    let data_uri = format!("data:text/html;base64,{b64_str}{}", failed_url_fragment(failed_url));
+    let data_uri = format!("{}{}", super::host_page::data_url(html), failed_url_fragment(failed_url));
     let uri = CefString::from(data_uri.as_str());
     frame.load_url(Some(&uri));
 }

@@ -7,7 +7,48 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
+use super::host_page::{card_style, CardStyle};
 use super::{CRASH_BUDGET_WINDOW, MEMORY_PAUSE_BUDGET, MEMORY_PAUSE_WINDOW};
+
+const CRASH_LOOP_STYLE: CardStyle = CardStyle {
+    class: "box",
+    max_width_px: 560,
+    heading: "#f38ba8",
+    reason: true,
+    detail_code: None,
+    own: ".countdown { color: #a6adc8; font-size: 13px; margin-top: 16px; }\n\
+          .countdown span { color: #f9e2af; font-weight: 600; }\n",
+    actions: false,
+    button_extra: " margin-top: 16px;",
+    primary: false,
+    footer: true,
+};
+
+const MEMORY_PAUSED_STYLE: CardStyle = CardStyle {
+    class: "box",
+    max_width_px: 560,
+    heading: "#f9e2af",
+    reason: true,
+    detail_code: None,
+    own: "strong { color: #f9e2af; }\n",
+    actions: true,
+    button_extra: "",
+    primary: true,
+    footer: true,
+};
+
+const CRASH_RECOVERY_STYLE: CardStyle = CardStyle {
+    class: "recovery",
+    max_width_px: 540,
+    heading: "#f9e2af",
+    reason: true,
+    detail_code: Some("#f38ba8"),
+    own: "",
+    actions: true,
+    button_extra: " transition: background 0.1s, border-color 0.1s;",
+    primary: true,
+    footer: true,
+};
 
 /// Terminal "give up" page rendered when a browser exceeds `CRASH_BUDGET`
 /// renderer crashes within `CRASH_BUDGET_WINDOW`. Unlike the normal recovery
@@ -30,27 +71,7 @@ pub(crate) fn crash_loop_terminal_page(reason: &str, error_code: i32, crashes_in
         r#"<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>AgentMux — Crash loop</title>
 <style>
-:root {{ color-scheme: dark; }}
-body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-       background: #1e1e2e; color: #cdd6f4;
-       display: flex; justify-content: center; align-items: center;
-       min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; }}
-.box {{ text-align: center; max-width: 560px; padding: 36px;
-       background: #181825; border: 1px solid #313244; border-radius: 10px;
-       box-shadow: 0 8px 32px rgba(0,0,0,0.4); }}
-.icon {{ font-size: 36px; line-height: 1; margin-bottom: 12px; }}
-h1 {{ color: #f38ba8; font-size: 22px; margin: 0 0 6px 0; }}
-.reason {{ color: #a6adc8; font-size: 14px; margin: 0 0 20px 0; font-style: italic; }}
-p {{ color: #bac2de; line-height: 1.55; margin: 0 0 12px 0; font-size: 14px; }}
-.countdown {{ color: #a6adc8; font-size: 13px; margin-top: 16px; }}
-.countdown span {{ color: #f9e2af; font-weight: 600; }}
-button {{ padding: 10px 22px; border: 1px solid #45475a; border-radius: 6px;
-         background: #313244; color: #cdd6f4; cursor: pointer;
-         font-size: 13px; font-family: inherit; margin-top: 16px; }}
-button:hover {{ background: #45475a; border-color: #585b70; }}
-.footer {{ color: #6c7086; font-size: 11px; margin-top: 18px;
-          font-family: ui-monospace, monospace; }}
-</style></head>
+{style}</style></head>
 <body><div class="box" role="alertdialog">
 <div class="icon">🛑</div>
 <h1>Window stopped recovering</h1>
@@ -86,6 +107,7 @@ const tick = () => {{
 setTimeout(tick, 1000);
 </script>
 </body></html>"#,
+        style = card_style(&CRASH_LOOP_STYLE),
         reason_safe = html_escape(reason),
         window_secs = CRASH_BUDGET_WINDOW.as_secs(),
         crashes_in_window = crashes_in_window,
@@ -155,28 +177,7 @@ pub(crate) fn memory_paused_page(reason: &str, error_code: i32, commit_free_mb: 
         r#"<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>AgentMux — Low memory</title>
 <style>
-:root {{ color-scheme: dark; }}
-body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-       background: #1e1e2e; color: #cdd6f4;
-       display: flex; justify-content: center; align-items: center;
-       min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; }}
-.box {{ text-align: center; max-width: 560px; padding: 36px;
-       background: #181825; border: 1px solid #313244; border-radius: 10px;
-       box-shadow: 0 8px 32px rgba(0,0,0,0.4); }}
-.icon {{ font-size: 36px; line-height: 1; margin-bottom: 12px; }}
-h1 {{ color: #f9e2af; font-size: 22px; margin: 0 0 6px 0; }}
-.reason {{ color: #a6adc8; font-size: 14px; margin: 0 0 20px 0; font-style: italic; }}
-p {{ color: #bac2de; line-height: 1.55; margin: 0 0 12px 0; font-size: 14px; }}
-strong {{ color: #f9e2af; }}
-.actions {{ display: flex; gap: 10px; justify-content: center; margin-top: 24px; flex-wrap: wrap; }}
-button {{ padding: 10px 22px; border: 1px solid #45475a; border-radius: 6px;
-         background: #313244; color: #cdd6f4; cursor: pointer;
-         font-size: 13px; font-family: inherit; }}
-button:hover {{ background: #45475a; border-color: #585b70; }}
-button.primary {{ background: #89b4fa; color: #1e1e2e; border-color: #89b4fa; font-weight: 600; }}
-button.primary:hover {{ background: #74a0f8; border-color: #74a0f8; }}
-.footer {{ color: #6c7086; font-size: 11px; margin-top: 18px; font-family: ui-monospace, monospace; }}
-</style></head>
+{style}</style></head>
 <body><div class="box" role="alertdialog">
 <div class="icon">⏳</div>
 <h1>Paused — system memory low</h1>
@@ -203,6 +204,7 @@ pause again.</p>
 }})();
 </script>
 </body></html>"#,
+        style = card_style(&MEMORY_PAUSED_STYLE),
         reason_safe = html_escape(reason),
         commit_free_mb = commit_free_mb,
         error_code = error_code,
@@ -210,9 +212,68 @@ pause again.</p>
     )
 }
 
+/// The page a window shows after its renderer died and is within the crash
+/// budget: the reason, the error text when there is one, Reload and Quit.
+///
+/// Plain HTML+CSS, no JS dependencies beyond a single click handler, so it
+/// renders even if the frontend bundle is dead. The Reload button navigates
+/// directly to the real app URL (NOT location.reload() — that would just
+/// re-render the same data: URL). CEF will spawn a fresh renderer subprocess
+/// for the navigation.
+///
+/// The recovery page's URL carries no token: the host injects the
+/// credentials when the app page it navigates to starts loading.
+pub(crate) fn crash_recovery_page(reason: &str, error_code: i32, detail: &str, app_url: &str) -> String {
+    use crate::client::helpers::{html_escape, js_string_literal};
+    let detail_block = if detail.is_empty() {
+        String::new()
+    } else {
+        format!("<p class=\"detail\"><code>{}</code></p>", html_escape(detail))
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>AgentMux — Recovery</title>
+    <style>
+{style}    </style>
+</head>
+<body>
+    <div class="recovery" role="alertdialog" aria-labelledby="title">
+        <div class="icon">⚠</div>
+        <h1 id="title">AgentMux hit a problem</h1>
+        <p class="reason">Reason: {reason_safe}</p>
+        {detail_block}
+        <p>Your open sessions are saved on disk. Reloading will bring you back where you left off.</p>
+        <div class="actions">
+            <button class="primary" id="reload-btn">Reload window</button>
+            <button onclick="window.close()">Quit</button>
+        </div>
+        <div class="footer">error_code={error_code}</div>
+    </div>
+    <script>
+        // The Reload button navigates to the live app URL (not
+        // location.reload, which would just re-render this data: page).
+        // The URL is injected by the host at HTML-build time.
+        document.getElementById('reload-btn').addEventListener('click', function() {{
+            location.href = {app_url_js};
+        }});
+    </script>
+</body>
+</html>"#,
+        style = card_style(&CRASH_RECOVERY_STYLE),
+        reason_safe = html_escape(reason),
+        detail_block = detail_block,
+        error_code = error_code,
+        app_url_js = js_string_literal(app_url),
+    )
+}
+
 #[cfg(test)]
 mod gated_recovery_tests {
-    use super::{memory_paused_page, record_memory_pause, url_on_origin};
+    use super::{crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, url_on_origin};
+    use crate::client::host_page::assert_matches_golden;
     use crate::client::{MEMORY_PAUSE_BUDGET, MEMORY_PAUSE_WINDOW, RESUME_FLOOR_MB};
     use std::collections::VecDeque;
     use std::time::{Duration, Instant};
@@ -243,6 +304,48 @@ mod gated_recovery_tests {
             ),
             "Resume must navigate to the app URL as a valid JS string literal"
         );
+    }
+
+    // What each page was before its style sheet moved to `host_page`: the same bytes outside the sheet, the
+    // same rules inside it. The inputs carry what must be escaped, in markup and in script.
+    const REASON: &str = r#"renderer <crashed> & "quit" it's"#;
+    const APP_URL: &str = "http://127.0.0.1:63627/?ipc_port=63627&windowLabel=a'b</script>";
+
+    #[test]
+    fn the_crash_loop_page_is_its_golden_copy() {
+        assert_matches_golden(
+            &crash_loop_terminal_page(REASON, -1073741819, 4),
+            include_str!("host_page_golden/crash_loop.html"),
+        );
+    }
+
+    #[test]
+    fn the_low_memory_page_is_its_golden_copy() {
+        assert_matches_golden(
+            &memory_paused_page(REASON, -536870904, 137, APP_URL),
+            include_str!("host_page_golden/memory_paused.html"),
+        );
+    }
+
+    #[test]
+    fn the_crash_recovery_page_is_its_golden_copy_with_and_without_an_error_text() {
+        let with_text = crash_recovery_page(REASON, -1073741819, r#"status=<PROCESS_CRASHED> & "more""#, APP_URL);
+        assert_matches_golden(&with_text, include_str!("host_page_golden/crash_recovery.html"));
+        // Without an error text the page is the same, less the one element that shows it.
+        let text_block = r#"<p class="detail"><code>status=&lt;PROCESS_CRASHED&gt; &amp; &quot;more&quot;</code></p>"#;
+        assert!(with_text.contains(text_block));
+        assert_eq!(crash_recovery_page(REASON, -1073741819, "", APP_URL), with_text.replace(text_block, ""));
+    }
+
+    // The Reload button goes to the app's address as a script string, and the error text is markup-escaped.
+    #[test]
+    fn the_crash_recovery_page_reloads_the_app_and_escapes_what_it_shows() {
+        let html = crash_recovery_page("out of memory", 7, "<b>boom</b>", "http://127.0.0.1:1/?a=1&b=2");
+        assert!(html.contains("<title>AgentMux — Recovery</title>"));
+        assert!(html.contains(r#"location.href = "http://127.0.0.1:1/?a=1\u0026b=2";"#));
+        assert!(html.contains("<p class=\"detail\"><code>&lt;b&gt;boom&lt;/b&gt;</code></p>"));
+        assert!(html.contains("<div class=\"footer\">error_code=7</div>"));
+        assert!(!crash_recovery_page("x", 7, "", "http://127.0.0.1:1/").contains("class=\"detail\""));
     }
 
     // The address carries the port and the window, never the token: the host injects that.
