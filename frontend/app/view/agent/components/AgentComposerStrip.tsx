@@ -52,7 +52,7 @@ import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
 import { RuntimeBadge } from "./RuntimeBadge";
 import { shortenEmail } from "@/app/view/identity/identity-model";
 import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
-import { computeComposerRows, computeStatsInline, orderKeysForEdgePriority, rowsCost, type ComposerRow } from "./composer-row-layout";
+import { edgeOrderer, fallbackLayout, measuredLayout, rowCountFor, type ComposerRow } from "./composer-row-layout";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
 import { ACCOUNT_BUDGETS, accountInitial, middleTruncate, shortContextText } from "./composer-forms";
@@ -781,132 +781,6 @@ function createSlotMap(slots: Accessor<Slot[]>): Accessor<Map<string, Slot>> {
     });
 }
 
-/** Edge priority: reorders a row's keys so a slot you click sits on the outer end (see `orderKeysForEdgePriority`). */
-function edgeOrderer(list: Slot[]): (r: ComposerRow) => ComposerRow {
-    const interactiveByKey = new Map(list.map((s) => [s.key, s.interactive]));
-    const edgeOrdered = (r: ComposerRow): ComposerRow => ({
-        left: orderKeysForEdgePriority(r.left, "left", (k) => interactiveByKey.get(k) ?? false),
-        right: orderKeysForEdgePriority(r.right, "right", (k) => interactiveByKey.get(k) ?? false),
-    });
-    return edgeOrdered;
-}
-
-/**
- * The single fixed-side row for when real measurement isn't available (first paint, a layout engine that
- * reports 0-width elements, or no strip width yet).
- */
-function fallbackLayout(list: Slot[], edgeOrdered: (r: ComposerRow) => ComposerRow): { rows: ComposerRow[]; statsInline: boolean } {
-    const left = list.filter((s) => s.side === "left").map((s) => s.key);
-    const right = list.filter((s) => s.side === "right").map((s) => s.key);
-    // statsInline true in the fallback — matches the pre-split
-    // rendering every environment without measurement (JSDOM,
-    // first paint) always had.
-    if (left.length === 0 && right.length > 0) {
-        return { rows: [edgeOrdered({ left: [right[0]], right: right.slice(1) })], statsInline: true };
-    }
-    return { rows: [edgeOrdered({ left, right })], statsInline: true };
-}
-
-/** The slots that take room: all but those the strip's own rules hide (0 px; Shell is never one of them). */
-function visibleSlots(list: Slot[], widths: Record<string, number>): Slot[] {
-    return list.filter((s) => s.key === "hostShell" || (widths[s.key] ?? 0) > 0);
-}
-
-/**
- * The rows for these slots at these widths. The CPU and memory readout rides with the context reading, as one
- * unit that is never split across lines (the readout, then the reading); the rest is `computeComposerRows`:
- * runtime/Shell anchored on the last row, account/context pinned left/right (Rev 9, see
- * docs/specs/SPEC_COMPOSER_STRIP_AUTH_COMPACT_SIDE_STABILITY_2026_09_16.md).
- */
-function buildRows(visible: Slot[], widths: Record<string, number>, width: number, gapPx: number): ComposerRow[] {
-    const beside = visible.some((s) => s.key === "stats") && visible.some((s) => s.key === "ctx");
-    const units = visible
-        .filter((s) => !(beside && s.key === "stats"))
-        .map((s) => ({ key: s.key, width: (widths[s.key] ?? 0) + (beside && s.key === "ctx" ? (widths.stats ?? 0) + gapPx : 0) }));
-    const rows = computeComposerRows(units, "hostShell", width, gapPx, "runtime", [{ leftKey: "auth", rightKey: "ctx" }]);
-    if (!beside) return rows;
-    const expand = (keys: string[]) => keys.flatMap((k) => (k === "ctx" ? ["stats", "ctx"] : [k]));
-    return rows.map((r) => ({ left: expand(r.left), right: expand(r.right) }));
-}
-
-/** What these slots' layout costs at these widths: its rows, and a half more for each that overflows (what the forms are chosen by). */
-function rowCountFor(list: Slot[], widths: Record<string, number>, width: number, gapPx: number): number {
-    return rowsCost(buildRows(visibleSlots(list, widths), widths, width, gapPx), widths, gapPx, width);
-}
-
-function measuredLayout(
-    list: Slot[],
-    widths: Record<string, number>,
-    width: number,
-    statsWidth: Accessor<number>,
-    refs: StripRefs,
-    edgeOrdered: (r: ComposerRow) => ComposerRow,
-): { rows: ComposerRow[]; statsInline: boolean } {
-    // The real column-gap `.agent-composer-strip-row` applies between
-    // its own left/right (and, single-row, stats) children — reading
-    // it (not a hardcoded constant, which would silently drift if the
-    // SCSS value ever changes) matches reagent P2 on PR #2808's same
-    // rationale for the per-slot measurement effect above. (muxreview
-    // P2, PR #2812: this used to read `--space-1-5`, the row's OWN
-    // internal `-row-right` gap, not `--space-2`, the actual
-    // `column-gap` between the row's left/right/stats children.)
-    //
-    // `* zoomRatio()` — regression found post-merge: `getComputedStyle`
-    // returns this in LOCAL/unzoomed pixels, but `width`/`widths`
-    // below are all `getBoundingClientRect()` (zoomed) values. Without
-    // the correction, `gapPx` was too LARGE relative to everything
-    // else under any non-1 ancestor zoom, overestimating how much
-    // space is needed — the widest tier wrongly split into 2 lines,
-    // and the per-pair capacity check (§3.2 step 6) rejected more
-    // pairs than necessary as the pane narrowed, reproducing the very
-    // one-sided-lines pattern this file exists to prevent. See
-    // `zoomRatio`'s own doc comment above.
-    const gapPx = stripGap(refs);
-
-    // Codex P1, PR #2812: a slot hidden via this file's own SCSS
-    // shed-content queries (e.g. `.agent-composer-strip-auth`
-    // collapsing to
-    // `display:none` below a container-width threshold) measures a
-    // real 0px — correct, not a measurement bug. Feeding it into
-    // `computeComposerRows` anyway let it consume a pairing partner
-    // as if it were real content: a row could come back with both
-    // `left`/`right` non-empty while one side renders nothing at all,
-    // the exact visual bug this revision exists to prevent, just
-    // relabeled as a "shed slot" instead of a wrapping zone. Excluded
-    // from the pairing math below — never from rendering, since it
-    // still needs a stable DOM home to stay measurable and pick back
-    // up automatically once the container widens past its own
-    // threshold again — then folded back into the last row afterward
-    // via its own fallback `side`, where its zero width can never
-    // visually unbalance anything.
-    const visible = visibleSlots(list, widths);
-    const shed = list.filter((s) => s.key !== "hostShell" && (widths[s.key] ?? 0) === 0);
-
-    const built = buildRows(visible, widths, width, gapPx);
-
-    // Stats share the single row's line only when slots PLUS stats
-    // (plus the stats' own gap) genuinely fit — the check Codex P1
-    // (PR #2812) originally put inside computeComposerRows, now the
-    // answer to a different question: not "how do slots split" but
-    // "where do the stats go." On failure the stats move to their
-    // own line above the rows (the multi mount position) while the slots stay
-    // exactly where the slot-only decision put them. See
-    // `computeStatsInline`'s own doc comment.
-    const slotsTotal = visible.reduce((sum, s) => sum + (widths[s.key] ?? 0), 0) + Math.max(0, visible.length - 1) * gapPx;
-    const statsInline = computeStatsInline(built.length, slotsTotal, statsWidth(), gapPx, width);
-
-    if (shed.length === 0) return { rows: built.map(edgeOrdered), statsInline };
-    const target = built[built.length - 1] ?? { left: [], right: [] };
-    for (const s of shed) {
-        if (s.side === "left") target.left = [...target.left, s.key];
-        else target.right = [...target.right, s.key];
-    }
-    return {
-        rows: (built.length === 0 ? [target] : [...built.slice(0, -1), target]).map(edgeOrdered),
-        statsInline,
-    };
-}
-
 // Rev 7 — replaces `zones()`/`leftKeys()`/`rightKeys()`. Builds an
 // explicit list of ROWS (see `computeComposerRows`'s own doc comment
 // and docs/specs/SPEC_COMPOSER_STRIP_ROW_BASED_LAYOUT_2026_08_26.md)
@@ -969,8 +843,10 @@ function createLayout(
         const edgeOrdered = edgeOrderer(list);
 
         if (!allMeasured || totalMeasured === 0 || width === 0) return fallbackLayout(list, edgeOrdered);
-        const fresh = measuredLayout(list, widths, width, statsWidth, refs, edgeOrdered);
+        // The row's real column gap, read and not a constant so it cannot drift from the stylesheet, and in the
+        // same zoomed pixels as the widths (`stripGap`): a gap too large under a zoom split the widest tier in two.
         const gapPx = stripGap(refs);
+        const fresh = measuredLayout(list, widths, width, statsWidth(), gapPx, edgeOrdered);
         const before = latch;
         const wasSettling = settling;
         latch = latchLayout(latch, fresh, {
