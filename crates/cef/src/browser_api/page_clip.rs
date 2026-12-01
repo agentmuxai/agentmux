@@ -125,6 +125,16 @@ async fn metrics(cdp: &mut CdpSession) -> Result<Metrics, String> {
     })
 }
 
+/// The most a horizontal scrollbar takes off a viewport's height, in CSS pixels: a page wider than its view shows one.
+const SCROLLBAR: f64 = 20.0;
+
+/// Does a view that reports `client` CSS pixels of height show the `wanted` height it was made? A page that overflows
+/// sideways has a scrollbar, which the page's height does not include.
+fn shows_height(client: f64, wanted: f64) -> bool {
+    let missing = wanted.round() - client;
+    (-1.0..=SCROLLBAR).contains(&missing)
+}
+
 /// Make the viewport `height` tall (its own width) and wait until the page shows it.
 async fn set_viewport_height(cdp: &mut CdpSession, width: f64, height: f64) -> Result<(), String> {
     cdp.call(
@@ -135,7 +145,7 @@ async fn set_viewport_height(cdp: &mut CdpSession, width: f64, height: f64) -> R
     .await
     .map_err(|e| format!("CDP Emulation.setDeviceMetricsOverride: {e}"))?;
     for _ in 0..SETTLE_POLLS {
-        if metrics(cdp).await.is_ok_and(|m| (m.client.1 - height.round()).abs() < 1.0) {
+        if metrics(cdp).await.is_ok_and(|m| shows_height(m.client.1, height)) {
             return Ok(());
         }
         tokio::time::sleep(SETTLE_POLL).await;
@@ -167,20 +177,30 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
     if now.scroll != (0.0, 0.0) {
         return Err("the page would not show from its top for the capture".to_string());
     }
-    // A canvas is a region of the page (its box, as the view lays it out now), taken at the scale it was drawn at.
-    let (planned, scale, canvas_note) = match canvas {
+    let canvas_asked = canvas.is_some() || req.scale.is_some();
+    // A canvas is a region of the page (its box, as the view lays it out now), taken at the scale it was drawn at. The part
+    // of it that lies beyond the page's left or top edge cannot be captured, and plan() cuts the right and bottom.
+    let (planned, scale, canvas) = match canvas {
         Some((backend, name)) => {
             let t = super::canvas_clip::target(cdp, backend, name).await?;
-            let (scale, note) = super::canvas_clip::canvas_scale(t.drawn, (t.region.width, t.region.height), req.scale)?;
-            (ScreenshotReq { region: Some(t.region), ..req.clone() }, scale, Some(note))
+            let r = &t.region;
+            let (x, y) = (r.x.max(0.0), r.y.max(0.0));
+            let (width, height) = (r.x + r.width - x, r.y + r.height - y);
+            if width < 1.0 || height < 1.0 {
+                return Err("the canvas lies outside the page, beyond its left or top edge: scroll or ask for a region".to_string());
+            }
+            let shown = (r.width, r.height);
+            let (scale, down) = super::canvas_clip::canvas_scale(t.drawn, shown, req.scale)?;
+            (ScreenshotReq { region: Some(ScreenshotRegion { x, y, width, height }), ..req.clone() }, scale, Some((t.drawn, shown, down)))
         }
         None => (req.clone(), super::canvas_clip::checked_scale(req.scale.unwrap_or(1.0))?, None),
     };
     let clip = plan_for(&planned, &now)?;
     super::canvas_clip::within_pixels(clip.width, clip.height, scale)?;
-    // Without a scale asked for (and no canvas) the image is at the screen's own density, as every screenshot is. With
-    // one, `scale` is the image's pixels per CSS pixel, and the capture's own scale is relative to the screen's density.
-    let clip_scale = if canvas.is_none() && req.scale.is_none() { 1.0 } else { scale / device_pixel_ratio(cdp).await? };
+    let canvas_note = canvas.map(|(drawn, shown, down)| super::canvas_clip::canvas_note(drawn, shown, (clip.width, clip.height), scale, req.scale.is_some(), down));
+    // Without a scale asked for (and no canvas) the image is at the screen's own density, as every screenshot is. With one,
+    // `scale` is the image's pixels for each CSS pixel, and a capture's own scale is relative to the screen's density.
+    let clip_scale = if canvas_asked { scale / super::canvas_clip::screen_density(cdp).await? } else { 1.0 };
     let params = json!({
         "format": "png",
         "fromSurface": true,
@@ -215,12 +235,6 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
         viewport_width: None,
         note: join_notes([clip.cut, canvas_note]),
     })
-}
-
-/// The screen's density: device pixels for each CSS pixel of the page (the pane's display scale).
-async fn device_pixel_ratio(cdp: &mut CdpSession) -> Result<f64, String> {
-    let v = cdp.call("Runtime.evaluate", json!({ "expression": "window.devicePixelRatio", "returnByValue": true })).await;
-    v.ok().and_then(|v| v.pointer("/result/value").and_then(Value::as_f64)).filter(|r| r.is_finite() && *r > 0.0).ok_or_else(|| "the page's display scale is unknown".to_string())
 }
 
 /// The notes there are, as one.
@@ -349,6 +363,14 @@ mod tests {
     fn the_notes_of_a_capture_are_one_note() {
         assert_eq!(join_notes([None, None]), None);
         assert_eq!(join_notes([Some("a".into()), Some("b".into())]), Some("a b".to_string()));
+    }
+
+    #[test]
+    fn a_view_made_tall_shows_its_height_less_a_scrollbar() {
+        assert!(shows_height(3001.0, 3001.0));
+        assert!(shows_height(2986.0, 3001.0), "a page wider than its view has a scrollbar");
+        assert!(!shows_height(650.0, 3001.0), "the old size is not the new one");
+        assert!(!shows_height(3001.0, 650.0), "nor is a view taller than made");
     }
 
     #[test]

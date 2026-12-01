@@ -69,20 +69,55 @@ pub fn within_pixels(width: f64, height: f64, scale: f64) -> Result<(), String> 
     Ok(())
 }
 
-/// The scale of a canvas capture and what to tell the agent: the scale asked for, else the one at which the image is as
-/// large as the canvas was drawn (scaled down when its longer side would pass [`MAX_SIDE`]).
-pub fn canvas_scale(drawn: (f64, f64), shown: (f64, f64), asked: Option<f64>) -> Result<(f64, String), String> {
-    let size = |scale: f64| format!("{} x {} px", (shown.0 * scale).round(), (shown.1 * scale).round());
-    let head = format!("The canvas is drawn {} x {} and shown {} x {} CSS pixels", drawn.0, drawn.1, shown.0.round(), shown.1.round());
+/// The scale of a canvas capture, and whether it is below the one the canvas was drawn at: the scale asked for, else the
+/// one at which the image is as large as the canvas was drawn (smaller when its longer side would pass [`MAX_SIDE`] or the
+/// scale a capture takes).
+pub fn canvas_scale(drawn: (f64, f64), shown: (f64, f64), asked: Option<f64>) -> Result<(f64, bool), String> {
     if let Some(s) = asked {
-        let s = checked_scale(s)?;
-        return Ok((s, format!("{head}; this image is {} (scale {s}).", size(s))));
+        return Ok((checked_scale(s)?, false));
     }
     let natural = drawn.0 / shown.0;
     // At most what a capture takes (4), and no image longer than MAX_SIDE; at least a quarter.
     let scale = natural.min(MAX_SIDE / shown.0.max(shown.1)).min(4.0).max(0.25);
-    let tail = if scale < natural { format!(", scaled down from the drawn size (a capture takes up to {MAX_SIDE} pixels along the longer side and a scale of 4).") } else { " (the size it was drawn at).".to_string() };
-    Ok((scale, format!("{head}; this image is {}{tail}", size(scale))))
+    Ok((scale, scale < natural))
+}
+
+/// What to tell the agent about a canvas image: how the canvas was drawn and shown, and how large the image is (`image` is
+/// the part of the canvas a capture reaches, in CSS pixels, when the canvas reaches beyond it).
+pub fn canvas_note(drawn: (f64, f64), shown: (f64, f64), image: (f64, f64), scale: f64, asked: bool, scaled_down: bool) -> String {
+    let mut note = format!("The canvas is drawn {} x {} and shown {} x {} CSS pixels", drawn.0, drawn.1, shown.0.round(), shown.1.round());
+    let partial = (shown.0 - image.0).abs() > 0.5 || (shown.1 - image.1).abs() > 0.5;
+    if partial {
+        note.push_str(&format!("; only {} x {} of it is in reach of a capture (the viewport's width from the page's top left)", image.0.round(), image.1.round()));
+    }
+    note.push_str(&format!("; this image is {} x {} px", (image.0 * scale).round(), (image.1 * scale).round()));
+    note.push_str(&match (asked, scaled_down, partial) {
+        (true, _, _) => format!(" (scale {scale})."),
+        (false, true, _) => format!(", scaled down from the drawn size (a capture takes up to {MAX_SIDE} pixels along the longer side and a scale of 4)."),
+        (false, false, false) => " (the size it was drawn at).".to_string(),
+        (false, false, true) => format!(" (scale {scale}, the canvas's drawn size)."),
+    });
+    note
+}
+
+/// The screen's density: device pixels for each CSS pixel of the page. Read from what a capture of a small square gives, never
+/// from the page, which can say what it likes of its `devicePixelRatio`.
+pub async fn screen_density(cdp: &mut CdpSession) -> Result<f64, String> {
+    use base64::Engine as _;
+    const SIDE: f64 = 16.0;
+    let shot = cdp
+        .call("Page.captureScreenshot", json!({ "format": "png", "fromSurface": true, "clip": { "x": 0, "y": 0, "width": SIDE, "height": SIDE, "scale": 1.0 } }))
+        .await
+        .map_err(|e| format!("CDP Page.captureScreenshot: {e}"))?;
+    let bytes = shot.get("data").and_then(Value::as_str).and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()).unwrap_or_default();
+    density_of(&bytes, SIDE).ok_or_else(|| "the screen's density is unknown".to_string())
+}
+
+/// The density a PNG of a capture of `side` CSS pixels shows: its width over `side`, from the header.
+pub fn density_of(png: &[u8], side: f64) -> Option<f64> {
+    let width = f64::from(u32::from_be_bytes(png.get(16..20)?.try_into().ok()?));
+    let density = width / side;
+    (density.is_finite() && (0.5..=8.0).contains(&density)).then_some(density)
 }
 
 /// A canvas: a drawing the page makes. It has a reference, so UI screenshot can read it by that, and no action acts on it.
@@ -169,6 +204,16 @@ mod tests {
     }
 
     #[test]
+    fn the_density_is_the_width_of_a_capture_of_a_known_size() {
+        let mut png = vec![0u8; 24];
+        png[16..20].copy_from_slice(&20u32.to_be_bytes());
+        assert_eq!(density_of(&png, 16.0), Some(1.25));
+        png[16..20].copy_from_slice(&0u32.to_be_bytes());
+        assert_eq!(density_of(&png, 16.0), None);
+        assert_eq!(density_of(&[1, 2, 3], 16.0), None);
+    }
+
+    #[test]
     fn a_quad_is_the_rectangle_round_its_corners() {
         assert_eq!(quad_rect(&[10.0, 20.0, 110.0, 20.0, 110.0, 70.0, 10.0, 70.0]), Some((10.0, 20.0, 100.0, 50.0)));
         assert_eq!(quad_rect(&[1.0, 2.0]), None);
@@ -178,20 +223,30 @@ mod tests {
     #[test]
     fn a_canvas_comes_back_at_the_size_it_was_drawn_at() {
         // Drawn 2000 x 1000 inside a box of 500 x 250: four pixels for each CSS pixel.
-        let (scale, note) = canvas_scale((2000.0, 1000.0), (500.0, 250.0), None).unwrap();
-        assert_eq!(scale, 4.0);
+        let (scale, down) = canvas_scale((2000.0, 1000.0), (500.0, 250.0), None).unwrap();
+        assert_eq!((scale, down), (4.0, false));
+        let note = canvas_note((2000.0, 1000.0), (500.0, 250.0), (500.0, 250.0), scale, false, down);
         assert!(note.contains("drawn 2000 x 1000") && note.contains("shown 500 x 250") && note.contains("2000 x 1000 px"), "{note}");
+        assert!(note.ends_with("(the size it was drawn at)."), "{note}");
     }
 
     #[test]
     fn a_very_large_canvas_is_scaled_down_and_the_answer_says_so() {
-        let (scale, note) = canvas_scale((8000.0, 4000.0), (2000.0, 1000.0), None).unwrap();
-        assert_eq!(scale, 2.048);
+        let (scale, down) = canvas_scale((8000.0, 4000.0), (2000.0, 1000.0), None).unwrap();
+        assert_eq!((scale, down), (2.048, true));
+        let note = canvas_note((8000.0, 4000.0), (2000.0, 1000.0), (2000.0, 1000.0), scale, false, down);
         assert!(note.contains("scaled down from the drawn size"), "{note}");
         // Never more than a scale of 4, whatever the canvas was drawn at.
         assert_eq!(canvas_scale((8000.0, 4000.0), (1000.0, 500.0), None).unwrap().0, 4.0);
         // A scale below what a capture takes is not asked of it.
         assert_eq!(canvas_scale((100.0, 100.0), (1000.0, 1000.0), None).unwrap().0, 0.25);
+    }
+
+    #[test]
+    fn a_canvas_reaching_beyond_the_page_says_how_much_of_it_is_in_the_image() {
+        let note = canvas_note((2000.0, 1000.0), (500.0, 250.0), (300.0, 250.0), 4.0, false, false);
+        assert!(note.contains("only 300 x 250 of it is in reach of a capture") && note.contains("1200 x 1000 px"), "{note}");
+        assert!(canvas_note((2000.0, 1000.0), (500.0, 250.0), (300.0, 250.0), 1.0, true, false).ends_with("(scale 1)."));
     }
 
     #[test]
