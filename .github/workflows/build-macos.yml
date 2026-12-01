@@ -203,9 +203,14 @@ jobs:
     needs: gate
     runs-on: macos-latest   # Apple Silicon arm64 (M-series)
     # The step took 93 min for v0.60.21, 103 for v0.60.22 and 133 for v0.60.23: the srv release
-    # build alone is 85 to 103 min (most of it the final LTO link, which prints nothing). The limit
-    # leaves room for that to grow, and still fails long before GitHub's 6-hour limit.
-    timeout-minutes: 240
+    # build alone is 85 to 103 min (most of it the final LTO link, which prints nothing).
+    # It is not steady: on the same runner image the step took 24 to 28 min for v0.60.43 and v0.60.47,
+    # 169 min for v0.60.46 and 210 min for v0.60.48. The time is all in the srv build: the full-LTO
+    # link peaks at about 6 to 8 GB resident, and the hosted runner has about 7 GB, so when the VM
+    # is short of memory the link swaps for hours (the log's memory lines: 0.0 to 0.1 GB free, 1 to
+    # 4 GB of swap, rustc held to 2 GB). The limit leaves room for a slow runner, with a margin over the
+    # worst run seen, and still fails before GitHub's 6-hour (360 min) limit for a hosted job.
+    timeout-minutes: 330
     outputs:
       app_sha256: ${{ steps.zip.outputs.sha256 }}
     permissions:
@@ -375,6 +380,14 @@ jobs:
         run: |
           # Rosetta runs the Intel helper in check-remote-helpers.sh.
           softwareupdate --install-rosetta --agree-to-license || true
+
+      # The step below is 20 to 210 minutes depending on the runner's memory (see timeout-minutes above).
+      # Printing what this runner has lets the next slow run be read against it: the build's own memory
+      # lines show what the link used, this shows what the VM had. Reading only; it cannot fail the job.
+      - name: Record this runner's size
+        shell: bash
+        run: |
+          echo "cpus: $(sysctl -n hw.ncpu 2> /dev/null || echo '?'), memory: $(( $(sysctl -n hw.memsize 2> /dev/null || echo 0) / 1073741824 )) GB, swap: $(sysctl -n vm.swapusage 2> /dev/null || echo '?')"
 
       # ── Build and assemble the UNSIGNED app ────────────────────────────────
       # RELEASE_CHANNEL=stable is REQUIRED here as of
