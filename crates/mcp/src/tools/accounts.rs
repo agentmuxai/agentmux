@@ -6,10 +6,6 @@
 
 use super::*;
 
-fn str_arg(args: &Value, key: &str) -> Option<String> {
-    args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
-}
-
 /// The remote operation and params for `accounts`, `switch` or `signin` with a `host`.
 fn remote_request(name: &str, arguments: &Value) -> Result<(&'static str, Value)> {
     match name {

@@ -7,11 +7,13 @@
 //! `not_in_family()` for any other name, so no tool list is written twice.
 
 use super::*;
+use args::{arg_str, str_arg};
 use srv_calls::Named;
 
 mod accounts;
 mod aws_grants;
 mod agents_hosts;
+mod args;
 mod agents_tool;
 mod app_record;
 mod app_workspace;
@@ -82,12 +84,7 @@ pub(crate) struct ToolCtx<'a> {
 /// The optional `pane` argument: a browser pane this agent opened with
 /// `OpenBrowser`. srv checks ownership; absent = the agent's own pane.
 fn pane_arg(arguments: &Value) -> Option<String> {
-    arguments
-        .get("pane")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+    str_arg(arguments, "pane")
 }
 
 /// A path the agent gave, made absolute against its own workspace
