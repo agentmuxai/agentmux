@@ -48,22 +48,8 @@ pub struct ScrollData {
     pub viewport: (f64, f64),
     /// Where the scroll started, so the agent can tell it moved (or that the page was already at its end).
     pub from: (f64, f64),
-}
-
-impl ScrollData {
-    /// "At y 1200 of 4000 (viewport 650): 2150 more below."
-    pub fn line(&self) -> String {
-        let (below, right) = ((self.content.1 - self.viewport.1 - self.y).max(0.0).round(), (self.content.0 - self.viewport.0 - self.x).max(0.0).round());
-        let mut s = format!("At y {} of {} (viewport {}): {} above, {} below", self.y.round(), self.content.1.round(), self.viewport.1.round(), self.y.round(), below);
-        if self.content.0 > self.viewport.0 + 1.0 {
-            s.push_str(&format!("; x {} of {}: {} to the right", self.x.round(), self.content.0.round(), right));
-        }
-        s.push('.');
-        if self.from == (self.x, self.y) {
-            s.push_str(" The page did not move: it is at that end, or nothing under the pointer scrolls.");
-        }
-        s
-    }
+    /// The call brought an element into view (a page that stayed put then may just have had it in view already).
+    pub by_ref: bool,
 }
 
 /// The wheel distances asked for, refused when they are not numbers or are too long a scroll.
@@ -88,6 +74,7 @@ async fn position(cdp: &mut CdpSession) -> Result<ScrollData, String> {
         content: (num("/cssContentSize/width")?, num("/cssContentSize/height")?),
         viewport: (num("/cssLayoutViewport/clientWidth")?, num("/cssLayoutViewport/clientHeight")?),
         from: (x, y),
+        by_ref: false,
     })
 }
 
@@ -125,14 +112,14 @@ pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<Sc
     // The ref's backend node, before the pane is opened: no snapshot, or a stale ref, is told at once.
     let backend = match &req.ref_ {
         Some(r) => {
-            let Some((table, _)) = state.browser_api.ref_tables.get_at(&req.block_id) else {
+            let Some((table, epoch)) = state.browser_api.ref_tables.get_at(&req.block_id) else {
                 return fail("no snapshot of this pane yet: take one with Browser's snapshot action first, or find the element");
             };
             if table.frames.contains_key(r) {
                 return fail("that element is inside a frame: scroll the page by pixels (dy) until it shows");
             }
             match table.refs.get(r) {
-                Some(&b) => Some(b),
+                Some(&b) => Some((b, epoch)),
                 None => return fail(format!("unknown reference {r:?}; take a new snapshot")),
             }
         }
@@ -142,17 +129,25 @@ pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<Sc
         Ok(c) => c,
         Err(e) => return fail(e),
     };
+    // A reference is a node of the page it was noted for: a page that closed since is not that page.
+    if let Some((_, epoch)) = backend {
+        if !state.browser_api.ref_tables.still_at(&req.block_id, epoch) {
+            return fail("the page closed while this was starting; take a new snapshot");
+        }
+    }
     let result = async {
         let before = position(&mut cdp).await?;
         match backend {
-            Some(b) => {
+            Some((b, _)) => {
                 cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": b }))
                     .await
                     .map_err(|_| format!("the element for {} is gone from the page; take a new snapshot", req.ref_.as_deref().unwrap_or("")))?;
             }
             None => wheel(&mut cdp, &before, dx, dy).await?,
         }
-        settled(&mut cdp, (before.x, before.y)).await
+        let mut now = settled(&mut cdp, (before.x, before.y)).await?;
+        now.by_ref = backend.is_some();
+        Ok::<ScrollData, String>(now)
     }
     .await;
     match result {
@@ -185,19 +180,5 @@ mod tests {
         assert!(deltas(&req(None, None, Some(f64::INFINITY))).is_err());
         assert!(deltas(&req(None, None, Some(MAX_DELTA + 1.0))).is_err());
         assert!(deltas(&req(None, None, Some(MAX_DELTA))).is_ok());
-    }
-
-    #[test]
-    fn the_answer_says_how_much_page_is_left_each_way() {
-        let d = ScrollData { x: 0.0, y: 1200.0, content: (1019.0, 4000.0), viewport: (1019.0, 650.0), from: (0.0, 600.0) };
-        assert_eq!(d.line(), "At y 1200 of 4000 (viewport 650): 1200 above, 2150 below.");
-    }
-
-    #[test]
-    fn a_page_that_did_not_move_says_so_and_a_wide_page_says_how_far_right_it_is() {
-        let still = ScrollData { x: 0.0, y: 3350.0, content: (1019.0, 4000.0), viewport: (1019.0, 650.0), from: (0.0, 3350.0) };
-        assert!(still.line().contains("did not move"), "{}", still.line());
-        let wide = ScrollData { x: 100.0, y: 0.0, content: (2000.0, 700.0), viewport: (1000.0, 650.0), from: (0.0, 0.0) };
-        assert!(wide.line().contains("x 100 of 2000: 900 to the right"), "{}", wide.line());
     }
 }

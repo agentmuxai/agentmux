@@ -59,7 +59,11 @@ fn scrolled_text(d: &Value) -> String {
     }
     s.push('.');
     if from == (x, y) {
-        s.push_str(" The page did not move: it is at that end, or nothing under the middle of the view scrolls.");
+        if d.get("by_ref").and_then(Value::as_bool) == Some(true) {
+            s.push_str(" The page did not move: the element was already in view.");
+        } else {
+            s.push_str(" The page did not move: it is at that end, or nothing under the middle of the view scrolls.");
+        }
     }
     s.push_str(" Take a new snapshot to read what is in view now; a screenshot with full_page shows the whole page.");
     s
@@ -82,6 +86,14 @@ mod tests {
     fn a_page_that_stayed_where_it_was_says_so() {
         let d = json!({ "x": 0.0, "y": 3350.0, "content": [1019.0, 4000.0], "viewport": [1019.0, 650.0], "from": [0.0, 3350.0] });
         assert!(scrolled_text(&d).contains("did not move"));
+    }
+
+    #[test]
+    fn an_element_already_in_view_is_not_called_the_end_of_the_page() {
+        let d = json!({ "x": 0.0, "y": 300.0, "content": [1019.0, 4000.0], "viewport": [1019.0, 650.0], "from": [0.0, 300.0], "by_ref": true });
+        let t = scrolled_text(&d);
+        assert!(t.contains("the element was already in view"), "{t}");
+        assert!(!t.contains("at that end"), "{t}");
     }
 
     #[test]
