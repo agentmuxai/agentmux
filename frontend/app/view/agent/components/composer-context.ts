@@ -14,9 +14,34 @@ import type { SlashCommand } from "../commands/types";
 
 /** The footer props the composer's functions call. Read at call time, so a prop swapped by the pane is seen. */
 export interface ComposerCallbacks {
+    /** `attachments`: ready images from the tray, in order (may be empty). */
     onSendMessage?: (message: string, attachments?: AttachmentRef[]) => void | Promise<void>;
+    /**
+     * Called when the user types in the composer. Used to tell the document
+     * view to scroll to the latest content so the composer input is visually
+     * anchored to the most recent message. Fires RAF-debounced — one callback
+     * per animation frame regardless of how many keystrokes queued up.
+     */
     onTyping?: () => void;
+    /**
+     * Called on Esc when the textarea is empty (or whitespace only). With
+     * text in the textarea, Esc clears instead. See SPEC_AGENT_PANE_FOLLOWUPS
+     * item #9.
+     *
+     * The parent decides what Esc actually does, mirroring Claude Code CLI:
+     * if a message is already queued (sitting behind a running turn), Esc
+     * delivers it to the live agent right now instead of waiting for the
+     * next natural breakpoint — "stop and consider this now." Only when
+     * nothing is queued does it fall back to sending SIGINT (equivalent to
+     * Ctrl+C in a terminal). See SPEC_AGENT_ESCAPE_STEER_QUEUED_MESSAGE_2026_07_06.md.
+     */
     onStopAgent?: () => void;
+    /**
+     * Recall the most-recently queued ("send now") message — invoked on
+     * ArrowUp when the composer is empty (Claude-Code-CLI un-queue gesture).
+     * Returns the recalled message text (and removes it from the queue), or
+     * null when nothing is queued. The composer restores the text for editing.
+     */
     onRecallLatestQueued?: () => { text: string; attachments?: AttachmentRef[] } | null;
 }
 
