@@ -313,6 +313,15 @@ pub async fn screenshot(
         Err(e) => return ok_body(ApiResponse::err(e)),
     };
 
+    // The whole page or a region of it: a browser pane's own page only.
+    if super::page_clip::asked(&req) {
+        let answer = match scope_to_block {
+            true => Err("full_page and region are for a browser pane".to_string()),
+            false => super::page_clip::capture(&state, &mut cdp, &req).await,
+        };
+        return ok_body(answer.map_or_else(ApiResponse::err, ApiResponse::ok));
+    }
+
     let format = match req.format.as_deref() {
         Some("jpeg") => "jpeg",
         _ => "png",
@@ -348,21 +357,6 @@ pub async fn screenshot(
             }
         }
     }
-    // The whole page or a region of it (a browser pane's own page only).
-    let mut page = None;
-    if super::page_clip::asked(&req) {
-        let planned = if scope_to_block { Err("full_page and region are for a browser pane".to_string()) } else { super::page_clip::resolve(&mut cdp, &req).await };
-        match planned {
-            Ok(c) => {
-                super::page_clip::apply(&mut params, &c);
-                page = Some(c);
-            }
-            Err(e) => {
-                return ok_body(ApiResponse::err(e));
-            }
-        }
-    }
-
     // A browser pane's secret fields are found just before and just after the
     // capture, and blacked out by srv before the image reaches an agent (plan
     // §4.1). If the two scans disagree the page changed meanwhile: one more
@@ -409,10 +403,6 @@ pub async fn screenshot(
         }
     }
 
-    if let (Some(c), Some(scan)) = (&page, secrets.as_mut()) {
-        let after = super::page_clip::scroll_now(&mut cdp).await;
-        super::page_clip::place_scan(scan, c, after);
-    }
     // A whole-viewport capture is scaled to the page by its width.
     let viewport_width = if crop.is_some() {
         cdp.call("Runtime.evaluate", json!({ "expression": "window.innerWidth", "returnByValue": true }))
@@ -438,8 +428,7 @@ pub async fn screenshot(
     };
     // Without the viewport's width a whole-viewport image can't be cropped: it is unusable, and srv refuses it.
     let secrets_unchecked = secrets_unchecked || (crop.is_some() && viewport_width.is_none());
-    let note = page.and_then(|c| c.cut);
-    ok_body(ApiResponse::ok(ScreenshotData { png_base64: data, secret_boxes, css_width, secrets_unchecked, crop, viewport_width, note }))
+    ok_body(ApiResponse::ok(ScreenshotData { png_base64: data, secret_boxes, css_width, secrets_unchecked, crop, viewport_width, note: None }))
 }
 
 /// Where a pane of a shared page is in it: its clip, the crop for a whole-viewport capture and its width.
@@ -452,8 +441,7 @@ struct PaneClip {
 /// Find the pane's rectangle in the shared page `cdp` is attached to. A capture is clipped to it so it can't read
 /// another pane's on-screen content.
 async fn pane_clip(cdp: &mut CdpSession, block_id: &str, whole_viewport: bool) -> Result<PaneClip, String> {
-    let helper = include_str!("scripts/query.js");
-    cdp.call("Runtime.evaluate", json!({ "expression": helper, "returnByValue": false })).await.map_err(|e| format!("CDP inject helper: {e}"))?;
+    inject_query_helper(cdp).await?;
     let block_id_js = serde_json::to_string(block_id).unwrap_or_else(|_| "\"\"".to_string());
     let rect_reply = cdp.call("Runtime.evaluate", json!({ "expression": format!("__amq_rect_of({block_id_js})"), "returnByValue": true })).await;
     let rect = rect_reply.ok().and_then(|v| v.get("result").and_then(|r| r.get("value")).cloned()).filter(|v| !v.is_null());
