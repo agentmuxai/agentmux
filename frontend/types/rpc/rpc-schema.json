@@ -133,6 +133,25 @@
     }
   },
   {
+    "command": "agent.bring-back",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentBringBackData",
+    "requestName": "CommandAgentBringBackData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentBringBackData"
+      ],
+      "name": "CommandAgentBringBackData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
     "command": "agent.define",
     "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentDefineData",
     "requestName": "CommandAgentDefineData",
@@ -415,6 +434,44 @@
         "AgentMoveHereResult"
       ],
       "name": "AgentMoveHereResult"
+    }
+  },
+  {
+    "command": "agent.move-status",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentMoveStatusData",
+    "requestName": "CommandAgentMoveStatusData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentMoveStatusData"
+      ],
+      "name": "CommandAgentMoveStatusData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
+    }
+  },
+  {
+    "command": "agent.move-to-computer",
+    "request": "agentmux_srv_core::backend::rpc_types::agent::CommandAgentMoveToComputerData",
+    "requestName": "CommandAgentMoveToComputerData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentMoveToComputerData"
+      ],
+      "name": "CommandAgentMoveToComputerData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::agent::AgentMoveAnswer",
+    "responseName": "AgentMoveAnswer",
+    "responseTs": {
+      "imports": [
+        "AgentMoveAnswer"
+      ],
+      "name": "AgentMoveAnswer"
     }
   },
   {

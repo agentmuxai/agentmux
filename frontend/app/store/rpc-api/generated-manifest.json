@@ -120,6 +120,18 @@
             "method": "AgentMoveHereCommand"
         },
         {
+            "command": "agent.move-to-computer",
+            "method": "AgentMoveToComputerCommand"
+        },
+        {
+            "command": "agent.bring-back",
+            "method": "AgentBringBackCommand"
+        },
+        {
+            "command": "agent.move-status",
+            "method": "AgentMoveStatusCommand"
+        },
+        {
             "command": "agent.pane.unregister",
             "method": "AgentPaneUnregisterCommand"
         },
