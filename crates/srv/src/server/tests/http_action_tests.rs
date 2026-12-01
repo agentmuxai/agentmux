@@ -45,6 +45,42 @@ fn every_registered_write_route_is_decided_and_every_decided_route_is_registered
     assert!(stale.is_empty(), "listed routes that routes.rs no longer registers: {stale:?}");
 }
 
+const POLICY_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/http_action_policy.snapshot.txt");
+const UPDATE_POLICY_SNAPSHOT: &str = "UPDATE_HTTP_ACTION_SNAPSHOT";
+
+/// One line per registered write route: the route, a tab, and how it is recorded.
+fn rendered_policies() -> String {
+    let mut out = String::new();
+    for route in registered_writes() {
+        let policy = crate::server::http_action_routes::policy(&route).map_or("undecided".to_string(), |p| format!("{p:?}"));
+        out.push_str(&format!("{route}\t{policy}\n"));
+    }
+    out
+}
+
+/// How a route is recorded is decided once and is never a side effect: moving a route's
+/// declaration from one place to another must leave this file as it is, and a change that means
+/// to record a route differently, or adds a route, rewrites the file in the same commit, where
+/// the diff shows it.
+#[test]
+fn every_write_route_is_recorded_as_the_snapshot_says() {
+    let now = rendered_policies();
+    if std::env::var_os(UPDATE_POLICY_SNAPSHOT).is_some() {
+        std::fs::write(POLICY_SNAPSHOT, &now).expect("write the snapshot");
+        return;
+    }
+    let was = std::fs::read_to_string(POLICY_SNAPSHOT).expect("read the snapshot").replace("\r\n", "\n");
+    let (a, b): (Vec<&str>, Vec<&str>) = (was.lines().collect(), now.lines().collect());
+    let first = (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i));
+    assert!(
+        first.is_none(),
+        "how the write routes are recorded differs from {POLICY_SNAPSHOT}, first at line {}\n  snapshot: {}\n  code:     {}\nIf the change is meant, rewrite the snapshot and commit it:\n  {UPDATE_POLICY_SNAPSHOT}=1 cargo test -p agentmux-srv every_write_route_is_recorded_as_the_snapshot_says",
+        first.unwrap_or(0) + 1,
+        first.and_then(|i| a.get(i)).unwrap_or(&"<end>"),
+        first.and_then(|i| b.get(i)).unwrap_or(&"<end>"),
+    );
+}
+
 /// One entry per line, in byte order: two changes to a list meet only when they add the same route.
 #[test]
 fn each_list_is_in_order() {
