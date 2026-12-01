@@ -302,12 +302,26 @@ export async function connect(port, home, workDir) {
             }
         },
 
+        /**
+         * The panes already open in the active tab (an earlier lab start on this home opened and filled them) taken as the
+         * lab's agents, instead of opening new ones: how many. Their transcripts are in the home, so the fill is not done again.
+         */
+        async adoptPanes(prefix) {
+            const tabId = await activeTab();
+            const blocks = (await ev(`[...document.querySelectorAll('[data-role="pane"][data-blockid]')].map((e) => e.getAttribute("data-blockid"))`)) ?? [];
+            for (const blockId of blocks) agents.push({ name: `${prefix}-${agents.length + 1}`, id: null, blockId, tabId });
+            return blocks.length;
+        },
         /** `n` scripted Claude agents, opened in the active tab. */
         async addAgents(n, prefix) {
             const tabId = await activeTab();
             for (let i = 0; i < n; i++) {
                 const name = `${prefix}-${agents.length + 1}`;
-                const def = await rpc("createagent", { name, provider: "claude", working_directory: workDir });
+                // A folder of its own: agents sharing one folder share its .mcp.json and its write lock, and every spawn
+                // rewrites and locks them in turn (a real agent has its own folder).
+                const agentDir = join(workDir, name);
+                mkdirSync(agentDir, { recursive: true });
+                const def = await rpc("createagent", { name, provider: "claude", working_directory: agentDir });
                 const id = def?.id ?? def?.agent?.id;
                 if (!id) throw new Error("createagent returned " + JSON.stringify(def));
                 await ev(`RpcApi.LinkAgentIdentityCommand(TabRpcClient, { agent_id: ${JSON.stringify(id)}, account_id: ${JSON.stringify(DEMO.id)}, provider: "claude" })`);

@@ -243,6 +243,8 @@ async function lineCount(d, blockId) {
   return Number(r?.count ?? 0);
 }
 
+const SETTLE_POLL_MS = 2000;
+const SETTLE_POLLS = 3;
 export async function fillTranscripts(d, lines) {
   for (let round = 1; round <= 40; round++) {
     const counts = await Promise.all(d.agents.map((a) => lineCount(d, a.blockId)));
@@ -250,8 +252,10 @@ export async function fillTranscripts(d, lines) {
     if (Math.min(...counts) >= lines) return counts;
     await d.send(d.agents.map((a) => a.blockId), { staggerMs: 300 });
     let last = counts.join();
-    for (let still = 0; still < 4; ) {
-      await sleep(5000);
+    // Settled when the counts have not moved for SETTLE_POLLS polls: a scripted turn writes steadily (a tool takes 2.5 s at most), and
+    // 4 polls of 5 s made every one of the 40 rounds wait 20 s after the turn ended.
+    for (let still = 0; still < SETTLE_POLLS; ) {
+      await sleep(SETTLE_POLL_MS);
       const now = (await Promise.all(d.agents.map((a) => lineCount(d, a.blockId)))).join();
       still = now === last ? still + 1 : 0;
       last = now;
