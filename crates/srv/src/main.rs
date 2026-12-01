@@ -203,7 +203,7 @@ async fn app_main() {
     // `agentmux stop` has no signal to send on Windows: it asks over the signed channel, which ends the server by this token.
     server::local_session_routes::set_shutdown(stdin_token.clone());
 
-    bootstrap::spawn_serving_loops(&state, headless, &stdin_token);
+    bootstrap::spawn_serving_loops(&state, &stdin_token);
 
     bootstrap::serve_until_shutdown(net.web_listener, net.ws_listener, router, &stdin_token).await;
 
