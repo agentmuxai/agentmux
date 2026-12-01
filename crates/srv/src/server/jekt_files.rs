@@ -333,7 +333,7 @@ pub(crate) fn derives_on_receipt(req: &InjectionRequest) -> bool {
         && req.wan_verified == Some(true)
         && req.wan_instance.as_ref().is_some_and(|i| i.status == WanInstanceStatus::Approved);
     matches!(
-        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned),
+        crate::backend::reactive::sanitize::jekt_trust(tier, req.sig_verified, req.lan_verified, req.channel_verified, wan_pinned.then_some(true)),
         OriginTrust::HostVerified | OriginTrust::ChannelVerified | OriginTrust::LanVerified | OriginTrust::WanVerified
     )
 }
