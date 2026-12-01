@@ -71,6 +71,9 @@ pub struct Source {
 /// What the answer is held against.
 pub struct Context<'a> {
     pub files: &'a [MemoryFile],
+    /// Names of files that exist but were not in the prompt (the input cap left them out). They can be neither read
+    /// from nor written to, and a new file may not take their name.
+    pub omitted: &'a [String],
     pub sources: &'a [Source],
     /// Files the pass may not touch (a system-tier Global Memory entry).
     pub protected: &'a [String],
@@ -275,6 +278,9 @@ fn check_one(w: &Wanted, ctx: &Context, touched: &[String]) -> Result<DreamOp, S
     }
     if let Some(p) = names.iter().find(|n| ctx.protected.contains(n)) {
         return Err(format!("{p} is protected"));
+    }
+    if let Some(o) = names.iter().find(|n| ctx.omitted.contains(n)) {
+        return Err(format!("{o} exists but was not read"));
     }
     if let Some(t) = names.iter().find(|n| touched.contains(n)) {
         return Err(format!("{t} is already touched by another operation"));

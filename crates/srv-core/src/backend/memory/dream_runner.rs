@@ -176,8 +176,11 @@ where
         }
     };
 
+    let omitted: Vec<String> =
+        pass.files.iter().filter(|f| !built.included.iter().any(|i| i.name == f.name)).map(|f| f.name.clone()).collect();
     let ctx = Context {
         files: &built.included,
+        omitted: &omitted,
         sources: &built.sources,
         protected: pass.protected,
         max_file_bytes: pass.max_file_bytes,

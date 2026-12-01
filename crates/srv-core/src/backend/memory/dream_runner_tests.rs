@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::backend::memory::dream_prompt::Input;
 use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -264,4 +265,46 @@ async fn a_store_error_after_the_call_does_not_leave_the_dream_running() {
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!(d.state, state::FAILED);
     assert!(d.error.contains("could not be written"), "{}", d.error);
+}
+
+/// Files where `notes.md` is too big for a cap that fits the rest, and that cap.
+fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
+    let mut fs = files();
+    fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
+    let small = dream_prompt::build(
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[] },
+        &Caps::default(),
+    )
+    .unwrap();
+    (fs, Caps { max_input_tokens: small.input_tokens + 100, ..Caps::default() })
+}
+
+#[tokio::test]
+async fn an_add_onto_a_file_the_cap_left_out_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let (fs, caps) = with_an_omitted_file();
+    let mut p = pass("d1", &fs, &[], &[]);
+    p.caps = caps;
+    let ops = json!([{ "op": "add", "file": "notes.md", "new_text": "new text\n", "reason": "r",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("file omitted: notes.md") && d.caps_hit.contains("exists but was not read"), "{}", d.caps_hit);
+}
+
+#[tokio::test]
+async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let (fs, caps) = with_an_omitted_file();
+    let mut p = pass("d1", &fs, &[], &[]);
+    p.caps = caps;
+    let ops = json!([{ "op": "merge", "file": "tests.md", "merged_from": ["notes.md"], "new_text": "merged\n", "reason": "r",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
 }
