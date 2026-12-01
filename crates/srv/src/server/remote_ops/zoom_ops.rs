@@ -7,7 +7,7 @@
 //! counts, so every rule a local call meets is met here too.
 //!
 //! The caller has no pane here, so there is no "own tab": a `get` answers for the window the person used last and the tab
-//! it is showing, and names both. Every other call must carry that `window` and `tab`; one that does not is refused, and
+//! it is showing, and names both (`window.id`, `tab.id`). Every other call must carry that `window` and `tab`; one that does not is refused, and
 //! so is one whose tab is no longer showing, so a write never lands on whatever the person has moved to since.
 
 use axum::response::Response;
@@ -32,8 +32,19 @@ struct Showing {
 fn showing(state: &AppState) -> Result<Showing, RemoteRefusal> {
     let store = &state.mstore;
     let failed = |e: String| RemoteRefusal::failed(format!("zoom: {e}"));
-    let windows = store.get_all::<Window>().map_err(|e| failed(e.to_string()))?;
-    let win = windows.into_iter().filter(|w| !w.workspaceid.is_empty()).max_by_key(|w| w.lastfocusts).ok_or_else(|| RemoteRefusal::new("not_found", "no window is open on that machine"))?;
+    // The client keeps its windows with the one used last first (`wcore::focus_window` moves a focused window to the front).
+    let client = crate::backend::wcore::get_client(store).map_err(|e| failed(e.to_string()))?;
+    let mut win = None;
+    for id in &client.windowids {
+        match store.get::<Window>(id).map_err(|e| failed(e.to_string()))? {
+            Some(w) if !w.workspaceid.is_empty() => {
+                win = Some(w);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let win = win.ok_or_else(|| RemoteRefusal::new("not_found", "no window is open on that machine"))?;
     let ws = store.get::<Workspace>(&win.workspaceid).map_err(|e| failed(e.to_string()))?.ok_or_else(|| RemoteRefusal::new("not_found", "that window has no workspace"))?;
     let tab = store.get::<Tab>(&ws.activetabid).map_err(|e| failed(e.to_string()))?.ok_or_else(|| RemoteRefusal::new("not_found", "that window shows no tab"))?;
     let pane = tab.blockids.first().cloned().ok_or_else(|| RemoteRefusal::new("not_found", "the tab on show has no pane to zoom"))?;
@@ -80,11 +91,22 @@ async fn run(state: &AppState, caller: &RemoteCaller, action: &str, params: Valu
     let scope = Scope { own_id: &now.pane, own_tab: &now.tab, agent: actor.clone(), rate_key: &actor, per_minute: REMOTE_WRITES_PER_MINUTE, remote: true };
     let mut answer = value_of(run_in_tab(state, &scope, action, &body_of(&params)).await).await?;
     if action == "get" {
-        if let Some(a) = answer.as_object_mut() {
-            a.insert("window".into(), json!(now.window));
-        }
+        name_window(&mut answer, &now.window);
     }
     Ok(answer)
+}
+
+/// Adds the window's id to a `get` answer. The window's own zoom (`window.chrome`) stays; the id goes beside it, as the
+/// tab's is on `tab`.
+fn name_window(answer: &mut Value, id: &str) {
+    let Some(a) = answer.as_object_mut() else { return };
+    let w = a.entry("window").or_insert_with(|| json!({}));
+    match w.as_object_mut() {
+        Some(m) => {
+            m.insert("id".into(), json!(id));
+        }
+        None => *w = json!({ "id": id }),
+    }
 }
 
 pub(super) async fn get(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
@@ -148,6 +170,16 @@ mod tests {
             let o = super::super::lookup(op).unwrap_or_else(|| panic!("{op} is not an operation"));
             assert_eq!((o.changes_state, o.needs_approved_install), (changes, true), "{op}");
         }
+    }
+
+    #[test]
+    fn a_get_names_the_window_beside_its_zoom_not_in_place_of_it() {
+        let mut a = json!({ "ok": true, "window": { "chrome": { "value": 1.2 } }, "tab": { "id": "t1" } });
+        name_window(&mut a, "w1");
+        assert_eq!(a["window"], json!({ "id": "w1", "chrome": { "value": 1.2 } }));
+        let mut b = json!({ "ok": true, "panes": [] });
+        name_window(&mut b, "w1");
+        assert_eq!(b["window"], json!({ "id": "w1" }));
     }
 
     #[test]

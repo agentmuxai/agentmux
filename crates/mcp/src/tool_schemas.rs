@@ -764,7 +764,7 @@ pub(crate) const ZOOM_TOOL: &str = r#"{
       "axis":   { "type": "string", "enum": ["x", "y", "both"], "description": "fit, check: which overflow counts (default x, sideways; y adds rows below the bottom of a scroller)" },
       "apply":  { "type": "boolean", "description": "fit: false only measures (default true)" },
       "host":   { "type": "string", "description": "Another machine, by the name Agents list shows (name[/channel[/install]]); omitted: this instance" },
-      "window": { "type": "string", "description": "With host, on every call but get: the window a get of that machine named" },
+      "window": { "type": "string", "description": "With host, on every call but get: the window id a get of that machine named (its window.id)" },
       "tab":    { "type": "string", "description": "With host, on every call but get: the tab id a get of that machine named (its tab.id)" },
       "reason": { "type": "string", "description": "With host: why, shown to the person there" }
     },
