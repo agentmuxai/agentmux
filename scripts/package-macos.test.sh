@@ -136,6 +136,14 @@ else
     bad "the app holds one CEF helper app" "the helper list changed, or the host no longer points CEF at AgentMux Helper.app"
 fi
 
+# The guard looks at the framework's public Libraries path, which a flat framework (cef-dll-sys cache, no Versions/) and a
+# versioned one (Libraries -> Versions/Current/Libraries) both have; Versions/A/Libraries would abort a flat one.
+if grep -q 'Chromium Embedded Framework.framework/Libraries/\$(basename' "$SCRIPT" && ! grep -q 'Versions/A/Libraries/\$(basename' "$SCRIPT"; then
+    ok "the GL-lib guard checks the framework's public Libraries path"
+else
+    bad "the GL-lib guard checks the framework's public Libraries path" "a flat framework would abort the build"
+fi
+
 # srv signs as the fixed identifier ai.agentmux.srv, whatever the version. srv is the only
 # process that reads the Keychain, and a Keychain item trusts an app by its designated
 # requirement, which includes the identifier: with the version in it, "Always Allow" never

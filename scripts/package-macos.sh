@@ -387,7 +387,7 @@ cp -R dist/schema "$APP/Contents/Resources/schema"
 ln -s "../Resources/schema" "$APP/Contents/MacOS/schema"
 
 # GL libs (libvk_swiftshader, libvulkan, libcef_sandbox): the CEF framework carries its own copies in
-# Versions/A/Libraries, and that is where Chromium loads them from, with hardware GL and with the software fallback
+# Libraries (Versions/A/Libraries in a versioned framework; a flat cef-dll-sys one has no Versions/), and that is where Chromium loads them from, with hardware GL and with the software fallback
 # alike (measured on a packaged build: lsof on the GPU process names only the framework's copy, and the same run with
 # the copies next to the host exe and in the two GL helpers removed starts the GPU process, the renderers and a second
 # pane, with Metal and with --disable-gpu). Copies in Contents/MacOS and in the helper apps were never loaded and cost
@@ -395,7 +395,7 @@ ln -s "../Resources/schema" "$APP/Contents/MacOS/schema"
 # would otherwise be dropped without a word.
 shopt -s nullglob
 for f in dist/cef/*.dylib; do
-    [ -f "dist/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/$(basename "$f")" ] \
+    [ -f "dist/Frameworks/Chromium Embedded Framework.framework/Libraries/$(basename "$f")" ] \
         || { echo "ERROR: $(basename "$f") is in dist/cef but not in the CEF framework's Libraries; the app would lose it" >&2; exit 1; }
 done
 shopt -u nullglob
