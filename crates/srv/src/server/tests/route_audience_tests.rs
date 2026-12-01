@@ -1,17 +1,28 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The route audience table against the routes the main router serves. These tests read the server's own route
-//! table, so they live in the server layer; the audiences and their other tests stay in `backend/route_audience.rs`.
+//! Who each route of the main router is for. These tests read the server's own route table, so they live in the
+//! server layer; the exceptions and their other tests stay in `backend/route_audience.rs`.
 
 use std::collections::BTreeSet;
 
 use crate::backend::audience::Audience;
-use crate::backend::route_audience::*;
+use crate::backend::route_audience::{self, Match, EXCEPTIONS};
+use crate::server::route_table::serves;
 
 /// The path of every route the main router serves, as declared.
 fn served_paths() -> Vec<&'static str> {
     crate::server::route_table::declared().map(|route| route.path).collect()
+}
+
+/// Who `path` is for, as the container listener asks.
+fn audience_of(path: &str) -> Option<Audience> {
+    route_audience::audience_of(path, serves)
+}
+
+/// What a container agent that calls `path` is told, `None` when it is let in.
+fn refusal(path: &str) -> Option<&'static str> {
+    route_audience::refusal(path, serves)
 }
 
 /// A route as a request would carry it: `:name` and `*name` filled in.
@@ -23,19 +34,11 @@ fn sample(route: &str) -> String {
 /// discovery file, the WebSocket, srv's own signing.
 const ELSEWHERE: [&str; 5] = ["/agentmux/jobs/stop-run", "/.well-known/", "/agentmux/viewer/", "/ws", "/agentmux/agents/self/keys"];
 
-#[test]
-fn every_registered_route_has_an_audience() {
-    let routes = served_paths();
-    assert!(routes.len() > 200, "the table has {} routes", routes.len());
-    let unclaimed: Vec<_> = routes.iter().filter(|p| audience_of(&sample(p)).is_none()).collect();
-    assert!(unclaimed.is_empty(), "routes with no audience in backend/route_audience.rs (add an entry; Everyone is the normal answer): {unclaimed:?}");
-}
-
 /// An entry that names a route srv does not have is a typo, or stale.
 #[test]
 fn every_entry_names_a_route_srv_serves() {
     let registered = served_paths();
-    for (m, _) in ROUTES {
+    for (m, _) in EXCEPTIONS {
         let named = match m {
             Match::Exact(p) | Match::Prefix(p) => {
                 registered.iter().any(|r| r.starts_with(p)) || ELSEWHERE.contains(p)
@@ -46,73 +49,55 @@ fn every_entry_names_a_route_srv_serves() {
     }
 }
 
-/// The refusals before this change, entry for entry. The audiences must produce exactly this set
-/// and these messages: moving a route in either direction is a separate, reviewed change.
-fn todays_refused() -> Vec<(Match, &'static str)> {
-    vec![
-        (Match::Prefix("/api/v1/shell/"), HOST_COMMANDS),
-        (Match::Prefix("/api/v1/ptyshell/"), HOST_COMMANDS),
-        (Match::Prefix("/api/v1/conn/"), HOST_COMMANDS),
-        (Match::Exact("/api/v1/askpass"), HOST_COMMANDS),
-        (Match::Prefix("/api/v1/agent/desktop/"), DESKTOP),
-        (Match::Prefix("/api/v1/host/"), APP_ONLY),
-        (Match::Prefix("/agentmux/reactive/poller/"), APP_ONLY),
-        (Match::Exact("/agentmux/reactive/unregister"), APP_ONLY),
-        (Match::Exact("/agentmux/reactive/ensure-signing-key"), APP_ONLY),
-        (Match::Exact("/agentmux/reactive/agents"), APP_ONLY),
-        (Match::Exact("/agentmux/reactive/audit"), APP_ONLY),
-        (Match::Exact("/agentmux/audit/own"), APP_ONLY),
-        (Match::Exact("/agentmux/agent/holding"), APP_ONLY),
-        (Match::Exact("/agentmux/diag/sagas"), APP_ONLY),
-        (Match::Prefix("/api/messaging/"), APP_ONLY),
-        (Match::Exact("/api/post-chat-message"), APP_ONLY),
-        (Match::Prefix("/webhook/"), APP_ONLY),
-        (Match::Exact("/agentmux/service"), GATEWAY),
-        (Match::Exact("/ws"), GATEWAY),
-        (Match::Exact("/agentmux/streamed-browser"), STREAMED_BROWSER),
-        (Match::Exact("/agentmux/wps/publish"), GATEWAY),
-        (Match::Exact("/agentmux/stream-local-file"), HOST_FILES),
-        (Match::Exact("/agentmux/file"), HOST_FILES),
-        (Match::Exact("/agentmux/file-icon"), HOST_FILES),
-        (Match::Exact("/api/v1/agent/globalmemory/write"), GLOBAL_MEMORY),
-        (Match::Exact("/api/v1/agent/globalmemory/remove"), GLOBAL_MEMORY),
-        (Match::Exact("/api/v1/agent/globalmemory/revert"), GLOBAL_MEMORY),
-        (Match::Exact("/api/v1/agent/globalmemory/reach"), GLOBAL_MEMORY),
-        (Match::Exact("/api/v1/agent/self/upgrade"), UPGRADE),
-        (Match::Exact("/agentmux/agents/self/keys"), "srv signs for a container agent, which holds no key to fetch."),
-        (Match::Exact("/api/v1/agent/self/mcp-beat"), "health beats belong to persistent controllers; a container's turns are per-exec."),
-        (Match::Exact("/agentmux/reactive/register"), SRV_DOES_IT),
-        (Match::Exact("/agentmux/jobs/stop-run"), INSTANCE_ONLY),
-        (Match::Route("/agentmux/hook/:job"), LOCAL_SCRIPTS),
-        (Match::Prefix("/agentmux/viewer/"), INSTANCE_ONLY),
-        (Match::Prefix("/.well-known/"), INSTANCE_ONLY),
-    ]
-}
-
-fn todays_refusal(path: &str) -> Option<&'static str> {
-    todays_refused().into_iter().find(|(m, _)| m.matches(path)).map(|(_, why)| why)
-}
-
+/// The operator's rule: the tools a native agent has are open to a container agent.
 #[test]
-fn the_refused_set_is_the_one_before_audiences() {
-    // Every route srv registers, and the paths the refusals name, answer as they did.
-    let mut paths: Vec<String> = served_paths().into_iter().map(sample).collect();
-    for (m, _) in todays_refused() {
-        match m {
-            Match::Exact(p) => paths.push(p.to_string()),
-            Match::Prefix(p) => {
-                paths.push(p.to_string());
-                paths.push(format!("{p}more"));
-            }
-            Match::Route(_) => {}
-        }
+fn what_a_native_agent_can_do_beyond_the_host_is_open() {
+    for open in [
+        "/api/v1/work-facts/who",
+        "/api/v1/coord/posts",
+        "/api/v1/vault",
+        "/api/v1/vault/check",
+        "/api/v1/vault/generate",
+        "/api/v1/vault/history",
+        "/api/v1/vault/import",
+        "/api/v1/vault/import_batch",
+        "/api/v1/vault/share",
+        "/api/v1/vault/show",
+        "/api/v1/vault/update",
+        "/api/v1/vault/verify",
+        "/api/v1/vault/health",
+        "/api/v1/vault/request",
+        "/api/v1/ui/browser/open",
+        "/api/v1/ui/browser/snapshot",
+        "/api/v1/ui/browser/find",
+        "/api/v1/ui/browser/locate",
+        "/api/v1/ui/browser/act",
+        "/api/v1/ui/browser/navigate",
+        "/api/v1/ui/browser/eval",
+        "/api/v1/ui/browser/vault_fill",
+        "/api/v1/ui/browser/signin",
+        "/api/v1/ui/browser/generate_password",
+        "/api/v1/ui/screenshot",
+        "/api/v1/ui/record",
+        "/api/v1/ui/query",
+        "/api/v1/ui/click",
+        "/api/v1/ui/shortcuts/list",
+        "/api/v1/agent/dev_server/register",
+        "/api/v1/widgets/install",
+        "/agentmux/work",
+        "/agentmux/cron",
+        "/agentmux/reactive/inject",
+        "/api/v1/agent/memory/write",
+        "/api/v1/agent/spawn",
+        "/api/v1/agent/create",
+        "/api/v1/agent/open",
+        "/api/v1/agent/tool-chunk",
+        "/api/v1/agent/compaction-started",
+        "/health",
+        "/",
+    ] {
+        assert_eq!(refusal(open), None, "{open} should be open to containers");
     }
-    for path in paths {
-        assert_eq!(refusal(&path), todays_refusal(&path), "{path}");
-    }
-    // Entry for entry: the same number of refusals, none added, none dropped.
-    let refused_now = ROUTES.iter().filter(|(_, a)| !matches!(a, Audience::Everyone)).count();
-    assert_eq!(refused_now, todays_refused().len());
 }
 
 /// A container agent is told why it cannot open a streamed pane and what to use instead.
@@ -157,10 +142,10 @@ const PROBES: [&str; 25] = [
 
 /// One line per path: the path, who it is for, and what a container agent that calls it is told.
 /// The paths are every route the main router serves (`:name` and `*name` filled in), every path and prefix
-/// a refusal names, and [`PROBES`].
+/// an exception names, and [`PROBES`].
 fn rendered_audiences() -> String {
     let mut paths: BTreeSet<String> = served_paths().into_iter().map(sample).collect();
-    for (m, _) in todays_refused() {
+    for (m, _) in EXCEPTIONS {
         match m {
             Match::Exact(p) => paths.extend([p.to_string()]),
             Match::Prefix(p) => paths.extend([p.to_string(), format!("{p}more")]),

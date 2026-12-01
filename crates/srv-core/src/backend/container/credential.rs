@@ -89,12 +89,12 @@ pub fn revoke_block(block_id: &str) {
     crate::backend::transcript::withhold::release(&withhold_owner(block_id));
 }
 
-/// Whether a container agent may call `path`. A route is open to it unless its audience
+/// Whether a container agent may call `path`. A route srv serves (`served`) is open to it unless its audience
 /// ([`crate::backend::route_audience`]) refuses it, with a reason each: commands on the host, the host's
-/// files outside its mounts, the app's own plumbing. A route with no audience is refused too (the build
-/// fails on one). Matched on the raw path, exactly as the router matches it.
-pub fn container_route_allowed(path: &str) -> bool {
-    crate::backend::container::routes::refusal(path).is_none()
+/// files outside its mounts, the app's own plumbing. A path under srv's route namespaces that is neither served
+/// nor named there is refused too. Matched on the raw path, exactly as the router matches it.
+pub fn container_route_allowed(path: &str, served: crate::backend::route_audience::Served) -> bool {
+    crate::backend::container::routes::refusal(path, served).is_none()
 }
 
 /// The routes a container token has always been accepted on. They work for a grant that carries no
@@ -286,7 +286,7 @@ mod tests {
             "/api/v1/pane/open",
             "/api/v1/widgets/install",
         ] {
-            assert!(container_route_allowed(ok), "{ok} should be allowed");
+            assert!(container_route_allowed(ok, |_| true), "{ok} should be allowed");
         }
         for denied in [
             "/api/v1/shell/create",
@@ -304,7 +304,7 @@ mod tests {
             "/agentmux/agents/self/keys",
             "/api/v1/agent/self/mcp-beat",
         ] {
-            assert!(!container_route_allowed(denied), "{denied} should be refused");
+            assert!(!container_route_allowed(denied, |_| true), "{denied} should be refused");
         }
     }
 
