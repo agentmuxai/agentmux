@@ -11,7 +11,8 @@ import { windowResizing } from "@/app/platform/window-resize";
 import { rowEnd } from "@/app/element/ui/CardGrid";
 import { getOpenBlockIdsForDefinition } from "@/app/store/agent-pane-state-store";
 import { hasProcess } from "@/app/store/agent-runtime";
-import { pushNotification } from "@/app/store/global";
+import { lanInstancesAtom, pushNotification } from "@/app/store/global";
+import { getHostName } from "@/app/store/misc-utils";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ObjectService } from "@/app/store/services";
@@ -24,6 +25,7 @@ import { markOpenHerePane, unmarkOpenHerePane } from "../failure/open-here-mark"
 import { requestShutdown } from "../shutdown/shut-down-agent";
 import { createEnvDraft, type EnvDraft } from "./AgentEnvPanel";
 import { columnsForWidth, gridMetrics, type GridMetrics } from "./my-agents-grid-columns";
+import { computerChoices } from "./my-agents-move";
 import { createSeatForm, type SeatForm } from "./AgentSeatPanel";
 import type { MyAgentsListProps } from "./MyAgentsList";
 import type { MyAgentsData } from "./my-agents-list-data";
@@ -33,7 +35,7 @@ type ForkState =
     // name input expanded; `edited`: the user changed the suggested name, so a click outside no longer dismisses it
     | { kind: "naming"; label: string; loading: boolean; error: string | null; edited?: boolean };
 
-export type SubView = "seat" | "bundles" | "env" | "spend" | "delete";
+export type SubView = "seat" | "bundles" | "env" | "spend" | "move" | "delete";
 
 export interface RenameState {
     label: string;
@@ -502,6 +504,14 @@ function rowActions(s: RowPanelsState, row: RecentSessionRow, withDuplicate: boo
             onSelect: () => openSubView(s, row, "spend"),
         },
     ];
+    // Move it to another computer, or, once it went, bring it back: offered when there is a computer to move to or a mark to clear.
+    if (row.handover || computerChoices(lanInstancesAtom(), getHostName()).length > 0)
+        actions.push({
+            label: t(row.handover ? "agentMove.bringBackAction" : "agentMove.action"),
+            icon: row.handover ? "rotate-left" : "arrow-right-arrow-left",
+            testId: "agent-my-agents-move",
+            onSelect: () => openSubView(s, row, "move"),
+        });
     const blockId = shutdownBlock(s, row);
     if (blockId)
         actions.push({

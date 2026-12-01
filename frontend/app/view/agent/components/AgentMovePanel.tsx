@@ -1,0 +1,249 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * AgentMovePanel: the "Move to computer…" view of My Agents' row panel (docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md
+ * §6). Two cases of one panel. An agent that is here: the computers on the LAN to choose from, and one button that asks the person at
+ * that computer to allow it (the call waits for their answer, then carries the agent). An agent that was handed over or moved: where it
+ * went, and the button that brings it back, which for an agent that may be running elsewhere says so in the button.
+ * The calls are the window's own (`agent.move-to-computer`, `agent.bring-back`): the person names the agent, srv acts through its leader.
+ */
+
+import { createSignal, For, Match, Show, Switch, type JSX } from "solid-js";
+
+import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { lanInstancesAtom, pushNotification } from "@/app/store/global";
+import { getHostName } from "@/app/store/misc-utils";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
+import { bringBackKind, broughtBackLine, computerChoices, movedLine, type ComputerChoice } from "./my-agents-move";
+import "./AgentPrimitiveModal.scss";
+
+/** The person at the other computer has five minutes to decide, then the agent is carried: wait for the whole of it. */
+const MOVE_TIMEOUT_MS = 15 * 60 * 1000;
+const BRING_BACK_TIMEOUT_MS = 2 * 60 * 1000;
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function tell(title: string, message: string, type: "error" | "info", agent: string): void {
+    pushNotification({
+        icon: type === "error" ? "fa-triangle-exclamation" : "fa-circle-check",
+        title,
+        message,
+        timestamp: new Date().toISOString(),
+        type,
+        expiration: Date.now() + 10_000,
+        debug: { agentName: agent, code: "agent-move", detail: { message } },
+    });
+}
+
+/** The panel's state: which computer is chosen, whether a call is out, and what it came to. */
+function createMove(props: AgentMovePanelProps) {
+    const [chosen, setChosen] = createSignal<string | null>(null);
+    const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal<string | null>(null);
+    const [done, setDone] = createSignal<string | null>(null);
+
+    const choices = (): ComputerChoice[] => computerChoices(lanInstancesAtom(), getHostName());
+    const choice = (): ComputerChoice | undefined => choices().find((c) => c.host === chosen());
+
+    const run = async (call: () => Promise<string>, failed: string): Promise<void> => {
+        setBusy(true);
+        setError(null);
+        setDone(null);
+        try {
+            const line = await call();
+            setDone(line);
+            tell(props.agentName, line, "info", props.agentName);
+        } catch (e) {
+            setError(errorText(e));
+            tell(failed, errorText(e), "error", props.agentName);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const move = (): Promise<void> => {
+        const to = choice();
+        if (!to) return Promise.resolve();
+        return run(async () => {
+            const r = await RpcApi.AgentMoveToComputerCommand(TabRpcClient, { agent: props.agentId, host: to.host }, { timeout: MOVE_TIMEOUT_MS });
+            return movedLine(r.answer, to.label);
+        }, t("agentMove.failed", { name: props.agentName }));
+    };
+    const bringBack = (force: boolean): Promise<void> =>
+        run(async () => {
+            const r = await RpcApi.AgentBringBackCommand(TabRpcClient, { agent: props.agentId, force }, { timeout: BRING_BACK_TIMEOUT_MS });
+            return broughtBackLine(r.answer);
+        }, t("agentMove.bringBackFailed", { name: props.agentName }));
+    return { chosen, setChosen, choices, choice, busy, error, done, move, bringBack };
+}
+type Move = ReturnType<typeof createMove>;
+
+/** The computers to choose from, and what the choice does. */
+function ChooseComputer(props: { m: Move; agentName: string }): JSX.Element {
+    const { m } = props;
+    return (
+        <>
+            <p class="agent-primitive-modal-global-note">{t("agentMove.intro", { name: props.agentName })}</p>
+            <Show
+                when={m.choices().length > 0}
+                fallback={
+                    <p class="agent-primitive-modal-global-note" data-testid="agent-move-none">
+                        {t("agentMove.noComputers")}
+                    </p>
+                }
+            >
+                <div class="agent-row-panel-actions" role="group" aria-label={t("agentMove.computers")} data-testid="agent-move-computers">
+                    <For each={m.choices()}>
+                        {(c) => (
+                            <Button
+                                icon="desktop"
+                                tone={m.chosen() === c.host ? "accent" : undefined}
+                                aria-pressed={m.chosen() === c.host}
+                                title={c.os || undefined}
+                                disabled={m.busy()}
+                                data-testid="agent-move-computer"
+                                onClick={() => m.setChosen(c.host)}
+                            >
+                                {c.label}
+                            </Button>
+                        )}
+                    </For>
+                </div>
+            </Show>
+            <Show when={m.choice()}>
+                {(c) => (
+                    <p class="agent-primitive-modal-global-note" data-testid="agent-move-consent-note">
+                        {t("agentMove.asks", { computer: c().label })}
+                    </p>
+                )}
+            </Show>
+        </>
+    );
+}
+
+/** What a handed-over or moved agent is, and the way back. */
+function BringBack(props: { m: Move; agentName: string; handover: HandoverSummary }): JSX.Element {
+    const { m } = props;
+    const kind = () => bringBackKind(props.handover.state);
+    const computer = () => props.handover.to.trim() || t("agentCard.anotherComputer");
+    return (
+        <>
+            <p class="agent-primitive-modal-global-note" data-testid="agent-move-bring-back-note">
+                {kind() === "moved"
+                    ? t("agentMove.movedNote", { name: props.agentName, computer: computer() })
+                    : t("agentMove.handedOverNote", { name: props.agentName })}
+            </p>
+            <Show when={kind() === "moved"}>
+                <p class="agent-primitive-modal-global-note">{t("agentMove.forceNote", { computer: computer() })}</p>
+            </Show>
+            <Show when={kind() === "handed_over" && m.error()}>
+                <p class="agent-primitive-modal-global-note" data-testid="agent-move-force-note">
+                    {t("agentMove.forceNoteHandedOver")}
+                </p>
+            </Show>
+        </>
+    );
+}
+
+export interface AgentMovePanelProps {
+    agentId: string;
+    agentName: string;
+    /** The agent's hand-over mark, when it has one: the panel then brings it back instead of moving it. */
+    handover?: HandoverSummary | null;
+    onClose: () => void;
+}
+
+export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
+    const m = createMove(props);
+    return (
+        <div class="agent-primitive-modal-detail agent-move-panel" data-testid="agent-move-panel" data-operator-only="">
+            <div class="agent-primitive-modal-readonly">
+                <Show when={!m.done()}>
+                    <Show
+                        when={props.handover}
+                        fallback={<ChooseComputer m={m} agentName={props.agentName} />}
+                    >
+                        {(h) => <BringBack m={m} agentName={props.agentName} handover={h()} />}
+                    </Show>
+                </Show>
+                <Show when={m.busy()}>
+                    <p class="agent-primitive-modal-global-note" role="status" data-testid="agent-move-busy">
+                        {props.handover ? t("agentMove.bringingBack") : t("agentMove.waiting", { computer: m.choice()?.label ?? "" })}
+                    </p>
+                </Show>
+                <Show when={m.error()}>
+                    <div class="agent-primitive-modal-error" role="alert" data-testid="agent-move-error">
+                        {m.error()}
+                    </div>
+                </Show>
+                <Show when={m.done()}>
+                    <p class="agent-primitive-modal-global-note" role="status" data-testid="agent-move-done">
+                        {m.done()}
+                    </p>
+                </Show>
+                <div class="agent-primitive-modal-actions">
+                    <Button disabled={m.busy()} onClick={props.onClose} data-testid="agent-move-close">
+                        {t("agentMove.close")}
+                    </Button>
+                    <Show when={!m.done()}>
+                        <Switch>
+                            <Match when={props.handover?.state === "moved"}>
+                                <Button
+                                    tone="danger"
+                                    icon="rotate-left"
+                                    busy={m.busy()}
+                                    disabled={m.busy()}
+                                    data-testid="agent-move-bring-back-force"
+                                    onClick={() => m.bringBack(true)}
+                                >
+                                    {t("agentMove.bringBackAnyway")}
+                                </Button>
+                            </Match>
+                            <Match when={props.handover}>
+                                <Show when={m.error()}>
+                                    <Button
+                                        tone="danger"
+                                        icon="rotate-left"
+                                        busy={m.busy()}
+                                        disabled={m.busy()}
+                                        data-testid="agent-move-bring-back-force"
+                                        onClick={() => m.bringBack(true)}
+                                    >
+                                        {t("agentMove.bringBackAnyway")}
+                                    </Button>
+                                </Show>
+                                <Button
+                                    tone="accent"
+                                    icon="rotate-left"
+                                    busy={m.busy()}
+                                    disabled={m.busy()}
+                                    data-testid="agent-move-bring-back"
+                                    onClick={() => m.bringBack(false)}
+                                >
+                                    {t("agentMove.bringBack")}
+                                </Button>
+                            </Match>
+                            <Match when={true}>
+                                <Button
+                                    tone="accent"
+                                    icon="arrow-right-arrow-left"
+                                    busy={m.busy()}
+                                    disabled={m.busy() || !m.choice()}
+                                    data-testid="agent-move-ask"
+                                    onClick={() => m.move()}
+                                >
+                                    {m.choice() ? t("agentMove.ask", { computer: m.choice()!.label }) : t("agentMove.chooseFirst")}
+                                </Button>
+                            </Match>
+                        </Switch>
+                    </Show>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+AgentMovePanel.displayName = "AgentMovePanel";
