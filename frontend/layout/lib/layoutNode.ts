@@ -164,6 +164,14 @@ export function findNode(node: LayoutNode, id: string): LayoutNode | undefined {
 }
 
 /**
+ * Whether `node` is the pane of `blockId`: its visible tab, or one of its other tabs (a stacked leaf holds
+ * every member in `blockStack`). The one reading of "this pane holds that block".
+ */
+export function holdsBlock(node: LayoutNode, blockId: string): boolean {
+    return node.data?.blockId === blockId || !!node.data?.blockStack?.includes(blockId);
+}
+
+/**
  * Finds the node with the given blockId by searching the tree.
  * This is useful for finding orphaned blocks that may not be in the leafs array.
  * @param node The node to start the search from.
@@ -172,9 +180,7 @@ export function findNode(node: LayoutNode, id: string): LayoutNode | undefined {
  */
 export function findNodeByBlockId(node: LayoutNode, blockId: string): LayoutNode | undefined {
     if (!node) return;
-    // In-pane tabs: `blockId` may be a dormant (non-active) member of a
-    // stacked leaf, not just its currently-active one.
-    if (node.data?.blockId === blockId || node.data?.blockStack?.includes(blockId)) return node;
+    if (holdsBlock(node, blockId)) return node;
     if (!node.children) return;
     for (const child of node.children) {
         const result = findNodeByBlockId(child, blockId);
