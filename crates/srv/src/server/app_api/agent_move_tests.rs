@@ -123,3 +123,21 @@ fn a_resumed_move_is_never_returned_on_a_refusal_and_asks_the_same_attempt_again
     assert!(src.contains(r#"Some("committed" | "committing")"#), "committing is recovered with the same attempt");
     assert!(src.contains("&& !resumed"), "a refusal returns the agent only on a first attempt");
 }
+
+#[test]
+fn a_first_move_is_refused_for_an_agent_that_is_already_handed_over() {
+    // A stopped move is continued with resume or returned with bring_back; a new move would be refused at the destination
+    // where the agent may already be placed, and would clear the mark.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains("this agent is already handed over"), "a handed-over agent is not moved again from scratch");
+    assert!(src.contains("A journal left behind by a move that was brought back"), "a stale archive is removed, not orphaned");
+}
+
+#[test]
+fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_back() {
+    let handover = include_str!("agent_handover.rs");
+    assert!(handover.contains("release_kept_move"), "bring_back asks the destination first");
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains("did not confirm the move ended"), "an unconfirmed end keeps the agent handed over");
+    assert!(src.contains("did not answer where the move stands; nothing was changed"), "a resume that cannot read the destination's state changes nothing");
+}

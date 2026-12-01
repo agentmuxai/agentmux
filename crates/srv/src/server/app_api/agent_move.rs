@@ -145,6 +145,36 @@ async fn run(state: &AppState, caller: Option<&Caller>, req: MoveRequest) -> Res
     }
 }
 
+/// Before `bring_back` clears the mark of an agent whose move stopped: the destination is asked to end that move, because it may
+/// have registered the agent with only its answer lost, and the agent would then live in both places. The agent comes back
+/// only when the destination says the move is ended (it holds nothing of it any more) or when `force` says it is not there; a
+/// destination that cannot be reached, or that already placed the agent, keeps it handed over. The kept archive is removed.
+pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &super::agent_handover::HandoverRequest) -> Result<(), Refusal> {
+    let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "bring_back")?;
+    if move_in_flight(&target.id) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
+    }
+    let Some(journal) = read_journal(&target.id) else { return Ok(()) };
+    let handed_over = super::agent_handover::current_mark(state, &target)?.is_some_and(|m| m.state == Handover::HANDED_OVER);
+    if handed_over && !req.force {
+        let operator = actor.slug().to_string();
+        let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
+        if ended.status != OpStatus::Done {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} was being moved to {} and that computer did not confirm the move ended (it may have placed the agent already, or could not be reached): Agents move with resume asks again; bring_back with force: true only if it is not there.",
+                    target.name, journal.host
+                ),
+            ));
+        }
+    }
+    // The archive holds the agent's memory and history: it does not stay in the folder it was written to.
+    let _ = std::fs::remove_file(&journal.file);
+    let _ = std::fs::remove_file(journal_path(&target.id));
+    Ok(())
+}
+
 fn internal(e: impl std::fmt::Display) -> Refusal {
     refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents move: {e}"))
 }
@@ -302,6 +332,70 @@ fn contents_of(body: &Value) -> Vec<String> {
     vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")]
 }
 
+/// What starting a move comes to: the agent was already placed there and the move is finished, or the move goes on with this journal
+/// (and whether it is a resumed one).
+enum Begun {
+    Finished(Value),
+    Go(Journal, bool),
+}
+
+/// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
+async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, operator: &str) -> Result<Begun, Refusal> {
+    // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
+    if req.resume {
+        let mark = super::agent_handover::current_mark(state, target)?;
+        let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
+        if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
+            return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
+        }
+        // The destination may have registered it already, with only the answer lost.
+        let there = send::call(state, operator, host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
+        // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
+        // be placed there already: the same attempt is asked to commit again, which recovers a commit that was cut short and
+        // answers the same again for one that was done.
+        // No answer is not "not there": the attempt stays as it was, so a later resume asks the destination again with it.
+        if matches!(there.status, OpStatus::Failed | OpStatus::Queued | OpStatus::PendingVeto) {
+            return Err(refuse(StatusCode::BAD_GATEWAY, format!("{host} did not answer where the move stands; nothing was changed: Agents move with resume asks again when it can be reached")));
+        }
+        let state_there = if there.status == OpStatus::Done { there.result["state"].as_str().map(str::to_string) } else { None };
+        if matches!(state_there.as_deref(), Some("committed" | "committing")) {
+            let again = done(host, "the commit", send::call(state, operator, host, "agent.move.commit", json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
+                refuse(e.status, format!("{} The agent stays handed over and stopped here: Agents move with resume asks again, and bring_back is refused while it may be live there.", e.message))
+            })?;
+            if again["status"].as_str() != Some("registered") {
+                return Err(refuse(StatusCode::BAD_GATEWAY, "the destination did not answer that the agent is registered; the agent stays handed over here: Agents move with resume asks again"));
+            }
+            return Ok(Begun::Finished(finish(state, target, host, &j).await?));
+        }
+        j.attempt += 1;
+        Ok(Begun::Go(j, true))
+    } else {
+        // A first move starts from an agent that is not handed over. One that is (an earlier move stopped, or an export kept
+        // it) may already be registered at the destination, so a new move would be refused there and clear the mark: it is
+        // continued with `resume`, or returned with `bring_back`, never started again.
+        if super::agent_handover::current_mark(state, target)?.is_some_and(|m| m.state == Handover::HANDED_OVER) {
+            return Err(refuse(StatusCode::CONFLICT, "this agent is already handed over (an earlier move stopped, or it was exported with a hand-over): Agents move with resume continues that move, Agents bring_back returns the agent here"));
+        }
+        // A journal left behind by a move that was brought back: its archive holds the agent's memory and history and is removed
+        // rather than orphaned by the new journal.
+        if let Some(old) = read_journal(&target.id) {
+            let _ = std::fs::remove_file(&old.file);
+            let _ = std::fs::remove_file(journal_path(&target.id));
+        }
+        let exported = super::agent_export::run_as(state, actor, super::agent_export::ExportRequest::for_move(&target.id, host)).await?;
+        let file = PathBuf::from(exported["path"].as_str().unwrap_or_default());
+        let journal = Journal {
+            move_id: uuid::Uuid::new_v4().simple().to_string(),
+            attempt: 1,
+            host: host.to_string(),
+            file,
+            manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
+            contents: contents_of(&exported),
+        };
+        Ok(Begun::Go(journal, false))
+    }
+}
+
 async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Result<Value, Refusal> {
     let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "move")?;
     if target.id == actor.uid() {
@@ -322,42 +416,9 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         }));
     }
 
-    // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
-    let (journal, resumed) = if req.resume {
-        let mark = super::agent_handover::current_mark(state, &target)?;
-        let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
-        if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(&host) || !j.file.is_file() {
-            return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
-        }
-        // The destination may have registered it already, with only the answer lost.
-        let there = send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
-        // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
-        // be placed there already: the same attempt is asked to commit again, which recovers a commit that was cut short and
-        // answers the same again for one that was done.
-        let state_there = if there.status == OpStatus::Done { there.result["state"].as_str().map(str::to_string) } else { None };
-        if matches!(state_there.as_deref(), Some("committed" | "committing")) {
-            let again = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
-                refuse(e.status, format!("{} The agent stays handed over and stopped here: Agents move with resume asks again, and bring_back is refused while it may be live there.", e.message))
-            })?;
-            if again["status"].as_str() != Some("registered") {
-                return Err(refuse(StatusCode::BAD_GATEWAY, "the destination did not answer that the agent is registered; the agent stays handed over here: Agents move with resume asks again"));
-            }
-            return finish(state, &target, &host, &j).await;
-        }
-        j.attempt += 1;
-        (j, true)
-    } else {
-        let exported = super::agent_export::run_as(state, actor, super::agent_export::ExportRequest::for_move(&target.id, &host)).await?;
-        let file = PathBuf::from(exported["path"].as_str().unwrap_or_default());
-        let journal = Journal {
-            move_id: uuid::Uuid::new_v4().simple().to_string(),
-            attempt: 1,
-            host: host.clone(),
-            file,
-            manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
-            contents: contents_of(&exported),
-        };
-        (journal, false)
+    let (journal, resumed) = match begin(state, actor, req, &target, &host, &operator).await? {
+        Begun::Finished(done) => return Ok(done),
+        Begun::Go(journal, resumed) => (journal, resumed),
     };
     write_journal(&target.id, &journal).map_err(internal)?;
 

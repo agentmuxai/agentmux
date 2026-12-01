@@ -30,10 +30,10 @@ const AUDIT_STATUS: &str = "agent.move_status";
 pub(crate) struct HandoverRequest {
     /// The agent's id, slug or name (default: the caller's own).
     #[serde(default)]
-    agent: Option<String>,
+    pub(super) agent: Option<String>,
     /// `bring_back` of an agent marked `moved`: start it here although it may be live where it went.
     #[serde(default)]
-    force: bool,
+    pub(super) force: bool,
 }
 
 /// What a person reads about a mark: where it stands and the way out.
@@ -149,9 +149,12 @@ async fn run(state: AppState, caller: Option<Caller>, action: &'static str, req:
     let actor = actor_of(&state, caller.as_ref(), action)?;
     let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
     let audit_action = if action == "bring_back" { AUDIT_BRING_BACK } else { AUDIT_STATUS };
+    // A move that stopped may have been registered at the destination with only its answer lost: the destination is asked to
+    // end that move, and the agent comes back only if it says it did.
+    let kept = if action == "bring_back" { super::agent_move::release_kept_move(&state, &actor, &req).await } else { Ok(()) };
     let st = state.clone();
     let who = actor.clone();
-    let outcome = tokio::task::spawn_blocking(move || if action == "bring_back" { bring_back(&st, &who, &req) } else { move_status(&st, &who, &req) })
+    let outcome = tokio::task::spawn_blocking(move || if let Err(r) = kept { Err(r) } else if action == "bring_back" { bring_back(&st, &who, &req) } else { move_status(&st, &who, &req) })
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents {action}: {e}")))?;
     match outcome {
