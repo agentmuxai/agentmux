@@ -10,7 +10,8 @@
 
 import type { Placement } from "@floating-ui/dom";
 import type { Properties as CSSProperties } from "csstype";
-import { createEffect, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
+import { createEffect, createSignal, on, onCleanup, type Accessor, type JSX } from "solid-js";
+import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import { isPrimaryButtonDown, isRestingAtPress, onPrimaryButtonRelease } from "@/app/util/pointer-drag-state";
 import { claimOpen, forgetOpen, HIDE_DELAY_MS, releaseOpen, SHOW_DELAY_MS, isWarm, type OpenTip } from "./tooltip-timing";
 
@@ -80,7 +81,7 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
     // the hold ends (a chip pinned by focus that the pointer has since left must close on blur).
     const handleMouseEnter = (e: MouseEvent) => {
         setIsPressed(isRestingAtPress(e));
-        if (isPrimaryButtonDown()) return;
+        if (isPrimaryButtonDown() || !hoverPanelMayOpen()) return;
         setIsHovering(true);
     };
     const handlePointerDown = () => {
@@ -103,6 +104,19 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
         setIsPressed(false);
         setIsHovering(false);
     };
+
+    // The drag mode of a pane or a tab (drag-session.ts): the panel goes when it starts, and the pointer is no longer
+    // known to be on the anchor (a drag delivers no leave), so it is asked again when the mode ends.
+    createEffect(
+        on(
+            hoverPanelMayOpen,
+            (mayOpen) => {
+                if (!mayOpen) setIsHovering(false);
+                else if (!isForced(props) && anchor()?.matches(":hover")) setIsHovering(true);
+            },
+            { defer: true },
+        ),
+    );
 
     return { isHovering, isPressed, handleMouseEnter, handleMouseLeave, handlePointerDown };
 }
@@ -152,7 +166,10 @@ function createOpenState(props: TooltipProps, isHovering: Accessor<boolean>, isP
     // the tooltip if the cursor is already there.
     createEffect(() => {
         clearTimeouts();
-        if (props.disable) {
+        if (!hoverPanelMayOpen()) {
+            // A pane or a tab is being dragged (drag-session.ts): no panel, and none lingers over the drop guides.
+            self.close();
+        } else if (props.disable) {
             // Hard close, bypassing the fade-out delay below — this path
             // fires when the underlying content changed out from under an
             // open/opening tooltip (not a deliberate mouse-away), so a

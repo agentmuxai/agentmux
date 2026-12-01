@@ -9,6 +9,8 @@
 // through the same open-delay + safe-triangle close logic instead of each
 // hand-rolling instant, zero-grace-period open/close.
 
+import { hoverPanelMayOpen, onHoverPanelsBlocked } from "@/app/drag/drag-session";
+
 const DEFAULT_OPEN_DELAY_MS = 90;
 const DEFAULT_CLOSE_SAFETY_TIMEOUT_MS = 300;
 
@@ -223,7 +225,7 @@ function createCloseTracker(getRect: () => DOMRect | null, timeoutMs: number, on
     };
 }
 
-export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverController {
+function createHoverCore(opts: SubmenuHoverOptions): SubmenuHoverController {
     const openDelayMs = opts.openDelayMs ?? DEFAULT_OPEN_DELAY_MS;
     const closeSafetyTimeoutMs = opts.closeSafetyTimeoutMs ?? DEFAULT_CLOSE_SAFETY_TIMEOUT_MS;
     const closeOnLeave = opts.closeOnLeave ?? true;
@@ -324,6 +326,23 @@ export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverContr
         dispose() {
             clearOpenTimer();
             doClose();
+        },
+    };
+}
+
+/**
+ * The hover intent of a flyout or a submenu. While a pane or a tab is dragged (drag-session.ts) nothing opens on a
+ * hover, and what is open closes when the drag starts (which also drops an open delay that was running).
+ */
+export function createSubmenuHover(opts: SubmenuHoverOptions): SubmenuHoverController {
+    const hover = createHoverCore(opts);
+    const stopDragGuard = onHoverPanelsBlocked(() => hover.close());
+    return {
+        ...hover,
+        onTriggerEnter: () => (hoverPanelMayOpen() ? hover.onTriggerEnter() : undefined),
+        dispose: () => {
+            stopDragGuard();
+            hover.dispose();
         },
     };
 }
