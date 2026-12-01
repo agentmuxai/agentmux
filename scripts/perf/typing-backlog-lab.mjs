@@ -372,6 +372,10 @@ export function median(xs) {
   return pct(xs, 50);
 }
 
+/** Turns in the scripted conversation. The fill plays one per round (about 35 of them reach 1400 lines) and the streamer plays one per quiet pane
+ *  during the arms: with 40 the fill used them all and the panes went idle within 2 minutes of it (every held phase void, busy 40 to 80). */
+const SCRIPT_TURNS = 120;
+
 /** Flags that choose a trial of their own; without any of them the run is the stress run (see the header). */
 const TRIAL_FLAGS = ["--visible-secs", "--held-secs", "--hold-secs", "--load-secs", "--steady-secs"];
 
@@ -713,7 +717,7 @@ async function main() {
       ? Array.from({ length: args.rounds }, () => ["before", "after"]).flat()
       : Array.from({ length: args.rounds }, () => "before");
   const script = join(args.home, "typing-lab-conversation.json");
-  writeFileSync(script, JSON.stringify(generateConversation({ turns: 40, seed: 1, realistic: true })));
+  writeFileSync(script, JSON.stringify(generateConversation({ turns: SCRIPT_TURNS, seed: 1, realistic: true })));
   installScript(args.home, script, args.claudeVersion || undefined);
   const d = await connect(port, args.home, join(args.home, "lab-work"));
   await pageReady(d);
