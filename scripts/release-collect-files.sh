@@ -11,6 +11,7 @@
 #   windows-installer         *.exe
 #   windows-msix              *.msix
 #   windows-frontend-maps     *.tar.xz
+#   macos-frontend-maps       *.tar.xz
 #   linux-appimage            *.AppImage
 #   linux-deb                 *.deb
 #   linux-rpm                 *.rpm
@@ -33,6 +34,7 @@ RULES='windows-portable *.7z
 windows-installer *.exe
 windows-msix *.msix
 windows-frontend-maps *.tar.xz
+macos-frontend-maps *.tar.xz
 linux-appimage *.AppImage
 linux-deb *.deb
 linux-rpm *.rpm

@@ -175,6 +175,11 @@ export function zoomReset(req: ResetReq): Record<string, unknown> {
     return made(req.agent, changes);
 }
 
+/** `prompt`: whether a write to `block` is held back for the person. srv asks before it zooms a browser pane, which this window does not zoom itself. */
+export function zoomPrompt(req: { block?: string }): Record<string, unknown> {
+    return promptRefusal(req.block) ?? { ok: true };
+}
+
 /** `undo`: what a token's call changed, except what the person has changed since. */
 export function zoomUndo(req: UndoReq): Record<string, unknown> {
     const changes = ledger.take(req.agent, req.token);
@@ -284,5 +289,5 @@ export function zoomFit(req: FitReq): Record<string, unknown> {
 
 /** Publishes the API to the host as `window.__agentmux_zoom` (crates/cef `browser_api/zoom_bridge.rs` calls it). */
 export function installZoomApi(): void {
-    (window as unknown as { __agentmux_zoom: unknown }).__agentmux_zoom = { get: zoomGet, set: zoomSet, reset: zoomReset, undo: zoomUndo, check: zoomCheck, fit: zoomFit };
+    (window as unknown as { __agentmux_zoom: unknown }).__agentmux_zoom = { get: zoomGet, set: zoomSet, reset: zoomReset, undo: zoomUndo, check: zoomCheck, fit: zoomFit, prompt: zoomPrompt };
 }

@@ -410,7 +410,9 @@ jobs:
           ( while sleep 300; do echo "still running, $((SECONDS / 60)) min into this step; busiest process: $(ps -Ao pcpu=,etime=,comm= -r | head -1)"; done ) &
           HEARTBEAT=$!
           trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
-          REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --unsigned-app "$OUT"
+          # STRIP_MAPS=1 takes the frontend's source maps out of the app (~53 MB) and packs them into
+          # AgentMux_<version>_macos-frontend-maps.tar.xz in $OUT, which is uploaded below as its own artifact.
+          STRIP_MAPS=1 REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --unsigned-app "$OUT"
           # ditto keeps the symlinks, modes and resource forks of the bundle, which the signing job needs as they are.
           # The zip is named so that release-core's "*.dmg" sweep of the run's artifacts cannot pick it up.
           ditto -c -k --keepParent --sequesterRsrc build/AgentMux.app "$OUT/AgentMux-unsigned-app.zip"
@@ -432,6 +434,17 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+
+      # The frontend's source maps, packed by package-macos.sh before it strips them from the app. The release job collects
+      # every *.tar.xz from an artifact that makes it (scripts/release-collect-files.sh), so the signed manifest lists this
+      # archive like the other files. It holds no executable and is not signed.
+      - name: Upload the frontend's source maps for the release
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-frontend-maps
+          path: ${{ env.OUT }}/AgentMux_*_macos-frontend-maps.tar.xz
+          if-no-files-found: error
+          retention-days: 7
 
   sign:
     name: macOS arm64 — sign, notarize and staple
