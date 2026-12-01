@@ -52,10 +52,7 @@ pub async fn zoom_op(State(state): State<Arc<AppState>>, headers: HeaderMap, Jso
     };
     reply(match open_app_window(&state, &req.block_id).await {
         Err(e) => Err(e),
-        Ok(mut cdp) => {
-            let r = eval(&mut cdp, &expr).await;
-            r
-        }
+        Ok(mut cdp) => eval(&mut cdp, &expr).await,
     })
 }
 

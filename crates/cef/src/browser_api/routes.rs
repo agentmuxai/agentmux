@@ -88,7 +88,6 @@ pub async fn query(
         }
     };
 
-
     // CDP Runtime.evaluate reply shape (with returnByValue):
     //   { result: { type, value } } or { result: { type, value: { error } } }
     let value = eval_result
@@ -163,7 +162,6 @@ pub async fn focus_info(
             return ok_body(ApiResponse::err(format!("CDP call __amq_focus_info: {e}")));
         }
     };
-
 
     let value = eval_result
         .get("result")
@@ -240,7 +238,6 @@ pub async fn eval(
             return ok_body(ApiResponse::err(format!("CDP eval: {e}")));
         }
     };
-
 
     // CDP shape: { result: { type, value } } on success,
     //            { exceptionDetails: { ... } } on throw.
