@@ -129,6 +129,13 @@ else
     bad "the GL libs are not copied outside the CEF framework" "a copy next to the host exe or in a helper app is back (about 48 MB), or the guard is gone"
 fi
 
+# One CEF helper app, the one browser_subprocess_path names; the four per-type copies (about 38 MB) were never started.
+if grep -q '^HELPER_NAMES=("AgentMux Helper")$' "$SCRIPT" && grep -q 'join("AgentMux Helper.app")' "$HERE/../crates/cef/src/lib.rs"; then
+    ok "the app holds one CEF helper app, and the host's browser_subprocess_path names it"
+else
+    bad "the app holds one CEF helper app" "the helper list changed, or the host no longer points CEF at AgentMux Helper.app"
+fi
+
 # srv signs as the fixed identifier ai.agentmux.srv, whatever the version. srv is the only
 # process that reads the Keychain, and a Keychain item trusts an app by its designated
 # requirement, which includes the identifier: with the version in it, "Always Allow" never
