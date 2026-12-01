@@ -110,3 +110,16 @@ async fn a_sign_in_notice_for_a_link_that_is_not_the_providers_is_answered_as_a_
         (INTERNAL, "not a claude sign-in link".to_string())
     );
 }
+
+/// The status is the error's kind, whatever a name in its words says. (Read from the words, a
+/// skill named `invalid` turned this 500 into a 400.)
+#[tokio::test]
+async fn the_status_does_not_follow_a_word_in_a_skills_name() {
+    let _counters = M4_ACTOR_COUNTERS.lock().await;
+    let state = test_state();
+    let token = token_for(&state, AGENT);
+    state.identity_store.skill_upsert_unique_global(&skill("sk-named", "invalid", true)).unwrap();
+    let body = json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-named", "file": "notes.md" });
+
+    assert_eq!(answer(call(&state, Some(&token), body).await), (INTERNAL, "skill: invalid has no files beside its text".to_string()));
+}

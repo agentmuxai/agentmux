@@ -66,9 +66,9 @@ pub(crate) fn show_local(state: &AppState, provider: &str, machine: &str, link: 
 /// Put the link in front of the person: on this machine when a window here is focused, else on the
 /// first LAN peer that has one focused and lets this agent ask (an approved install), else here.
 /// Returns the machine that got it.
-pub(crate) async fn route(state: &AppState, slug: &str, provider: &str, machine: &str, link: &str, code: Option<&str>) -> Result<String, String> {
+pub(crate) async fn route(state: &AppState, slug: &str, provider: &str, machine: &str, link: &str, code: Option<&str>) -> Result<String, ApiError> {
     if !link_allowed(provider, link) {
-        return Err(format!("not a {provider} sign-in link"));
+        return Err(ApiError::internal(format!("not a {provider} sign-in link")));
     }
     if !window_focused(state) {
         let mut peers: Vec<String> = state.lan_discovery.get_instances().iter().map(|p| p.hostname.trim().to_string()).filter(|h| !h.is_empty()).collect();
