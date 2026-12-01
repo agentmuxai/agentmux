@@ -224,6 +224,7 @@ pub mod net_counters;
 pub mod sysinfo;
 pub mod blockstats_detail;
 pub mod tower;
+pub mod remote_panes;
 pub mod tool_calls;
 pub mod update;
 pub mod agent_image_digest;

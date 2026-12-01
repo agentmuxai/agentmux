@@ -66,6 +66,16 @@ impl ServerCertVerifier for Pinned {
 /// An HTTPS client that talks only to the server holding the certificate
 /// with `fingerprint`.
 pub fn pinned_client(fingerprint: &str, timeout: Duration) -> Result<reqwest::Client, String> {
+    pinned_builder(fingerprint)?.timeout(timeout).build().map_err(|e| e.to_string())
+}
+
+/// The same, for a stream that stays open (a conversation feed): no limit on the whole request, but on connecting
+/// and on each wait for more of the stream (`read`, longer than the host's heartbeat).
+pub fn pinned_stream_client(fingerprint: &str, connect: Duration, read: Duration) -> Result<reqwest::Client, String> {
+    pinned_builder(fingerprint)?.connect_timeout(connect).read_timeout(read).build().map_err(|e| e.to_string())
+}
+
+fn pinned_builder(fingerprint: &str) -> Result<reqwest::ClientBuilder, String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -73,12 +83,9 @@ pub fn pinned_client(fingerprint: &str, timeout: Duration) -> Result<reqwest::Cl
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Pinned(fingerprint.to_string())))
         .with_no_client_auth();
-    crate::http_client::builder()
+    Ok(crate::http_client::builder()
         .use_preconfigured_tls(config)
         // Only ever a LAN address: straight there, never through a configured
         // proxy (which usually can't reach it).
-        .no_proxy()
-        .timeout(timeout)
-        .build()
-        .map_err(|e| e.to_string())
+        .no_proxy())
 }
