@@ -111,6 +111,56 @@ pub fn parse(stdout: &str, model: &str) -> Result<ModelAnswer, CallFailed> {
     Ok(used)
 }
 
+/// What a finished child left: its exit, its output and its error output.
+type Finished = (std::process::ExitStatus, Vec<u8>, Vec<u8>);
+
+/// Spawn `cmd`, give it `prompt` on stdin, and wait for its output and its exit: all of it within one `limit`. A child
+/// that stalls before it reads its input (a prompt larger than the pipe), one that never ends its output, and one that
+/// closes its output but does not exit are all stopped at the limit, with its whole process group.
+async fn run_child(mut cmd: tokio::process::Command, prompt: &[u8], limit: Duration) -> Result<Finished, CallFailed> {
+    crate::backend::process_tracker::registry::own_process_group(&mut cmd);
+    let mut child = agentmux_common::process::KillGroupOnDrop(
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| CallFailed::from(format!("the CLI did not start: {e}")))?,
+    );
+    crate::backend::process_tracker::registry::record_untracked_cli(child.id());
+    let mut stdin = child.stdin.take().ok_or_else(|| CallFailed::from("the CLI has no input".to_string()))?;
+    let mut out = child.stdout.take().ok_or_else(|| CallFailed::from("the CLI has no output".to_string()))?;
+    let mut err = child.stderr.take().ok_or_else(|| CallFailed::from("the CLI has no error output".to_string()))?;
+    let work = async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        // The prompt goes in while the output is read, so neither waits on the other.
+        let send = async {
+            let sent = stdin.write_all(prompt).await;
+            drop(stdin);
+            sent
+        };
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        let read = async { tokio::try_join!(out.read_to_end(&mut o), err.read_to_end(&mut e)) };
+        let (sent, read) = tokio::join!(send, read);
+        // A child that ended without reading its input closes the pipe: its own error says why.
+        if let Err(e) = sent {
+            if e.kind() != std::io::ErrorKind::BrokenPipe {
+                return Err(CallFailed::from(format!("the prompt was not sent: {e}")));
+            }
+        }
+        read.map_err(|e| CallFailed::from(format!("the CLI's output was not read: {e}")))?;
+        let status = child.wait().await.map_err(|e| CallFailed::from(format!("the CLI's exit was not read: {e}")))?;
+        Ok((status, o, e))
+    };
+    match tokio::time::timeout(limit, work).await {
+        Ok(done) => done,
+        Err(_) => {
+            let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+            Err(CallFailed::from(format!("the CLI ran past {} seconds", limit.as_secs().max(1))))
+        }
+    }
+}
+
 /// Run the CLI once on `prompt`.
 pub async fn invoke(route: &Route, prompt: &str) -> Result<ModelAnswer, CallFailed> {
     // Not on an account whose first spawn is still refreshing its token (#6081).
@@ -125,38 +175,7 @@ pub async fn invoke(route: &Route, prompt: &str) -> Result<ModelAnswer, CallFail
     if let Some(dir) = crate::ambient::cli::ambient_call_cwd() {
         cmd.current_dir(dir);
     }
-    crate::backend::process_tracker::registry::own_process_group(&mut cmd);
-    let mut child = agentmux_common::process::KillGroupOnDrop(
-        cmd.stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| CallFailed::from(format!("the CLI did not start: {e}")))?,
-    );
-    crate::backend::process_tracker::registry::record_untracked_cli(child.id());
-    if let Some(mut stdin) = child.stdin.take() {
-        use tokio::io::AsyncWriteExt;
-        stdin.write_all(prompt.as_bytes()).await.map_err(|e| CallFailed::from(format!("the prompt was not sent: {e}")))?;
-        stdin.shutdown().await.map_err(|e| CallFailed::from(format!("the prompt was not sent: {e}")))?;
-    }
-    let mut out = child.stdout.take().ok_or_else(|| CallFailed::from("the CLI has no output".to_string()))?;
-    let mut err = child.stderr.take().ok_or_else(|| CallFailed::from("the CLI has no error output".to_string()))?;
-    let read = async {
-        use tokio::io::AsyncReadExt;
-        let (mut o, mut e) = (Vec::new(), Vec::new());
-        let (a, b) = tokio::join!(out.read_to_end(&mut o), err.read_to_end(&mut e));
-        a.and(b).map(|_| (o, e))
-    };
-    let (stdout, stderr) = match tokio::time::timeout(CALL_TIMEOUT, read).await {
-        Ok(Ok(both)) => both,
-        Ok(Err(e)) => return Err(CallFailed::from(format!("the CLI's output was not read: {e}"))),
-        Err(_) => {
-            let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
-            return Err(CallFailed::from(format!("the CLI ran past {} seconds", CALL_TIMEOUT.as_secs())));
-        }
-    };
-    let status = child.wait().await.map_err(|e| CallFailed::from(format!("the CLI's exit was not read: {e}")))?;
+    let (status, stdout, stderr) = run_child(cmd, prompt.as_bytes(), CALL_TIMEOUT).await?;
     let stdout = String::from_utf8_lossy(&stdout);
     // A failed CLI usually still printed its JSON result, with the reason in it.
     if !status.success() && !stdout.trim_start().starts_with('{') {

@@ -1014,6 +1014,7 @@ pub const COMMAND_NATIVE_MEMORY_RELEASE: &str = "agent:memory:release";
 pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
 pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
+pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";
 pub const COMMAND_DREAM_REVERT: &str = "agent:memory:dream_revert";

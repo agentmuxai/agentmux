@@ -1,0 +1,161 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::*;
+use crate::server::app_api::memory_write_impl;
+use serde_json::json;
+
+const AGENT: &str = "agent-dream-run";
+const NOW: i64 = 1_800_000_000_000;
+
+fn add_agent(state: &AppState, id: &str, dir: &std::path::Path) {
+    let mut def = crate::backend::storage::AgentDefinition {
+        working_directory: dir.to_string_lossy().to_string(),
+        ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 0, "")
+    };
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state
+        .mstore
+        .agent_content_set(&crate::backend::storage::AgentContent {
+            agent_id: id.to_string(),
+            content_type: "env".to_string(),
+            content: format!("CLAUDE_CONFIG_DIR={}\n", dir.display()),
+            updated_at: 0,
+        })
+        .unwrap();
+}
+
+fn on() -> Settings {
+    Settings { enabled: true, ..Settings::default() }
+}
+
+fn seeded() -> (tempfile::TempDir, AppState) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = crate::server::tests::test_state();
+    add_agent(&state, AGENT, tmp.path());
+    memory_write_impl(&state, AGENT, "MEMORY.md", "- [Tests](tests.md)", None).unwrap();
+    memory_write_impl(&state, AGENT, "tests.md", "Run cargo tests one at a time.", None).unwrap();
+    memory_write_impl(&state, AGENT, "tests__conflict_ab12.md", "Run cargo tests one at a time.", None).unwrap();
+    (tmp, state)
+}
+
+fn answer(text: String) -> ModelAnswer {
+    ModelAnswer { text, model: DEFAULT_MODEL.into(), account_id: String::new(), input_tokens: 900, output_tokens: 80, cost_usd: None }
+}
+
+fn remove_conflict_copy() -> String {
+    json!({ "ops": [{ "op": "remove", "file": "tests__conflict_ab12.md", "reason": "covered by tests.md",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }] })
+    .to_string()
+}
+
+fn must_not_be_called(_: Call, _: String) -> std::future::Ready<Result<ModelAnswer, CallFailed>> {
+    std::future::ready(Err(CallFailed::from("must not be called".to_string())))
+}
+
+#[test]
+fn dreams_are_off_with_the_default_model_until_the_person_sets_them() {
+    let d = settings_from_extra(&Default::default());
+    assert_eq!((d.enabled, d.model.as_str(), d.max_cost_micro_usd), (false, DEFAULT_MODEL, 600_000));
+    let extra = [(SETTING_ENABLED, json!(true)), (SETTING_MODEL, json!("claude-haiku-5-5")), (SETTING_MAX_COST_USD, json!(0.1))]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+    let s = settings_from_extra(&extra);
+    assert_eq!((s.enabled, s.model.as_str(), s.max_cost_micro_usd), (true, "claude-haiku-5-5", 100_000));
+    let blank = [(SETTING_MODEL.to_string(), json!(" ")), (SETTING_MAX_COST_USD.to_string(), json!(0))].into_iter().collect();
+    assert_eq!(settings_from_extra(&blank), Settings::default(), "a blank model or a cost of nothing is not a setting");
+}
+
+#[tokio::test]
+async fn a_dream_is_queued_for_an_agent_one_at_a_time() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.memory_kind.as_str(), d.agent_id.as_str(), d.trigger_kind.as_str()), ("queued", "personal", AGENT, "person"));
+    let e = dream_now(&state, AGENT, NOW).unwrap_err();
+    assert!(e.contains("already queued"), "{e}");
+    let e = queue_dream(&state, "nobody", trigger::PERSON, NOW).unwrap_err();
+    assert!(e.contains("no agent"), "{e}");
+}
+
+#[tokio::test]
+async fn nothing_is_sent_while_dreams_are_off() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let calls = AtomicUsize::new(0);
+    let got = run_next(&state, &Settings::default(), NOW, |c, p| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        must_not_be_called(c, p)
+    })
+    .await
+    .unwrap();
+    assert!(got.is_none());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "queued", "the queue is kept");
+}
+
+#[tokio::test]
+async fn a_queued_dream_reads_the_memory_and_ends_ready_for_review() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let seen = std::sync::Mutex::new(None);
+    let got = run_next(&state, &on(), NOW, |c, prompt| {
+        *seen.lock().unwrap() = Some((c.model, c.config_dir, prompt.contains("tests__conflict_ab12.md")));
+        async { Ok(answer(remove_conflict_copy())) }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, Some((id.clone(), End::Ready { ops: 1, dropped: 0 })));
+    let (model, config_dir, carried_the_notes) = seen.lock().unwrap().clone().unwrap();
+    assert_eq!(model, DEFAULT_MODEL);
+    assert!(config_dir.is_some(), "the agent's own account");
+    assert!(carried_the_notes, "the prompt carries the memory's notes");
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.input_tokens, d.output_tokens), ("ready", 900, 80));
+    assert_eq!(state.id_store.dream_ops(&id).unwrap().len(), 1);
+    // The memory itself is untouched until the person applies it.
+    assert!(crate::server::app_api::memory_read_impl(&state, AGENT, "tests__conflict_ab12.md").is_ok());
+}
+
+#[tokio::test]
+async fn one_pass_runs_at_a_time() {
+    let (tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    // Another agent's queued dream waits for the running one.
+    add_agent(&state, "agent-other", &tmp.path().join("other"));
+    queue_dream(&state, "agent-other", trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, must_not_be_called).await.unwrap();
+    assert!(got.is_none());
+}
+
+#[tokio::test]
+async fn a_signed_out_account_holds_the_dream_for_a_later_trigger() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let got = run_next(&state, &on(), NOW, |_, _| async {
+        Err(CallFailed { reason: "the account is signed out".into(), spent: None, skip: true })
+    })
+    .await
+    .unwrap();
+    assert!(matches!(got, Some((_, End::Held(ref w))) if w == "skipped: the account is signed out"), "{got:?}");
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.hold_reason.as_str()), ("held", "skipped: the account is signed out"));
+}
+
+#[test]
+fn the_notes_are_read_newest_first_and_only_notes() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::write(tmp.path().join("old.md"), "old").unwrap();
+    std::fs::write(tmp.path().join("skip.txt"), "no").unwrap();
+    std::fs::create_dir(tmp.path().join("dir.md")).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(tmp.path().join("new.md"), "new").unwrap();
+    let files = memory_files(tmp.path()).unwrap();
+    assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["new.md", "old.md"]);
+    assert_eq!(files[0].hash, content_hash("new"));
+    assert!(memory_files(&tmp.path().join("missing")).unwrap().is_empty());
+}
