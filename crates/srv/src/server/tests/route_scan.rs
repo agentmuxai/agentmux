@@ -1,8 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The routes `routes.rs` registers, read from its source, for the tests that compare a list with
-//! the router (`http_action_tests`, `backend::route_audience`).
+//! The routes srv's main router registers, for the tests that compare a list with the router
+//! (`http_action_tests`, `backend::route_audience`): the ones `routes.rs` still writes out, read
+//! from its source, and the ones declared in `route_table`.
 
 /// One `.route(path, handlers)` call: the path as written (`:param` and `*rest` kept) and the
 /// text after it, which names the methods.
@@ -11,7 +12,8 @@ pub(crate) struct RegisteredRoute {
     pub methods: String,
 }
 
-/// Every route in `routes.rs`, comments skipped.
+/// Every route in `routes.rs`, comments skipped, and after them every declared route (one entry
+/// per method).
 pub(crate) fn registered_routes() -> Vec<RegisteredRoute> {
     let source: String = include_str!("../routes.rs")
         .lines()
@@ -49,6 +51,9 @@ pub(crate) fn registered_routes() -> Vec<RegisteredRoute> {
         };
         found.push(RegisteredRoute { path, methods });
         rest = &rest[end..];
+    }
+    for route in crate::server::route_table::declared() {
+        found.push(RegisteredRoute { path: route.path.to_string(), methods: format!("{}(", route.method.to_lowercase()) });
     }
     found
 }

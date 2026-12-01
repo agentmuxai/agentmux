@@ -26,6 +26,7 @@ import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import type { VaultVersionInfo } from "@/types/rpc/VaultVersionInfo";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
+import { errorText } from "./vault-action";
 
 export interface KeptSecret {
     label: string;
@@ -126,7 +127,7 @@ export async function refreshVault(): Promise<void> {
         store.setError(null);
         await refreshChanges();
     } catch (e) {
-        store.setError(e instanceof Error ? e.message : String(e));
+        store.setError(errorText(e));
     } finally {
         store.setLoading(false);
     }

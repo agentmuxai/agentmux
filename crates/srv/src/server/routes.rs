@@ -486,24 +486,8 @@ fn service_shell_and_vault_routes() -> Router<AppState> {
         // for the user's answer, which only the host can carry.
         .route("/api/v1/widgets", get(super::widget_agent_handlers::handle_widgets_list))
         .route("/api/v1/widgets/install", post(super::widget_agent_handlers::handle_widgets_install))
-        // The Vault for agents: entries' names, asking the person for a new
-        // one, and an entry whose value the Vault makes. Never a value back;
-        // the person's writes come only from the host, below.
-        .route("/api/v1/vault", get(super::vault_handlers::handle_vault_list))
-        .route("/api/v1/vault/list", post(super::vault_handlers::handle_vault_list_for))
-        .route("/api/v1/vault/generate", post(super::vault_handlers::handle_vault_generate))
-        .route("/api/v1/vault/history", post(super::vault_handlers::handle_vault_history))
-        .route("/api/v1/vault/import", post(super::vault_import::handle_vault_import))
-        .route("/api/v1/vault/import_batch", post(super::vault_import_batch::handle_vault_import_batch))
-        .route("/api/v1/vault/check", post(super::vault_source::handle_vault_check))
-        .route("/api/v1/vault/share", post(super::vault_inspect::handle_vault_share))
-        .route("/api/v1/vault/show", post(super::vault_inspect::handle_vault_show))
-        .route("/api/v1/vault/update", post(super::vault_inspect::handle_vault_update))
-        .route("/api/v1/vault/verify", post(super::vault_inspect::handle_vault_verify))
-        .route("/api/v1/vault/health", post(super::vault_inspect::handle_vault_health))
-        .route("/api/v1/vault/rotate", post(super::vault_rotate::handle_vault_rotate))
-        .route("/api/v1/vault/request", post(super::vault_handlers::handle_vault_request))
-        .route("/api/v1/vault/on_screen", get(super::vault_handlers::handle_vault_on_screen))
+        // The Vault for agents, declared with its policies in `vault_routes.rs`.
+        .merge(super::vault_routes::vault_routes())
         // An agent's `Browser` `fill` with `vault`: the person says where it may go.
         .route("/api/v1/ui/browser/vault_fill", post(super::browser_vault_fill::handle_vault_fill))
         // An agent's `Browser` `signin`: the person says yes, or a grant and a notice.

@@ -811,6 +811,14 @@ fn pending_step(shown: &mut Option<PendingFacts>, now: PendingFacts, after_snaps
     send.then_some(now)
 }
 
+/// What waits in the agent, for a feed resumed from its `Last-Event-ID` (no snapshot): sent once even when nothing
+/// does, since the device may still show a request answered or a message sent while it was away; then
+/// [`pending_step`] sends it only when it changes.
+fn pending_on_resume(shown: &mut Option<PendingFacts>, now: PendingFacts) -> Bytes {
+    *shown = Some(now.clone());
+    feed::sse_event("pending", None, &now)
+}
+
 /// The events that tell the device what changed about the agent in `block_id`: its state (`status`,
 /// [`feed::status_step`]) and what waits in it (`pending`, [`pending_step`]): the request waiting for the user's
 /// answer by id and kind, and how many messages wait to be sent, never their text (§2).
@@ -881,6 +889,7 @@ pub(crate) fn feed_stream(
                     let line = cursor.next_line - lines.len() as u64;
                     yield Ok(append_event(&cursor, line, lines));
                 }
+                yield Ok(pending_on_resume(&mut shown.pending, (probe.pending)(&source.block_id)));
                 Some(cursor)
             }
             None => match source.snapshot().await {

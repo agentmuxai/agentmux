@@ -13,6 +13,7 @@ import { Button, Field, Select, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultAgents } from "@/types/rpc/VaultAgents";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
+import { createAsyncAction } from "./vault-action";
 import { moveEntry, vaultList } from "./vault-store";
 
 /** The picker's value for "every Vault". */
@@ -52,22 +53,16 @@ export function VaultField(props: { value: string; onChange: (id: string) => voi
 export function VaultMoveDialog(props: { entry: VaultEntryInfo; onClose: () => void }): JSX.Element {
     const others = () => vaultChoices(props.entry.vault_id);
     const [target, setTarget] = createSignal(others()[0]?.value ?? "");
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
     const who = () => {
         const v = vaultList().find((x) => x.id === target());
         return v ? agentsSummary(v.agents) : "";
     };
-    const move = async () => {
-        setBusy(true);
-        try {
+    const move = () =>
+        run(async () => {
             await moveEntry(props.entry.id, target());
             props.onClose();
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setBusy(false);
-        }
-    };
+        });
     return (
         <Modal open={true} scope="pane" onClose={props.onClose} size="md" panelClass="vault-form">
             <ModalHeader

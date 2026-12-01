@@ -205,4 +205,50 @@ describe("Move to", () => {
         expect((await screen.findByRole("alert")).textContent).toContain("no Vault vault-w");
         expect(onClose).not.toHaveBeenCalled();
     });
+
+    it("locks both buttons while it moves, and keeps the last reason on screen while it tries again", async () => {
+        moveEntry.mockRejectedValueOnce("the Vault is locked");
+        const onClose = vi.fn();
+        render(() => <VaultMoveDialog entry={entry} onClose={onClose} />);
+        const move = () => screen.getByRole("button", { name: "Move" }) as HTMLButtonElement;
+        const cancel = () => screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+        fireEvent.click(move());
+        // A reason that is not an Error is shown as it is.
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("the Vault is locked"));
+        expect(cancel().disabled).toBe(false);
+        expect(move().disabled).toBe(false);
+
+        let answer!: () => void;
+        moveEntry.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+        fireEvent.click(move());
+        await waitFor(() => expect(cancel().disabled).toBe(true));
+        expect(move().disabled).toBe(true);
+        expect(move().getAttribute("aria-busy")).toBe("true");
+        expect(screen.getByRole("alert").textContent).toBe("the Vault is locked");
+        answer();
+        await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    });
+});
+
+describe("a Vault's form", () => {
+    it("says why a save failed, stays open with the reason while it tries again, then closes", async () => {
+        updateVault.mockRejectedValueOnce(new Error("a Vault of that name exists"));
+        render(() => <VaultPicker value="vault-w" onChange={() => {}} />);
+        fireEvent.click(screen.getByRole("button", { name: "Change Work" }));
+        const save = () => screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+        const cancel = () => screen.getByRole("button", { name: "Cancel" }) as HTMLButtonElement;
+        fireEvent.click(save());
+        await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("a Vault of that name exists"));
+        expect(screen.getByRole("region", { name: "Change Work" })).toBeTruthy();
+        expect(cancel().disabled).toBe(false);
+
+        let answer!: () => void;
+        updateVault.mockReturnValueOnce(new Promise<void>((r) => (answer = r)));
+        fireEvent.click(save());
+        await waitFor(() => expect(cancel().disabled).toBe(true));
+        expect(save().getAttribute("aria-busy")).toBe("true");
+        expect(screen.getByRole("alert").textContent).toBe("a Vault of that name exists");
+        answer();
+        await waitFor(() => expect(screen.queryByRole("region", { name: "Change Work" })).toBeNull());
+    });
 });
