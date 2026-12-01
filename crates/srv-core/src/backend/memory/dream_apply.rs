@@ -34,6 +34,9 @@ pub struct Step {
     pub file: String,
     pub expect: Expect,
     pub change: Change,
+    /// What the file is like once the step has run. A file already like this is a step done by an earlier, interrupted
+    /// run: it is left out of the plan, so an apply or a revert that stopped half way is finished by running it again.
+    pub target: Expect,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +87,18 @@ fn expect_base(hash: &str) -> Expect {
 }
 
 fn step(o: &DreamOp, file: &str, expect: Expect, change: Change) -> Step {
-    Step { op_id: o.id.clone(), file: file.to_string(), expect, change }
+    let target = match &change {
+        Change::Write(text) => Expect::Hash(content_hash(text)),
+        Change::Delete => Expect::Absent,
+    };
+    Step { op_id: o.id.clone(), file: file.to_string(), expect, change, target }
+}
+
+fn holds(now: &Option<String>, e: &Expect) -> bool {
+    match e {
+        Expect::Absent => now.is_none(),
+        Expect::Hash(h) => now.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(h)),
+    }
 }
 
 /// The steps that apply `ops`, if every file they touch is as the pass read it.
@@ -136,7 +150,8 @@ pub fn plan_revert(ops: &[DreamOp], heads: Heads) -> Plan {
     settle(steps, heads)
 }
 
-/// Check the steps against the heads: a file named twice is malformed, a file not as expected is stale.
+/// Check the steps against the heads: a file named twice is malformed, a step already done is left out, a file that is
+/// neither as the step expects nor as it leaves it is stale.
 fn settle(steps: Vec<Step>, heads: Heads) -> Plan {
     let mut seen: Vec<&str> = Vec::new();
     for s in &steps {
@@ -145,19 +160,21 @@ fn settle(steps: Vec<Step>, heads: Heads) -> Plan {
         }
         seen.push(&s.file);
     }
-    let stale: Vec<String> = steps
-        .iter()
-        .filter(|s| {
-            let now = heads(&s.file);
-            match &s.expect {
-                Expect::Absent => now.is_some(),
-                Expect::Hash(h) => !now.is_some_and(|n| n.eq_ignore_ascii_case(h)),
-            }
-        })
-        .map(|s| s.file.clone())
-        .collect();
+    let mut todo = Vec::new();
+    let mut stale = Vec::new();
+    for s in steps {
+        let now = heads(&s.file);
+        if holds(&now, &s.target) {
+            continue;
+        }
+        if holds(&now, &s.expect) {
+            todo.push(s);
+        } else {
+            stale.push(s.file);
+        }
+    }
     if stale.is_empty() {
-        Plan::Ready(steps)
+        Plan::Ready(todo)
     } else {
         Plan::Stale(stale)
     }
