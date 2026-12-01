@@ -50,21 +50,9 @@ impl Harness {
 
     fn named_instance(&self, id: &str, definition_id: &str, name: &str, started_at: i64) {
         let inst = AgentInstance {
-            id: id.to_string(),
-            definition_id: definition_id.to_string(),
-            parent_instance_id: String::new(),
-            block_id: format!("block-{id}"),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at,
-            ended_at: 0,
-            created_at: started_at,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: name.to_string(),
             working_directory: format!("/work/{name}"),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(id, definition_id, &format!("block-{id}"), started_at)
         };
         self.state.mstore.instance_create(&inst).unwrap();
     }

@@ -857,7 +857,6 @@ mod tests {
         fork_id: &str,
     ) -> Result<std::collections::HashMap<String, String>, crate::identity::resolver::SpawnGateError> {
         use crate::backend::obj::{Block, MetaMapType};
-        use crate::backend::storage::store::{AgentInstance, InstanceStatus};
         let block_id = format!("block-{fork_id}");
         let mut block = Block {
             oid: block_id.clone(),
@@ -876,23 +875,7 @@ mod tests {
         state.mstore.insert(&mut block).unwrap();
         state
             .mstore
-            .instance_create(&AgentInstance {
-                id: fork_id.to_string(),
-                definition_id: fork_id.to_string(),
-                parent_instance_id: String::new(),
-                block_id: block_id.clone(),
-                session_id: String::new(),
-                status: InstanceStatus::Running.as_str().to_string(),
-                github_context: String::new(),
-                started_at: 0,
-                ended_at: 0,
-                created_at: 0,
-                identity_id: String::new(),
-                memory_id: String::new(),
-                instance_name: String::new(),
-                working_directory: String::new(),
-                display_hidden: false,
-            })
+            .instance_create(&crate::backend::storage::agents::test_agent_instance(fork_id, fork_id, &block_id, 0))
             .unwrap();
         let mut env = std::collections::HashMap::new();
         crate::identity::resolver::inject_identity_env(
