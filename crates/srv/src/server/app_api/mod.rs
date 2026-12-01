@@ -266,6 +266,9 @@ mod memory_version_impl_tests;
 #[cfg(test)]
 #[path = "tests/memory_error_kind_tests.rs"]
 mod memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_error_kind_tests.rs"]
+mod global_memory_error_kind_tests;
 
 // ---------------------------------------------------------------------------
 // Shared helpers used by submodules (via `use super::*`)

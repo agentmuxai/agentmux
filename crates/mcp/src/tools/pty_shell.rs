@@ -20,7 +20,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 }
 
 async fn run_pty_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!(
             "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
@@ -39,7 +39,6 @@ async fn run_pty_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let rows = arguments.get("rows").and_then(|v| v.as_u64()).map(|n| n as u16);
     let cols = arguments.get("cols").and_then(|v| v.as_u64()).map(|n| n as u16);
 
-    let url = format!("{}/api/v1/ptyshell/create", local_url.trim_end_matches('/'));
     let connection = arguments.get("connection").and_then(|v| v.as_str()).map(str::to_string);
     let req = PtyShellCreateRequest {
         agent_block_id: block_id.to_string(),
@@ -49,30 +48,13 @@ async fn run_pty_shell(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         connection,
         auth: sign_ui_automation_auth().ok(),
     };
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .timeout(crate::srv_http::SHELL_CREATE_TIMEOUT)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/create failed: HTTP {status} — {text}");
-    }
-
-    let result: PtyShellCreateResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: PtyShellCreateResponse =
+        cx.post_as_within("/api/v1/ptyshell/create", &req, "ptyshell/create", crate::srv_http::SHELL_CREATE_TIMEOUT).await?;
     Ok(result.shell_id)
 }
 
 async fn run_pty_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -89,29 +71,12 @@ async fn run_pty_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         );
     }
 
-    let url = format!("{}/api/v1/ptyshell/input", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&PtyShellInputRequest {
-            shell_id: shell_id.to_string(),
-            agent_block_id: block_id.to_string(),
-            text: text.to_string(),
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/input failed: HTTP {status} — {body}");
-    }
-
-    let result: PtyShellInputResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body = PtyShellInputRequest {
+        shell_id: shell_id.to_string(),
+        agent_block_id: block_id.to_string(),
+        text: text.to_string(),
+    };
+    let result: PtyShellInputResponse = cx.post_as("/api/v1/ptyshell/input", &body, "ptyshell/input").await?;
     Ok(if result.written {
         format!("wrote to shell {shell_id}")
     } else {
@@ -123,7 +88,7 @@ async fn run_pty_shell_input(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
 }
 
 async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -144,30 +109,13 @@ async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
         );
     }
 
-    let url = format!("{}/api/v1/ptyshell/resize", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&PtyShellResizeRequest {
-            shell_id: shell_id.to_string(),
-            agent_block_id: block_id.to_string(),
-            rows,
-            cols,
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/resize failed: HTTP {status} — {body}");
-    }
-
-    let result: PtyShellResizeResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body = PtyShellResizeRequest {
+        shell_id: shell_id.to_string(),
+        agent_block_id: block_id.to_string(),
+        rows,
+        cols,
+    };
+    let result: PtyShellResizeResponse = cx.post_as("/api/v1/ptyshell/resize", &body, "ptyshell/resize").await?;
     Ok(if result.resized {
         format!("resized shell {shell_id} to {rows}x{cols}")
     } else {
@@ -179,7 +127,7 @@ async fn run_pty_shell_resize(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
 }
 
 async fn run_pty_shell_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -193,36 +141,19 @@ async fn run_pty_shell_read(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
         );
     }
 
-    let url = format!("{}/api/v1/ptyshell/read", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&PtyShellReadRequest {
-            shell_id: shell_id.to_string(),
-            agent_block_id: block_id.to_string(),
-            tail_lines,
-            since: None,
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/read failed: HTTP {status} — {body}");
-    }
-
-    let result: PtyShellReadResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body = PtyShellReadRequest {
+        shell_id: shell_id.to_string(),
+        agent_block_id: block_id.to_string(),
+        tail_lines,
+        since: None,
+    };
+    let result: PtyShellReadResponse = cx.post_as("/api/v1/ptyshell/read", &body, "ptyshell/read").await?;
     let prefix = if result.truncated { "[...output truncated...]\n" } else { "" };
     Ok(format!("{prefix}{}", result.content))
 }
 
 async fn run_pty_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -235,28 +166,11 @@ async fn run_pty_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
         );
     }
 
-    let url = format!("{}/api/v1/ptyshell/status", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&PtyShellStatusRequest {
-            shell_id: shell_id.to_string(),
-            agent_block_id: block_id.to_string(),
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/status failed: HTTP {status} — {body}");
-    }
-
-    let result: PtyShellStatusResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body = PtyShellStatusRequest {
+        shell_id: shell_id.to_string(),
+        agent_block_id: block_id.to_string(),
+    };
+    let result: PtyShellStatusResponse = cx.post_as("/api/v1/ptyshell/status", &body, "ptyshell/status").await?;
     Ok(if result.running {
         format!("shell {shell_id} is running")
     } else {
@@ -266,7 +180,7 @@ async fn run_pty_shell_status(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
 }
 
 async fn run_pty_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let shell_id = arguments
         .get("shell_id")
         .and_then(|v| v.as_str())
@@ -279,28 +193,11 @@ async fn run_pty_shell_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
         );
     }
 
-    let url = format!("{}/api/v1/ptyshell/stop", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&PtyShellStopRequest {
-            shell_id: shell_id.to_string(),
-            agent_block_id: block_id.to_string(),
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let body = resp.text().await.unwrap_or_default();
-        anyhow::bail!("ptyshell/stop failed: HTTP {status} — {body}");
-    }
-
-    let result: PtyShellStopResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body = PtyShellStopRequest {
+        shell_id: shell_id.to_string(),
+        agent_block_id: block_id.to_string(),
+    };
+    let result: PtyShellStopResponse = cx.post_as("/api/v1/ptyshell/stop", &body, "ptyshell/stop").await?;
     Ok(if result.released {
         format!("released the agent lock on shell {shell_id} (the shell itself keeps running)")
     } else {
