@@ -142,6 +142,10 @@ impl RemotePane {
     }
 
     fn tell(&self, change: Change) {
+        // A stopped pane says nothing more but how it ended: its feed may finish a step after it was stopped.
+        if self.stop.is_cancelled() && !matches!(change, Change::Connection(Connection::Ended { .. })) {
+            return;
+        }
         if let Change::Connection(c) = &change {
             self.facts.lock().connection = Some(c.clone());
         }
@@ -270,6 +274,8 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
     let mut brought_lines = false;
     loop {
         let chunk = tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return Lost::Stopped,
             c = feed.chunk() => c,
         };
@@ -305,6 +311,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
     pane.tell(Change::Connection(Connection::Connecting));
     loop {
         let opened = tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return,
             r = open(&pane, peers, resume) => r,
         };
@@ -335,6 +343,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
         let (wait, next) = next_wait(backoff, brought_lines);
         backoff = next;
         tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return,
             _ = tokio::time::sleep(wait) => {}
         }
@@ -399,19 +409,40 @@ impl Panes {
     /// asks again), and the agent it showed before, if another, closed for it.
     pub fn open_for(&self, block_id: &str, peer_id: &str, agent: &str) -> Result<Arc<RemotePane>, String> {
         let want = (peer_id.to_string(), agent.to_string());
-        let before = self.blocks.lock().get(block_id).cloned();
+        // Held across the look, the open and the record, so two opens of one pane at once count it once. (The
+        // lock order is `blocks`, then `open`, everywhere.)
+        let mut blocks = self.blocks.lock();
+        let before = blocks.get(block_id).cloned();
         if before.as_ref() == Some(&want) {
             if let Some(pane) = self.get(peer_id, agent) {
                 return Ok(pane);
             }
         }
         if let Some((p, a)) = before {
-            self.blocks.lock().remove(block_id);
+            blocks.remove(block_id);
             self.close(&p, &a);
         }
         let pane = self.open(peer_id, agent)?;
-        self.blocks.lock().insert(block_id.to_string(), want);
+        blocks.insert(block_id.to_string(), want);
         Ok(pane)
+    }
+
+    /// The pairing with `peer_id` was forgotten here: every pane of that computer ends now, saying so, and no
+    /// window pane counts as showing it.
+    pub fn end_computer(&self, peer_id: &str) {
+        let mut blocks = self.blocks.lock();
+        blocks.retain(|_, (p, _)| p != peer_id);
+        let ended: Vec<Arc<RemotePane>> = {
+            let mut open = self.open.lock();
+            let keys: Vec<_> = open.keys().filter(|(p, _)| p == peer_id).cloned().collect();
+            keys.into_iter().filter_map(|k| open.remove(&k)).map(|(pane, _)| pane).collect()
+        };
+        drop(blocks);
+        for pane in ended {
+            pane.stop.cancel();
+            let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
+            pane.tell(Change::Connection(Connection::Ended { reason: "forgotten".into(), message }));
+        }
     }
 
     /// The window's pane `block_id` is gone, or shows something else now.
@@ -509,6 +540,24 @@ mod tests {
         assert!(panes.get("p", "a").is_none(), "b1 moved on and b2 closed: nothing shows it");
         panes.close_for("b1");
         panes.close_for("b1");
+        assert!(panes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_computer_ends_its_panes_at_once_and_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
+        let panes = Panes::new(peers);
+        let gone = panes.open_for("b1", "p", "a").unwrap();
+        panes.open_for("b2", "p", "b").unwrap();
+        panes.open_for("b3", "q", "a").unwrap();
+        panes.end_computer("p");
+        assert!(gone.stop.is_cancelled());
+        assert!(matches!(gone.facts().connection, Some(Connection::Ended { ref reason, .. }) if reason == "forgotten"));
+        assert_eq!(panes.len(), 1, "only the other computer's pane is left");
+        panes.close_for("b1");
+        assert_eq!(panes.len(), 1, "its window pane no longer counts as showing it");
+        panes.close_for("b3");
         assert!(panes.is_empty());
     }
 

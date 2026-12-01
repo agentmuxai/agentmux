@@ -51,7 +51,10 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_REMOTE_PANE_FORGET, move |req: RemotePaneForgetReq, ctx| async move {
         the_windows(&ctx)?;
         // The keychain deletes may wait on the OS: off the async workers.
-        tokio::task::spawn_blocking(move || panes.peers().forget(&req.id)).await.map_err(|e| e.to_string())??;
+        let id = req.id.clone();
+        tokio::task::spawn_blocking(move || panes.peers().forget(&id)).await.map_err(|e| e.to_string())??;
+        // Its open panes end now, not at their feed's next reconnect.
+        panes.end_computer(&req.id);
         Ok(computers(panes))
     });
     engine.register_typed(COMMAND_REMOTE_PANE_OPEN, move |req: RemotePaneOpenReq, ctx| async move {
