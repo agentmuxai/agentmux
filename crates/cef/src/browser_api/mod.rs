@@ -57,6 +57,7 @@ pub mod last_input;
 pub mod locate;
 pub mod nav_settle;
 mod orphan_labels;
+pub mod canvas_act;
 pub mod canvas_clip;
 pub mod page_clip;
 pub mod page_state;

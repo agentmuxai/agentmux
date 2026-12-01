@@ -21,7 +21,7 @@ use crate::state::AppState;
 
 /// The largest image asked for, in CSS pixels: a page longer is cut here and the answer says so. The width is the
 /// viewport's own, so a responsive page keeps the layout the person has.
-const MAX_HEIGHT: f64 = 8000.0;
+pub const MAX_HEIGHT: f64 = 8000.0;
 /// How long the page takes to show the new size, and how often to look.
 const SETTLE_POLL: Duration = Duration::from_millis(50);
 const SETTLE_POLLS: u32 = 20;

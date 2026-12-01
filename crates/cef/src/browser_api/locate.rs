@@ -207,7 +207,7 @@ async fn locate(state: &Arc<AppState>, root: &mut CdpSession, req: &LocateReq, e
     let target = found
         .pointer("/result/objectId")
         .and_then(Value::as_str)
-        .ok_or("nothing at that point can be clicked or filled by reference (plain text, a picture or a canvas): hand the step to the person with handoff")?
+        .ok_or("nothing at that point can be clicked or filled by reference (plain text, a picture or a canvas): click a canvas by its ref from a snapshot with x and y in its own pixels, or hand the step to the person with handoff")?
         .to_string();
     let described = call(&mut on, "DOM.describeNode", json!({ "objectId": target })).await?;
     let control = described.pointer("/node/backendNodeId").and_then(Value::as_i64).ok_or("the element at that point has no node to take a reference by")?;

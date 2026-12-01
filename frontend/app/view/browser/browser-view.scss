@@ -374,6 +374,18 @@ $browser-nav-stack-below: 388px;
         }
     }
 
+    // The canvas an approval is about, with the point marked: small, in a frame of its own.
+    .browser-attention-picture {
+        display: block;
+        max-width: 100%;
+        max-height: 240px;
+        object-fit: contain;
+        margin: var(--space-2) 0;
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        background: var(--main-bg-color);
+    }
+
     .browser-attention-fields {
         border-collapse: collapse;
         font-size: var(--text-sm);
