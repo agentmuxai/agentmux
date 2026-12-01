@@ -217,19 +217,8 @@ async fn run_inner(
 mod tests {
     use super::*;
     use crate::backend::obj::{Tab, Workspace};
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::Event;
-
-    async fn dispatch_apply(
-        state: &crate::server::AppState,
-        cmd: agentmux_common::ipc::Command,
-    ) -> Vec<agentmux_common::ipc::Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
 
     /// Seed: a workspace with two tabs (last-tab guard requires >1).
     /// Returns `(state, ws_id, tab_a_id, tab_b_id)`.

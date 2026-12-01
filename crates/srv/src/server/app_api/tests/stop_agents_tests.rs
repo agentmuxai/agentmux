@@ -6,19 +6,11 @@
 // §3.1, §3.2, §3.5). Seeded through the reducer, like `close_pane_tests`.
 
 use super::*;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::api_types::{ClosePaneRequest, UiAutomationAuth};
 use agentmux_common::ipc::{Command, Event};
 use super::pane::{close_pane_as, handle_close_pane};
 use axum::response::IntoResponse;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// A workspace, a tab and one plain block (no agent meta).
 async fn seed(state: &AppState) -> (String, String) {

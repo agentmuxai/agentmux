@@ -477,16 +477,8 @@ pub(crate) async fn finish_close(state: &AppState, block_id: &str) {
 mod tests {
     use super::*;
     use crate::backend::obj::Block;
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::Event;
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
 
     async fn seed_tab(state: &AppState) -> (String, String) {
         let ws_id = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })

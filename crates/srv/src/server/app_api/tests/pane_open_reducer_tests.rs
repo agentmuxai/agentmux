@@ -6,16 +6,8 @@
 
 use super::*;
 use crate::backend::rpc_types::CommandPaneOpenData;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// Regression for #1681: the docked `pane.open` path created its block
 /// store-only (`wcore::create_block`), so the block was absent from the
