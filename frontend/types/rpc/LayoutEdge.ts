@@ -2,6 +2,6 @@
 
 /**
  * Where a pane that is moved to the layout's edge goes: a band across the whole top or the whole bottom of the
- * layout, or across its middle.
+ * layout, or across its middle; or a column down the whole of its left or right side.
  */
-export type LayoutEdge = "top" | "bottom" | "middle";
+export type LayoutEdge = "top" | "bottom" | "middle" | "left" | "right";

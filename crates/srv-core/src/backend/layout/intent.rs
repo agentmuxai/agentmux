@@ -417,6 +417,8 @@ const HALF_SIZE: f32 = 1.5 * DEFAULT_NODE_SIZE;
 /// - a column of rows: the band is one more row, first, last, or in the middle;
 /// - one row of columns, or one pane: the band is above (or below) the rest, which becomes the rest of a new column;
 /// - across the middle of a row of columns: its first half above the band, the others below it.
+/// A column down the left or right side is the same turned: one more column of a row of columns, first or last; else the
+/// rest (a column of rows, or one pane) is wrapped in a new row beside it.
 /// Nothing changes where the rest is one pane and the band is asked for the middle. The pane's own place closes.
 /// The middle of a column is after half of its rows, rounded up.
 fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, ids: &mut NodeIds) -> Result<(), LayoutError> {
@@ -439,6 +441,7 @@ fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, 
     }
     node.size = BAND_SIZE;
     let in_column = rest.flex_direction == FlexDirection::Column && !rest.children.is_empty();
+    let in_row = rest.flex_direction == FlexDirection::Row && !rest.children.is_empty();
     let placed = match edge {
         LayoutEdge::Top | LayoutEdge::Bottom if in_column => {
             let at = if edge == LayoutEdge::Top { 0 } else { rest.children.len() as i64 };
@@ -449,6 +452,16 @@ fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, 
             let at = rest.children.len().div_ceil(2) as i64;
             add_child_at(&mut rest, at, node, ids);
             rest
+        }
+        LayoutEdge::Left | LayoutEdge::Right if in_row => {
+            let at = if edge == LayoutEdge::Left { 0 } else { rest.children.len() as i64 };
+            add_child_at(&mut rest, at, node, ids);
+            rest
+        }
+        LayoutEdge::Left | LayoutEdge::Right => {
+            rest.size = BESIDE_BAND_SIZE;
+            let children = if edge == LayoutEdge::Left { vec![node, rest] } else { vec![rest, node] };
+            new_node(FlexDirection::Row, DEFAULT_NODE_SIZE, children, None, ids)
         }
         LayoutEdge::Top | LayoutEdge::Bottom => {
             rest.size = BESIDE_BAND_SIZE;

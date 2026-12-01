@@ -16,7 +16,9 @@ import {
     LayoutTreeClearTreeAction,
     LayoutTreeInsertNodeAction,
     LayoutTreeInsertNodeAtIndexAction,
+    LayoutEdge,
     LayoutTreeMinimizeNodeAction,
+    LayoutTreeMoveToEdgeAction,
     LayoutTreeReplaceNodeAction,
     LayoutTreeSplitHorizontalAction,
     LayoutTreeSplitVerticalAction,
@@ -133,6 +135,15 @@ function mirroredLeaf(action: LayoutActionData) {
     const leaf = newLayoutNode(undefined, action.nodesize, undefined, { blockId: action.blockid });
     if (action.nodeid) leaf.id = action.nodeid;
     return leaf;
+}
+
+/** srv moved the pane holding `action.blockid` to an edge of the layout (`move_block_to_edge`; an unpinned pane, back on
+ *  the edge it was pinned to): do the same to the mirror. The edge rides in `position`. */
+function mirrorMoveToEdge(model: LayoutModel, action: LayoutActionData) {
+    const node = model.treeState.rootNode && findNodeByBlockId(model.treeState.rootNode, action.blockid);
+    if (!node || !["top", "bottom", "middle", "left", "right"].includes(action.position)) return;
+    const toEdge: LayoutTreeMoveToEdgeAction = { type: LayoutTreeActionType.MoveToEdge, nodeId: node.id, edge: action.position as LayoutEdge };
+    model.treeReducer(toEdge, false, { actionId: action.actionid });
 }
 
 /**
@@ -307,6 +318,8 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             model.treeReducer(minimize, false, { actionId: action.actionid });
             break;
         }
+        case LayoutTreeActionType.MoveToEdge:
+            return mirrorMoveToEdge(model, action);
         case LayoutTreeActionType.SplitHorizontal: {
             if (alreadyPlaced(model, action)) break;
             const targetNode = model?.getNodeByBlockId(action.targetblockid);
