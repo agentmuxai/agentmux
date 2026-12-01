@@ -115,20 +115,22 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     let target = target.ok_or_else(|| refuse(StatusCode::NOT_FOUND, "no such agent on this machine"))?;
     let caller_def = caller_def.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "the agent token names no agent on this machine"))?;
 
-    if target.id != caller_def.id && crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() != Some(caller_def.id.as_str()) {
+    if !actor.is_person() && target.id != caller_def.id && crate::backend::agent_seat::effective_seat_by_id(&state.mstore, &target.id).and_then(|s| s.lead).as_deref() != Some(caller_def.id.as_str()) {
         return Err(refuse(
             StatusCode::FORBIDDEN,
             format!("Agents export saves your own conversation, or that of an agent you lead; {} is neither. Its conversation is shared through its own visibility setting.", target.name),
         ));
     }
-    if caller_def.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
+    // The file is written on this computer for the agent the person named, not for the agent that signs for them.
+    let writer = if actor.is_person() { &target } else { &caller_def };
+    if writer.runtime() != crate::backend::runtime_adapter::RuntimeKind::Host {
         return Err(refuse(
             StatusCode::FORBIDDEN,
             "a container agent has no folder on this computer to write the file to; exporting from a container agent arrives with the container step of the move build. Ask an agent that runs natively, or the person in My Agents.",
         ));
     }
 
-    if req.hand_over && target.id == actor.uid() {
+    if req.hand_over && !actor.is_person() && target.id == actor.uid() {
         return Err(refuse(
             StatusCode::CONFLICT,
             "an agent cannot hand itself over: it keeps running and receiving messages until it is stopped, so it would still be alive here when the file is imported elsewhere. Ask the agent that leads it, or the person in My Agents, to export it with hand_over: true.",
@@ -137,7 +139,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
-    let written = write_archive(state, &target, &caller_def, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape)).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {
