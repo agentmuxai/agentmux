@@ -20,6 +20,7 @@ enum Family {
     Shell,
     Ui,
     Panes,
+    Browser,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -85,6 +86,15 @@ fn calls() -> Vec<Call> {
         c(Panes, "NewTab", json!({ "name": "n" }), "new tab", false),
         c(Panes, "FocusWindow", json!({ "window_id": "w" }), "focus window", false),
         c(Panes, "RegisterDevServer", json!({ "project": "p", "port": 3000 }), "RegisterDevServer", true),
+        c(Browser, "BrowserNavigate", json!({ "url": "https://example.com" }), "navigate", false),
+        c(Browser, "BrowserBack", json!({}), "back", false),
+        c(Browser, "BrowserForward", json!({}), "forward", false),
+        c(Browser, "BrowserReload", json!({}), "reload", false),
+        c(Browser, "BrowserEval", json!({ "script": "1" }), "eval", true),
+        c(Browser, "BrowserFocusElement", json!({ "selector": "#a" }), "focus_element", false),
+        c(Browser, "BrowserFocusInfo", json!({}), "focus_info", true),
+        c(Browser, "BrowserShow", json!({ "pane": "b1" }), "Browser show", false),
+        c(Browser, "BrowserHide", json!({ "pane": "b1" }), "Browser hide", false),
     ]
 }
 
@@ -101,6 +111,7 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Shell => shell::call(call.tool, &call.args, &cx).await,
         Family::Ui => ui::call(call.tool, &call.args, &cx).await,
         Family::Panes => panes::call(call.tool, &call.args, &cx).await,
+        Family::Browser => browser::call(call.tool, &call.args, &cx).await,
     }
 }
 
