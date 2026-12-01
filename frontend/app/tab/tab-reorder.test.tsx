@@ -37,7 +37,7 @@ vi.mock("@/util/platformutil", async (importOriginal) => ({
     isWindows: () => true,
 }));
 
-import { beginDrag, endDrag, markReleased } from "@/app/drag/drag-session";
+import { beginDrag, endDrag, markReleased, session } from "@/app/drag/drag-session";
 import { tileItemType } from "@/app/drag/drag-types";
 import { dragActivatedTabIds, startWindowTabDrag } from "./tabbar-dnd";
 import { useTabDragAndDrop } from "./tab-reorder";
@@ -150,5 +150,42 @@ describe("tab bar tear-off cursor (Windows)", () => {
         startWindowTabDrag("tab-1", "ws-1", true);
         markReleased();
         expect(dragOverAt(200, 200).defaultPrevented).toBe(false);
+    });
+});
+
+describe("Escape during a window-tab drag", () => {
+    const escape = () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+
+    it("marks the drag escaped, for the release to read", () => {
+        mount();
+        startWindowTabDrag("tab-1", "ws-1", true);
+        expect(session()?.escaped).toBeFalsy();
+        escape();
+        expect(session()?.escaped).toBe(true);
+    });
+
+    it("another key does not, and neither does Escape once the tab is released", () => {
+        mount();
+        startWindowTabDrag("tab-1", "ws-1", true);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+        expect(session()?.escaped).toBeFalsy();
+        markReleased();
+        escape();
+        expect(session()?.escaped).toBeFalsy();
+    });
+
+    it("leaves a drag of another kind alone", () => {
+        mount();
+        beginDrag("tile", { nodeId: "n1", tabId: "tab-1" });
+        escape();
+        expect(session()?.escaped).toBeFalsy();
+    });
+
+    it("stops listening when the tab bar goes", () => {
+        mount();
+        cleanup();
+        startWindowTabDrag("tab-1", "ws-1", true);
+        escape();
+        expect(session()?.escaped).toBeFalsy();
     });
 });

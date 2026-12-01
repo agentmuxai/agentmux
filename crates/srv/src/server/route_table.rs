@@ -23,7 +23,19 @@ pub(super) struct Declared {
 }
 
 /// Every group declared with `declared_routes!`.
-pub(super) const GROUPS: &[&[Declared]] = &[super::vault_routes::VAULT_ROUTES];
+pub(super) const GROUPS: &[&[Declared]] = &[
+    super::vault_routes::VAULT_ROUTES,
+    super::routes::REACTIVE_ROUTES,
+    super::routes::BUS_ROUTES,
+    super::routes::AGENT_API_ROUTES,
+    super::routes::MEMORY_AND_IDENTITY_ROUTES,
+    super::routes::EXTERNAL_HOST_ROUTES,
+    super::routes::BROWSER_CONTROL_ROUTES,
+    super::routes::AGENT_DEFINITION_ROUTES,
+    super::routes::GOOGLE_AGENT_ROUTES,
+    super::routes::OS_LINK_ROUTES,
+    super::routes::WIDGET_FILES_ROUTES,
+];
 
 /// Every declared route, group after group.
 pub(super) fn declared() -> impl Iterator<Item = &'static Declared> {
@@ -60,7 +72,7 @@ macro_rules! declared_routes {
         }
 
         /// The routes of the function above, as declared.
-        $vis const $table: &[$crate::server::route_table::Declared] = &[
+        pub(in $crate::server) const $table: &[$crate::server::route_table::Declared] = &[
             $($crate::server::route_table::Declared {
                 method: stringify!($method),
                 path: $path,

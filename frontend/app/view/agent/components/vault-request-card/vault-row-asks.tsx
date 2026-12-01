@@ -14,7 +14,8 @@ import { Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { openVaultAt } from "@/app/view/vault/open-vault";
 import { answerUse, declineRequest, sameAgent, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
-import { CLIP, Clipped, clock, secondsLeft } from "@/app/view/vault/vault-use-question";
+import { CLIP, clock } from "@/app/view/vault/vault-clip";
+import { Clipped, secondsLeft } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import "./vault-request-card.scss";
 

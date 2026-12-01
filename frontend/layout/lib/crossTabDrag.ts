@@ -19,29 +19,20 @@ import * as MOS from "@/app/store/mos";
 import { redockFloaterPane } from "@/app/workspace/floater-panes";
 import { Logger } from "@/util/logger";
 import { fireAndForget } from "@/util/util";
+import { sentDirection } from "./dropSplits";
 import { holdDrop, releaseHeldDrop } from "./heldDrop";
 import { getLayoutModelForTabById } from "./layoutModelHooks";
 import { reconcileWithStoredLayout } from "./layoutIntents";
 import { DropDirection } from "./types";
 
 /**
- * Clamp Outer* drop directions to their inner equivalents for CROSS-TAB
- * drags. In-tab, Outer* commits a Move that inserts at the grandparent
- * level (spanning the full cross axis) — and the ghost placeholder
- * previews exactly that. But a cross-tab drop commits through
- * RedockFloatingPane → queue_target_layout_split, which can only express
- * "split THIS leaf" (Outer* becomes a 20% band of the target leaf) — a
- * visibly different result from what the ghost showed. Clamping to the
- * inner direction makes preview and commit agree: both are a half-split
- * of the hovered leaf.
+ * The direction a cross-tab drop sends srv for a drop in `dir`. In-tab, Outer* commits a Move that inserts at
+ * the grandparent level (spanning the full cross axis). A cross-tab drop commits through RedockFloatingPane →
+ * queue_target_layout_split, which can only split the hovered leaf, so the page shows the half-split of that
+ * leaf for Outer* too and sends the direction of the split it shows (`sentDirection`, dropSplits.ts: one entry
+ * of the list srv commits from, for the preview and for the commit).
  */
-export function clampCrossTabDirection(dir: DropDirection | undefined): DropDirection | undefined {
-    if (dir === undefined) return undefined;
-    if (dir >= DropDirection.OuterTop && dir <= DropDirection.OuterLeft) {
-        return (dir - 4) as DropDirection;
-    }
-    return dir;
-}
+export const clampCrossTabDirection = sentDirection;
 
 export type CrossTabDropRecord = {
     /** The tabs of the dragged pane, in order (one for a lone pane or a single pill), the first landing as the pane. */
