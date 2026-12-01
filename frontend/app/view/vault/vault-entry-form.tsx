@@ -26,9 +26,9 @@ import {
     cardGroup,
     cardLuhn,
     expiryParts,
-    expiryYears,
 } from "./vault-card";
 import { createAsyncAction, type AsyncAction } from "./vault-action";
+import { ExpirySelects } from "./vault-expiry";
 import { kindsIn, type VaultInput, vaultKind, type VaultKind } from "./vault-kinds";
 import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
@@ -369,7 +369,6 @@ function CardCodeRow({ s, p }: { s: FormState; p: VaultInput }) {
     );
 }
 
-const MONTHS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0"));
 /** The parts an expiry is kept in: the month, the year, and the older single one. */
 const EXPIRY_PARTS = ["exp_month", "exp_year", "expiry"];
 
@@ -378,10 +377,6 @@ function CardExpiryRow({ s }: { s: FormState }) {
     const saved = () => expiryParts(s.editing?.fields.expires);
     const month = () => s.parts.exp_month || saved()?.month || "";
     const year = () => s.parts.exp_year || saved()?.year || "";
-    const years = () => {
-        const list = expiryYears().map(String);
-        return year() && !list.includes(year()) ? [year(), ...list] : list;
-    };
     const choose = (m: string, y: string) => {
         s.setParts("exp_month", m);
         s.setParts("exp_year", y);
@@ -396,19 +391,14 @@ function CardExpiryRow({ s }: { s: FormState }) {
     return (
         <Field label={t("vault.form.expiry")} layout="stacked" hint={cleared() ? t("vault.form.willClear") : undefined}>
             <div class="vault-part vault-card-expiry">
-                <Select
-                    ariaLabel={t("vault.form.expiryMonth")}
-                    value={cleared() ? "" : month()}
+                <ExpirySelects
+                    month={cleared() ? "" : month()}
+                    year={cleared() ? "" : year()}
                     disabled={cleared()}
-                    onChange={(m) => choose(m, year())}
-                    options={[{ value: "", label: t("vault.form.month") }, ...MONTHS.map((m) => ({ value: m, label: m }))]}
-                />
-                <Select
-                    ariaLabel={t("vault.form.expiryYear")}
-                    value={cleared() ? "" : year()}
-                    disabled={cleared()}
-                    onChange={(y) => choose(month(), y)}
-                    options={[{ value: "", label: t("vault.form.year") }, ...years().map((y) => ({ value: y, label: y }))]}
+                    words={{ month: t("vault.form.month"), year: t("vault.form.year"), monthName: t("vault.form.expiryMonth"), yearName: t("vault.form.expiryYear") }}
+                    keepYear={year()}
+                    onMonth={(m) => choose(m, year())}
+                    onYear={(y) => choose(month(), y)}
                 />
                 <Show when={s.editing && EXPIRY_PARTS.some((name) => s.isSet(name))}>
                     <Button density="compact" tone="quiet" pressed={cleared()} onClick={toggleClear}>
