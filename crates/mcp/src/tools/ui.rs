@@ -31,7 +31,14 @@ async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
     let resp = client
         .post(&url)
         .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiScreenshotRequest { auth, pane: pane_arg(arguments), full_page: arguments.get("full_page").and_then(Value::as_bool), region })
+        .json(&UiScreenshotRequest {
+            auth,
+            pane: pane_arg(arguments),
+            full_page: arguments.get("full_page").and_then(Value::as_bool),
+            region,
+            canvas: arguments.get("canvas").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
+            scale: scale_arg(arguments)?,
+        })
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
@@ -45,6 +52,14 @@ async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String
         .await
         .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
     screenshot_text(&result, crate::self_keys::in_container(), &container_media_dir())
+}
+
+/// The `scale` argument of a screenshot: device pixels per CSS pixel, or none. Not a number is a mistake, not a default.
+fn scale_arg(arguments: &Value) -> Result<Option<f64>> {
+    match arguments.get("scale") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().map(Some).ok_or_else(|| anyhow::anyhow!("scale is a number: device pixels per CSS pixel")),
+    }
 }
 
 /// The `region` argument of a screenshot: x, y, width and height in CSS pixels, or none.
