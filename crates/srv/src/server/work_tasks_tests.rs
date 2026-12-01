@@ -730,3 +730,19 @@ mod quote {
         assert_eq!(quote_for_turn(&turn("user", 100_000), "fix it", Some(100_000), true), "");
     }
 }
+
+#[tokio::test]
+async fn tasks_get_carries_one_line_of_tokens_and_tasks_tokens_the_detail() {
+    let app = app();
+    let (_, v) = post(&app, "/agentmux/work", json!({"title": "t", "payload": "p"})).await;
+    let num = v["num"].as_i64().expect("a number");
+    let (s, got) = get(&app, &format!("/agentmux/work/{num}"), "a1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(got["token_line"], json!("tokens: none counted yet"));
+    let (s, detail) = get(&app, &format!("/agentmux/work/{num}/tokens"), "a1").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(detail["text"].as_str().unwrap().contains("do not count or report your own"), "{detail}");
+    assert_eq!(detail["detail"]["tokens"]["calls"], json!(0));
+    let (s, _) = get(&app, "/agentmux/work/9999/tokens", "a1").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}

@@ -768,7 +768,33 @@ pub(super) async fn handle_work_get(
     let mut v = serde_json::to_value(&task).unwrap_or_default();
     let history = state.work_store.work_events(&task.item.id, GET_HISTORY).unwrap_or_default();
     v["history"] = serde_json::to_value(history).unwrap_or_default();
+    // The one line of the task's tokens (`Tasks get` shows it; the detail is `Tasks tokens`).
+    if let Ok(Some(detail)) = state.work_store.work_tokens_detail(&task.item.id) {
+        v["token_line"] = json!(detail.line());
+    }
     (StatusCode::OK, Json(v))
+}
+
+/// `GET /agentmux/work/:id/tokens` (`Tasks` `tokens`): a task's tally and where it went, as counts, for any agent that
+/// sees its board. Never part of the answers an agent gets anyway: it costs nothing unless it asks.
+pub(super) async fn handle_work_tokens(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    caller: Option<axum::Extension<Caller>>,
+) -> (StatusCode, Json<Value>) {
+    let none = || (StatusCode::NOT_FOUND, Json(json!({ "error": "no such task" })));
+    let id = resolve_id(&state, &id);
+    if !sees_task(&state, caller.as_deref(), &id) {
+        return none();
+    }
+    match state.work_store.work_tokens_detail(&id) {
+        Ok(Some(detail)) => {
+            let name = state.work_store.work_board_get(&id).ok().flatten().map(|t| format!("task {}", t.card.name())).unwrap_or_else(|| format!("work item {id}"));
+            (StatusCode::OK, Json(json!({ "text": detail.text(&name), "detail": detail })))
+        }
+        Ok(None) => none(),
+        Err(e) => failed(e),
+    }
 }
 
 /// Whether the caller may see the board a task is on (a call with no token sees every board). A task
