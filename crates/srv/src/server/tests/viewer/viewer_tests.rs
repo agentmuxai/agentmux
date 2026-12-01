@@ -794,7 +794,7 @@ async fn an_agent_hidden_while_watched_is_reset_and_closed() {
     let state = test_state();
     let (name, block, def) = register_defined(&state, "viewer-hide-live");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_millis(50), status_poll: std::time::Duration::from_secs(3600), follow_poll: std::time::Duration::from_secs(3600) };
     let stream = feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name));
     let mut stream = Box::pin(stream);
@@ -871,7 +871,7 @@ async fn an_agent_without_a_state_gets_no_status_event() {
     let state = test_state();
     let (name, block, _) = register_defined(&state, "viewer-status-absent");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_secs(3600), status_poll: std::time::Duration::from_millis(20), follow_poll: std::time::Duration::from_secs(3600) };
     let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name)));
     next_bytes(&mut stream).await.unwrap();
@@ -887,7 +887,7 @@ async fn a_feed_follows_state_changes_and_says_when_the_state_is_gone() {
     let state = test_state();
     let (name, block) = register_working(&state, "viewer-status-change");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_secs(3600), status_poll: std::time::Duration::from_millis(20), follow_poll: std::time::Duration::from_secs(3600) };
     let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name)));
     next_bytes(&mut stream).await.unwrap();
@@ -961,7 +961,7 @@ async fn a_feed_follows_its_agent_to_a_new_block() {
     let state = test_state();
     let (name, old_block, _) = register_defined(&state, "viewer-moved");
     append(&state, &old_block, "{\"old\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &old_block),
         "claude".into(),
@@ -1002,7 +1002,7 @@ async fn a_feed_does_not_follow_its_agent_into_a_hidden_block() {
     let state = test_state();
     let (name, old_block, _) = register_defined(&state, "viewer-moved-hidden");
     append(&state, &old_block, "{\"old\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &old_block),
         "claude".into(),
@@ -1041,7 +1041,7 @@ async fn lines_another_writer_adds_to_the_shared_transcript_reach_the_feed_once(
     let (name, block, def) = register_defined(&state, "viewer-shared");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
     shared_append(&gfs, &zone, b"{\"n\":0}\n{\"n\":1}\n");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),
@@ -1078,7 +1078,7 @@ async fn a_feed_on_the_blocks_own_transcript_moves_to_a_shared_one_that_starts_l
     let (name, block, def) = register_defined(&state, "viewer-shared-after-local");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
     append(&state, &block, "{\"local\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),
@@ -1106,7 +1106,7 @@ async fn a_feed_opened_before_any_transcript_picks_up_the_shared_one() {
     let mut state = test_state();
     let (name, block, def) = register_defined(&state, "viewer-shared-late");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),

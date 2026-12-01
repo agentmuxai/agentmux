@@ -16,4 +16,12 @@ can_send: boolean,
  * It paired with a key, so it can sign what it sends. A device without
  * one must pair again before it can be allowed to send.
  */
-has_key: boolean, };
+has_key: boolean, 
+/**
+ * `phone` or `computer` (another computer's remote panes).
+ */
+device_kind: string, 
+/**
+ * The host's person stopped its viewing (`viewer.stop-watching`): it opens no feed until allowed again.
+ */
+viewing_stopped: boolean, };

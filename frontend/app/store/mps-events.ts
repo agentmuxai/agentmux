@@ -239,6 +239,7 @@ export const WpsEvent = {
     BrowserProfilesChanged: "browserprofiles:changed",
     PinsChanged: "pins:changed",
     ViewerDevicesChanged: "viewerdevices:changed",
+    ViewerWatchingChanged: "viewerwatching:changed",
     /** What srv knows about newer AgentMux releases (crates/srv-core/src/backend/update/check.rs). */
     AppUpdateStatus: "app:updatestatus",
     /** Agents' requests to upgrade AgentMux, waiting for the user (crates/srv-core/src/backend/upgrade_request.rs). */

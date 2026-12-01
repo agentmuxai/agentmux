@@ -22,6 +22,7 @@ mod two_srv_computer_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;
+mod two_srv_watching_tests;
 mod two_srv_signed_open_tests;
 mod two_srv_tests;
 
