@@ -20,6 +20,7 @@ import { SeatTag } from "../../../agent-model/seat-tag";
 import { resolveEffectiveVendor } from "../providers/catalog";
 import { retiredProviderReason } from "../providers/retired-providers";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
+import { handoverDetail, handoverLabel } from "./my-agents-computer";
 import { noPreviewText } from "./my-agents-list-text";
 import type { MyAgentsListProps } from "./MyAgentsList";
 import { RuntimeBadge } from "./RuntimeBadge";
@@ -134,6 +135,26 @@ function RowBadges({ s }: { s: RowState }) {
                 {(why) => (
                     <Tag tone="warn" detail={why()}>
                         {t("agentCard.unavailable")}
+                    </Tag>
+                )}
+            </Show>
+            {/* Where it runs: an agent that went to another computer says where (and does not claim to run here); one that
+                is here names this computer once another is on the LAN. */}
+            <Show
+                when={row.handover}
+                fallback={
+                    <Show when={list.computerName?.()}>
+                        {(name) => (
+                            <Tag class="agent-computer-tag" detail={t("agentCard.runsOnDetail", { computer: name() })}>
+                                {name()}
+                            </Tag>
+                        )}
+                    </Show>
+                }
+            >
+                {(h) => (
+                    <Tag class="agent-moved-tag" tone="warn" detail={handoverDetail(h())}>
+                        {handoverLabel(h())}
                     </Tag>
                 )}
             </Show>

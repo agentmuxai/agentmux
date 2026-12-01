@@ -562,3 +562,41 @@ describe("the chevron", () => {
         ]);
     });
 });
+
+
+describe("where the agent runs", () => {
+    const mountWith = (row: Partial<RecentSessionRow>, computerName: () => string | undefined) => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        render(
+            () => (
+                <ul>
+                    <MyAgentsRow
+                        row={makeRow(row)}
+                        list={{ onReattach: vi.fn(), computerName } as unknown as MyAgentsListProps}
+                        now={() => 1}
+                        isExpanded={() => false}
+                        onToggle={vi.fn()}
+                        tileRef={vi.fn()}
+                    />
+                </ul>
+            ),
+            { container: host }
+        );
+        return host;
+    };
+    it("shows this computer's name on a tile when the list has one", () => {
+        const host = mountWith({}, () => "Narko");
+        expect(host.querySelector(".agent-computer-tag")?.textContent).toBe("Narko");
+        expect(host.querySelector(".agent-moved-tag")).toBeNull();
+    });
+    it("shows no computer chip when the list has none", () => {
+        const host = mountWith({}, () => undefined);
+        expect(host.querySelector(".agent-computer-tag")).toBeNull();
+    });
+    it("says where a moved agent went, in place of the computer chip", () => {
+        const host = mountWith({ handover: { state: "moved", to: "starpower", at_ms: 5 } }, () => "Narko");
+        expect(host.querySelector(".agent-moved-tag")?.textContent).toBe("Moved to starpower");
+        expect(host.querySelector(".agent-computer-tag")).toBeNull();
+    });
+});

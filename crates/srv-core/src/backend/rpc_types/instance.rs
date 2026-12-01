@@ -242,6 +242,24 @@ pub struct RecentSessionRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub seat: Option<super::SeatSummary>,
+    /// Where the agent went, when it was handed over or moved to another computer: the My Agents tile reads
+    /// `Moved to <computer>` with Bring back. Absent for an agent that is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handover: Option<HandoverSummary>,
+}
+
+/// An agent's hand-over mark as the My Agents list shows it (the mark itself is `registry::Handover`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct HandoverSummary {
+    /// `handed_over` (stopped here, being moved or saved to a file) or `moved` (registered on another computer).
+    pub state: String,
+    /// The computer it went to (or `a file`); empty when not recorded.
+    pub to: String,
+    /// When the mark was written (ms since epoch).
+    #[ts(type = "number")]
+    pub at_ms: i64,
 }
 
 /// Response envelope for `listrecentsessions`. Introduced alongside the
