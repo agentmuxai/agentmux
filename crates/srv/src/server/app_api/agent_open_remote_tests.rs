@@ -6,16 +6,8 @@
 use super::*;
 use crate::backend::obj::{Client, Tab, Window, Workspace};
 use crate::backend::storage::agents::test_agent_def;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// srv with no window, workspace or tab: `test_state` seeds them straight into the store, which the
 /// reducer that makes tabs does not know.

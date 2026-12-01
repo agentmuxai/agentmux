@@ -6,7 +6,7 @@
 use super::*;
 use crate::backend::spawn_env::run_account::note_run_account;
 use crate::backend::storage::agents::test_agent_def;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::api_types::{ContainerAsk, CreateAgentRequest, SpawnWorkerSpec, UiAutomationAuth};
 use agentmux_common::ipc::{Command, Event};
 
@@ -23,14 +23,6 @@ async fn person_stops_it(state: &AppState, block_id: &str) {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     });
-}
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
 }
 
 async fn new_tab(state: &AppState) -> String {

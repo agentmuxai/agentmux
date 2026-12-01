@@ -89,7 +89,6 @@ which builds `build:frontend`/`build:backend`/`build:host`/`copy:schema`/`bundle
                                                 a symlink into Helpers/AgentMux Server.app
        tools/bin/agentmux-{mcp,bashwrap}      ← agents' PATH; symlinks into Helpers/
        frontend/                              ← bundled UI (resolve_frontend_base_url)
-       *.dylib + vk_swiftshader_icd.json      ← GL libs (Chromium DIR_MODULE = exe dir)
      Helpers/
        AgentMux Server.app, AgentMux MCP.app, AgentMux Shell Wrapper.app
                                               ← the real srv, mcp and bashwrap files, so

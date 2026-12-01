@@ -10,14 +10,7 @@ use crate::backend::storage::agents::{AgentInstance, InstanceStatus};
 use crate::server::tests::test_state;
 use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
-
-pub(crate) async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
+pub(crate) use crate::server::tests::dispatch_apply;
 
 pub(crate) async fn seed_workspace(state: &AppState, tabs: usize) -> (String, Vec<String>) {
     let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })

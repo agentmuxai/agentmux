@@ -58,7 +58,7 @@ pub(super) fn explain_not_found(result: &mut RemoteOpResult, peer: &LanInstance)
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
 /// host differ only by how they are installed.
-pub(super) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
+pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
     let wanted = host.trim();
     if wanted.is_empty() {
         return Err("name the machine (host): remote operations never default to a machine".into());

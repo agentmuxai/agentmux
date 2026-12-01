@@ -453,6 +453,8 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "viewer.devices",
     "viewer.pair-start",
     "viewer.revoke",
+    "viewer.stop-watching",
+    "viewer.watching",
     "voice.checkPath",
     "watcheditorfile",
     "watchmediadir",

@@ -809,6 +809,11 @@ export class LayoutModel {
         this.heldContainerRect = undefined;
     }
 
+    /** The rect held for the drag in progress, where the container was when the hold began; undefined when nothing is held (containerRect.ts). */
+    heldContainerClientRect(): { top: number; left: number; width: number; height: number } | undefined {
+        return this.heldContainerRect;
+    }
+
     /**
      * The container's size as measured when the splitter drag in progress began. A drag does not
      * change the container, and measuring it again after each move's layout writes laid the whole

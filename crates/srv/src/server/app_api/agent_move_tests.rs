@@ -1,0 +1,143 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// `Agents move`, the source's side: who may ask, what is refused before anything is stopped, and the pieces the transfer is
+// made of. The destination's operations are tested where they are (`remote_ops::move_ops_tests`).
+
+use std::sync::Arc;
+
+use super::*;
+use crate::backend::storage::agents::test_agent_def;
+use crate::backend::storage::AgentDefinition;
+use crate::registry::{AgentSeat, DefinitionStore};
+use crate::server::tests::test_state;
+
+fn seated_state() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(Arc::new(DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+fn agent(state: &AppState, name: &str) -> AgentDefinition {
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, name, "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.agent_def_get(&id).unwrap().unwrap()
+}
+
+fn request(agent: Option<&str>, host: &str) -> MoveRequest {
+    MoveRequest { agent: agent.map(str::to_string), host: host.to_string(), dry_run: false, resume: false }
+}
+
+async fn ask(state: &AppState, by: &AgentDefinition, req: MoveRequest) -> Result<Value, Refusal> {
+    run(state, Some(&Caller::Agent { uid: by.id.clone() }), req).await
+}
+
+#[tokio::test]
+async fn an_agent_does_not_move_itself_and_only_its_leader_may_move_it_and_nothing_is_marked() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Mover-lead");
+    let worker = agent(&state, "Mover-worker");
+    let other = agent(&state, "Mover-other");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+
+    let own = ask(&state, &worker, request(None, "somewhere")).await.unwrap_err();
+    assert_eq!(own.status, StatusCode::CONFLICT, "{}", own.message);
+    assert!(own.message.contains("cannot move itself"), "{}", own.message);
+    let stranger = ask(&state, &other, request(Some(&worker.slug), "somewhere")).await.unwrap_err();
+    assert_eq!(stranger.status, StatusCode::FORBIDDEN, "{}", stranger.message);
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None, "nothing was stopped or marked");
+}
+
+#[tokio::test]
+async fn a_computer_that_is_not_a_peer_is_refused_before_the_agent_is_stopped() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Mover-lead2");
+    let worker = agent(&state, "Mover-worker2");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let e = ask(&state, &lead, request(Some(&worker.slug), "nowhere")).await.unwrap_err();
+    assert_eq!(e.status, StatusCode::BAD_REQUEST, "{}", e.message);
+    assert!(e.message.contains("no machine"), "{}", e.message);
+    assert_eq!(ask(&state, &lead, request(Some(&worker.slug), "  ")).await.unwrap_err().status, StatusCode::BAD_REQUEST);
+    assert_eq!(state.mstore.agent_handover_get(&worker.id).unwrap(), None);
+}
+
+#[test]
+fn an_archive_is_sent_in_chunks_of_the_size_the_destination_expects() {
+    assert_eq!(chunk_count(1), 1);
+    assert_eq!(chunk_count(CHUNK_BYTES), 1);
+    assert_eq!(chunk_count(CHUNK_BYTES + 1), 2);
+    assert_eq!(chunk_count(CHUNK_BYTES * 3), 3);
+}
+
+#[test]
+fn a_move_that_stopped_is_remembered_so_it_can_be_resumed() {
+    let uid = uuid::Uuid::new_v4().to_string();
+    assert!(read_journal(&uid).is_none());
+    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), contents: vec!["memory: 1 files".into()] };
+    write_journal(&uid, &journal).unwrap();
+    let back = read_journal(&uid).unwrap();
+    assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "narko"));
+    std::fs::remove_file(journal_path(&uid)).unwrap();
+}
+
+#[test]
+fn a_refused_or_failed_answer_is_an_error_that_says_why_and_a_done_one_is_its_result() {
+    assert_eq!(done("h", "x", RemoteOpResult::done(json!({ "a": 1 }))).map_err(|r| r.message).unwrap(), json!({ "a": 1 }));
+    let refused = done("h", "the offer", RemoteOpResult::refused("not_trusted")).unwrap_err();
+    assert!(refused.message.contains("not_trusted") && refused.message.contains("the offer"), "{}", refused.message);
+    let failed = done("h", "the commit", RemoteOpResult::failed("disk full")).unwrap_err();
+    assert!(failed.message.contains("disk full"), "{}", failed.message);
+}
+
+#[tokio::test]
+async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Moving-lead");
+    let worker = agent(&state, "Moving-worker");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let claim = MoveClaim::take(&worker.id).ok().unwrap();
+    assert!(move_in_flight(&worker.id));
+    // A second move, or a resume, of the same agent is refused at once.
+    let again = ask(&state, &lead, request(Some(&worker.slug), "somewhere")).await.unwrap_err();
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.message);
+    assert!(again.message.contains("being moved right now"), "{}", again.message);
+    let mut resume = request(Some(&worker.slug), "somewhere");
+    resume.resume = true;
+    assert_eq!(ask(&state, &lead, resume).await.unwrap_err().status, StatusCode::CONFLICT);
+    // And bring_back waits for it.
+    let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
+    let req: super::super::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
+    let e = super::super::agent_handover::bring_back(&state, &actor, &req).unwrap_err();
+    assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
+    drop(claim);
+    assert!(!move_in_flight(&worker.id), "released when the move ends");
+}
+
+#[test]
+fn a_resumed_move_is_never_returned_on_a_refusal_and_asks_the_same_attempt_again_where_it_is_committing() {
+    // The resume branch reads the destination's state first: `committing` and `committed` ask the same attempt to commit
+    // again instead of offering a new one (which the destination refuses for a move in either state).
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"Some("committed" | "committing")"#), "committing is recovered with the same attempt");
+    assert!(src.contains("&& !resumed"), "a refusal returns the agent only on a first attempt");
+}
+
+#[test]
+fn a_first_move_is_refused_for_an_agent_that_is_already_handed_over() {
+    // A stopped move is continued with resume or returned with bring_back; a new move would be refused at the destination
+    // where the agent may already be placed, and would clear the mark.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains("this agent is already handed over"), "a handed-over agent is not moved again from scratch");
+    assert!(src.contains("A journal left behind by a move that was brought back"), "a stale archive is removed, not orphaned");
+}
+
+#[test]
+fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_back() {
+    let handover = include_str!("agent_handover.rs");
+    assert!(handover.contains("release_kept_move"), "bring_back asks the destination first");
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains("did not confirm the move ended"), "an unconfirmed end keeps the agent handed over");
+    assert!(src.contains("did not answer where the move stands; nothing was changed"), "a resume that cannot read the destination's state changes nothing");
+}

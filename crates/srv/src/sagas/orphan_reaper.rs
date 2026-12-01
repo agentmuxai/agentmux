@@ -295,16 +295,8 @@ fn pending_placement_blocks(state: &AppState, tab_id: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::{Command, Event};
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
 
     async fn seed_tab(state: &AppState) -> String {
         let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })

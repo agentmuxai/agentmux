@@ -528,14 +528,7 @@ mod block_reveal_tests {
     use crate::backend::notify::router::{self, BlockRevealEvent, EVENT_BLOCK_REVEAL};
     use crate::backend::obj::Window;
     use crate::server::AppState;
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &evs {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        evs
-    }
+    use crate::server::tests::dispatch_apply;
 
     struct Fixture {
         state: AppState,

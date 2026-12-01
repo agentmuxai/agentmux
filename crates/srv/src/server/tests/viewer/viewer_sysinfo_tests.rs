@@ -127,7 +127,7 @@ async fn the_feed_sends_history_after_since_then_new_samples() {
     for ts in [1_000, 2_000, 3_000] {
         publish(&state, ts, 1.0);
     }
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let cancel = lease.token.clone();
     let timing = SysinfoTiming { heartbeat: Duration::from_secs(60), poll: Duration::from_millis(10) };
     let mut stream = Box::pin(sysinfo_stream(state.broker.clone(), Some(1_000), lease, timing));
@@ -152,7 +152,7 @@ async fn the_feed_sends_history_after_since_then_new_samples() {
 async fn a_clock_that_goes_back_does_not_stop_the_feed() {
     let state = test_state();
     publish(&state, 5_000, 1.0);
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = SysinfoTiming { heartbeat: Duration::from_secs(60), poll: Duration::from_millis(10) };
     let mut stream = Box::pin(sysinfo_stream(state.broker.clone(), None, lease, timing));
     assert_eq!(ids(&read_samples(&mut stream, 1).await), vec![5_000]);
@@ -168,7 +168,7 @@ async fn a_clock_that_goes_back_does_not_stop_the_feed() {
 async fn a_stalled_feed_gets_every_kept_sample_it_missed() {
     let state = test_state();
     publish(&state, 1, 0.0);
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = SysinfoTiming { heartbeat: Duration::from_secs(60), poll: Duration::from_millis(10) };
     let mut stream = Box::pin(sysinfo_stream(state.broker.clone(), None, lease, timing));
     assert_eq!(ids(&read_samples(&mut stream, 1).await), vec![1]);

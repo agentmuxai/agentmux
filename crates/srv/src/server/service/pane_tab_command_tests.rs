@@ -12,16 +12,8 @@ use agentmux_common::{LayoutNode, LayoutNodeData};
 use crate::backend::obj::{LayoutState, Tab};
 use crate::backend::rpc_types::CommandPaneTabData;
 use crate::backend::service::WebCallType;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use crate::server::AppState;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = super::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
 
 /// A tab holding one pane with block `a`, and a second block `b` of that tab
 /// placed in no pane yet. Returns `(tab_id, layout_oid, a, b)`.

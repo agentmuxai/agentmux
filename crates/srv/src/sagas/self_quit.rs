@@ -309,7 +309,7 @@ async fn run_policy(
 mod tests {
     use super::*;
     use crate::server::agent_resources::{cron_targets, holds_claim};
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::{Command, Event};
 
     #[test]
@@ -328,14 +328,6 @@ mod tests {
         assert!(cron_targets("lark", "", "Lark", Some("uid-lark")), "legacy job, name only, case-insensitive");
         assert!(!cron_targets("Lark", "uid-other", "Lark", Some("uid-lark")));
         assert!(!cron_targets("Korp", "uid-korp", "Lark", Some("uid-lark")));
-    }
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
     }
 
     async fn seed_two_tab_pane(state: &AppState) -> (String, String, String) {

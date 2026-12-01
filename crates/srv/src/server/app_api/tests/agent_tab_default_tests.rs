@@ -6,17 +6,9 @@
 use super::agent_tab_default::{apply, browser_target, target_for, BROWSER_FIRST_SPLIT};
 use super::*;
 use crate::backend::rpc_types::CommandPaneOpenData;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 /// A tab with one pane in it (the agent's own): `(tab, pane)`.
 async fn tab_with_a_pane(state: &AppState) -> (String, String) {

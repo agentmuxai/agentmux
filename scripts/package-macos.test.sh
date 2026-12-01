@@ -120,6 +120,15 @@ else
     bad "the release build job strips the maps and uploads macos-frontend-maps" "the DMG would ship ~53MB of source maps, or the maps would never reach the release"
 fi
 
+# The GL libs are the framework's own: no second copy next to the host exe or in a helper app (about 48 MB, never loaded),
+# and a lib that only dist/cef holds stops the build.
+if ! grep -qE 'cp "\$f" "\$APP/Contents/MacOS/"|cp "\$f" "\$ha/Contents/MacOS/"' "$SCRIPT" \
+    && grep -q 'is in dist/cef but not in the CEF framework' "$SCRIPT"; then
+    ok "the GL libs are not copied outside the CEF framework, and one that would be lost stops the build"
+else
+    bad "the GL libs are not copied outside the CEF framework" "a copy next to the host exe or in a helper app is back (about 48 MB), or the guard is gone"
+fi
+
 # srv signs as the fixed identifier ai.agentmux.srv, whatever the version. srv is the only
 # process that reads the Keychain, and a Keychain item trusts an app by its designated
 # requirement, which includes the identifier: with the version in it, "Always Allow" never
