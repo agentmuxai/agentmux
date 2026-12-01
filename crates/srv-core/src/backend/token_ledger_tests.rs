@@ -572,6 +572,45 @@ fn a_released_task_keeps_its_figure_when_it_is_reopened_and_later_spend_is_after
 }
 
 #[test]
+fn a_cancelled_or_failed_task_closes_like_a_released_one_and_is_tagged() {
+    for how in ["cancelled", "failed"] {
+        let (_d, s) = store_with_task("claimed");
+        let ledger = Ledger::default();
+        ledger.note(&s, "h", &same(), ZONE, line("msg_1", 10, None).as_bytes(), 3000);
+        ledger.flush(&s);
+        let open = tokens(&s);
+        assert!(!open.is_final && open.closed_as.is_none(), "an open task is neither");
+        s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = ?1 WHERE id = 't1'", [how]).unwrap();
+        // Seen once as it ended, so what comes later is not part of the figure.
+        let closed = tokens(&s);
+        assert!(closed.is_final && closed.closed_as.as_deref() == Some(how), "{how}");
+        ledger.note(&s, "h", &same(), ZONE, line("msg_2", 20, None).as_bytes(), 6000);
+        ledger.flush(&s);
+        let later = tokens(&s);
+        assert_eq!((later.total, later.calls), (open.total, open.calls), "the figure at the close does not move");
+        assert!(later.after_release.is_some_and(|n| n > 0), "later spend is its own line");
+        // A retry or reopen is the person's decision: the tally stays closed.
+        s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'claimed' WHERE id = 't1'", []).unwrap();
+        ledger.note(&s, "h", &same(), ZONE, line("msg_3", 30, None).as_bytes(), 7000);
+        ledger.flush(&s);
+        let retried = tokens(&s);
+        assert!(retried.is_final && retried.closed_as.as_deref() == Some(how), "a retry does not reopen the tally");
+        assert_eq!((retried.total, retried.calls), (open.total, open.calls));
+        assert!(retried.after_release > later.after_release);
+    }
+}
+
+#[test]
+fn a_released_task_is_not_tagged_as_cancelled() {
+    let (_d, s) = store_with_task("claimed");
+    s.work_pr_merged("t1", 4000, 4000).unwrap();
+    s.work_pr_released("t1", "v1.0", 5000, 5000).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'cancelled' WHERE id = 't1'", []).unwrap();
+    let t = tokens(&s);
+    assert!(t.is_final && t.closed_as.is_none(), "closed by its release");
+}
+
+#[test]
 fn a_replayed_record_does_not_repeat_a_read() {
     let (_d, s) = store_with_task("claimed");
     let ledger = Ledger::default();

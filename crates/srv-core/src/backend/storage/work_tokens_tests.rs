@@ -115,6 +115,19 @@ fn the_kanban_answer_carries_the_splits_and_waste_without_repeating_the_card_fig
 }
 
 #[test]
+fn a_cancelled_task_reads_as_final_and_says_what_came_after_it_was_cancelled() {
+    let (_d, s) = store_with_task();
+    spend(&s, "progress", "user", "loap", 2, 100, 800, 100);
+    spend(&s, AFTER_RELEASE, "user", "loap", 1, 0, 0, 40);
+    s.conn().lock().unwrap().execute("UPDATE db_work_queue SET state = 'cancelled' WHERE id = 't1'", []).unwrap();
+    let d = s.work_tokens_detail("t1").unwrap().unwrap();
+    assert!(d.line().contains("+40 after it was cancelled"), "{}", d.line());
+    let text = d.text("task #1");
+    assert!(text.contains("final, cancelled"), "{text}");
+    assert!(text.contains("After the task was cancelled: +40 tokens"), "{text}");
+}
+
+#[test]
 fn a_provider_is_measured_when_srv_reads_its_usage_where_the_agent_runs() {
     assert!(is_measured("claude", "host") && is_measured("claude", "container"));
     assert!(is_measured("codex", "host") && !is_measured("codex", "container"), "Codex is read from files only a native agent has here");

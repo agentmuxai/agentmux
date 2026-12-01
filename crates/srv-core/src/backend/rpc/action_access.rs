@@ -13,22 +13,52 @@
 /// only subscribe this connection, or the handler decides per caller (`setconfig` per key, `notify.ack` by the
 /// launcher's proof). The window makes these before its own proof lands.
 pub const OPEN: &[&str] = &[
-    "app.update-check", "app.update-status", "eventreadhistory", "eventsub", "eventunsub", "eventunsuball",
-    "getfullconfig", "getwaveairatelimit", "jobs.list", "kanban.list", "notify.ack", "presence.status",
-    "routeannounce", "routeunannounce", "setconfig", "waveinfo", "widgets.catalog", "widgets.list", "operator.challenge",
+    "app.update-check",
+    "app.update-status",
+    "eventreadhistory",
+    "eventsub",
+    "eventunsub",
+    "eventunsuball",
+    "getfullconfig",
+    "getwaveairatelimit",
+    "jobs.list",
+    "kanban.list",
+    "notify.ack",
+    "operator.challenge",
+    "presence.status",
+    "routeannounce",
+    "routeunannounce",
+    "setconfig",
+    "waveinfo",
+    "widgets.catalog",
+    "widgets.list",
 ];
 
 /// The commands that carry an event name, which only the events in [`OPEN_EVENTS`] may be named in by a connection
 /// that is not the window: every event is delivered to whoever subscribed to it, and most carry another's words
 /// (a pane's output, a person's typing, an agent's turns).
-pub const EVENT_COMMANDS: &[&str] = &["eventsub", "eventreadhistory"];
+pub const EVENT_COMMANDS: &[&str] = &[
+    "eventreadhistory",
+    "eventsub",
+];
 
 /// The events any connection may subscribe to or read the history of: the launcher's notification events.
-pub const OPEN_EVENTS: &[&str] = &["notification", "notification:retract", "notification:state"];
+pub const OPEN_EVENTS: &[&str] = &[
+    "notification",
+    "notification:retract",
+    "notification:state",
+];
 
 /// Calls a connection registered as an agent may make although they are the window's: the handler lets the
 /// agent act on its own pane only (`server::pane_caller`) and refuses the rest.
-pub const OWN_PANE: &[&str] = &["agentinput", "agentstop", "controllerresync", "createsubblock", "deletesubblock", "setmeta"];
+pub const OWN_PANE: &[&str] = &[
+    "agentinput",
+    "agentstop",
+    "controllerresync",
+    "createsubblock",
+    "deletesubblock",
+    "setmeta",
+];
 
 /// Whether any connection may call `command` with this request: it is open, and when it names an event (`eventsub`,
 /// `eventreadhistory`) the event is one of [`OPEN_EVENTS`].
@@ -63,6 +93,17 @@ mod tests {
         }
         for name in EVENT_COMMANDS {
             assert!(OPEN.contains(name), "{name} names an event and is open only for OPEN_EVENTS");
+        }
+    }
+
+    /// One entry per line, in byte order: two changes to a list meet only when they add the same name.
+    #[test]
+    fn each_list_is_in_order() {
+        let lists: [(&str, &[&str]); 4] = [("OPEN", OPEN), ("EVENT_COMMANDS", EVENT_COMMANDS), ("OPEN_EVENTS", OPEN_EVENTS), ("OWN_PANE", OWN_PANE)];
+        for (list, names) in lists {
+            if let Some(pair) = names.windows(2).find(|pair| pair[0] >= pair[1]) {
+                panic!("{list} is not in order: {:?} comes before {:?}", pair[0], pair[1]);
+            }
         }
     }
 

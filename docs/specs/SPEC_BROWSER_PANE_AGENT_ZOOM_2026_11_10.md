@@ -34,7 +34,7 @@ Why not Chromium's page zoom (`SetZoomLevel`, what Ctrl+Wheel uses today, `brows
 
 `Browser zoom` on a pane the agent drives (also on a pane handed to it; the person's own panes are refused, as for other actions):
 
-- `factor`: 0.25 to 2.0 (or `"50%"`). `width`: a desktop viewport in CSS pixels, 320 to 3840, scaled to fit the pane. `fit`: zoom out until the page's width fits the pane (or, with `ref`, until that element is fully inside it), never below 0.25. `reset`.
+- `factor`: 0.25 to 2.0 (or `"50%"`). `layout_width` (first called `width`, which is still read, until the floating window's size took that name): a desktop viewport in CSS pixels, 320 to 3840, scaled to fit the pane. `fit`: zoom out until the page's width fits the pane (or, with `ref`, until that element is fully inside it), never below 0.25. `reset`.
 - The answer says the layout viewport and the factor (`viewport 1280x720 CSS, shown at 47%`). While the factor is not 100%, **every** Browser answer for that pane ends with the same line, so a stale zoom is never a surprise.
 - Per pane, not per site. Reset when the pane closes, is released or handed to the person, or the owner changes. The pane header shows the factor as a small badge; clicking it resets. Nothing is written to the profile; the person's own zoom is unchanged.
 - The emulated size follows the pane: the host recomputes it when the pane is resized or the window moves to a screen with another scale (the pane's layout code already reports both), so a resize never leaves the page at a stale width.

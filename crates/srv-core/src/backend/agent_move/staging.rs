@@ -31,6 +31,7 @@ use crate::backend::agent_archive::manifest::CHUNK_BYTES;
 const TAG_LEN: u64 = 16;
 const STATE_FILE: &str = "move.json";
 const CHUNKS_DIR: &str = "chunks";
+const SCRATCH_FILE: &str = "archive.tmp";
 
 /// What the destination allows.
 #[derive(Debug, Clone, Copy)]
@@ -421,6 +422,14 @@ impl Staging {
         fs::read(self.chunk_path(move_id, index)).map_err(io)
     }
 
+    /// Where the opened archive is put to be read and checked: a file inside this move's own folder, which a finished or
+    /// ended move does not keep.
+    pub fn scratch_file(&self, move_id: &str, who: &Counterpart) -> Result<PathBuf, StageError> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.owned(move_id, who)?;
+        Ok(self.dir(move_id).join(SCRATCH_FILE))
+    }
+
     /// Records that the archive of `verified_attempt` was verified: every chunk is here and the caller has checked the
     /// manifest, the hashes and the contents. Refused with a chunk missing, or when the staged attempt is another one.
     pub fn mark_staged(&self, move_id: &str, who: &Counterpart, verified_attempt: u32) -> Result<(), StageError> {
@@ -489,6 +498,7 @@ impl Staging {
         rec.state = MoveState::Committed;
         self.write(&rec)?;
         let _ = fs::remove_dir_all(self.dir(move_id).join(CHUNKS_DIR));
+        let _ = fs::remove_file(self.dir(move_id).join(SCRATCH_FILE));
         Ok(())
     }
 
@@ -504,6 +514,7 @@ impl Staging {
         rec.state = MoveState::Aborted;
         self.write(&rec)?;
         let _ = fs::remove_dir_all(self.dir(move_id).join(CHUNKS_DIR));
+        let _ = fs::remove_file(self.dir(move_id).join(SCRATCH_FILE));
         Ok(())
     }
 }

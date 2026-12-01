@@ -37,10 +37,14 @@ else
     run_with() { # $1 = STRIP_MAPS value ("" = unset). Prints surviving map count.
         local app="$TMP/run-$RANDOM-$RANDOM/AgentMux.app"
         mkdir -p "$app/Contents/Resources/frontend/assets"
-        : > "$app/Contents/Resources/frontend/assets/index-abc.js"
-        : > "$app/Contents/Resources/frontend/assets/index-abc.js.map"
+        # A real pair, since the strip block packs the maps first and the pack checks each one.
+        printf '//# sourceMappingURL=index-abc.js.map\n' > "$app/Contents/Resources/frontend/assets/index-abc.js"
+        printf '{"version":3,"sources":["../src/a.ts"],"names":[],"mappings":"AAAA"}\n' > "$app/Contents/Resources/frontend/assets/index-abc.js.map"
         (
+            cd "$HERE/.." || exit 1
             APP="$app"
+            OUTDIR="$(dirname "$app")/out"
+            VERSION="0.0.0-test"
             if [ -n "$1" ]; then export STRIP_MAPS="$1"; else unset STRIP_MAPS; fi
             # shellcheck disable=SC1090
             . "$BLOCK"
@@ -84,6 +88,15 @@ else
     else
         bad "STRIP_MAPS=1 strips maps (release path)" "maps survived; release would grow ~28MB"
     fi
+
+    # ...but the maps are not lost: the release path packs them into the macOS maps archive first (as Windows does),
+    # and only that run does. The two runs before it, which keep their maps, make no archive.
+    archives="$(find "$TMP" -name 'AgentMux_0.0.0-test_macos-frontend-maps.tar.xz' | wc -l | tr -d ' ')"
+    if [ "$archives" = "1" ] && [ "$(find "$TMP" -name 'AgentMux_0.0.0-test_macos-frontend-maps.tar.xz' -exec tar -tJf {} \; | grep -c 'index-abc.js.map')" = "1" ]; then
+        ok "STRIP_MAPS=1 packs the maps into the macOS maps archive before stripping them"
+    else
+        bad "STRIP_MAPS=1 packs the maps into the macOS maps archive before stripping them" "archives found: $archives (want exactly 1, holding index-abc.js.map)"
+    fi
 fi
 
 # The macOS release task must opt in, or releases silently start shipping
@@ -95,6 +108,16 @@ if grep -q "STRIP_MAPS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash
     ok "package:release:macos sets STRIP_MAPS=1"
 else
     bad "package:release:macos sets STRIP_MAPS=1" "release DMGs would ship with source maps"
+fi
+
+# The release build job must strip too (its command line does not go through the Taskfile) and hand the maps archive to the
+# release as an artifact of its own, which scripts/release-collect-files.sh takes from nowhere else.
+WORKFLOW="$HERE/../.github/workflows/build-macos.yml"
+if grep -q "STRIP_MAPS=1 REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --unsigned-app" "$WORKFLOW" \
+    && grep -q "name: macos-frontend-maps" "$WORKFLOW"; then
+    ok "the release build job strips the maps and uploads macos-frontend-maps"
+else
+    bad "the release build job strips the maps and uploads macos-frontend-maps" "the DMG would ship ~53MB of source maps, or the maps would never reach the release"
 fi
 
 # srv signs as the fixed identifier ai.agentmux.srv, whatever the version. srv is the only

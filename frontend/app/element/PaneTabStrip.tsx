@@ -44,7 +44,7 @@ import { STRIP_EDGE_FADE_PX } from "./strip-reveal";
 import { outerStripScroller } from "./strip-scroller";
 import { foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel, useForeignTabDrop, type PaneTabBodyDrop } from "./pane-tab-foreign-drop";
 import { useStripScrollInput, useStripWidthAnimation } from "./pane-tab-strip-hooks";
-import { dropPositionForPointerX, pillTooltipContent, usePillDrag, usePillFlash, usePillGestures, usePillProgress, type DocTabDrag } from "./pane-tab-pill";
+import { dropPositionForPointerX, pillTooltipContent, usePillDrag, usePillFlash, usePillGestures, usePillProgress, type DocTabDrag, type PaneTabTooltipProps } from "./pane-tab-pill";
 
 export { dropPositionForPointerX, foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel };
 export type { DocTabDrag };
@@ -81,7 +81,7 @@ export interface PaneTabColors {
     neutralBackground?: string;
 }
 
-export interface PaneTabStripProps<T> {
+export interface PaneTabStripProps<T> extends PaneTabTooltipProps<T> {
     tabs: T[];
     activeId: string | null;
 
@@ -109,31 +109,6 @@ export interface PaneTabStripProps<T> {
      *  `.pane-tab-icon` box. Pane headers always pass one (PaneChrome, via
      *  pane-tab-model.tsx); a strip that omits it reserves no space. */
     getIcon?: (tab: T) => JSX.Element;
-    /** Full tooltip text; falls back to the label when omitted. */
-    getTooltip?: (tab: T) => string;
-    /**
-     * A second, wrapping line under the label (an agent's summary). When it returns
-     * text the tooltip shows the label and this line, and appears IMMEDIATELY (no
-     * hover delay, no fade): it is read at a glance, not waited for. When it returns
-     * nothing the tab's tooltip is exactly what it was.
-     */
-    getTooltipDetail?: (tab: T) => string | undefined;
-    /**
-     * A line between the label and the detail: an agent's seat ("Leader · product —
-     * reports to the operator — agent pane, identity"). Shown, immediately, like the
-     * detail, with or without one (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4).
-     */
-    getTooltipSeat?: (tab: T) => string | undefined;
-    /** An agent tab's harness and the model answering, as a line of its tooltip. */
-    getTooltipModel?: (tab: T) => string | undefined;
-    /** An agent's tab: where it runs, and how long ago its status line was set: lines of its hover card. */
-    getTooltipWhere?: (tab: T) => string | undefined;
-    getTooltipAge?: (tab: T) => string | undefined;
-    /** The task the agent holds ("#12 Title"), and how full its context is ("41% of context"): more lines of its card. */
-    getTooltipTask?: (tab: T) => string | undefined;
-    getTooltipContext?: (tab: T) => string | undefined;
-    /** Whether the agent can start a turn now: only then does the card say it is idle. */
-    getTooltipIdle?: (tab: T) => boolean;
     /** No tooltip for this tab now (its label is a text box, with its own line under it). */
     getTooltipOff?: (tab: T) => boolean;
     /** "Attention" tabs (unsaved changes, needs-review, …) always show
@@ -361,39 +336,11 @@ function StripTabs<T>(props: { strip: PaneTabStripProps<T> }): JSX.Element {
         <For each={p.tabs}>
             {(tab) => (
                 <PaneTabStripItem
+                    {...p}
                     tab={tab}
                     active={p.activeId === p.getId(tab)}
-                    getId={p.getId}
-                    getLabel={p.getLabel}
-                    getIcon={p.getIcon}
-                    getTooltip={p.getTooltip}
-                    getTooltipDetail={p.getTooltipDetail}
-                    getTooltipSeat={p.getTooltipSeat}
-                    getTooltipModel={p.getTooltipModel}
-                    getTooltipWhere={p.getTooltipWhere}
-                    getTooltipAge={p.getTooltipAge}
-                    getTooltipTask={p.getTooltipTask}
-                    getTooltipContext={p.getTooltipContext}
-                    getTooltipIdle={p.getTooltipIdle}
-                    getTooltipOff={p.getTooltipOff}
-                    getAttention={p.getAttention}
-                    getTabClass={p.getTabClass}
-                    getColor={p.getColor}
-                    flashOnActivity={p.flashOnActivity}
-                    useProgress={p.useProgress}
-                    collapsed={p.collapsed}
-                    isClosing={p.isClosing}
                     onContextMenu={p.onTabContextMenu}
-                    onActivate={p.onActivate}
-                    onSelect={p.onSelect}
-                    selection={p.selection}
-                    onClose={p.onClose}
                     onDoubleClick={p.onTabDoubleClick}
-                    renderLabel={p.renderLabel}
-                    onReorder={p.onReorder}
-                    paneKey={p.paneKey}
-                    sourceTabId={p.sourceTabId}
-                    docDrag={p.docDrag}
                 />
             )}
         </For>
@@ -488,42 +435,35 @@ export function PaneTabStrip<T>(props: PaneTabStripProps<T>): JSX.Element {
     );
 }
 
-interface PaneTabStripItemProps<T> {
+/** The strip's props a pill reads as the strip was given them. A prop named here reaches every pill: `StripTabs` spreads the strip's. */
+type PillStripProps =
+    | keyof PaneTabTooltipProps<unknown>
+    | "getId"
+    | "getLabel"
+    | "getIcon"
+    | "getTooltipOff"
+    | "getAttention"
+    | "getTabClass"
+    | "getColor"
+    | "flashOnActivity"
+    | "useProgress"
+    | "collapsed"
+    | "isClosing"
+    | "onActivate"
+    | "onSelect"
+    | "selection"
+    | "onClose"
+    | "renderLabel"
+    | "onReorder"
+    | "paneKey"
+    | "sourceTabId"
+    | "docDrag";
+
+interface PaneTabStripItemProps<T> extends Pick<PaneTabStripProps<T>, PillStripProps> {
     tab: T;
     active: boolean;
-    getId: (tab: T) => string;
-    getLabel: (tab: T) => string;
-    getIcon?: (tab: T) => JSX.Element;
-    getTooltip?: (tab: T) => string;
-    getTooltipDetail?: (tab: T) => string | undefined;
-    getTooltipSeat?: (tab: T) => string | undefined;
-    getTooltipModel?: (tab: T) => string | undefined;
-    getTooltipWhere?: (tab: T) => string | undefined;
-    getTooltipAge?: (tab: T) => string | undefined;
-    /** The task the agent holds ("#12 Title"), and how full its context is ("41% of context"): more lines of its card. */
-    getTooltipTask?: (tab: T) => string | undefined;
-    getTooltipContext?: (tab: T) => string | undefined;
-    /** Whether the agent can start a turn now: only then does the card say it is idle. */
-    getTooltipIdle?: (tab: T) => boolean;
-    getTooltipOff?: (tab: T) => boolean;
-    getAttention?: (tab: T) => boolean;
-    getTabClass?: (tab: T) => Record<string, boolean>;
-    getColor?: (tab: T) => PaneTabColors | undefined;
-    flashOnActivity?: boolean;
-    useProgress?: (tab: T) => Accessor<PaneTabProgress | null>;
-    collapsed?: Accessor<boolean>;
-    isClosing?: (tab: T) => boolean;
-    onContextMenu?: (tab: T, e: MouseEvent) => void;
-    onActivate: (id: string) => void;
-    onSelect?: (id: string) => void;
-    selection?: PaneTabSelectionApi;
-    onClose?: (id: string) => void;
-    onDoubleClick?: (tab: T) => void;
-    renderLabel?: (tab: T) => JSX.Element;
-    onReorder?: (blockId: string, targetId: string, position: "before" | "after") => boolean | void;
-    paneKey?: string;
-    sourceTabId?: string;
-    docDrag?: DocTabDrag;
+    onContextMenu?: PaneTabStripProps<T>["onTabContextMenu"];
+    onDoubleClick?: PaneTabStripProps<T>["onTabDoubleClick"];
 }
 
 /**

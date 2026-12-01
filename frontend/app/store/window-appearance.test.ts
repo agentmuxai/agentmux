@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { opacityFor, themeFor } from "./window-appearance";
+import { hasOwnTheme, opacityFor, themeFor } from "./window-appearance";
 
 describe("themeFor", () => {
     it("is the window's own theme, else the default setting, else the built-in default", () => {
@@ -17,6 +17,16 @@ describe("themeFor", () => {
         expect(themeFor({}, { "window:theme": "light" })).toBe("light");
         expect(themeFor(undefined, undefined)).toBe("default");
         expect(themeFor({ "window:theme": "" }, {})).toBe("default");
+    });
+});
+
+describe("hasOwnTheme", () => {
+    it("is true for a window with a theme of its own, whatever the default says, and false for none or an empty one", () => {
+        expect(hasOwnTheme({ "window:theme": "high-contrast" })).toBe(true);
+        expect(hasOwnTheme({ "window:theme": "" })).toBe(false);
+        expect(hasOwnTheme({})).toBe(false);
+        expect(hasOwnTheme(undefined)).toBe(false);
+        expect(hasOwnTheme({ "window:theme": 3 })).toBe(false);
     });
 });
 

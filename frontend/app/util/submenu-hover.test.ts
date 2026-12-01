@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { closePeers, createSubmenuHover, type SubmenuHoverController } from "./submenu-hover";
+import { beginDrag, endDrag } from "@/app/drag/drag-session";
 
 function makeRect(x: number, y: number, w: number, h: number): DOMRect {
     return {
@@ -523,5 +524,49 @@ describe("closePeers", () => {
         expect(then2).not.toHaveBeenCalled();
         holding.fire();
         expect(then2).toHaveBeenCalledOnce();
+    });
+});
+
+describe("createSubmenuHover in the drag mode of a pane or a tab", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        endDrag("cancel");
+        vi.useRealTimers();
+    });
+
+    it("does not open on a hover while a pane or a tab is dragged", () => {
+        const onOpen = vi.fn();
+        const hover = createSubmenuHover({ onOpen, onClose: vi.fn() });
+        beginDrag("pane-tab");
+        hover.onTriggerEnter();
+        vi.advanceTimersByTime(500);
+        expect(onOpen).not.toHaveBeenCalled();
+        hover.dispose();
+    });
+
+    it("does not open a flyout whose delay was running when the drag started", () => {
+        const onOpen = vi.fn();
+        const hover = createSubmenuHover({ onOpen, onClose: vi.fn() });
+        hover.onTriggerEnter();
+        beginDrag("tile");
+        vi.advanceTimersByTime(500);
+        expect(onOpen).not.toHaveBeenCalled();
+        hover.dispose();
+    });
+
+    it("closes an open flyout when a drag starts, and opens again on a hover after it", () => {
+        const onOpen = vi.fn();
+        const onClose = vi.fn();
+        const hover = createSubmenuHover({ onOpen, onClose });
+        hover.onTriggerEnter();
+        vi.advanceTimersByTime(100);
+        expect(onOpen).toHaveBeenCalledTimes(1);
+        const drag = beginDrag("doc-tab");
+        expect(onClose).toHaveBeenCalledTimes(1);
+        endDrag("dragend", drag.dragId);
+        hover.onTriggerEnter();
+        vi.advanceTimersByTime(100);
+        expect(onOpen).toHaveBeenCalledTimes(2);
+        hover.dispose();
     });
 });

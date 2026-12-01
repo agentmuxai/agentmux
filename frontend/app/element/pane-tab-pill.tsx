@@ -415,25 +415,39 @@ export function usePillProgress<T>(
     return { progressInfo, lineState, lineLook, descriptionId };
 }
 
+/** What a tab's hover card says of it. A strip takes these getters and each of its pills reads them: declared here, once. */
+export interface PaneTabTooltipProps<T> {
+    /** Full tooltip text; falls back to the label when omitted. */
+    getTooltip?: (tab: T) => string;
+    /**
+     * A second, wrapping line under the label (an agent's summary). When it returns
+     * text the tooltip shows the label and this line, and appears IMMEDIATELY (no
+     * hover delay, no fade): it is read at a glance, not waited for. When it returns
+     * nothing the tab's tooltip is exactly what it was.
+     */
+    getTooltipDetail?: (tab: T) => string | undefined;
+    /**
+     * A line between the label and the detail: an agent's seat ("Leader · product —
+     * reports to the operator — agent pane, identity"). Shown, immediately, like the
+     * detail, with or without one (SPEC_AGENT_SEATS_IN_THE_UI_2026_10_23.md §4).
+     */
+    getTooltipSeat?: (tab: T) => string | undefined;
+    /** An agent tab's harness and the model answering, as a line of its tooltip. */
+    getTooltipModel?: (tab: T) => string | undefined;
+    /** An agent's tab: where it runs ("On this computer", "In a container · On a remote"). Its presence marks the tab as an agent's. */
+    getTooltipWhere?: (tab: T) => string | undefined;
+    /** How long ago the status line in `getTooltipDetail` was set ("12 min ago"). */
+    getTooltipAge?: (tab: T) => string | undefined;
+    /** The task the agent holds ("#12 Title"), and how full its context is ("41% of context"): more lines of its card. */
+    getTooltipTask?: (tab: T) => string | undefined;
+    getTooltipContext?: (tab: T) => string | undefined;
+    /** Whether the agent can start a turn now (no usage limit, no refused sign-in): only then does the card say it is idle. */
+    getTooltipIdle?: (tab: T) => boolean;
+}
+
 /** The tooltip's body when the pill has a detail, a seat or a progress state to show; else its plain text. */
 export function pillTooltipContent<T>(
-    props: {
-        tab: T;
-        getLabel: (tab: T) => string;
-        getTooltip?: (tab: T) => string;
-        getTooltipDetail?: (tab: T) => string | undefined;
-        getTooltipSeat?: (tab: T) => string | undefined;
-        getTooltipModel?: (tab: T) => string | undefined;
-        /** An agent's tab: where it runs ("On this computer", "In a container · On a remote"). Its presence marks the tab as an agent's. */
-        getTooltipWhere?: (tab: T) => string | undefined;
-        /** How long ago the status line in `getTooltipDetail` was set ("12 min ago"). */
-        getTooltipAge?: (tab: T) => string | undefined;
-        /** The task the agent holds, and how full its context is. */
-        getTooltipTask?: (tab: T) => string | undefined;
-        getTooltipContext?: (tab: T) => string | undefined;
-        /** Whether the agent can start a turn now (no usage limit, no refused sign-in): only then does the card say it is idle. */
-        getTooltipIdle?: (tab: T) => boolean;
-    },
+    props: { tab: T; getLabel: (tab: T) => string } & PaneTabTooltipProps<T>,
     progressInfo: () => PaneTabProgress | null
 ): JSX.Element {
     const where = props.getTooltipWhere?.(props.tab);
