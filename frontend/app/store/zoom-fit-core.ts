@@ -11,8 +11,8 @@ export const DEFAULT_MIN_TEXT_PX = 8;
 /** `v` rounded down to a hundredth (a zoom is kept in hundredths), with a little slack so 0.83 is not read as 0.8299999. */
 export const floorToHundredth = (v: number): number => Math.floor(v * 100 + 1e-6) / 100;
 
-/** Text cut at its end: a label the viewer can read only in part. */
-export type Clipped = { label: string; kind: "ellipsis" | "clipped"; visible_px: number; needed_px: number };
+/** Text cut at its end: a label the viewer can read only in part. `axis` is "y" for text cut at the bottom (a line clamp); absent means sideways. */
+export type Clipped = { label: string; kind: "ellipsis" | "clipped"; axis?: "y"; visible_px: number; needed_px: number };
 /** A column, row or tab outside the visible box of its scroller. */
 export type OutOfView = { label: string; kind: "column" | "row" | "tab"; axis: "x" | "y"; hidden_px: number; hidden_fraction: number };
 export type SmallestText = { label: string; css_px: number; effective_px: number; below_floor: boolean };

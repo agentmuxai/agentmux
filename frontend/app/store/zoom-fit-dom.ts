@@ -80,16 +80,27 @@ function outOfView(root: Element, opts: MeasureOpts): OutOfView[] {
     return found;
 }
 
-/** Text the viewer can read only in part: an ellipsis or a hidden overflow that cuts it. */
+/** Whether `el` shows text, its own or a descendant's (a wrapper that clips chips has none of its own), without a secret's. */
+const showsText = (el: Element): boolean => hasOwnText(el) || textOf(el).trim() !== "";
+
+/**
+ * Text the viewer can read only in part: an ellipsis or a hidden overflow that cuts it. Sideways for axis x, vertically (a
+ * line clamp, a fixed height) for axis y, both for both. The element may hold its text in children, as a clipping row does.
+ */
 function clipped(root: Element, opts: MeasureOpts): Clipped[] {
     const found: Clipped[] = [];
     for (const el of root.querySelectorAll("*")) {
-        if (ignored(el, root) || !hasOwnText(el)) continue;
+        if (ignored(el, root) || !showsText(el)) continue;
         const cs = style(el);
-        const ellipsis = cs.textOverflow === "ellipsis";
-        if (!ellipsis && cs.overflowX !== "hidden") continue;
-        if (el.scrollWidth - el.clientWidth <= SLACK_PX) continue;
-        found.push({ label: label(el, opts.view), kind: ellipsis ? "ellipsis" : "clipped", visible_px: Math.round(el.clientWidth), needed_px: Math.round(el.scrollWidth) });
+        if (opts.axis !== "y") {
+            const ellipsis = cs.textOverflow === "ellipsis";
+            if ((ellipsis || cs.overflowX === "hidden") && el.scrollWidth - el.clientWidth > SLACK_PX) {
+                found.push({ label: label(el, opts.view), kind: ellipsis ? "ellipsis" : "clipped", visible_px: Math.round(el.clientWidth), needed_px: Math.round(el.scrollWidth) });
+            }
+        }
+        if (opts.axis !== "x" && cs.overflowY === "hidden" && el.scrollHeight - el.clientHeight > SLACK_PX) {
+            found.push({ label: label(el, opts.view), kind: "clipped", axis: "y", visible_px: Math.round(el.clientHeight), needed_px: Math.round(el.scrollHeight) });
+        }
     }
     return found;
 }
