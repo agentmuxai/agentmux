@@ -87,7 +87,7 @@ export function futureLayoutOf(model: LayoutModel, action: LayoutTreeAction | un
         const after = laidOutAfter(model, root, run);
         return after?.rects[movedId] ? { movedId, ...after } : undefined;
     } catch (e) {
-        console.warn("[layout] the drop preview could not be computed; falling back to the static ghost", e);
+        console.warn("[layout] the drop preview could not be computed; no drop is shown", e);
         return undefined;
     }
 }
@@ -170,8 +170,8 @@ export function createPlacementPreview(model: LayoutModel) {
     );
     // The pending action while the layout is still the one it was armed on. A drop commits the tree before it
     // clears the action (the throttle can hold the clearing back a few ms more), and the action read against
-    // the tree it has just made names other panes: the ghost's static fallback (`staticGhostTransform`) put
-    // the landing zone on one of them for its last moment.
+    // the tree it has just made names other panes: a ghost drawn from it put the landing zone on one of them
+    // for its last moment.
     const placementAction = createMemo(() => {
         const a = armed();
         return a && shape() === a.shape ? a.action : undefined;
