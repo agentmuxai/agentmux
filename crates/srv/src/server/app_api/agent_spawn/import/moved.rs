@@ -24,6 +24,9 @@ pub(crate) struct Expect<'a> {
     pub name: &'a str,
     /// The route the signed offer names, when it does.
     pub route: Option<&'a crate::backend::agent_move::signed::RouteRef>,
+    /// What the person was shown about it when the offer was filed (`RouteCall::shown`): the route is kept only when it still
+    /// comes to the same, so a key added after the person decided does not start billing they were not told about.
+    pub route_shown: &'a str,
 }
 
 /// What a paid route the offer names comes to on this computer.
@@ -35,6 +38,16 @@ pub(crate) enum RouteCall {
     Keep(String),
     /// It is not kept, and why: the agent uses its harness's own sign-in until a route is chosen here.
     Drop(String),
+}
+
+impl RouteCall {
+    /// The words the person was shown, empty when there was nothing to show.
+    pub(crate) fn shown(&self) -> String {
+        match self {
+            RouteCall::None => String::new(),
+            RouteCall::Keep(text) | RouteCall::Drop(text) => text.clone(),
+        }
+    }
 }
 
 /// Judges the route a signed offer names, for the person's decision and for the registration: the same answer in both.
@@ -106,7 +119,11 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     if let Some(r) = plan.definition.route.take() {
         let named_by_offer = expect.route.is_some_and(|n| n.harness == plan.definition.harness && n.route == r.route && n.model == r.model);
         match (named_by_offer, route_call(state, expect.route)) {
-            (true, RouteCall::Keep(_)) => plan.definition.route = Some(r),
+            (true, RouteCall::Keep(now)) if now == expect.route_shown => plan.definition.route = Some(r),
+            (true, RouteCall::Keep(_)) => {
+                plan.warnings.push(format!("its route {}/{} was not set: what it would bill was not what the person was shown when they decided, so the agent uses its harness's own sign-in until a route is chosen here", r.route, r.model));
+                plan.route_line.clear();
+            }
             (true, RouteCall::Drop(why)) => {
                 plan.warnings.push(why);
                 plan.route_line.clear();

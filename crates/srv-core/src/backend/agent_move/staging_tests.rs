@@ -16,7 +16,7 @@ fn mine() -> Counterpart {
 
 /// An offer of an archive of `bytes` plaintext bytes.
 fn offer(id: &str, by: &Counterpart, bytes: u64) -> Offer {
-    Offer { move_id: id.to_string(), attempt: 1, counterpart: by.clone(), manifest_hash: "ab".repeat(32), total_chunks: bytes.div_ceil(CHUNK), total_bytes: bytes, summary: "{}".to_string() }
+    Offer { move_id: id.to_string(), attempt: 1, counterpart: by.clone(), manifest_hash: "ab".repeat(32), total_chunks: bytes.div_ceil(CHUNK), total_bytes: bytes, summary: "{}".to_string(), route_shown: String::new() }
 }
 
 /// The sealed bytes of chunk `index` of an archive of `bytes` plaintext bytes (content is not looked at here).
@@ -357,4 +357,16 @@ fn the_summary_the_offer_came_with_is_kept_for_the_move_and_a_move_being_committ
     st.offer(&offer("m9", &who("install-z", "r"), 10), 30 * 60 * MIN).unwrap();
     assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Committing);
     st.mark_committed("m1", &mine()).unwrap();
+}
+
+#[test]
+fn what_the_person_was_shown_about_the_route_is_kept_with_the_move() {
+    let (st, _keep) = area();
+    let mut shown = offer("m-shown", &mine(), 100);
+    shown.route_shown = "It runs claude on a model through a route, billed to a key.".to_string();
+    st.offer(&shown, 1).unwrap();
+    assert_eq!(st.route_shown_of("m-shown", &mine()).unwrap(), shown.route_shown);
+    let other = who("install-b", "agent-y");
+    st.offer(&offer("m-none", &other, 100), 1).unwrap();
+    assert_eq!(st.route_shown_of("m-none", &other).unwrap(), "");
 }
