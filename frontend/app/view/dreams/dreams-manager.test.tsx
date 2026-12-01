@@ -195,4 +195,13 @@ describe("Memory → Dreams", () => {
         expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
     });
+
+    it("says so when the dream cannot be read again after a decision", async () => {
+        await open(dream());
+        rpc.DreamApplyCommand.mockResolvedValue({ state: "applied", steps: 1, stale: [] });
+        rpc.DreamGetCommand.mockRejectedValueOnce(new Error("store: busy"));
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        expect(await screen.findByText(/Couldn't load the Dreams record: store: busy/)).toBeTruthy();
+        expect(screen.getByText("Applied")).toBeTruthy();
+    });
 });
