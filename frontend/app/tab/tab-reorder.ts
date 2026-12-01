@@ -15,7 +15,8 @@ import { isWindows } from "@/util/platformutil";
 import { monitorForElements, dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { clearCrossTabDrop, getLayoutModelForTabById } from "@/layout/index";
 import { tabItemType, tileItemType } from "@/app/drag/drag-types";
-import { markEscaped, onSessionEnded, session } from "@/app/drag/drag-session";
+import { onSessionEnded, session } from "@/app/drag/drag-session";
+import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
 import { maybeDroppedInAnotherWindow } from "@/app/drag/foreign-drop";
 import { endedByEscape } from "@/app/drag/native-cancel";
@@ -136,13 +137,7 @@ export function useTabDragAndDrop(
         // tear-off-cursor listener above. Sets a flag `onDrop` below checks
         // before deciding tear-off vs. reorder, rather than trying to
         // interrupt the drag itself (there's no such API for HTML5 DnD).
-        const onDragEscape = (e: KeyboardEvent) => {
-            if (draggedWindowTabId() == null) return; // not a tab drag
-            if (e.key !== "Escape") return;
-            markEscaped();
-        };
-        window.addEventListener("keydown", onDragEscape, true);
-        onCleanup(() => window.removeEventListener("keydown", onDragEscape, true));
+        onCleanup(markEscapeDuringDrag(() => draggedWindowTabId() != null));
 
         // The page often doesn't see Escape during the OS drag
         // (native-cancel.ts), so a cancelled drag arrives as a bare dragend
