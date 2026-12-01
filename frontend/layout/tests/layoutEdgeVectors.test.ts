@@ -34,7 +34,7 @@ function step(state: LayoutTreeState, c: Case): void {
 describe("a pane moved to the layout's edge (srv's results, replayed by the frontend's reducer)", () => {
     it("covers every layout, every pane and every edge", () => {
         expect(cases.length).toBeGreaterThan(60);
-        expect(new Set(cases.map((c) => c.edge))).toEqual(new Set(["top", "bottom", "middle"]));
+        expect(new Set(cases.map((c) => c.edge))).toEqual(new Set(["top", "bottom", "middle", "left", "right"]));
         expect(cases.some((c) => c.applied)).toBe(true);
         expect(cases.some((c) => !c.applied)).toBe(true);
     });

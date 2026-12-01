@@ -92,7 +92,7 @@ export interface LayoutTreeAction {
 }
 
 /** Where a pane moved to the layout's edge goes: across its top, its bottom, or its middle. */
-export type LayoutEdge = "top" | "bottom" | "middle";
+export type LayoutEdge = "top" | "bottom" | "middle" | "left" | "right";
 
 export interface LayoutTreeMoveToEdgeAction extends LayoutTreeAction {
     type: LayoutTreeActionType.MoveToEdge;

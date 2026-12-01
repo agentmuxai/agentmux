@@ -8,7 +8,7 @@
 //! pane back where it was.
 
 use agentmux_common::ipc::{Command, Event};
-use agentmux_common::PinEdge;
+use agentmux_common::{LayoutEdge, PinEdge};
 
 use crate::backend::obj::*;
 use crate::backend::service::{self, WebCallType, WebReturnType};
@@ -224,7 +224,19 @@ pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: 
             }
         }
         super::layout_intents::place_block(state, dst_tab_id, &stack[0], Placement::Append { focused: true }).await?;
-        stack_into_tab(state, dst_tab_id, &stack, &active).await
+        stack_into_tab(state, dst_tab_id, &stack, &active).await?;
+        // Back on the edge it was pinned to, as a band the length of that edge (spec 5.4). A tab with no other pane
+        // refuses (the pane is the whole tab), which is already where it should be.
+        if let Some(pin) = &pin {
+            let edge = match pin.edge {
+                PinEdge::Left => LayoutEdge::Left,
+                PinEdge::Right => LayoutEdge::Right,
+                PinEdge::Top => LayoutEdge::Top,
+                PinEdge::Bottom => LayoutEdge::Bottom,
+            };
+            super::layout_intents::move_block_to_edge(state, dst_tab_id, &stack[0], edge).await?;
+        }
+        Ok::<(), String>(())
     }
     .await;
     if let Err(e) = step {
@@ -444,6 +456,20 @@ mod tests {
         let s = state.srv_state.lock().await;
         assert!(s.workspaces[&ws].pins.is_empty());
         assert!(back.iter().all(|b| s.blocks[b].tab_id == tabs[3]));
+    }
+
+    /// Unpinned, a pane goes back to the edge it was pinned to, not to the first free slot.
+    #[tokio::test]
+    async fn an_unpinned_pane_returns_to_the_edge_it_was_pinned_to() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap();
+        unpin_block(&state, &ws, &blocks[0], &tabs[1]).await.unwrap();
+        assert_eq!(leaf_blocks(&state, &tabs[1]).await, vec![blocks[0].clone(), blocks[1].clone()], "on the left, before the pane that was there");
+
+        pin_block(&state, &ws, &blocks[0], &tabs[1], PinEdge::Right, 0.3).await.unwrap();
+        unpin_block(&state, &ws, &blocks[0], &tabs[1]).await.unwrap();
+        assert_eq!(leaf_blocks(&state, &tabs[1]).await, vec![blocks[1].clone(), blocks[0].clone()], "on the right, after it");
     }
 
     /// A pinned pane that floats is unpinned first, into the tab that is showing; any other pane is left alone.
