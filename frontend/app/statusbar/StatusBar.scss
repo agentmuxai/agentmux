@@ -538,6 +538,57 @@
     color: var(--warning-text-color);
 }
 
+// ── "<n> viewing" (ViewingStatus.tsx): who watches this computer's agents ──
+// The chip takes the warning colour while a device drives an agent here.
+.status-viewing--driving {
+    color: var(--warning-text-color);
+}
+
+.viewing-popover {
+    .viewing-row {
+        padding: var(--space-1) 0;
+        border-top: 1px solid var(--border-color);
+    }
+
+    .viewing-row-head {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+    }
+
+    .viewing-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-weight: 600;
+    }
+
+    .viewing-kind {
+        opacity: 0.6;
+    }
+
+    .viewing-agent {
+        display: flex;
+        gap: var(--space-2);
+        padding: 2px 0 0 var(--space-2);
+    }
+
+    .viewing-driving {
+        color: var(--warning-text-color);
+    }
+
+    .viewing-error {
+        color: var(--error-color);
+        padding: var(--space-0-5) 0;
+    }
+
+    .viewing-note {
+        padding-top: var(--space-1);
+        border-top: 1px solid var(--border-color);
+        opacity: 0.75;
+    }
+}
+
 // The restart button is an element/ui Button (danger, compact) spanning
 // the popover.
 .status-bar-restart-btn {
