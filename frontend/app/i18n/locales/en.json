@@ -1019,6 +1019,8 @@
     "kanban.flow.checksFailing": "checks failing",
     "kanban.flow.checksRunning": "checks running",
     "kanban.flow.olderCommit": "an older commit",
+    "kanban.tokens.afterCancelled": "+{{n}} after it was cancelled",
+    "kanban.tokens.afterFailed": "+{{n}} after it failed",
     "kanban.tokens.afterRelease": "+{{n}} after release",
     "kanban.tokens.byStage": "Tokens by stage",
     "kanban.tokens.byWhat": "Break the tokens down by",
