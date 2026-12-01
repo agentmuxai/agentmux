@@ -451,7 +451,7 @@ async fn bound_install_allows(state: &AppState, agent: &str, certifying: &str, o
     };
     // Or the bound install said, in a statement of its own about this name, that the name moved to exactly this install and key.
     if bound.instance_id == certifying
-        || super::lan_handover::allows(agent, &bound.instance_id, certifying, observed_b64, agentmux_common::time::now_secs())
+        || super::lan_handover::allows(state, agent, &bound.instance_id, certifying, observed_b64, agentmux_common::time::now_secs()).await
         || handed_over(state, &bound.instance_id, certifying).await
     {
         return Ok(());
