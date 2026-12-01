@@ -298,8 +298,8 @@ function stageOps(model: LayoutModel, resizeOperations: ResizeNodeOperation[]): 
         type: LayoutTreeActionType.SetPendingAction,
         action: resizeAction,
     };
+    // Staging the action lays the tree out for it and publishes it: that is the tick's one layout pass.
     model.treeReducer(setPendingAction);
-    model.updateTree(false);
 }
 
 function onSessionBegin(): void {
