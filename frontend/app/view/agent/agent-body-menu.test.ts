@@ -73,6 +73,18 @@ describe("agentBodyMenuItems", () => {
         expect(h.openModal).toHaveBeenLastCalledWith({ kind: "agent-seat", agentId: "uid-x", agentName: "AgentX" });
     });
 
+    it("offers Move to computer after Seat only when another computer is on the LAN, and opens its modal for the pane's agent", () => {
+        expect(labels(agentBodyMenuItems(host()))).not.toContain("Move to computer…");
+        const h = host({ otherComputers: true });
+        const items = agentBodyMenuItems(h);
+        expect(labels(items).slice(0, 4)).toEqual(["Agent History", "Quick Fork", "Seat…", "Move to computer…"]);
+        expect(item(items, "Move to computer…").icon).toBe(MENU_ICON.moveToComputer);
+        item(items, "Move to computer…").click!();
+        expect(h.openModal).toHaveBeenLastCalledWith({ kind: "agent-move", agentId: "uid-x", agentName: "AgentX" });
+        // No saved definition (a quick-launch pane): nothing to move.
+        expect(labels(agentBodyMenuItems(host({ otherComputers: true, hasDefinition: false })))).not.toContain("Move to computer…");
+    });
+
     it("opens Memory → Personal on the pane's own agent", () => {
         item(agentBodyMenuItems(host()), "Personal memory").click!();
         expect(openMemory).toHaveBeenCalledWith("personal", { agentId: "uid-x" });

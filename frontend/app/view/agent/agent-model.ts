@@ -7,7 +7,9 @@ import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import type { PaneVoiceHandle } from "@/app/hook/useVoiceInput";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { atoms, getApi, MOS } from "@/app/store/global";
+import { atoms, getApi, lanInstancesAtom, MOS } from "@/app/store/global";
+import { getHostName } from "@/app/store/misc-utils";
+import { computerChoices } from "./components/my-agents-move";
 import { agentModels } from "./agent-models";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
@@ -625,6 +627,7 @@ export class AgentViewModel {
             blockId: this.blockId,
             meta,
             hasDefinition: agentId != null && this.agentDefinitions().some((a) => a.id === agentId),
+            otherComputers: computerChoices(lanInstancesAtom(), getHostName()).length > 0,
             openModal: this._openModal,
             quickFork: () => void quickForkAgent(this),
             shutDown: () => void requestShutdown(this.blockId, (meta?.["agentName"] as string | undefined) || agentId || "this agent"),
