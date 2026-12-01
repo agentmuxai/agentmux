@@ -122,7 +122,8 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                     setStale(r.stale);
                     props.onState(r.state);
                     // The operations carry what each one wrote once it is applied: read the dream again.
-                    return RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot);
+                    // A re-read that fails is shown too: the row says the new state, and the operations are the old ones.
+                    return RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot, (e) => setError(errorText(e)));
                 },
                 (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
             )

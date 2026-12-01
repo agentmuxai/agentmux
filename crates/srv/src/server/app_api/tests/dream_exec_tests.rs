@@ -246,3 +246,27 @@ async fn an_add_creates_the_memory_folder_when_it_is_not_there_yet() {
 fn memory_dir(state: &AppState) -> std::path::PathBuf {
     SelfOwner::Uid(AGENT).dir_for_write(&state.mstore).unwrap()
 }
+
+/// Apply and reject of one dream at once (two windows): never files changed under a rejected dream.
+#[tokio::test]
+async fn an_apply_and_a_reject_at_once_leave_the_files_and_the_state_agreeing() {
+    for _ in 0..12 {
+        let (_tmp, state) = seeded();
+        let (applied, rejected) = std::thread::scope(|s| {
+            let a = s.spawn(|| dream_apply_impl(&state, "d1", "person", NOW));
+            let r = s.spawn(|| dream_reject_impl(&state, "d1", "person", NOW));
+            (a.join().unwrap(), r.join().unwrap())
+        });
+        match dream_state(&state).as_str() {
+            "applied" => {
+                assert!(applied.is_ok() && rejected.is_err(), "{applied:?} {rejected:?}");
+                assert_eq!(read(&state, "a.md").as_deref(), Some("A2"));
+            }
+            "rejected" => {
+                assert!(rejected.is_ok() && applied.is_err(), "{applied:?} {rejected:?}");
+                assert_eq!(read(&state, "a.md").as_deref(), Some("A"), "a rejected dream changed nothing");
+            }
+            other => panic!("the dream is {other}"),
+        }
+    }
+}
