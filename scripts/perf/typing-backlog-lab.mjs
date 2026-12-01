@@ -14,6 +14,10 @@
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 --out <dir>
 // Name a trial flag (--visible-secs, --held-secs, --hold-secs, --load-secs, --steady-secs) and only that trial runs, with the
 // older defaults (--agents 10, --streaming 4, --rounds 3).
+// --service-writes-per-sec N (stress run and --visible-secs/--held-secs trials): the window also makes N service calls a second
+// while the keys are typed, each a meta write on the last pane's block, so srv sends every window a batched object update
+// (`waveobj:batchedupdates`) each time, as it does for any service call that changes objects. For a change to what such a
+// frame costs: without the flag a typing run may see none.
 //
 // The older trials, for the A/B of a patch:
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
@@ -409,7 +413,14 @@ export function parseArgs(argv) {
     traceVisible: argv.includes("--trace-visible"),
     noStream: argv.includes("--no-stream"),
     layers: argv.includes("--layers"),
+    serviceWritesPerSec: Math.max(0, Number(get("--service-writes-per-sec", 0)) || 0),
   };
+}
+
+/** The page expression of the `n`th service write: a meta write on `blockId`'s block, a new value each time, sent and not waited for. */
+export function serviceWriteExpr(n, blockId) {
+  const args = ["block:" + blockId, { "lab:tick": n }];
+  return `(void MOS.callBackendService("object", "UpdateObjectMeta", ${JSON.stringify(args)}).catch(() => {}), 1)`;
 }
 
 /**
@@ -513,6 +524,20 @@ async function holdTrial(d, args, css = null) {
       await sleep(500);
     }
   })();
+  // --service-writes-per-sec: started with the typing, stopped with the run.
+  let writing = false;
+  let serviceWrites = 0;
+  let writer = Promise.resolve();
+  const startServiceWrites = () => {
+    if (!(args.serviceWritesPerSec > 0) || writing) return;
+    writing = true;
+    writer = (async () => {
+      while (writing) {
+        await d.eval(serviceWriteExpr(serviceWrites++, d.agents.at(-1).blockId)).catch(() => {});
+        await sleep(1000 / args.serviceWritesPerSec);
+      }
+    })();
+  };
   try {
     // The precondition: typing waits until at least half the panes are busy, and the run fails if they never are.
     let steady = args.noStream ? 3 : 0;
@@ -544,6 +569,7 @@ async function holdTrial(d, args, css = null) {
     }
     if (visible) {
       const out = { keys: {}, proof: {}, scripts: {} };
+      startServiceWrites();
       const sel = `[data-role="pane"][data-blockid="${shown.blockId}"] .agent-input`;
       if (args.visibleSecs > 0) {
         await d.eval(`window.__typeLab.setPhase("visible")`);
@@ -654,6 +680,10 @@ async function holdTrial(d, args, css = null) {
         }
         out.max = { rows, breakHz: rows.filter((x) => x.all).reduce((m, x) => Math.max(m, x.hz), 0) };
       }
+      if (args.serviceWritesPerSec > 0) {
+        out.serviceWrites = serviceWrites;
+        console.log(`  service writes while typing: ${serviceWrites} (${args.serviceWritesPerSec} a second asked)`);
+      }
       return out;
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
@@ -674,6 +704,10 @@ async function holdTrial(d, args, css = null) {
   } finally {
     streaming = false;
     await streamer;
+    writing = false;
+    await writer;
+    // The block ends without the key the writes set.
+    if (serviceWrites > 0) await d.eval(`MOS.callBackendService("object", "UpdateObjectMeta", ${JSON.stringify(["block:" + d.agents.at(-1).blockId, { "lab:tick": null }])})`).catch(() => {});
     await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
     if (censusScript) await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: censusScript }).catch(() => {});
   }

@@ -196,3 +196,14 @@ test("naming a trial runs only that trial, with the older defaults", async () =>
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).visibleSecs, 30);
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).keysPerSec, 50);
 });
+
+test("--service-writes-per-sec: off unless asked, and every write is a new value on the named block", async () => {
+  const { parseArgs, serviceWriteExpr } = await import("./typing-backlog-lab.mjs");
+  assert.equal(parseArgs(["--home", "h"]).serviceWritesPerSec, 0);
+  assert.equal(parseArgs(["--home", "h", "--service-writes-per-sec", "2"]).serviceWritesPerSec, 2);
+  assert.equal(parseArgs(["--home", "h", "--service-writes-per-sec", "2"]).stress, true);
+  assert.equal(parseArgs(["--home", "h", "--service-writes-per-sec", "-1"]).serviceWritesPerSec, 0);
+  assert.equal(parseArgs(["--home", "h", "--service-writes-per-sec", "x"]).serviceWritesPerSec, 0);
+  assert.ok(serviceWriteExpr(0, "b1") !== serviceWriteExpr(1, "b1"));
+  assert.ok(serviceWriteExpr(3, "b1").includes(`MOS.callBackendService("object", "UpdateObjectMeta", ["block:b1",{"lab:tick":3}])`));
+});
