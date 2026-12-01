@@ -90,14 +90,15 @@ fn offer_params(sent: &Sent) -> Value {
 async fn the_preflight_answer_is_signed_for_the_asker_and_its_nonce_and_carries_this_installs_box_key() {
     let (state, _keep) = with_identity();
     let caller = source_caller(&state, "rop-s");
-    let answer: PreflightAnswer = serde_json::from_value(preflight(&state, &caller, json!({ "nonce": "n-123" })).await.unwrap()).unwrap();
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let answer: PreflightAnswer = serde_json::from_value(preflight(&state, &caller, json!({ "nonce": nonce })).await.unwrap()).unwrap();
     let dest = me(&state);
-    let box_key = answer.verify(&dest.public_key, &caller.instance_id, "n-123").unwrap();
+    let box_key = answer.verify(&dest.public_key, &caller.instance_id, &nonce).unwrap();
     assert_eq!(box_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
-    assert!(answer.verify(&dest.public_key, &caller.instance_id, "another-nonce").is_err(), "an answer to another request is not this one");
+    assert!(answer.verify(&dest.public_key, &caller.instance_id, &uuid::Uuid::new_v4().to_string()).is_err(), "an answer to another request is not this one");
     // A caller with no certificate is not answered.
     let stranger = RemoteCaller { instance_id: String::new(), ..caller };
-    assert_eq!(preflight(&state, &stranger, json!({ "nonce": "n" })).await.unwrap_err().code, "needs_certificate");
+    assert_eq!(preflight(&state, &stranger, json!({ "nonce": nonce })).await.unwrap_err().code, "needs_certificate");
 }
 
 #[tokio::test]

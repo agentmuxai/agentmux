@@ -14,30 +14,32 @@ const TEN_MIN: i64 = 10 * 60 * 1000;
 #[test]
 fn a_preflight_answer_verifies_only_for_its_destination_its_asker_and_its_nonce() {
     let (dest_seed, dest_public) = install(1);
-    let answer = PreflightAnswer::sign(&dest_seed, "dest", "source", "nonce-1", &[7u8; 32], "{\"version\":\"1\"}").unwrap();
-    assert_eq!(answer.verify(&dest_public, "source", "nonce-1"), Ok([7u8; 32]));
+    let (nonce, other_nonce) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let answer = PreflightAnswer::sign(&dest_seed, "dest", "source", &nonce, &[7u8; 32], "{\"version\":\"1\"}").unwrap();
+    assert_eq!(answer.verify(&dest_public, "source", &nonce), Ok([7u8; 32]));
 
     // Another install's key, another asker, another nonce (an older answer replayed).
     let (_, other_public) = install(2);
-    assert_eq!(answer.verify(&other_public, "source", "nonce-1"), Err(SignedError::BadSignature));
-    assert_eq!(answer.verify(&dest_public, "someone-else", "nonce-1"), Err(SignedError::WrongAudience));
-    assert_eq!(answer.verify(&dest_public, "source", "nonce-2"), Err(SignedError::WrongNonce));
+    assert_eq!(answer.verify(&other_public, "source", &nonce), Err(SignedError::BadSignature));
+    assert_eq!(answer.verify(&dest_public, "someone-else", &nonce), Err(SignedError::WrongAudience));
+    assert_eq!(answer.verify(&dest_public, "source", &other_nonce), Err(SignedError::WrongNonce));
 }
 
 #[test]
 fn a_preflight_answer_with_a_swapped_box_key_or_changed_facts_does_not_verify() {
     let (dest_seed, dest_public) = install(1);
-    let answer = PreflightAnswer::sign(&dest_seed, "dest", "source", "n", &[7u8; 32], "{}").unwrap();
+    let n = uuid::Uuid::new_v4().to_string();
+    let answer = PreflightAnswer::sign(&dest_seed, "dest", "source", &n, &[7u8; 32], "{}").unwrap();
     let mut swapped = answer.clone();
     swapped.box_key = STD.encode([9u8; 32]);
-    assert_eq!(swapped.verify(&dest_public, "source", "n"), Err(SignedError::BadSignature), "a machine on the path cannot put its own key in");
+    assert_eq!(swapped.verify(&dest_public, "source", &n), Err(SignedError::BadSignature), "a machine on the path cannot put its own key in");
     let mut changed = answer.clone();
     changed.facts = "{\"accepts\":true}".to_string();
-    assert_eq!(changed.verify(&dest_public, "source", "n"), Err(SignedError::BadSignature));
+    assert_eq!(changed.verify(&dest_public, "source", &n), Err(SignedError::BadSignature));
     let mut cut = answer;
     cut.sig = "AAAA".to_string();
-    assert_eq!(cut.verify(&dest_public, "source", "n"), Err(SignedError::BadSignature));
-    assert!(PreflightAnswer::sign(&dest_seed, "", "source", "n", &[7u8; 32], "{}").is_err());
+    assert_eq!(cut.verify(&dest_public, "source", &n), Err(SignedError::BadSignature));
+    assert!(PreflightAnswer::sign(&dest_seed, "", "source", &n, &[7u8; 32], "{}").is_err());
 }
 
 fn summary() -> OfferSummary {
