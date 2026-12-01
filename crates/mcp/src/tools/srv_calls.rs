@@ -74,7 +74,7 @@ impl ToolCtx<'_> {
     }
 
     /// POST `body` to `path` where only srv's yes matters: the answer is not read.
-    pub(super) async fn post<'n>(&self, path: &str, body: &Value, name: impl Into<Named<'n>>) -> Result<()> {
+    pub(super) async fn post<'n>(&self, path: &str, body: &(impl Serialize + ?Sized), name: impl Into<Named<'n>>) -> Result<()> {
         let sent = self.client.post(self.srv_url(path)).header(AUTH_KEY_HEADER, self.auth_key).json(body).send().await;
         accepted(sent, name.into()).await.map(|_| ())
     }
