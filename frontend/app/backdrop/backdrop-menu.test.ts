@@ -5,11 +5,12 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ setBlockMeta: vi.fn(), light: false }));
+const h = vi.hoisted(() => ({ setBlockMeta: vi.fn(), light: false, off: undefined as string | undefined }));
 vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: h.setBlockMeta }));
 vi.mock("@/app/store/global", () => ({ MOS: { getMuxObjectAtom: () => () => undefined, makeORef: () => "" } }));
 vi.mock("@/app/element/ui/open-menu-at", () => ({ openMenuAt: vi.fn() }));
 vi.mock("../block/pane-identity", () => ({ isLightThemeActive: () => h.light }));
+vi.mock("./usePaneBackdrop", () => ({ backdropOffReason: () => h.off }));
 
 import { backdropMenuItems, backdropSubmenuItem } from "./backdrop-menu";
 import { BUILTINS, deriveBuiltin } from "./builtins";
@@ -22,6 +23,7 @@ const colours = (items: ContextMenuItem[]) => items.filter((i) => i.type !== "se
 beforeEach(() => {
     h.setBlockMeta.mockClear();
     h.light = false;
+    h.off = undefined;
 });
 
 describe("the Backdrop menu", () => {
@@ -73,5 +75,48 @@ describe("the Backdrop menu", () => {
     it("None clears the record", () => {
         rows({ kind: "color", hex: "#336699", polarity: "follow", version: 1 }).find((i) => i.label === "None")!.click!();
         expect(h.setBlockMeta).toHaveBeenCalledWith("block-1", { backdrop: null });
+    });
+});
+
+describe("the Backdrop menu while backdrops are off", () => {
+    const labels = (items: ContextMenuItem[]) => items.map((i) => (i.type === "separator" ? "-" : i.label));
+
+    it("has no notice when they show", () => {
+        expect(rows().some((i) => i.enabled === false)).toBe(false);
+    });
+
+    for (const [reason, said] of [
+        ["window-theme", /this window uses High Contrast/],
+        ["app-theme", /app theme is High Contrast/],
+        ["forced-colors", /contrast colors are on/],
+    ] as const) {
+        it(`says so, on top, as a disabled row, when it is ${reason}`, () => {
+            h.off = reason;
+            const [notice, divider, none] = rows();
+            expect(notice.label).toMatch(said);
+            expect(notice.enabled).toBe(false);
+            expect(notice.click).toBeUndefined();
+            expect(notice.description).toMatch(/come back/);
+            expect([divider.type, none.label]).toEqual(["separator", "None"]);
+            expect(labels(rows()).slice(2)).toEqual(["None", "-", ...HUES, "-", "Black", "White"]);
+        });
+    }
+
+    it("names where to change it: the logo menu's Theme for a window, Settings for the app", () => {
+        h.off = "window-theme";
+        expect(rows()[0].description).toMatch(/logo menu > Theme/);
+        h.off = "app-theme";
+        expect(rows()[0].description).toMatch(/Settings > Appearance > Theme/);
+    });
+
+    it("still writes a pick, which shows when the theme changes", () => {
+        h.off = "app-theme";
+        rows().find((i) => i.label === "Blue")!.click!();
+        expect(h.setBlockMeta).toHaveBeenCalledWith("block-1", { backdrop: expect.objectContaining({ kind: "builtin", id: "blue" }) });
+    });
+
+    it("is inside the header's Backdrop row", () => {
+        h.off = "window-theme";
+        expect(backdropSubmenuItem(block()).submenu).toHaveLength(19);
     });
 });
