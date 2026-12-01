@@ -1,0 +1,217 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The destination's move operations as the transport serves them: a preflight answer the asker can check, an offer that
+// is verified before it is filed and filed awaiting the person's decision, chunks that wait for that decision, and calls
+// that only the offering source and requester can make.
+
+use std::sync::Arc;
+
+use serde_json::json;
+
+use super::super::{lookup, RemoteCaller, Verification};
+use super::*;
+use crate::backend::agent_archive::manifest::CHUNK_BYTES;
+use crate::backend::agent_move::seal::{self, Sealer};
+use crate::backend::agent_move::staging::{Consent, Quotas};
+use crate::server::tests::test_state;
+
+const CHUNK: u64 = CHUNK_BYTES;
+const SOURCE_SEED: [u8; 32] = [5u8; 32];
+
+fn with_identity() -> (AppState, tempfile::TempDir) {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+    state.mstore.set_wan_identity(wan);
+    let mut state = state;
+    state.move_staging = Some(Arc::new(Staging::open(dir.path().join("staging"), Quotas::default()).unwrap()));
+    (state, dir)
+}
+
+/// The source install's certificate for the agent `slug`, held here as discovery would hold it.
+fn source_caller(state: &AppState, slug: &str) -> RemoteCaller {
+    let (agent_public, _) = agentmux_common::jekt_sign::generate_wan_keypair([slug.len() as u8 + 40; 32]);
+    let cert = agentmux_common::jekt_sign::WanKeyRecord::certify(&SOURCE_SEED, slug, "lan", &agent_public, "source", agentmux_common::time::now_ms() / 1000).unwrap();
+    let instance = cert.instance_id.clone();
+    // The cached answer for the name comes first; the certificate rides on it.
+    state.lan_discovery.seed_lan_pubkey_for_test(slug, agent_public.to_vec(), None);
+    state.lan_discovery.seed_lan_cert_for_test(slug, cert);
+    RemoteCaller { agent_uid: format!("uid-{slug}"), slug: slug.into(), machine: "source".into(), instance_id: instance, install_trusted: true, verification: Verification::Lan, reason: String::new() }
+}
+
+fn me(state: &AppState) -> crate::backend::storage::wan_identity::WanInstance {
+    let wan = state.mstore.wan_identity().unwrap();
+    wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap()
+}
+
+/// What the source would send for a two-chunk archive, and the key it sealed with.
+struct Sent {
+    move_id: String,
+    signed: SignedOffer,
+    sealer: Sealer,
+}
+
+fn make_offer(state: &AppState, caller: &RemoteCaller, uid: &str, name: &str) -> Sent {
+    let dest = me(state);
+    let move_id = "0123456789abcdef0123456789abcdef".to_string();
+    let hash = "cd".repeat(32);
+    let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, 2).unwrap();
+    let key = ContentKey::generate().unwrap();
+    let to = seal::recipient(&dest.public_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
+    let sealed_key = key.seal_to(&binding, &to).unwrap();
+    let summary = OfferSummary {
+        move_id: move_id.clone(),
+        attempt: 1,
+        manifest_hash: hash,
+        total_bytes: CHUNK + 10,
+        total_chunks: 2,
+        agent_uid: uid.into(),
+        agent_name: name.into(),
+        runtime: "native".into(),
+        requester: caller.slug.clone(),
+        asker_kind: "agent".into(),
+        operator: caller.slug.clone(),
+        contents: vec!["memory: 1 file".into()],
+        source_install: caller.instance_id.clone(),
+        dest_install: dest.instance_id.clone(),
+        issued_at_ms: agentmux_common::time::now_ms(),
+        sealed_key,
+    };
+    Sent { move_id, signed: SignedOffer::sign(&SOURCE_SEED, &summary).unwrap(), sealer: Sealer::new(key, binding) }
+}
+
+fn offer_params(sent: &Sent) -> Value {
+    json!({ "offer": sent.signed })
+}
+
+#[tokio::test]
+async fn the_preflight_answer_is_signed_for_the_asker_and_its_nonce_and_carries_this_installs_box_key() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let answer: PreflightAnswer = serde_json::from_value(preflight(&state, &caller, json!({ "nonce": nonce })).await.unwrap()).unwrap();
+    let dest = me(&state);
+    let box_key = answer.verify(&dest.public_key, &caller.instance_id, &nonce).unwrap();
+    assert_eq!(box_key, crate::backend::jekt_seal::box_public(&dest.private_key).unwrap());
+    assert!(answer.verify(&dest.public_key, &caller.instance_id, &uuid::Uuid::new_v4().to_string()).is_err(), "an answer to another request is not this one");
+    // A caller with no certificate is not answered.
+    let stranger = RemoteCaller { instance_id: String::new(), ..caller };
+    assert_eq!(preflight(&state, &stranger, json!({ "nonce": nonce })).await.unwrap_err().code, "needs_certificate");
+}
+
+#[tokio::test]
+async fn an_offer_is_verified_and_filed_awaiting_the_persons_decision() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let sent = make_offer(&state, &caller, "uid-moving", "Mover");
+    let out = offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    assert_eq!((out["status"].as_str(), out["move"]["consent"].as_str(), out["move"]["total_chunks"].as_u64()), (Some("pending"), Some("pending"), Some(2)), "{out}");
+    // The same offer again is the same move.
+    assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_offer_that_is_not_the_sources_or_not_for_this_computer_or_cannot_be_received_is_refused() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let dest = me(&state);
+
+    // Signed by another key than the install key the caller's certificate names.
+    let sent = make_offer(&state, &caller, "uid-1", "Mover");
+    let summary: OfferSummary = serde_json::from_str(&sent.signed.summary).unwrap();
+    let forged = SignedOffer::sign(&[6u8; 32], &summary).unwrap();
+    assert_eq!(offer(&state, &caller, json!({ "offer": forged })).await.unwrap_err().code, "bad_offer");
+
+    // Made for another computer.
+    let other = OfferSummary { dest_install: "another-dest".into(), ..summary.clone() };
+    assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &other).unwrap() })).await.unwrap_err().code, "bad_offer");
+    // Another agent of the same install sending it: not the one the source named.
+    let other_agent = source_caller(&state, "rop-other");
+    assert_eq!(offer(&state, &other_agent, offer_params(&sent)).await.unwrap_err().code, "bad_offer");
+    // Naming another source than the one asking.
+    let other = OfferSummary { source_install: "someone-else".into(), ..summary.clone() };
+    assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &other).unwrap() })).await.unwrap_err().code, "bad_offer");
+    // Too old.
+    let old = OfferSummary { issued_at_ms: summary.issued_at_ms - 11 * 60 * 1000, ..summary.clone() };
+    assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &old).unwrap() })).await.unwrap_err().code, "bad_offer");
+    // A content key sealed to another computer's key does not open here.
+    let (other_public, other_seed) = agentmux_common::jekt_sign::generate_wan_keypair([77u8; 32]);
+    let binding = MoveBinding::new(&summary.move_id, 1, &summary.manifest_hash, &summary.source_install, &dest.instance_id, 2).unwrap();
+    let misdirected = ContentKey::generate().unwrap().seal_to(&binding, &seal::recipient(&other_public, crate::backend::jekt_seal::box_public(&other_seed).unwrap())).unwrap();
+    let other = OfferSummary { sealed_key: misdirected, ..summary };
+    assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &other).unwrap() })).await.unwrap_err().code, "bad_offer");
+    assert!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.is_err(), "nothing was filed");
+}
+
+#[tokio::test]
+async fn an_offer_whose_uid_or_name_belongs_to_an_agent_here_is_refused() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-here", "Resident", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+
+    let same_uid = make_offer(&state, &caller, "uid-here", "Newcomer");
+    assert_eq!(offer(&state, &caller, offer_params(&same_uid)).await.unwrap_err().code, "name_clash");
+    let same_name = make_offer(&state, &caller, "uid-new", "Resident");
+    assert_eq!(offer(&state, &caller, offer_params(&same_name)).await.unwrap_err().code, "name_clash");
+}
+
+#[tokio::test]
+async fn no_chunk_is_taken_before_the_move_is_allowed_and_only_the_offering_pair_may_send_ask_or_abort() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let mut sent = make_offer(&state, &caller, "uid-moving", "Mover");
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let bytes = |sealer: &mut Sealer, index: u64, len: usize| STD.encode(sealer.seal(index, &vec![index as u8 + 1; len]).unwrap());
+    let first = bytes(&mut sent.sealer, 0, CHUNK as usize);
+    let chunk_params = |bytes: &str| json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": bytes });
+
+    // Not allowed yet: the offer waits for the person.
+    assert_eq!(chunk(&state, &caller, chunk_params(&first)).await.unwrap_err().code, "not_allowed");
+    let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, true).unwrap();
+    let after = chunk(&state, &caller, chunk_params(&first)).await.unwrap();
+    assert_eq!((after["received"].as_u64(), after["missing"].clone()), (Some(1), json!([1])), "{after}");
+    // Sent again: nothing changes.
+    assert_eq!(chunk(&state, &caller, chunk_params(&first)).await.unwrap()["received"], json!(1));
+
+    // Another agent of the same install, and the same agent name from another install, are not the offering pair.
+    let other_agent = source_caller(&state, "rop-other");
+    for who in [&other_agent, &RemoteCaller { instance_id: "another-install".into(), ..caller.clone() }] {
+        assert_eq!(chunk(&state, who, chunk_params(&first)).await.unwrap_err().code, "unknown_move");
+        assert_eq!(status(&state, who, json!({ "move_id": sent.move_id })).await.unwrap_err().code, "unknown_move");
+        assert_eq!(abort(&state, who, json!({ "move_id": sent.move_id })).await.unwrap_err().code, "unknown_move");
+    }
+    let st = status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((st["state"].as_str(), st["consent"].as_str()), (Some("receiving"), Some("granted")));
+
+    assert_eq!(abort(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["aborted"], json!(true));
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["state"], json!("aborted"));
+}
+
+#[tokio::test]
+async fn a_chunk_of_the_wrong_size_or_place_is_refused_and_the_move_ops_have_the_limits_they_should() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let sent = make_offer(&state, &caller, "uid-moving", "Mover");
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
+    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, true).unwrap();
+    let short = STD.encode(vec![0u8; 100]);
+    let err = chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": short })).await.unwrap_err();
+    assert_eq!(err.code, "bad_params", "{err:?}");
+    assert_eq!(chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": "not base64!!" })).await.unwrap_err().code, "bad_params");
+
+    // Only the chunk takes a large body; every other move operation keeps the default; and all are writes.
+    for name in ["agent.move.preflight", "agent.move.offer", "agent.move.status", "agent.move.abort"] {
+        let op = lookup(name).unwrap_or_else(|| panic!("{name} is registered"));
+        assert_eq!(op.max_params, crate::server::remote_ops::op::MAX_PARAMS_BYTES, "{name}");
+        assert!(op.changes_state, "{name}");
+    }
+    let op = lookup("agent.move.chunk").unwrap();
+    assert_eq!((op.max_params, op.changes_state), (MAX_CHUNK_PARAMS, true));
+    assert!(MAX_CHUNK_PARAMS > STD.encode(vec![0u8; CHUNK as usize + 16]).len(), "a full sealed chunk fits");
+    let _ = Consent::Granted;
+}

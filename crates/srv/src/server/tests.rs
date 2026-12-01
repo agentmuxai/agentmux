@@ -80,6 +80,7 @@ pub(crate) fn test_state() -> AppState {
         app_path: String::new(),
         mstore: mstore.clone(),
         shared_store: None,
+        move_staging: None,
         id_store: mstore.clone(),
         // Aliased to `mstore` on purpose — a lot of existing setup code seeds
         // through one store and reads through another. See the
