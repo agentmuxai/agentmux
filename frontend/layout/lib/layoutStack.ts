@@ -43,11 +43,12 @@ import { findNode, findNodeByBlockId, findParent, newLayoutNode } from "./layout
 import type { LayoutModel } from "./layoutModel";
 import { focusNode } from "./layoutFocus";
 import { closeNode, removeLeafEmptiedByMove } from "./layoutMagnify";
+import { dropSplitOfSide, splitActionOf } from "./dropSplits";
 import { sendStackCommand } from "./layoutPersistence";
 import { beginClosingBlock, endClosingBlock, isBlockClosing } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { getDocPaneMerger } from "./docPaneMerger";
-import { FlexDirection, LayoutTreeActionType, type BeforeDeleteHooks, type LayoutTreeAction } from "./types";
+import { FlexDirection, type BeforeDeleteHooks } from "./types";
 import {
     activateMemberInStack,
     effectiveStack,
@@ -559,8 +560,6 @@ export function splitOutStackMember(
     if (!findNode(root, targetNodeId)) return false;
     const parent = findParent(root, targetNodeId);
     const side = opts?.side ?? (parent?.flexDirection === FlexDirection.Column ? "down" : "right");
-    const horizontal = side === "left" || side === "right";
-    const position = side === "left" || side === "up" ? "before" : "after";
 
     removeMemberFromStack(source.data, blockId);
     model.updateTree(false);
@@ -571,13 +570,6 @@ export function splitOutStackMember(
 
     // The target is re-resolved by id after the edit: nothing above changes the tree's shape, but
     // the split reads the live tree.
-    model.treeReducer({
-        type: horizontal ? LayoutTreeActionType.SplitHorizontal : LayoutTreeActionType.SplitVertical,
-        targetNodeId,
-        newNode: newLayoutNode(undefined, undefined, undefined, { blockId } as TabLayoutData),
-        position,
-        sizeFraction: 0.5,
-        focused: true,
-    } as LayoutTreeAction);
+    model.treeReducer(splitActionOf(dropSplitOfSide(side)!, targetNodeId, newLayoutNode(undefined, undefined, undefined, { blockId } as TabLayoutData), true));
     return true;
 }

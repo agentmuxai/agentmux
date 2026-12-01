@@ -6,6 +6,7 @@
 //! `balance_node`, and the frontend's tree actions as layout intents
 //! ([`intent`]). No I/O, no side effects.
 
+pub mod drop_split;
 pub mod intent;
 
 use agentmux_common::{FlexDirection, LayoutNode, StackMovePosition};
