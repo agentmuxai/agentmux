@@ -246,15 +246,7 @@ pub(crate) async fn handle_set_pin(state: &AppState, call: &WebCallType) -> WebR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::test_state;
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
+    use crate::server::tests::{dispatch_apply, test_state};
 
     /// A workspace with tabs 1 to 4, each with one pane placed in its layout. Returns (workspace, tabs, blocks).
     async fn seeded(state: &AppState) -> (String, Vec<String>, Vec<String>) {

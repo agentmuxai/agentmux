@@ -659,15 +659,7 @@ pub(crate) async fn restore_active_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::test_state;
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
+    use crate::server::tests::{dispatch_apply, test_state};
 
     #[tokio::test]
     async fn no_snapshot_means_nothing_to_load() {

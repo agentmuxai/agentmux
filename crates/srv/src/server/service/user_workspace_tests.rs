@@ -8,18 +8,9 @@ use serde_json::json;
 
 use super::*;
 use crate::backend::obj::{Block, Point, Tab, WinSize, Window, Workspace};
-use crate::server::service::reducer_helpers::dispatch_to_reducer;
 use crate::server::service::session_restore::{load_last_session_snapshot, save_last_session_snapshot};
 use crate::server::service::window::handle_window_service;
-use crate::server::tests::test_state;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
+use crate::server::tests::{dispatch_apply, test_state};
 
 /// Only the windows a test adds count: the bootstrapped one is dropped.
 fn no_windows(state: &AppState) {

@@ -9,16 +9,8 @@ use serde_json::{json, Value};
 
 use crate::backend::obj::{Block, Tab};
 use crate::backend::service::{UIContext, WebCallType, WebReturnType};
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use crate::server::AppState;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = super::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
 
 /// A workspace holding one tab. Returns `(workspace_id, tab_id)`.
 async fn seed_tab(state: &AppState) -> (String, String) {

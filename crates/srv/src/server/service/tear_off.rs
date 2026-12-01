@@ -547,16 +547,8 @@ mod tests {
     //! Tearing ONE tab out of a multi-tab pane, and putting it back as a tab.
     //! SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5 (designs 4 and 6).
     use super::*;
-    use crate::server::tests::test_state;
+    use crate::server::tests::{dispatch_apply, test_state};
     use agentmux_common::ipc::{Command, Event};
-
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
 
     fn call(method: &str, args: Vec<serde_json::Value>) -> WebCallType {
         WebCallType { service: "workspace".into(), method: method.into(), uicontext: None, args }
