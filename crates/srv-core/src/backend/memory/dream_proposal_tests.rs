@@ -88,6 +88,17 @@ fn a_merge_names_the_files_it_takes_from_and_they_must_exist() {
         "evidence": [{"source": "tests.md", "quote": "Run cargo tests one at a time."}]}]}));
     assert_eq!(ok.ops[0].merged_from, r#"["tests__conflict_ab12.md"]"#);
     assert!(flags_of(&ok.ops[0]).is_empty());
+    let bases: Vec<Value> = serde_json::from_str(&ok.ops[0].merged_bases).unwrap();
+    assert_eq!(
+        bases,
+        [json!({"file": "tests__conflict_ab12.md", "hash": "h-conflict", "text": "Run cargo tests one at a time on narko.
+"})],
+        "what the merged-away file was, so apply can tell it changed and a revert can put it back"
+    );
+    let rewritten = run(json!({"ops": [rewrite("tests.md", "Run cargo tests one at a time.
+On this machine.
+", "we always run the cargo tests one at a time")]}));
+    assert_eq!(rewritten.ops[0].merged_bases, "[]");
     let missing = run(json!({"ops": [{"op": "merge", "file": "tests.md", "merged_from": ["ghost.md"], "new_text": "x\n"}]}));
     assert_eq!(missing.dropped[0].why, "ghost.md cannot be merged");
     let none = run(json!({"ops": [{"op": "merge", "file": "tests.md", "new_text": "x\n"}]}));
