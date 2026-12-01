@@ -16,6 +16,11 @@ vi.mock("@/layout/index", () => ({
     NavigateDirection: {},
     getLayoutModelForStaticTab: () => ({ focusedNode: () => h.focused, magnifyNodeToggle: h.magnifyNodeToggle }),
 }));
+// Focus is not in the pin band here, so the pane commands act on the showing tab.
+vi.mock("@/app/store/pin-focus", () => ({
+    focusedLayoutModel: () => ({ focusedNode: () => h.focused, magnifyNodeToggle: h.magnifyNodeToggle }),
+    focusedPaneBlockId: () => undefined,
+}));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 import { keyCommands } from "./keymodel-dispatch";

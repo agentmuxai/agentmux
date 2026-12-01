@@ -841,3 +841,61 @@ async fn card_with_no_card_saved_says_so_and_asks_nobody() {
     assert!(body.to_string().contains("you have no card saved"), "{body}");
     assert!(uses::uses().list().iter().all(|u| u.agent != s.auth.agent_id));
 }
+
+// What the page did to the value is said without showing it; a request that names no entry and no typed
+// value, or both, is refused by name.
+#[tokio::test]
+async fn a_page_that_reformats_the_value_is_noted_and_never_quoted() {
+    let s = setup(ssn_field("https://irs.gov")).await;
+    let created = s.state.identity_store.vault_get(&s.entry).unwrap().unwrap().created_at;
+    s.state.identity_store.vault_grant_add(&s.entry, "https://irs.gov", 1, created).unwrap();
+    let app = Router::new().route(
+        "/agentmux/browser/:route",
+        post(|Path(route): Path<String>| async move {
+            if route == "field_info" {
+                Json(json!({ "ok": true, "data": ssn_field("https://irs.gov") }))
+            } else {
+                Json(json!({ "ok": true, "data": { "filled": true, "validation": "", "changed_by_page": true } }))
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    *s.state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port, token: "host-token".into() });
+    let (status, body) = fill(&s, &s.entry).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["data"]["note"], "the page shortened or reformatted the value", "{body}");
+    assert_eq!(body["data"]["value"], "[secret: hidden]");
+    assert!(body["data"].get("validation").is_none(), "{body}");
+    assert!(!body.to_string().contains("123-45"), "{body}");
+}
+
+#[tokio::test]
+async fn a_request_must_name_an_entry_or_ask_for_a_value_and_not_both_or_neither() {
+    let s = setup(ssn_field("https://irs.gov")).await;
+    let ask = |vault: Option<&str>, kind: Option<&str>| {
+        let req = VaultFillRequest {
+            auth: s.auth.clone(),
+            pane: None,
+            ref_: "e7".into(),
+            vault: vault.map(str::to_string),
+            request_kind: kind.map(str::to_string),
+            request_label: Some("Alex".into()),
+            reason: Some("fill the form for the test".into()),
+        };
+        let state = s.state.clone();
+        async move {
+            let resp = handle_vault_fill(State(state), None, Json(req)).await;
+            let status = resp.status();
+            let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+            (status, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    for (vault, kind) in [(Some(s.entry.as_str()), Some("ssn")), (None, None)] {
+        let (status, body) = ask(vault, kind).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("name an entry (vault), or ask for a value (request_value), not both"), "{body}");
+    }
+    assert!(routes(&s).is_empty(), "the host was not asked about the field");
+}

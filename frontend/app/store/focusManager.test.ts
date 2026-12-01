@@ -25,6 +25,8 @@ const activeLayoutModel = {
 };
 // Window tabs' own layout models, by tab id (a tab shown ahead of the commit).
 let shownTabModels: Record<string, typeof activeLayoutModel> = {};
+// The window's pin shelf tab, when something is pinned.
+let pinShelfTabId = "";
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => activeLayoutModel,
     getLayoutModelForTabById: (tabId: string) => shownTabModels[tabId],
@@ -40,7 +42,7 @@ vi.mock("@/app/store/tab-reveal", () => ({
     gatingNodeIds: () => gatingNodeIds(),
 }));
 vi.mock("@/app/store/global", () => ({
-    atoms: { activeTabId: () => activeTabId() },
+    atoms: { activeTabId: () => activeTabId(), workspace: () => ({ pinshelftabid: pinShelfTabId }) },
 }));
 vi.mock("@/app/store/block-component-models", () => ({
     blockComponentModelMap: { get: (blockId: string) => bcmForBlockId[blockId] },
@@ -84,6 +86,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
 import { FOCUS_RETRY_FRAMES, focusManager, installFocusFollowsSelection, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { holdPaneFocus } from "@/util/link-focus";
 
 describe("focusManager", () => {
     beforeEach(() => {
@@ -93,6 +96,7 @@ describe("focusManager", () => {
         focusedNode = { id: "node-1", data: { blockId: "block-1" } };
         caretInBlock = null;
         shownTabModels = {};
+        pinShelfTabId = "";
         caretOutsidePanes = false;
         overlayOver = null;
         frames = [];
@@ -117,6 +121,43 @@ describe("focusManager", () => {
     describe("refocusNode", () => {
         it("focuses the active tab's currently-focused block", () => {
             focusManager.refocusNode();
+            expect(focusNode).toHaveBeenCalledWith("node-1");
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+        });
+
+        it("follows the selection of the pin band when the caret is in the band, not the showing tab's", () => {
+            pinShelfTabId = "shelf";
+            shownTabModels = { shelf: { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel };
+            const bandGive = vi.fn(() => true);
+            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
+            document.body.innerHTML = '<div data-pin-band><input id="in-band" /></div>';
+            (document.getElementById("in-band") as HTMLInputElement).focus();
+
+            focusManager.refocusNode();
+
+            expect(focusNode).toHaveBeenCalledWith("band-node");
+            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(giveFocus).not.toHaveBeenCalled();
+        });
+
+        it("follows a selection the pin band's layout reports even before the caret is in the band", () => {
+            pinShelfTabId = "shelf";
+            const band = { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel;
+            shownTabModels = { shelf: band };
+            const bandGive = vi.fn(() => true);
+            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
+
+            focusManager.requestNodeFocus(band);
+
+            expect(focusNode).toHaveBeenCalledWith("band-node");
+            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(giveFocus).not.toHaveBeenCalled();
+        });
+
+        it("ignores a selection reported by any other layout, as before", () => {
+            pinShelfTabId = "shelf";
+            shownTabModels = { shelf: { focusedNode: () => null, focusNode: vi.fn() } as unknown as typeof activeLayoutModel };
+            focusManager.requestNodeFocus({ some: "background tab" });
             expect(focusNode).toHaveBeenCalledWith("node-1");
             expect(giveFocus).toHaveBeenCalledTimes(1);
         });
@@ -374,6 +415,20 @@ describe("focusManager", () => {
             focusManager.ensureSelectionFocused("selection");
 
             expect(document.activeElement).toBe(input);
+        });
+
+        it("gives the pane's focus to a place a link just opened in it, not to its data-pane-focus filter (#48887)", () => {
+            bcmForBlockId = { "block-1": { viewModel: {} } };
+            document.body.innerHTML = `<div data-blockid="block-1"><input id="filter" data-pane-focus /><div id="row">entry</div></div>`;
+            const input = document.body.querySelector<HTMLInputElement>("#filter")!;
+            input.checkVisibility = () => true;
+            const row = document.getElementById("row")!;
+            holdPaneFocus(row);
+
+            focusManager.ensureSelectionFocused("selection");
+
+            expect(document.activeElement).toBe(row);
+            document.dispatchEvent(new KeyboardEvent("keydown"));
         });
 
         it("selects what the data-pane-focus input still holds, so typing replaces it", () => {

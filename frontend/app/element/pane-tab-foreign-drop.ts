@@ -17,7 +17,6 @@ import { beginPillPlacement, dropPill, followPill, panePillZone, registerPillPan
 import { holdTabTearOff, tabTearOffOffered, tabTearOffShown } from "@/layout/lib/tabTearOff";
 import type { DropDirection } from "@/layout/lib/types";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
-import { edgeFlashArea } from "./drop-blink-clock";
 import { markLanded } from "./pane-tab-landing";
 import { createForeignHover } from "./pane-tab-foreign-hover";
 
@@ -126,6 +125,10 @@ export function foreignDropHighlightFor(strip: HTMLElement): HTMLElement {
     return strip.closest<HTMLElement>(PANE_HEADER_SELECTOR) ?? strip;
 }
 
+/** Whether `p` is inside `r`, edges included. */
+const pointerInRect = (p: { x: number; y: number }, r: { left: number; top: number; right: number; bottom: number }): boolean =>
+    p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom;
+
 type PillArgs = {
     source: { data: Record<string | symbol, unknown> };
     location: { current: { input: { clientX: number; clientY: number } } };
@@ -177,8 +180,9 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
         zone = zoneOf(input);
         // Another pane takes the tab, or a drop is shown for it: its own place no longer offers the tear-off.
         if (zone.kind !== "none") tabTearOffShown();
-        // The header glows where the pill would join, and nowhere else.
-        if (zone.kind === "join") {
+        // The header flashes only while the pointer is over the header (the tab's own place). Over the body the
+        // guides are the feedback, and a join there (the middle of the body) shows no flash.
+        if (zone.kind === "join" && (!input.hasBody || pointerInRect(input.pointer, input.headerRect))) {
             if (!hover.hovering()) hover.begin(args.source);
         } else if (hover.hovering()) {
             hover.end();
@@ -226,7 +230,17 @@ function createPillPlacement(opts: { body: PaneTabBodyDrop | undefined; paneKey:
         const input = zoneInput(args);
         return input.ownPane && tabTearOffOffered(input.blockId) && input.pointer.y > input.headerRect.bottom;
     };
-    return { singlePill, follow, end, zoneAtDrop, dropInLayout, tearsOff };
+    /**
+     * Whether the pointer is where a tab joins this pane: over its header, or anywhere on a pane that is only a header.
+     * A pane's body takes a tab only through its guides (a single pill: `zone`), so tabs dragged together, which have no
+     * guides, join by the header alone too.
+     */
+    const overHeader = (args: PillArgs): boolean => {
+        if (!body || !body.hasBody()) return true;
+        const { clientX, clientY } = args.location.current.input;
+        return pointerInRect({ x: clientX, y: clientY }, headerEl.getBoundingClientRect());
+    };
+    return { singlePill, follow, end, zoneAtDrop, dropInLayout, tearsOff, overHeader };
 }
 
 type Placement = ReturnType<typeof createPillPlacement>;
@@ -260,6 +274,12 @@ function canDropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, data:
 function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placement: Placement, endHover: () => void, args: any): void {
     const { source } = args;
     endHover();
+    // Tabs dragged together join by the header, as a single tab does: released over the body, nothing docks.
+    if (props.bodyDrop && multiIdsOf(source.data) && !placement.overHeader(args)) {
+        placement.end();
+        if (source.data.sourceNodeId !== paneKey) setCurrentDragPayload(null);
+        return;
+    }
     const dropZone = placement.dropInLayout(args) ? undefined : placement.zoneAtDrop(args);
     const tearsOff = !!dropZone && dropZone.kind === "none" && placement.tearsOff(args);
     placement.end();
@@ -275,6 +295,9 @@ function dropForeign<T>(props: ForeignTabDropProps<T>, paneKey: string, placemen
                 setCurrentDragPayload({ ...payload, selfRelease: true });
                 // The pane shows the tab gone from here until the tear-off is done.
                 holdTabTearOff();
+            } else if (source.data.sourceNodeId !== paneKey) {
+                // Released over another pane's body off its guides: nothing docks, and it is not a tear-off either.
+                setCurrentDragPayload(null);
             }
             return;
         }
@@ -321,8 +344,7 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
     const flashArea = (): number | undefined => {
         const r = flashEl?.getBoundingClientRect();
         if (!r) return undefined;
-        // A pane header flashes its two edge strips only; a strip used as its own drop zone, all of it.
-        return flashEl?.matches(PANE_HEADER_SELECTOR) ? edgeFlashArea(r.width, r.height) : r.width * r.height;
+        return r.width * r.height;
     };
     const {
         foreignHover,
@@ -354,9 +376,12 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             // class goes on imperatively, and comes off on cleanup: the header can outlive this strip.
             createEffect(() => {
                 highlightEl.classList.toggle("pane-header--foreign-hover", foreignHover());
-                highlightEl.classList.toggle("pane-header--no-blink", foreignHover() && flash() !== "blink");
+                highlightEl.classList.toggle("pane-header--no-blink", foreignHover() && flash() === "steady");
+                highlightEl.classList.toggle("pane-header--no-invert", foreignHover() && flash() === "plain");
             });
-            onCleanup(() => highlightEl.classList.remove("pane-header--foreign-hover", "pane-header--no-blink"));
+            onCleanup(() =>
+                highlightEl.classList.remove("pane-header--foreign-hover", "pane-header--no-blink", "pane-header--no-invert"),
+            );
         }
         const placement = createPillPlacement({
             body: props.bodyDrop,
@@ -373,17 +398,25 @@ export function useForeignTabDrop<T>(props: ForeignTabDropProps<T>, stripEl: () 
             };
             onCleanup(registerPillPane(body.model, paneKey, { headerEl: highlightEl, hasBody: body.hasBody, place: placeAndMark(body), release }));
         }
-        const { singlePill, follow } = placement;
+        const { singlePill, follow, overHeader } = placement;
+        // Tabs dragged together have no guides: over the header they join, over the body nothing does.
+        const followMany = (args: PillArgs) => {
+            if (!props.bodyDrop) return beginForeignHover(args?.source);
+            if (overHeader(args)) {
+                if (!hovering()) beginForeignHover(args?.source);
+            } else if (hovering()) endForeignHover();
+        };
         const cleanup = dropTargetForElements({
             element: el,
             canDrop: ({ source }) => canDropForeign(props, paneKey, source.data),
             // A drag that starts inside this pane (gathering tabs into the pane the grabbed one came
             // from) is over this drop zone from the first moment: pragmatic-dnd calls onDragStart for
             // that, not onDragEnter.
-            onDragStart: (args) => (singlePill(args) ? follow(args, true) : beginForeignHover(args?.source)),
-            onDragEnter: (args) => (singlePill(args) ? follow(args, true) : beginForeignHover(args?.source)),
+            onDragStart: (args) => (singlePill(args) ? follow(args, true) : followMany(args)),
+            onDragEnter: (args) => (singlePill(args) ? follow(args, true) : followMany(args)),
             onDrag: (args) => {
                 if (singlePill(args)) follow(args);
+                else followMany(args);
             },
             onDragLeave: () => {
                 endForeignHover();

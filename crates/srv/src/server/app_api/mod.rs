@@ -57,6 +57,8 @@ pub(crate) use agent_open::open_agent_impl;
 pub(crate) mod agent_migrate_ids;
 pub(crate) mod agent_rotate_token;
 pub(crate) mod agent_seats;
+pub(crate) mod agent_export;
+pub(crate) mod agent_handover;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
@@ -90,6 +92,7 @@ pub(crate) use agent_define::{check_provider_unchanged, check_volumes, validate_
 pub(crate) mod pane;
 pub(crate) mod floater_place;
 pub(crate) mod agent_tab_default;
+pub(crate) mod agent_own_tab;
 #[cfg(test)]
 #[path = "tests/agent_tab_default_tests.rs"]
 mod agent_tab_default_tests;
@@ -178,6 +181,7 @@ pub(in crate::server) mod audit_query;
 mod history_usage;
 mod shells;
 pub(crate) mod kanban;
+mod kanban_tokens;
 mod jobs;
 mod jobs_edit;
 pub(crate) mod connectivity;

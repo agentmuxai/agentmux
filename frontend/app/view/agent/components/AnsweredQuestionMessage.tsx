@@ -74,7 +74,7 @@ export const AnsweredQuestionMessage = (props: AnsweredQuestionMessageProps): JS
                             {(note) => <div class="agent-user-message-timeout-note">{note()}</div>}
                         </Show>
                         <pre>
-                            <LinkifiedText text={props.node.answerText ?? ""} />
+                            <LinkifiedText text={props.node.answerText ?? ""} places />
                         </pre>
                     </div>
                 </div>

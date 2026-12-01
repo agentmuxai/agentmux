@@ -22,6 +22,7 @@ mod browser_locate;
 mod browser_open;
 mod browser_tool;
 mod browser_waiting;
+mod browser_sessions;
 mod browser_zoom;
 mod cron;
 mod desktop;
@@ -58,6 +59,7 @@ mod vault_tool;
 mod widget_tool;
 mod widgets;
 mod work;
+mod zoom_tool;
 
 #[cfg(test)]
 mod test_stub;
@@ -154,6 +156,9 @@ const REPLACED: &[(&str, &str)] = &[
     ("BrowserRequestBypass", "Browser with action \"request_auto_approve\""),
     ("BrowserEndBypass", "Browser with action \"stop_auto_approve\""),
     ("BrowserLog", "Browser with action \"log\""),
+    ("BrowserList", "Browser with action \"list\""),
+    ("BrowserShow", "Browser with action \"show\""),
+    ("BrowserHide", "Browser with action \"hide\""),
     ("BrowserClose", "Browser with action \"close\""),
     ("BrowserNavigate", "Browser with action \"navigate\""),
     ("BrowserBack", "Browser with action \"back\""),
@@ -200,6 +205,7 @@ const REPLACED: &[(&str, &str)] = &[
     ("WorkRelease", "Tasks with action \"release\""),
     ("WorkList", "Tasks with action \"list\""),
     ("WorkGet", "Tasks with action \"get\""),
+    ("WorkTokens", "Tasks with action \"tokens\""),
     ("WorkUpdate", "Tasks with action \"update\""),
     ("WorkAsk", "Tasks with action \"ask\""),
     ("WorkSubmit", "Tasks with action \"submit\""),
@@ -246,6 +252,8 @@ const REPLACED: &[(&str, &str)] = &[
     ("PlacePane", "Pane with action \"place\""),
     ("DockPane", "Pane with action \"dock\""),
     ("FloatPane", "Pane with action \"float\""),
+    ("PinPane", "Pane with action \"pin\""),
+    ("UnpinPane", "Pane with action \"unpin\""),
     ("QuitSelf", "Stop with action \"self\""),
     ("FleetBulkStop", "Stop with action \"agents\""),
     ("ClosePane", "Stop with action \"pane\" (and block_id; to end your own session, action \"self\")"),
@@ -304,7 +312,8 @@ pub(crate) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         desktop,
         sensitive_tool,
         drone_tool,
-        google_tool
+        google_tool,
+        zoom_tool
     );
     if let Some((_, instead)) = REPLACED.iter().find(|(old, _)| *old == name) {
         anyhow::bail!("{name} was replaced: use {instead}");
@@ -338,6 +347,7 @@ mod tests {
         ("ui_tool", include_str!("ui_tool.rs")),
         ("vault_tool", include_str!("vault_tool.rs")),
         ("widget_tool", include_str!("widget_tool.rs")),
+        ("zoom_tool", include_str!("zoom_tool.rs")),
     ];
 
     /// Families a family tool calls into, never routed to: their names are

@@ -6,6 +6,7 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import { atoms } from "@/app/store/global";
+import { inPinBand } from "@/app/store/pin-region";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
 import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
@@ -14,6 +15,7 @@ import { caretInEditableOutsidePanes, focusedBlockId, userCaretInBlock } from "@
 import { userInThisWindow } from "@/app/store/input-owner";
 import { onPaneOverlayReleased, overlayCoversPane } from "@/app/platform/pane-overlay";
 import { getLayoutModelForStaticTab, getLayoutModelForTabById } from "@/layout/index";
+import { focusHeldPlace, onClaimEnded } from "@/util/link-focus";
 
 /**
  * How many animation frames `giveBlockFocus` keeps trying a pane whose input
@@ -29,6 +31,16 @@ const DELIBERATE_PRESS_MS = 300;
  * reaches the page.
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
+
+/** The layout whose selected pane the caret follows: the pin band's (the pin shelf tab's) when the selection that changed
+ *  is the band's (`changed`) or the caret is in the band already, else the showing tab's. A pane pinned to the window is
+ *  selected in the shelf's layout, not the tab's, so a click in a second pinned pane must not hand the caret to the tab. */
+function caretLayoutModel(changed?: unknown) {
+    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
+    const band = shelfTabId ? getLayoutModelForTabById(shelfTabId) : undefined;
+    const inBand = changed === band || inPinBand();
+    return (band && inBand && band) || getLayoutModelForStaticTab();
+}
 
 class FocusManager {
     /** Reactive accessor — returns the currently focused blockId (or null). */
@@ -56,19 +68,19 @@ class FocusManager {
     // InsertNode/MagnifyNodeToggle reducer cases; it just never DID
     // anything. Delegating to refocusNode() is what actually moves the
     // caret for all of them in one place.
-    requestNodeFocus(): void {
-        this.refocusNode();
+    requestNodeFocus(changed?: unknown): void {
+        this.refocusNode(changed);
     }
 
     getFocusType(): "node" {
         return "node";
     }
 
-    refocusNode() {
+    refocusNode(changed?: unknown) {
         // Never steal the caret from an open modal (command palette,
         // settings, etc.) — see SPEC_PANE_SELECT_AUTOFOCUS_2026_09_22.md §5.
         if (modalsModel.hasOpenModals()) return;
-        const layoutModel = getLayoutModelForStaticTab();
+        const layoutModel = caretLayoutModel(changed);
         const lnode = layoutModel?.focusedNode?.();
         if (lnode == null || lnode.data?.blockId == null) return;
         layoutModel.focusNode(lnode.id);
@@ -150,6 +162,11 @@ class FocusManager {
         // A pane that finishes mounting after the user already clicked into
         // one of its inputs must not take the caret back.
         if (userCaretInBlock(blockId)) return;
+        // A place a link just opened in the pane outranks the pane's own first field (util/link-focus.ts).
+        if (focusHeldPlace(blockId)) {
+            cancelFocusRetry();
+            return;
+        }
         // The pane took it: the frames still trying its target on its behalf would only ask again.
         if (giveFocus()) cancelFocusRetry();
     }
@@ -187,6 +204,9 @@ export function giveBlockFocus(blockId: string, model?: LayoutModelLike): void {
     scheduleFocusRetry(blockId, model);
 }
 
+// A link's claim that ended without a place gives the pane its own default focus back (util/link-focus.ts F2, F5).
+onClaimEnded((blockId) => giveBlockFocus(blockId));
+
 /** A tab's layout model, as far as the selection is concerned. */
 type LayoutModelLike = ReturnType<typeof getLayoutModelForStaticTab> | undefined;
 
@@ -196,11 +216,13 @@ function selectedBlockId(model?: LayoutModelLike): string | undefined {
 }
 
 /**
- * The block's focus target, in order: the view's `giveFocus()`; else the first
+ * The block's focus target, in order: a place a link just opened in it (util/link-focus.ts); the view's
+ * `giveFocus()`; else the first
  * visible element in the block marked `data-pane-focus` (a pane's main text
  * input, for views without a `giveFocus` of their own). True when one took it.
  */
 function focusBlockTarget(blockId: string): boolean {
+    if (focusHeldPlace(blockId)) return true;
     if (blockComponentModelMap.get(blockId)?.viewModel?.giveFocus?.()) return true;
     const el = paneFocusElement(blockId);
     if (el == null) return false;

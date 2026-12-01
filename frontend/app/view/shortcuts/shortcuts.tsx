@@ -28,7 +28,7 @@ import { blockDefFromSource, SHORTCUTS_FROM_META } from "@/app/store/shortcuts-f
 import { orderByRecent } from "@/app/store/shortcuts-recent";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { tip } from "@/app/element/tip";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { moveOpenPaneHere } from "./move-singleton-here";
 import "./shortcuts.scss";
 
@@ -228,11 +228,11 @@ export class ShortcutsViewModel {
     }
 
     /**
-     * A tile for a singleton view (Memory, Connectors...) whose pane is already open in this tab moves that pane here
-     * (move-singleton-here.ts) and this pane closes. A pane that cannot move (in another tab, or sharing a stack of
-     * in-pane tabs) is brought back where it is, as the widget bar does, and this pane closes: it was a question and has
-     * been answered. `forceNew` (Shift) opens a new pane in this one's place instead, and so does a singleton that is
-     * not open.
+     * A tile for a singleton view (Memory, Connectors...) whose pane is already open in this window moves that pane
+     * here, from any of its tabs, stacked or minimized too (move-singleton-here.ts), and this pane closes. A pane that
+     * could not be moved is brought back where it is, as the widget bar does, and this pane closes: it was a question
+     * and has been answered. `forceNew` (Shift) opens a new pane in this one's place instead, and so does a singleton
+     * that is not open.
      */
     async handleWidgetSelect(widget: WidgetConfigType, opts: { forceNew?: boolean } = {}) {
         if (this.isParentWidget(widget)) {
@@ -416,7 +416,7 @@ export const shortcutsPaneTab: PaneTabManifest = {
     create: (ctx) => {
         const model = new ShortcutsViewModel(ctx.blockId);
         return {
-            component: () => <ShortcutsView model={model} zoom={() => readZoom(ctx.meta())} />,
+            component: () => <ShortcutsView model={model} zoom={() => paneZoom(ctx.blockId, ctx.meta())} />,
             liveTitle: () => ({ text: "Shortcuts" }),
             focus: () => model.giveFocus(),
             onKeyDown: (e) => model.keyDownHandler(e),

@@ -535,6 +535,10 @@ impl PersistentSubprocessController {
     /// refuses while another pane of this process or another instance holds it.
     /// Runs before any shared write.
     pub async fn check_admission(&self, uid: &str, agent: &str) -> Result<(), String> {
+        if let Some(refusal) = self.handed_over_refusal(uid, agent) {
+            tracing::warn!(agent, uid, "agent_admission.denied (early check): the agent was handed to another computer");
+            return Err(refusal);
+        }
         // Another pane of this process: the lease store below skips a holder with this srv's boot id,
         // so it never sees one, and the spawn env's shared writes would run for a doomed spawn.
         if !uid.is_empty() {
@@ -544,6 +548,26 @@ impl PersistentSubprocessController {
             }
         }
         crate::backend::agent_admission::check_before_spawn(self.lease_store.clone(), uid, agent, &self.boot_id).await
+    }
+
+    /// The refusal to start agent `uid` while its shared definition record says it was handed to another computer. The
+    /// mark is read fresh from the record on every start, so an edit by another instance on this host takes effect at
+    /// once and a mark cleared by `bring_back` ends the refusal at once.
+    pub(super) fn handed_over_refusal(&self, uid: &str, agent: &str) -> Option<String> {
+        if uid.is_empty() {
+            return None;
+        }
+        crate::backend::agent_admission::handed_over_check(self.mstore.as_ref()?, uid, agent)
+    }
+
+    /// [`Self::handed_over_refusal`] for the agent a spawn is about to start, named by the spawn's own environment.
+    pub(super) fn refuse_if_handed_over(&self, config: &PersistentSpawnConfig) -> Result<(), String> {
+        let uid = config.env_vars.get("AGENTMUX_AGENT_UID").map(|u| u.trim()).filter(|u| !u.is_empty());
+        let agent = super::muxbus_agent_id_from_env(&config.env_vars).unwrap_or_default();
+        match uid.and_then(|uid| self.handed_over_refusal(uid, &agent)) {
+            Some(refusal) => Err(refusal),
+            None => Ok(()),
+        }
     }
 
     /// Hand this pane's agent over to another AgentMux instance that asked

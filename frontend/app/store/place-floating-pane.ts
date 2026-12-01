@@ -9,7 +9,7 @@
  * or activating it (`SetWindowPos` with no activate on Windows, `set_bounds` elsewhere), and answers srv with
  * where it is now (`pane.floatplaced`).
  */
-import { workAreaOf, type FloaterWindow } from "@/app/store/open-floating-pane";
+import { offScreen, workAreaOf, type FloaterWindow } from "@/app/store/open-floating-pane";
 import { resolveFloaterRect, type Rect } from "@/app/store/floater-placement";
 import type { FloaterPlace } from "@/types/rpc/FloaterPlace";
 import type { Placed } from "@/types/rpc/Placed";
@@ -84,11 +84,13 @@ export async function placeFloatingPane(data: PlaceFloatingPaneEvent, w: Floater
         await deps.answer({ request_id: data.request_id, placed: placedOf(current, area, w, { clamped: false }) });
         return;
     }
-    const r = resolveFloaterRect(request(data.place, data.keep, current, area), {
+    const placed = resolveFloaterRect(request(data.place, data.keep, current, area), {
         area,
         fallback: { width: current.width, height: current.height },
         anchor: current,
     });
+    // A pane put back in the background keeps its size and goes above every display, as a session opens.
+    const r = data.place.background ? offScreen(placed, area) : placed;
     try {
         await deps.setRect({ x: toHost(r.left, w), y: toHost(r.top, w), width: toHost(r.width, w), height: toHost(r.height, w) });
     } catch (e) {

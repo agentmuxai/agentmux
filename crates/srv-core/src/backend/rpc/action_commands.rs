@@ -69,7 +69,7 @@ pub const ALWAYS: &[&str] = &[
 pub const UNLESS_OPERATOR: &[&str] = &[
     "agentquit", "agentshutdown", "agent.input-draft", "agent.input-history-append", "agent.input-history-clear", "agent.input-history-delete",
     "agent.input-history-restore", "agent.input-history-trash", "ambientnarrate", "attachments.cancel",
-    "backgroundtaskcompletion", "backgroundtaskpid", "block.reveal", "block.revealed", "blockfile:write_state", "bookmarks.set", "browser.signin_list_close",
+    "backgroundtaskcompletion", "backgroundtaskpid", "block.reveal", "block.revealed", "blockfile:write_state", "bookmarks.set", "browser.session.show", "browser.signin_list_close",
     "capture.mask.report", "controllerresync", "createsubblock", "deeplink.open.done", "deletesubblock", "docknodestatus", "folderoverlapaccept", "folderoverlapdecline", "fs.reveal", "fs.unwatch", "fs.watch",
     "layout.applyIntent", "layout.open", "layout.restoreOtherBuild", "layout.save", "memorydelivery:claim_fallback",
     "notify.ack", "notify.attention", "notify.emit", "notify.focus", "notify.takeactivation", "notify.test",
@@ -88,7 +88,7 @@ pub const READ_ONLY: &[&str] = &[
     "account.oauth.client.get", "account.oauth.poll", "app_skills.catalog", "app_skills.here", "agent.input-history",
     "agent.input-history-search", "agent.list", "agent.model.panel", "agent.notice.grants", "agent.open-panes", "agent.output", "agent.peer-labels", "agent.process-list",
     "agent.project_instructions", "agent.status", "agent.tracked-blocks", "agent:memory:adoption_list",
-    "agent:memory:claims", "agent:memory:diff", "agent:memory:history", "agent:memory:list", "agent:memory:read_file",
+    "agent:memory:claims", "agent:memory:diff", "agent:memory:dream_get", "agent:memory:dreams_list", "agent:memory:history", "agent:memory:list", "agent:memory:read_file",
     "agent:session:list_archives", "agent:session:read", "agentapiretry", "agentdeflisthiddentemplates", "agentruntime.list",
     "ambient.outcomes", "audit.query", "app.update-check", "app.update-status", "attachments.info", "auth.poll",
     "blockfile:line_count", "blockfile:read_range", "blockfile:read_state", "blockstats.detail", "bookmarks.list",

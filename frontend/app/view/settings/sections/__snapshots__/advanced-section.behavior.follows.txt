@@ -65,7 +65,10 @@
               "Anthropic API key daily cap"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Dollars a day that all agents together may use through Anthropic API keys (the accounts under Connectors > Accounts). When it is used, every agent on a key account stops until you raise it here or the UTC day ends. 0 is no cap"
+            "Dollars a day that all agents together may use through Anthropic API keys (the accounts under"
+            <a href="agentmux://connectors/accounts" class="place-link" data-place="agentmux://connectors/accounts" data-hover-tip="Connectors › Accounts" aria-description="Connectors › Accounts">
+              "Connectors › Accounts"
+            "). When it is used, every agent on a key account stops until you raise it here or the UTC day ends. 0 is no cap"
         <div class="ui-field-control">
           <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"500\"}">
             <span data-cb="onChange">
@@ -355,7 +358,10 @@
               "Anthropic API key daily cap"
             <span class="setting-saved" role="status" aria-live="polite">
           <div class="ui-field-description" id="ui-field-desc-cl-N">
-            "Dollars a day that all agents together may use through Anthropic API keys (the accounts under Connectors > Accounts). When it is used, every agent on a key account stops until you raise it here or the UTC day ends. 0 is no cap"
+            "Dollars a day that all agents together may use through Anthropic API keys (the accounts under"
+            <a href="agentmux://connectors/accounts" class="place-link" data-place="agentmux://connectors/accounts" data-hover-tip="Connectors › Accounts" aria-description="Connectors › Accounts">
+              "Connectors › Accounts"
+            "). When it is used, every agent on a key account stops until you raise it here or the UTC day ends. 0 is no cap"
         <div class="ui-field-control">
           <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"500\"}">
             <span data-cb="onChange">

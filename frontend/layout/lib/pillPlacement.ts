@@ -30,7 +30,8 @@ import { landingPictureOf } from "./paneLandingPicture";
 import { pillSubject, pillZone, placePill, type PillZone, type PillZoneInput } from "./paneBodyDrop";
 import { currentPillDrag, pillDragIn, pillReflowIn, setPillDrag, type PillDrag } from "./pillDragState";
 import { tabTearOffShown } from "./tabTearOff";
-import { clearPlacement, previewPlacement, resetDropIntent, settleDropIntent, sideOfDirection } from "./placementPreview";
+import { guideIn } from "./dropGuides";
+import { clearPlacement, clearPlacementKeepGuide, previewPlacement, resetDropIntent, settleDropIntent, sideOfDirection } from "./placementPreview";
 
 type PlaceZone = Extract<PillZone, { kind: "place" }>;
 
@@ -171,6 +172,12 @@ export function followPill(model: LayoutModel, client: { x: number; y: number })
     const at = zoneAt(pill, client);
     const container = model.displayContainerRef?.current;
     const rect = at && model.getNodeRectById(at.hit.nodeId);
+    // Over a body, off the spots: the guide stays up for the pointer to find a spot, with no drop shown.
+    if (at && at.zone.kind === "none" && container && rect && guideIn(model)?.targetId === at.hit.nodeId) {
+        clearPlacementKeepGuide(model);
+        pill.armed = undefined;
+        return;
+    }
     if (!at || at.zone.kind !== "place" || !container || !rect) {
         endPillPlacement(model);
         return;
@@ -183,8 +190,8 @@ export function followPill(model: LayoutModel, client: { x: number; y: number })
         draggedId: pill.draggedId,
         foreignNode: pill.lone ? undefined : pill.standIn,
         pill: true,
-        // As the pane itself reads it (`pillZone`): the same drops, so the same spots.
-        center: at.ownPane ? "none" : "join",
+        // As the pane itself reads it (`pillZone`): the same drops, so the same spots. No join from the body.
+        center: "none",
     });
 }
 

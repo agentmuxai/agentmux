@@ -855,7 +855,7 @@ mod registry_only_tests {
             assert!(installable_provider(p.id).is_ok(), "{}", p.id);
             seen += 1;
         }
-        assert!(seen >= 6);
+        assert!(seen >= 5);
     }
 
     #[test]

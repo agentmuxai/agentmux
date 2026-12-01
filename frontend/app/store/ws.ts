@@ -5,6 +5,8 @@
 import { AUTH_KEY_HEADER } from "@/util/sharedconst";
 import { type WebSocket, newWebSocket } from "@/util/wsutil";
 import { debugLog } from "@/util/debuglog";
+import { census } from "@/perf/census";
+import { flightRecorder } from "@/perf/flight-recorder";
 import { createSlowHandlerWatch } from "./ws-slow-handler";
 import { layoutReadProbe } from "./layout-read-probe";
 import { createHandlerCostTally } from "./ws-handler-cost";
@@ -239,6 +241,8 @@ class WSControl {
 
     onmessage(event: MessageEvent) {
         const handlingStart = performance.now();
+        flightRecorder()?.count("ws-message");
+        census()?.count("ws", "message");
         let eventData = null;
         if (event.data != null) {
             eventData = JSON.parse(event.data);
@@ -268,7 +272,7 @@ class WSControl {
                 layoutReadProbe.leave();
             }
         }
-        // A message handled in 200 ms or more is named in the log (ws-slow-handler.ts).
+        // A message handled in 40 ms or more is named in the log (ws-slow-handler.ts).
         watchSlowHandler(handlingStart, eventData, typeof event.data === "string" ? event.data.length : 0);
         // Every message's time, by kind, one log line a minute when the page spent real time here (ws-handler-cost.ts).
         noteHandlerCost(handlingStart, eventData);

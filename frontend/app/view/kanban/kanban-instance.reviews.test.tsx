@@ -40,7 +40,7 @@ describe("a pane saved as the Reviews pane", () => {
         const m = mount({ view: "reviews", "reviews:task": "work#12" });
         expect(m.props.openRequest).toBe("work#12");
         m.props.onOpenHandled();
-        expect(m.setMeta).toHaveBeenCalledWith({ "kanban:open": null, "reviews:task": null });
+        expect(m.setMeta).toHaveBeenCalledWith({ "kanban:open": null, "reviews:task": null, "deeplink:focus": null });
     });
 
     it("keeps the filter the person chose, including none", () => {

@@ -26,6 +26,12 @@ pub const OUTPUT_FILE: &str = "output";
 /// SPEC_AGENT_PANE_SESSION_SCOPED_SCROLLBACK_AND_AGENT_HISTORY_VIEW_2026_08_09.md §4.4.
 pub const TSIDX_FILE: &str = "output.tsidx";
 
+/// In an archive zone made from lines recovered out of a per-channel copy: the id of the session whose lines
+/// they are, as text. The lines a person typed carry no session id of their own (the next line that has one
+/// names the session), and the lines that had one are not all in the archive; the record reader gives such a
+/// line to this session.
+pub const OWNER_FILE: &str = "output.owner";
+
 /// Write `content` to `output.state.json` in `agent:<defId>:current`.
 /// Idempotent — creates the file if missing, overwrites otherwise.
 ///

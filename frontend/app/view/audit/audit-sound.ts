@@ -10,6 +10,7 @@ import { createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
 import { recentSounds, subscribePlayedSounds, type PlayedSound } from "@/app/notification/sound/sound-history";
 import { SOUNDS } from "@/app/notification/sound/sounds";
 import { getSettingsKeyAtom } from "@/app/store/global";
+import { soundsOn } from "@/app/notification/sound/sound-master";
 import { ageMs, formatAge } from "@/app/view/warden-shared/warden-shared";
 import type { AuditEntry } from "@/types/rpc/AuditEntry";
 import { isFailure } from "./audit-shared";
@@ -43,7 +44,7 @@ export function soundFor(entry: AuditEntry): RowSound | null {
 
 /** Whether the person's settings let `sound` play: a muted one shows no badge. Reactive when read in a computation. */
 export function soundIsOn(sound: RowSound): boolean {
-    if (getSettingsKeyAtom("notify:sounds:enabled")() === false) return false;
+    if (!soundsOn()) return false;
     if (sound === "tool") return getSettingsKeyAtom("notify:tooltones:enabled")() !== false;
     return getSettingsKeyAtom(SOUNDS[sound].settingKey)() !== false;
 }

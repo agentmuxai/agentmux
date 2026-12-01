@@ -69,6 +69,12 @@ pub(crate) fn apply(state: &AppState, by_agent: bool, agent: Option<&str>, cmd: 
         return;
     }
     let Some(own) = cmd.split_reference_block_id.clone().filter(|b| !b.is_empty()) else { return };
+    // A pinned pane is in the pin shelf, not in a tab: its agent's open lands in the tab that is showing, in that tab's
+    // default place, so there is no pane group of its own to join and no split below it (`pane::open_checked` drops the
+    // reference once it has found that tab).
+    if crate::server::service::pin_shelf::is_pinned_block(&state.mstore, &own) {
+        return;
+    }
     let opened = agent.map(crate::server::pane_openers::docked_of).unwrap_or_default();
     if cmd.view == "browser" {
         match browser_target(&state.mstore, &opened, &own) {
@@ -91,6 +97,33 @@ mod tests {
 
     fn cmd(v: serde_json::Value) -> CommandPaneOpenData {
         serde_json::from_value(v).unwrap()
+    }
+
+    /// A window of tab `t1` showing, and a pane `own` pinned to it (its block is in the shelf tab).
+    fn pinned_agent(state: &AppState, view: &str) -> CommandPaneOpenData {
+        use crate::backend::obj::{Block, Tab, Window, Workspace};
+        let mut b = Block { oid: "own".into(), parentoref: "tab:shelf".into(), ..Default::default() };
+        state.mstore.insert(&mut b).unwrap();
+        for (id, blocks) in [("t1", vec![]), ("shelf", vec!["own".to_string()])] {
+            let mut t = Tab { oid: id.into(), blockids: blocks, ..Default::default() };
+            state.mstore.insert(&mut t).unwrap();
+        }
+        let mut ws = Workspace { oid: "ws1".into(), tabids: vec!["t1".into()], activetabid: "t1".into(), pinshelftabid: "shelf".into(), ..Default::default() };
+        state.mstore.insert(&mut ws).unwrap();
+        let mut w = Window { oid: "w1".into(), workspaceid: "ws1".into(), ..Default::default() };
+        state.mstore.insert(&mut w).unwrap();
+        cmd(json!({ "view": view, "split_reference_block_id": "own" }))
+    }
+
+    #[tokio::test]
+    async fn an_open_from_a_pinned_pane_gets_no_stack_and_no_split_default() {
+        let state = crate::server::tests::test_state();
+        let mut open = pinned_agent(&state, "editor");
+        apply(&state, true, Some("uid-1"), &mut open);
+        assert_eq!(open.stack_onto_block_id, None, "not stacked inside the pinned pane");
+        let mut browser = cmd(json!({ "view": "browser", "split_reference_block_id": "own" }));
+        apply(&state, true, Some("uid-1"), &mut browser);
+        assert_eq!(browser.split_direction, None, "no split below a pane that is not in the tab");
     }
 
     #[test]

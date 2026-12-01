@@ -599,6 +599,8 @@ pub enum FlowFact {
 /// repository only by its numeric id, and go to the pull request's own agent).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FlowNote {
+    /// The relay message's id: a redelivery is the same notice, whatever time srv accepted it at.
+    pub id: String,
     pub agent: String,
     pub repo_id: u64,
     pub number: u64,
@@ -710,6 +712,7 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
             }
         };
         if wrote > 0 {
+            note_round(tx, &work_id, note)?;
             touch(tx, &work_id, now_ms)?;
             changed += 1;
         }
@@ -725,6 +728,21 @@ fn flow_apply_with(tx: &Transaction, note: &FlowNote, now_ms: i64, recent: &PrFl
         }
     }
     Ok(changed)
+}
+
+/// A notice that is a round of waste: checks failing on a commit, or a review by a reviewer outside AgentMux (the
+/// review bot and Codex report no usage, so the card names their rounds). Keyed by the commit, so a notice that comes
+/// twice is one round.
+fn note_round(tx: &Transaction, work_id: &str, note: &FlowNote) -> Result<(), StoreError> {
+    use super::work_waste::{round, round_in};
+    // By the commit it is about; a notice that names none is told apart by its own id, which a redelivery keeps.
+    let key = |head: &Option<String>, by: &str| format!("{by}|{}|{}", note.number, head.as_deref().filter(|h| !h.is_empty()).map_or_else(|| format!("id:{}", note.id), |h| h.chars().take(12).collect()));
+    match &note.fact {
+        FlowFact::Checks { state, head } if state == "failing" => round_in(tx, work_id, round::CI, &key(head, "ci"), note.at_ms)?,
+        FlowFact::Review { by, head, .. } if by == "bot" || by == "codex" => round_in(tx, work_id, round::OUTSIDE_REVIEW, &key(head, by), note.at_ms)?,
+        _ => false,
+    };
+    Ok(())
 }
 
 /// Put what the recent notices said of a pull request on its card row, when the row is new on the card: a notice that

@@ -77,6 +77,8 @@ const h = vi.hoisted(() => {
 vi.mock("@/app/store/tab-actions", () => ({ createTab: h.createTab }));
 vi.mock("@/app/store/block-layout-actions", () => ({ replaceBlock: vi.fn() }));
 vi.mock("@/app/store/block-component-registry", () => h.registry);
+// A bare view is opened through the resolver (deeplinks/open-view.ts).
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => h.registry.openOrFocusPaneByView(view) }));
 vi.mock("@/app/store/global", () => h.store);
 vi.mock("@/store/global", () => h.store);
 vi.mock("@/app/store/modalmodel", () => ({

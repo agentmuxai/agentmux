@@ -280,20 +280,15 @@ attempt() {
         cargo nextest run --profile queue $pkgs --lib --bin agentmux-srv --bin agentmux-mcp --test spawn_no_window_inventory 2>&1 | tee -a "$BUILD_LOG" || return $?
         return 0
     fi
-    # The core's test harness first: it is the biggest compile (rustc reaches about 10 GB), and cargo would otherwise
-    # run it beside the server layer's test harness (another 8 GB) on a 16 GB runner (2026-11-15, the PR that split the
-    # core into its own package: both at once, the machine paging, the sampler starved 879 s). `--lib` builds the unit
-    # tests of the packages that have a library (the others' are small) and leaves the server layer's own targets for
-    # the build after it. The core gets the `test-support` feature the server layer's tests turn on.
-    # shellcheck disable=SC2086 # pkgs is a list of arguments
-    cargo nextest run --no-run $pkgs --lib 2>&1 | tee -a "$BUILD_LOG" || return $?
-    # Then the server layer's own test harness: with the other crates' tests beside it the build held 13.9 GB of
-    # a 14 GB ceiling (a 9 GB rustc and a second one) and the machine paged for 15 minutes (run 43768804420).
-    # shellcheck disable=SC2086
-    cargo nextest run --no-run $pkgs --bin agentmux-srv 2>&1 | tee -a "$BUILD_LOG" || return $?
-    # The last build compiles the core and the server layer once more (the other targets of the packages change what they
-    # are built with), and with two jobs their two rustc ran at once: 14.3 to 14.7 GB on a runner that has 15.6 and a
-    # 14 GB ceiling, every run (see 7. in the header). One job keeps one rustc at a time; the run after it compiles nothing.
+    # One build of everything, with one job, and the run after it. A PR attempt used to build the core's test harness
+    # alone (`--lib`), then the server layer's (`--bin agentmux-srv`), and then this build, to keep the two big rustc
+    # (the core's harness, 9 to 10 GB, and the server layer's, 4 to 9 GB) from running at once on a 16 GB runner. This
+    # build names every target of every package, which changes the features the core and the server layer are built
+    # with, so it compiled both of them again and threw the two earlier builds away: three compiles of the core and of the
+    # server layer for one (about 20 minutes of a healthy PR run, of which about 10 were the two thrown away; the merge
+    # queue, which names fewer targets, builds them once). With one job there is one rustc at a time, the peak the last
+    # build already had (about 12 GB), so the staged builds protected nothing the one job does not. The dependencies
+    # come from the cache; a PR that changes the lock file compiles them here with one job.
     # shellcheck disable=SC2086
     CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs 2>&1 | tee -a "$BUILD_LOG" || return $?
     # shellcheck disable=SC2086

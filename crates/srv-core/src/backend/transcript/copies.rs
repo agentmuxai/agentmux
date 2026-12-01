@@ -263,25 +263,86 @@ fn take_store_lines(global: &FileStore, def: &str, counts: &mut HashMap<u128, us
 
 /// Lines of the copy to put in the store, as they will be written (through the rule of a live write: a value
 /// srv withholds is not written), and where each is: its offset in what is written and in the copy.
+#[derive(Default)]
 struct Recovered {
     bytes: Vec<u8>,
     at: Vec<(u64, u64)>,
+    /// The session id each line carries, if it does.
+    own: Vec<Option<String>>,
+    /// The session each line belongs to in the copy: its own, or for a line that carries none (a message a person
+    /// typed, echoed by AgentMux) that of the next line with one, else the last before it.
+    owner: Vec<Option<String>>,
 }
 
 /// The kept lines of the copy that `lacking` counts, in the copy's order, one line each.
 fn missing_lines(fs: &FileStore, block: &str, mut lacking: HashMap<u128, usize>) -> Result<Recovered, Fail> {
-    let mut out = Recovered { bytes: Vec::new(), at: Vec::new() };
+    use crate::backend::history::record::line_session_id;
+    let mut out = Recovered::default();
+    // Missing lines with no session of their own, waiting for the next line that has one; and the last that did.
+    let (mut waiting, mut last): (Vec<usize>, Option<String>) = (Vec::new(), None);
     reduced_lines(fs, block, &mut |off, line| {
+        let sid = line_session_id(line);
         if let Some(n) = lacking.get_mut(&key(line)).filter(|n| **n > 0) {
             *n -= 1;
             if out.bytes.len() <= MAX_MISSING_BYTES {
+                if sid.is_none() {
+                    waiting.push(out.at.len());
+                }
                 out.at.push((out.bytes.len() as u64, off));
+                out.own.push(sid.clone());
+                out.owner.push(sid.clone());
                 out.bytes.extend_from_slice(super::withhold::text(&String::from_utf8_lossy(line)).as_bytes());
                 out.bytes.push(b'\n');
             }
         }
+        if sid.is_some() {
+            waiting.drain(..).for_each(|i| out.owner[i] = sid.clone());
+            last = sid;
+        }
     })?;
+    waiting.drain(..).for_each(|i| out.owner[i] = last.clone());
     Ok(out)
+}
+
+impl Recovered {
+    /// Whether the record reader, given only these lines, gives every line the session it belongs to: a line
+    /// with no session id of its own goes to the next line that has one, and past the last to the last.
+    fn reads_as_owned(&self) -> bool {
+        let mut inferred: Vec<Option<&String>> = vec![None; self.own.len()];
+        let mut next: Option<&String> = None;
+        for i in (0..self.own.len()).rev() {
+            next = self.own[i].as_ref().or(next);
+            inferred[i] = next;
+        }
+        let mut before: Option<&String> = None;
+        for i in 0..self.own.len() {
+            before = self.own[i].as_ref().or(before);
+            inferred[i] = inferred[i].or(before);
+        }
+        inferred.iter().zip(&self.owner).all(|(read, owner)| *read == owner.as_ref())
+    }
+
+    /// One part per session the lines belong to, each in the copy's order, with its lines' places in it.
+    fn by_owner(&self) -> Vec<(Option<String>, Recovered)> {
+        let mut parts: Vec<(Option<String>, Recovered)> = Vec::new();
+        for i in 0..self.at.len() {
+            let at = match parts.iter().position(|(owner, _)| *owner == self.owner[i]) {
+                Some(at) => at,
+                None => {
+                    parts.push((self.owner[i].clone(), Recovered::default()));
+                    parts.len() - 1
+                }
+            };
+            let from = self.at[i].0 as usize;
+            let to = self.at.get(i + 1).map_or(self.bytes.len(), |next| next.0 as usize);
+            let part = &mut parts[at].1;
+            part.at.push((part.bytes.len() as u64, self.at[i].1));
+            part.own.push(self.own[i].clone());
+            part.owner.push(self.owner[i].clone());
+            part.bytes.extend_from_slice(&self.bytes[from..to]);
+        }
+        parts
+    }
 }
 
 /// The times the copy received the recovered lines at, as the records of the placed file's `output.tsidx`
@@ -314,30 +375,37 @@ fn tsidx_records(times: &[(i64, i64)]) -> Vec<u8> {
 }
 
 /// Puts the lines the store lacked in it, with the times they were received at. In the agent's current zone
-/// when that holds no conversation, otherwise in a new archive zone. The lines are read back before this answers.
-fn place(global: &Arc<FileStore>, def: &str, lines: &[u8], times: &[(i64, i64)]) -> Result<Placed, String> {
-    let current = agent_current_zone(def);
-    // Only an agent with no conversation in the store takes the copy as its current one: with an archive, or a
-    // current zone that is empty because a new session has just begun, the lines would be mixed into it.
-    let mut empty = true;
-    for zone in conversation_zones(global, def)? {
-        empty &= global.stat(&zone, OUTPUT_FILE).map_err(|e| format!("stat: {e}"))?.map_or(true, |f| f.size == 0);
+/// when the agent has no conversation in the store (decided in the transaction that writes), otherwise in a new
+/// archive zone, one for each session the lines belong to when the record reader could not tell them apart. The
+/// lines are read back before this answers.
+fn place(own: &FileStore, block: &str, global: &Arc<FileStore>, def: &str, lines: &Recovered) -> Result<Placed, String> {
+    let times = received_times(own, block, lines);
+    if super::append::mirror_seed_with_stamps(global, def, &lines.bytes, &times)?.is_some() {
+        let back = global.read_file(&agent_current_zone(def), OUTPUT_FILE).map_err(|e| format!("read back: {e}"))?.unwrap_or_default();
+        return if back.ends_with(&lines.bytes) { Ok(Placed::Current) } else { Err(NOT_AS_WRITTEN.to_string()) };
     }
-    let (zone, placed) = if empty {
-        super::append::mirror_append_with_stamps(global, &current, lines, times).ok_or("the store did not take the lines")?;
-        (current, Placed::Current)
+    if lines.reads_as_owned() {
+        archive_part(own, block, global, def, lines, None)?;
     } else {
-        (crate::backend::agent_session::archive::archive_lines(global, def, lines, &tsidx_records(times))?, Placed::Recovered)
-    };
+        for (owner, part) in lines.by_owner() {
+            archive_part(own, block, global, def, &part, owner.as_deref())?;
+        }
+    }
+    Ok(Placed::Recovered)
+}
+
+const NOT_AS_WRITTEN: &str = "the lines are not in the store as written";
+
+/// Some of the recovered lines in an archive zone of their own, which names `owner` as the session of the
+/// lines that carry none.
+fn archive_part(own: &FileStore, block: &str, global: &Arc<FileStore>, def: &str, part: &Recovered, owner: Option<&str>) -> Result<(), String> {
+    let tsidx = tsidx_records(&received_times(own, block, part));
+    let zone = crate::backend::agent_session::archive::archive_lines(global, def, &part.bytes, &tsidx, owner)?;
     let back = global.read_file(&zone, OUTPUT_FILE).map_err(|e| format!("read back: {e}"))?.unwrap_or_default();
-    let landed = match placed {
-        Placed::Current => back.ends_with(lines),
-        _ => back == lines,
-    };
-    if landed {
-        Ok(placed)
+    if back == part.bytes {
+        Ok(())
     } else {
-        Err("the lines are not in the store as written".to_string())
+        Err(NOT_AS_WRITTEN.to_string())
     }
 }
 
@@ -429,7 +497,7 @@ impl Run<'_> {
             if lines.bytes.len() > MAX_MISSING_BYTES {
                 return Ok(Outcome::Failed("more missing lines than a pass holds".to_string()));
             }
-            report.placed = place(self.global, def, &lines.bytes, &received_times(self.own, block, &lines))?;
+            report.placed = place(self.own, block, self.global, def, &lines)?;
         }
         Ok(if self.delete_if_unchanged(block, &was)? { Outcome::Deleted } else { Outcome::Changed })
     }

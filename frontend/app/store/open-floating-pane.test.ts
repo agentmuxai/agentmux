@@ -46,7 +46,7 @@ describe("the person's own floating open (no placement)", () => {
 });
 
 describe("an agent's floating open", () => {
-    const place = { request_id: "req-1", width: 700, height: 480, spot: "right", cascade: 0, activate: false };
+    const place = { request_id: "req-1", width: 700, height: 480, spot: "right", cascade: 0, activate: false, background: false };
 
     it("is shown without taking the foreground, at the place the spot names in this monitor's work area", async () => {
         const d = deps();
@@ -90,5 +90,32 @@ describe("the work area", () => {
     it("is the one of the monitor the window is on, with an origin that may not be the screen's", () => {
         expect(workAreaOf(win({ screen: { availLeft: -1920, availTop: 0, availWidth: 1920, availHeight: 1000 } }))).toEqual({ x: -1920, y: 0, width: 1920, height: 1000 });
         expect(workAreaOf(win({ screen: { availWidth: 1280, availHeight: 720 } }))).toEqual({ x: 0, y: 0, width: 1280, height: 720 });
+    });
+});
+
+describe("a background session's floating open", () => {
+    const place = { request_id: "req-2", width: 900, height: 600, spot: "right", cascade: 0, activate: false, background: true };
+
+    it("keeps its size, is placed above every display, and tells the host it is a background window", async () => {
+        const d = deps();
+        await openFloatingPane(event(place), win({ isWindows: false }), d);
+        expect(d.openFloatingPane).toHaveBeenCalledWith({
+            pane_id: "b1",
+            workspace_id: "w1",
+            x: 0,
+            y: -32000,
+            width: 900,
+            height: 600,
+            activate: false,
+            background: true,
+        });
+        // The open still gets its answer, so it does not wait out its timeout.
+        expect(d.answer).toHaveBeenCalledTimes(1);
+    });
+
+    it("takes physical pixels on Windows like any floater", async () => {
+        const d = deps();
+        await openFloatingPane(event(place), win(), d);
+        expect(d.openFloatingPane.mock.calls[0][0]).toMatchObject({ x: 0, y: -48000, background: true });
     });
 });

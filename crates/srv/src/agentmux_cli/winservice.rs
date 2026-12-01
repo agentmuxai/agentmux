@@ -22,6 +22,12 @@ pub fn service_name(channel: &str) -> String {
     if channel == crate::DEFAULT_CHANNEL { "AgentMuxHeadless".to_string() } else { format!("AgentMuxHeadless-{channel}") }
 }
 
+/// Is a service's name one of AgentMux Headless's (the default channel's, or `AgentMuxHeadless-<channel>`)? Case does not matter to Windows.
+pub fn is_ours(name: &str) -> bool {
+    let base = service_name(crate::DEFAULT_CHANNEL);
+    name.eq_ignore_ascii_case(&base) || name.get(..base.len() + 1).is_some_and(|p| p.eq_ignore_ascii_case(&format!("{base}-")))
+}
+
 /// What the Services list shows.
 pub fn display_name(channel: &str) -> String {
     if channel == crate::DEFAULT_CHANNEL { "AgentMux Headless".to_string() } else { format!("AgentMux Headless ({channel})") }
@@ -160,6 +166,7 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
     if !channel_is_valid(&paths.channel) {
         return crate::fail(&format!("channel {:?} cannot be the name of a Windows service (letters, digits, - _ . only)", paths.channel));
     }
+    log_own_words(paths);
     let name = service_name(&paths.channel);
     let (serve_paths, serve_args) = (paths.clone(), args.clone());
     let (stop_paths, up_paths) = (paths.clone(), paths.clone());
@@ -172,6 +179,20 @@ pub fn command(paths: &crate::DataPaths, args: &crate::ServerArgs) -> i32 {
         // and a server that dies on a busy port would be reported running. SCM is told running only when `/health` answers.
         move || crate::state::read(&up_paths.instance_dir).is_some_and(|s| crate::process::is_server(s.pid) && crate::process::health_ok(s.web_port)),
     )
+}
+
+/// A service has no console, so what this program says about why it could not start the server (a folder it cannot make, a port,
+/// a failed migration) would be lost: its stderr goes to the channel's `server.log`, where the server's own output already is.
+#[cfg(windows)]
+fn log_own_words(paths: &crate::DataPaths) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Console::{SetStdHandle, STD_ERROR_HANDLE};
+    let _ = crate::ensure_channel_dirs(paths);
+    if let Ok(log) = crate::state::open_log(&paths.instance_dir) {
+        // SAFETY: the handle is a file this process just opened and never closes (it is leaked on purpose: the process uses it until it ends).
+        unsafe { SetStdHandle(STD_ERROR_HANDLE, log.as_raw_handle()) };
+        std::mem::forget(log);
+    }
 }
 
 #[cfg(not(windows))]
@@ -194,6 +215,7 @@ mod imp {
     use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
     use windows_service::{define_windows_service, service_dispatcher};
 
+    use super::super::winevent::{self, Event};
     use super::{after_stop, server_end, wait_server_end, while_starting, Duration, Next, Phase, START_WAIT_SECS, STOP_REPORT_SECS, STOP_WAIT_SECS};
 
     /// What the service hosts: the server's run (it blocks until the server ends, and gives its exit code), how to stop it
@@ -273,6 +295,7 @@ mod imp {
             match while_starting(ended, (host.answering)(), started.elapsed().as_secs()) {
                 Next::Wait => std::thread::sleep(Duration::from_millis(500)),
                 Next::Report(Phase::Running) => {
+                    winevent::report(&Event::Started { service: &host.name, version: crate::VERSION });
                     let _ = handle.set_service_status(status(
                         ServiceState::Running,
                         ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
@@ -282,6 +305,7 @@ mod imp {
                     break;
                 }
                 Next::Report(Phase::Stopped(code)) => {
+                    winevent::report(&Event::NotStarted { service: &host.name, code });
                     let _ = handle.set_service_status(status(ServiceState::Stopped, none, ServiceExitCode::ServiceSpecific(code as u32), Duration::default()));
                     return;
                 }
@@ -290,20 +314,22 @@ mod imp {
         }
 
         // Running: until SCM asks for a stop or the server ends by itself.
-        let code = loop {
+        let (code, asked_to_stop) = loop {
             if let Some(code) = server_end(&done_rx) {
-                break code;
+                break (code, false);
             }
             match stop_rx.recv_timeout(Duration::from_millis(500)) {
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 // A stop was asked for (or SCM's handler is gone, which is the same for a server nobody can stop).
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    winevent::report(&Event::StopRequested { service: &host.name });
                     let _ = handle.set_service_status(status(ServiceState::StopPending, none, ServiceExitCode::Win32(0), Duration::from_secs(STOP_WAIT_SECS)));
                     let stop_code = (host.stop)();
-                    break after_stop(stop_code, wait_server_end(&done_rx, Duration::from_secs(STOP_REPORT_SECS)));
+                    break (after_stop(stop_code, wait_server_end(&done_rx, Duration::from_secs(STOP_REPORT_SECS))), true);
                 }
             }
         };
+        winevent::report(&if asked_to_stop && code == 0 { Event::Stopped { service: &host.name } } else { Event::Ended { service: &host.name, code } });
         let exit = if code == 0 { ServiceExitCode::Win32(0) } else { ServiceExitCode::ServiceSpecific(code as u32) };
         let _ = handle.set_service_status(status(ServiceState::Stopped, none, exit, Duration::default()));
     }
@@ -321,6 +347,12 @@ mod tests {
         assert_eq!(display_name("headless"), "AgentMux Headless");
         assert_eq!(virtual_account("headless"), "NT SERVICE\\AgentMuxHeadless");
         assert_eq!(virtual_account("test"), "NT SERVICE\\AgentMuxHeadless-test");
+    }
+
+    #[test]
+    fn a_service_is_ours_by_its_name_and_its_channel_suffix_alone() {
+        assert!(is_ours("AgentMuxHeadless") && is_ours("agentmuxheadless") && is_ours("AgentMuxHeadless-lazoproof"));
+        assert!(!is_ours("AgentMuxHeadlessy") && !is_ours("AgentMux") && !is_ours("Other-AgentMuxHeadless") && !is_ours(""));
     }
 
     #[test]

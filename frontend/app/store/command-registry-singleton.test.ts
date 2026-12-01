@@ -12,11 +12,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
     openOrFocusPaneByView: vi.fn(() => Promise.resolve()),
     createBlock: vi.fn(() => Promise.resolve("new-block")),
+    openSection: vi.fn((_view: string, _section: string, _via?: string) => Promise.resolve()),
+    openView: vi.fn((_view: string, _via?: string) => Promise.resolve()),
     singleton: true,
 }));
 vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: h.openOrFocusPaneByView }));
 vi.mock("@/app/store/widget-singleton", () => ({ isSingletonView: () => h.singleton }));
 vi.mock("@/app/store/block-layout-actions", () => ({ createBlock: h.createBlock }));
+vi.mock("@/app/deeplinks/open-view", () => ({ openSectionForPerson: h.openSection, openViewForPerson: h.openView }));
 
 import { commandRegistry, registerDefaultCommands } from "./command-registry";
 
@@ -25,6 +28,8 @@ registerDefaultCommands();
 afterEach(() => {
     h.openOrFocusPaneByView.mockClear();
     h.createBlock.mockClear();
+    h.openSection.mockClear();
+    h.openView.mockClear();
     h.singleton = true;
 });
 
@@ -32,9 +37,6 @@ describe("the palette's open entries", () => {
     it.each([
         ["open:tower", "tower"],
         ["open:help", "help"],
-        ["open:swarm", "swarm"],
-        ["open:kanban", "kanban"],
-        ["open:vault", "vault"],
         ["open:audit", "audit"],
     ])("%s brings back the open %s pane", async (id, view) => {
         await commandRegistry.get(id)!.execute();
@@ -42,22 +44,32 @@ describe("the palette's open entries", () => {
         expect(h.createBlock).not.toHaveBeenCalled();
     });
 
+    // The entries the deep-link registry names (palette-destination-commands.ts) go through the resolver.
+    it.each([
+        ["open:swarm", "swarm"],
+        ["open:kanban", "kanban"],
+        ["open:vault", "vault"],
+        ["app:settings", "settings"],
+    ])("%s brings back the open %s pane through the resolver", async (id, view) => {
+        await commandRegistry.get(id)!.execute();
+        await Promise.resolve();
+        expect(h.openView).toHaveBeenCalledWith(view, "palette");
+        expect(h.createBlock).not.toHaveBeenCalled();
+    });
+
     it("open:history, kept for a saved key binding, opens the Audit pane on Conversations and is not in the palette", async () => {
         const command = commandRegistry.get("open:history")!;
         expect(command.hidden).toBe(true);
         await command.execute();
-        // The third argument is what an Audit pane that is already open is switched to.
-        expect(h.openOrFocusPaneByView).toHaveBeenCalledWith(
-            "audit",
-            { meta: { view: "audit", "audit:section": "conversations" } },
-            { "audit:section": "conversations" },
-        );
+        // Through the resolver: agentmux://audit/conversations, which switches an Audit pane already open.
+        expect(h.openSection).toHaveBeenCalledWith("audit", "conversations", "palette");
+        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
     });
 
     it("open:history on Shift opens another Audit pane on Conversations", async () => {
         await commandRegistry.get("open:history")!.execute({ forceNew: true });
         expect(h.createBlock).toHaveBeenCalledWith({ meta: { view: "audit", "audit:section": "conversations" } });
-        expect(h.openOrFocusPaneByView).not.toHaveBeenCalled();
+        expect(h.openSection).not.toHaveBeenCalled();
     });
 
     it("opens a new pane on Shift", async () => {

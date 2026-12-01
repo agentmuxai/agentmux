@@ -41,10 +41,19 @@ describe("wsMessageKind", () => {
 describe("the handler cost tally", () => {
     it("writes nothing for a quiet window", () => {
         const { lines, handle, advance } = harness();
-        for (let i = 0; i < 100; i++) handle(event("blockfile"), 1);
+        for (let i = 0; i < COST_MIN_TOTAL_MS - 10; i++) handle(event("blockfile"), 1);
         advance(COST_WINDOW_MS);
         handle(event("blockfile"), 1);
         expect(lines).toEqual([]);
+    });
+
+    it("writes a line for a window whose messages took COST_MIN_TOTAL_MS in all: a few tens of ms a minute of mid-size messages is named", () => {
+        const { lines, handle, advance } = harness();
+        for (let i = 0; i < 4; i++) handle(event("blockfile"), COST_MIN_TOTAL_MS / 4);
+        advance(COST_WINDOW_MS);
+        handle(event("blockfile"), 1);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("blockfile n=5");
     });
 
     it("names the kinds the window's time went to, most expensive first, with count, total, mean and max", () => {

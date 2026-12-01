@@ -200,6 +200,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24`](SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md) | Spec: move an agent to another computer in one step, with its history and memory, and say where an agent runs as distinct from where it is viewed | active | 2026-11-24 |  |
 | [`SPEC_LEADER_TOLD_WHEN_AN_AGENT_GOES_QUIET_2026_11_21`](SPEC_LEADER_TOLD_WHEN_AN_AGENT_GOES_QUIET_2026_11_21.md) | Spec: a leader is told when an agent that owes it work has gone quiet, in one grouped note | active | 2026-11-21 |  |
 | [`SPEC_AGENT_PREP_BEFORE_SESSION_RESTART_2026_11_14`](SPEC_AGENT_PREP_BEFORE_SESSION_RESTART_2026_11_14.md) | Spec: prepare, then proceed. An agent gets a window to reach a safe point before a user action restarts its session | active | 2026-11-14 |  |
 
@@ -208,6 +209,12 @@ partial list.
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
 | [`SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20`](SPEC_MESSAGES_CARRY_THE_RUNTIME_OF_THEIR_WRITER_2026_11_20.md) | Spec: a message carries the runtime of the agent that wrote it | active | 2026-11-20 |  |
+
+### browser panes
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28`](SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md) | Spec: Background browser sessions: an agent drives a browser with no visible pane, with full-page and canvas access and the same approvals | active | 2026-11-28 |  |
 
 ### compaction
 
@@ -261,14 +268,23 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_AGENT_PANE_WATERMARK_2026_11_30`](SPEC_AGENT_PANE_WATERMARK_2026_11_30.md) | Spec: Agent pane watermark: the agent's name, faint, in its own colour | active | 2026-11-30 |  |
+| [`SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30`](SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30.md) | SPEC: conversation history: one total, space that comes back by itself, compression at the boundary | active | 2026-11-30 |  |
+| [`SPEC_DEEP_LINK_FOCUS_2026_11_30`](SPEC_DEEP_LINK_FOCUS_2026_11_30.md) | Deep links and a pane's default focus: one facility | active | 2026-11-30 |  |
+| [`SPEC_STATUS_BAR_FLOATER_ICONS_2026_11_29`](SPEC_STATUS_BAR_FLOATER_ICONS_2026_11_29.md) | Spec: Status bar icons for floating panes | active | 2026-11-29 |  |
+| [`SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27`](SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md) | Dreams: AgentMux organizes agents' memory in the background, and the Memory tab records every pass | active | 2026-11-27 |  |
 | [`SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27`](SPEC_INSTANT_CONTROL_PATH_MINIMIZE_MAXIMIZE_CLOSE_2026_11_27.md) | Minimize, maximize and close: one control path that paints first, with guards | active | 2026-11-27 |  |
 | [`SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26`](SPEC_BACK_FORWARD_FOLLOW_THE_WHOLE_TRAIL_2026_11_26.md) | Back and Forward follow the whole trail: pane selections and link-driven moves, one history per window | active | 2026-11-26 |  |
 | [`SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25`](SPEC_TEAROFF_HOST_ARMED_PICTURE_2026_11_25.md) | Spec: tear-off, the host arms the pane's picture at the press (#48707) | active | 2026-11-25 |  |
 | [`SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25`](SPEC_VAULT_AGENT_ADDS_AND_EDITS_WITHOUT_ASKING_2026_11_25.md) | Spec: An agent adds or edits a Vault entry without asking the person; the history line is the record | active | 2026-11-25 |  |
+| [`SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24`](SPEC_AGENT_INPUT_ORIGIN_MARKS_2026_11_24.md) | Spec: a message the person types reaches the agent marked as theirs; agent messages and notes are never presented as theirs | active | 2026-11-24 |  |
+| [`SPEC_MUXAPI_ZOOM_2026_11_24`](SPEC_MUXAPI_ZOOM_2026_11_24.md) | Spec: MuxAPI zoom: an agent reads and sets pane and chrome zoom by value, fits a pane to its content, checks what is cut off, and does the same on another AgentMux instance | active | 2026-11-24 |  |
+| [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) | Spec: Pin a pane to the window: it stays on screen, in the same place, in every window tab | active | 2026-11-23 |  |
 | [`SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22`](SPEC_AGENT_PANE_PLACEMENT_FLOATING_2026_11_22.md) | Spec: Agents place their panes: open floating (browser included), with a size and position, then resize, move and dock them | active | 2026-11-22 |  |
 | [`SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22`](SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md) | Spec: fold Reviews into the Kanban: a card shows what its pull requests wait on, and the Reviews pane goes away | active | 2026-11-22 |  |
 | [`SPEC_ONE_AUDIT_PANE_HISTORY_SECTIONS_2026_11_22`](SPEC_ONE_AUDIT_PANE_HISTORY_SECTIONS_2026_11_22.md) | Spec: One Audit pane: History's three views become its sections, and the History pane name goes | active | 2026-11-22 |  |
 | [`SPEC_SIGN_IN_BROWSER_PERSON_DRIVEN_SCREEN_MODE_2026_11_22`](SPEC_SIGN_IN_BROWSER_PERSON_DRIVEN_SCREEN_MODE_2026_11_22.md) | Spec: a sign-in browser a person drives (the Browser pane's screen mode), production build | active | 2026-11-22 |  |
+| [`SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22`](SPEC_TOKEN_ANALYSIS_PER_KANBAN_TASK_2026_11_22.md) | Spec: a token analysis on every Kanban task | active | 2026-11-22 |  |
 | [`SPEC_KANBAN_PULL_REQUEST_ACTIONS_2026_11_21`](SPEC_KANBAN_PULL_REQUEST_ACTIONS_2026_11_21.md) | Spec: Kanban pull request actions: unlink, add by name, and pull requests not matched to a task | active | 2026-11-21 |  |
 | [`SPEC_BUTTON_PRESSED_AND_PENDING_FEEDBACK_2026_11_20`](SPEC_BUTTON_PRESSED_AND_PENDING_FEEDBACK_2026_11_20.md) | Spec: Every button answers the press at once and shows a spinner while its action runs | implemented | 2026-11-20 |  |
 | [`SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20`](SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md) | Deep links: one framework by which any view opens at a named place, in any pane | active | 2026-11-20 |  |

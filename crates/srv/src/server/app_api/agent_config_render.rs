@@ -87,12 +87,12 @@ pub(crate) fn render_agent_config_files(
     // Host-tier + LAN-tier jekt sender signing keys
     // (SPEC_JEKT_TRUST_LAYER_COMPLETION_2026_08_13.md §2.2,
     // SPEC_JEKT_LAN_TIER_SIGNING_2026_08_15.md §2.1) — inject
-    // AGENTMUX_JEKT_KEY / AGENTMUX_LAN_KEY into the agentmux MCP server's
-    // own env, right alongside AGENTMUX_AGENT_ID, so the `Message` tool
-    // can sign outgoing jekts as this agent. This copy is the fallback: the
-    // MCP first fetches its keys from srv (`GET /agentmux/agents/self/keys`).
+    // ensure the agent's keys in the store and write the rest of the agentmux
+    // MCP server's env, right alongside AGENTMUX_AGENT_ID. No signing value is
+    // written: the MCP fetches its keys from srv (`GET /agentmux/agents/self/keys`)
+    // so the `Message` tool can sign outgoing jekts as this agent.
     // Best-effort: a failure here must never block agent spawn — the agent
-    // still launches; only with neither source do its jekts go unsigned.
+    // still launches; only without its keys do its jekts go unsigned.
     // Shared with `WriteAgentConfig`
     // (server/editor_handlers.rs, the "click Launch" path) via
     // `agent_config::inject_jekt_signing_keys_into_mcp_json` — see that

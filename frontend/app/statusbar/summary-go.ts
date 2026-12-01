@@ -9,7 +9,7 @@
 
 import { goToAttention } from "@/app/notification/attention-go";
 import { openVersionPanel } from "@/app/store/app-update";
-import { openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { openVaultAt } from "@/app/view/vault/open-vault";
 import type { SummaryClick } from "./summary";
@@ -33,7 +33,7 @@ async function goToAnswerPlace(kind: string, key: string): Promise<void> {
     const section = SETTINGS_SECTION[place];
     if (section) return openSettingsAt(section);
     // A kind answered in a pane, announced with no pane: the Swarm is where every agent can be found.
-    return openOrFocusPaneByView("swarm");
+    return openViewForPerson("swarm");
 }
 
 /** Takes the person to what `click` names; resolves once the pane is shown. */
@@ -44,9 +44,9 @@ export async function goToSummaryRow(click: SummaryClick): Promise<void> {
         case "vault":
             return openVaultAt(click.id);
         case "swarm":
-            return openOrFocusPaneByView("swarm");
+            return openViewForPerson("swarm");
         case "kanban":
-            return openOrFocusPaneByView("kanban");
+            return openViewForPerson("kanban");
         case "app":
             return goToAnswerPlace(click.kind, click.key);
     }

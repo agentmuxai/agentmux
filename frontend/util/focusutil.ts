@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0s
 
 import * as util from "./util";
+import { focusClaimedAway } from "./link-focus";
 
 function findBlockId(element: HTMLElement): string | null {
     let current: HTMLElement = element;
@@ -160,6 +161,8 @@ export function focusOnOpen(el: HTMLElement, opts: { select?: boolean } = {}): v
         const pane = findBlockId(el);
         const active = document.activeElement;
         if (pane != null && active instanceof HTMLElement && active !== el && isTextEntry(active) && findBlockId(active) !== pane) return;
+        // A link's place claims this pane's focus (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F4): a field that is not the place waits.
+        if (focusClaimedAway(el)) return;
         el.focus({ preventScroll: true });
         if (opts.select && (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) el.select();
     });

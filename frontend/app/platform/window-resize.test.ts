@@ -8,6 +8,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setChromeZoomSignal } from "@/app/store/chrome-zoom";
 import {
     drainWhenIdle,
     installWindowResizeTracking,
@@ -186,5 +187,18 @@ describe("a splitter drag during the catch-up", () => {
         vi.advanceTimersByTime(200);
         expect(layoutBehind("a")).toBe(true);
         vi.unstubAllGlobals();
+    });
+});
+
+describe("a chrome zoom step", () => {
+    it("counts as a resize, so hidden window tabs skip layout until the steps stop", () => {
+        vi.useFakeTimers();
+        installWindowResizeTracking();
+        expect(windowResizing()).toBe(false);
+        setChromeZoomSignal(1.2);
+        expect(windowResizing()).toBe(true);
+        vi.advanceTimersByTime(WINDOW_RESIZE_SETTLE_MS);
+        expect(windowResizing()).toBe(false);
+        setChromeZoomSignal(1);
     });
 });

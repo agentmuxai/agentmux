@@ -211,7 +211,10 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
     debug_assert!(matches!(Policy::stop_cli_only(graceful).cli, CliStop::StopOnly { .. }));
     let ctrl = blockcontroller::get_controller(block_id)
         .ok_or_else(|| format!("NOT_RUNNING: no controller for block {block_id}"))?;
-    ctrl.stop(graceful, blockcontroller::STATUS_DONE)
+    ctrl.stop(graceful, blockcontroller::STATUS_DONE)?;
+    // Its background browser sessions close with it, as for a full stop.
+    crate::server::browser_session_close::close_for_stop(block_id);
+    Ok(())
 }
 
 /// Stop (`agent.stop`, `FleetBulkStop`, a deferred `Stop` action):
@@ -414,6 +417,8 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         report.crons_targeting = crons;
     }
     if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
+        // Its background sessions close with it: the dock below takes only the floaters the person sees.
+        crate::server::browser_session_close::close_for_stop(block_id);
         crate::server::pane_dock::dock_all(state, uid, block_id).await;
     }
     if policy.stop_shell_sessions {

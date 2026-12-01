@@ -19,7 +19,7 @@ mod template_image;
 mod fork_history;
 pub(crate) mod fork_slugs;
 // Builds a fork's and a worker's definition ("Fork, spawn and worker" above).
-pub(crate) use template::copy_definition;
+pub(crate) use template::{copy_definition, name_available};
 pub(crate) use template_create::create_from_template;
 // The image a created container agent runs in (`Agents create` checks the same choices as the picker).
 pub(crate) use template_image::chosen_container_image;
@@ -29,6 +29,8 @@ mod build_slot;
 mod identity;
 #[cfg(test)]
 mod identity_register_tests;
+#[cfg(test)]
+mod template_create_tests;
 mod identity_delete;
 pub(crate) use identity_delete::delete_identity_account;
 mod endpoint;
@@ -83,6 +85,7 @@ pub fn register_agent_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     crate::sagas::sensitive_window::register(engine, state);
     crate::sagas::agent_notice::register(engine, state);
     crate::sagas::pane_confirm::register(engine);
+    crate::server::browser_sessions::register(engine, state);
     crate::sagas::deeplink_open::register(engine);
     crate::sagas::capture_mask::register(engine);
     crate::sagas::sensitive_runners::register_all();
@@ -373,6 +376,7 @@ mod recent_sessions_tests {
             app_path: String::new(),
             mstore: mstore.clone(),
             shared_store: None,
+            move_staging: None,
             id_store: mstore.clone(),
             identity_store: mstore.clone(),
             work_store: mstore.clone(),
@@ -735,6 +739,7 @@ mod recent_sessions_tests {
             app_path: String::new(),
             mstore: mstore.clone(),
             shared_store: None,
+            move_staging: None,
             id_store: mstore.clone(),
             identity_store: mstore.clone(),
             work_store: mstore.clone(),

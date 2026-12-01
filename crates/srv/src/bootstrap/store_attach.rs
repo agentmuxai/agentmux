@@ -273,6 +273,7 @@ pub(super) fn open_global_transcripts() -> Option<Arc<FileStore>> {
                         tracing::info!(dir = %dir.display(), "global transcripts: store attached");
                         // This srv reads compressed frames (transcript::framer).
                         crate::backend::transcript::framer::mark_reader(&dir);
+                        ask_for_the_rewrite_if_wanted(&path, &fs);
                         Some(Arc::new(fs))
                     }
                     Err(e) => {
@@ -493,4 +494,13 @@ pub(super) fn open_saga_log(db_dir: &std::path::Path) -> (Arc<crate::sagas::log:
         );
     }
     (saga_log, saga_id_seed)
+}
+
+/// A store that is not incremental keeps the pages compression frees: ask for the one-time rewrite, which runs at the next
+/// start with no other srv running (reclaim spec §4).
+fn ask_for_the_rewrite_if_wanted(path: &std::path::Path, fs: &FileStore) {
+    let Ok(stats) = fs.page_stats() else { return };
+    if crate::backend::storage::filestore::reclaim::request_if_wanted(path, stats, agentmux_common::time::now_ms_u64()) {
+        tracing::info!("history store: the one-time rewrite that gives free space back is asked for at the next start");
+    }
 }

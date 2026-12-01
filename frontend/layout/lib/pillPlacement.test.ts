@@ -15,6 +15,7 @@ import { resetPaneCaptureGateForTests } from "@/app/drag/pane-capture-gate";
 import { resetPaneSizeHoldForTests } from "@/app/platform/pane-size-hold";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { shownPx } from "@/layout/lib/liveReflow";
+import { guideIn } from "@/layout/lib/dropGuides";
 import { pillDragIn, pillPlacingIn } from "@/layout/lib/pillDragState";
 import { beginPillPlacement, dropPill, followPill, panePillZone, paneReadsPill, registerPillPane, releasePill } from "@/layout/lib/pillPlacement";
 import { FlexDirection, type LayoutNode } from "@/layout/lib/types";
@@ -98,6 +99,10 @@ const blocksOf = (m: LayoutModel) => m.leafs().map((n) => n.data?.blockId);
  */
 const LEFT_OF_B = { x: 839, y: 200 };
 const MIDDLE_OF_B = { x: 900, y: 200 };
+/** On b's header, where a tab joins the pane (b stands at 600,0; its header is 33 high). */
+const HEADER_OF_B = { x: 640, y: 10 };
+const registerB = (m: ReturnType<typeof layout>) =>
+    registerPillPane(m, "b", { headerEl: { getBoundingClientRect: () => ({ height: 33 }) } as HTMLElement, hasBody: () => true, place: () => "b", release: () => {} });
 const RIGHT_OF_B = { x: 961, y: 200 };
 /** Longer than the pending action's throttle holds a clearing back. */
 const CLEARED_MS = 100;
@@ -186,8 +191,9 @@ describe("a tab that leaves other tabs behind", () => {
     it("released where the tab would join a pane, nothing is placed and the release is the pane's", () => {
         vi.useFakeTimers();
         const m = layout(true);
+        registerB(m);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        expect(dropPill(m, MIDDLE_OF_B)).toBe(false);
+        expect(dropPill(m, HEADER_OF_B)).toBe(false);
         expect(pillPlacingIn(m)).toBe(false);
         expect(h.payloadCleared).toBe(0);
         vi.advanceTimersByTime(CLEARED_MS);
@@ -241,15 +247,26 @@ describe("giving the drag back to the panes", () => {
     it("ends the placing where the tab would join a pane instead, and for a moment only that pane reads the pointer", () => {
         vi.useFakeTimers();
         const m = layout(true);
+        registerB(m);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
         expect(m.showOverlay()).toBe(false);
         // The panes are still gliding home: the one on screen under the pointer may not be b yet.
-        expect(paneReadsPill(m, "b", MIDDLE_OF_B)).toBe(true);
-        expect(paneReadsPill(m, "c", MIDDLE_OF_B)).toBe(false);
+        expect(paneReadsPill(m, "b", HEADER_OF_B)).toBe(true);
+        expect(paneReadsPill(m, "c", HEADER_OF_B)).toBe(false);
         vi.advanceTimersByTime(CLEARED_MS);
         expect(m.futureLayout()).toBeUndefined();
+    });
+
+    it("keeps placing over a body's middle, off the spots: the guide stays up for the pointer to find a spot, and no drop is shown", () => {
+        vi.useFakeTimers();
+        const m = layout(true);
+        beginPillPlacement(m, "a2", LEFT_OF_B);
+        followPill(m, MIDDLE_OF_B);
+        expect(pillPlacingIn(m)).toBe(true);
+        expect(guideIn(m)?.targetId).toBe("b");
+        expect(pillDragIn(m)?.armed).toBeUndefined();
     });
 
     it("reads the header band where the pane stands in the layout, not where the reflow shows it", () => {
@@ -319,9 +336,9 @@ describe("a release the layout's catcher gets", () => {
         const release = vi.fn();
         registerPillPane(m, "b", { headerEl: header, hasBody: () => true, place: () => "b", release });
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
-        releasePill(m, dropAt(MIDDLE_OF_B));
+        releasePill(m, dropAt(HEADER_OF_B));
         expect(release).toHaveBeenCalledTimes(1);
     });
 });
@@ -355,7 +372,7 @@ describe("a pane reading the pointer itself", () => {
         const m = layout(true);
         registerPillPane(m, "b", pane);
         beginPillPlacement(m, "a2", LEFT_OF_B);
-        followPill(m, MIDDLE_OF_B);
+        followPill(m, HEADER_OF_B);
         expect(pillPlacingIn(m)).toBe(false);
         // By the header on screen this point is in the body, not the header.
         expect(panePillZone(input(m, "b", HEADER_OF_B))).toEqual({ kind: "join" });

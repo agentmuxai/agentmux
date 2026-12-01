@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The container route for the agent CLIs that are not on npm: goose, grok, muse and antigravity (a pinned release
+//! The container route for the agent CLIs that are not on npm: goose, grok and muse (a pinned release
 //! file) and aider and kimi (a pinned `uv` and a hash-locked wheel set). The same registries as the host's own copy
 //! (`backend::cli_download::SPECS`, `backend::cli_uv::UV_SPECS`) give the URL, the SHA-256 and the size, so one pin
 //! covers both. No vendor script is run, and nothing a caller sends decides what is fetched: the script gets its

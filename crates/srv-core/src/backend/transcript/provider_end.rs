@@ -424,6 +424,46 @@ pub fn end_session(
     Ok(out)
 }
 
+/// What the proof alone found in one session. Nothing is written, imported or removed.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ProofCounts {
+    pub files: usize,
+    pub bytes: u64,
+    /// Line records read, of which `matched` are in the store.
+    pub records: usize,
+    pub matched: usize,
+    /// Records the store lacks: an end of the session would import them first.
+    pub unmatched: usize,
+    /// Files that are not line records: an end of the session would import them whole.
+    pub whole_files: usize,
+}
+
+/// How many files a session holds and their bytes, read from the folder alone (no file is opened).
+pub fn measure(files: &SessionFiles) -> Result<(usize, u64), String> {
+    let members = members(files)?;
+    let bytes = members.iter().map(|m| std::fs::metadata(&m.path).map(|x| x.len()).unwrap_or(0)).sum();
+    Ok((members.len(), bytes))
+}
+
+/// The proof of [`end_session`] and nothing after it: the same reads, the same match, no write. An `Err` is a session
+/// whose proof could not be made.
+pub fn prove_session(files: &SessionFiles, read: &[&dyn Zone]) -> Result<ProofCounts, String> {
+    require_open_matching(&withhold::health().mode)?;
+    let members = members(files)?;
+    let index = index_store(read, &files.sid)?;
+    let mut out = ProofCounts::default();
+    for m in &members {
+        let p = if is_lines_file(m) { prove_lines(m, &index)? } else { whole_proof(m)? };
+        out.files += 1;
+        out.bytes += std::fs::metadata(&m.path).map(|x| x.len()).unwrap_or(0);
+        out.records += p.records;
+        out.matched += p.matched;
+        out.unmatched += p.unmatched.len();
+        out.whole_files += usize::from(p.whole);
+    }
+    Ok(out)
+}
+
 fn import(files: &SessionFiles, zone: &dyn Zone, proofs: &[FileProof]) -> Result<(), String> {
     let mut sidecar = Vec::new();
     for p in proofs {

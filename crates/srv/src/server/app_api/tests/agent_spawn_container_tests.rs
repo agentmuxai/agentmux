@@ -150,7 +150,7 @@ fn a_new_agent_defaults_to_a_container_unless_the_setting_says_native() {
 #[test]
 fn only_claude_code_has_a_container_image_so_every_other_harness_stays_native() {
     assert!(has_container_image("claude"));
-    for other in ["codex", "gemini", "kimi", "qwen", "pi", "copilot", "antigravity", ""] {
+    for other in ["codex", "gemini", "kimi", "qwen", "pi", "copilot", ""] {
         assert!(!has_container_image(other), "{other}");
     }
 }

@@ -46,3 +46,12 @@ export const NO_HOST_CAPS: Readonly<HostCaps> = Object.freeze({
 export function hostHas(cap: keyof HostCaps): boolean {
     return window.api?.getHostCaps?.()[cap] ?? false;
 }
+
+/**
+ * The surface this app runs on, for the deep-link registry's `surfaces` (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md
+ * R10, R18): the desktop host draws its own window chrome; AgentMux Web, in a browser tab, has no host capability.
+ * AgentMux Mobile is another app and never runs this one.
+ */
+export function hostSurface(): "desktop" | "web" {
+    return hostHas("nativeWindowChrome") ? "desktop" : "web";
+}

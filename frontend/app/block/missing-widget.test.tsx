@@ -8,8 +8,8 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WidgetPackageInfo } from "@/app/store/rpc-api/widgets";
 
-const split = vi.fn(async () => "b2");
-vi.mock("@/app/store/block-layout-actions", () => ({ createBlockSplitHorizontally: (...a: unknown[]) => split(...(a as [])) }));
+const openSettingsAt = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { WidgetsListCommand: async () => ({ packages: [] }) } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", async () => {
@@ -57,7 +57,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
 
 afterEach(() => {
     cleanup();
-    split.mockClear();
+    openSettingsAt.mockClear();
     delete loadErrors["acme.notes"];
 });
 
@@ -73,7 +73,7 @@ describe("MissingWidget", () => {
         render(() => <MissingWidget blockId="b1" view={VIEW} />);
         expect(screen.getByRole("status").textContent).toContain("Notes is waiting for your approval.");
         fireEvent.click(screen.getByRole("button", { name: /Open Settings/ }));
-        expect(split).toHaveBeenCalledWith({ meta: { view: "settings", "settings:section": "widgets" } }, "b1", "after");
+        expect(openSettingsAt).toHaveBeenCalledWith("widgets");
     });
 
     it("names the other reasons", () => {

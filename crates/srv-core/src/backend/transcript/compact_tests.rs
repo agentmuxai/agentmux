@@ -386,3 +386,36 @@ fn recovery_does_not_mistake_a_legacy_fragment_in_the_tail_for_a_stored_line() {
     let stored = vec![start("m3"), block_start(0, json!({ "type": "text", "text": "" })), text_delta(0, "whole")];
     assert!(recover_live(&[assistant("m3", vec![json!({ "type": "text", "text": "whole" })])], &stored).is_empty());
 }
+
+#[test]
+fn the_last_quiet_line_is_where_every_message_with_fragments_has_its_complete_line() {
+    let mut lines = vec![init(), user("q")];
+    lines.extend(text_reply("a", "first"));
+    let first_end = lines.len() - 1;
+    // A second reply: its fragments and no complete line yet.
+    let mut open = text_reply("b", "second");
+    let complete_b = open.pop().unwrap();
+    lines.extend(open);
+    assert_eq!(last_quiet_line(&lines), Some(first_end), "a reply in flight is not a place to cut");
+    lines.push(complete_b);
+    assert_eq!(last_quiet_line(&lines), Some(lines.len() - 1));
+    assert_eq!(last_quiet_line::<String>(&[]), None);
+    // A turn boundary closes a reply that never got its complete line.
+    let mut cut_off = vec![start("c"), block_start(0, json!({ "type": "text", "text": "" })), text_delta(0, "x")];
+    cut_off.push(result());
+    assert_eq!(last_quiet_line(&cut_off), Some(3));
+}
+
+#[test]
+fn the_fragments_kept_as_unproven_are_counted_by_why() {
+    // A message of another role, and a reply with a delta of a kind this module cannot reassemble.
+    let other_role = ev(Value::Null, json!({ "type": "message_start", "message": { "id": "u", "role": "user", "content": [] } }));
+    let mut lines = vec![other_role];
+    lines.extend([start("w"), block_start(0, json!({ "type": "text", "text": "" })), delta(0, json!({ "type": "citations_delta", "citation": {} }))]);
+    lines.push(assistant("w", vec![json!({ "type": "text", "text": "x" })]));
+    lines.push(result());
+    let plan = plan_window(&lines, WindowEnd::Open);
+    assert_eq!(plan.stats.unproven_fragments, 4);
+    assert_eq!(plan.stats.unproven_by_cause.get("message_of_another_role"), Some(&1));
+    assert_eq!(plan.stats.unproven_by_cause.get("unknown_delta_kind"), Some(&3));
+}

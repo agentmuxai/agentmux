@@ -722,23 +722,6 @@ describe("AgentCreateForm", () => {
         });
     });
 
-    // Antigravity's models are `agy models`' ids, and buildRuntimeArgs passes
-    // the one picked as --model (SPEC_ANTIGRAVITY_HARNESS_REAL_CLI_2026_10_06.md),
-    // so the picker is offered and its default is what gets used. A harness
-    // whose `--model` isn't wired gets no picker at all, since the launch
-    // would drop the choice.
-    it("offers agy's own models for antigravity, defaulting to the catalog's default", async () => {
-        const { onCreated } = renderForm({ tpl: { ...template, provider: "antigravity" } as AgentDefinition, name: "Reviewer" });
-        await settle();
-        const select = screen.getByTestId("create-from-template-model-select") as HTMLSelectElement;
-        expect(select.value).toBe("gemini-3.8-flash-medium");
-        expect(Array.from(select.options).map((o) => o.value)).toContain("gemini-3.1-pro-high");
-
-        fireEvent.click(submitButton());
-        await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
-        expect(onCreated.mock.calls[0][0].model).toBe("gemini-3.8-flash-medium");
-    });
-
     // The model list reads through getProvider(), so a label refreshed from
     // the Models API reaches this form (#2618). The overlay is module-level
     // state, so this stays the LAST test; it only relabels, never revalues.

@@ -101,7 +101,17 @@ pub(super) async fn gated_spawn_env(
             let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
             p.check_admission(&uid, &name).await
         }
-        _ => Ok(()),
+        // Another provider's controller (ACP, App Server, a plain subprocess) has no lease path of its own, so the
+        // hand-over mark is checked here, for every turn it would start.
+        Some(_) => Ok(()),
+        None => {
+            let uid = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+            let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
+            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name) {
+                Some(refusal) => Err(refusal),
+                None => Ok(()),
+            }
+        }
     };
     let env_result = match admission {
         Err(refusal) => Err(TurnGate::Admission(refusal)),
@@ -450,6 +460,20 @@ async fn runtime_for_turn(deps: &AgentTurnDeps, block_id: &str) -> Result<crate:
     })
 }
 
+/// A pane opened with a harness AgentMux no longer offers runs no more turns: it is told why, in the pane, and nothing starts.
+/// The pane records the output format it was opened with, so a pane that was running before the harness was removed (or
+/// restored from a layout saved before) is recognised without its agent definition.
+pub(super) fn refuse_retired_harness(deps: &AgentTurnDeps, block_id: &str, meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
+    let format = crate::backend::obj::meta_get_string(meta, "agentOutputFormat", "");
+    match crate::backend::providers::retired_reason_for_output_format(&format) {
+        Some(why) => {
+            surface_refusal(deps, block_id, why);
+            Err(why.to_string())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,
@@ -457,6 +481,7 @@ pub(super) async fn dispatch_subprocess(
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
     let Turn { deps, block, block_id, base, mut env_vars, session_id_field, message, message_id, joins_turn, record, .. } = turn;
+    refuse_retired_harness(deps, block_id, &block.meta)?;
     let SpawnBase { cli_command, cli_args, working_dir } = base;
     let AgentTurnDeps { mstore, container_manager, broker, filestore_gate, .. } = deps.clone();
     let resume_flag =
@@ -472,7 +497,7 @@ pub(super) async fn dispatch_subprocess(
             "flag"
         },
     );
-    // Antigravity takes its prompt as `-p <prompt>`, not on stdin.
+    // A provider that passes its prompt as an argument names the flag here; the others read it from stdin.
     let prompt_arg_flag =
         crate::backend::obj::meta_get_string(&block.meta, "agent:prompt_arg_flag", "");
     // Picker reattach: the frontend writes the prior

@@ -154,10 +154,12 @@ function desktopOnlyApi() {
                 "isMaximized",
                 "toggleFloatingMaximize",
                 "setFloatingAlwaysOnTop",
+                "setModalOpen",
                 "getFloatingRedockTarget",
                 "updateFloatingRedockHover",
                 "clearFloatingRedockHover",
                 "setFloatingRedockTarget",
+                "setFloaterFade",
                 "poolWindowReady",
                 "panePoolWindowReady",
                 "resolveWindowAtCursor"

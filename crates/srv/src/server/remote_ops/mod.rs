@@ -21,6 +21,8 @@ mod google_ops;
 pub(crate) mod identity_ops;
 mod live_facts_ops;
 pub(crate) mod memory;
+pub(crate) mod move_consent;
+mod move_ops;
 pub(crate) mod op;
 mod disk_cleanup_op;
 pub(crate) mod log_ops;
@@ -201,6 +203,11 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         // A collection's membership and records, between a person's own machines: write ops (a certificate from an
         // approved install), answered only by the install that holds the computer's sync lock and only to a member of the
         // collection named. A push and a membership offer carry a batch, so they take more params than the default.
+        "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
+        "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
+        "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
+        "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),
         "sync.hello" => Op::write(|state, caller, params| Box::pin(sync_ops::hello(state, caller, params))),
         "sync.pull" => Op::write(|state, caller, params| Box::pin(sync_ops::pull(state, caller, params))),
         "sync.push" => Op::write(|state, caller, params| Box::pin(sync_ops::push(state, caller, params))).with_max_params(crate::backend::user_sync::ops::MAX_WIRE_BYTES),

@@ -19,7 +19,7 @@ agentmux://view[/place][?key=value&…][#anchor]
 
 ## Settings (`settings`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -28,7 +28,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Vault (`vault`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -36,10 +36,11 @@ Agents: yes. Surfaces: desktop.
 | `agentmux://vault/<section>` | `personal` (Personal data), `cards` (Cards and banks), `api-keys` (API keys), `logins` (Logins), `notes` (Notes), `kept` (Kept by AgentMux), `activity` (Activity) |
 | `agentmux://vault/entry/<entry: opaque>` | Entry |
 | `agentmux://vault/request/<request: id>` | Request |
+| `agentmux://vault/waiting/<waiting: id>` | Waiting for you |
 
 ## Connectors (`connectors`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -48,16 +49,16 @@ Agents: yes. Surfaces: desktop.
 
 ## Memory (`memory`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Memory |
-| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `global` (Global), `personal` (Personal), `dreams` (Dreams), `skills` (Skills), `bundles` (Bundles). An agent may name only itself |
 
 ## Kanban (`kanban`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -69,7 +70,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Swarm (`swarm`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -78,19 +79,19 @@ Agents: yes. Surfaces: desktop.
 
 ## Audit (`audit`)
 
-Agents: its own place only. Surfaces: desktop.
+Agents: its own place only. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
 | `agentmux://audit` | Audit |
 | `agentmux://audit/agent/<agent: id>` | Agent. An agent may name only itself |
-| `agentmux://audit/sound/<sound: id>` | Sound |
-| `agentmux://audit/message/<message: id>` | Message |
+| `agentmux://audit/sound/<sound: id>?event=<id>&at=<id>` | Sound |
+| `agentmux://audit/message/<message: id>?at=<id>` | Message |
 | `agentmux://audit/<section>` | `events` (Events), `conversations` (Conversations), `typed` (Typed), `storage` (Storage) |
 
 ## Atlas (`atlas`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -98,15 +99,16 @@ Agents: yes. Surfaces: desktop.
 
 ## Drone (`drone`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
 | `agentmux://drone` | Drone |
+| `agentmux://drone/graph/<drone: id>` | Graph |
 
 ## Toolchain (`toolchain`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -114,7 +116,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Tower (`tower`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -122,7 +124,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Help (`help`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -130,7 +132,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Shortcuts (`shortcuts`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -138,7 +140,7 @@ Agents: yes. Surfaces: desktop.
 
 ## System Info (`sysinfo`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -146,7 +148,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Editor (`editor`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -155,7 +157,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Media (`media`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
@@ -164,7 +166,7 @@ Agents: yes. Surfaces: desktop.
 
 ## Files (`files`)
 
-Agents: yes. Surfaces: desktop.
+Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|

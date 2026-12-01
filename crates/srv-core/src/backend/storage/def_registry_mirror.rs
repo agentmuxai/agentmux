@@ -67,6 +67,8 @@ pub(super) fn agent_definition_to_record(
         // file's copy, so no definition save (`updateagent`, `agent.define`,
         // a content refresh) can drop or roll back a seat.
         seat: None,
+        // Likewise the hand-over mark: only `Store::agent_handover_set` writes it.
+        handover: None,
         content: content
             .iter()
             .map(|c| DefContentBlob {
@@ -426,6 +428,27 @@ impl Store {
                 tracing::warn!(agent_id = %id, error = %e, "def registry: seat read failed");
                 None
             }
+        }
+    }
+
+    /// The hand-over mark of agent `id` (`handed_over` or `moved`), from its shared definition record. `Ok(None)`: not
+    /// handed over, or no shared record. `Err`: the record could not be read, which a start must treat as a refusal,
+    /// never as permission.
+    pub fn agent_handover_get(&self, id: &str) -> Result<Option<crate::registry::Handover>, StoreError> {
+        let Some(reg) = self.shared_def_registry() else { return Ok(None) };
+        reg.handover_of(id).map_err(|e| StoreError::Other(format!("the shared definition record of agent {id} could not be read: {e}")))
+    }
+
+    /// Set (`Some`) or clear (`None`) agent `id`'s hand-over mark on its shared definition record, the only place it is
+    /// kept. An agent with no shared record can't be handed over, and that is an error.
+    pub fn agent_handover_set(&self, id: &str, mark: Option<&crate::registry::Handover>) -> Result<(), StoreError> {
+        let Some(reg) = self.shared_def_registry() else {
+            return Err(StoreError::Other("no shared definition store, so no agent can be handed over".into()));
+        };
+        match reg.set_handover(id, mark) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(StoreError::Other(format!("agent {id} has no shared definition, so it can't be handed over"))),
+            Err(e) => Err(StoreError::Other(format!("could not save the hand-over mark of agent {id}: {e}"))),
         }
     }
 

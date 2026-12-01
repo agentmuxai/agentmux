@@ -109,3 +109,23 @@ pub struct UiBrowserLocateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_width: Option<f64>,
 }
+
+/// `POST /api/v1/ui/browser/list` — backs Browser's `list`: the browser panes the caller opened and still has.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiBrowserListRequest {
+    #[serde(flatten)]
+    pub auth: UiAutomationAuth,
+}
+
+/// `POST /api/v1/ui/browser/hide` — backs Browser's `hide`: put a floating pane the caller opened and the person sees back
+/// in the background. It takes the same arguments as `show`.
+pub type UiBrowserHideRequest = UiBrowserShowRequest;
+
+/// `POST /api/v1/ui/browser/show` — backs Browser's `show`: turn the caller's background session `pane` into a floating
+/// pane the person sees.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiBrowserShowRequest {
+    #[serde(flatten)]
+    pub auth: UiAutomationAuth,
+    pub pane: String,
+}

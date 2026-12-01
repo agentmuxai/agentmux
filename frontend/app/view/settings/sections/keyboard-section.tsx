@@ -16,9 +16,8 @@ import { KEYBOARD_SETTINGS } from "./keyboard-settings-index";
 import { categoriesOf, changedCount, createKeyboardFilters, otherEntries, shortcutBlocks } from "./keyboard-section-state";
 import { KeyboardToolbar, OtherEntries, ShortcutList, type KeyboardEdit } from "./keyboard-section-parts";
 import { EmptyState } from "@/app/element/ui";
-import { DURATION_LINGER_MS } from "@/app/motion/tokens";
+import { markPlace } from "@/app/deeplinks/place-mark";
 import { clearKeyboardRowRequest, keyboardRowRequest } from "@/app/store/keyboard-focus-request";
-import { afterTwoFrames } from "@/app/util/after-two-frames";
 
 export { KEYBOARD_SETTINGS } from "./keyboard-settings-index";
 
@@ -34,7 +33,9 @@ export function KeyboardSection(): JSX.Element {
     const blocks = createMemo(() => shortcutBlocks(view(), f.filters(), platform));
     const edit: KeyboardEdit = { entries, issues: keybindingIssues, platform, save: (next) => set("keybindings", next) };
 
-    // Help's Customize and Set links: show every command, scroll to the one asked for and mark it for a moment.
+    // Help's Customize and Set links: show every command, and the one asked for as a link's place (place-mark.ts):
+    // scrolled to, outlined, focused and holding the pane's focus for the mark's time, so neither the Settings search
+    // nor this section's own takes the caret when the pane focuses its first field (SPEC_DEEP_LINK_FOCUS step 5).
     let body: HTMLDivElement | undefined;
     createEffect(
         on(keyboardRowRequest, (request) => {
@@ -53,16 +54,7 @@ export function KeyboardSection(): JSX.Element {
             queueMicrotask(() => {
                 if (group) body?.querySelector<HTMLElement>(`[data-group="${CSS.escape(group)}"] [aria-expanded="false"]`)?.click();
                 const line = body?.querySelector<HTMLElement>(`[data-command="${CSS.escape(request.command!)}"]`);
-                if (!line) return;
-                line.scrollIntoView({ block: "center" });
-                line.focus();
-                // A pane that has just been shown or opened puts the caret in its first field when it takes focus, which
-                // can come after this: where that field is the search box, the row gets the caret back.
-                afterTwoFrames(() => {
-                    if (line.isConnected && search && document.activeElement === search) line.focus();
-                });
-                line.classList.add("setting-row--search-highlight");
-                setTimeout(() => line.classList.remove("setting-row--search-highlight"), DURATION_LINGER_MS);
+                if (line) markPlace(line, { focus: true });
             });
         })
     );

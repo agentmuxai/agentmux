@@ -125,18 +125,26 @@ jobs:
           # shared-identity PRs must carry (SPEC_PR_TITLE_AGENT_HOST_PREFIX_2026_08_22.md);
           # squash merges keep it in the subject. Without it v0.56.10-v0.56.12
           # were skipped. Must stay in sync with the release-commit pattern
-          # of the private release monitor.
-          match=$(git log HEAD --format='%H%x09%s' | grep -m1 -E $'\t([^:]+@[^:[:space:]]+: )?chore: release v[0-9]+\\.[0-9]+\\.[0-9]+' || true)
+          # of the release gate (scripts/release-gate.mjs) and scripts/guard-stable-build.sh,
+          # which accept the same two forms.
+          #
+          # Two title forms count: "chore: release vX.Y.Z" and the bump form
+          # "release vX.Y.Z (patch|minor|major)" (a release PR whose title
+          # lacked "chore:" was skipped once). A subject that merely mentions
+          # a release does not match: the version must follow "release v"
+          # directly, with the bump word in brackets for the second form, which
+          # ends there or at an optional " (#N)" (a squash merge adds it).
+          match=$(git log HEAD --format='%H%x09%s' | grep -m1 -E $'\t([^:]+@[^:[:space:]]+: )?(chore: release v[0-9]+\\.[0-9]+\\.[0-9]+|release v[0-9]+\\.[0-9]+\\.[0-9]+ \\((patch|minor|major)\\)( \\(#[0-9]+\\))?$)' || true)
           if [ -z "$match" ]; then
-            echo "No \`chore: release\` commit found on main at all — nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "No release commit (\`chore: release vX.Y.Z\` or \`release vX.Y.Z (patch|minor|major)\`) found on main at all — nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
 
           sha="${match%%$'\t'*}"
           subject="${match#*$'\t'}"
-          # Take the version after "chore: release", not the first vX.Y.Z
+          # Take the version after "release v" (either form), not the first vX.Y.Z
           # anywhere — the subject may now start with an agent prefix.
-          version=$(grep -oE 'chore: release v[0-9]+\.[0-9]+\.[0-9]+' <<<"$subject" | head -n1 | sed 's/^chore: release //' || true)
+          version=$(grep -oE 'release v[0-9]+\.[0-9]+\.[0-9]+' <<<"$subject" | head -n1 | sed 's/^release //' || true)
 
           if [ -z "$version" ]; then
             echo "Found a release commit but couldn't parse a version out of its subject: \`$subject\`" | tee -a "$GITHUB_STEP_SUMMARY"

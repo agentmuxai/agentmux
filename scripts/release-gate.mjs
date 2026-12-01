@@ -16,7 +16,7 @@
 // cannot set. The checks, all of which must hold:
 //   1. the run is for a tag named vMAJOR.MINOR.PATCH;
 //   2. the commit is on main (the compare API says identical or behind);
-//   3. its subject is `chore: release vX.Y.Z`, optionally preceded by the
+//   3. its subject is `chore: release vX.Y.Z` (or the bump form `release vX.Y.Z (patch|minor|major)`), optionally preceded by the
 //      agent's PR-title prefix (`AgentY@narko: `) and followed by ` (#123)`
 //      (a squash merge adds the pull request number);
 //   4. it changes nothing but what a release changes: the five version files
@@ -102,9 +102,9 @@ export function evaluateGate({ refType, refName, sha, commit, versions, pushRun,
             reasons.push(`the commit is not on main (compare main...sha says '${commit.status}')`);
         }
         if (version) {
-            const subject = new RegExp(`^(?:[\\w.-]+@[\\w.-]+: )?chore: release v${escapeRegex(version)}(?: \\(#\\d+\\))?$`);
+            const subject = new RegExp(`^(?:[\\w.-]+@[\\w.-]+: )?(?:chore: release v${escapeRegex(version)}|release v${escapeRegex(version)} \\((?:patch|minor|major)\\))(?: \\(#\\d+\\))?$`);
             if (!subject.test(commit.subject ?? "")) {
-                reasons.push(`the subject '${String(commit.subject).slice(0, 80)}' is not 'chore: release v${version}' (optionally with an '<agent>@<host>: ' prefix and a ' (#<number>)' suffix)`);
+                reasons.push(`the subject '${String(commit.subject).slice(0, 80)}' is not 'chore: release v${version}' or 'release v${version} (patch|minor|major)' (optionally with an '<agent>@<host>: ' prefix and a ' (#<number>)' suffix)`);
             }
         }
         const modified = new Set();

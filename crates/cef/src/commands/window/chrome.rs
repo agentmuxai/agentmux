@@ -339,6 +339,25 @@ pub fn is_window_maximized(state: &Arc<AppState>, args: &serde_json::Value) -> R
     Ok(serde_json::json!({ "maximized": maximized }))
 }
 
+/// A tab- or window-level modal opened or closed in a window: tacked ("Always on top") floaters step down under that
+/// window while one is open, so the person's modal is never under a floater. Args: `{ "label": "<window>", "open": bool }`.
+/// Windows only (the tack is); a no-op elsewhere.
+pub fn set_modal_open(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let label = args
+        .get("label")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "set_modal_open: label is required".to_string())?;
+    let open = args
+        .get("open")
+        .and_then(|v| v.as_bool())
+        .ok_or_else(|| "set_modal_open: open (bool) is required".to_string())?;
+    #[cfg(target_os = "windows")]
+    crate::floating_pane::set_window_modal_open(label, open);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (label, open);
+    Ok(serde_json::Value::Null)
+}
+
 /// "Always on top" for a floating pane — the header tack
 /// (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §5). Args:
 /// `{ "label": "floating-…", "on": bool, "block_id"?: string }`.

@@ -105,7 +105,7 @@ pub enum SrvCommand {
         #[arg(long, conflicts_with_all = ["dry_run", "list", "verify"])]
         prepare: bool,
     },
-    /// Sign a browser in to a headless srv that serves its own UI (`--frontend-dir`): mint a one-time
+    /// Open a browser at a headless srv that serves its own UI (`--frontend-dir`): mint a one-time
     /// code, open the browser at it, show the check phrase and ask whether it is the page you opened.
     /// Run by the same user, in a terminal. SPEC_HEADLESS_SERVER_PACKAGE_AND_LOCAL_WEB_UI §3.
     Open {
@@ -116,7 +116,7 @@ pub enum SrvCommand {
         /// The server's key file (default: `srv-auth-key` in its data folder).
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
-        /// Print the sign-in line for your own browser instead of opening one.
+        /// Print the one-time line for your own browser instead of opening one.
         #[arg(long)]
         print: bool,
         /// The address the browser reaches the server on, when it is not `http://127.0.0.1:<port>`
@@ -124,7 +124,7 @@ pub enum SrvCommand {
         #[arg(long)]
         origin: Option<String>,
     },
-    /// End every browser's sign-in to a headless srv that serves its own UI. Proves the key to the
+    /// Disconnect every browser from a headless srv that serves its own UI. Proves the key to the
     /// server the way `open` does, and sends nothing but that proof. Run by the same user.
     Logout {
         /// The server's web port (`--web-port`). By default read from the file the server writes
@@ -135,7 +135,7 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
     },
-    /// Print how many browsers are signed in to a headless srv that serves its own UI: one number. Proves the
+    /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
     /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.
     Sessions {
         /// The server's web port (`--web-port`). By default read from the file the server writes

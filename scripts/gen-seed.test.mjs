@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // agent-seed.json is what srv seeds; gen-seed.js is how it is meant to be
-// edited. They drifted once (Antigravity, Pi's description and a seed memory
+// edited. They drifted once (Pi's description and a seed memory
 // were added to the JSON only), so a regeneration would have dropped them.
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";

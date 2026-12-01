@@ -1,0 +1,154 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The Dreams record as the Memory pane reads it: `agent:memory:dreams_list` and `agent:memory:dream_get`
+//! (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9, build step 1).
+//!
+//! The record is the person's: both commands are taken from the AgentMux window only, because an opened dream holds
+//! quotes from the agent's sessions as evidence and the text of memory files.
+
+use serde::{Deserialize, Serialize};
+
+use crate::backend::storage::dreams::{Dream, DreamOp};
+
+/// `agent:memory:dreams_list`: newest first. `memory_kind` (`personal` or `global`) and `agent_id` narrow the list;
+/// `before_ms` and `before_id` are the last dream of the previous page (its `created_at_ms` and `id`), to continue it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamsListData {
+    #[serde(default)]
+    #[ts(optional)]
+    pub memory_kind: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub agent_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub before_ms: Option<i64>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub before_id: Option<String>,
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub limit: Option<u32>,
+}
+
+/// One dream, as the list and the opened dream show it. `read_set` and `caps_hit` are JSON the runner wrote.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamView {
+    pub id: String,
+    pub memory_kind: String,
+    pub agent_id: String,
+    pub trigger_kind: String,
+    pub state: String,
+    pub hold_reason: String,
+    pub error: String,
+    pub model: String,
+    pub account_id: String,
+    pub requested_by: String,
+    pub read_set: String,
+    pub caps_hit: String,
+    #[ts(type = "number")]
+    pub input_tokens: i64,
+    #[ts(type = "number")]
+    pub output_tokens: i64,
+    pub cost_usd: f64,
+    pub cost_known: bool,
+    #[ts(type = "number")]
+    pub created_at_ms: i64,
+    #[ts(type = "number | null")]
+    pub started_at_ms: Option<i64>,
+    #[ts(type = "number | null")]
+    pub ended_at_ms: Option<i64>,
+    #[ts(type = "number | null")]
+    pub decided_at_ms: Option<i64>,
+    pub decided_by: String,
+}
+
+impl From<Dream> for DreamView {
+    fn from(d: Dream) -> Self {
+        Self {
+            id: d.id,
+            memory_kind: d.memory_kind,
+            agent_id: d.agent_id,
+            trigger_kind: d.trigger_kind,
+            state: d.state,
+            hold_reason: d.hold_reason,
+            error: d.error,
+            model: d.model,
+            account_id: d.account_id,
+            requested_by: d.requested_by,
+            read_set: d.read_set,
+            caps_hit: d.caps_hit,
+            input_tokens: d.input_tokens,
+            output_tokens: d.output_tokens,
+            cost_usd: d.cost_usd,
+            cost_known: d.cost_known,
+            created_at_ms: d.created_at_ms,
+            started_at_ms: d.started_at_ms,
+            ended_at_ms: d.ended_at_ms,
+            decided_at_ms: d.decided_at_ms,
+            decided_by: d.decided_by,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamsListResult {
+    pub dreams: Vec<DreamView>,
+}
+
+/// `agent:memory:dream_get`: one dream with its proposed operations.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamGetData {
+    pub id: String,
+}
+
+/// One proposed operation of a dream: what it does to which file, with the text it started from and the text it
+/// proposes (the pane draws the diff). `evidence` and `flags` are JSON.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamOpView {
+    pub id: String,
+    #[ts(type = "number")]
+    pub seq: i64,
+    pub op: String,
+    pub filename: String,
+    pub merged_from: String,
+    pub base_hash: String,
+    pub base_text: String,
+    pub new_text: String,
+    pub reason: String,
+    pub evidence: String,
+    pub flags: String,
+    pub applied_version_id: String,
+}
+
+impl From<DreamOp> for DreamOpView {
+    fn from(o: DreamOp) -> Self {
+        Self {
+            id: o.id,
+            seq: o.seq,
+            op: o.op,
+            filename: o.filename,
+            merged_from: o.merged_from,
+            base_hash: o.base_hash,
+            base_text: o.base_text,
+            new_text: o.new_text,
+            reason: o.reason,
+            evidence: o.evidence,
+            flags: o.flags,
+            applied_version_id: o.applied_version_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamGetResult {
+    pub dream: DreamView,
+    pub ops: Vec<DreamOpView>,
+}

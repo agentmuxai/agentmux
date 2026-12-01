@@ -260,9 +260,7 @@ impl SubprocessController {
 
         let turn_done = self.spawn_lease_renewal(&claimed_lease);
 
-        let codex_home = (config.resume_strategy == "codex-exec")
-            .then(|| super::codex_context::codex_home(&config.env_vars))
-            .flatten();
+        let codex_home = CodexTurn::of(&config.resume_strategy, &config.env_vars);
         self.spawn_process_waiter(TurnWait {
             child,
             kill_rx,
@@ -723,7 +721,7 @@ impl TurnEnd {
         exit_signal: Option<i32>,
         readers: (tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>),
         frames: &TurnFrames,
-        codex_home: Option<std::path::PathBuf>,
+        codex_home: Option<CodexTurn>,
     ) -> Option<crate::agents::failure::AgentFailure> {
         let (stdout_reader_handle, stderr_reader_handle) = readers;
         let TurnFrames { stderr_tail, last_result_frame, last_inband_error } = frames;
@@ -763,24 +761,29 @@ impl TurnEnd {
         run_failure
     }
 
-    /// A Codex turn's context, read from its session file once it exits (`codex_context.rs`): `codex
-    /// exec` reports only the thread's totals.
-    async fn publish_codex_context(&self, codex_home: Option<std::path::PathBuf>) {
+    /// A Codex turn's context and the calls it made, read from its session file once it exits (`codex_context.rs`,
+    /// `codex_usage.rs`): `codex exec` reports only the thread's totals.
+    async fn publish_codex_context(&self, codex: Option<CodexTurn>) {
         let thread_id = self.inner.lock().unwrap().session_id.clone();
-        if let (Some(home), Some(thread_id), Some(broker)) = (codex_home, thread_id, self.broker.as_ref()) {
-            let read = tokio::task::spawn_blocking(move || super::codex_context::read(&home, &thread_id)).await;
-            if let Ok(Some(ctx)) = read {
-                crate::backend::context_reading::observe_codex(&self.block_id, ctx.tokens, ctx.window, ctx.model.clone());
-                let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-                crate::backend::blockcontroller::shell::handle_append_block_file(
-                    broker,
-                    &self.block_id,
-                    SUBPROCESS_OUTPUT_SUBJECT,
-                    format!("{}\n", super::codex_context::frame(&ctx)).as_bytes(),
-                    self.filestore.as_ref(),
-                    zone.as_deref(),
-                );
-            }
+        let (Some(CodexTurn { home, started_ms }), Some(thread_id)) = (codex, thread_id) else { return };
+        let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
+        let (home_for_calls, thread_for_calls) = (home.clone(), thread_id.clone());
+        let calls = tokio::task::spawn_blocking(move || super::codex_usage::read_new(&home_for_calls, &thread_for_calls, started_ms)).await;
+        if let (Ok(calls), Some(zone)) = (calls, zone.as_deref()) {
+            crate::backend::token_ledger::note_found(zone, &calls);
+        }
+        let Some(broker) = self.broker.as_ref() else { return };
+        let read = tokio::task::spawn_blocking(move || super::codex_context::read(&home, &thread_id)).await;
+        if let Ok(Some(ctx)) = read {
+            crate::backend::context_reading::observe_codex(&self.block_id, ctx.tokens, ctx.window, ctx.model.clone());
+            crate::backend::blockcontroller::shell::handle_append_block_file(
+                broker,
+                &self.block_id,
+                SUBPROCESS_OUTPUT_SUBJECT,
+                format!("{}\n", super::codex_context::frame(&ctx)).as_bytes(),
+                self.filestore.as_ref(),
+                zone.as_deref(),
+            );
         }
     }
 
@@ -916,6 +919,20 @@ impl TurnEnd {
 /// The most recent frame of one kind a turn's stdout reader retains for its process waiter.
 type FrameSlot = Arc<Mutex<Option<serde_json::Value>>>;
 
+/// A Codex turn's `CODEX_HOME` and when its process started.
+struct CodexTurn {
+    home: std::path::PathBuf,
+    started_ms: i64,
+}
+
+impl CodexTurn {
+    /// The turn about to be waited on, when it is a host Codex one.
+    fn of(resume_strategy: &str, env_vars: &std::collections::HashMap<String, String>) -> Option<Self> {
+        let home = (resume_strategy == "codex-exec").then(|| super::codex_context::codex_home(env_vars)).flatten()?;
+        Some(Self { home, started_ms: agentmux_common::time::now_ms() })
+    }
+}
+
 /// What a turn's process waiter takes over once the process is running.
 struct TurnWait {
     child: tokio::process::Child,
@@ -929,7 +946,7 @@ struct TurnWait {
     claimed_lease: Option<crate::registry::Lease>,
     /// A Codex turn's `CODEX_HOME`: its context is read from its session file once it exits
     /// (`codex_context.rs`), since `codex exec` reports only the thread's totals.
-    codex_home: Option<std::path::PathBuf>,
+    codex_home: Option<CodexTurn>,
 }
 
 /// Keep the frames a failure is classified from: the terminal `result` frame, and an in-band API error

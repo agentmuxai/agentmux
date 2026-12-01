@@ -122,6 +122,12 @@ describe("evaluateGate", () => {
         }
     });
 
+    it("passes the bump-form title a release PR may carry: release vX.Y.Z (patch|minor|major), with the prefix and PR number as for the chore form", () => {
+        for (const subject of [`AgentY@narko: release v${VERSION} (patch) (#8529)`, `release v${VERSION} (minor)`, `Maricon-3@charlie: release v${VERSION} (major) (#1)`]) {
+            expect(evaluateGate(withCommit({ subject })).ok, subject).toBe(true);
+        }
+    });
+
     it("refuses a subject that is not exactly the release's", () => {
         const bad = [
             "chore: release-anything",
@@ -131,6 +137,15 @@ describe("evaluateGate", () => {
             `chore: release v${VERSION.replace(/\./g, "x")}`, // dots are literal, not wildcards
             `feat: something (#5621)\n\nchore: release v${VERSION}`,
             `chore: release v${VERSION} (#)`,
+            `release v${VERSION}`, // the bump form needs its bump word
+            `release v${VERSION} (hotfix)`,
+            `release v${VERSION} (patch) extra`,
+            "release v0.60.4 (patch)",
+            `release v${VERSION}.1 (patch)`,
+            `docs: how release v${VERSION} (patch) is cut`,
+            `feat: something (#5621)
+
+release v${VERSION} (patch)`,
             `Chore: release v${VERSION}`,
             `AgentY narko: chore: release v${VERSION}`, // a prefix is <agent>@<host>: and nothing else
             `AgentY@narko:chore: release v${VERSION}`,

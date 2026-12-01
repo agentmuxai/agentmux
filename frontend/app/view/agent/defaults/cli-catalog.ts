@@ -86,28 +86,15 @@ const CLI_CATALOG: CliCatalogEntry[] = [
         displayName: "Gemini CLI",
         icon: "⚡",
         // Since 2026-06-18 Gemini CLI no longer serves personal Google
-        // accounts (free, AI Pro, Ultra); Antigravity replaced it for those.
+        // accounts (free, AI Pro, Ultra): it runs on an API key.
         blurb: "Google's coding agent, with a Gemini API key",
         billing: "Your Gemini key",
         primaryContextFile: "GEMINI.md",
         mcpSupport: "stdio+http",
         popoverMarkdown:
-            "Google's coding agent. Very large context window — it can look at a lot of code at once. Defaults to reading + planning before it writes anything, so it's a safer pick when you're still deciding what to change. Needs a Gemini API key (Google AI Studio gives a free one, with daily limits) or a company Gemini Code Assist licence: since June 2026 it no longer works with a personal Google account. For that, pick Antigravity.",
+            "Google's coding agent. Very large context window — it can look at a lot of code at once. Defaults to reading + planning before it writes anything, so it's a safer pick when you're still deciding what to change. Needs a Gemini API key (Google AI Studio gives a free one, with daily limits) or a Gemini Enterprise key; a company can also use a Gemini Code Assist licence. Since June 2026 it no longer works with a personal Google account sign-in.",
         hostSupported: true,
         // No container image built yet — host-only until agentmux/gemini ships.
-        containerSupported: false,
-    },
-    {
-        provider: "antigravity",
-        displayName: "Antigravity (AGY)",
-        icon: "⚛",
-        blurb: "Google's agentic coding CLI harness",
-        primaryContextFile: "AGENTS.md",
-        mcpSupport: "stdio+http",
-        popoverMarkdown:
-            "Google's agentic coding CLI harness, which replaced Gemini CLI for personal Google accounts in June 2026. Emphasizes high-throughput agentic task execution with native skill discovery and subagent support. Uses your Google account. AgentMux installs it for you.",
-        hostSupported: true,
-        // No container image built yet — host-only until agentmux/antigravity ships.
         containerSupported: false,
     },
     {

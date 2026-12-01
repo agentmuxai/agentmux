@@ -16,6 +16,11 @@ mod listener_itest;
 mod tower_peers_tests;
 mod turn_itest;
 pub(crate) mod two_srv;
+mod two_srv_attachment_tests;
+mod two_srv_canary_tests;
+mod two_srv_computer_tests;
+mod two_srv_history_tests;
+mod two_srv_signed_open_tests;
 mod two_srv_tests;
 
 /// A token for the agent whose slug is `name`, creating its row on first use:
@@ -77,6 +82,7 @@ pub(crate) fn test_state() -> AppState {
         app_path: String::new(),
         mstore: mstore.clone(),
         shared_store: None,
+        move_staging: None,
         id_store: mstore.clone(),
         // Aliased to `mstore` on purpose — a lot of existing setup code seeds
         // through one store and reads through another. See the

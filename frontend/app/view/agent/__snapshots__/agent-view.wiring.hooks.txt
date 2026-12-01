@@ -45,3 +45,4 @@ useInSessionSearch({blockId,document,jumpTo,onClose,onNoMatch,restoring,topNodeI
 useAgentKeyboard({blockId,onCycleView,onFollowDefaultView,onStepSearch,onToggleSearch,searchOpen})
 useAgentDropAttach({blockId,rootRef})
 usePtyWidth({blockId,elementRef,log})
+useAgentWatermark({agentName,block,renderDormant})

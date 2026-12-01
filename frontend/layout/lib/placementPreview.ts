@@ -187,6 +187,17 @@ export function clearPlacement(model: LayoutModel, reset = false): void {
     model.treeReducer({ type: LayoutTreeActionType.ClearPendingAction });
 }
 
+/**
+ * The pointer is over a pane's body but off every spot of its guide: no drop is shown (the ghost and the armed drop go),
+ * and the guide stays, so the pointer can find a spot. `clearPlacement` would take the guide down with the drop.
+ */
+export function clearPlacementKeepGuide(model: LayoutModel): void {
+    resetDropIntent(model);
+    cancelLeave(model);
+    if (dropHeldIn(model)) return;
+    model.treeReducer({ type: LayoutTreeActionType.ClearPendingAction });
+}
+
 /** How long a landing zone the pointer has left takes to go, while the drag is still on, ms (tilelayout.scss `.exiting`). */
 export const ZONE_EXIT_MS = 150;
 

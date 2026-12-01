@@ -22,9 +22,12 @@ pub(crate) enum ServiceCmd {
     /// Install AgentMux Headless as a Windows service: it starts when the computer does, before anyone signs in, and keeps
     /// running after you sign out. Windows asks you to allow it (an administrator step).
     Install(InstallArgs),
+    /// Put the version of this program in the installed service, keeping its port and its data. Run it from the new install (the
+    /// install script says when). Windows asks you to allow it (an administrator step).
+    Update(InstallArgs),
     /// Stop the service and remove it. Its program folder and data stay; `--purge` deletes the data too.
     Uninstall {
-        /// Also delete the service's data folder: its agents' data, keys and the browsers' sign-ins.
+        /// Also delete the service's data folder: its agents' data, keys and the access it gave your browsers.
         #[arg(long)]
         purge: bool,
         /// Do not ask before `--purge` deletes.
@@ -145,7 +148,7 @@ pub(crate) fn service_target(channel: &str) -> Option<(std::path::PathBuf, u16, 
         return None;
     }
     let layout = plan::layout(&win::known_folder(Known::ProgramFiles).ok()?, &win::known_folder(Known::ProgramData).ok()?, channel, "0");
-    let version = std::fs::canonicalize(&layout.current).ok()?.file_name()?.to_string_lossy().into_owned();
+    let version = super::winsvc_report::installed_version(channel)?;
     let key = plan::key_file(&layout.data_root, channel, &version);
     let port = std::fs::read_to_string(plan::port_file(&key)).ok()?.trim().parse::<u16>().ok()?;
     Some((layout.current.join("bin").join("agentmux-srv.exe"), port, key))
@@ -160,11 +163,34 @@ pub(crate) fn service_target(_channel: &str) -> Option<(std::path::PathBuf, u16,
 #[cfg(windows)]
 pub(crate) fn installed_note(channel: &str) -> Option<String> {
     let name = super::winservice::service_name(channel);
-    super::winsvc_win::exists(&name).then(|| format!("AgentMux is not running as you (channel {channel}), but the Windows service {name} is installed: `agentmux service status` says how it is, `agentmux open` signs a browser in to it."))
+    super::winsvc_win::exists(&name).then(|| format!("AgentMux is not running as you (channel {channel}), but the Windows service {name} is installed: `agentmux service status` says how it is, `agentmux open` opens a browser at it."))
 }
 
 #[cfg(not(windows))]
 pub(crate) fn installed_note(_channel: &str) -> Option<String> {
+    None
+}
+
+/// The Windows service of the channel, as `doctor` judges it; `None` when there is none (and on every system but Windows).
+#[cfg(windows)]
+pub(crate) fn doctor_facts(channel: &str) -> Option<super::doctor::WindowsService> {
+    super::winsvc_report::doctor_facts(channel)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn doctor_facts(_channel: &str) -> Option<super::doctor::WindowsService> {
+    None
+}
+
+/// What `agentmux uninstall` refuses with while a Windows service of the channel is installed.
+#[cfg(windows)]
+pub(crate) fn uninstall_refusal(channel: &str) -> Option<String> {
+    let name = super::winservice::service_name(channel);
+    super::winsvc_win::exists(&name).then(|| plan::uninstall_refusal(&name))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn uninstall_refusal(_channel: &str) -> Option<String> {
     None
 }
 
@@ -180,6 +206,7 @@ pub(crate) fn manage(command: ServiceCmd, channel: &str) -> i32 {
     }
     match command {
         ServiceCmd::Install(a) => front::install(channel, &a),
+        ServiceCmd::Update(a) => front::update(channel, &a),
         ServiceCmd::Uninstall { purge, yes } => front::uninstall(channel, purge, yes),
         ServiceCmd::Start => front::relay_installed(channel, Action::Start, false),
         ServiceCmd::Stop => front::relay_installed(channel, Action::Stop, false),
@@ -236,6 +263,26 @@ mod front {
         code
     }
 
+    /// `service update`: `install` for a service that is there, with the port it was given kept, and nothing done for a service
+    /// that already runs this version.
+    pub fn update(channel: &str, a: &InstallArgs) -> i32 {
+        let name = winservice::service_name(channel);
+        let Some(command) = win::open(&name, ServiceAccess::QUERY_CONFIG).ok().and_then(|s| s.query_config().ok()).map(|c| c.executable_path.to_string_lossy().into_owned()) else {
+            println!("The service {name} is not installed. `agentmux service install` installs it.");
+            return 1;
+        };
+        match plan::update_verdict(super::super::winsvc_report::installed_version(channel).as_deref(), crate::VERSION) {
+            Ok(None) => {}
+            Ok(Some(said)) => {
+                println!("{said}");
+                return 0;
+            }
+            Err(refusal) => return crate::fail(&refusal),
+        }
+        let port = a.port.or_else(|| plan::port_of_command(&command));
+        install(channel, &InstallArgs { allow_domain_joined: a.allow_domain_joined, port })
+    }
+
     pub fn uninstall(channel: &str, purge: bool, yes: bool) -> i32 {
         if !win::exists(&winservice::service_name(channel)) {
             println!("The service {} is not installed.", winservice::service_name(channel));
@@ -258,7 +305,7 @@ mod front {
             eprintln!("agentmux: --purge deletes {}: give --yes to do it without being asked", data.display());
             return false;
         }
-        println!("This deletes {}: the service's agents' data, its keys and its browsers' sign-ins. It cannot be undone.", data.display());
+        println!("This deletes {}: the service's agents' data, its keys and the access it gave your browsers. It cannot be undone.", data.display());
         print!("Delete it? [y/N] ");
         let _ = std::io::Write::flush(&mut std::io::stdout());
         let mut answer = String::new();
@@ -355,13 +402,15 @@ mod tests {
     }
 
     #[test]
-    fn the_five_commands_and_the_two_hidden_ones_parse() {
+    fn the_six_commands_and_the_two_hidden_ones_parse() {
         assert!(matches!(parse(&["service", "install"]), ServiceCmd::Install(InstallArgs { allow_domain_joined: false, port: None })));
         assert!(matches!(parse(&["service", "install", "--allow-domain-joined"]), ServiceCmd::Install(InstallArgs { allow_domain_joined: true, port: None })));
         assert!(matches!(parse(&["service", "install", "--port", "7500"]), ServiceCmd::Install(InstallArgs { port: Some(7500), .. })));
         assert!(Probe::try_parse_from(["agentmux", "service", "install", "--port", "80"]).is_err(), "a port below 1024 is refused");
         assert!(matches!(parse(&["service", "uninstall"]), ServiceCmd::Uninstall { purge: false, yes: false }));
         assert!(matches!(parse(&["service", "uninstall", "--purge", "--yes"]), ServiceCmd::Uninstall { purge: true, yes: true }));
+        assert!(matches!(parse(&["service", "update"]), ServiceCmd::Update(InstallArgs { allow_domain_joined: false, port: None })));
+        assert!(matches!(parse(&["service", "update", "--port", "7500", "--allow-domain-joined"]), ServiceCmd::Update(InstallArgs { allow_domain_joined: true, port: Some(7500) })));
         assert!(matches!(parse(&["service", "start"]), ServiceCmd::Start));
         assert!(matches!(parse(&["service", "stop"]), ServiceCmd::Stop));
         assert!(matches!(parse(&["service", "status", "--json"]), ServiceCmd::Status { json: true }));

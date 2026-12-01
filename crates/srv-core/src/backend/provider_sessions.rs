@@ -8,7 +8,9 @@
 //! - the agent has moved on to another session (a fresh start, or an id that could not be resumed): it is no longer
 //!   the newest session the agent's segments name; or
 //! - it is the agent's newest session, no process holds it, and nothing has written to it for the idle limit
-//!   (`agent:rawsessionidledays`, 7 days, at most 30).
+//!   (`agent:rawsessionidledays`, 7 days, at most 30); or
+//! - the agent was deleted (provably: its definition is retired and no longer active), which ends its newest session
+//!   at once.
 //!
 //! A stop, a restart and a quit do not end a session: the agent resumes it. Only sessions AgentMux started are ever
 //! looked at (the ids in its own segment log), only inside folders AgentMux owns (never a person's own CLI home), and
@@ -24,9 +26,10 @@ use std::sync::Arc;
 
 use crate::backend::attachments::store::{text_cache_ids, Store};
 use crate::backend::continuity_segments::{self as segs, Segment};
+use crate::backend::history::record::AgentRecords;
 use crate::registry::LeaseStore;
 use crate::backend::storage::filestore::FileStore;
-use crate::backend::transcript::provider_end::{end_session, newest_modified_ms, FsZone, Hold, SessionFiles, Zone};
+use crate::backend::transcript::provider_end::{end_session, measure, newest_modified_ms, prove_session, FsZone, Hold, SessionFiles, Zone};
 
 /// The sweep's switch: off until the migration turns it on.
 pub const KEY_SWEEP: &str = "history:sessionfilesweep";
@@ -59,12 +62,21 @@ pub struct Roots {
     pub agentmux_home: Option<PathBuf>,
     /// The attachment store, whose extracted-text cache goes with the session that was told of it.
     pub attachments: Option<PathBuf>,
+    /// The shared definition folder, which says an agent was deleted (its record moved to `retired/`).
+    pub definitions: Option<PathBuf>,
 }
 
 impl Roots {
     pub fn from_env() -> Self {
         let shared = std::env::var_os("AGENTMUX_SHARED_DIR").map(PathBuf::from).or_else(|| crate::srv_info::agentmux_root().map(|r| r.join("shared")));
-        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")) }
+        Self { shared, agentmux_home: crate::srv_info::agentmux_root(), attachments: Some(crate::backend::base::get_mux_data_dir().join("attachments")), definitions: crate::registry::resolve_shared_definitions_dir() }
+    }
+
+    /// Whether the agent's definition is provably deleted: gone from the active definitions and present among the
+    /// retired ones. A folder that cannot be read, or an agent that was never recorded there, is not deleted.
+    pub fn agent_deleted(&self, definition_id: &str) -> bool {
+        let Some(dir) = self.definitions.as_ref().filter(|d| d.is_dir()) else { return false };
+        crate::registry::DefinitionStore::open(dir.clone()).is_ok_and(|defs| !defs.exists(definition_id) && defs.exists_anywhere(definition_id))
     }
 
     /// Whether `config_dir` is a provider home AgentMux made: under the shared `providers` or `identities`, or a
@@ -174,6 +186,10 @@ pub enum Reason {
     Replaced,
     /// The newest session went unwritten for the idle limit.
     Idle,
+    /// The agent was deleted.
+    Deleted,
+    /// No segment log names the session; the store says whose it is ([`orphans`]).
+    Orphan,
 }
 
 /// An ended session whose files are there.
@@ -204,6 +220,7 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
     // anything and looks at again under the removal. An unclosed segment counts from the time it started.
     let last_seen = segments.last().map_or(0, |s| s.ended_at_ms.unwrap_or(s.start.started_at_ms));
     let mut seen = HashSet::new();
+    let mut deleted: HashMap<String, bool> = HashMap::new();
     let mut out = Vec::new();
     for s in segments.iter().filter(|s| s.start.provider == "claude") {
         let (Some(sid), Some(config)) = (s.start.provider_session_id.as_deref(), s.start.config_dir.as_deref()) else { continue };
@@ -219,6 +236,8 @@ pub fn ended_sessions(uid: &str, segments: &[Segment], roots: &Roots, policy: &P
         }
         let reason = if sid != newest {
             Reason::Replaced
+        } else if *deleted.entry(def.clone()).or_insert_with(|| roots.agent_deleted(&def)) {
+            Reason::Deleted
         } else if now_ms - written.max(last_seen) >= i64::from(policy.idle_days) * DAY_MS {
             Reason::Idle
         } else {
@@ -245,6 +264,26 @@ pub struct Report {
     /// Left for later: the agent is running or starting.
     pub skipped: usize,
     pub failed: usize,
+    /// Session files no segment log names.
+    pub orphans: usize,
+    /// Of those, the ones the store holds no line of: left as they are.
+    pub unattributed: usize,
+    /// Of those, the ones several agents' zones hold: left as they are.
+    pub ambiguous: usize,
+}
+
+impl Report {
+    fn absorb(&mut self, other: Report) {
+        self.ended += other.ended;
+        self.removed_files += other.removed_files;
+        self.imported_records += other.imported_records;
+        self.imported_files += other.imported_files;
+        self.skipped += other.skipped;
+        self.failed += other.failed;
+        self.orphans += other.orphans;
+        self.unattributed += other.unattributed;
+        self.ambiguous += other.ambiguous;
+    }
 }
 
 /// The zones that may hold an agent's conversation, oldest first: its archives, then its current one.
@@ -268,7 +307,9 @@ fn provider_zone(uid: &str) -> Option<String> {
 
 /// End the sessions of one agent. Every failure is counted and logged and removes nothing.
 fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms: i64, admit: &Admission, report: &mut Report, text_caches: &mut Vec<String>) {
-    let Some(write_zone) = provider_zone(uid) else { return };
+    if provider_zone(uid).is_none() {
+        return;
+    }
     let ended = ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms);
     report.ended += ended.len();
     // An agent that is running holds its lease: look before the proof, which is the long part.
@@ -278,37 +319,44 @@ fn sweep_agent(fs: &FileStore, uid: &str, roots: &Roots, policy: &Policy, now_ms
         return;
     }
     for e in ended {
-        let Some(files) = SessionFiles::at(&e.project_dir, &e.sid) else { continue };
-        let zone_names = conversation_zones(fs, &e.definition_id);
-        let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
-        let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
-        // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
-        // resume this session now, and look again under it that the session is still ended.
-        let mut admit_removal = || -> Result<Box<dyn Hold>, String> {
-            let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
-            if !ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms).iter().any(|x| x.sid == e.sid) {
-                return Err("the session is in use again".to_string());
-            }
-            Ok(Box::new(held))
-        };
-        // The session's own file says which text versions its agent was told of; read before it is removed.
-        let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
-        match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
-            Ok(o) => {
-                text_caches.extend(told);
-                report.removed_files += o.removed_files;
-                report.imported_records += o.imported_records;
-                report.imported_files += o.imported_files;
-                tracing::info!(agent = %uid, session = %e.sid, reason = ?e.reason, files = o.files, records = o.records, matched = o.matched, imported_records = o.imported_records, imported_files = o.imported_files, "provider session ended");
-            }
-            Err(err) if err == RUNNING => {
-                report.skipped += 1;
-                tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
-            }
-            Err(err) => {
-                report.failed += 1;
-                tracing::warn!(agent = %uid, session = %e.sid, error = %err, "provider session not removed");
-            }
+        let still_ended = || ended_sessions(uid, &segs::segments(fs, uid), roots, policy, now_ms).iter().any(|x| x.sid == e.sid);
+        end_one(fs, uid, &e, roots, admit, &still_ended, report, text_caches);
+    }
+}
+
+/// Prove, import and remove one ended session. `still_ended` is asked again under the agent's lease, just before
+/// any file is touched.
+fn end_one(fs: &FileStore, uid: &str, e: &Ended, roots: &Roots, admit: &Admission, still_ended: &dyn Fn() -> bool, report: &mut Report, text_caches: &mut Vec<String>) {
+    let (Some(write_zone), Some(files)) = (provider_zone(uid), SessionFiles::at(&e.project_dir, &e.sid)) else { return };
+    let zone_names = conversation_zones(fs, &e.definition_id);
+    let read: Vec<FsZone> = zone_names.iter().map(|z| FsZone { fs, zone: z }).collect();
+    let read: Vec<&dyn Zone> = read.iter().map(|z| z as &dyn Zone).collect();
+    // After the proof and the import, and before any file is touched: hold the agent's lease, so it cannot
+    // resume this session now, and look again under it that the session is still ended.
+    let mut admit_removal = || -> Result<Box<dyn Hold>, String> {
+        let held = admit.hold(uid).ok_or_else(|| RUNNING.to_string())?;
+        if !still_ended() {
+            return Err("the session is in use again".to_string());
+        }
+        Ok(Box::new(held))
+    };
+    // The session's own file says which text versions its agent was told of; read before it is removed.
+    let told = roots.attachments.as_ref().map(|_| text_caches_told(&files)).unwrap_or_default();
+    match end_session(&files, &read, &FsZone { fs, zone: &write_zone }, &mut admit_removal, &mut |_, _| {}) {
+        Ok(o) => {
+            text_caches.extend(told);
+            report.removed_files += o.removed_files;
+            report.imported_records += o.imported_records;
+            report.imported_files += o.imported_files;
+            tracing::info!(agent = %uid, session = %e.sid, reason = ?e.reason, files = o.files, records = o.records, matched = o.matched, imported_records = o.imported_records, imported_files = o.imported_files, "provider session ended");
+        }
+        Err(err) if err == RUNNING => {
+            report.skipped += 1;
+            tracing::debug!(agent = %uid, session = %e.sid, "provider session sweep: the agent started meanwhile");
+        }
+        Err(err) => {
+            report.failed += 1;
+            tracing::warn!(agent = %uid, session = %e.sid, error = %err, "provider session not removed");
         }
     }
 }
@@ -389,8 +437,86 @@ fn remove_unreferenced_text_caches(fs: &FileStore, roots: &Roots, mut ended: Vec
 /// zone live (the per-channel store holds none of them). `None` when there is no global store: nothing is swept then.
 pub fn sweep_global(roots: &Roots, policy: &Policy, now_ms: i64, registry: Option<Arc<crate::registry::Registry>>) -> Option<Report> {
     let global = crate::backend::agent_session::global_transcript_store()?;
-    Some(sweep(global, roots, policy, now_ms, &Admission::new(registry)?))
+    let admit = Admission::new(registry)?;
+    let mut report = sweep(global, roots, policy, now_ms, &admit);
+    report.absorb(orphans::sweep_orphans(global, roots, policy, now_ms, &admit, global_records()));
+    Some(report)
 }
+
+/// The agents' records in the global store, read incrementally, so an hourly pass reads only what was appended.
+fn global_records() -> &'static AgentRecords {
+    static RECORDS: std::sync::OnceLock<AgentRecords> = std::sync::OnceLock::new();
+    RECORDS.get_or_init(AgentRecords::global)
+}
+
+/// The switch of the report-only pass: off unless set, and it never removes anything.
+pub const KEY_REPORT: &str = "history:sessionfilereport";
+
+/// Whether the report-only pass is asked for.
+pub fn report_enabled(extra: &HashMap<String, serde_json::Value>) -> bool {
+    extra.get(KEY_REPORT).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+/// What the report-only pass found, by why: how many session files and how many bytes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ReportTotals {
+    pub sessions: usize,
+    pub bytes: u64,
+    pub by_why: std::collections::BTreeMap<&'static str, (usize, u64)>,
+}
+
+impl ReportTotals {
+    fn of(lines: &[orphans::Line]) -> Self {
+        let mut t = Self::default();
+        for l in lines {
+            t.sessions += 1;
+            t.bytes += l.bytes;
+            let e = t.by_why.entry(l.why).or_default();
+            e.0 += 1;
+            e.1 += l.bytes;
+        }
+        t
+    }
+
+    /// Removable with nothing lost: every record is in the store, or an end would import what the store lacks first.
+    pub fn removable_bytes(&self) -> u64 {
+        [orphans::WHY_MATCHED, orphans::WHY_NEEDS_IMPORT].iter().filter_map(|k| self.by_why.get(k)).map(|v| v.1).sum()
+    }
+}
+
+/// The report as a table, one session per line: session, project folder, files, bytes, idle days, why, records,
+/// matched, unmatched. Names and counts only: no conversation text.
+fn report_table(lines: &[orphans::Line]) -> String {
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let mut out = String::from("session\tproject\tfiles\tbytes\tidle_days\twhy\trecords\tmatched\tunmatched\n");
+    for l in lines {
+        out.push_str(&format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n", clean(&l.sid), clean(&l.project), l.files, l.bytes, l.idle_days, l.why, l.records, l.matched, l.unmatched));
+    }
+    out
+}
+
+/// The report-only pass over the global store: for every provider session file no segment log names, the sweep's own
+/// owner test and proof, and the result written beside the store (`provider-session-report.tsv`, replaced each time)
+/// with its totals returned. It removes, imports and locks nothing, and runs only when asked for.
+pub fn report_global(roots: &Roots, idle_days: u32, now_ms: i64) -> Option<Result<ReportTotals, &'static str>> {
+    let global = crate::backend::agent_session::global_transcript_store()?;
+    Some(report_to(global, roots, idle_days, now_ms, global_records(), global.path().and_then(|p| p.parent().map(Path::to_path_buf)).as_deref()))
+}
+
+fn report_to(fs: &FileStore, roots: &Roots, idle_days: u32, now_ms: i64, records: &AgentRecords, dir: Option<&Path>) -> Result<ReportTotals, &'static str> {
+    let mut lines = orphans::report_orphans(fs, roots, idle_days, now_ms, records)?;
+    lines.sort_by(|a, b| (b.bytes, &a.sid).cmp(&(a.bytes, &b.sid)));
+    if let Some(dir) = dir {
+        let (tmp, dest) = (dir.join("provider-session-report.tsv.tmp"), dir.join("provider-session-report.tsv"));
+        if std::fs::write(&tmp, report_table(&lines)).and_then(|()| std::fs::rename(&tmp, &dest)).is_err() {
+            tracing::warn!("provider session report: the table could not be written beside the store");
+        }
+    }
+    Ok(ReportTotals::of(&lines))
+}
+
+#[path = "provider_orphans.rs"]
+mod orphans;
 
 #[cfg(test)]
 #[path = "provider_sessions_tests.rs"]

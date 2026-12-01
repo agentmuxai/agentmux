@@ -102,7 +102,7 @@ fn started_by_login_task() -> bool {
 /// Was this process started by a login entry? Every artifact passes
 /// `--background`, and nothing else does.
 pub fn login_start() -> bool {
-    background_requested(&std::env::args().collect::<Vec<_>>())
+    background_requested(&crate::launch_link::own_args())
 }
 
 /// A launcher that finds AgentMux already running forwards `open_new_window`

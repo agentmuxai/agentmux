@@ -986,6 +986,9 @@ pub const COMMAND_NATIVE_MEMORY_CLAIMS: &str = "agent:memory:claims";
 /// adoption list, or release a claimed folder. From the AgentMux window only.
 pub const COMMAND_NATIVE_MEMORY_ADOPT: &str = "agent:memory:adopt";
 pub const COMMAND_NATIVE_MEMORY_RELEASE: &str = "agent:memory:release";
+/// The Dreams record, read by the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Window only.
+pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
+pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
 
 // ---- Client type constants ----
 

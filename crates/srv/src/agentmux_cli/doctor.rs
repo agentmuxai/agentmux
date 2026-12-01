@@ -63,6 +63,43 @@ pub struct Facts {
     /// The service: whether its file exists, and whether it names this command's program.
     pub service_installed: bool,
     pub service_names_exe: Option<bool>,
+    /// The Windows service of this channel, when one is installed (`agentmux service install`; `None` elsewhere).
+    pub windows_service: Option<WindowsService>,
+}
+
+/// What `doctor` asks a Windows service about itself (spec E: its state, its account, the program path and the last start).
+#[derive(Debug, Clone)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct WindowsService {
+    pub name: String,
+    /// The service manager's word: running, stopped, start pending and so on.
+    pub state: String,
+    pub account: String,
+    /// The account the install gives it (`NT SERVICE\<name>`).
+    pub expected_account: String,
+    /// What the service manager runs.
+    pub program: String,
+    /// The version in its program folder, when that can be read.
+    pub version: Option<String>,
+    /// When the server last started (it writes a new key file at every start), as a date and time.
+    pub last_start: Option<String>,
+}
+
+/// The check for an installed Windows service: running, as its own account, and the version this install is.
+fn windows_service_check(w: &WindowsService, installed_version: &str) -> Check {
+    let version = w.version.as_deref().unwrap_or("unknown");
+    let started = w.last_start.as_deref().map(|t| format!(", last start {t}")).unwrap_or_default();
+    let detail = format!("Windows service {} is {}, as {}, version {version}{started}; it runs {}", w.name, w.state, w.account, w.program);
+    if !w.account.eq_ignore_ascii_case(&w.expected_account) {
+        return check("windows service", Level::Warn, format!("{detail}. It should run as {}", w.expected_account), Some("`agentmux service install` puts it right"));
+    }
+    if w.state != "running" {
+        return check("windows service", Level::Warn, detail, Some("`agentmux service start`; its log is server.log in its data folder, and Event Viewer (Application, source AgentMux Headless) has its start and stop entries"));
+    }
+    match &w.version {
+        Some(v) if v != installed_version => check("windows service", Level::Warn, format!("{detail}. This install is {installed_version}"), Some("`agentmux service update` puts this version in the service")),
+        _ => check("windows service", Level::Ok, detail, None),
+    }
 }
 
 const MIB: u64 = 1024 * 1024;
@@ -163,12 +200,23 @@ pub fn evaluate(f: &Facts) -> Vec<Check> {
             out.push(check("version", Level::Warn, format!("running {}, installed {}", s.version, f.installed_version), Some("`agentmux restart` runs the installed version")));
         }
     }
-    out.push(match (f.service_installed, f.service_names_exe) {
+    if let Some(w) = &f.windows_service {
+        out.push(windows_service_check(w, f.installed_version));
+    }
+    // A computer whose Headless is a Windows service is not told to set up a login service as well.
+    if f.windows_service.is_none() || f.service_installed {
+        out.push(login_service_check(f));
+    }
+    out
+}
+
+/// The login service (a systemd unit, a launchd agent or the logon task), judged by its file.
+fn login_service_check(f: &Facts) -> Check {
+    match (f.service_installed, f.service_names_exe) {
         (false, _) => check("service", Level::Ok, "none: AgentMux Headless runs only when you start it", Some("`agentmux setup --service` starts it at every login")),
         (true, Some(false)) => check("service", Level::Warn, "the service runs a different install of this command", Some("`agentmux setup --service` points it at this one")),
         (true, _) => check("service", Level::Ok, "installed, and it runs this install", None),
-    });
-    out
+    }
 }
 
 /// The least Node.js any agent of the new-agent panel asks for: the lowest `minVersion` in
@@ -335,6 +383,7 @@ mod tests {
             blocked: None,
             service_installed: false,
             service_names_exe: None,
+            windows_service: None,
         }
     }
 
@@ -506,6 +555,60 @@ mod tests {
         assert_eq!(level_of(&evaluate(&facts), "service"), vec![Level::Warn]);
         let fine = Facts { service_installed: true, service_names_exe: Some(true), ..good() };
         assert_eq!(level_of(&evaluate(&fine), "service"), vec![Level::Ok]);
+    }
+
+    fn installed_service(state: &str, version: Option<&str>) -> WindowsService {
+        WindowsService {
+            name: "AgentMuxHeadless".into(),
+            state: state.into(),
+            account: r"NT SERVICE\AgentMuxHeadless".into(),
+            expected_account: r"NT SERVICE\AgentMuxHeadless".into(),
+            program: r"C:\Program Files\AgentMux\Headless\current\bin\agentmux.exe".into(),
+            version: version.map(str::to_string),
+            last_start: Some("2026-11-28 09:12".into()),
+        }
+    }
+
+    fn windows_check(w: WindowsService) -> Check {
+        let checks = evaluate(&Facts { windows_service: Some(w), ..good() });
+        checks.into_iter().find(|c| c.name == "windows service").expect("a check for the service")
+    }
+
+    #[test]
+    fn a_running_service_of_this_version_is_fine_and_says_its_state_account_program_and_last_start() {
+        let c = windows_check(installed_service("running", Some("0.60.26")));
+        assert_eq!(c.level, Level::Ok);
+        for part in ["AgentMuxHeadless is running", r"NT SERVICE\AgentMuxHeadless", "Program Files", "last start 2026-11-28 09:12", "0.60.26"] {
+            assert!(c.detail.contains(part), "{part} in {}", c.detail);
+        }
+        assert_eq!(c.fix, None);
+    }
+
+    #[test]
+    fn a_stopped_service_a_service_of_another_version_and_another_account_are_warnings_with_the_command_that_fixes_each() {
+        let stopped = windows_check(installed_service("stopped", Some("0.60.26")));
+        assert_eq!((stopped.level, stopped.fix.as_deref().is_some_and(|f| f.contains("agentmux service start") && f.contains("Event Viewer"))), (Level::Warn, true));
+        let older = windows_check(installed_service("running", Some("0.60.20")));
+        assert_eq!(older.level, Level::Warn);
+        assert!(older.detail.contains("This install is 0.60.26") && older.fix.as_deref().is_some_and(|f| f.contains("agentmux service update")), "{older:?}");
+        let mut other = installed_service("running", Some("0.60.26"));
+        other.account = "LocalSystem".into();
+        let other = windows_check(other);
+        assert_eq!(other.level, Level::Warn);
+        assert!(other.detail.contains(r"should run as NT SERVICE\AgentMuxHeadless"), "{}", other.detail);
+        // A version that cannot be read is not called old.
+        assert_eq!(windows_check(installed_service("running", None)).level, Level::Ok);
+    }
+
+    #[test]
+    fn a_computer_with_a_windows_service_is_not_told_to_set_up_a_login_service_too() {
+        let with = evaluate(&Facts { windows_service: Some(installed_service("running", Some("0.60.26"))), ..good() });
+        assert!(with.iter().all(|c| c.name != "service"), "{with:?}");
+        let without = evaluate(&good());
+        assert!(without.iter().any(|c| c.name == "service") && without.iter().all(|c| c.name != "windows service"));
+        // A login service that is installed as well is still judged.
+        let both = evaluate(&Facts { windows_service: Some(installed_service("running", Some("0.60.26"))), service_installed: true, service_names_exe: Some(false), ..good() });
+        assert_eq!(level_of(&both, "service"), vec![Level::Warn]);
     }
 
     #[test]

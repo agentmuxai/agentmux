@@ -19,9 +19,11 @@
 @use "../mixins.scss";
 
 .status-bar {
-    // One row at any width or zoom. When the left and right groups can't share it, the bar
-    // sheds its lowest-priority items (element/width-fit.ts sets `data-fit`; the tier rules are
-    // at the end of this block) instead of wrapping onto a second row.
+    // One row while the left and right groups can share it. When they can't, the bar goes onto rows
+    // (element/width-fit.ts sets `data-fit`, "rows" first) and wraps between its items, up to three rows; only
+    // a bar still too tall after that sheds its lowest-priority items (the tier rules are further down). The
+    // bar is latched: it stays on rows until the window's width or the chrome zoom changes, so a value whose
+    // length changes right at the border cannot flip it between one row and two.
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
@@ -75,6 +77,44 @@
         flex: 0 1 auto;
         min-height: 22px;
         margin-left: auto;
+    }
+
+    // Rows: any `data-fit` is the "rows" tier or a shed one after it. The groups wrap between their items (each
+    // item stays on one line, `white-space: nowrap` above and on `.status-bar-item`), the right group goes under
+    // the left when they can't share a row, and the bar's height is capped at three rows: more is `barOverrun`.
+    &[data-fit] {
+        flex-wrap: wrap;
+        max-height: calc(3 * 22px + 4px);
+
+        .status-bar-left,
+        .status-bar-right {
+            flex-wrap: wrap;
+        }
+
+        // The right group is always the second row, whether or not it would fit beside the left one: that a value
+        // changes length does not decide the row count again (the latch holds the tier; this holds the layout).
+        .status-bar-right {
+            flex-basis: 100%;
+            justify-content: flex-end;
+        }
+
+        .status-bar-center {
+            display: none;
+        }
+
+        // The system readouts are one item of many readouts: they flow with the other items and wrap between readouts
+        // (each stays on one line). The box is gone (`contents`), so its dimmed look is on the readouts themselves.
+        .system-stats {
+            display: contents;
+
+            > * {
+                opacity: 0.6;
+            }
+
+            &:hover > * {
+                opacity: 1;
+            }
+        }
     }
 
     // An item and the separator before it, shown or hidden together.
@@ -171,6 +211,43 @@
                 animation: none;
             }
         }
+    }
+
+    // The floating panes' icons, one beside the next: a button each, the colour theirs. The group sits in the bar's
+    // slot, not inside an item, and each chip is itself the `.status-bar-item`, so these are not nested in it.
+    .floater-chips {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        height: 100%;
+    }
+
+    // The kit's quiet Button, drawn as a status readout: the bar's height, no frame, the bar's own padding.
+    .status-bar-item.floater-chip {
+        --ui-pad-y: 0;
+        position: relative;
+        height: 100%;
+        min-height: 0;
+        border-color: transparent;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+
+        &:hover {
+            background: var(--hover-bg-color);
+        }
+
+        // The icon stands a little larger than a readout's: it is the whole item.
+        .status-icon {
+            font-size: var(--text-2xs);
+        }
+    }
+
+    .floater-chip-count {
+        font-size: var(--text-3xs);
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        color: var(--secondary-text-color);
     }
 
     // A widget's item (widget-contributions.tsx), coloured by the tone its

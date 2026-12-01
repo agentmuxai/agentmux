@@ -16,7 +16,8 @@
  * style and layout, so the first frame of a resize already benefits.
  */
 
-import { createSignal, untrack } from "solid-js";
+import { createEffect, createRoot, createSignal, on, untrack } from "solid-js";
+import { chromeZoomAtom } from "@/app/store/chrome-zoom";
 
 /** How long after the last `resize` event the window counts as settled. */
 export const WINDOW_RESIZE_SETTLE_MS = 120;
@@ -95,6 +96,7 @@ function drainBehind(): void {
 }
 
 let installedOn: Window | null = null;
+let zoomWatched = false;
 
 /** Start tracking `resize` events on `target`. Idempotent. */
 export function installWindowResizeTracking(target: Window = window): void {
@@ -102,6 +104,12 @@ export function installWindowResizeTracking(target: Window = window): void {
     installedOn?.removeEventListener("resize", noteWindowResize);
     target.addEventListener("resize", noteWindowResize);
     installedOn = target;
+    // A chrome zoom step resizes the area the tabs fill (the title and status bars change height), so every tab kept
+    // laid out would lay out again: it counts as a resize, and hidden tabs wait for the burst to end.
+    if (!zoomWatched) {
+        zoomWatched = true;
+        createRoot(() => createEffect(on(chromeZoomAtom, () => noteWindowResize(), { defer: true })));
+    }
 }
 
 /** Test hook: forget all state. */

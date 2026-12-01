@@ -44,11 +44,10 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if !req.refresh {
                 let cached = LAST.lock().unwrap().as_ref().filter(|(at, _)| at.elapsed() < FRESH_FOR).map(|(_, u)| u.clone());
                 if let Some(mut usage) = cached {
-                    // The sizes keep; whether compression is on, and what it
-                    // waits for, can change any minute and cost little to read.
-                    usage.compression = tokio::task::spawn_blocking(history_usage::compression_now)
-                        .await
-                        .map_err(|e| format!("history.usage: {e}"))?;
+                    // The sizes keep; what a running build holds off can change any minute and costs little to read.
+                    if usage.problem.as_ref().is_none_or(|p| p.key == "compression_waiting") {
+                        usage.problem = tokio::task::spawn_blocking(history_usage::waiting_now).await.map_err(|e| format!("history.usage: {e}"))?;
+                    }
                     return Ok(usage);
                 }
             }

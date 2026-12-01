@@ -71,7 +71,7 @@ vi.mock("../defaults/cli-catalog", async (importOriginal) => ({
     getCliCatalogEntry: (id: string) =>
         ({
             codex: { displayName: "Codex", icon: "🤖", popoverMarkdown: "" },
-            antigravity: { displayName: "Antigravity", icon: "✦", popoverMarkdown: "" },
+            opencode: { displayName: "OpenCode", icon: "✦", popoverMarkdown: "" },
         })[id],
 }));
 vi.mock("../providers", async (importOriginal) => ({
@@ -88,15 +88,15 @@ vi.mock("../providers", async (importOriginal) => ({
                 windowsInstallCommand: "npm install -g @openai/codex",
                 unixInstallCommand: "npm install -g @openai/codex",
             },
-            antigravity: {
-                id: "antigravity",
-                displayName: "Antigravity",
-                cliCommand: "agy",
+            opencode: {
+                id: "opencode",
+                displayName: "OpenCode",
+                cliCommand: "opencode",
                 authType: "cli-managed",
                 authCheckCommand: ["models"],
                 npmPackage: "",
                 pinnedVersion: "",
-                docsUrl: "https://example.test/agy-docs",
+                docsUrl: "https://example.test/opencode-docs",
                 windowsInstallCommand: "irm https://example.test/install.ps1 | iex",
                 unixInstallCommand: "curl -fsSL https://example.test/install.sh | bash",
             },
@@ -365,7 +365,7 @@ beforeEach(() => {
     accountsForTest.gate = null;
     accountsForTest.fail = false;
     accountsForTest.cliSignedIn = false;
-    vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null, path: "/bin/agy", source: "system_path" } as any);
+    vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: true, version: null, path: "/bin/opencode", source: "system_path" } as any);
     vi.mocked(RpcApi.CheckCliAuthCommand).mockImplementation((async () => {
         if (accountsForTest.cliSignedIn === "throws") throw new Error("check failed");
         return { authenticated: accountsForTest.cliSignedIn };
@@ -543,12 +543,12 @@ describe("AgentCreatePanel behavior", () => {
     });
 
     it("shows the vendor's installer for a CLI AgentMux does not install, per platform, with Check again", async () => {
-        const vendor = baseTemplate({ name: "Antigravity", provider: "antigravity" });
+        const vendor = baseTemplate({ name: "OpenCode", provider: "opencode" });
         const recheck = vi.fn().mockResolvedValue(undefined);
         renderPanel({ template: vendor, installed: false, recheckInstalled: recheck });
         await flush();
         panel("unix");
-        fireEvent.click(screen.getByText(/Antigravity's install instructions/));
+        fireEvent.click(screen.getByText(/OpenCode's install instructions/));
         fireEvent.click(screen.getByText("Copy"));
         fireEvent.click(screen.getByTestId("agent-create-check-again"));
         panel("checking again");
@@ -574,10 +574,10 @@ describe("AgentCreatePanel behavior", () => {
     });
 
     it("shows the free sign-up guide only for someone with no account, after the list and the CLI check answer", async () => {
-        const agy = () => baseTemplate({ provider: "antigravity", name: "Antigravity" });
+        const opencode = () => baseTemplate({ provider: "opencode", name: "OpenCode" });
         let release!: () => void;
         accountsForTest.gate = new Promise<void>((r) => (release = r));
-        renderPanel({ template: agy() });
+        renderPanel({ template: opencode() });
         await flush();
         panel("account list pending");
         release();
@@ -587,32 +587,32 @@ describe("AgentCreatePanel behavior", () => {
         calls();
         cleanup();
         accountsForTest.gate = null;
-        accountsForTest.list = [{ provider: "antigravity" }];
-        renderPanel({ template: agy() });
+        accountsForTest.list = [{ provider: "opencode" }];
+        renderPanel({ template: opencode() });
         await flush();
         panel("has an account");
         cleanup();
         accountsForTest.list = [];
         accountsForTest.fail = true;
-        renderPanel({ template: agy() });
+        renderPanel({ template: opencode() });
         await flush();
         panel("accounts unreadable");
         cleanup();
         accountsForTest.fail = false;
         accountsForTest.cliSignedIn = true;
-        renderPanel({ template: agy() });
+        renderPanel({ template: opencode() });
         await flush();
         panel("CLI signed in");
         cleanup();
         accountsForTest.cliSignedIn = "throws";
-        renderPanel({ template: agy() });
+        renderPanel({ template: opencode() });
         await flush();
         panel("CLI check throws");
         cleanup();
         accountsForTest.cliSignedIn = false;
         vi.mocked(RpcApi.InstallCheckCommand).mockResolvedValue({ installed: false, version: null, path: null, source: null } as any);
         invalidateInstallCheck();
-        renderPanel({ template: agy() });
+        renderPanel({ template: opencode() });
         await flush();
         panel("CLI not installed");
         cleanup();

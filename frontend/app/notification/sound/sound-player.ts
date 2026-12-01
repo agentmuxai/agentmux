@@ -15,7 +15,8 @@
  * keydown after app load — wired in `sound-service.ts`).
  */
 
-import { playSynthFallback } from "./synth-fallback";
+import { createLimiter, VoiceGate, type VoiceTake } from "./sound-limiter";
+import { playSynthFallback, synthLoad } from "./synth-fallback";
 import type { SoundDef } from "./sounds";
 import { SOUNDS } from "./sounds";
 import { DEFAULT_MASTER_VOLUME } from "./sound-defaults";
@@ -26,6 +27,9 @@ export class SoundPlayer {
     private buffers = new Map<string, AudioBuffer>();
     private primed = false;
     private masterGainValue = DEFAULT_MASTER_VOLUME;
+    private voices = new VoiceGate();
+    /** What the last `play` found: tones sounding and their sum before the limiter, for the log line. */
+    lastTake: VoiceTake = { ok: true, voices: 0, peak: 0 };
 
     /** Whether the AudioContext has been created. */
     isPrimed(): boolean {
@@ -71,7 +75,10 @@ export class SoundPlayer {
         this.ctx = new Ctor();
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = this.masterGainValue;
-        this.masterGain.connect(this.ctx.destination);
+        // Everything sounds through the master gain and then the limiter: a sum of tones cannot clip the output.
+        const limiter = createLimiter(this.ctx);
+        this.masterGain.connect(limiter);
+        limiter.connect(this.ctx.destination);
         this.primed = true;
         await Promise.all(
             Object.values(SOUNDS)
@@ -85,6 +92,7 @@ export class SoundPlayer {
         this.ctx = null;
         this.masterGain = null;
         this.buffers.clear();
+        this.voices.reset();
         this.primed = false;
     }
 
@@ -115,6 +123,14 @@ export class SoundPlayer {
             });
         }
         const buf = def.asset ? this.buffers.get(def.asset) : undefined;
+        const per = Math.max(0, Math.min(1, gain));
+        // The gate's clock is the context's, not the page's: a suspended context (opened before the first gesture, or
+        // stopped by the OS) holds the tones it was given and starts them together when it runs again, so they count
+        // as sounding for as long as the context's time stands still.
+        const load = buf ? { lengthMs: buf.duration * 1000, peak: 1 } : synthLoad(def.category);
+        const take = this.voices.take(ctx.currentTime * 1000, load.lengthMs, load.peak * per * this.masterGainValue);
+        this.lastTake = take;
+        if (!take.ok) return null;
         if (buf) {
             const src = ctx.createBufferSource();
             src.buffer = buf;

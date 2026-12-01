@@ -55,7 +55,7 @@ describe("swarmPaneTab", () => {
         });
     });
 
-    it("turns a saved Swarm on its old Kanban section into the Kanban pane, and leaves the others alone", async () => {
+    it("turns a saved Swarm on its old Kanban section into the Kanban pane, and only clears the others' section", async () => {
         const setMeta = vi.fn(async () => {});
         const stop = createRoot((dispose) => {
             create({ blockId: "w1", meta: () => ({ view: "swarm", "swarm:section": "kanban", "kanban:lanes": true }), setMeta } as any);
@@ -63,7 +63,8 @@ describe("swarmPaneTab", () => {
             return dispose;
         });
         await new Promise((r) => setTimeout(r, 0));
-        expect(setMeta.mock.calls).toEqual([[{ view: "kanban", "swarm:section": null }]]);
+        // The other section is a link's place only (swarm-place.ts): one saved by an older build, with no link, is cleared.
+        expect(setMeta.mock.calls).toEqual([[{ view: "kanban", "swarm:section": null }], [{ "swarm:section": null }]]);
         stop();
     });
 

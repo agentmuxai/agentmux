@@ -23,6 +23,7 @@ pub(super) async fn handle_pane_open(
     // An agent's placement is checked before anything is opened. The identity that opened the pane is the
     // caller's token's, never a field of the request.
     let opener = caller.as_ref().and_then(|c| c.0.uid()).filter(|_| by_agent).map(str::to_string);
+    let own = by_agent.then(|| app_api::agent_own_tab::own_panes(&state.mstore, grant.as_ref().map(|g| g.0.block_id.as_str()), opener.as_deref()));
     if let (true, Err(e)) = (by_agent, app_api::floater_place::check(&req)) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
     }
@@ -45,16 +46,11 @@ pub(super) async fn handle_pane_open(
             Err(e) => return (StatusCode::FORBIDDEN, Json(json!({ "error": e }))).into_response(),
         }
     }
-    if let Some(meta) = req.meta.as_mut() {
-        crate::server::browser_owner::strip_srv_only_keys(meta);
-        // Agents call this route: a named profile only if the user lets them.
-        let who = caller.as_ref().and_then(|c| c.0.uid()).map(|u| u.to_string()).unwrap_or_default();
-        let checked = crate::server::browser_identity::check_new_tab(&state, meta)
-            .and_then(|()| crate::server::browser_identity::check_agent_may_use(meta, &who));
-        if let Err(e) = checked {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
-        }
+    if let Err(e) = check_meta(&state, caller.as_ref().and_then(|c| c.0.uid()), &mut req) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response();
     }
+    // Set after the snapshot step, which may have rebuilt the request.
+    let kept_note = own.and_then(|own| app_api::agent_own_tab::keep_in_own_tab(&state.mstore, &own, &mut req));
     // A pane on an SSH host reads and writes there as the user, with their
     // SSH keys: over HTTP (where agents call from) that takes the agent's
     // signed identity and the user's consent for that host, as `Shell` does
@@ -100,7 +96,10 @@ pub(super) async fn handle_pane_open(
             let mut body = json!(result);
             if let Some(snap) = &snapshot {
                 snap.opened(&result.block_id);
-                body["note"] = json!(snap.note());
+            }
+            let notes: Vec<String> = kept_note.into_iter().chain(snapshot.as_ref().map(|s| s.note())).collect();
+            if !notes.is_empty() {
+                body["note"] = json!(notes.join(" "));
             }
             (StatusCode::OK, Json(body)).into_response()
         }
@@ -111,6 +110,14 @@ pub(super) async fn handle_pane_open(
             (pane_open_error_status(&e), Json(json!({ "error": e }))).into_response()
         }
     }
+}
+
+/// The caller's `meta`, with srv's own keys taken out: a named browser profile only if the user lets the agent use it.
+fn check_meta(state: &AppState, who: Option<&str>, req: &mut crate::backend::rpc_types::CommandPaneOpenData) -> Result<(), String> {
+    let Some(meta) = req.meta.as_mut() else { return Ok(()) };
+    crate::server::browser_owner::strip_srv_only_keys(meta);
+    crate::server::browser_identity::check_new_tab(state, meta)
+        .and_then(|()| crate::server::browser_identity::check_agent_may_use(meta, who.unwrap_or_default()))
 }
 
 /// The HTTP status for a `pane.open` that failed: the caller's own mistake (a missing or invalid argument, a view

@@ -70,6 +70,7 @@ fn every_valid_link_parses_to_what_the_file_says() {
         assert_eq!(json_of(&parsed.values), expected_map(&ok["values"]), "{link}: values");
         assert_eq!(json_of(&parsed.params), expected_map(&ok["params"]), "{link}: params");
         assert_eq!(parsed.anchor.as_deref(), ok["anchor"].as_str(), "{link}: anchor");
+        assert_eq!(parsed.host.as_deref(), ok["host"].as_str(), "{link}: host");
         let canonical = case.get("canonical").map(text_of).unwrap_or(link.clone());
         assert_eq!(parsed.canonical, canonical, "{link}: canonical form");
     }

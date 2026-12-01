@@ -4,6 +4,7 @@
 //
 // Global app state — migrated from Jotai atoms to SolidJS signals.
 
+import { placeMessage } from "@/app/deeplinks/place-markup";
 import { hostHas } from "@/util/host-caps";
 import { loadWindowSystem } from "@/app/host/window-system";
 import { loadWindowButtonLayout } from "@/app/window/window-button-layout";
@@ -19,7 +20,7 @@ import {
     initBackendStatusListeners,
     setBackendStatusAtom,
 } from "./backendStatus";
-import { fullConfigAtom, hasCustomAIPresetsAtom, setFullConfigAtom, settingsAtom } from "./config-signals";
+import { applyFullConfig, fullConfigAtom, hasCustomAIPresetsAtom, setFullConfigAtom, settingsAtom } from "./config-signals";
 import { allConnStatus } from "./conn-status";
 import { flashErrors, notificationPopoverMode, notifications, pushNotification } from "./flash-notifications";
 import * as MOS from "./mos";
@@ -243,7 +244,8 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         const fileSubject = getFileSubject(fileData.zoneid, fileData.filename);
         if (fileSubject != null) fileSubject.next(fileData);
     });
-    onMuxEvent(WpsEvent.Config, (update) => setFullConfigAtom(update.fullconfig));
+    // The whole config arrives each time; only the parts that differ are published (config-signals.ts).
+    onMuxEvent(WpsEvent.Config, (update) => applyFullConfig(update.fullconfig));
     // Server-initiated floating pane (e.g. OpenEditor(floating:true)).
     // srv creates the block + tears it into a fresh floating workspace,
     // then broadcasts this directive scoped to the source window — srv
@@ -308,7 +310,7 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         pushNotification({
             icon: "fa-mobile-screen",
             title: "Device paired",
-            message: `${deviceName} can now watch this computer's agents. Settings > Paired devices can revoke it.`,
+            ...placeMessage("devices.paired.toast", { device: deviceName }),
             timestamp: new Date().toISOString(),
             type: "info",
             expiration: Date.now() + 8000,

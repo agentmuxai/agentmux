@@ -27,6 +27,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "WorkEdit" | "WorkMove" | "WorkStart" | "WorkAnswer" | "WorkCancel" | "WorkReopen" | "WorkRetry" | "WorkTakeBack" | "WorkReassign" => run_work_edit(name, arguments, cx).await,
         "WorkList" => run_work_list(arguments, cx).await,
         "WorkGet" => run_work_get(arguments, cx).await,
+        "WorkTokens" => run_work_tokens(arguments, cx).await,
         _ => Err(not_in_family()),
     }
 }
@@ -689,6 +690,30 @@ async fn run_work_get(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     Ok(task_text(&v, id, agentmux_common::time::now_ms()))
 }
 
+/// A task's tokens (`GET /agentmux/work/:id/tokens`): where its tally went, as srv words it. Counts only, and only when asked.
+async fn run_work_tokens(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let id = task_id(arguments)?;
+    let url = format!("{}/agentmux/work/{}/tokens", local_url.trim_end_matches('/'), path_seg(id));
+    let resp = client
+        .get(&url)
+        .header(AUTH_KEY_HEADER, auth_key)
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("work tokens request failed: {e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.unwrap_or_default();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        anyhow::bail!("Tasks tokens: no task {} that you can see. Tasks list shows the ones on your boards.", shown_id(id));
+    }
+    if !status.is_success() {
+        anyhow::bail!("Tasks tokens failed: HTTP {status} — {}", refusal_words(&text));
+    }
+    let v: Value = serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
+    Ok(v.get("text").and_then(|t| t.as_str()).unwrap_or("No tokens counted.").to_string())
+}
+
 /// How long ago, in the words a history line uses.
 fn ago_words(ms: i64) -> String {
     let s = ms.max(0) / 1000;
@@ -733,6 +758,10 @@ fn task_text(v: &Value, id: &str, now_ms: i64) -> String {
     let kind = s(v, "kind");
     if !kind.is_empty() {
         out.push_str(&format!("Kind: {kind}\n"));
+    }
+    let tokens = s(v, "token_line");
+    if !tokens.is_empty() {
+        out.push_str(&format!("{tokens}\n"));
     }
     for (key, label) in [("question", "Open question"), ("note", "Holder's last note")] {
         let val = s(&card, key);

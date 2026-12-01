@@ -163,6 +163,51 @@ fn torn_off_updates(state: &AppState, source_tab_id: &str, source_ws_id: &str, n
     updates
 }
 
+/// The arguments of `RedockFloatingPane`, in the order the renderer sends them. The first five are required.
+struct RedockArgs {
+    block_id: String,
+    source_tab_id: String,
+    source_ws_id: String,
+    target_tab_id: String,
+    target_ws_id: String,
+    /// Phase 4b: the optional direction hint from the ghost overlay. Both it and `direction` must be present
+    /// for a split; if either is absent the block is inserted.
+    target_block_id: Option<String>,
+    direction: Option<u8>,
+    /// Land the block as a TAB of `target_block_id`'s pane (its stack, activated) instead of as a split/insert.
+    /// Used to roll a failed pane-tab tear-off back into the pane it came from
+    /// (SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5, design 6).
+    as_tab: bool,
+    /// The floater's whole tab stack, in order (`block_id` is its first member, the one that lands as the pane).
+    /// The rest land as tabs of that pane, so a torn-off pane goes back as it left. Absent → just `block_id`.
+    members: Vec<String>,
+    /// Which of the members is visible.
+    active_block_id: String,
+    /// The Redock button and `pane:redock`: back where the pane was torn from, when that place can still be
+    /// found; the target above is then only the fallback. A drag redock names its own target and leaves this off.
+    /// SPEC_FLOATING_PANE_REDOCK_TO_ORIGIN_2026_11_03.md.
+    to_origin: bool,
+}
+
+impl RedockArgs {
+    fn parse(args: &[serde_json::Value]) -> Result<Self, String> {
+        let block_id: String = service::get_arg(args, 0)?;
+        Ok(Self {
+            source_tab_id: service::get_arg(args, 1)?,
+            source_ws_id: service::get_arg(args, 2)?,
+            target_tab_id: service::get_arg(args, 3)?,
+            target_ws_id: service::get_arg(args, 4)?,
+            target_block_id: service::get_optional_arg(args, 5).unwrap_or(None),
+            direction: service::get_optional_arg(args, 6).unwrap_or(None),
+            as_tab: service::get_optional_arg(args, 7).unwrap_or(None).unwrap_or(false),
+            members: service::get_optional_arg(args, 8).unwrap_or(None).unwrap_or_default(),
+            active_block_id: service::get_optional_arg(args, 9).unwrap_or(None).unwrap_or_else(|| block_id.clone()),
+            to_origin: service::get_optional_arg(args, 10).unwrap_or(None).unwrap_or(false),
+            block_id,
+        })
+    }
+}
+
 // Floating-pane Phase 4a — re-dock a floater's block back into
 // an existing tab in another workspace. Same shape as
 // TearOffBlock's RPC handler: saga handles the reducer-state
@@ -172,70 +217,35 @@ fn torn_off_updates(state: &AppState, source_tab_id: &str, source_ws_id: &str, n
 // empty-tab watcher once its tab.blockids is empty.
 // Spec: docs/specs/SPEC_FLOATING_PANE_REDOCK_2026-05-27.md
 pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCallType) -> WebReturnType {
-    let args = &call.args;
-    let block_id: String = match service::get_arg(args, 0) {
-        Ok(v) => v,
+    let mut a = match RedockArgs::parse(&call.args) {
+        Ok(a) => a,
         Err(e) => return WebReturnType::error(e),
     };
-    let source_tab_id: String = match service::get_arg(args, 1) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    let source_ws_id: String = match service::get_arg(args, 2) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    let target_tab_id: String = match service::get_arg(args, 3) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    let target_ws_id: String = match service::get_arg(args, 4) {
-        Ok(v) => v,
-        Err(e) => return WebReturnType::error(e),
-    };
-    // Phase 4b — optional direction hint from the ghost overlay.
-    // Both must be present; if either is absent fall back to InsertNode.
-    let target_block_id: Option<String> = service::get_optional_arg(args, 5)
-        .unwrap_or(None);
-    let direction: Option<u8> = service::get_optional_arg(args, 6)
-        .unwrap_or(None);
-    // Optional: land the block as a TAB of `target_block_id`'s pane (its
-    // stack, activated) instead of as a split/insert. Used to roll a failed
-    // pane-tab tear-off back into the pane it came from
-    // (SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5, design 6).
-    let as_tab: bool = service::get_optional_arg(args, 7).unwrap_or(None).unwrap_or(false);
-    // Optional: the floater's whole tab stack, in order (`block_id` is its
-    // first member, the one that lands as the pane), and which of them is
-    // visible. The rest land as tabs of that pane, so a torn-off pane goes
-    // back as it left. Absent → just `block_id`.
-    let members: Vec<String> = service::get_optional_arg(args, 8).unwrap_or(None).unwrap_or_default();
-    let active_block_id: String = service::get_optional_arg(args, 9).unwrap_or(None).unwrap_or_else(|| block_id.clone());
-    // The Redock button and `pane:redock`: back where the pane was torn from, when that place can still be found;
-    // the target named above is then only the fallback. A drag redock names its own target and leaves this off.
-    // SPEC_FLOATING_PANE_REDOCK_TO_ORIGIN_2026_11_03.md.
-    let to_origin: bool = service::get_optional_arg(args, 10).unwrap_or(None).unwrap_or(false);
-    let (target_tab_id, target_ws_id, origin) = if to_origin {
-        redock_origin::target_for(state, &block_id, target_tab_id, target_ws_id).await
+    let origin = if a.to_origin {
+        let (tab, ws, origin) = redock_origin::target_for(state, &a.block_id, a.target_tab_id.clone(), a.target_ws_id.clone()).await;
+        a.target_tab_id = tab;
+        a.target_ws_id = ws;
+        origin
     } else {
-        (target_tab_id, target_ws_id, Resolution::Fallback)
+        Resolution::Fallback
     };
     tracing::info!(
-        block_id = %block_id,
-        source_tab = %source_tab_id,
-        source_ws = %source_ws_id,
-        target_tab = %target_tab_id,
-        target_ws = %target_ws_id,
-        target_block_id = ?target_block_id,
-        direction = ?direction,
+        block_id = %a.block_id,
+        source_tab = %a.source_tab_id,
+        source_ws = %a.source_ws_id,
+        target_tab = %a.target_tab_id,
+        target_ws = %a.target_ws_id,
+        target_block_id = ?a.target_block_id,
+        direction = ?a.direction,
         "[dnd:svc] RedockFloatingPane via saga"
     );
     let saga_result = crate::sagas::redock_floating_pane::run(
         state,
-        block_id.clone(),
-        source_tab_id.clone(),
-        source_ws_id.clone(),
-        target_tab_id.clone(),
-        target_ws_id.clone(),
+        a.block_id.clone(),
+        a.source_tab_id.clone(),
+        a.source_ws_id.clone(),
+        a.target_tab_id.clone(),
+        a.target_ws_id.clone(),
         None,
     )
     .await;
@@ -245,81 +255,99 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
 
     // A chip dragged to another tab stays a chip there, unless it would be the only pane showing
     // content (SPEC_DRAG_MINIMIZED_PANES_2026_10_20.md §3 C). Read before its leaf leaves the source.
-    let was_minimized = super::layout_intents::block_is_minimized(state, &source_tab_id, &block_id).await;
+    let was_minimized = super::layout_intents::block_is_minimized(state, &a.source_tab_id, &a.block_id).await;
 
     // The block now belongs to the target tab. Take its leaf out of the
     // source tree first: a failure below must never leave the source showing
     // a block it no longer owns (the window would mirror that stale tree).
-    if let Err(e) = queue_source_layout_delete(state, &source_tab_id, &block_id).await {
+    if let Err(e) = queue_source_layout_delete(state, &a.source_tab_id, &a.block_id).await {
         tracing::error!(
-            source_tab = %source_tab_id,
+            source_tab = %a.source_tab_id,
             "RedockFloatingPane: source layout delete failed — moving the block back: {}",
             e
         );
-        put_redocked_block_back(state, &block_id, &target_tab_id, &source_tab_id).await;
+        put_redocked_block_back(state, &a.block_id, &a.target_tab_id, &a.source_tab_id).await;
         return WebReturnType::error(format!("redock layout delete failed: {e}"));
     }
-    // Target layout: enqueue the appropriate action on its
-    // `pendingbackendactions`. Phase 4b: when a direction hint is
-    // present, queue SplitHorizontal/SplitVertical so the block lands
-    // in the exact slot the ghost previewed. Otherwise fall back to
-    // the generic InsertNode (Phase 4a behavior).
-    let target_layout_result = match (&origin, target_block_id.as_deref(), direction) {
-        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, &target_tab_id, &block_id, mate, true).await,
-        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, &target_tab_id, &block_id, anchor).await,
-        (_, Some(tbid), _) if as_tab => redock_as_tab(state, &target_tab_id, &block_id, tbid, true).await,
-        (_, Some(tbid), Some(dir)) => {
-            queue_target_layout_split(state, &target_tab_id, &block_id, tbid, dir).await
-        }
-        _ => queue_target_layout_insert(state, &target_tab_id, &block_id).await,
-    };
-    if let Err(e) = target_layout_result {
+    if let Err(e) = place_in_target(state, &a, &origin).await {
         // The block is in neither tree now: give it back to the source tab,
         // in its tree, rather than leave it running with no pane.
         tracing::error!(
-            target_tab = %target_tab_id,
+            target_tab = %a.target_tab_id,
             "RedockFloatingPane: target layout action failed — moving the block back: {}",
             e
         );
-        put_redocked_block_back(state, &block_id, &target_tab_id, &source_tab_id).await;
-        return WebReturnType::error(format!(
-            "redock layout action failed: {e}"
-        ));
+        put_redocked_block_back(state, &a.block_id, &a.target_tab_id, &a.source_tab_id).await;
+        return WebReturnType::error(format!("redock layout action failed: {e}"));
     }
     // Joining another pane as one of its tabs, that pane's own state applies, not the chip's.
-    if was_minimized && !as_tab {
-        if let Err(e) = super::layout_intents::minimize_block_in_layout(state, &target_tab_id, &block_id).await {
-            tracing::warn!(target_tab = %target_tab_id, "RedockFloatingPane: keeping the moved chip minimized failed: {}", e);
+    if was_minimized && !a.as_tab {
+        if let Err(e) = super::layout_intents::minimize_block_in_layout(state, &a.target_tab_id, &a.block_id).await {
+            tracing::warn!(target_tab = %a.target_tab_id, "RedockFloatingPane: keeping the moved chip minimized failed: {}", e);
         }
     }
 
-    // The rest of the stack, in order, as tabs of the pane that just landed.
-    // A failure part-way leaves the members already docked docked, and this one
-    // and any after it in the floater (which stays open while it holds them);
-    // the layout updates for the docked ones are still published below, then
-    // the failure is reported.
-    let mut stack_failure: Option<String> = None;
-    for member in members.iter().filter(|m| **m != block_id) {
+    let stack_failure = dock_stack_members(state, &a).await;
+
+    // The docked pane is home: the origin has done its job, on every tab of the pane.
+    redock_origin::clear(state, &[vec![a.block_id.clone()], a.members.clone()].concat()).await;
+    let updates = publish_redock_updates(state, &a.source_tab_id, &a.target_tab_id);
+
+    if let Some(reason) = stack_failure {
+        return WebReturnType::error(reason);
+    }
+    WebReturnType::success_data_updates(
+        serde_json::json!({
+            "redocked": true,
+            "block_id": a.block_id,
+            "target_tab_id": a.target_tab_id,
+            "target_workspace_id": a.target_ws_id,
+            "placed": origin.label(),
+        }),
+        updates,
+    )
+}
+
+/// Target layout: enqueue the appropriate action on its `pendingbackendactions`. Phase 4b: when a direction hint is
+/// present, queue SplitHorizontal/SplitVertical so the block lands in the exact slot the ghost previewed. Otherwise
+/// fall back to the generic InsertNode (Phase 4a behavior).
+async fn place_in_target(state: &AppState, a: &RedockArgs, origin: &Resolution) -> Result<(), String> {
+    let (tab, block) = (&a.target_tab_id, &a.block_id);
+    match (origin, a.target_block_id.as_deref(), a.direction) {
+        (Resolution::StackMate(mate), _, _) => redock_as_tab(state, tab, block, mate, true).await,
+        (Resolution::Split(anchor), _, _) => redock_origin::place_at_anchor(state, tab, block, anchor).await,
+        (_, Some(target), _) if a.as_tab => redock_as_tab(state, tab, block, target, true).await,
+        (_, Some(target), Some(dir)) => queue_target_layout_split(state, tab, block, target, dir).await,
+        _ => queue_target_layout_insert(state, tab, block).await,
+    }
+}
+
+/// The rest of the stack, in order, as tabs of the pane that just landed. A failure part-way leaves the members
+/// already docked docked, and this one and any after it in the floater (which stays open while it holds them);
+/// the layout updates for the docked ones are still published, then the failure is reported.
+async fn dock_stack_members(state: &AppState, a: &RedockArgs) -> Option<String> {
+    for member in a.members.iter().filter(|m| **m != a.block_id) {
         if let Err(reason) = redock_stack_member(
             state,
             member,
-            &block_id,
-            &source_tab_id,
-            &source_ws_id,
-            &target_tab_id,
-            &target_ws_id,
-            *member == active_block_id,
+            &a.block_id,
+            &a.source_tab_id,
+            &a.source_ws_id,
+            &a.target_tab_id,
+            &a.target_ws_id,
+            *member == a.active_block_id,
         )
         .await
         {
-            stack_failure = Some(reason);
-            break;
+            return Some(reason);
         }
     }
+    None
+}
 
-    // The docked pane is home: the origin has done its job, on every tab of the pane.
-    redock_origin::clear(state, &[vec![block_id.clone()], members.clone()].concat()).await;
-    let updates = redock_updates(state, &source_tab_id, &target_tab_id);
+/// The redock's object updates, also broadcast on the event bus.
+fn publish_redock_updates(state: &AppState, source_tab_id: &str, target_tab_id: &str) -> Vec<MuxObjUpdate> {
+    let updates = redock_updates(state, source_tab_id, target_tab_id);
     // CRITICAL: MuxObjUpdates in the response only reach the
     // CALLING renderer (the floater that's about to close). The
     // TARGET window's renderer is a different process and won't
@@ -330,20 +358,7 @@ pub(crate) async fn handle_redock_floating_pane(state: &AppState, call: &WebCall
     // One batched frame so the renderer applies all of them in a single
     // reactive flush — see EventBus::broadcast_mux_obj_updates.
     state.event_bus.broadcast_mux_obj_updates(&updates);
-
-    if let Some(reason) = stack_failure {
-        return WebReturnType::error(reason);
-    }
-    WebReturnType::success_data_updates(
-        serde_json::json!({
-            "redocked": true,
-            "block_id": block_id,
-            "target_tab_id": target_tab_id,
-            "target_workspace_id": target_ws_id,
-            "placed": origin.label(),
-        }),
-        updates,
-    )
+    updates
 }
 
 /// The object updates a redock owes the renderers: the source and target tabs and their layouts. Layout updates
@@ -1178,5 +1193,98 @@ mod tests {
         assert_eq!(is_chip(&state, &dst_tab, &dst[0]).await, Some(true), "the chip is still a chip");
         assert_eq!(is_chip(&state, &dst_tab, &dst[1]).await, Some(false));
         assert!(queued_minimize_actions(&state, &dst_tab).is_empty(), "no minimize of its own was sent");
+    }
+
+    /// The raw call the renderer makes: the five required arguments, then whatever optional ones follow.
+    async fn redock_with(state: &AppState, args: Vec<serde_json::Value>) -> WebReturnType {
+        handle_redock_floating_pane(state, &call("RedockFloatingPane", args)).await
+    }
+
+    #[tokio::test]
+    async fn a_redock_missing_an_argument_is_refused_and_moves_nothing() {
+        let state = test_state();
+        let (ws_id, src_tab, src, dst_tab, _dst) = two_tabs(&state, &[false, false], &[false]).await;
+        let pane = src[0].clone();
+
+        let ret = redock_with(&state, vec![pane.clone().into(), src_tab.clone().into(), ws_id.clone().into(), dst_tab.clone().into()]).await;
+
+        assert!(!ret.success);
+        assert_eq!(ret.error.as_deref(), Some("missing argument at index 4"));
+        assert_eq!(state.srv_state.lock().await.blocks[&pane].tab_id, src_tab, "the block is still in its tab");
+        assert_eq!(is_chip(&state, &src_tab, &pane).await, Some(false), "and still in its tree");
+    }
+
+    #[tokio::test]
+    async fn a_redock_of_a_block_that_does_not_exist_is_an_error_and_leaves_the_tabs_alone() {
+        let state = test_state();
+        let (ws_id, src_tab, src, dst_tab, dst) = two_tabs(&state, &[false], &[false]).await;
+
+        let ret = redock_dragged(&state, "no-such-block", &src_tab, &dst_tab, &ws_id, None).await;
+
+        assert!(!ret.success);
+        assert!(ret.error.is_some());
+        assert_eq!(is_chip(&state, &src_tab, &src[0]).await, Some(false), "the source pane is untouched");
+        assert_eq!(is_chip(&state, &dst_tab, &dst[0]).await, Some(false), "the target pane is untouched");
+    }
+
+    #[tokio::test]
+    async fn a_drop_with_a_pane_and_a_direction_splits_beside_that_pane() {
+        let state = test_state();
+        let (ws_id, src_tab, src, dst_tab, dst) = two_tabs(&state, &[false, false], &[false]).await;
+        let pane = src[0].clone();
+
+        let ret = redock_with(
+            &state,
+            vec![pane.clone().into(), src_tab.clone().into(), ws_id.clone().into(), dst_tab.clone().into(), ws_id.clone().into(), dst[0].clone().into(), 1.into()],
+        )
+        .await;
+        assert!(ret.error.is_none(), "redock failed: {:?}", ret.error);
+
+        // Direction 1 is to the right: the two panes now sit side by side in one row.
+        assert_eq!(leaf_blocks(&state, &dst_tab).await, vec![dst[0].clone(), pane.clone()]);
+        assert_eq!(is_chip(&state, &src_tab, &pane).await, None);
+        assert_eq!(state.srv_state.lock().await.blocks[&pane].tab_id, dst_tab);
+    }
+
+    #[tokio::test]
+    async fn a_direction_that_is_not_a_number_is_ignored_and_the_block_is_inserted() {
+        let state = test_state();
+        let (ws_id, src_tab, src, dst_tab, dst) = two_tabs(&state, &[false, false], &[false]).await;
+        let pane = src[0].clone();
+
+        let ret = redock_with(
+            &state,
+            vec![pane.clone().into(), src_tab.clone().into(), ws_id.clone().into(), dst_tab.clone().into(), ws_id.clone().into(), dst[0].clone().into(), "left".into()],
+        )
+        .await;
+        assert!(ret.error.is_none(), "redock failed: {:?}", ret.error);
+
+        let mut docked = leaf_blocks(&state, &dst_tab).await;
+        docked.sort();
+        let mut expected = vec![dst[0].clone(), pane.clone()];
+        expected.sort();
+        assert_eq!(docked, expected, "both panes show in the target tab");
+    }
+
+    #[tokio::test]
+    async fn a_successful_redock_answers_with_where_the_block_went_and_updates_for_both_tabs() {
+        let state = test_state();
+        let (ws_id, src_tab, src, dst_tab, _dst) = two_tabs(&state, &[false, false], &[false]).await;
+        let pane = src[0].clone();
+
+        let ret = redock_dragged(&state, &pane, &src_tab, &dst_tab, &ws_id, None).await;
+
+        assert!(ret.success);
+        let data = ret.data.expect("the answer carries data");
+        assert_eq!(data["redocked"], true);
+        assert_eq!(data["block_id"], pane.as_str());
+        assert_eq!(data["target_tab_id"], dst_tab.as_str());
+        assert_eq!(data["target_workspace_id"], ws_id.as_str());
+        assert_eq!(data["placed"], "fallback");
+        let updates = ret.updates.expect("the answer carries updates");
+        for tab in [&src_tab, &dst_tab] {
+            assert!(updates.iter().any(|u| u.otype == OTYPE_TAB && &u.oid == tab), "a tab update for {tab}");
+            assert!(updates.iter().any(|u| u.otype == OTYPE_LAYOUT), "layout updates come with them");
+        }
     }
 }

@@ -34,6 +34,9 @@ vi.mock("@/app/menu/base-menus", () => ({
     ],
 }));
 vi.mock("@/app/element/ui", () => ({
+    SegmentedControl: (p: { value: string; options: Array<{ value: string }>; onChange: (v: string) => void }) => (
+        <div data-stand="SegmentedControl" data-value={p.value} data-options={p.options.map((o) => o.value).join(",")} onClick={() => p.onChange("strong")} />
+    ),
     Select: (p: { class?: string; value: string; onChange: (v: string) => void; children?: JSX.Element }) => (
         <div data-stand="Select" class={p.class} data-value={p.value} onClick={() => p.onChange("dark")}>
             {p.children}

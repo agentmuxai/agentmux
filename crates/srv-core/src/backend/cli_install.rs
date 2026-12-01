@@ -147,8 +147,8 @@ pub fn installed_bin(dir: &Path, cli_command: &str) -> Option<PathBuf> {
 }
 
 /// `--version` of a program just installed, run with the provider's own environment
-/// (`auth_extra_env`: its self-update off). agy 1.5 replaces itself on any run, which would
-/// stall the install on a ~200 MB download or swap the hash-checked binary for an unchecked one.
+/// (`auth_extra_env`: its self-update off), so a CLI that replaces itself on any run cannot stall the install on a
+/// download or swap the hash-checked binary for an unchecked one.
 pub(crate) fn probe_installed(bin: &Path, provider_id: &str) -> Option<String> {
     let env = crate::backend::providers::get_provider(provider_id).map_or(&[][..], |p| p.auth_extra_env);
     crate::backend::tool_store::probe_version_when_it_runs(&bin.to_string_lossy(), &Some("--version".to_string()), env)

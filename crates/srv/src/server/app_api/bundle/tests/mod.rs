@@ -9,5 +9,6 @@
 mod import_commit_response;
 mod import_handler;
 mod import_preview_commit;
+mod import_preview_sections;
 mod export_import_for_agent;
 mod wire_shapes;

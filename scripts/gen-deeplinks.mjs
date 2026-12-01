@@ -47,6 +47,8 @@ export function validate(reg, labels) {
     if (!Number.isInteger(reg.build) || reg.build < 1) problems.push("build must be a positive integer");
     if (reg.maxBytes !== 512) problems.push("maxBytes must be 512 (R8)");
     if (typeof reg.separator !== "string" || [...reg.separator].length !== 1) problems.push("separator must be one character");
+    // What a surface that lacks a view offers instead (R10, R18); a view may say its own.
+    if (typeof reg.fallback !== "string" || !reg.fallback) problems.push("fallback: the words for a surface that lacks a view");
     const ids = new Set();
     for (const view of reg.views ?? []) {
         const at = `view ${view.id}`;
@@ -61,6 +63,7 @@ export function validate(reg, labels) {
         if (!AGENT_RULES.includes(view.agent)) problems.push(`${at}: agent "${view.agent}"`);
         if (view.effect !== "none" && view.agent !== "reveal") problems.push(`${at}: a worker (effect ${view.effect}) is reveal-only for an agent (G1)`);
         if (!Array.isArray(view.surfaces) || view.surfaces.some((s) => !SURFACES.includes(s))) problems.push(`${at}: surfaces`);
+        if (view.fallback !== undefined && (typeof view.fallback !== "string" || !view.fallback)) problems.push(`${at}: fallback`);
         if (typeof view.group !== "string") problems.push(`${at}: needs a group`);
         const placeIds = new Set();
         for (const place of view.places ?? []) {

@@ -17,6 +17,7 @@
         "public/**",
         "docs/specs/**/*_mocks/**",
         "sdk/**/*.css",
+        "scripts/perf/census/lab-census.ts",
         "frontend/**/*.{darwin,linux,win32}.scss"
     ],
     "ignoreDependencies": [

@@ -9,17 +9,20 @@
 
 import { openOrFocusPaneIdByView } from "@/app/store/block-component-registry";
 import { setBlockMeta } from "@/app/store/block-meta";
-import { atoms, MOS, workspace } from "@/app/store/global";
-import { openLink } from "@/app/store/misc-utils";
+import { atoms, lanInstancesAtom, MOS, workspace } from "@/app/store/global";
+import { getHostName, openLink } from "@/app/store/misc-utils";
 import { runGesture } from "@/app/store/pane-history";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { t } from "@/app/i18n/i18n";
 import { nextAnnouncement } from "@/app/notification/toast-announcer";
 import { emitPaneLocate } from "@/app/util/pane-locate";
+import { peersOf } from "./open-host";
+import { hostSurface } from "@/util/host-caps";
 import { paneIdentity } from "@/app/util/pane-identity";
 import { findTabHolding, showBlockWithoutFocus } from "@/app/util/reveal-block";
-import type { PanePlan } from "./destination-meta";
+import { readClaimStamps } from "@/util/link-focus";
+import { DEST_META, type PanePlan } from "./destination-meta";
 import type { ExecutorDeps, PaneFacts, PersonInput } from "./open";
 
 /** Panes the person has pressed or typed in, and when the person last typed: read from the document, once. */
@@ -70,8 +73,49 @@ function identityOf(plan: PanePlan): string | undefined {
     return paneIdentity(plan.view, plan.meta);
 }
 
+/** A pane's claim stamp (destination-meta.ts `placeClaim`), for the focus claim (util/link-focus.ts). */
+function claimStampOf(blockId: string): number | undefined {
+    const at = blockOf(blockId)?.meta?.[DEST_META.placeClaim];
+    return typeof at === "number" ? at : undefined;
+}
+
+/** The window reads the claim a link writes into a pane's meta (util/link-focus.ts F1). Before the first open of a place
+ *  in this window: the resolver's, and an opener of its own (the Audit's rows). */
+export function readPaneClaims(): void {
+    readClaimStamps(claimStampOf);
+}
+
+/**
+ * `meta`, the place a person's own click opens with an opener of its own (the Audit's rows, a Kanban task by its id),
+ * claiming the pane's default focus from the pane's first moment and asking the place to take focus once shown
+ * (SPEC_DEEP_LINK_FOCUS_2026_11_30.md F1, G13), as the resolver does for a place it opens.
+ */
+export function claimedForPerson(meta: Record<string, unknown>): MetaType {
+    return { ...claimedPlace(meta), [DEST_META.placeFocus]: true } as MetaType;
+}
+
+/** `meta` with only the claim, for a view that focuses the place itself and so reads no person's ask (Settings'
+ *  Keyboard rows: only a person's click asks for one). */
+export function claimedPlace(meta: Record<string, unknown>): MetaType {
+    readPaneClaims();
+    return { ...meta, [DEST_META.placeClaim]: Date.now() } as MetaType;
+}
+
+
+/** Where this app runs (deep links build 4): the computers on its network and its own name, for a link's `host`; its
+ *  surface, for a view the surface lacks. */
+function whereItRuns(): Pick<ExecutorDeps, "peers" | "thisComputer" | "surface"> {
+    return { peers: () => peersOf(lanInstancesAtom()), thisComputer: () => getHostName(), surface: () => hostSurface() };
+}
+/** Whether `tabId` is one of this window's workspace's tabs, pinned or not. */
+function tabInWorkspace(tabId: string): boolean {
+    const ws = workspace();
+    return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
+}
+
 export function windowDeps(): ExecutorDeps {
     watchPerson();
+    readPaneClaims();
     return {
         now: () => performance.now(),
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -139,18 +183,24 @@ export function windowDeps(): ExecutorDeps {
             };
         },
         tabOf: tabOfSync,
-        tabExists: (tabId) => {
-            const ws = workspace();
-            return [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])].includes(tabId);
-        },
+        shownTab: () => atoms.activeTabId() ?? undefined,
+        ...whereItRuns(),
+        tabExists: tabInWorkspace,
         async settingExists(id) {
             const { SETTINGS_INDEX } = await import("@/app/view/settings/settings-index");
             return SETTINGS_INDEX.some((e) => e.id === id);
         },
         async vaultEntryExists(linkId) {
             const { refreshVault, vaultEntries } = await import("@/app/view/vault/vault-store");
+            // Read again only when the list shown lacks it: each read re-creates the pane's rows (and the place's mark).
+            if ((vaultEntries() ?? []).some((e) => e.link_id === linkId)) return true;
             await refreshVault();
             return (vaultEntries() ?? []).some((e) => e.link_id === linkId);
+        },
+        async connectorExists(key) {
+            // The cards are the connectors themselves, not the person's accounts: every key is there with none.
+            const { connectorEntries } = await import("@/app/view/connectors/connector-entries");
+            return connectorEntries([], null).some((e) => e.key === key);
         },
         locate: (blockId) => emitPaneLocate(blockId, { focus: false }),
         announce: announcePolite,

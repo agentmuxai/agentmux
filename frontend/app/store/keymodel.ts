@@ -5,7 +5,8 @@
 import { toggleVoiceFor } from "@/app/hook/useVoiceInput";
 import { countBasicTerms } from "@/app/store/view-actions";
 import { atoms, settingsAtom, setIsTermMultiInput } from "@/app/store/global";
-import { getBlockComponentModel, getFocusedBlockId, openOrFocusPaneByView } from "@/app/store/block-component-registry";
+import { getBlockComponentModel, getFocusedBlockId } from "@/app/store/block-component-registry";
+import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { replaceBlock } from "@/app/store/block-layout-actions";
 import { zoomAllPanesReset, zoomIn, zoomOut, zoomReset } from "@/app/store/zoom";
 import { requestTabRename } from "@/app/tab/tab-rename-request";
@@ -50,8 +51,8 @@ function registerGeneralKeys() {
     on("view:command-palette", run(() => void openCommandPalette()));
     // The key that opens it finds its code in memory (open-command-palette.ts).
     preloadCommandPaletteWhenIdle();
-    on("app:settings", run(() => void openOrFocusPaneByView("settings")));
-    on("help:shortcuts", run(() => void openOrFocusPaneByView("help")));
+    on("app:settings", run(() => void openViewForPerson("settings", "keyboard")));
+    on("help:shortcuts", run(() => void openViewForPerson("help", "keyboard")));
     on("app:escape", () => {
         if (modalsModel.hasOpenModals()) {
             modalsModel.closeTopModal();

@@ -175,6 +175,20 @@ fn end_agent_tokens(name: &str, route: Option<&str>, min_age: Duration) {
     }
 }
 
+/// Why a request that no token matched was refused, in words for the log and the refusal: it carried no credential, or
+/// one that is not a gateway token, or a gateway token this srv does not hold (srv started again since it was made, or
+/// the agent was moved to another account, relaunched or had its access ended). Nothing of the credential is read but its
+/// prefix. A harness shows all of these as a bare "HTTP 401 Not logged in"; this is where the difference is.
+pub fn unknown_token_reason(presented: Option<&str>) -> &'static str {
+    match presented {
+        None => "the model gateway needs the agent's gateway token: the request carried no credential",
+        Some(t) if t.starts_with(TOKEN_PREFIX) => {
+            "this gateway token is not current: AgentMux started again, or the agent was moved to another account or relaunched, since it was made; relaunch the agent to give it a new one"
+        }
+        Some(_) => "the model gateway needs the agent's gateway token, not another credential",
+    }
+}
+
 /// Drops the token for `key` and every record of it.
 fn end_token(reg: &mut Registry, key: &(String, String)) {
     if let Some(token) = reg.by_agent.remove(key) {
@@ -239,6 +253,19 @@ mod tests {
                 "route": "anthropic",
                 "account": account,
             }));
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_whether_no_credential_another_credential_or_a_gateway_token_srv_does_not_hold_was_shown() {
+        let none = unknown_token_reason(None);
+        let other = unknown_token_reason(Some("sk-ant-not-a-gateway-token"));
+        let stale = unknown_token_reason(Some(&format!("{TOKEN_PREFIX}0123456789abcdef")));
+        assert_eq!(std::collections::HashSet::from([none, other, stale]).len(), 3, "three causes, three answers");
+        assert!(none.contains("no credential"));
+        assert!(stale.contains("started again") && stale.contains("relaunch"));
+        for text in [none, other, stale] {
+            assert!(!text.contains("sk-ant") && !text.contains("0123456789abcdef"), "nothing of what was shown is repeated");
         }
     }
 

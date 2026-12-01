@@ -113,7 +113,7 @@ ring = { version = "0.17", default-features = false, features = ["alloc"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # The screen-mode Browser pane (streamed_browser/screen): reads the pixels of a virtual X screen and sends pointer and key events to it.
 # Pure Rust (no libxcb); already in the lock for other crates.
-x11rb = { version = "0.13", features = ["xtest", "damage"] }
+x11rb = { version = "0.13", features = ["xtest", "damage", "randr"] }
 
 [target.'cfg(windows)'.dependencies]
 # Out-of-process crash dump capture via VEH + named-pipe IPC.
@@ -154,6 +154,10 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Com",
     "Win32_System_Registry",
     "Win32_NetworkManagement_NetManagement",
+    # The service's Windows Event Log entries (agentmux_cli/winevent.rs).
+    "Win32_System_EventLog",
+    # The service sends its own stderr to server.log (agentmux_cli/winservice.rs).
+    "Win32_System_Console",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]

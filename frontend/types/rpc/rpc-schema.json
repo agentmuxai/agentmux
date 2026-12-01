@@ -855,6 +855,44 @@
     }
   },
   {
+    "command": "agent:memory:dream_get",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGetData",
+    "requestName": "CommandDreamGetData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamGetData"
+      ],
+      "name": "CommandDreamGetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamGetResult",
+    "responseName": "DreamGetResult",
+    "responseTs": {
+      "imports": [
+        "DreamGetResult"
+      ],
+      "name": "DreamGetResult"
+    }
+  },
+  {
+    "command": "agent:memory:dreams_list",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamsListData",
+    "requestName": "CommandDreamsListData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamsListData"
+      ],
+      "name": "CommandDreamsListData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamsListResult",
+    "responseName": "DreamsListResult",
+    "responseTs": {
+      "imports": [
+        "DreamsListResult"
+      ],
+      "name": "DreamsListResult"
+    }
+  },
+  {
     "command": "agent:memory:history",
     "request": "agentmux_srv_core::backend::rpc_types::native_memory::CommandNativeMemoryHistoryData",
     "requestName": "CommandNativeMemoryHistoryData",
@@ -1976,6 +2014,25 @@
         "BookmarksResult"
       ],
       "name": "BookmarksResult"
+    }
+  },
+  {
+    "command": "browser.session.show",
+    "request": "agentmux_srv::server::browser_sessions::CommandBrowserSessionShowData",
+    "requestName": "CommandBrowserSessionShowData",
+    "requestTs": {
+      "imports": [
+        "CommandBrowserSessionShowData"
+      ],
+      "name": "CommandBrowserSessionShowData"
+    },
+    "response": "agentmux_srv::server::browser_sessions::BrowserSessionShowResult",
+    "responseName": "BrowserSessionShowResult",
+    "responseTs": {
+      "imports": [
+        "BrowserSessionShowResult"
+      ],
+      "name": "BrowserSessionShowResult"
     }
   },
   {

@@ -244,8 +244,6 @@ pub fn default_model_for(provider_id: &str) -> Option<&'static str> {
     match provider_id {
         "claude" => Some("sonnet"),
         "codex" => Some("gpt-6-astra"),
-        // One of the ids `agy models` lists (agy 1.1.11).
-        "antigravity" => Some("gemini-3.8-flash-medium"),
         _ => None,
     }
 }
@@ -301,12 +299,12 @@ impl ProviderConfig {
     }
 
     /// The flag that passes the prompt as an argument, for a CLI that doesn't
-    /// read it from stdin: `agy` ignores stdin and needs `-p <prompt>`
-    /// (SPEC_ANTIGRAVITY_HARNESS_REAL_CLI_2026_10_06.md). `None`, the prompt
-    /// goes on stdin, for every other provider. Stored in pane meta as
-    /// `agent:prompt_arg_flag`; the frontend's `promptArgFlag` mirrors it.
+    /// read it from stdin. No built-in provider needs one now, so the prompt
+    /// goes on stdin for all of them; the spawn path still honours the flag
+    /// stored in pane meta as `agent:prompt_arg_flag` (the frontend's
+    /// `promptArgFlag` mirrors it).
     pub fn prompt_arg_flag(&self) -> Option<&'static str> {
-        (self.id == "antigravity").then_some("-p")
+        None
     }
 }
 
@@ -323,7 +321,6 @@ pub mod openclaw;
 pub mod pi;
 pub mod muxcode;
 pub mod copilot;
-pub mod antigravity;
 pub mod aider;
 pub mod cline;
 pub mod crush;
@@ -343,7 +340,6 @@ use openclaw::OPENCLAW;
 use pi::PI;
 use muxcode::MUX_CODE;
 use copilot::COPILOT;
-use antigravity::ANTIGRAVITY;
 use aider::AIDER;
 use cline::CLINE;
 use crush::CRUSH;
@@ -367,7 +363,6 @@ static REGISTRY: LazyLock<HashMap<&'static str, &'static ProviderConfig>> = Lazy
     m.insert(PI.id, &PI);
     m.insert(COPILOT.id, &COPILOT);
     m.insert(MUX_CODE.id, &MUX_CODE);
-    m.insert(ANTIGRAVITY.id, &ANTIGRAVITY);
     m.insert(KILO.id, &KILO);
     m.insert(CLINE.id, &CLINE);
     m.insert(OPENCODE.id, &OPENCODE);
@@ -398,9 +393,6 @@ static ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m.insert("copilot_cli", "copilot");
     m.insert("mux-code", "muxcode");
     m.insert("mux_code", "muxcode");
-    m.insert("agy", "antigravity");
-    m.insert("antigravity-cli", "antigravity");
-    m.insert("antigravity_cli", "antigravity");
     m.insert("kilocode", "kilo");
     m.insert("kilo-code", "kilo");
     m.insert("cline-cli", "cline");
@@ -434,16 +426,12 @@ pub fn resolve_provider_alias(id: &str) -> &'static str {
 }
 
 /// Where a PATH-only provider's own installer puts its CLI, for the case
-/// where that folder is not on this process's PATH yet. Antigravity's
+/// where that folder is not on this process's PATH yet. A provider's
 /// installer adds its folder to the user's PATH, but an AgentMux that is
 /// already running keeps the PATH it started with, so without this the CLI
 /// would read as missing until AgentMux restarts.
 pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
     match resolve_provider_alias(provider_id) {
-        "antigravity" => antigravity_install_paths(
-            std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from),
-            dirs::home_dir(),
-        ),
         "goose" => goose_install_paths(dirs::home_dir()),
         "grok" => grok_install_paths(dirs::home_dir()),
         "aider" => aider_install_paths(dirs::home_dir()),
@@ -508,25 +496,6 @@ fn muse_install_paths(install_dir: Option<std::path::PathBuf>, home: Option<std:
     }
 }
 
-/// `%LOCALAPPDATA%\agy\bin\agy.exe` on Windows and `~/.local/bin/agy`
-/// elsewhere: the default `TARGET_DIR` of Google's installers,
-/// https://antigravity.google/cli/install.ps1 and the `.sh` one beside it.
-fn antigravity_install_paths(
-    local_app_data: Option<std::path::PathBuf>,
-    home: Option<std::path::PathBuf>,
-) -> Vec<std::path::PathBuf> {
-    if cfg!(windows) {
-        local_app_data
-            .map(|d| d.join("agy").join("bin").join("agy.exe"))
-            .into_iter()
-            .collect()
-    } else {
-        home.map(|h| h.join(".local").join("bin").join("agy"))
-            .into_iter()
-            .collect()
-    }
-}
-
 /// The `pi` installed next to `cmd` when `cmd` is pi-acp, for
 /// `PI_ACP_PI_COMMAND` (blockcontroller/acp.rs) and the auth check (`run_auth_check`). Without it pi-acp runs whatever `pi` is on PATH, often
 /// none (the managed install's `.bin` isn't on PATH) or an older one.
@@ -551,6 +520,26 @@ pub fn is_pi_acp(cmd: &str) -> bool {
         .file_stem()
         .is_some_and(|s| s.to_string_lossy().eq_ignore_ascii_case("pi-acp"))
 }
+
+/// A harness AgentMux no longer offers, with the one sentence an agent that used it is told. Such an agent is kept (its
+/// definition and history stay) and does not start; a pane that is still running it is refused at its next turn.
+/// `None` for every provider that is offered. Antigravity: Google's terms do not allow third-party tools on its login,
+/// and an account that does it can be suspended.
+pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
+    match provider_id.trim().to_ascii_lowercase().as_str() {
+        "antigravity" | "agy" | "antigravity-cli" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
+        _ => None,
+    }
+}
+
+/// What a pane that used a retired harness is told, by the output format it was opened with. Panes record that format
+/// at launch (`agentOutputFormat`), so a pane restored from before the harness was removed is recognised without its
+/// definition.
+pub fn retired_reason_for_output_format(format: &str) -> Option<&'static str> {
+    (format == "agy-stream-json").then_some(RETIRED_ANTIGRAVITY)
+}
+
+const RETIRED_ANTIGRAVITY: &str = "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
 
 /// Look up a provider by canonical ID or alias.
 ///

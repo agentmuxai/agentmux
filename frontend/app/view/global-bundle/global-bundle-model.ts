@@ -128,7 +128,7 @@ export function formatGlobalBundleBlock(sections: Bundle[]): string {
 
 /** Groups every provider in the catalog by its resolved
  *  `startupInstructionsFilename`, e.g. `claude`+`muxcode` → `"CLAUDE.md"`,
- *  `gemini`+`antigravity` → `"GEMINI.md"`. Providers with no confirmed
+ *  `gemini`+`qwen` → `"GEMINI.md"`. Providers with no confirmed
  *  native file (currently only `kimi`) are excluded here — see
  *  `GlobalBundleViewModel.noFileProvidersAtom` for those. Order matches
  *  `PROVIDERS`' own declaration order (insertion order), not alphabetical —

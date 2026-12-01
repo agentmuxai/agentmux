@@ -49,6 +49,7 @@ fn plan(max_tail: i64) -> SwapPlan<'static> {
         drop: vec!["output.idx"],
         records: vec![("output.consol", b"{\"done\":1}\n".to_vec())],
         max_tail,
+        settle_ms: 0,
         stamps: None,
         rewrite: vec![],
     }
@@ -141,6 +142,39 @@ fn more_than_the_most_tail_is_behind_and_changes_nothing() {
     assert_eq!(fs.swap_in_next(ZONE, &base, &plan(4)).unwrap(), SwapOutcome::Behind { old_size: 11 });
     assert_eq!(text(&fs, "output"), "a\nbbbbbbbb\n");
     assert_eq!(text(&fs, "output.next"), "a\n");
+}
+
+#[test]
+fn an_unterminated_end_waits_until_the_file_has_been_idle_and_is_then_left_out() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.append_data(ZONE, "output", b"c\n{\"type\"").unwrap();
+    // Still being written: behind, however long the limit is not set.
+    assert_eq!(fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap(), SwapOutcome::Behind { old_size: 13 });
+    let mut idle = plan(1 << 20);
+    idle.settle_ms = 3_600_000;
+    assert_eq!(fs.swap_in_next(ZONE, &base, &idle).unwrap(), SwapOutcome::Behind { old_size: 13 }, "written a moment ago");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\n{\"type\"");
+    idle.settle_ms = 1;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let out = fs.swap_in_next(ZONE, &base, &idle).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { old_size: 13, tail: 9, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\n", "the complete lines are copied, the torn fragment is not");
+    assert_eq!(fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines, 3);
+}
+
+#[test]
+fn a_file_that_ends_in_only_a_torn_fragment_swaps_with_nothing_copied() {
+    let fs = mem();
+    let base = setup(&fs, b"a\nb\n", b"a\nb\n");
+    fs.append_data(ZONE, "output", b"{\"type\"").unwrap();
+    let mut idle = plan(1 << 20);
+    idle.settle_ms = 1;
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    let out = fs.swap_in_next(ZONE, &base, &idle).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { old_size: 11, tail: 7, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\n");
+    assert!(!exists(&fs, "output.next") && !exists(&fs, "output.idx"));
 }
 
 #[test]

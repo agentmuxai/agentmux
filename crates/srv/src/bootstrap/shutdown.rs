@@ -141,7 +141,7 @@ pub fn spawn_wal_checkpoint_loop(
 ///   the parts framed. A pass of at most [`framer::PASS_FRAMES`] frames each
 ///   minute, or every few seconds while there is work.
 pub fn spawn_global_transcripts_truncate_loop(token: tokio_util::sync::CancellationToken, store: Option<Arc<FileStore>>) {
-    use crate::backend::transcript::framer;
+    use crate::backend::transcript::{framer, kinds};
     let Some(store) = store else { return };
     let Some(mut owner) = crate::backend::storage::filestore::TruncateOwner::for_store(&store) else { return };
     let Some(dir) = store.path().and_then(|p| p.parent()).map(|p| p.to_path_buf()) else { return };
@@ -154,6 +154,14 @@ pub fn spawn_global_transcripts_truncate_loop(token: tokio_util::sync::Cancellat
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
+                // An append put a group behind a live tail: frame it now, after a short wait so the appends that
+                // follow it share the pass.
+                _ = framer::woken() => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(2)) => {}
+                        _ = token.cancelled() => break,
+                    }
+                }
                 _ = token.cancelled() => break,
             }
             wait = std::time::Duration::from_secs(60);
@@ -179,7 +187,21 @@ pub fn spawn_global_transcripts_truncate_loop(token: tokio_util::sync::Cancellat
                     _ => {}
                 }
             }
+            // What the history is made of (`transcript::kinds`): the owner counts a budget of bytes
+            // each pass, a file once and then only what is appended, and goes on every few seconds
+            // until every file is counted.
+            let mut kinds_left = false;
+            if owner.is_owner() {
+                let store = Arc::clone(&store);
+                match tokio::task::spawn_blocking(move || kinds::step(&store, kinds::STEP_BYTES)).await {
+                    Ok(report) => kinds_left = !report.done,
+                    Err(e) => tracing::warn!(error = %e, "history kinds: the counting task failed"),
+                }
+            }
             if !framer::enabled() {
+                if kinds_left {
+                    wait = std::time::Duration::from_secs(5);
+                }
                 continue;
             }
             let (store, dir, skip) = (Arc::clone(&store), dir.clone(), Arc::clone(&skip));
@@ -207,7 +229,7 @@ pub fn spawn_global_transcripts_truncate_loop(token: tokio_util::sync::Cancellat
                             "framer: compressed"
                         );
                     }
-                    if !report.done && report.waiting.is_none() {
+                    if (!report.done && report.waiting.is_none()) || kinds_left {
                         wait = std::time::Duration::from_secs(5);
                     }
                 }

@@ -73,7 +73,7 @@ import { setPlatform } from "@/util/platformutil";
 import { chromeZoomAtom } from "./chrome-zoom";
 import { LOCAL_ZOOM_HOLD_MS, paneZoom, resetPaneZoomForTests } from "./pane-zoom-local";
 import { useZoomAnchor } from "./zoom-anchor";
-import { chromeZoomIn, initChromeZoom, usePaneZoomWheel, zoomAllPanesIn, zoomAllPanesOut, zoomBlockByWheel, zoomBlockIn, zoomIndicatorTargetAtom, zoomIndicatorTextAtom, setZoomStepRatio } from "./zoom";
+import { chromeZoomIn, initChromeZoom, setChromeZoomTo, usePaneZoomWheel, zoomAllPanesIn, zoomAllPanesOut, zoomBlockByWheel, zoomBlockIn, zoomIndicatorTargetAtom, zoomIndicatorTextAtom, setZoomStepRatio } from "./zoom";
 import { setZoomMax } from "./zoom-factor";
 
 // term:fontsize is pinned to 20 for every test block so effective font size
@@ -643,5 +643,18 @@ describe("chrome zoom in a burst of steps", () => {
         expect(chromeZoomAtom()).toBe(1);
         chromeZoomIn(0.05);
         expect(css()).toBe("1.05");
+    });
+});
+
+describe("chrome zoom set by value", () => {
+    beforeEach(() => sessionStorage.clear());
+
+    it("settles at once, over a wheel step still waiting for its frame", () => {
+        initChromeZoom();
+        chromeZoomIn(0.1); // shows now and holds the next frame
+        chromeZoomIn(0.1); // queued behind it: the atom does not show it yet
+        setChromeZoomTo(0.8);
+        expect(chromeZoomAtom()).toBe(0.8);
+        expect(document.documentElement.style.getPropertyValue("--zoomfactor")).toBe("0.8");
     });
 });

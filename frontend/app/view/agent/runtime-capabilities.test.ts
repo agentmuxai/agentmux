@@ -39,7 +39,7 @@ describe("effortApplies", () => {
         expect(effortApplies("claude", "sonnet")).toBe(true);
         expect(effortApplies(undefined, "sonnet")).toBe(true);
         expect(effortApplies("claude", "claude-haiku-4-5-20251001")).toBe(false);
-        for (const p of ["codex", "gemini", "kimi", "qwen", "antigravity", "copilot"]) {
+        for (const p of ["codex", "gemini", "kimi", "qwen", "copilot"]) {
             expect(effortApplies(p, "sonnet"), p).toBe(false);
         }
     });

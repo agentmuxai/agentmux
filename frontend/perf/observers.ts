@@ -16,9 +16,13 @@
  */
 
 import { startFrameSampler } from "./frame-sample";
-import { startLongFrameObserver } from "./long-frames";
+import { createSlowJsonLogger } from "./json-continuations";
+import { startLongFrameObserver, subscribeLongFrames } from "./long-frames";
+import { startCensus } from "./census";
+import { flightRecorder, startFlightRecorder } from "./flight-recorder";
 import { peekMuxObject, makeORef } from "@/store/mos";
 import { createSlowInteractionLogger, type SlowInteraction } from "./slow-interactions";
+import { startTypingProbe } from "./typing-probe";
 import { perfStore } from "./store";
 
 const PERF_LOG_PREFIX = "[perf]";
@@ -47,6 +51,7 @@ function startLongTaskObserver(): (() => void) | null {
                     `name=${entry.name} startTime=${entry.startTime.toFixed(1)}`,
             );
             perfStore.recordLongTask(entry.duration);
+            flightRecorder()?.task(entry.duration, entry.startTime);
         }
     });
     try {
@@ -116,7 +121,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver()].filter(
+    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus()].filter(
         (f): f is () => void => f != null,
     );
     return () => {

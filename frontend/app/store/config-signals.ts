@@ -9,6 +9,54 @@ import { createMemo, createSignal } from "solid-js";
 
 export const [fullConfigAtom, setFullConfigAtom] = createSignal<FullConfigType>(null);
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * `next`, with every part that says what the same part of `prev` says replaced by `prev`'s own object; `prev`
+ * itself when nothing differs. Both are plain JSON values (a `config` event's payload). Neither is changed: a
+ * part that differs is a new object that shares its unchanged children with `prev`.
+ *
+ * It is what lets a reader of one part of the config stay asleep when another part changes: a memo of
+ * `fullConfigAtom()?.widgets`, of `settingsAtom()` or of one setting that is a list sees the object it had.
+ */
+export function keepUnchanged<T>(prev: T, next: T): T {
+    if (Object.is(prev, next)) return prev;
+    if (Array.isArray(prev) && Array.isArray(next)) {
+        let same = prev.length === next.length;
+        const out = next.map((item, i) => {
+            const kept = i < prev.length ? keepUnchanged(prev[i], item) : item;
+            if (kept !== prev[i]) same = false;
+            return kept;
+        });
+        return same ? prev : (out as T);
+    }
+    if (isRecord(prev) && isRecord(next)) {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        // The order of the keys counts: a reader may list them in it.
+        let same = prevKeys.length === nextKeys.length;
+        const out: Record<string, unknown> = {};
+        for (let i = 0; i < nextKeys.length; i++) {
+            const key = nextKeys[i];
+            const had = Object.hasOwn(prev, key);
+            const kept = had ? keepUnchanged(prev[key], next[key]) : next[key];
+            if (!had || kept !== prev[key] || prevKeys[i] !== key) same = false;
+            out[key] = kept;
+        }
+        return same ? prev : (out as T);
+    }
+    return next;
+}
+
+/**
+ * Take the config srv just sent. srv sends the whole config on every change, and again when the file watcher
+ * sees the write it made itself, so most of each event (often all of it) says what is known already: only the
+ * parts that differ get a new object, and an event that changes nothing wakes no reader at all.
+ */
+export function applyFullConfig(next: FullConfigType): void {
+    setFullConfigAtom((prev) => keepUnchanged(prev, next));
+}
+
 export const settingsAtom = createMemo<SettingsType>(() => fullConfigAtom()?.settings ?? ({} as SettingsType));
 
 // Browser pane start page — rides GetFullConfig's `browserstartpage` field

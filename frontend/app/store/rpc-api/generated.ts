@@ -88,6 +88,7 @@ import type { BookmarksResult } from "@/types/rpc/BookmarksResult";
 import type { BrowserGrantsResult } from "@/types/rpc/BrowserGrantsResult";
 import type { BrowserPauseAll } from "@/types/rpc/BrowserPauseAll";
 import type { BrowserProfilesResult } from "@/types/rpc/BrowserProfilesResult";
+import type { BrowserSessionShowResult } from "@/types/rpc/BrowserSessionShowResult";
 import type { BuildSlotView } from "@/types/rpc/BuildSlotView";
 import type { Bundle } from "@/types/rpc/Bundle";
 import type { BundleImportCommitResponse } from "@/types/rpc/BundleImportCommitResponse";
@@ -156,6 +157,7 @@ import type { CommandBrowserProfileCreateData } from "@/types/rpc/CommandBrowser
 import type { CommandBrowserProfileDeleteData } from "@/types/rpc/CommandBrowserProfileDeleteData";
 import type { CommandBrowserProfileUpdateData } from "@/types/rpc/CommandBrowserProfileUpdateData";
 import type { CommandBrowserProfilesListData } from "@/types/rpc/CommandBrowserProfilesListData";
+import type { CommandBrowserSessionShowData } from "@/types/rpc/CommandBrowserSessionShowData";
 import type { CommandBrowserSigninFillData } from "@/types/rpc/CommandBrowserSigninFillData";
 import type { CommandBrowserSigninListCloseData } from "@/types/rpc/CommandBrowserSigninListCloseData";
 import type { CommandBrowserSigninOfferAnswerData } from "@/types/rpc/CommandBrowserSigninOfferAnswerData";
@@ -179,6 +181,8 @@ import type { CommandDeleteBundleData } from "@/types/rpc/CommandDeleteBundleDat
 import type { CommandDeleteIdentityAccountData } from "@/types/rpc/CommandDeleteIdentityAccountData";
 import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBlockData";
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
+import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
+import type { CommandDreamsListData } from "@/types/rpc/CommandDreamsListData";
 import type { CommandEventReadHistoryData } from "@/types/rpc/CommandEventReadHistoryData";
 import type { CommandFleetBroadcastData } from "@/types/rpc/CommandFleetBroadcastData";
 import type { CommandFleetBulkStopData } from "@/types/rpc/CommandFleetBulkStopData";
@@ -333,6 +337,8 @@ import type { DeleteDroneResp } from "@/types/rpc/DeleteDroneResp";
 import type { DeleteEditorFileReq } from "@/types/rpc/DeleteEditorFileReq";
 import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAccountResult";
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
+import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
+import type { DreamsListResult } from "@/types/rpc/DreamsListResult";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
 import type { DroneApproval } from "@/types/rpc/DroneApproval";
 import type { DroneDefinition } from "@/types/rpc/DroneDefinition";
@@ -2229,6 +2235,14 @@ export const GeneratedApi = {
   ): Promise<NativeMemoryReleaseResult> {
     return client.rpcCall("agent:memory:release", data, opts);
   },
+  // command "agent:memory:dreams_list"
+  DreamsListCommand(client: RpcClient, data: CommandDreamsListData, opts?: RpcOpts): Promise<DreamsListResult> {
+    return client.rpcCall("agent:memory:dreams_list", data, opts);
+  },
+  // command "agent:memory:dream_get"
+  DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {
+    return client.rpcCall("agent:memory:dream_get", data, opts);
+  },
   // command "agent:memory:diff"
   NativeMemoryDiffCommand(
     client: RpcClient,
@@ -2320,6 +2334,14 @@ export const GeneratedApi = {
   // command "operator.challenge"
   OperatorChallengeCommand(client: RpcClient, opts?: RpcOpts): Promise<OperatorChallengeResult> {
     return client.rpcCall("operator.challenge", {}, opts);
+  },
+  // command "browser.session.show"
+  BrowserSessionShowCommand(
+    client: RpcClient,
+    data: CommandBrowserSessionShowData,
+    opts?: RpcOpts
+  ): Promise<BrowserSessionShowResult> {
+    return client.rpcCall("browser.session.show", data, opts);
   },
   // command "pane.confirm.decide"
   PaneConfirmDecideCommand(

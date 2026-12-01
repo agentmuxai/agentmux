@@ -3,7 +3,7 @@
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { createMemo, createSignal, type Accessor } from "solid-js";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 
 export { WARDEN_SECTION_LABELS, WARDEN_SECTIONS, type WardenSection } from "./warden-sections";
 import { WARDEN_SECTION_LABELS } from "./warden-sections";
@@ -23,7 +23,7 @@ export class WardenViewModel {
 
     constructor(ctx: PaneTabHostContext) {
         this.blockId = ctx.blockId;
-        this.zoomAtom = createMemo<number>(() => readZoom(ctx.meta()));
+        this.zoomAtom = createMemo<number>(() => paneZoom(ctx.blockId, ctx.meta()));
         this.shown = createMemo(() => (ctx.visibility?.() ?? "active") === "active");
         const [jobsFailing, setJobsFailing] = createSignal(0);
         this.jobsFailing = jobsFailing;

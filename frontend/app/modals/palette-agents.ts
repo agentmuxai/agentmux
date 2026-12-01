@@ -19,11 +19,18 @@ import { mergeOpenDefinitions } from "@/app/view/agent/open-agent-panes";
 import { revealBlock } from "@/app/util/reveal-block";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import type { AgentSeat } from "@/types/rpc/AgentSeat";
+import { afterPaint } from "@/perf/instant-path";
 import { createMemo, createSignal, onMount } from "solid-js";
 import { agentEntries } from "./palette-agent-entries";
 
-/** Where the agent is open, anywhere in this AgentMux: this window's panes, and srv's for the others. */
+/**
+ * Where the agent is open, anywhere in this AgentMux. The panes this window knows come first, from memory, so selecting
+ * an agent that is open here shows its pane with no call to srv in between; only an agent not open here asks srv for
+ * the other windows' panes.
+ */
 async function openBlockOf(agentId: string): Promise<string | undefined> {
+    const here = getOpenDefinitionMap().get(agentId);
+    if (here) return here;
     let panes: Awaited<ReturnType<typeof RpcApi.AgentOpenPanesCommand>>["panes"] = [];
     try {
         panes = (await RpcApi.AgentOpenPanesCommand(TabRpcClient, {}))?.panes ?? [];
@@ -82,7 +89,7 @@ async function loadSeats(): Promise<void> {
 function useAgentSeats(): () => SeatMap {
     onMount(() => {
         // Not before the first frame: the read answers after it, with nothing waiting on it.
-        setTimeout(() => void loadSeats(), 0);
+        afterPaint(() => void loadSeats());
         if (!watchingAgents) {
             watchingAgents = true;
             onMuxEvent(WpsEvent.AgentsChanged, () => void loadSeats());

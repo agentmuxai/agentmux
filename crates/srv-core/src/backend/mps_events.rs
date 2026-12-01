@@ -618,7 +618,7 @@ pub struct PaneAgentOpenedEvent {
     pub title: Option<String>,
 }
 
-/// `deeplink:open`: an agent asked to open a deep link and srv's guard let it through
+/// `deeplink:open`: an agent, or the operating system, asked to open a deep link and srv's guard let it through
 /// (docs/specs/SPEC_DEEP_LINKS_ONE_FRAMEWORK_2026_11_20.md §4.2). The window named by `window_id` (or, with none, the
 /// one the person last used) carries it out with the app's executor and answers `deeplink.open.done`. Every field is
 /// srv's own: the link is the canonical form srv parsed, never the agent's text.
@@ -628,8 +628,14 @@ pub struct DeepLinkOpenEvent {
     pub request_id: String,
     /// The canonical link (R7).
     pub link: String,
-    /// The agent's id (its slug), for the record and the announcement.
+    /// The agent's id (its slug), for the record and the announcement; empty for an open from the operating system.
     pub agent_id: String,
+    /// Who asked, when it is not an agent: `os`, a link another program handed to AgentMux (G4e). The window carries
+    /// it out by the operating system's rules: in the window the person used last, replacing nothing, taking no
+    /// field's focus.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = r#""os""#)]
+    pub source: Option<String>,
     /// The caller's own conversation pane, when it has one: `beside` opens next to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -735,6 +741,8 @@ pub struct FloaterPlace {
     pub cascade: u32,
     /// Whether the window may take the foreground. Always false for an agent's open.
     pub activate: bool,
+    /// A background session's window: kept off every screen, not placed in the work area.
+    pub background: bool,
 }
 
 /// `agent:process-added`: a process joined an agent pane's tree.

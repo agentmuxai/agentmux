@@ -52,6 +52,8 @@ describe("SuperviseActions", () => {
         expect(queryByText(/Groups/)).toBeNull();
         expect(queryByText("Stats")).toBeNull();
         expect(queryByText("Broadcast")).toBeNull();
+        // The supervisor section's place for a link (swarm-place.ts), not an agent row's chip with the same icon.
+        expect(queryByText("Mode")!.closest("button")!.getAttribute("data-swarm-place")).toBe("supervisor");
     });
 
     it("is there with nothing selected, with both off and saying to select agents", () => {

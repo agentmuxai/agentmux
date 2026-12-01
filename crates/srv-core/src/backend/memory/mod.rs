@@ -8,6 +8,7 @@ pub mod adopt;
 pub mod delivery;
 pub mod delivery_state;
 pub mod dir_claims;
+pub mod dream_proposal;
 pub mod fit;
 pub mod fleet;
 pub mod global_record;

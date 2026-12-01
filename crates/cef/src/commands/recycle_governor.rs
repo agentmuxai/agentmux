@@ -14,10 +14,15 @@
 //! recycle blocker) and either recycles itself or declines with
 //! `recycle_declined`, which holds the window back for the idle time.
 //!
-//! A window that is only quiet (a minute, not ten) and big gets the garbage
-//! collection alone, now and then: a closed tool preview leaves its nodes
-//! detached until a collection frees them, and nothing else triggers one while
-//! the window sits unused (docs/reports/REPORT_HISTORY_OPEN_RENDERER_MEMORY_2026_11_10.md).
+//! A window that is only quiet and big gets the garbage collection alone: a
+//! closed tool preview leaves its nodes detached until a collection frees them,
+//! and nothing else triggers one while the window sits unused
+//! (docs/reports/REPORT_HISTORY_OPEN_RENDERER_MEMORY_2026_11_10.md). A major
+//! collection of a renderer of a gigabyte or more stops its page for half a
+//! second or more, with no script and no render in the frame, so it is for a
+//! window nobody is looking at: a minimized one, every `tidy_every`; or one
+//! that has been out of use for `tidy_quiet_seen`, once per such stretch
+//! (task #48863: a freeze about every 603 s, 10 ticks and the collection's own wait).
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -46,9 +51,10 @@ pub(crate) struct Limits {
     pub between: Duration,
     /// A window's baseline is its size this long after its last load.
     pub baseline_after: Duration,
-    /// How long a window must have been out of use before its garbage is collected (no reload).
-    pub tidy_quiet: Duration,
-    /// At most one such collection per window in this long.
+    /// How long a window that is not minimized must have been out of use before its garbage is collected (no
+    /// reload), and then once until the window is used again: its page stops for the collection.
+    pub tidy_quiet_seen: Duration,
+    /// At most one such collection per minimized window in this long.
     pub tidy_every: Duration,
 }
 
@@ -61,7 +67,7 @@ impl Limits {
         per_window: Duration::from_secs(60 * 60),
         between: Duration::from_secs(60),
         baseline_after: Duration::from_secs(60),
-        tidy_quiet: Duration::from_secs(60),
+        tidy_quiet_seen: Duration::from_secs(10 * 60),
         tidy_every: Duration::from_secs(10 * 60),
     };
 
@@ -162,16 +168,22 @@ pub(crate) fn decide(
 }
 
 /// The window to collect garbage in now, if any: big enough to matter (the
-/// recycle floor), quiet for `tidy_quiet` (a minimized window is), and not
-/// collected within `tidy_every`. The largest when several qualify. Pure, for the tests.
+/// recycle floor) and one nobody is looking at. A minimized window is due again
+/// `tidy_every` after its last collection. Any other window must have been out
+/// of use for `tidy_quiet_seen` and is collected once until it is used again,
+/// because the collection stops its page for half a second or more. The largest
+/// when several qualify. Pure, for the tests.
 pub(crate) fn pick_tidy(now: Instant, samples: &[Sample], tracks: &HashMap<String, Track>, limits: &Limits) -> Option<String> {
     samples
         .iter()
         .filter(|s| {
             let Some(t) = tracks.get(&s.label) else { return false };
-            s.mb.is_some_and(|mb| mb >= limits.min_mb)
-                && (s.minimized || now.duration_since(t.last_active) >= limits.tidy_quiet)
-                && t.last_tidy.is_none_or(|at| now.duration_since(at) >= limits.tidy_every)
+            let due = if s.minimized {
+                t.last_tidy.is_none_or(|at| now.duration_since(at) >= limits.tidy_every)
+            } else {
+                now.duration_since(t.last_active) >= limits.tidy_quiet_seen && t.last_tidy.is_none_or(|at| at < t.last_active)
+            };
+            s.mb.is_some_and(|mb| mb >= limits.min_mb) && due
         })
         .max_by_key(|s| s.mb)
         .map(|s| s.label.clone())
@@ -285,26 +297,34 @@ fn collect_garbage(state: &Arc<AppState>, label: &str) {
     });
 }
 
+/// The window to collect in now, marked as collected. It is marked before the collection, so a window that can't be
+/// reached is not retried every minute, but only when the governor is on and no native dialog is open: a skipped
+/// attempt must not use up the one collection a window that can be seen gets until it is used again.
+fn claim_tidy(governor: &Mutex<Governor>, limits: &Limits, samples: &[Sample], now: Instant, enabled: impl Fn() -> bool) -> Option<String> {
+    let label = pick_tidy(now, samples, &governor.lock().unwrap().tracks, limits)?;
+    if !enabled() {
+        return None;
+    }
+    if let Some(t) = governor.lock().unwrap().tracks.get_mut(&label) {
+        t.last_tidy = Some(now);
+    }
+    Some(label)
+}
+
 /// Collect garbage in the quiet window `pick_tidy` names, once per `tidy_every`. No reload: the page keeps
 /// everything, and the collection frees what closed previews left detached.
 fn tidy(state: &Arc<AppState>, limits: &Limits, samples: &[Sample], now: Instant, enabled: impl Fn() -> bool) {
-    let label = {
-        let mut g = GOVERNOR.lock().unwrap();
-        let Some(label) = pick_tidy(now, samples, &g.tracks, limits) else { return };
-        // Marked before the collection, so a window that can't be reached is not retried every minute.
-        if let Some(t) = g.tracks.get_mut(&label) {
-            t.last_tidy = Some(now);
-        }
-        label
-    };
-    if !enabled() {
-        return;
-    }
-    let before = samples.iter().find(|s| s.label == label).and_then(|s| s.mb);
+    let Some(label) = claim_tidy(&GOVERNOR, limits, samples, now, enabled) else { return };
+    let sample = samples.iter().find(|s| s.label == label);
+    let before = sample.and_then(|s| s.mb);
+    let minimized = sample.is_some_and(|s| s.minimized);
+    let started = Instant::now();
     collect_garbage(state, &label);
+    let gc_ms = started.elapsed().as_millis() as u64;
     std::thread::sleep(Duration::from_secs(2));
     let after = super::recycle::renderer_mb(state, &label);
-    tracing::info!(target: "recycle", label, before_mb = before, after_gc_mb = after, "[recycle] {label} quiet: collected garbage");
+    // gc_ms is how long the page was stopped, about: the line proves the cost and which windows pay it.
+    tracing::info!(target: "recycle", label, before_mb = before, after_gc_mb = after, gc_ms, minimized, "[recycle] {label} quiet: collected garbage in {gc_ms} ms (minimized={minimized})");
 }
 
 fn tick(state: &Arc<AppState>, limits: &Limits) {
@@ -468,34 +488,64 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_big_window_gets_its_garbage_collected_without_waiting_for_the_idle_time() {
+    fn a_big_window_out_of_use_for_a_while_gets_its_garbage_collected_before_the_idle_time_to_recycle() {
         let n = now();
         let quiet = one("main", track(n, 2 * MIN));
         assert_eq!(decide(n, &[sample("main", 900)], &quiet, &Limits::SPEC, PressureLevel::Normal, None), None, "not idle enough to recycle");
-        assert_eq!(pick_tidy(n, &[sample("main", 900)], &quiet, &Limits::SPEC).as_deref(), Some("main"));
+        assert_eq!(pick_tidy(n, &[sample("main", 900)], &quiet, &Limits::SPEC), None, "a window someone may be looking at waits");
+        let longer = one("main", track(n, Limits::SPEC.tidy_quiet_seen));
+        assert_eq!(pick_tidy(n, &[sample("main", 900)], &longer, &Limits::SPEC).as_deref(), Some("main"));
     }
 
     #[test]
     fn no_collection_for_a_small_window_one_in_use_or_one_just_collected() {
         let n = now();
-        let quiet = one("main", track(n, 2 * MIN));
+        let quiet = one("main", track(n, 11 * MIN));
         assert_eq!(pick_tidy(n, &[sample("main", 590)], &quiet, &Limits::SPEC), None, "under the floor");
         let in_use = one("main", track(n, Duration::from_secs(30)));
         assert_eq!(pick_tidy(n, &[sample("main", 900)], &in_use, &Limits::SPEC), None, "used 30 s ago");
-        let min = Sample { minimized: true, ..sample("main", 900) };
-        assert_eq!(pick_tidy(n, &[min], &in_use, &Limits::SPEC).as_deref(), Some("main"), "minimized counts as quiet");
-        let done = one("main", Track { last_tidy: Some(n - 5 * MIN), ..track(n, 2 * MIN) });
-        assert_eq!(pick_tidy(n, &[sample("main", 900)], &done, &Limits::SPEC), None, "collected 5 min ago");
-        let again = one("main", Track { last_tidy: Some(n - 10 * MIN), ..track(n, 2 * MIN) });
-        assert_eq!(pick_tidy(n, &[sample("main", 900)], &again, &Limits::SPEC).as_deref(), Some("main"), "10 min later");
         let unmeasured = Sample { mb: None, ..sample("main", 0) };
         assert_eq!(pick_tidy(n, &[unmeasured], &quiet, &Limits::SPEC), None);
     }
 
     #[test]
+    fn a_window_that_can_be_seen_is_collected_once_until_it_is_used_again() {
+        let n = now();
+        let done = one("main", Track { last_tidy: Some(n - 2 * MIN), ..track(n, 13 * MIN) });
+        assert_eq!(pick_tidy(n, &[sample("main", 900)], &done, &Limits::SPEC), None, "collected in this stretch");
+        let later = n + 30 * MIN;
+        assert_eq!(pick_tidy(later, &[sample("main", 900)], &done, &Limits::SPEC), None, "still the same stretch, 30 min on");
+        let used_since = one("main", Track { last_tidy: Some(n - 15 * MIN), ..track(n, 11 * MIN) });
+        assert_eq!(pick_tidy(n, &[sample("main", 900)], &used_since, &Limits::SPEC).as_deref(), Some("main"), "used after the last one, quiet again");
+    }
+
+    #[test]
+    fn a_skipped_collection_does_not_use_up_the_one_a_window_in_view_gets() {
+        let n = now();
+        let gov = Mutex::new(Governor { tracks: one("main", track(n, 11 * MIN)), last_any_request: None });
+        let samples = [sample("main", 900)];
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n, || false), None, "recycling off or a dialog open");
+        assert_eq!(gov.lock().unwrap().tracks["main"].last_tidy, None, "nothing marked");
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n + MIN, || true).as_deref(), Some("main"), "on again: collected");
+        assert_eq!(claim_tidy(&gov, &Limits::SPEC, &samples, n + 2 * MIN, || true), None, "and then not again");
+    }
+
+    #[test]
+    fn a_minimized_window_is_collected_at_once_and_every_ten_minutes() {
+        let n = now();
+        let min = |mb| Sample { minimized: true, ..sample("main", mb) };
+        let in_use = one("main", track(n, Duration::from_secs(30)));
+        assert_eq!(pick_tidy(n, &[min(900)], &in_use, &Limits::SPEC).as_deref(), Some("main"), "nobody sees it");
+        let done = one("main", Track { last_tidy: Some(n - 5 * MIN), ..track(n, 2 * MIN) });
+        assert_eq!(pick_tidy(n, &[min(900)], &done, &Limits::SPEC), None, "collected 5 min ago");
+        let again = one("main", Track { last_tidy: Some(n - 10 * MIN), ..track(n, 2 * MIN) });
+        assert_eq!(pick_tidy(n, &[min(900)], &again, &Limits::SPEC).as_deref(), Some("main"), "10 min later");
+    }
+
+    #[test]
     fn of_several_quiet_windows_the_largest_is_collected_first() {
         let n = now();
-        let tracks = HashMap::from([("main".to_string(), track(n, 2 * MIN)), ("window-2".to_string(), track(n, 2 * MIN))]);
+        let tracks = HashMap::from([("main".to_string(), track(n, 11 * MIN)), ("window-2".to_string(), track(n, 11 * MIN))]);
         assert_eq!(pick_tidy(n, &[sample("main", 700), sample("window-2", 1200)], &tracks, &Limits::SPEC).as_deref(), Some("window-2"));
     }
 

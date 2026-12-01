@@ -9,6 +9,7 @@ import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow } from "../settings-controls";
 import { MagnifyRows, PaneGapRow, ThemeRows, TransparencyRows } from "./appearance-section-parts";
+import { AGENT_WATERMARK_SETTING, AgentWatermarkSetting } from "./agent-watermark-setting";
 import { LANGUAGE_SETTINGS } from "./language-row";
 import { WidgetColorsSettings } from "./widget-colors";
 
@@ -107,6 +108,7 @@ export const APPEARANCE_SETTINGS = {
         groupKey: "settings.appearance.group.widgetColors",
         keywords: ["color", "colour", "widget", "pane", "tab", "border", "pane:colors"],
     }),
+    agentWatermark: AGENT_WATERMARK_SETTING,
     ...LANGUAGE_SETTINGS,
 } satisfies Record<string, SettingsIndexEntry>;
 
@@ -136,6 +138,7 @@ export function AppearanceSection(): JSX.Element {
                     />
                 }
             />
+            <AgentWatermarkSetting />
             <SectionHeader label={t("settings.appearance.group.paneHoverMagnify")} />
             <MagnifyRows s={s} rows={rows} />
             <SectionHeader label={t("settings.appearance.group.widgetColors")} />

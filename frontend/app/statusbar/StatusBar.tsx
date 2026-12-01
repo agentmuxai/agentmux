@@ -9,6 +9,7 @@ import { BackendStatus } from "./BackendStatus";
 import { ConfigStatus } from "./ConfigStatus";
 import { ConnectivityIndicator } from "./ConnectivityIndicator";
 import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
+import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
 import { InstancePanel } from "./InstancePanel";
@@ -18,7 +19,7 @@ import { WorkspaceStopStatus } from "./WorkspaceStopStatus";
 import { useSummary } from "./use-summary";
 import { sharedUiBusyAlert } from "./ui-busy";
 import { ambientFailingCount } from "@/app/store/ambient-health";
-import { FIT_TIERS, slotDropAt, type DropAt } from "./status-bar-fit";
+import { barOverrun, FIT_TIERS, slotDropAt, type DropAt } from "./status-bar-fit";
 import { MultiInputStatus } from "./MultiInputStatus";
 import { MuxBusIndicator } from "./MuxBusIndicator";
 import { registerStatusBarItem, statusBarItems, type StatusBarItem } from "./status-bar-registry";
@@ -97,9 +98,9 @@ const VersionChip = (): JSX.Element => {
 
 let builtinsRegistered = false;
 
-/** Which fit tier hides each of AgentMux's items in a narrow bar (the rest stay: the backend dot, update and
- *  version notices). Higher tiers hide more; before it goes, system-stats sheds its
- *  readouts in StatusBar.scss. */
+/** Which fit tier hides each of AgentMux's items in a bar too narrow even for its rows (the rest stay: the backend dot,
+ *  update and version notices). The bar wraps onto a second row, and a third, before any of these goes. Higher tiers
+ *  hide more; before it goes, system-stats sheds its readouts in StatusBar.scss. */
 const DROP_AT: Record<string, DropAt | undefined> = {
     gpu: 2,
     "history-usage": 2,
@@ -112,6 +113,8 @@ const DROP_AT: Record<string, DropAt | undefined> = {
     "multi-input": 3,
     config: 3,
     host: 3,
+    // One icon for each floating pane: past the readouts that matter more, before the network indicators go.
+    floaters: 3,
     connectivity: 4,
     muxbus: 4,
     "system-stats": 4,
@@ -140,6 +143,7 @@ function registerBuiltinStatusBarItems(): void {
         ["config", "right", () => <ConfigStatus />],
         ["connectivity", "right", () => <ConnectivityIndicator />],
         ["muxbus", "right", () => <MuxBusIndicator />],
+        ["floaters", "right", () => <FloaterStatus />],
         ["version-skew", "right", () => <VersionSkewStatus />],
         ["update", "right", () => <UpdateStatus />],
         ["host", "right", () => <HostPopover />],
@@ -159,7 +163,9 @@ const StatusBar = (): JSX.Element => {
     // The Graphics item is kept while this window's page is busy: its red colour is the only place that says so.
     const busyAlert = sharedUiBusyAlert();
     let barRef: HTMLDivElement | undefined;
-    useWidthFit(() => barRef, FIT_TIERS, (el) => [...el.querySelectorAll(".status-bar-left, .status-bar-right")], chromeZoomAtom);
+    // Latched: once a value's length has put the bar on a second row, it stays there until the window's width or the
+    // chrome zoom changes (width-fit.ts), so a value at the border does not flip the bar between one row and two.
+    useWidthFit(() => barRef, FIT_TIERS, (el) => [...el.querySelectorAll(".status-bar-left, .status-bar-right")], chromeZoomAtom, barOverrun, true);
     // The separator goes with its item, so a hidden item leaves none behind.
     const slot = (item: StatusBarItem, separated: boolean) => (
         <span

@@ -11,46 +11,36 @@ fn write(path: &Path, bytes: usize) {
 }
 
 fn roots(base: &Path) -> Roots {
-    Roots {
-        identities: base.join("shared").join("identities"),
-        transcripts_db: base.join("shared").join("agents").join("transcripts").join("filestore.db"),
-        channels: base.join("channels"),
-        archives: base.join("archives"),
-        audit: base.join("shared").join("audit").join("jekt-audit.jsonl"),
-    }
+    Roots { transcripts_db: base.join("shared").join("agents").join("transcripts").join("filestore.db") }
 }
 
 #[test]
-fn each_store_is_measured_and_the_total_leaves_out_the_old_copies() {
+fn the_total_is_the_stores_data_in_use_and_nothing_around_it_is_in_it() {
     let dir = tempfile::tempdir().unwrap();
     let r = roots(dir.path());
-    // Two identities' Claude session files (one nested), and a folder that isn't Claude's.
-    write(&r.identities.join("id-a/claude/projects/p1/s1.jsonl"), 1000);
-    write(&r.identities.join("id-a/claude/projects/p1/subagents/s2.jsonl"), 500);
-    write(&r.identities.join("id-b/claude/projects/p2/s3.jsonl"), 250);
-    write(&r.identities.join("id-b/codex/sessions/x.jsonl"), 9999);
+    // Files of other kinds beside the store (session files, old copies, the audit trail) are not read at all.
+    write(&dir.path().join("shared/identities/id-a/claude/projects/p1/s1.jsonl"), 9000);
+    write(&dir.path().join("shared/audit/jekt-audit.jsonl"), 70);
     write(&r.transcripts_db, 4000);
     write(Path::new(&format!("{}-wal", r.transcripts_db.display())), 300);
-    write(&r.channels.join("local-a/versions/0.59.1/data/db/filestore.db"), 200);
-    write(&r.channels.join("local-a/versions/0.59.2/data/db/filestore.db"), 100);
-    write(&r.channels.join("stable/versions/0.55.1/data/db/objects.db"), 7777);
-    write(&r.archives.join("b1.jsonl.gz"), 60);
-    write(&r.audit, 40);
 
     let u = compute(&r, None, |_| None, 42);
-
-    let by = |k: &str| u.stores.iter().find(|s| s.key == k).unwrap();
-    assert_eq!((by("provider-files").bytes, by("provider-files").files), (1750, 3));
-    assert_eq!((by("pane-history").bytes, by("pane-history").files), (4300, 2));
-    assert_eq!((by("channel-copies").bytes, by("channel-copies").files), (300, 2));
-    assert_eq!(by("archives").bytes, 60);
-    assert_eq!(by("audit").bytes, 40);
-    assert_eq!(u.total_bytes, 1750 + 4300 + 60 + 40, "the per-version copies are listed but not in the total");
+    assert_eq!(u.total_bytes, 4300, "the store and its WAL, without a store open");
     assert_eq!(u.computed_at_ms, 42);
+    assert!(u.kinds.is_empty());
 }
 
 #[test]
-fn pane_history_counts_the_data_stored_and_shows_free_pages_apart() {
+fn a_missing_store_counts_as_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let u = compute(&roots(dir.path()), None, |_| None, 1);
+    assert_eq!(u.total_bytes, 0);
+    assert!(u.agents.is_empty());
+    assert!(u.kinds.is_empty());
+}
+
+#[test]
+fn the_total_counts_pages_in_use_not_the_file_around_them() {
     let dir = tempfile::tempdir().unwrap();
     let r = roots(dir.path());
     std::fs::create_dir_all(r.transcripts_db.parent().unwrap()).unwrap();
@@ -63,7 +53,8 @@ fn pane_history_counts_the_data_stored_and_shows_free_pages_apart() {
         let mut data = Vec::new();
         while data.len() < 2_000_000 {
             x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            data.extend_from_slice(format!("{{\"n\":{x}}}\n").as_bytes());
+            data.extend_from_slice(format!("{{\"n\":{x}}}
+").as_bytes());
         }
         fs.append_lines(zone, "output", &data).unwrap();
     }
@@ -72,21 +63,10 @@ fn pane_history_counts_the_data_stored_and_shows_free_pages_apart() {
     let file_len = std::fs::metadata(&r.transcripts_db).unwrap().len();
 
     let u = compute(&r, Some(&fs), |_| None, 1);
-
-    let pane = u.stores.iter().find(|s| s.key == "pane-history").unwrap();
-    assert!(u.reclaimable_bytes > 500_000, "the delete left free pages ({})", u.reclaimable_bytes);
-    assert_eq!(pane.bytes + u.reclaimable_bytes, file_len, "stored data plus free pages is the file");
-    assert!(pane.bytes < file_len);
-    assert_eq!(u.total_bytes, pane.bytes, "the free pages are not in the total");
-}
-
-#[test]
-fn a_missing_store_counts_as_empty() {
-    let dir = tempfile::tempdir().unwrap();
-    let u = compute(&roots(dir.path()), None, |_| None, 1);
-    assert_eq!(u.total_bytes, 0);
-    assert!(u.agents.is_empty());
-    assert_eq!(u.stores.len(), 5, "every store is listed, even when empty");
+    let (page_size, _, free_pages, _) = fs.page_stats().unwrap();
+    assert!(free_pages as u64 * page_size as u64 > 500_000, "the delete left free pages");
+    assert_eq!(u.total_bytes + free_pages as u64 * page_size as u64, file_len, "data in use plus free pages is the file");
+    assert!(u.total_bytes < file_len);
 }
 
 #[test]
@@ -127,27 +107,41 @@ fn the_largest_agents_leave_out_a_zone_found_corrupt() {
 }
 
 #[test]
-fn a_damaged_frame_table_is_told_as_an_incident_and_sums_to_nothing() {
-    use crate::backend::transcript::damage;
-    let fs = FileStore::open_in_memory().unwrap();
-    {
-        let conn = fs.conn().lock().unwrap();
-        let version: i64 = conn.query_row("PRAGMA schema_version", [], |r| r.get(0)).unwrap();
-        // Point the table's root past the end of the file, as a damaged page looks to a query that walks it.
-        conn.execute_batch(&format!(
-            "PRAGMA writable_schema=ON;
-             UPDATE sqlite_master SET rootpage=99999 WHERE type='table' AND name='db_file_frame';
-             PRAGMA schema_version={};
-             PRAGMA writable_schema=OFF;",
-            version + 1
-        ))
-        .unwrap();
-    }
-    assert!(!damage::is_damaged(damage::FRAMES_ZONE));
-    let c = compression(&fs, None);
-    assert_eq!((c.frames, c.logical_bytes, c.stored_bytes), (0, 0, 0));
-    assert!(damage::is_damaged(damage::FRAMES_ZONE), "the sum found the damage");
-    let incident = damage::incident_for(damage::FRAMES_ZONE, "history.usage");
-    assert!(incident.what.contains("shared history database"), "{}", incident.what);
-    assert!(incident.evidence.as_deref().is_some_and(|e| e.ends_with("frame table")));
+fn the_total_is_broken_into_kinds_that_add_up_to_it() {
+    use crate::backend::transcript::kinds;
+    let dir = tempfile::tempdir().unwrap();
+    let r = roots(dir.path());
+    std::fs::create_dir_all(r.transcripts_db.parent().unwrap()).unwrap();
+    let fs = FileStore::open_global_transcripts(&r.transcripts_db).unwrap();
+    let user = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"hello there\"}}\n";
+    let result = "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\",\"content\":\"ok\"}]}}\n";
+    let text = format!("{}{}", user.repeat(100), result.repeat(300));
+    fs.make_file("agent:a:current", "output", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines("agent:a:current", "output", text.as_bytes()).unwrap();
+    // An index beside it is not conversation: it is in `other`.
+    fs.make_file("agent:a:current", "output.idx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data("agent:a:current", "output.idx", &vec![b'x'; 5000]).unwrap();
+
+    // Before anything is counted, everything is `other` and the total is still whole.
+    let u = compute(&r, Some(&fs), |_| None, 1);
+    assert_eq!(u.kinds.iter().map(|k| k.bytes).sum::<u64>(), u.total_bytes);
+    assert_eq!(u.kinds.iter().find(|k| k.key == "other").unwrap().bytes, u.total_bytes);
+
+    kinds::step(&fs, kinds::STEP_BYTES);
+    let u = compute(&r, Some(&fs), |_| None, 2);
+    let keys: Vec<&str> = u.kinds.iter().map(|k| k.key.as_str()).collect();
+    assert_eq!(keys, ["messages", "jekts", "thinking", "tool_calls", "tool_results", "other"]);
+    assert_eq!(u.kinds.iter().map(|k| k.bytes).sum::<u64>(), u.total_bytes, "the parts are the whole");
+    let by = |k: &str| u.kinds.iter().find(|x| x.key == k).unwrap().bytes;
+    assert!(by("tool_results") > by("messages") * 2, "300 results against 100 messages");
+    assert!(by("messages") > 0 && by("other") > 0);
+    assert_eq!((by("jekts"), by("thinking"), by("tool_calls")), (0, 0, 0));
+    assert!(u.problem.as_ref().is_none_or(|p| p.key == "compression_waiting"), "a running build may be named, nothing else is wrong: {:?}", u.problem);
+}
+
+#[test]
+fn without_the_store_there_are_no_kinds() {
+    let dir = tempfile::tempdir().unwrap();
+    let u = compute(&roots(dir.path()), None, |_| None, 1);
+    assert!(u.kinds.is_empty());
 }

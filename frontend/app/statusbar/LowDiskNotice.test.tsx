@@ -22,9 +22,10 @@ vi.mock("@/app/element/anchored-popover", () => ({
         </div>
     ),
 }));
-vi.mock("@/app/store/block-component-registry", () => ({
-    openOrFocusPaneByView: async (view: string) => {
-        h.opened.push(view);
+vi.mock("@/app/deeplinks/open", () => ({
+    openDestination: async (dest: { view: string; values?: { section?: string } }) => {
+        h.opened.push(`${dest.view}/${dest.values?.section ?? ""}`);
+        return { outcome: "opened", label: "" };
     },
 }));
 
@@ -73,6 +74,6 @@ describe("LowDiskNotice", () => {
         const { getByText, onDismiss } = mount("warn");
         fireEvent.click(getByText("Open Storage"));
         expect(onDismiss).toHaveBeenCalledTimes(1);
-        expect(h.opened).toEqual(["audit"]);
+        expect(h.opened).toEqual(["audit/storage"]);
     });
 });

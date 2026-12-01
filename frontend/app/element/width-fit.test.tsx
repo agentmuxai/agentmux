@@ -3,6 +3,7 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WindowTabDisplayedProvider } from "@/app/workspace/window-tab-visibility";
 import { fitToWidth, useWidthFit } from "./width-fit";
 
 afterEach(() => {
@@ -326,6 +327,58 @@ describe("useWidthFit", () => {
         expect(el.hasAttribute("data-fit")).toBe(false);
         width = 250;
         setZoom(1.5);
+        expect(el.getAttribute("data-fit")).toBe("trim");
+    });
+    it("fits every element whose trigger changed in one frame callback, so a zoom step costs one frame's work", () => {
+        vi.stubGlobal("ResizeObserver", FakeObserver);
+        const frames: (() => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+        vi.stubGlobal("cancelAnimationFrame", () => {});
+        const widths = [320, 320, 320];
+        const els = widths.map((_, i) => {
+            const el = document.createElement("div");
+            Object.defineProperty(el, "clientWidth", { get: () => widths[i] });
+            Object.defineProperty(el, "scrollWidth", { get: () => Math.max(widths[i], need(el.getAttribute("data-fit"))) });
+            return el;
+        });
+        const [zoom, setZoom] = createSignal(1);
+        render(() => {
+            for (const el of els) useWidthFit(() => el, ["trim", "min"], () => [], zoom);
+            return null;
+        });
+        frames.splice(0).forEach((cb) => cb()); // the fitting at mount: one callback for the three
+        widths[0] = 250;
+        widths[1] = 60;
+        setZoom(1.5);
+        expect(frames.length).toBe(1);
+        frames.splice(0).forEach((cb) => cb());
+        expect(els.map((el) => el.getAttribute("data-fit"))).toEqual(["trim", "min", null]);
+    });
+    it("leaves a window tab that is not shown unfitted at a zoom step, and fits it when it is shown", () => {
+        vi.stubGlobal("ResizeObserver", FakeObserver);
+        const frames: (() => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+        vi.stubGlobal("cancelAnimationFrame", () => {});
+        let width = 320;
+        const el = document.createElement("div");
+        Object.defineProperty(el, "clientWidth", { get: () => width });
+        Object.defineProperty(el, "scrollWidth", { get: () => Math.max(width, need(el.getAttribute("data-fit"))) });
+        const [zoom, setZoom] = createSignal(1);
+        const [shown, setShown] = createSignal(false);
+        render(() => (
+            <WindowTabDisplayedProvider value={shown}>
+                {(() => {
+                    useWidthFit(() => el, ["trim", "min"], () => [], zoom);
+                    return null;
+                })()}
+            </WindowTabDisplayedProvider>
+        ));
+        width = 250;
+        setZoom(1.5);
+        expect(frames.length).toBe(0);
+        setShown(true);
+        expect(frames.length).toBe(1);
+        frames.splice(0).forEach((cb) => cb());
         expect(el.getAttribute("data-fit")).toBe("trim");
     });
 });

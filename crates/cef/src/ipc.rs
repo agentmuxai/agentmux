@@ -262,10 +262,12 @@ async fn route_command(
         "maximize_window" => commands::window::maximize_window(state, args),
         "toggle_floating_maximize" => commands::window::toggle_floating_maximize(state, args),
         "set_floating_always_on_top" => commands::window::set_floating_always_on_top(state, args),
+        "set_modal_open" => commands::window::set_modal_open(args),
         "set_zoom_factor" => commands::window::set_zoom_factor(state, args),
         "is_main_window" => Ok(commands::window::is_main_window(args)),
         "get_window_label" => Ok(commands::window::get_window_label(args)),
         "open_new_window" => commands::window::open_new_window(state, args),
+        "open_link" => commands::deeplink_open::open_link(state, args),
         "open_restored_window" => commands::window::open_restored_window(state, args),
         "open_subwindow" => {
             // Agent / backend-only API — creates a sub-window tied to a full
@@ -403,6 +405,7 @@ async fn route_command(
         }
         "clear_floating_redock_hover" => commands::window::clear_floating_redock_hover(state, args),
         "set_floating_redock_target" => commands::window::set_floating_redock_target(state, args),
+        "set_floater_fade" => commands::window::set_floater_fade(state, args),
         "get_floating_redock_target" => commands::window::get_floating_redock_target(state, args),
         "move_window_by" => commands::window::move_window_by(state, args),
         "set_window_position" => commands::window::set_window_position(state, args),

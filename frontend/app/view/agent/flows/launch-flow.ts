@@ -403,7 +403,7 @@ const SIGN_IN_RECHECKS = 2;
 const SIGN_IN_RECHECK_MS = 1500;
 
 /**
- * A CLI that keeps its own login (Antigravity) can fail its sign-in check for a reason that isn't a sign-out:
+ * A CLI that keeps its own login can fail its sign-in check for a reason that isn't a sign-out:
  * it is replacing itself, or still starting. Ask again before sending the pane to sign-in. A check that
  * throws is left to the caller, which launches as it does for an unknown status.
  */

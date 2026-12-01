@@ -60,9 +60,9 @@ pub(super) const ALWAYS: &[&str] = &[
     "POST /api/v1/ui/browser/focus_element", "POST /api/v1/ui/browser/forward", "POST /api/v1/ui/browser/handoff",
     "POST /api/v1/ui/browser/navigate", "POST /api/v1/ui/browser/open", "POST /api/v1/ui/browser/reload",
     "POST /api/v1/ui/browser/release", "POST /api/v1/ui/browser/request_bypass", "POST /api/v1/ui/browser/retake", "POST /api/v1/ui/browser/set_files", "POST /api/v1/ui/browser/signin", "POST /api/v1/ui/browser/generate_password",
-    "POST /api/v1/ui/browser/take_control", "POST /api/v1/ui/browser/zoom",
+    "POST /api/v1/ui/browser/take_control", "POST /api/v1/ui/browser/zoom", "POST /api/v1/ui/browser/show", "POST /api/v1/ui/browser/hide",
     "POST /api/v1/ui/browser/capture", "POST /api/v1/ui/browser/terminal", "POST /api/v1/ui/browser/vault_fill",
-    "POST /api/v1/ui/click", "POST /api/v1/ui/shortcuts/press", "POST /api/v1/ui/shortcuts/reset", "POST /api/v1/ui/shortcuts/run", "POST /api/v1/ui/shortcuts/set", "POST /api/v1/vault/generate",
+    "POST /api/v1/ui/click", "POST /api/v1/ui/shortcuts/press", "POST /api/v1/ui/shortcuts/reset", "POST /api/v1/ui/shortcuts/run", "POST /api/v1/ui/shortcuts/set", "POST /api/v1/ui/zoom/:action", "POST /api/v1/vault/generate",
     "POST /api/v1/vault/check", "POST /api/v1/vault/import", "POST /api/v1/vault/import_batch", "POST /api/v1/vault/request", "POST /api/v1/vault/share",
     "POST /api/v1/vault/update", "POST /api/v1/vault/rotate", "POST /api/v1/widgets/install",
     "POST /api/v1/window/focus", "POST /api/v1/window/name", "POST /api/v1/work-claims",
@@ -87,11 +87,13 @@ pub(super) const PLUMBING: &[&str] = &[
 /// Recorded by the route's own handler when it goes through; a refusal is recorded by the layer.
 pub(super) const HANDLER: &[&str] = &[
     "POST /agentmux/reactive/inject", "POST /agentmux/reactive/inject-files", "POST /api/v1/agent/env",
-    "POST /api/v1/agent/seats", "POST /api/v1/agent/rename", "POST /api/v1/agent/migrate-ids",
+    "POST /api/v1/agent/seats", "POST /api/v1/agent/rename", "POST /api/v1/agent/export", "POST /api/v1/agent/import", "POST /api/v1/agent/bring_back", "POST /api/v1/agent/move_status", "POST /api/v1/agent/migrate-ids",
     "POST /api/v1/agent/update", "POST /api/v1/agent/bundles", "POST /api/v1/agent/hide",
     "POST /api/v1/agent/unhide", "POST /api/v1/agent/folder-overlap-ask", "POST /api/v1/agent/pin-ask",
     // Every open it decides, refused and queued ones too, with the link and the reason (deeplink_guard::record, G9).
     "POST /api/v1/pane/open_link",
+    // The same for a link another program handed over, recorded with its source (deeplink_os::record).
+    "POST /api/v1/host/deeplink_open",
 ];
 
 /// Answers a question or carries a stream; nothing it changes is kept.
@@ -111,7 +113,7 @@ pub(super) const NEVER: &[&str] = &[
     "POST /api/v1/aws/credentials",
     "POST /api/v1/ptyshell/read", "POST /api/v1/ptyshell/status", "POST /api/v1/shell/output",
     "POST /api/v1/shell/status", "POST /api/v1/ui/browser/actions", "POST /api/v1/ui/browser/dialogs",
-    "POST /api/v1/ui/browser/find", "POST /api/v1/ui/browser/focus_info", "POST /api/v1/ui/browser/handoff_status", "POST /api/v1/ui/browser/locate", "POST /api/v1/ui/browser/request", "POST /api/v1/ui/browser/snapshot",
+    "POST /api/v1/ui/browser/find", "POST /api/v1/ui/browser/list", "POST /api/v1/ui/browser/focus_info", "POST /api/v1/ui/browser/handoff_status", "POST /api/v1/ui/browser/locate", "POST /api/v1/ui/browser/request", "POST /api/v1/ui/browser/snapshot",
     // Asks the windows what a window capture blacks out; the capture itself is recorded by the agent's MCP.
     "POST /api/v1/ui/capture_mask",
     "POST /api/v1/ui/browser/wait_for", "POST /api/v1/ui/query", "POST /api/v1/ui/record", "POST /api/v1/ui/screenshot",

@@ -171,12 +171,12 @@ fn asker_uid(caller: Option<&axum::Extension<crate::server::caller::Caller>>, ag
 /// request belongs to such a call, so its own note is not sent: when the last one ends, the agent is
 /// told once about all of them.
 pub(crate) fn settled(request: &crate::backend::sensitive_requests::Request, outcome: Settled) -> bool {
-    let (member, done) = group::settle_member(&request.id, outcome, &group::request_is_open);
+    // A request that another agent joined, or that the call's agent withdrew, sends its own note to every asker.
+    let (held, done) = group::settle_member(&request.id, outcome, &request.askers(), &group::request_is_open);
     if let Some((block_id, said)) = done {
         tell(&block_id, &said);
     }
-    // A request that another agent joined sends its own note to every asker, which is not held.
-    group::keeps_own_note_out(member, request.askers().len())
+    held
 }
 
 /// Whether the notes about this request's progress (approved, counting down) are left out, because
@@ -346,8 +346,11 @@ pub(crate) async fn handle_authorize(
                 }
                 // The grant is for the app, not a window, so the request is too: asking again for
                 // another window, or after its title changed, joins it. The title is only context.
-                if open_ask(&uid, &agent, &block_id, &app).is_some() {
-                    return reply("pending", &pending_message(&app, "it is already asked for"));
+                if let Some(open) = open_ask(&uid, &agent, &block_id, &app) {
+                    // Another window of an app this call already asked for: its answer is in the call's one note.
+                    let in_call = req.group.as_deref().is_some_and(|call| group::in_group(&group::key(&uid, &block_id, call), &open));
+                    let message = pending_message(&app, if in_call { "it is already asked for in this call" } else { "it is already asked for" });
+                    return Json(json!({ "status": "pending", "message": message, "grouped": in_call })).into_response();
                 }
                 let title: String = w.title.chars().take(80).collect();
                 let scope = format!("{app} for {} minutes", p.grant_minutes);

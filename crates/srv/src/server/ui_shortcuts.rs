@@ -124,7 +124,7 @@ pub(crate) async fn handle_ui_press_keys(
 
 /// What the person calls the agent: the name it was given, not the lowercase id it signs its requests with. The id
 /// stands in for an agent the registry does not know.
-fn agent_name(agent_id: &str) -> String {
+pub(crate) fn agent_name(agent_id: &str) -> String {
     name_or_id(crate::server::native_memory_handlers::find_active_registry_record_by_slug(agent_id).map(|r| r.data.instance_name), agent_id)
 }
 

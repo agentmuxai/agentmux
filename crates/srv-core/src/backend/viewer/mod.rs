@@ -16,11 +16,13 @@
 //!   the other LAN listeners (`lan::listeners`), on its own port of the LAN
 //!   port range.
 //! - the feed itself: an agent's transcript, a bounded snapshot then live
-//!   appends (`feed`, the route in `server::http_viewer`).
+//!   appends (`feed`, the route in `server::http_viewer`), with what a device
+//!   is never shown from it taken out on the host (`filter`).
 
 pub mod cert;
 pub mod client;
 pub mod feed;
+pub mod filter;
 pub mod origin;
 pub mod pairing;
 pub mod panes;
@@ -115,6 +117,8 @@ pub struct ViewerService {
     last_seen_written: parking_lot::Mutex<HashMap<String, i64>>,
     /// What each device sent lately: its rate limit and `message_id`s.
     pub sends: parking_lot::Mutex<sends::SendLedger>,
+    /// The nonces of computers' signed feed opens seen lately (`signing::NonceLog`).
+    pub nonces: parking_lot::Mutex<signing::NonceLog>,
 }
 
 impl ViewerService {
@@ -144,6 +148,7 @@ impl ViewerService {
             reservation: parking_lot::Mutex::new(None),
             last_seen_written: parking_lot::Mutex::new(HashMap::new()),
             sends: parking_lot::Mutex::new(sends::SendLedger::default()),
+            nonces: parking_lot::Mutex::new(signing::NonceLog::default()),
         })
     }
 
