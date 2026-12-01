@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::client::helpers::{html_escape, js_string_literal};
+use crate::client::host_page::{card_style, data_url, CardStyle};
 use crate::state::AppState;
 
 // The secondary-window offset helper resolves the current top-level HWND
@@ -174,11 +175,21 @@ fn resolve_host_runtime_dir() -> Result<PathBuf, FrontendUrlError> {
 /// path" (the missing asset path is shown so the user knows what to
 /// reinstall).
 pub(crate) fn assets_missing_data_url(err: &FrontendUrlError) -> String {
-    let html = assets_missing_html(err);
-    let b64 = cef::base64_encode(Some(html.as_bytes()));
-    let b64_str = cef::CefString::from(&b64).to_string();
-    format!("data:text/html;base64,{}", b64_str)
+    data_url(&assets_missing_html(err))
 }
+
+const INSTALL_BROKEN_STYLE: CardStyle = CardStyle {
+    class: "box",
+    max_width_px: 560,
+    heading: "#f38ba8",
+    reason: false,
+    detail_code: Some("#f9e2af"),
+    own: "",
+    actions: true,
+    button_extra: "",
+    primary: false,
+    footer: false,
+};
 
 /// HTML for the broken-install error page. Split out from
 /// `assets_missing_data_url` so the button wiring is unit-testable without
@@ -198,27 +209,7 @@ fn assets_missing_html(err: &FrontendUrlError) -> String {
         r#"<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>AgentMux — Install broken</title>
 <style>
-:root {{ color-scheme: dark; }}
-body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-       background: #1e1e2e; color: #cdd6f4;
-       display: flex; justify-content: center; align-items: center;
-       min-height: 100vh; margin: 0; padding: 24px; box-sizing: border-box; }}
-.box {{ text-align: center; max-width: 560px; padding: 36px;
-       background: #181825; border: 1px solid #313244; border-radius: 10px;
-       box-shadow: 0 8px 32px rgba(0,0,0,0.4); }}
-.icon {{ font-size: 36px; line-height: 1; margin-bottom: 12px; }}
-h1 {{ color: #f38ba8; font-size: 22px; margin: 0 0 6px 0; }}
-p {{ color: #bac2de; line-height: 1.55; margin: 0 0 12px 0; font-size: 14px; }}
-.detail code {{ display: inline-block; background: #313244; color: #f9e2af;
-               padding: 6px 10px; border-radius: 4px; font-size: 12px;
-               font-family: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
-               word-break: break-all; text-align: left; max-width: 100%; }}
-.actions {{ display: flex; gap: 10px; justify-content: center; margin-top: 24px; flex-wrap: wrap; }}
-button {{ padding: 10px 22px; border: 1px solid #45475a; border-radius: 6px;
-         background: #313244; color: #cdd6f4; cursor: pointer;
-         font-size: 13px; font-family: inherit; }}
-button:hover {{ background: #45475a; border-color: #585b70; }}
-</style></head>
+{style}</style></head>
 <body><div class="box" role="alertdialog">
 <div class="icon">⚠</div>
 <h1>AgentMux install is broken</h1>
@@ -241,6 +232,7 @@ sessions and agent state are in <code>~/.agentmux/</code> and are unaffected.</p
 }})();
 </script>
 </body></html>"#,
+        style = card_style(&INSTALL_BROKEN_STYLE),
         reason_safe = html_escape(&reason),
         detail_safe = html_escape(&detail),
         detail_js = js_string_literal(&detail),
@@ -1219,6 +1211,17 @@ mod assets_missing_tests {
         assert!(
             html.contains("writeText(\"Expected at: MISSING_ASSETS\")"),
             "Copy path must writeText the detail as a valid JS string literal"
+        );
+    }
+
+    #[test]
+    fn the_page_is_its_golden_copy() {
+        let err = FrontendUrlError::AssetsMissing {
+            checked_path: PathBuf::from("/opt/agent<mux>/frontend/it's & \"index\".html"),
+        };
+        crate::client::host_page::assert_matches_golden(
+            &assets_missing_html(&err),
+            include_str!("../../client/host_page_golden/install_broken.html"),
         );
     }
 }
