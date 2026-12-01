@@ -312,6 +312,8 @@ events! {
     AgentHiddenChanged: "agenthidden:changed" => (),
     /// A paired device was revoked, or its send grant changed (pairing has `viewer:paired`).
     ViewerDevicesChanged: "viewerdevices:changed" => (),
+    /// A paired device started or stopped watching an agent, or sent one a message (`viewer.watching`).
+    ViewerWatchingChanged: "viewerwatching:changed" => (),
     /// A pinned sender was adopted or forgotten (`pins.adopt`, `pins.forget`).
     PinsChanged: "pins:changed" => (),
     /// A standing browser grant was added, changed or revoked.

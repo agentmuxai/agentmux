@@ -6,7 +6,7 @@
 use super::*;
 use crate::backend::rpc_types::Placed;
 use crate::server::pane_openers;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::api_types::PanePlaceRequest;
 use agentmux_common::ipc::{Command, Event};
 use agentmux_common::place_args::PlaceArgs;
@@ -32,14 +32,6 @@ async fn said(resp: Response) -> (StatusCode, serde_json::Value) {
     let status = resp.status();
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
-}
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
 }
 
 /// A workspace with a window and one tab holding two panes (the agent's own and another), as `(tab, workspace, own, other)`.

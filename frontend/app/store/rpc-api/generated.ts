@@ -314,6 +314,7 @@ import type { CommandUpsertBundleData } from "@/types/rpc/CommandUpsertBundleDat
 import type { CommandViewerAgentHiddenData } from "@/types/rpc/CommandViewerAgentHiddenData";
 import type { CommandViewerCanSendData } from "@/types/rpc/CommandViewerCanSendData";
 import type { CommandViewerRevokeData } from "@/types/rpc/CommandViewerRevokeData";
+import type { CommandViewerStopWatchingData } from "@/types/rpc/CommandViewerStopWatchingData";
 import type { CommandVoiceCheckPathData } from "@/types/rpc/CommandVoiceCheckPathData";
 import type { CommandWorkspaceImportUserWorkspaceData } from "@/types/rpc/CommandWorkspaceImportUserWorkspaceData";
 import type { CommandWriteAgentConfigData } from "@/types/rpc/CommandWriteAgentConfigData";
@@ -639,6 +640,8 @@ import type { ViewerCanSendResult } from "@/types/rpc/ViewerCanSendResult";
 import type { ViewerDevicesResult } from "@/types/rpc/ViewerDevicesResult";
 import type { ViewerPairStartResult } from "@/types/rpc/ViewerPairStartResult";
 import type { ViewerRevokeResult } from "@/types/rpc/ViewerRevokeResult";
+import type { ViewerStopWatchingResult } from "@/types/rpc/ViewerStopWatchingResult";
+import type { ViewerWatchingResult } from "@/types/rpc/ViewerWatchingResult";
 import type { VoiceCheckPathResult } from "@/types/rpc/VoiceCheckPathResult";
 import type { WatchEditorFileReq } from "@/types/rpc/WatchEditorFileReq";
 import type { WatchMediaDirReq } from "@/types/rpc/WatchMediaDirReq";
@@ -3452,6 +3455,18 @@ export const GeneratedApi = {
   // command "viewer.revoke"
   ViewerRevokeCommand(client: RpcClient, data: CommandViewerRevokeData, opts?: RpcOpts): Promise<ViewerRevokeResult> {
     return client.rpcCall("viewer.revoke", data, opts);
+  },
+  // command "viewer.stop-watching"
+  ViewerStopWatchingCommand(
+    client: RpcClient,
+    data: CommandViewerStopWatchingData,
+    opts?: RpcOpts
+  ): Promise<ViewerStopWatchingResult> {
+    return client.rpcCall("viewer.stop-watching", data, opts);
+  },
+  // command "viewer.watching"
+  ViewerWatchingCommand(client: RpcClient, opts?: RpcOpts): Promise<ViewerWatchingResult> {
+    return client.rpcCall("viewer.watching", {}, opts);
   },
   // command "watcheditorfile"
   WatchEditorFileCommand(client: RpcClient, data: WatchEditorFileReq, opts?: RpcOpts): Promise<void> {

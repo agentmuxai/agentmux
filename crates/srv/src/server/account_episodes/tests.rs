@@ -10,17 +10,9 @@ use crate::backend::blockcontroller::{self, BLOCK_CONTROLLER_PERSISTENT, STATUS_
 use crate::backend::storage::identities::{IdentityAccount, SecretRef};
 use crate::backend::storage::work_board::{requested, NewCard};
 use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let evs = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &evs {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    evs
-}
 
 async fn new_tab(state: &AppState) -> String {
     let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })
