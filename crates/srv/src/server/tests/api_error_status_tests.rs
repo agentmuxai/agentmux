@@ -108,6 +108,7 @@ const PHRASES: &[(&str, StatusCode)] = &[
     ("skill: date is YYYY-MM-DD", INTERNAL),
     ("skill: app_version, runner or notes is too long", INTERNAL),
     ("no account named \"work\"; Identity with action \"accounts\" lists them", INTERNAL),
+    ("\"work\" names more than one account; use its id", INTERNAL),
     ("agent.account.switch: no such agent", INTERNAL),
     ("not a claude sign-in link", INTERNAL),
     // The reading is by exact case.
