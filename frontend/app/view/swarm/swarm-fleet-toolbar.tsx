@@ -12,6 +12,7 @@ import { settingsAtom } from "@/app/store/global";
 import { supervisorEnabled } from "@/app/store/supervisor";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { supervisorMenuHeader, supervisorMenuItems } from "./swarm-supervisor";
+import { MoveSelection } from "./swarm-move-panel";
 import { localTarget, partitionTargets, remoteFleetTargets, unavailableReason, type FleetAction } from "./swarm-fleet-targets";
 import type { FleetResultEntry, SwarmViewModel } from "./swarm-model";
 import { remoteSections } from "./swarm-remote";
@@ -88,8 +89,7 @@ export function SuperviseActions(props: {
         await model.bulkStopSelection({ staged });
     };
 
-    // Stop and the mode menu, on the selection's row, there while something is selected: they say how many
-    // agents they reach and are off when it is none. How many are selected is beside Select all / none (swarm-select-toggle.tsx).
+    // Stop, the mode menu and Move, on the selection's row: each says how many it reaches and is off when none (the count: swarm-select-toggle.tsx).
     return (
         <>
             <div class="swarm-fleet-toolbar">
@@ -121,6 +121,7 @@ export function SuperviseActions(props: {
                 >
                     <i class="fa-solid fa-user-shield" /> {t("swarm.fleet.mode")}
                 </Button>
+                <MoveSelection model={model} />
                 <SupervisorOffLine />
             </div>
 
