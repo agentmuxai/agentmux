@@ -695,6 +695,10 @@
           "description": "record start: frames a second, 1 to 10 (default 5)",
           "type": "number"
         },
+        "full_page": {
+          "description": "screenshot: a browser pane's whole page, beyond what is on screen (its own width; cut at 8000 CSS pixels tall, and the answer says so). Not while the pane is zoomed",
+          "type": "boolean"
+        },
         "include_foreign": {
           "description": "windows: also list other applications' windows",
           "type": "boolean"
@@ -730,6 +734,24 @@
         "pid": {
           "description": "window: the owning process id, from windows",
           "type": "number"
+        },
+        "region": {
+          "description": "screenshot: only this part of a browser pane's page, in the page's CSS pixels from its top left (below the fold too)",
+          "properties": {
+            "height": {
+              "type": "number"
+            },
+            "width": {
+              "type": "number"
+            },
+            "x": {
+              "type": "number"
+            },
+            "y": {
+              "type": "number"
+            }
+          },
+          "type": "object"
         },
         "seconds": {
           "description": "record start: the most seconds to record, 1 to 30 (default 30)",
