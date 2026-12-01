@@ -199,6 +199,43 @@ impl Viewer {
         Ok(Feed { resp, buf: String::new() })
     }
 
+    /// Opens an agent's feed as a computer does: signed (`signing::open_signed_text`) for `host` with a fresh nonce.
+    pub(crate) async fn open_feed_as_computer(&self, device: &Paired, host: &Host, agent: &str) -> Result<Feed, String> {
+        let nonce = format!("n-{}", uuid::Uuid::new_v4().simple());
+        self.open_feed_signed(device, agent, &host.fingerprint, &nonce, now_ms()).await
+    }
+
+    /// Opens an agent's feed signed over `fingerprint`, `nonce` and `timestamp_ms` as given, which a test may make
+    /// wrong. A refusal's text carries the status and the host's `reason`.
+    pub(crate) async fn open_feed_signed(
+        &self,
+        device: &Paired,
+        agent: &str,
+        fingerprint: &str,
+        nonce: &str,
+        timestamp_ms: i64,
+    ) -> Result<Feed, String> {
+        let path = format!("/agentmux/viewer/agents/{agent}/feed");
+        let text = signing::open_signed_text("GET", &path, timestamp_ms, nonce, fingerprint);
+        let sig = device.key.sign(&SystemRandom::new(), text.as_bytes()).map_err(|e| e.to_string())?;
+        let resp = self
+            .client
+            .get(self.url(&path))
+            .bearer_auth(&device.token)
+            .header("X-Amxv-Timestamp", timestamp_ms.to_string())
+            .header("X-Amxv-Nonce", nonce)
+            .header("X-Amxv-Signature", b64(sig.as_ref()))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
+            return Err(format!("the feed was refused: {status} {}", reason.unwrap_or_default()));
+        }
+        Ok(Feed { resp, buf: String::new() })
+    }
+
     /// Sends `message` to the agent. Signed with the device's key when `signed`, as the app does; an unsigned send
     /// is what a stolen token alone could make. The status and the JSON answer.
     pub(crate) async fn send(&self, device: &Paired, agent: &str, message: &str, signed: bool) -> Result<(reqwest::StatusCode, serde_json::Value), String> {

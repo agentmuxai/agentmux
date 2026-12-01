@@ -18,6 +18,7 @@ mod turn_itest;
 pub(crate) mod two_srv;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_signed_open_tests;
 mod two_srv_tests;
 
 /// A token for the agent whose slug is `name`, creating its row on first use:

@@ -421,6 +421,7 @@ async fn handle_viewer_feed(
     State(state): State<AppState>,
     Extension(caller): Extension<ViewerCaller>,
     Path(name): Path<String>,
+    uri: axum::http::Uri,
     headers: axum::http::HeaderMap,
 ) -> Response {
     let Some(agent) = state.reactive_handler.get_agent(&name) else {
@@ -428,6 +429,9 @@ async fn handle_viewer_feed(
     };
     if agent_hidden(&state, &agent.block_id) {
         return not_found();
+    }
+    if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, uri.path(), &headers) {
+        return refused;
     }
     let lease = match state.viewer.open_feed(&caller.device_id) {
         Ok(lease) => lease,
