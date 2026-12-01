@@ -21,6 +21,8 @@ enum Family {
     Ui,
     Panes,
     Browser,
+    Fleet,
+    AgentsTool,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -95,6 +97,10 @@ fn calls() -> Vec<Call> {
         c(Browser, "BrowserFocusInfo", json!({}), "focus_info", true),
         c(Browser, "BrowserShow", json!({ "pane": "b1" }), "Browser show", false),
         c(Browser, "BrowserHide", json!({ "pane": "b1" }), "Browser hide", false),
+        c(Fleet, "FleetList", json!({}), "discovery", true),
+        c(Fleet, "FleetBulkStop", json!({ "targets": ["b1"] }), "fleet bulk-stop", true),
+        // This one has always had a hyphen where the others have a dash.
+        Call { mark: "-", ..c(AgentsTool, "Agents", json!({ "action": "message_stats", "days": 3 }), "message stats", true) },
     ]
 }
 
@@ -112,6 +118,8 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Ui => ui::call(call.tool, &call.args, &cx).await,
         Family::Panes => panes::call(call.tool, &call.args, &cx).await,
         Family::Browser => browser::call(call.tool, &call.args, &cx).await,
+        Family::Fleet => fleet::call(call.tool, &call.args, &cx).await,
+        Family::AgentsTool => agents_tool::call(call.tool, &call.args, &cx).await,
     }
 }
 
