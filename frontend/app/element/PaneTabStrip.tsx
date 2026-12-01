@@ -39,7 +39,7 @@ import { createStripSteps } from "./pane-tab-strip-steps";
 import { usePaneTabVisibility } from "@/app/block/pane-tab-visibility";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import type { PaneTabSelectionApi } from "./pane-tab-selection";
-import { createStripReveal, registerStripWithPane } from "./strip-reveal-controller";
+import { createStripReveal, findTab, registerStripWithPane } from "./strip-reveal-controller";
 import { STRIP_EDGE_FADE_PX } from "./strip-reveal";
 import { outerStripScroller } from "./strip-scroller";
 import { foreignDropHighlightFor, foreignDropRootFor, incomingTabLabel, useForeignTabDrop, type PaneTabBodyDrop } from "./pane-tab-foreign-drop";
@@ -271,8 +271,7 @@ function createStripState<T>(props: PaneTabStripProps<T>) {
         () => {
             const id = props.activeId;
             if (id == null || !refs.strip) return undefined;
-            for (const el of refs.strip.querySelectorAll<HTMLElement>("[data-tab-id]")) if (el.dataset.tabId === id) return el;
-            return undefined;
+            return findTab(refs.strip, id) ?? undefined;
         }
     );
 

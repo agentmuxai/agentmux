@@ -47,7 +47,8 @@ export interface StripReveal {
     setWidthAnimating(animating: boolean): void;
 }
 
-function findTab(strip: HTMLElement, id: string): HTMLElement | null {
+/** The tab `id` of `strip`: the element that carries it as `data-tab-id`. */
+export function findTab(strip: HTMLElement, id: string): HTMLElement | null {
     for (const el of strip.querySelectorAll<HTMLElement>("[data-tab-id]")) {
         if (el.dataset.tabId === id) return el;
     }
