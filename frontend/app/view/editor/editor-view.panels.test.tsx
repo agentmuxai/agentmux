@@ -39,7 +39,7 @@ vi.mock("@/app/store/rpc-api", () => {
     };
     const specific: Record<string, unknown> = {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
-        ListEditorDirCommand: async (_c: unknown, req: { path: string }) => ({
+        FsListCommand: async (_c: unknown, req: { path: string }) => ({
             path: req.path,
             entries: req.path === "/home/u" ? [{ name: "src", is_dir: true, is_symlink: false }, { name: "a.ts", is_dir: false, is_symlink: false }] : [],
         }),

@@ -32,7 +32,7 @@ vi.mock("@/app/store/global", () => ({
 vi.mock("@/app/store/rpc-api", () => {
     const specific: Record<string, unknown> = {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
-        ListEditorDirCommand: async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: h.listings.get(req.path) ?? [] }),
+        FsListCommand: async (_c: unknown, req: { path: string }) => ({ path: req.path, entries: h.listings.get(req.path) ?? [] }),
         FileProbeCommand: async () => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" }, read_only: false }),
     };
     return { RpcApi: new Proxy(specific, { get: (t, k) => (k in t ? t[k as string] : async () => ({})) }) };

@@ -27,7 +27,7 @@ vi.mock("@/app/store/global", async (orig) => ({
 vi.mock("@/app/store/rpc-api", () => {
     const specific: Record<string, (c: unknown, req: any) => unknown> = {
         GetEditorRootsCommand: async () => ({ home: "/home/u", drives: [] }),
-        ListEditorDirCommand: async (_c, req) => ({ path: req.path, entries: [] }),
+        FsListCommand: async (_c, req) => ({ path: req.path, entries: [] }),
         FileProbeCommand: async () => ({ size: 0, mtime: 0, kind: "text", mime: "text/plain", text: { encoding: "utf-8", bom: "none" }, read_only: false }),
         ReadEditorFileCommand: async (_c, req) => ({ content: h.files.get(req.path) ?? "", mtime: 1, size: 1, read_only: false }),
     };

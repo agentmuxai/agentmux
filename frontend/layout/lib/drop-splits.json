@@ -1,0 +1,12 @@
+{
+    "splits": [
+        { "direction": 0, "side": "up", "outer": false, "horizontal": false, "position": "before", "sizeFraction": 0.5 },
+        { "direction": 1, "side": "right", "outer": false, "horizontal": true, "position": "after", "sizeFraction": 0.5 },
+        { "direction": 2, "side": "down", "outer": false, "horizontal": false, "position": "after", "sizeFraction": 0.5 },
+        { "direction": 3, "side": "left", "outer": false, "horizontal": true, "position": "before", "sizeFraction": 0.5 },
+        { "direction": 4, "side": "up", "outer": true, "horizontal": false, "position": "before", "sizeFraction": 0.2 },
+        { "direction": 5, "side": "right", "outer": true, "horizontal": true, "position": "after", "sizeFraction": 0.2 },
+        { "direction": 6, "side": "down", "outer": true, "horizontal": false, "position": "after", "sizeFraction": 0.2 },
+        { "direction": 7, "side": "left", "outer": true, "horizontal": true, "position": "before", "sizeFraction": 0.2 }
+    ]
+}

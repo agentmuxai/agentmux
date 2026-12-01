@@ -429,6 +429,7 @@ describe("R8 — a PR that only touches the frontend skips the Rust legs", () =>
             "frontend/app/keybindings/host-keys.json",
             "frontend/app/store/rpc-api/generated-manifest.json",
             "frontend/app/store/widget-singleton.ts",
+            "frontend/layout/lib/drop-splits.json",
         ]) {
             expect(classifyChanges(["frontend/app/x.ts", read]), read).toMatchObject({ rust: true, frontend: true });
         }
@@ -530,6 +531,7 @@ describe("R8 in the merge queue — an entry that changes only documentation and
             "frontend/app/keybindings/host-keys.json",
             "frontend/app/store/rpc-api/generated-manifest.json",
             "frontend/app/store/widget-singleton.ts",
+            "frontend/layout/lib/drop-splits.json",
         ]) {
             expect(queue("frontend/app/a.ts", read), read).toBe(true);
         }
