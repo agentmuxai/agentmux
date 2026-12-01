@@ -93,6 +93,16 @@ describe("ViewingStatus", () => {
         await waitFor(() => expect(h.stop).toHaveBeenCalledWith({ device_id: "c1", resume: false }));
     });
 
+    it("links the note to Settings › Paired devices, and closes the panel with the chip so it doesn't reopen by itself", () => {
+        watching([row("c1", "Studio Mac", "computer", "loap")]);
+        render(() => <ViewingStatus />);
+        fireEvent.click(screen.getByRole("button"));
+        expect(screen.getByRole("dialog").querySelector(".viewing-note")?.textContent).toContain("Settings › Paired devices");
+        watching([]);
+        watching([row("p1", "Pixel 9", "phone", "korp")]);
+        expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
     it("says when Stop viewing failed", async () => {
         watching([row("c1", "Studio Mac", "computer", "loap")]);
         h.stop.mockRejectedValue(new Error("srv refused"));

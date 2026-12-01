@@ -1186,7 +1186,7 @@
     "viewing.stopping": "Stopping…",
     "viewing.stopAria": "Stop {{name}} viewing",
     "viewing.stopFailed": "Couldn't stop it: {{error}}",
-    "viewing.note": "Stop viewing ends what that device watches now; it stays paired. Let it view again in Settings › Paired devices.",
+    "viewing.note": "Stop viewing ends what that device watches now; it stays paired. Let it view again in <place to=\"settings/devices\">Settings › Paired devices</place>.",
     "vault.form.deletedProfile": "A deleted profile",
     "vault.form.personal": "Personal",
     "vault.form.chooseExpiry": "Choose the expiry month and the year.",
