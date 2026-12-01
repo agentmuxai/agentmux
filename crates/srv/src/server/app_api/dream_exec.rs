@@ -16,7 +16,9 @@
 //! running it again. An operation is noted as applied as soon as its files are done; a half-applied dream cannot be
 //! rejected.
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use serde_json::json;
 
@@ -27,6 +29,22 @@ use crate::backend::storage::dreams::{memory_kind, state as dstate, Dream, Dream
 
 /// The sentinel an operation that only removed files notes as the version it wrote (it wrote none).
 pub(crate) const REMOVED: &str = "removed";
+
+/// One decision about a dream at a time. The RPC engine runs requests at once (two windows, a double click), and an
+/// apply that is checked as `ready`, writes files and only then moves the dream must not meet a reject that sees no
+/// applied operation yet: the files would change under a rejected dream, which a revert (it needs `applied`) cannot undo.
+/// The guard is held to the end of the apply, reject or revert.
+fn decision_lock(dream_id: &str) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut held = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+    // A dream nobody is deciding about holds no lock: the map keeps only those in use.
+    held.retain(|_, lock| Arc::strong_count(lock) > 1);
+    held.entry(dream_id.to_string()).or_default().clone()
+}
+
+fn guard(lock: &Arc<Mutex<()>>) -> MutexGuard<'_, ()> {
+    lock.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 /// How an apply or a revert ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -205,6 +223,8 @@ fn place(state: &AppState, d: &Dream, label: &str) -> Result<(String, std::path:
 /// Apply a `ready` dream, whole or not at all. `Stale` when a file is not as the pass read it: nothing is changed.
 pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64) -> Result<Ran, String> {
     const L: &str = "dream.apply";
+    let lock = decision_lock(dream_id);
+    let _one = guard(&lock);
     let (dream, ops) = load(state, dream_id, L)?;
     if dream.state != dstate::READY {
         return Err(format!("{L}: the dream is {}, not ready for review", dream.state));
@@ -249,6 +269,8 @@ pub(crate) fn dream_apply_impl(state: &AppState, dream_id: &str, decided_by: &st
 /// Reject a `ready` dream: nothing is written. A half-applied dream cannot be rejected.
 pub(crate) fn dream_reject_impl(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64) -> Result<(), String> {
     const L: &str = "dream.reject";
+    let lock = decision_lock(dream_id);
+    let _one = guard(&lock);
     let (dream, ops) = load_any(state, dream_id, L)?;
     if ops.iter().any(|o| !o.applied_version_id.is_empty()) {
         return Err(format!("{L}: the dream is partly applied: apply it again to finish, or revert it"));
@@ -271,6 +293,8 @@ fn load_any(state: &AppState, dream_id: &str, label: &str) -> Result<(Dream, Vec
 /// what the dream left. `Stale` names a file that was edited since: nothing is changed.
 pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64) -> Result<Ran, String> {
     const L: &str = "dream.revert";
+    let lock = decision_lock(dream_id);
+    let _one = guard(&lock);
     let (dream, ops) = load(state, dream_id, L)?;
     if dream.state != dstate::APPLIED {
         return Err(format!("{L}: the dream is {}, not applied", dream.state));
