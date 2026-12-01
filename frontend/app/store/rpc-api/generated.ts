@@ -1936,6 +1936,14 @@ export const GeneratedApi = {
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanTaskDetail> {
     return client.rpcCall("kanban.task", data, opts);
   },
+  // command "kanban.tokens"
+  KanbanTokensCommand(
+    client: RpcClient,
+    data: { board?: string; range: "7d" | "30d" | "all" },
+    opts?: RpcOpts
+  ): Promise<import("@/app/view/kanban/kanban-types").KanbanTokensRollup> {
+    return client.rpcCall("kanban.tokens", data, opts);
+  },
   // command "linkagentidentity"
   LinkAgentIdentityCommand(client: RpcClient, data: CommandLinkAgentIdentityData, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("linkagentidentity", data, opts);
