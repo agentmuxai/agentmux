@@ -237,3 +237,42 @@ async fn a_delivered_message_id_is_answered_from_memory_and_sends_are_limited() 
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     assert!(resp.headers().get("retry-after").is_some());
 }
+
+/// The host's rows about `device_id` (the global handler, which tests share), newest first.
+fn rows_about(device_id: &str) -> Vec<crate::backend::reactive::types::AuditLogEntry> {
+    crate::backend::reactive::get_global_handler()
+        .get_audit_log(100)
+        .into_iter()
+        .filter(|e| e.reason.as_deref().is_some_and(|r| r.contains(device_id)))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_computers_send_names_its_person_as_its_claim_and_a_phones_names_none() {
+    let state = test_state();
+    let name = agent(&state);
+    let path = path_of(&name);
+    let body = |user: &str| serde_json::json!({ "message": "hi", "message_id": id(), "user": user }).to_string().into_bytes();
+
+    // A computer is let in only while this computer's person allows computers.
+    let mut settings = state.config_watcher.get_settings();
+    settings.extra.insert(crate::server::http_viewer_computers::SETTING_ALLOW_COMPUTERS.to_string(), serde_json::json!(true));
+    state.config_watcher.update_settings(settings);
+    let computer = phone(&state, true);
+    state.mstore.viewer_device_delete(&computer.device_id).unwrap();
+    let public = b64(computer.key.public_key().as_ref());
+    let kind = crate::backend::storage::viewer_devices::DeviceKind::Computer;
+    state.mstore.viewer_device_insert_kind(&computer.device_id, &pairing::token_hash(&computer.token), "studio", &public, 1, kind).unwrap();
+    state.mstore.viewer_device_set_can_send(&computer.device_id, true).unwrap();
+    let (status, _) = call(&state, signed(&computer, &path, body("alice"), now())).await;
+    assert_eq!(status, StatusCode::CONFLICT, "nothing runs the agent here");
+    let row = &rows_about(&computer.device_id)[0];
+    assert_eq!((row.outcome.as_deref(), row.source_agent.as_deref()), (Some("viewer.send"), Some("alice@studio")));
+    assert!(row.reason.as_deref().unwrap().contains("claimed by the paired computer"));
+
+    let phone = phone(&state, true);
+    let (status, _) = call(&state, signed(&phone, &path, body("alice"), now())).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let row = &rows_about(&phone.device_id)[0];
+    assert_eq!(row.source_agent.as_deref(), Some("Pixel 9 (phone)"), "a phone names no person");
+}

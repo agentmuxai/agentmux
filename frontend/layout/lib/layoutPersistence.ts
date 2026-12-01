@@ -147,6 +147,15 @@ function mirrorMoveToEdge(model: LayoutModel, action: LayoutActionData) {
 }
 
 /**
+ * The pane that holds `blockId`: from the leaf list, else from the tree itself. The leaf list is refreshed
+ * once, after every action of a batch, so a pane an earlier action of the batch placed is only in the tree
+ * (as is an orphaned block).
+ */
+function leafOfBlock(model: LayoutModel, blockId: string): LayoutNode | undefined {
+    return model.getNodeByBlockId(blockId) ?? findNodeByBlockId(model.treeState.rootNode, blockId);
+}
+
+/**
  * Handle a single backend layout action.
  * @param model The LayoutModel instance.
  * @param action The layout action data from the backend.
@@ -169,14 +178,7 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             break;
         }
         case LayoutTreeActionType.DeleteNode: {
-            let leaf = model?.getNodeByBlockId(action.blockid);
-
-            // If not found in leafs array, search the tree directly (handles
-            // orphaned blocks, and a leafs array that is stale mid-batch — it
-            // is only refreshed once, after every action in the batch).
-            if (!leaf && model.treeState.rootNode) {
-                leaf = findNodeByBlockId(model.treeState.rootNode, action.blockid);
-            }
+            const leaf = leafOfBlock(model, action.blockid);
 
             // The action names ONE block, and every backend emitter of it is a
             // MOVE (TearOffBlock / RedockFloatingPane / PromoteBlockToTab via
@@ -217,10 +219,7 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             // The backend already placed the block (`CreateBlockInStack`);
             // mirror it so the tab appears; `activate` rides on `action.focused`,
             // as for StackMove below. SPEC_PANE_TABS_REDUCER_COMMANDS_2026_09_18.md §3.3.
-            let leaf = model?.getNodeByBlockId(action.targetblockid);
-            if (!leaf && model.treeState.rootNode) {
-                leaf = findNodeByBlockId(model.treeState.rootNode, action.targetblockid);
-            }
+            const leaf = leafOfBlock(model, action.targetblockid);
             if (leaf?.data) {
                 addMemberToStack(leaf.data, action.blockid, action.focused);
             } else {
@@ -235,14 +234,8 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             // Mirrors StackPush's leaf resolution above; `activate` rides on
             // `action.focused` (see `queue_target_stack_move`'s doc comment,
             // crates/srv/src/server/service/layout_helpers.rs).
-            let leaf = model?.getNodeByBlockId(action.blockid);
-            if (!leaf && model.treeState.rootNode) {
-                leaf = findNodeByBlockId(model.treeState.rootNode, action.blockid);
-            }
-            let targetLeaf = model?.getNodeByBlockId(action.targetblockid);
-            if (!targetLeaf && model.treeState.rootNode) {
-                targetLeaf = findNodeByBlockId(model.treeState.rootNode, action.targetblockid);
-            }
+            const leaf = leafOfBlock(model, action.blockid);
+            const targetLeaf = leafOfBlock(model, action.targetblockid);
             if (!leaf?.data || !targetLeaf?.data) {
                 console.error(
                     "Cannot apply layout action StackMove, source or target blockId not found",
@@ -275,7 +268,7 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
             break;
         }
         case LayoutTreeActionType.StackActivate: {
-            const leaf = model?.getNodeByBlockId(action.blockid) ?? findNodeByBlockId(model.treeState.rootNode, action.blockid);
+            const leaf = leafOfBlock(model, action.blockid);
             if (!leaf?.data || !activateMemberInStack(leaf.data, action.blockid)) {
                 console.error("Cannot apply layout action StackActivate, no pane holds blockId", action.blockid);
             }
@@ -320,61 +313,30 @@ async function handleBackendAction(model: LayoutModel, action: LayoutActionData)
         }
         case LayoutTreeActionType.MoveToEdge:
             return mirrorMoveToEdge(model, action);
-        case LayoutTreeActionType.SplitHorizontal: {
+        case LayoutTreeActionType.SplitHorizontal:
+        case LayoutTreeActionType.SplitVertical: {
             if (alreadyPlaced(model, action)) break;
+            const name = action.actiontype === LayoutTreeActionType.SplitHorizontal ? "SplitHorizontal" : "SplitVertical";
             const targetNode = model?.getNodeByBlockId(action.targetblockid);
             if (!targetNode) {
                 console.error(
-                    "Cannot apply eventbus layout action SplitHorizontal, could not find target node with blockId",
+                    `Cannot apply eventbus layout action ${name}, could not find target node with blockId`,
                     action.targetblockid
                 );
                 break;
             }
             if (action.position != "before" && action.position != "after") {
-                console.error(
-                    "Cannot apply eventbus layout action SplitHorizontal, invalid position",
-                    action.position
-                );
+                console.error(`Cannot apply eventbus layout action ${name}, invalid position`, action.position);
                 break;
             }
-            const newNode = mirroredLeaf(action);
-            const splitAction: LayoutTreeSplitHorizontalAction = {
-                type: LayoutTreeActionType.SplitHorizontal,
+            const splitAction: LayoutTreeSplitHorizontalAction | LayoutTreeSplitVerticalAction = {
+                type: action.actiontype,
                 targetNodeId: targetNode.id,
-                newNode: newNode,
+                newNode: mirroredLeaf(action),
                 position: action.position,
                 sizeFraction: action.nodesizefraction,
                 // A split-placed open (muxsh open/web, OpenEditor next to the
                 // calling pane) selects the new pane exactly like an insert does.
-                focused: action.focused,
-            };
-            model.treeReducer(splitAction, false, { actionId: action.actionid });
-            break;
-        }
-        case LayoutTreeActionType.SplitVertical: {
-            if (alreadyPlaced(model, action)) break;
-            const targetNode = model?.getNodeByBlockId(action.targetblockid);
-            if (!targetNode) {
-                console.error(
-                    "Cannot apply eventbus layout action SplitVertical, could not find target node with blockId",
-                    action.targetblockid
-                );
-                break;
-            }
-            if (action.position != "before" && action.position != "after") {
-                console.error(
-                    "Cannot apply eventbus layout action SplitVertical, invalid position",
-                    action.position
-                );
-                break;
-            }
-            const newNode = mirroredLeaf(action);
-            const splitAction: LayoutTreeSplitVerticalAction = {
-                type: LayoutTreeActionType.SplitVertical,
-                targetNodeId: targetNode.id,
-                newNode: newNode,
-                position: action.position,
-                sizeFraction: action.nodesizefraction,
                 focused: action.focused,
             };
             model.treeReducer(splitAction, false, { actionId: action.actionid });

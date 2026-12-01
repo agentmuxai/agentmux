@@ -89,6 +89,10 @@ fn target_for(command: &str, data: &Value) -> Target {
         let connection = data.get("connection").and_then(Value::as_str).unwrap_or_default();
         let keys = data.get("values").and_then(Value::as_object).map(crate::backend::settings_consent::key_names);
         target.subject = Some(format!("connection={} keys={}", connection.chars().take(MAX_FIELD).collect::<String>(), keys.unwrap_or_default()));
+    } else if let Some(device) = command.strip_prefix("viewer.").and(data.get("device_id")).and_then(text_of) {
+        // A paired device the person acted on (a grant, a revoke, stopping its viewing), and the switch they set.
+        let set = ["can_send", "resume"].iter().find_map(|k| data.get(*k).and_then(Value::as_bool).map(|v| format!(" {k}={v}")));
+        target.subject = Some(format!("device={device}{}", set.unwrap_or_default()));
     }
     target
 }
@@ -150,6 +154,16 @@ mod tests {
         assert!(subject.starts_with("connection=ops@build-host keys="), "{subject}");
         assert!(subject.contains("ssh:identityfile") && subject.contains("conn:wshenabled"), "{subject}");
         assert!(!subject.contains("s3cret") && !subject.contains("true"), "{subject}");
+    }
+
+    #[test]
+    fn a_change_to_a_paired_device_names_the_device_and_the_switch_set() {
+        let subject = |cmd: &str, data: Value| target_for(cmd, &data).subject;
+        assert_eq!(subject("viewer.can-send", json!({"device_id": "d1", "can_send": true})).as_deref(), Some("device=d1 can_send=true"));
+        assert_eq!(subject("viewer.stop-watching", json!({"device_id": "d1", "resume": false})).as_deref(), Some("device=d1 resume=false"));
+        assert_eq!(subject("viewer.stop-watching", json!({"device_id": "d1"})).as_deref(), Some("device=d1"));
+        assert_eq!(subject("viewer.revoke", json!({"device_id": "d1"})).as_deref(), Some("device=d1"));
+        assert_eq!(super::super::action_commands::policy("viewer.can-send"), Some(super::super::action_commands::Policy::Always));
     }
 
     #[test]

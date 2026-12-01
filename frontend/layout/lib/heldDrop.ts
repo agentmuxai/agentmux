@@ -25,6 +25,7 @@
 
 import { batch, createSignal, untrack } from "solid-js";
 import type { LayoutModel } from "./layoutModel";
+import { holdsBlock } from "./layoutNode";
 import { LayoutTreeActionType, type LayoutNode } from "./types";
 
 interface HeldDrop {
@@ -70,9 +71,6 @@ export function releaseHeldDrop(model: LayoutModel): void {
         model.treeReducer({ type: LayoutTreeActionType.ClearPendingAction });
     });
 }
-
-const holdsBlock = (leaf: LayoutNode, blockId: string): boolean =>
-    leaf.data?.blockId === blockId || !!leaf.data?.blockStack?.includes(blockId);
 
 /**
  * The layout pass of `model` is about to publish `nextLeafs` (`updateTree`, inside its batch, before the
