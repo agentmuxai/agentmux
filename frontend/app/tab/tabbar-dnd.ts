@@ -1,9 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
+import { dragRect, invalidateDragRects } from "@/app/drag/drag-rects";
 import { LANDING_BOUNCE_MS } from "@/app/element/pane-tab-landing";
 import { scaledMs } from "@/app/motion/motion";
+import { DURATION_FAST_MS } from "@/app/motion/tokens";
 import { beginDrag, endDrag, isUnderway, markReleased, session, type DragEndReason } from "@/app/drag/drag-session";
 
 
@@ -47,7 +49,24 @@ export type InsertionPoint = {
     afterTabId: string | null;
 };
 
-export const [insertionPoint, setInsertionPoint] = createSignal<InsertionPoint | null>(null);
+const [insertionPoint, writeInsertionPoint] = createSignal<InsertionPoint | null>(null);
+export { insertionPoint };
+/**
+ * How long the gap of a new insertion point glides for (tabbar.scss: the tab wrapper's padding, `--duration-fast`),
+ * with room for the frame that starts it.
+ */
+export const gapGlideMs = (): number => scaledMs(DURATION_FAST_MS) + 50;
+
+/**
+ * Where the dragged tab would be inserted. A new place glides its gap open, which moves the tabs: the rects kept
+ * for the drag go, and the tabs are read where they are until the gap is open.
+ */
+export function setInsertionPoint(next: InsertionPoint | null): void {
+    const was = untrack(insertionPoint);
+    const moved = was?.beforeTabId !== next?.beforeTabId || was?.afterTabId !== next?.afterTabId || !was !== !next;
+    if (moved) invalidateDragRects(untrack(gapGlideMs));
+    writeInsertionPoint(next);
+}
 
 // Which tab (by id) should play the landing bounce animation.
 const [bouncingTabId, setBouncingTabId] = createSignal<string | null>(null);
@@ -101,7 +120,8 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
     const tabs: { tabId: string; left: number; right: number }[] = [];
     for (const [tabId, el] of tabWrapperRefs) {
         if (tabId === dragged) continue;
-        const rect = el.getBoundingClientRect();
+        // Every tab, on every pointer move of the drag: read once until the strip's layout changes (drag-rects.ts).
+        const rect = dragRect(el);
         tabs.push({ tabId, left: rect.left, right: rect.right });
     }
     if (tabs.length === 0) return null;

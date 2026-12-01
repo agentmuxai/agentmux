@@ -1,0 +1,310 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::backend::memory::dream_prompt::Input;
+use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
+use serde_json::json;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const NOW: i64 = 1_800_000_000_000;
+
+fn store(dir: &tempfile::TempDir) -> Store {
+    Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap()
+}
+
+fn queue(s: &Store, id: &str) {
+    s.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, NOW)).unwrap();
+}
+
+fn files() -> Vec<MemoryFile> {
+    let f = |name: &str, hash: &str, text: &str| MemoryFile { name: name.into(), hash: hash.into(), text: text.into() };
+    vec![
+        f("MEMORY.md", "h0", "- [Tests](tests.md)\n"),
+        f("tests.md", "h1", "Run cargo tests one at a time.\n"),
+        f("tests__conflict_ab12.md", "h2", "Run cargo tests one at a time on narko.\n"),
+    ]
+}
+
+fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protected: &'a [String]) -> Pass<'a> {
+    Pass {
+        dream_id: id,
+        memory_kind: "personal",
+        files,
+        sessions,
+        protected,
+        caps: Caps::default(),
+        max_file_bytes: 10_000,
+        spend_cap_micro_usd: 250_000,
+        in_price_per_m: 1_000_000,
+        out_price_per_m: 5_000_000,
+    }
+}
+
+fn answer(ops: serde_json::Value) -> ModelAnswer {
+    ModelAnswer {
+        text: json!({ "ops": ops }).to_string(),
+        model: "small".into(),
+        account_id: "acct".into(),
+        input_tokens: 700,
+        output_tokens: 90,
+        cost_usd: Some(0.002),
+    }
+}
+
+fn remove_conflict_copy() -> serde_json::Value {
+    json!([{ "op": "remove", "file": "tests__conflict_ab12.md", "reason": "covered by tests.md",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }])
+}
+
+#[tokio::test]
+async fn a_good_answer_is_recorded_as_a_proposal_waiting_for_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_prompt| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::READY);
+    assert_eq!((d.model.as_str(), d.input_tokens, d.output_tokens, d.cost_known), ("small", 700, 90, true));
+    assert!(d.read_set.contains("tests.md") && d.read_set.contains("\"memory\""), "{}", d.read_set);
+    let ops = s.dream_ops("d1").unwrap();
+    assert_eq!(ops.len(), 1);
+    assert_eq!((ops[0].filename.as_str(), ops[0].base_hash.as_str()), ("tests__conflict_ab12.md", "h2"));
+}
+
+#[tokio::test]
+async fn the_prompt_the_model_gets_is_the_built_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let seen = std::sync::Mutex::new(String::new());
+    run(&s, &pass("d1", &fs, &[], &[]), NOW, |p| {
+        *seen.lock().unwrap() = p;
+        async { Ok(answer(json!([]))) }
+    })
+    .await
+    .unwrap();
+    let p = seen.lock().unwrap();
+    assert!(p.contains("FILE name=tests.md version=h1") && p.contains("Run cargo tests one at a time."));
+}
+
+#[tokio::test]
+async fn an_empty_proposal_is_ready_with_no_operations() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+    assert!(s.dream_ops("d1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_dropped_operation_is_named_in_the_entry() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let protected = ["tests.md".to_string()];
+    let ops = json!([{ "op": "rewrite", "file": "tests.md", "new_text": "x\n", "reason": "r",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let end = run(&s, &pass("d1", &fs, &[], &protected), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("operation 0 dropped"), "{}", d.caps_hit);
+}
+
+#[tokio::test]
+async fn a_dream_that_is_no_longer_queued_runs_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let p = pass("d1", &fs, &[], &[]);
+    let first = run(&s, &p, NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(answer(json!([]))) }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(first, End::Ready { .. }));
+    let second = run(&s, &p, NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(answer(json!([]))) }
+    })
+    .await
+    .unwrap();
+    assert_eq!(second, End::NotQueued);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_pass_over_the_spend_cap_is_held_before_any_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let mut p = pass("d1", &fs, &[], &[]);
+    p.spend_cap_micro_usd = 100;
+    let calls = AtomicUsize::new(0);
+    let end = run(&s, &p, NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(answer(json!([]))) }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(&end, End::Held(w) if w.contains("spend cap")), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::HELD);
+    assert!(d.hold_reason.contains("spend cap"));
+}
+
+#[tokio::test]
+async fn nothing_to_read_is_a_hold_not_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let end = run(&s, &pass("d1", &[], &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+    assert_eq!(end, End::Held("nothing to read".into()));
+    assert_eq!(s.dream_get("d1").unwrap().unwrap().state, state::HELD);
+}
+
+#[tokio::test]
+async fn a_failed_call_fails_the_dream_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err("timed out".to_string().into()) }).await.unwrap();
+    assert!(matches!(&end, End::Failed(w) if w.contains("timed out")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::FAILED);
+    assert!(d.error.contains("timed out"));
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_the_schema_fails_but_the_spend_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let mut a = answer(json!([]));
+    a.text = "I tidied the memory.".into();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(a) }).await.unwrap();
+    assert!(matches!(&end, End::Failed(w) if w.contains("refused")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.input_tokens, d.cost_known), (state::FAILED, 700, true));
+    assert!(s.dream_ops("d1").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_untrusted_session_label_fails_the_dream_and_sends_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let sessions = [Source { label: "tool", name: "s1".into(), text: "output".into() }];
+    let calls = AtomicUsize::new(0);
+    let end = run(&s, &pass("d1", &fs, &sessions, &[]), NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Ok(answer(json!([]))) }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(end, End::Failed(_)));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_call_that_failed_after_it_was_billed_keeps_its_spend() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let mut spent = answer(json!([]));
+    spent.text = String::new();
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent) }) })
+        .await
+        .unwrap();
+    assert!(matches!(&end, End::Failed(w) if w.contains("cut off")), "{end:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.input_tokens, d.output_tokens, d.cost_known), (state::FAILED, 700, 90, true));
+}
+
+#[tokio::test]
+async fn a_store_error_after_the_call_does_not_leave_the_dream_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    // The proposal is written once per dream: an operation already there makes the pass's own write fail.
+    let mut already = crate::backend::storage::dreams::DreamOp {
+        id: "d1-op0".into(),
+        dream_id: String::new(),
+        seq: 0,
+        op: "remove".into(),
+        filename: "x.md".into(),
+        merged_from: "[]".into(),
+        base_hash: "h".into(),
+        base_text: String::new(),
+        new_text: String::new(),
+        reason: String::new(),
+        evidence: "[]".into(),
+        flags: "[]".into(),
+        applied_version_id: String::new(),
+    };
+    already.id = "d1-prior".into();
+    s.dream_ops_insert("d1", &[already]).unwrap();
+    let fs = files();
+    let r = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }).await;
+    assert!(r.is_err(), "{r:?}");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.state, state::FAILED);
+    assert!(d.error.contains("could not be written"), "{}", d.error);
+}
+
+/// Files where `notes.md` is too big for a cap that fits the rest, and that cap.
+fn with_an_omitted_file() -> (Vec<MemoryFile>, Caps) {
+    let mut fs = files();
+    fs.push(MemoryFile { name: "notes.md".into(), hash: "h9".into(), text: "a long note. ".repeat(400) });
+    let small = dream_prompt::build(
+        &Input { dream_id: "d1", memory_kind: "personal", files: &fs[..3], sessions: &[], protected: &[] },
+        &Caps::default(),
+    )
+    .unwrap();
+    (fs, Caps { max_input_tokens: small.input_tokens + 100, ..Caps::default() })
+}
+
+#[tokio::test]
+async fn an_add_onto_a_file_the_cap_left_out_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let (fs, caps) = with_an_omitted_file();
+    let mut p = pass("d1", &fs, &[], &[]);
+    p.caps = caps;
+    let ops = json!([{ "op": "add", "file": "notes.md", "new_text": "new text\n", "reason": "r",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("file omitted: notes.md") && d.caps_hit.contains("exists but was not read"), "{}", d.caps_hit);
+}
+
+#[tokio::test]
+async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let (fs, caps) = with_an_omitted_file();
+    let mut p = pass("d1", &fs, &[], &[]);
+    p.caps = caps;
+    let ops = json!([{ "op": "merge", "file": "tests.md", "merged_from": ["notes.md"], "new_text": "merged\n", "reason": "r",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+}

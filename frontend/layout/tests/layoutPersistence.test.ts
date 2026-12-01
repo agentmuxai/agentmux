@@ -944,3 +944,40 @@ describe("processPendingBackendActions — minimize", () => {
         expect(findBlock(model, "existing")?.minimized).toBeFalsy();
     });
 });
+
+// srv moves a pane it placed to the layout's edge (an unpinned pane, back on the edge it was pinned to) and queues
+// `movetoedge`, the edge in `position`.
+describe("processPendingBackendActions — movetoedge", () => {
+    beforeEach(() => {
+        layoutStateSignals.clear();
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it("moves the pane holding the block to the left of the layout", async () => {
+        const model = createLayoutModel();
+        insertBlock(model, "existing");
+        setPendingActions(model, [
+            { actiontype: LayoutTreeActionType.SplitHorizontal, actionid: "place", blockid: "moved-block", targetblockid: "existing", position: "after", focused: false, magnified: false, ephemeral: false },
+            { actiontype: LayoutTreeActionType.MoveToEdge, actionid: "edge", blockid: "moved-block", position: "left", focused: false, magnified: false, ephemeral: false },
+        ]);
+        await processPendingBackendActions(model);
+        const root = model.treeState.rootNode!;
+        expect(root.children?.map((c) => c.data?.blockId)).toEqual(["moved-block", "existing"]);
+    });
+
+    it("ignores a block that is in no pane, and an edge it does not know", async () => {
+        const model = createLayoutModel();
+        insertBlock(model, "existing");
+        const before = JSON.stringify(model.treeState.rootNode);
+        setPendingActions(model, [
+            { actiontype: LayoutTreeActionType.MoveToEdge, actionid: "e1", blockid: "dup-block", position: "left", focused: false, magnified: false, ephemeral: false },
+            { actiontype: LayoutTreeActionType.MoveToEdge, actionid: "e2", blockid: "existing", position: "sideways", focused: false, magnified: false, ephemeral: false },
+        ]);
+        await processPendingBackendActions(model);
+        expect(JSON.stringify(model.treeState.rootNode)).toBe(before);
+    });
+});

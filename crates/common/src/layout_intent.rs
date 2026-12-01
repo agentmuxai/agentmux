@@ -23,7 +23,7 @@ pub struct LayoutResizeOp {
 }
 
 /// Where a pane that is moved to the layout's edge goes: a band across the whole top or the whole bottom of the
-/// layout, or across its middle.
+/// layout, or across its middle; or a column down the whole of its left or right side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export_to = "../../../frontend/types/rpc/"))]
 #[serde(rename_all = "lowercase")]
@@ -31,6 +31,8 @@ pub enum LayoutEdge {
     Top,
     Bottom,
     Middle,
+    Left,
+    Right,
 }
 
 /// A layout edit, applied by srv's reducer to its own tree for the tab.
