@@ -51,7 +51,6 @@ export function CardTyped(props: {
     busy: boolean;
     /** The answer was sent: what was typed is cleared from the boxes, whether or not the question leaves at once. */
     answered: boolean;
-    focus: boolean;
     save: boolean;
     onSave: (on: boolean) => void;
     onText: (text: string) => void;
@@ -90,7 +89,6 @@ export function CardTyped(props: {
                         inputmode="numeric"
                         autocomplete="off"
                         spellcheck={false}
-                        autofocus={props.focus}
                         value={number()}
                         onInput={(e) => setNumber(cardGroup(e.currentTarget.value))}
                         disabled={props.busy}
