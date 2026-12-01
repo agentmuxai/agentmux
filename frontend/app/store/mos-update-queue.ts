@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The single-object update events (`waveobj:update`) are applied a frame later, in slices, instead of one by one inside
- * the websocket task.
+ * The object update events (`waveobj:update`, and `waveobj:batchedupdates` with the updates of one backend transition)
+ * are applied a frame later, in slices, instead of one by one inside the websocket task.
  *
  * Why: in the 0.60.37 host log one such event costs a mean of 25 ms (max 147 ms) while every other kind costs about 1 ms,
  * and a batch of 16 objects costs about the same as one object: the cost is the reactive flush the write triggers
@@ -16,6 +16,10 @@
  *   carries the higher version, which is all `updateMuxObject` keeps);
  * - at the next frame the pending updates are applied in one `batch()`, as many as the last slices say fit in
  *   FLUSH_BUDGET_MS, and the rest follow in the next frame, so input and paint run between slices;
+ * - the updates of one backend transition (a batched event: a closed tab and its workspace, a new block with its tab
+ *   and layout) wait as one unit in arrival order and are applied in the same slice, whole, so no frame paints half
+ *   of a transition. Applied in the websocket task instead, a batch paid a reactive flush of its own, on top of the
+ *   one for the updates pending in front of it;
  * - ORDERING: anything else that reads or writes the store (any other event, an RPC response that carries updates) calls
  *   `flushPendingMuxUpdates()` first, which applies everything pending at once, so no handler sees an object older than the
  *   update that arrived before the event it handles. The gain is therefore on runs of consecutive updates, which is what a
@@ -29,6 +33,8 @@ import { WpsEvent } from "./mps-events";
 
 /** The event that carries a single object update (`WpsEvent.MuxObjUpdate`). */
 export const MUX_OBJ_UPDATE_EVENT: string = WpsEvent.MuxObjUpdate;
+/** The event that carries the updates of one backend transition (`WpsEvent.MuxObjBatchedUpdates`). It is queued too. */
+export const MUX_OBJ_BATCH_EVENT: string = WpsEvent.MuxObjBatchedUpdates;
 
 /**
  * Events whose handlers do not read objects the pending updates carry, so they do not make the queue flush first: the
@@ -60,20 +66,28 @@ export interface MuxUpdateQueueDeps {
 const keyOf = (u: MuxObjUpdate): string => `${u.otype}:${u.oid}`;
 
 export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
-    const pending = new Map<string, MuxObjUpdate>();
+    // What waits, in arrival order: a single update under its object's key, a transition's updates under a key of its own.
+    const pending = new Map<string, MuxObjUpdate[]>();
+    let pendingUpdates = 0;
+    let transitions = 0;
     let scheduled = false;
     let perUpdateMs = INITIAL_UPDATE_MS;
     let lastSlowLogAt = -Infinity;
 
-    /** Applies the oldest `count` pending updates in one flush and learns what they cost. */
+    /**
+     * Applies the oldest pending updates, about `count` of them, in one flush and learns what they cost. A transition's
+     * updates are never split: a slice takes them whole or leaves them for the next, and takes them whole when they
+     * are first, however many they are.
+     */
     function applySlice(count: number): void {
         const slice: MuxObjUpdate[] = [];
-        for (const [key, update] of pending) {
-            if (slice.length >= count) break;
+        for (const [key, updates] of pending) {
+            if (slice.length >= count || (slice.length > 0 && slice.length + updates.length > count)) break;
             pending.delete(key);
-            slice.push(update);
+            for (const update of updates) slice.push(update);
         }
         if (slice.length === 0) return;
+        pendingUpdates -= slice.length;
         const start = deps.now();
         try {
             deps.applyBatch(slice);
@@ -86,7 +100,7 @@ export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
                 const kinds = new Map<string, number>();
                 for (const u of slice) kinds.set(u.otype, (kinds.get(u.otype) ?? 0) + 1);
                 const mix = [...kinds].map(([otype, n]) => `${otype}:${n}`).join(",");
-                deps.log(`[perf] slow-mux-update-slice n=${slice.length} ms=${Math.round(took)} kinds=${mix} pending=${pending.size}`);
+                deps.log(`[perf] slow-mux-update-slice n=${slice.length} ms=${Math.round(took)} kinds=${mix} pending=${pendingUpdates}`);
             }
         }
     }
@@ -95,7 +109,7 @@ export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
         scheduled = false;
         const fit = Math.max(1, Math.floor(FLUSH_BUDGET_MS / perUpdateMs));
         applySlice(fit);
-        if (pending.size > 0) schedulePending();
+        if (pendingUpdates > 0) schedulePending();
     }
 
     function schedulePending(): void {
@@ -114,17 +128,34 @@ export function createMuxUpdateQueue(deps: MuxUpdateQueueDeps) {
             }
             const key = keyOf(update);
             // Newest last: an object updated again moves to the end.
-            pending.delete(key);
-            pending.set(key, update);
+            if (pending.delete(key)) pendingUpdates--;
+            pending.set(key, [update]);
+            pendingUpdates++;
+            schedulePending();
+        },
+        /**
+         * Queue the updates of one backend transition; they are applied at the next frame, together, behind what was
+         * pending before them. An update here does not replace a pending one of the same object, nor is it replaced:
+         * both are applied in arrival order, and `updateMuxObject` keeps the higher version.
+         */
+        enqueueBatch(updates: MuxObjUpdate[]): void {
+            const kept = (updates ?? []).filter((u) => u != null);
+            if (kept.length === 0) return;
+            if ((globalThis as { __mosSyncUpdates?: boolean }).__mosSyncUpdates === true) {
+                deps.applyBatch(kept);
+                return;
+            }
+            pending.set(`#transition:${transitions++}`, kept);
+            pendingUpdates += kept.length;
             schedulePending();
         },
         /** Apply everything pending now, in arrival order. Call it before handling anything that must see those updates. */
         flushAll(): void {
-            if (pending.size === 0) return;
-            applySlice(pending.size);
+            if (pendingUpdates === 0) return;
+            applySlice(pendingUpdates);
         },
         pendingCount(): number {
-            return pending.size;
+            return pendingUpdates;
         },
     };
 }
@@ -156,5 +187,6 @@ const queue = createMuxUpdateQueue({
 });
 
 export const enqueueMuxUpdate = queue.enqueue;
+export const enqueueMuxBatch = queue.enqueueBatch;
 export const flushPendingMuxUpdates = queue.flushAll;
 export const pendingMuxUpdateCount = queue.pendingCount;

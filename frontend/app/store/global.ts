@@ -25,7 +25,7 @@ import { allConnStatus } from "./conn-status";
 import { flashErrors, notificationPopoverMode, notifications, pushNotification } from "./flash-notifications";
 import * as MOS from "./mos";
 import { getFileSubject, onMuxEvent } from "./mps";
-import { enqueueMuxUpdate } from "./mos-update-queue";
+import { enqueueMuxBatch, enqueueMuxUpdate } from "./mos-update-queue";
 import { acceptMuxbusDelivery, MUXBUS_STATUS_EVENT } from "./muxbus-delivery";
 import {
     activeTabId,
@@ -294,14 +294,10 @@ export function initGlobalEventSubs(initOpts: AgentMuxInitOpts) {
         },
         initOpts.windowId
     );
-    onMuxEvent(WpsEvent.MuxObjBatchedUpdates, (updates) => {
-        // All updates from one atomic backend transition, applied in
-        // one batch() flush (updateMuxObjects) so the UI can't paint
-        // a half-applied state — e.g. CloseTab's tab delete blanking
-        // the still-mounted tab before the workspace update unmounts
-        // it. See SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH_2026_08_25.md §7.
-        MOS.updateMuxObjects(updates);
-    });
+    // The updates of one backend transition: queued as one unit and applied together at the next frame, so the UI
+    // can't paint a half-applied state (CloseTab's tab delete blanking the still-mounted tab before the workspace
+    // update unmounts it, SPEC_TAB_CLOSE_BUTTON_SELECT_FLASH_2026_08_25.md §7) and the batch pays no flush of its own.
+    onMuxEvent(WpsEvent.MuxObjBatchedUpdates, (updates) => enqueueMuxBatch(updates));
     // Cloud delivery's state changed (srv `muxbus::delivery_status`).
     onMuxEvent(MUXBUS_STATUS_EVENT, (status) => acceptMuxbusDelivery(status));
     onMuxEvent(WpsEvent.ViewerPaired, (d) => {

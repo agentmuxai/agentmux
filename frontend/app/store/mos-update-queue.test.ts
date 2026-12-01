@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import {
     FLUSH_BUDGET_MS,
+    MUX_OBJ_BATCH_EVENT,
     ORDER_INDEPENDENT_EVENTS,
     SLOW_SLICE_MS,
     createMuxUpdateQueue,
@@ -172,5 +173,79 @@ describe("mux update queue", () => {
         for (const kind of ["waveobj:batchedupdates", "config", "agentruntime:changed", "layout:action"]) {
             expect(ORDER_INDEPENDENT_EVENTS.has(kind)).toBe(false);
         }
+    });
+
+    it("a transition's updates wait for the frame too, and land behind what was pending, in arrival order", () => {
+        const r = rig({ fixedMs: 1, perUpdateMs: 0.1 });
+        r.queue.enqueue(update("before", 1));
+        r.queue.enqueueBatch([update("tab", 2, "tab", "delete"), update("ws", 2, "workspace")]);
+        r.queue.enqueue(update("after", 1));
+        expect(r.batches).toHaveLength(0);
+        expect(r.queue.pendingCount()).toBe(4);
+        r.runFrame();
+        // One reactive flush for all of it, where the batch used to pay one of its own in the message task.
+        expect(r.batches).toHaveLength(1);
+        expect(r.batches[0].map((u) => u.oid)).toEqual(["before", "tab", "ws", "after"]);
+        expect(r.queue.pendingCount()).toBe(0);
+    });
+
+    it("a transition is never split across slices: a slice takes it whole or leaves it for the next", () => {
+        const r = rig({ fixedMs: 0, perUpdateMs: 4 });
+        r.queue.enqueue(update("learn", 1));
+        r.runAllFrames(); // an update costs 4 ms here, so a slice holds 4
+        const transition = Array.from({ length: 3 }, (_, i) => update(`t${i}`, 1, "tab"));
+        r.queue.enqueue(update("a", 1));
+        r.queue.enqueue(update("b", 1));
+        r.queue.enqueueBatch(transition);
+        r.queue.enqueue(update("c", 1));
+        r.runAllFrames();
+        expect(r.batches.slice(1).map((b) => b.map((u) => u.oid))).toEqual([["a", "b"], ["t0", "t1", "t2", "c"]]);
+    });
+
+    it("a transition bigger than a slice is still applied whole, in a slice of its own", () => {
+        const r = rig({ fixedMs: 0, perUpdateMs: 4 });
+        r.queue.enqueue(update("learn", 1));
+        r.runAllFrames();
+        r.queue.enqueue(update("a", 1));
+        r.queue.enqueueBatch(Array.from({ length: 9 }, (_, i) => update(`t${i}`, 1, "tab")));
+        r.queue.enqueue(update("z", 1));
+        r.runAllFrames();
+        expect(r.batches.slice(1).map((b) => b.length)).toEqual([1, 9, 1]);
+        expect(r.queue.pendingCount()).toBe(0);
+    });
+
+    it("a single update and a transition of the same object are both applied, in arrival order", () => {
+        const r = rig({ fixedMs: 1, perUpdateMs: 0.1 });
+        r.queue.enqueue(update("ws", 1, "workspace"));
+        r.queue.enqueueBatch([update("tab", 2, "tab", "delete"), update("ws", 2, "workspace")]);
+        r.queue.enqueue(update("ws", 3, "workspace"));
+        r.runAllFrames();
+        // The later single replaced the earlier single and moved behind the transition; the transition kept its own.
+        expect(r.batches.flat().map((u) => `${u.oid}@${(u.obj as { version: number }).version}`)).toEqual(["tab@2", "ws@2", "ws@3"]);
+    });
+
+    it("flushAll applies a pending transition with everything else", () => {
+        const r = rig({ fixedMs: 0, perUpdateMs: 4 });
+        r.queue.enqueue(update("a", 1));
+        r.queue.enqueueBatch([update("t0", 1, "tab"), update("t1", 1, "tab")]);
+        r.queue.flushAll();
+        expect(r.batches.map((b) => b.map((u) => u.oid))).toEqual([["a", "t0", "t1"]]);
+        expect(r.queue.pendingCount()).toBe(0);
+    });
+
+    it("an empty transition queues nothing, and the lab switch applies one at once, as before", () => {
+        const r = rig({ fixedMs: 1, perUpdateMs: 1 });
+        r.queue.enqueueBatch([]);
+        r.queue.enqueueBatch([null as unknown as MuxObjUpdate]);
+        expect(r.framePending()).toBe(false);
+        expect(r.queue.pendingCount()).toBe(0);
+        (globalThis as { __mosSyncUpdates?: boolean }).__mosSyncUpdates = true;
+        r.queue.enqueueBatch([update("t0", 1, "tab"), update("t1", 1, "tab")]);
+        expect(r.batches).toEqual([[update("t0", 1, "tab"), update("t1", 1, "tab")]]);
+        expect(r.framePending()).toBe(false);
+    });
+
+    it("the batched event is queued, so it is not one that flushes first", () => {
+        expect(MUX_OBJ_BATCH_EVENT).toBe("waveobj:batchedupdates");
     });
 });
