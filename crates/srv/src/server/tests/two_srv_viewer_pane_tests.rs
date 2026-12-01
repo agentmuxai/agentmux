@@ -90,6 +90,45 @@ async fn a_remote_agent_is_watched_through_one_channel_until_the_host_revokes_th
     assert!(panes.is_empty(), "the last close drops it");
 }
 
+/// What the window gets: `remotepane.open` gives what is held, and each change is told (srv publishes it as
+/// `remotepane:<computer>:<agent>`) in the shape the window reads.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_window_opens_a_remote_agent_and_is_told_its_changes() {
+    let host = start_host();
+    host.allow_computers(true);
+    let agent = host.seed_agent("viewer-window");
+    host.append(&agent, r#"{"type":"user","message":{"role":"user","content":"hello"}}"#);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _) = peers_in(dir.path());
+    let peer = host::pair(peers, &link(&host), "laptop").await.unwrap();
+    let told = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let on_change: crate::backend::remote_panes::pane::OnChange = {
+        let told = told.clone();
+        std::sync::Arc::new(move |computer: &str, agent: &str, change: &Change| {
+            told.lock().push((crate::backend::remote_panes::wire::event_id(computer, agent), crate::backend::remote_panes::wire::change(change)));
+        })
+    };
+    let panes = Panes::new(peers).with_on_change(on_change);
+    let req = crate::backend::rpc_types::RemotePaneOpenReq { block_id: "block-1".into(), computer: peer.id.clone(), agent: agent.name.clone() };
+    let opened = crate::server::app_api::remote_panes::open(&panes, &req).unwrap();
+    assert_eq!(opened.event, format!("{}:{}", peer.id, agent.name));
+
+    let pane = panes.get(&peer.id, &agent.name).unwrap();
+    let mut changes = pane.subscribe();
+    if pane.ring.lock().next_line() == 0 {
+        until(&mut changes, |c| matches!(c, Change::Snapshot { .. }).then_some(())).await;
+    }
+    let again = crate::server::app_api::remote_panes::open(&panes, &req).unwrap();
+    assert!(again.lines.lines.iter().any(|l| l.contains("hello")), "{:?}", again.lines);
+    assert_eq!(again.connection.state, "live");
+    let kinds: Vec<String> = told.lock().iter().map(|(_, c)| c.kind.clone()).collect();
+    assert!(kinds.contains(&"snapshot".to_string()) && kinds.contains(&"connection".to_string()), "{kinds:?}");
+    assert!(told.lock().iter().all(|(event, _)| *event == opened.event));
+
+    panes.close_for("block-1");
+    assert!(panes.is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn no_more_than_six_remote_agents_are_open_at_once() {
     let dir = tempfile::tempdir().unwrap();

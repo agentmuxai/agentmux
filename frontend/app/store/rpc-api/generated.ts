@@ -564,6 +564,16 @@ import type { ReactiveRegistrationFlagsResult } from "@/types/rpc/ReactiveRegist
 import type { ReactiveRegistrationsParams } from "@/types/rpc/ReactiveRegistrationsParams";
 import type { ReactiveRegistrationsResult } from "@/types/rpc/ReactiveRegistrationsResult";
 import type { RecordPageReq } from "@/types/rpc/RecordPageReq";
+import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
+import type { RemoteComputersResult } from "@/types/rpc/RemoteComputersResult";
+import type { RemotePaneCloseReq } from "@/types/rpc/RemotePaneCloseReq";
+import type { RemotePaneForgetReq } from "@/types/rpc/RemotePaneForgetReq";
+import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
+import type { RemotePaneOlderReq } from "@/types/rpc/RemotePaneOlderReq";
+import type { RemotePaneOpenReq } from "@/types/rpc/RemotePaneOpenReq";
+import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
+import type { RemotePanePairReq } from "@/types/rpc/RemotePanePairReq";
+import type { RemotePaneRangeReq } from "@/types/rpc/RemotePaneRangeReq";
 import type { RemoteRecord } from "@/types/rpc/RemoteRecord";
 import type { RemoteSshLocation } from "@/types/rpc/RemoteSshLocation";
 import type { RemoteTestResult } from "@/types/rpc/RemoteTestResult";
@@ -1711,6 +1721,38 @@ export const GeneratedApi = {
   // command "record.page"
   RecordPageCommand(client: RpcClient, data: RecordPageReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("record.page", data, opts);
+  },
+  // command "remotepane.close"
+  RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {
+    return client.rpcCall("remotepane.close", data, opts);
+  },
+  // command "remotepane.computers"
+  RemotePaneComputersCommand(client: RpcClient, opts?: RpcOpts): Promise<RemoteComputersResult> {
+    return client.rpcCall("remotepane.computers", {}, opts);
+  },
+  // command "remotepane.forget"
+  RemotePaneForgetCommand(
+    client: RpcClient,
+    data: RemotePaneForgetReq,
+    opts?: RpcOpts
+  ): Promise<RemoteComputersResult> {
+    return client.rpcCall("remotepane.forget", data, opts);
+  },
+  // command "remotepane.older"
+  RemotePaneOlderCommand(client: RpcClient, data: RemotePaneOlderReq, opts?: RpcOpts): Promise<RemotePaneLines> {
+    return client.rpcCall("remotepane.older", data, opts);
+  },
+  // command "remotepane.open"
+  RemotePaneOpenCommand(client: RpcClient, data: RemotePaneOpenReq, opts?: RpcOpts): Promise<RemotePaneOpenResult> {
+    return client.rpcCall("remotepane.open", data, opts);
+  },
+  // command "remotepane.pair"
+  RemotePanePairCommand(client: RpcClient, data: RemotePanePairReq, opts?: RpcOpts): Promise<RemoteComputerInfo> {
+    return client.rpcCall("remotepane.pair", data, opts);
+  },
+  // command "remotepane.range"
+  RemotePaneRangeCommand(client: RpcClient, data: RemotePaneRangeReq, opts?: RpcOpts): Promise<RemotePaneLines> {
+    return client.rpcCall("remotepane.range", data, opts);
   },
   // command "gettoolstatus"
   GetToolStatusCommand(client: RpcClient, opts?: RpcOpts): Promise<GetToolStatusResult> {

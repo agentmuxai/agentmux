@@ -721,6 +721,34 @@
             "method": "RecordPageCommand"
         },
         {
+            "command": "remotepane.close",
+            "method": "RemotePaneCloseCommand"
+        },
+        {
+            "command": "remotepane.computers",
+            "method": "RemotePaneComputersCommand"
+        },
+        {
+            "command": "remotepane.forget",
+            "method": "RemotePaneForgetCommand"
+        },
+        {
+            "command": "remotepane.older",
+            "method": "RemotePaneOlderCommand"
+        },
+        {
+            "command": "remotepane.open",
+            "method": "RemotePaneOpenCommand"
+        },
+        {
+            "command": "remotepane.pair",
+            "method": "RemotePanePairCommand"
+        },
+        {
+            "command": "remotepane.range",
+            "method": "RemotePaneRangeCommand"
+        },
+        {
             "command": "gettoolstatus",
             "method": "GetToolStatusCommand",
             "send": "{}"
