@@ -29,10 +29,11 @@ export function pinPlacementFor(blockId: string): { edge: PinEdge; size: number 
 }
 
 /** Whether the pane `blockId` is pinned: it has a pin, or it is another tab of a pinned pane's stack (the pin shelf holds
- *  every tab of a pinned pane). */
+ *  every tab of a pinned pane). Reactive: the shelf tab is read through its atom, so a memo that calls this re-runs when the
+ *  shelf's block list changes, whichever of the workspace and the tab updates first. */
 export function paneIsPinned(blockId: string): boolean {
     const ws = atoms.workspace();
-    const shelf = ws?.pinshelftabid ? (MOS.getObjectValue<Tab>(MOS.makeORef("tab", ws.pinshelftabid))?.blockids ?? []) : [];
+    const shelf = ws?.pinshelftabid ? (MOS.getMuxObjectAtom<Tab>(MOS.makeORef("tab", ws.pinshelftabid))()?.blockids ?? []) : [];
     return isPinned(ws, blockId, shelf);
 }
 
