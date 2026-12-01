@@ -28,6 +28,7 @@ use super::*;
 use crate::backend::blockcontroller::health::TurnInput;
 use crate::backend::message_origin::MessageOrigin;
 use crate::backend::reactive::{device_turn_message, SenderDelivery, MAX_MESSAGE_LENGTH};
+use crate::backend::viewer::audit::{self, Proof, ViewerActor};
 use crate::backend::viewer::origin::{self, DeviceOrigin};
 use crate::backend::viewer::sends::{Admit, Sent};
 use crate::backend::viewer::signing::{self, DeviceKey};
@@ -42,6 +43,10 @@ pub(crate) const MAX_INPUT_BODY: usize = 64 * 1024;
 struct InputBody {
     message: String,
     message_id: String,
+    /// The person on a sending computer, as it names them (signed with the body, but its claim): stored beside
+    /// the message and named in its Audit row. Ignored from a phone.
+    #[serde(default)]
+    user: Option<String>,
 }
 
 fn refuse(status: StatusCode, reason: Option<&str>, error: &str) -> Response {
@@ -74,8 +79,37 @@ fn settle(state: &AppState, (device_id, agent): (&str, &str), block_id: &str, me
     state.viewer.sends.lock().finish(device_id, message_id, sent);
     match sent {
         Some(_) => state.viewer.note_sent(device_id, agent, agentmux_common::time::now_ms()),
-        None => origin::forget(block_id, message_id),
+        None => forgotten(block_id, message_id),
     }
+}
+
+/// A message that was not delivered: nothing is stored for it, and its Audit row says it failed. (A delivered one's
+/// row is written when its line is stored, `audit::note_landed`.)
+fn forgotten(block_id: &str, message_id: &str) {
+    if let Some((actor, agent)) = origin::forget(block_id, message_id).and_then(|o| o.sender) {
+        audit::record(&actor, "send", &agent, Proof::Signed, None, Some("not delivered"));
+    }
+}
+
+/// Whether `body`, sent to `path`, is signed by `key` within a minute of this computer's clock: else the
+/// refusal's reason and text.
+fn check_signed(key: &DeviceKey, path: &str, headers: &axum::http::HeaderMap, body: &[u8]) -> Result<(), (&'static str, &'static str)> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
+    let (Some(timestamp), Some(signature)) = (header(signing::TIMESTAMP_HEADER), header(signing::SIGNATURE_HEADER)) else {
+        return Err(("bad_signature", "the request is not signed"));
+    };
+    let Ok(timestamp_ms) = timestamp.parse::<i64>() else {
+        return Err(("bad_signature", "the signing time is not a number"));
+    };
+    let signed = signing::signed_text("POST", path, timestamp_ms, body);
+    if !key.verifies(signed.as_bytes(), signature) {
+        tracing::warn!("viewer input: signature did not verify");
+        return Err(("bad_signature", "the signature does not verify"));
+    }
+    if !signing::fresh(timestamp_ms, agentmux_common::time::now_ms()) {
+        return Err(("stale_timestamp", "the request was signed more than a minute from this computer's clock"));
+    }
+    Ok(())
 }
 
 /// Deliver `text` to `block_id` as the user's turn, the way a Swarm
@@ -127,6 +161,7 @@ pub(crate) async fn handle_viewer_input(
         }
     };
     if !device.can_send {
+        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some("sending is off for this device"));
         return refuse(
             StatusCode::FORBIDDEN,
             Some("send_off"),
@@ -134,28 +169,14 @@ pub(crate) async fn handle_viewer_input(
         );
     }
     let Ok(key) = DeviceKey::parse(&device.device_key) else {
+        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some("the device has no key"));
         return refuse(StatusCode::FORBIDDEN, Some("pair_again"), "this device has no key: pair it again to send");
     };
 
     // The signature, before anything in the body is trusted.
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::trim);
-    let (Some(timestamp), Some(signature)) = (header(signing::TIMESTAMP_HEADER), header(signing::SIGNATURE_HEADER)) else {
-        return refuse(StatusCode::FORBIDDEN, Some("bad_signature"), "the request is not signed");
-    };
-    let Ok(timestamp_ms) = timestamp.parse::<i64>() else {
-        return refuse(StatusCode::FORBIDDEN, Some("bad_signature"), "the signing time is not a number");
-    };
-    let signed = signing::signed_text("POST", uri.0.path(), timestamp_ms, &body);
-    if !key.verifies(signed.as_bytes(), signature) {
-        tracing::warn!(device = %caller.device_id, "viewer input: signature did not verify");
-        return refuse(StatusCode::FORBIDDEN, Some("bad_signature"), "the signature does not verify");
-    }
-    if !signing::fresh(timestamp_ms, agentmux_common::time::now_ms()) {
-        return refuse(
-            StatusCode::FORBIDDEN,
-            Some("stale_timestamp"),
-            "the request was signed more than a minute from this computer's clock",
-        );
+    if let Err((reason, error)) = check_signed(&key, uri.0.path(), &headers, &body) {
+        audit::record(&ViewerActor::of(&device, None), "send", &name, Proof::Token, None, Some(error));
+        return refuse(StatusCode::FORBIDDEN, Some(reason), error);
     }
 
     let Ok(input) = serde_json::from_slice::<InputBody>(&body) else {
@@ -212,7 +233,8 @@ pub(crate) async fn handle_viewer_input(
     let task = tokio::spawn({
         let state = state.clone();
         let device_id = device.device_id.clone();
-        let origin = DeviceOrigin { device: device.device_name.clone(), message_id: message_id.clone() };
+        let sender = (ViewerActor::of(&device, input.user.as_deref()), agent.agent_id.clone());
+        let origin = DeviceOrigin { device: device.device_name.clone(), message_id: message_id.clone(), sender: Some(sender) };
         let (message_id, agent_name) = (message_id.clone(), agent.agent_id.clone());
         async move {
             origin::expect(&block_id, &text, origin);
@@ -231,7 +253,7 @@ pub(crate) async fn handle_viewer_input(
             // The task panicked: nothing recorded it as sent, so a retry tries again.
             tracing::warn!(error = %e, "viewer input: delivery task failed");
             state.viewer.sends.lock().finish(&device.device_id, &message_id, None);
-            origin::forget(&agent.block_id, &message_id);
+            forgotten(&agent.block_id, &message_id);
             refuse(StatusCode::INTERNAL_SERVER_ERROR, Some("failed"), "delivery failed")
         }
     }

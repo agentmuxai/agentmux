@@ -439,6 +439,8 @@ fn append_lines_run(
             pos.push(mps::StreamPos { stream: format!("g:{zone}"), gen: c.gen, line: c.first_line, lines: c.lines });
         }
     }
+    // A paired device's message gets its Audit row, with where its line landed.
+    crate::backend::viewer::audit::note_landed(&records, &pos);
 
     let event_data = mps::WSFileEventData {
         zoneid: block_id.to_string(),
