@@ -70,6 +70,9 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
     // inside the keydown; a message's handler can move focus too): leaving the inner restores the outer, not nothing.
     const outer: { kind: string | null; id: number }[] = [];
     let lastId = 0;
+    // The window of the message being handled, which `leave()` without an id closes (ws.ts does not keep the id): a message does
+    // not nest in another, and an input window still open inside it goes with it.
+    let messageId: number | null = null;
     const begin = (next: string): number => {
         const id = ++lastId;
         outer.push({ kind, id });
@@ -117,12 +120,13 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
             if (!on) {
                 kind = null;
                 outer.length = 0;
+                messageId = null;
                 places = new Map();
             }
         },
         /** Before a message's handlers run. */
         enter(msg: unknown): void {
-            if (enabled) begin(wsMessageKind(msg));
+            if (enabled) messageId = begin(wsMessageKind(msg));
         },
         /** Before an input event's handlers run (a key, a focus move): `input:<type>`. */
         enterInput(type: string): number {
@@ -135,8 +139,10 @@ export function createLayoutReadProbe(clock: Clock = realClock) {
          */
         leave(token?: number): void {
             if (token === undefined) {
-                kind = outer.length > 0 ? outer.pop()!.kind : null;
-                return;
+                const closing = messageId;
+                messageId = null;
+                if (closing === null) return;
+                token = closing;
             }
             const at = outer.findIndex((o) => o.id === token);
             if (at >= 0) {

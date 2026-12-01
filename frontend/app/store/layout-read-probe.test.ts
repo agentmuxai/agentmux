@@ -359,4 +359,27 @@ describe("input events", () => {
         w.timers[1]();
         expect(probe.active()).toBe(false);
     });
+
+    it("a message that ends while an input window inside it is still open closes both", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        probe.enter(eventMsg("agent:x"));
+        w.fire("focusin", "capture"); // a handler stopped it: no bubble phase
+        probe.leave();
+        expect(probe.active()).toBe(false);
+        w.timers[0](); // the end-of-task timer finds its window already closed
+        expect(probe.active()).toBe(false);
+    });
+
+    it("leave() with no message open does nothing to an input window", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("keydown", "capture");
+        probe.leave();
+        expect(probe.active()).toBe(true);
+        w.fire("keydown", "bubble");
+        expect(probe.active()).toBe(false);
+    });
 });
