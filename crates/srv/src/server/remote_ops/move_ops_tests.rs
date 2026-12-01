@@ -266,3 +266,43 @@ async fn a_request_that_ended_without_allowing_the_move_ends_it() {
     let first = STD.encode(sent.sealer.seal(0, &vec![1u8; CHUNK as usize]).unwrap());
     assert!(chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": first })).await.is_err(), "nothing is taken for a refused move");
 }
+
+#[tokio::test]
+async fn an_offer_sent_again_for_a_move_already_allowed_is_not_asked_about_twice_nor_harmed() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-again");
+    let mut sent = make_offer(&state, &caller, "uid-again", "Again-mover");
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let request = filed_request(&caller, "Again-mover");
+    super::super::move_consent::run_after_countdown(state.clone(), request.clone()).await.unwrap();
+    let first = STD.encode(sent.sealer.seal(0, &vec![1u8; CHUNK as usize]).unwrap());
+    chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": first })).await.unwrap();
+
+    // The source sends the same offer again (a retry after a lost answer): the move is as it was, and nobody is asked again.
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let st = status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((st["consent"].as_str(), st["state"].as_str(), st["received"].as_u64()), (Some("granted"), Some("receiving"), Some(1)), "{st}");
+    let owner = format!("{}{}", crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX, caller.actor());
+    let asked = crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().filter(|r| r.facts.get("agent").is_some_and(|a| a == "Again-mover")).count();
+    assert_eq!(asked, 1, "one request for one move");
+}
+
+#[tokio::test]
+async fn a_move_whose_request_ended_is_still_ended_when_another_offer_is_filed_before_the_source_asks() {
+    let (state, _keep) = with_identity();
+    let first = source_caller(&state, "rop-gone");
+    let sent = make_offer(&state, &first, "uid-gone", "Gone-mover");
+    offer(&state, &first, offer_params(&sent)).await.unwrap();
+    let request = filed_request(&first, "Gone-mover");
+    crate::backend::sensitive_requests::registry().deny(&request.id, "super", "no", agentmux_common::time::now_ms()).unwrap();
+
+    // Another move is asked about (from another computer) before the first source asks where its move stands.
+    let second = source_caller(&state, "rop-next");
+    let mut other: OfferSummary = serde_json::from_str(&sent.signed.summary).unwrap();
+    (other.move_id, other.agent_name) = ("fedcba9876543210fedcba9876543210".to_string(), "Next-mover".to_string());
+    let who = Counterpart { source_install: "another-install".into(), requester: second.slug.clone() };
+    super::super::move_consent::ask(&state, &second, &who, &other).await.unwrap();
+
+    let st = status(&state, &first, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((st["consent"].as_str(), st["state"].as_str()), (Some("refused"), Some("aborted")), "{st}");
+}

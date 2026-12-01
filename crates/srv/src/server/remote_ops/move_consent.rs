@@ -73,11 +73,6 @@ fn facts(caller: &RemoteCaller, summary: &OfferSummary) -> BTreeMap<String, Stri
     ])
 }
 
-/// Let go of the allowances of requests that ended without running, or waited too long.
-fn tidy(all: &mut HashMap<String, Held>) {
-    all.retain(|id, h| h.at.elapsed() < HOLD && registry().get(id).is_some_and(|r| r.status.is_open()));
-}
-
 /// File the request for the person to decide on the offered move, as the agent that made the offer.
 pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpart, summary: &OfferSummary) -> Result<(), RemoteRefusal> {
     let owner = format!("{REMOTE_OWNER_PREFIX}{}", caller.actor());
@@ -89,8 +84,11 @@ pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpa
     if id.is_empty() {
         return Err(RemoteRefusal::failed("the request for the person could not be filed"));
     }
+    // Moves whose requests ended since are ended first, so no entry is let go with its move left waiting.
+    if let Some(staging) = state.move_staging.as_deref() {
+        settle(staging, None);
+    }
     let mut all = held();
-    tidy(&mut all);
     if all.len() >= MAX_HELD && !all.contains_key(&id) {
         drop(all);
         let _ = registry().cancel(&id, &owner, agentmux_common::time::now_ms());
@@ -109,20 +107,26 @@ pub(crate) async fn run_after_countdown(state: AppState, request: Request) -> Re
     Ok(())
 }
 
-/// If the request for this move ended without allowing it (vetoed, denied, withdrawn, expired), end the move.
-pub(super) fn reconcile(staging: &Staging, move_id: &str, who: &Counterpart) {
-    let ended: Vec<(String, u32)> = {
+/// Ends the moves whose request ended without allowing them (vetoed, denied, withdrawn, expired), and lets go of the
+/// entries that waited too long. `only` limits it to one move: the source asking where it stands.
+fn settle(staging: &Staging, only: Option<(&str, &Counterpart)>) {
+    let ended: Vec<(String, Held)> = {
         let mut all = held();
         let ids: Vec<String> = all
             .iter()
-            .filter(|(_, h)| h.move_id == move_id && h.who == *who)
-            .filter(|(id, _)| registry().get(id).is_none_or(|r| !r.status.is_open() && r.status != Status::Done))
+            .filter(|(_, h)| only.is_none_or(|(move_id, who)| h.move_id == move_id && h.who == *who))
+            .filter(|(id, h)| h.at.elapsed() >= HOLD || registry().get(id).is_none_or(|r| !r.status.is_open() && r.status != Status::Done))
             .map(|(id, _)| id.clone())
             .collect();
-        ids.into_iter().filter_map(|id| all.remove(&id).map(|h| (id, h.attempt))).collect()
+        ids.into_iter().filter_map(|id| all.remove(&id).map(|h| (id, h))).collect()
     };
-    for (id, attempt) in ended {
+    for (id, h) in ended {
         tracing::info!(request_id = %id, "agent move: the person's request ended without allowing it; the move is refused");
-        let _ = staging.decide(move_id, who, attempt, false);
+        let _ = staging.decide(&h.move_id, &h.who, h.attempt, false);
     }
+}
+
+/// If the request for this move ended without allowing it, end the move.
+pub(super) fn reconcile(staging: &Staging, move_id: &str, who: &Counterpart) {
+    settle(staging, Some((move_id, who)));
 }
