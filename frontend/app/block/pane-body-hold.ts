@@ -295,6 +295,11 @@ function bodySize(el: HTMLElement): BodyHold | null {
 const sameHold = (a: BodyHold | null, b: BodyHold | null): boolean =>
     a === b || (a !== null && b !== null && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1);
 
+/** Whether a splitter drag is changing this pane's size now: the layout is dragging, and the pane is one it holds. */
+export function paneHeldByDrag(nodeModel: { isSplitterDragging?: Accessor<boolean>; isSplitterHeld?: Accessor<boolean> }): boolean {
+    return (nodeModel.isSplitterDragging?.() ?? false) && (nodeModel.isSplitterHeld?.() ?? true);
+}
+
 /**
  * The size this pane's body holds, or null: measured when a splitter drag begins, kept while the drag goes on
  * (laid out again at the frame's size every `dragRefreshMs()`, once, when the frame's size has changed), and dropped
