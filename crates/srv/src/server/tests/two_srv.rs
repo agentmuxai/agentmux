@@ -199,6 +199,23 @@ impl Viewer {
         Ok(Feed { resp, buf: String::new() })
     }
 
+    /// A read as a computer makes it: signed (`signing::open_signed_text`) over `path_and_query` for `host`, now,
+    /// with a fresh nonce.
+    pub(crate) async fn get_as_computer(&self, device: &Paired, host: &Host, path_and_query: &str) -> Result<reqwest::Response, String> {
+        let (nonce, now) = (uuid::Uuid::new_v4().simple().to_string(), now_ms());
+        let text = signing::open_signed_text("GET", path_and_query, now, &nonce, &host.fingerprint);
+        let sig = device.key.sign(&SystemRandom::new(), text.as_bytes()).map_err(|e| e.to_string())?;
+        self.client
+            .get(self.url(path_and_query))
+            .bearer_auth(&device.token)
+            .header("X-Amxv-Timestamp", now.to_string())
+            .header("X-Amxv-Nonce", nonce)
+            .header("X-Amxv-Signature", b64(sig.as_ref()))
+            .send()
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     /// Opens an agent's feed as a computer does: signed (`signing::open_signed_text`) for `host` with a fresh nonce.
     pub(crate) async fn open_feed_as_computer(&self, device: &Paired, host: &Host, agent: &str) -> Result<Feed, String> {
         let nonce = format!("n-{}", uuid::Uuid::new_v4().simple());
