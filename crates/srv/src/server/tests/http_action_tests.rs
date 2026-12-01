@@ -45,6 +45,17 @@ fn every_registered_write_route_is_decided_and_every_decided_route_is_registered
     assert!(stale.is_empty(), "listed routes that routes.rs no longer registers: {stale:?}");
 }
 
+/// One entry per line, in byte order: two changes to a list meet only when they add the same route.
+#[test]
+fn each_list_is_in_order() {
+    let lists: [(&str, &[&str]); 4] = [("ALWAYS", ALWAYS), ("PLUMBING", PLUMBING), ("HANDLER", HANDLER), ("NEVER", NEVER)];
+    for (list, names) in lists {
+        if let Some(pair) = names.windows(2).find(|pair| pair[0] >= pair[1]) {
+            panic!("{list} is not in order: {:?} comes before {:?}", pair[0], pair[1]);
+        }
+    }
+}
+
 fn token_for(state: &crate::server::AppState, uid: &str) -> String {
     state.mstore.attach_token_index().unwrap();
     state.mstore.agent_token_ensure(uid).unwrap()
