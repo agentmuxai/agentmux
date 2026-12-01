@@ -122,8 +122,8 @@ pub(super) fn unauthorized() -> Response {
     (StatusCode::UNAUTHORIZED, Json(json!({"error": "unauthorized"}))).into_response()
 }
 
-/// A container agent's token: allowed on a route unless its audience refuses it, or it has none
-/// ([`crate::backend::route_audience`]), each refused with its reason. Elsewhere it
+/// A container agent's token: allowed on a route the table serves ([`super::route_table`]) unless its
+/// audience refuses it ([`crate::backend::route_audience`]); a refusal carries its reason. Elsewhere it
 /// stands in for the instance key it replaced (so jekt tiers and identity
 /// behave as for any agent), with the caller pinned to the grant's agent by
 /// `caller_middleware`.
@@ -134,7 +134,7 @@ pub(super) async fn admit_container_agent(
 ) -> Response {
     use crate::backend::container::credential::route_needs_identity;
     let path = req.uri().path().to_string();
-    let refused = if let Some(why) = crate::backend::container::routes::refusal_message(&path) {
+    let refused = if let Some(why) = crate::backend::container::routes::refusal_message(&path, super::route_table::serves) {
         Some(why)
     } else if route_needs_identity(&path) && grant.agent_token.is_none() {
         Some("this container agent has no identity token".to_string())

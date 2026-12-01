@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
     deleteBlock: vi.fn(),
     openBlockIds: vi.fn(),
     notify: vi.fn(),
+    peers: vi.fn((): unknown[] => []),
     shutdown: vi.fn(),
     warn: vi.fn(),
     belongs: vi.fn(),
@@ -36,7 +37,8 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: { tag: "client" } }));
 vi.mock("@/app/store/services", () => ({ ObjectService: { DeleteBlock: h.deleteBlock } }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({ getOpenBlockIdsForDefinition: h.openBlockIds }));
 vi.mock("@/app/store/agent-runtime", () => ({ hasProcess: (state: string) => state === "running" }));
-vi.mock("@/app/store/global", () => ({ pushNotification: h.notify }));
+vi.mock("@/app/store/global", () => ({ pushNotification: h.notify, lanInstancesAtom: () => h.peers() }));
+vi.mock("@/app/store/misc-utils", () => ({ getHostName: () => "narko" }));
 vi.mock("@/app/notification/toast-debug", () => ({ errorDetail: (e: unknown) => ({ detailOf: e }) }));
 vi.mock("@/util/logger", () => ({ Logger: { warn: h.warn } }));
 vi.mock("@/util/focusutil", () => ({ eventBelongsToPaneOf: h.belongs }));
@@ -976,6 +978,26 @@ describe("the grid", () => {
 
 describe("the actions", () => {
     const labels = (a: ReturnType<RowPanels["rowActions"]>) => a.map((x) => x.label);
+
+    it("offer Move to computer once another computer is on the LAN, and open its view", () => {
+        h.peers.mockReturnValue([{ instance_id: "i1", hostname: "charlie", channel: "stable", os: "linux", install: "" }]);
+        try {
+            const { panels } = build();
+            expect(labels(panels.rowActions(A, true))).toContain("Move to computer…");
+            action(panels, A, "Move to computer…").onSelect();
+            expect(panels.subView()).toEqual({ id: "a", kind: "move" });
+        } finally {
+            h.peers.mockReturnValue([]);
+        }
+    });
+
+    it("offer Bring back instead for an agent that was handed over, even with no other computer", () => {
+        const { panels } = build();
+        const gone = { ...A, handover: { state: "moved", to: "charlie", at_ms: 1 } } as RecentSessionRow;
+        const names = labels(panels.rowActions(gone, true));
+        expect(names).toContain("Bring back…");
+        expect(names).not.toContain("Move to computer…");
+    });
 
     it("are Rename, Duplicate, View History, Seat, Bundles, Environment, Spend cap and Delete", () => {
         const { panels } = build();

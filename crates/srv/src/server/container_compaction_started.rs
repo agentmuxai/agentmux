@@ -139,8 +139,8 @@ mod tests {
         // The instance key is not a container: this route is theirs alone.
         let (status, _) = post("test-secret-key", body("compaction_started", &["block:b"], started()).to_string()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(!crate::backend::container::credential::container_route_allowed("/agentmux/wps/publish"));
-        assert!(crate::backend::container::credential::container_route_allowed("/api/v1/agent/compaction-started"));
+        assert!(!crate::backend::container::credential::container_route_allowed("/agentmux/wps/publish", crate::server::route_table::serves));
+        assert!(crate::backend::container::credential::container_route_allowed("/api/v1/agent/compaction-started", crate::server::route_table::serves));
     }
 
     #[tokio::test]

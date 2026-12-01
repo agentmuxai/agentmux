@@ -38,6 +38,7 @@ use axum::{Json, Router};
 use serde_json::json;
 
 use crate::backend::container::credential::grant_for;
+use crate::backend::route_audience::Served;
 
 /// An IPv4 network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +67,7 @@ impl Subnet {
 }
 
 /// Why a request on the container listener is refused, or `Ok`. The pure part of [`layer`].
-pub fn check(peer: IpAddr, subnet: Option<&Subnet>, token: Option<&str>, path: &str) -> Result<(), (StatusCode, String)> {
+pub fn check(peer: IpAddr, subnet: Option<&Subnet>, token: Option<&str>, path: &str, served: Served) -> Result<(), (StatusCode, String)> {
     let Some(subnet) = subnet else {
         return Err((StatusCode::SERVICE_UNAVAILABLE, "the container listener is not set up".to_string()));
     };
@@ -78,7 +79,7 @@ pub fn check(peer: IpAddr, subnet: Option<&Subnet>, token: Option<&str>, path: &
     if token.map_or(true, |t| grant_for(t).is_none()) {
         return Err((StatusCode::UNAUTHORIZED, "unauthorized".to_string()));
     }
-    if let Some(why) = crate::backend::container::routes::refusal_message(path) {
+    if let Some(why) = crate::backend::container::routes::refusal_message(path, served) {
         return Err((StatusCode::FORBIDDEN, why));
     }
     Ok(())
@@ -123,14 +124,14 @@ pub fn check_gateway(peer: IpAddr, subnet: Option<&Subnet>, headers: &axum::http
 pub type ForeignUse = std::sync::Arc<dyn Fn(&crate::backend::model_gateway::token::Grant, IpAddr) + Send + Sync>;
 
 /// [`layer_reporting`] that reports nothing.
-pub fn layer(router: Router, subnet: impl Fn() -> Option<Subnet> + Clone + Send + Sync + 'static) -> Router {
-    layer_reporting(router, subnet, std::sync::Arc::new(|_, _| {}))
+pub fn layer(router: Router, subnet: impl Fn() -> Option<Subnet> + Clone + Send + Sync + 'static, served: Served) -> Router {
+    layer_reporting(router, subnet, std::sync::Arc::new(|_, _| {}), served)
 }
 
 /// `router` as the container listener serves it: every request is [`check`]ed first, against the
-/// subnet `subnet()` gives at that moment. A key account's token shown by another peer is refused, its token ends, and
+/// subnet `subnet()` gives at that moment and the routes `served` says `router` has. A key account's token shown by another peer is refused, its token ends, and
 /// `foreign` is told.
-pub fn layer_reporting(router: Router, subnet: impl Fn() -> Option<Subnet> + Clone + Send + Sync + 'static, foreign: ForeignUse) -> Router {
+pub fn layer_reporting(router: Router, subnet: impl Fn() -> Option<Subnet> + Clone + Send + Sync + 'static, foreign: ForeignUse, served: Served) -> Router {
     router.layer(axum::middleware::from_fn(move |mut req: Request, next: Next| {
         let subnet = subnet.clone();
         let foreign = foreign.clone();
@@ -149,7 +150,7 @@ pub fn layer_reporting(router: Router, subnet: impl Fn() -> Option<Subnet> + Clo
             }
             let verdict = match peer {
                 Some(peer) if gateway => check_gateway(peer, subnet().as_ref(), req.headers()),
-                Some(peer) => check(peer, subnet().as_ref(), token, req.uri().path()),
+                Some(peer) => check(peer, subnet().as_ref(), token, req.uri().path(), served),
                 None => Err((StatusCode::FORBIDDEN, "unknown peer".to_string())),
             };
             match verdict {
@@ -361,7 +362,7 @@ mod tests {
     fn a_request_needs_the_subnet_a_live_container_token_and_an_allowed_route() {
         let token = crate::backend::container::credential::token_for_block("cl-block-check", Some("agent-tok"));
         let s = subnet();
-        let ok = |peer: &str, token: Option<&str>, path: &str| check(ip(peer), Some(&s), token, path);
+        let ok = |peer: &str, token: Option<&str>, path: &str| check(ip(peer), Some(&s), token, path, |_| true);
         assert!(ok(&d("172_30_0_7"), Some(&token), "/agentmux/discovery").is_ok());
         assert_eq!(ok(&d("172_30_0_7"), Some(&token), "/agentmux/service").unwrap_err().0, StatusCode::FORBIDDEN);
         assert_eq!(ok(&d("172_30_0_7"), Some(&token), "/ws").unwrap_err().0, StatusCode::FORBIDDEN);
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(ok(&d("192_168_1_9"), Some(&token), "/agentmux/discovery").unwrap_err().0, StatusCode::FORBIDDEN);
         // No listener set up: nothing is served.
         assert_eq!(
-            check(ip(d("172_30_0_7")), None, Some(&token), "/agentmux/discovery").unwrap_err().0,
+            check(ip(d("172_30_0_7")), None, Some(&token), "/agentmux/discovery", |_| true).unwrap_err().0,
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
@@ -395,7 +396,7 @@ mod tests {
         assert_eq!(check_gateway(ip("127.0.0.1"), Some(&s), &bearer(&gateway)).unwrap_err().0, StatusCode::FORBIDDEN);
         assert_eq!(check_gateway(ip(d("172_30_0_7")), None, &bearer(&gateway)).unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
         // And it opens nothing else: a gateway token in X-AuthKey is no container token.
-        assert_eq!(check(ip(d("172_30_0_7")), Some(&s), Some(&gateway), "/agentmux/discovery").unwrap_err().0, StatusCode::UNAUTHORIZED);
+        assert_eq!(check(ip(d("172_30_0_7")), Some(&s), Some(&gateway), "/agentmux/discovery", |_| true).unwrap_err().0, StatusCode::UNAUTHORIZED);
     }
 
     async fn call(router: &Router, peer: &str, key: Option<&str>, path: &str) -> StatusCode {
@@ -455,7 +456,7 @@ mod tests {
         let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = told.clone();
         let foreign: ForeignUse = std::sync::Arc::new(move |grant, peer| sink.lock().unwrap().push((grant.agent.clone(), grant.account.clone(), peer)));
-        let router = layer_reporting(inner, || Some(subnet()), foreign);
+        let router = layer_reporting(inner, || Some(subnet()), foreign, |_| true);
         let own = ip(d("172_30_0_7"));
         let bound = token::renew_for_account("kf-agent", "kf-def", KEY_ROUTE_ID, "kf-acct", Some(own));
         let ask = |peer: String| {
@@ -481,7 +482,7 @@ mod tests {
         let token = crate::backend::container::credential::token_for_block("cl-block-live", None);
         let up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = up.clone();
-        let router = layer(inner, move || flag.load(std::sync::atomic::Ordering::SeqCst).then(subnet));
+        let router = layer(inner, move || flag.load(std::sync::atomic::Ordering::SeqCst).then(subnet), |_| true);
         assert_eq!(call(&router, &d("172_30_0_7"), Some(&token), "/agentmux/discovery").await, StatusCode::SERVICE_UNAVAILABLE);
         up.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(call(&router, &d("172_30_0_7"), Some(&token), "/agentmux/discovery").await, StatusCode::OK);

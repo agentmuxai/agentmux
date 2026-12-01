@@ -24,6 +24,7 @@ use crate::backend::agent_move::staging::{Counterpart, Staging};
 use crate::backend::sensitive_ops::VALUE_MAX;
 use crate::backend::sensitive_requests::{registry, Request, Status, REMOTE_OWNER_PREFIX};
 use crate::server::app_api::agent_spawn::import::moved::RouteCall;
+use super::move_harness::HarnessCall;
 
 /// Moves waiting for an answer at once; the staging area holds fewer, so this is only a bound on the table.
 const MAX_HELD: usize = 16;
@@ -68,8 +69,12 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// The facts of the banner, from the signed summary.
-fn facts(caller: &RemoteCaller, summary: &OfferSummary, route: &RouteCall) -> BTreeMap<String, String> {
+fn facts(caller: &RemoteCaller, summary: &OfferSummary, route: &RouteCall, harness: &HarnessCall) -> BTreeMap<String, String> {
     let mut carries = if summary.contents.is_empty() { "its definition only".to_string() } else { summary.contents.join("; ") };
+    // A harness that is not installed here is said too, after the route (the route is put in front below): the agent will not start until it is.
+    if let HarnessCall::Installs(note) = harness {
+        carries = format!("{note}; {carries}");
+    }
     // What a paid route would bill is said by this computer from the signed route, never from the source's own wording.
     // It comes first: a long list is cut at the end, and who pays must not be what is cut.
     match route {
@@ -91,10 +96,10 @@ fn facts(caller: &RemoteCaller, summary: &OfferSummary, route: &RouteCall) -> BT
 }
 
 /// File the request for the person to decide on the offered move, as the agent that made the offer.
-pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpart, summary: &OfferSummary, route: &RouteCall) -> Result<(), RemoteRefusal> {
+pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpart, summary: &OfferSummary, route: &RouteCall, harness: &HarnessCall) -> Result<(), RemoteRefusal> {
     let owner = format!("{REMOTE_OWNER_PREFIX}{}", caller.actor());
     let reason = format!("move the agent {} to this computer", summary.agent_name);
-    let filed = crate::server::sensitive_handlers::file_request(state, &owner, &caller.actor(), "agent_move_in", &facts(caller, summary, route), &reason)
+    let filed = crate::server::sensitive_handlers::file_request(state, &owner, &caller.actor(), "agent_move_in", &facts(caller, summary, route, harness), &reason)
         .await
         .map_err(RemoteRefusal::failed)?;
     let id = filed.get("id").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();

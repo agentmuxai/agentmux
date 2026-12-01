@@ -1,0 +1,452 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The viewing srv's channel for one remote agent
+//! (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §4, §7): one feed and one
+//! [`Ring`] per (host, agent), however many panes and windows show it; the feed closes when the last one does. At
+//! most [`MAX_PANES`] are open at once (D13).
+//!
+//! The feed reconnects by itself while the host can't be reached, resuming from where the ring stands
+//! (`Last-Event-ID`); it ends, saying why, when the host refuses this computer (unpaired there, computers not
+//! allowed, the agent hidden, an AgentMux too old). What changes is told to subscribers as a [`Change`]; the lines
+//! themselves are read from the ring.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde::Serialize;
+use tokio::sync::broadcast;
+use tokio_util::sync::CancellationToken;
+
+use super::host::{Host, Refusal};
+use super::ring::{Ring, SseEvent, SseParser, RING_BYTES};
+use crate::backend::tower::peers::Peers;
+
+/// The most remote agents open at once on this computer (D13).
+pub const MAX_PANES: usize = 6;
+/// The longest wait between two tries to reach a host that doesn't answer.
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// How the feed stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Connection {
+    Connecting,
+    Live,
+    /// The host can't be reached now; another try follows.
+    Reconnecting { why: String },
+    /// The host refused, and nothing more is tried: its `reason` (`unpaired`, `computers_off`, `hidden`,
+    /// `outdated`, …) and what to tell the person.
+    Ended { reason: String, message: String },
+}
+
+/// What changed in a remote pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// The ring was replaced: it now holds `from_line..next_line`.
+    Snapshot { from_line: u64, next_line: u64 },
+    /// `count` lines were added from `line`.
+    Append { line: u64, count: usize },
+    /// The host started over (its transcript was rewritten, or the feed lost its place); a snapshot follows.
+    Reset { reason: String },
+    Status(serde_json::Value),
+    Pending(serde_json::Value),
+    Connection(Connection),
+}
+
+/// One remote agent, as this computer shows it.
+pub struct RemotePane {
+    pub peer_id: String,
+    pub agent: String,
+    pub ring: Mutex<Ring>,
+    facts: Mutex<Facts>,
+    changes: broadcast::Sender<Change>,
+    stop: CancellationToken,
+}
+
+/// The latest of what the feed said about the agent.
+#[derive(Debug, Clone, Default)]
+pub struct Facts {
+    pub provider: String,
+    /// Who the agent is, as the snapshot names it.
+    pub identity: serde_json::Value,
+    pub status: serde_json::Value,
+    pub pending: serde_json::Value,
+    pub connection: Option<Connection>,
+}
+
+/// What to do after one event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Continue,
+    /// The ring can't follow on: open the feed again for a fresh snapshot.
+    Resync,
+    /// The host stops showing this agent here.
+    End(String),
+}
+
+impl RemotePane {
+    fn new(peer_id: &str, agent: &str) -> Self {
+        Self {
+            peer_id: peer_id.to_string(),
+            agent: agent.to_string(),
+            ring: Mutex::new(Ring::new(RING_BYTES)),
+            facts: Mutex::new(Facts::default()),
+            changes: broadcast::channel(256).0,
+            stop: CancellationToken::new(),
+        }
+    }
+
+    /// What changes from now on. A subscriber that falls behind reads the ring again.
+    pub fn subscribe(&self) -> broadcast::Receiver<Change> {
+        self.changes.subscribe()
+    }
+
+    pub fn facts(&self) -> Facts {
+        self.facts.lock().clone()
+    }
+
+    fn tell(&self, change: Change) {
+        if let Change::Connection(c) = &change {
+            self.facts.lock().connection = Some(c.clone());
+        }
+        let _ = self.changes.send(change);
+    }
+
+    /// Applies one of the host's events.
+    fn apply(&self, event: &SseEvent) -> Step {
+        let data: serde_json::Value = serde_json::from_str(&event.data).unwrap_or_default();
+        let lines = || -> Vec<String> {
+            data["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default()
+        };
+        let gen = data["gen"].as_str().unwrap_or_default();
+        match event.name.as_str() {
+            "snapshot" => {
+                let from_line = data["from_line"].as_u64().unwrap_or(0);
+                let (from_line, next_line) = {
+                    let mut ring = self.ring.lock();
+                    ring.snapshot(gen, from_line, lines());
+                    (ring.from_line(), ring.next_line())
+                };
+                {
+                    let mut facts = self.facts.lock();
+                    facts.provider = data["provider"].as_str().unwrap_or_default().to_string();
+                    facts.identity = data["agent"].clone();
+                }
+                self.tell(Change::Snapshot { from_line, next_line });
+                Step::Continue
+            }
+            "append" => {
+                let line = data["line"].as_u64().unwrap_or(0);
+                let appended = self.ring.lock().append(gen, line, lines());
+                match appended {
+                    Ok((_, 0)) => Step::Continue,
+                    Ok((line, count)) => {
+                        self.tell(Change::Append { line, count });
+                        Step::Continue
+                    }
+                    Err(_) => Step::Resync,
+                }
+            }
+            "reset" => {
+                let reason = data["reason"].as_str().unwrap_or_default().to_string();
+                if reason == "hidden" {
+                    return Step::End(reason);
+                }
+                self.tell(Change::Reset { reason });
+                Step::Continue
+            }
+            "status" => {
+                self.facts.lock().status = data.clone();
+                self.tell(Change::Status(data));
+                Step::Continue
+            }
+            "pending" => {
+                self.facts.lock().pending = data.clone();
+                self.tell(Change::Pending(data));
+                Step::Continue
+            }
+            _ => Step::Continue,
+        }
+    }
+}
+
+/// What a refusal ends the feed with, or `None` when it is worth trying again.
+fn ending(refusal: &Refusal) -> Option<Connection> {
+    let (reason, message) = match refusal {
+        Refusal::Unreachable(_) => return None,
+        Refusal::Outdated => ("outdated".to_string(), "That computer's AgentMux is too old to show its agents here: update it.".to_string()),
+        Refusal::Refused { status: 401, reason, error } if reason == "forgotten" => (reason.clone(), error.clone()),
+        Refusal::Refused { status: 401, .. } => ("unpaired".into(), "That computer no longer accepts this one (it was unpaired there). Pair again.".into()),
+        Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
+            let reason = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
+            (reason.to_string(), error.clone())
+        }
+        Refusal::Refused { .. } => return None,
+    };
+    Some(Connection::Ended { reason, message })
+}
+
+fn why(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::Unreachable(why) => why.clone(),
+        Refusal::Refused { status, error, .. } => format!("{status} {error}"),
+        Refusal::Outdated => "outdated".into(),
+    }
+}
+
+/// The first wait before trying a host again.
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+
+/// How long to wait before the next try, and the wait after that: a feed that brought lines before it was lost
+/// starts the backoff over; one that brought none (a host that opens the feed and ends it at once) keeps doubling.
+fn next_wait(backoff: Duration, brought_lines: bool) -> (Duration, Duration) {
+    let wait = if brought_lines { FIRST_BACKOFF } else { backoff };
+    (wait, (wait * 2).min(MAX_BACKOFF))
+}
+
+/// How one open feed ended.
+enum Lost {
+    /// Try again: why, whether it brought lines first, and whether to resume from where the ring stands.
+    Retry { why: String, brought_lines: bool, resume: bool },
+    Stopped,
+    Ended(Connection),
+}
+
+/// Opens the feed: the pairing kept here, the host's `hello`, then the signed open.
+async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<reqwest::Response, Refusal> {
+    if !peers.computers().iter().any(|p| p.id == pane.peer_id) {
+        let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
+        return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
+    }
+    // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
+    let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
+    host.hello().await?;
+    let last = if resume { pane.ring.lock().event_id() } else { None };
+    host.open_feed(&pane.agent, last.as_deref()).await
+}
+
+/// Reads an open feed into the pane until it is lost, stopped or ended.
+async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
+    let mut parser = SseParser::default();
+    let mut brought_lines = false;
+    loop {
+        let chunk = tokio::select! {
+            _ = pane.stop.cancelled() => return Lost::Stopped,
+            c = feed.chunk() => c,
+        };
+        let why = match chunk {
+            Ok(Some(chunk)) => match parser.push(&chunk) {
+                Ok(events) => {
+                    for event in &events {
+                        match pane.apply(event) {
+                            Step::Continue => brought_lines |= matches!(event.name.as_str(), "snapshot" | "append"),
+                            Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false },
+                            Step::End(reason) => {
+                                let message = "That agent is no longer shown to other computers.".to_string();
+                                return Lost::Ended(Connection::Ended { reason, message });
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Err(e) => e,
+            },
+            Ok(None) => "the host closed the feed".to_string(),
+            Err(e) if e.is_timeout() => "the host went quiet".to_string(),
+            Err(_) => "the connection dropped".to_string(),
+        };
+        return Lost::Retry { why, brought_lines, resume: true };
+    }
+}
+
+/// Runs `pane`'s feed until it is stopped or the host refuses.
+async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
+    let mut backoff = FIRST_BACKOFF;
+    let mut resume = true;
+    pane.tell(Change::Connection(Connection::Connecting));
+    loop {
+        let opened = tokio::select! {
+            _ = pane.stop.cancelled() => return,
+            r = open(&pane, peers, resume) => r,
+        };
+        let (why, brought_lines) = match opened {
+            Ok(feed) => {
+                pane.tell(Change::Connection(Connection::Live));
+                match follow(&pane, feed).await {
+                    Lost::Stopped => return,
+                    Lost::Ended(end) => {
+                        pane.tell(Change::Connection(end));
+                        return;
+                    }
+                    Lost::Retry { why, brought_lines, resume: from_ring } => {
+                        resume = from_ring;
+                        (why, brought_lines)
+                    }
+                }
+            }
+            Err(refusal) => {
+                if let Some(end) = ending(&refusal) {
+                    pane.tell(Change::Connection(end));
+                    return;
+                }
+                (why(&refusal), false)
+            }
+        };
+        pane.tell(Change::Connection(Connection::Reconnecting { why }));
+        let (wait, next) = next_wait(backoff, brought_lines);
+        backoff = next;
+        tokio::select! {
+            _ = pane.stop.cancelled() => return,
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+}
+
+/// The remote agents open on this computer.
+pub struct Panes {
+    open: Mutex<HashMap<(String, String), (Arc<RemotePane>, usize)>>,
+    peers: &'static Peers,
+}
+
+impl Panes {
+    pub fn new(peers: &'static Peers) -> Self {
+        Self { open: Mutex::new(HashMap::new()), peers }
+    }
+
+    pub fn global() -> &'static Panes {
+        static GLOBAL: std::sync::OnceLock<Panes> = std::sync::OnceLock::new();
+        GLOBAL.get_or_init(|| Panes::new(Peers::global()))
+    }
+
+    /// A pane showing `agent` of the host paired as `peer_id`: the open one, or a new one whose feed starts now.
+    /// Refused past [`MAX_PANES`]. Each open is closed with [`Panes::close`].
+    pub fn open(&self, peer_id: &str, agent: &str) -> Result<Arc<RemotePane>, String> {
+        let mut open = self.open.lock();
+        let key = (peer_id.to_string(), agent.to_string());
+        if let Some((pane, users)) = open.get_mut(&key) {
+            *users += 1;
+            return Ok(pane.clone());
+        }
+        if open.len() >= MAX_PANES {
+            return Err(format!("At most {MAX_PANES} agents of other computers can be open at once: close one first."));
+        }
+        let pane = Arc::new(RemotePane::new(peer_id, agent));
+        tokio::spawn(run(pane.clone(), self.peers));
+        open.insert(key, (pane.clone(), 1));
+        Ok(pane)
+    }
+
+    /// One shower of the pane is gone; the last one closes its feed and drops its ring.
+    pub fn close(&self, peer_id: &str, agent: &str) {
+        let mut open = self.open.lock();
+        let key = (peer_id.to_string(), agent.to_string());
+        let Some((pane, users)) = open.get_mut(&key) else { return };
+        *users -= 1;
+        if *users == 0 {
+            pane.stop.cancel();
+            open.remove(&key);
+        }
+    }
+
+    /// The open pane for `agent` of `peer_id`.
+    pub fn get(&self, peer_id: &str, agent: &str) -> Option<Arc<RemotePane>> {
+        self.open.lock().get(&(peer_id.to_string(), agent.to_string())).map(|(p, _)| p.clone())
+    }
+
+    pub fn len(&self) -> usize {
+        self.open.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn event(name: &str, data: serde_json::Value) -> SseEvent {
+        SseEvent { name: name.into(), id: None, data: data.to_string() }
+    }
+
+    #[test]
+    fn the_feeds_events_fill_the_ring_and_say_what_changed() {
+        let pane = RemotePane::new("p", "demo");
+        let mut changes = pane.subscribe();
+        let snapshot = serde_json::json!({ "provider": "claude", "agent": { "name": "demo" }, "gen": "g", "from_line": 4, "next_line": 6, "lines": ["a", "b"] });
+        assert_eq!(pane.apply(&event("snapshot", snapshot)), Step::Continue);
+        assert_eq!(changes.try_recv().unwrap(), Change::Snapshot { from_line: 4, next_line: 6 });
+        assert_eq!(pane.facts().provider, "claude");
+
+        assert_eq!(pane.apply(&event("append", serde_json::json!({ "gen": "g", "line": 6, "lines": ["c"] }))), Step::Continue);
+        assert_eq!(changes.try_recv().unwrap(), Change::Append { line: 6, count: 1 });
+        assert_eq!(pane.ring.lock().range(0, 10), (4, vec!["a".to_string(), "b".into(), "c".into()]));
+
+        // Lines the ring can't follow on from: open again for a snapshot.
+        assert_eq!(pane.apply(&event("append", serde_json::json!({ "gen": "g", "line": 9, "lines": ["x"] }))), Step::Resync);
+        assert_eq!(pane.apply(&event("append", serde_json::json!({ "gen": "h", "line": 7, "lines": ["x"] }))), Step::Resync);
+
+        pane.apply(&event("status", serde_json::json!({ "state": "working" })));
+        assert_eq!(pane.facts().status["state"], "working");
+        assert_eq!(pane.apply(&event("reset", serde_json::json!({ "reason": "rewritten" }))), Step::Continue);
+        assert_eq!(pane.apply(&event("reset", serde_json::json!({ "reason": "hidden" }))), Step::End("hidden".into()));
+    }
+
+    #[test]
+    fn a_refusal_ends_the_feed_and_an_unreachable_host_is_tried_again() {
+        assert_eq!(ending(&Refusal::Unreachable("down".into())), None);
+        assert_eq!(ending(&Refusal::Refused { status: 503, reason: String::new(), error: String::new() }), None);
+        let ended = |r: Refusal| match ending(&r) {
+            Some(Connection::Ended { reason, .. }) => reason,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(ended(Refusal::Refused { status: 401, reason: "revoked".into(), error: String::new() }), "unpaired");
+        assert_eq!(ended(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "off".into() }), "computers_off");
+        assert_eq!(ended(Refusal::Refused { status: 404, reason: String::new(), error: String::new() }), "not_found");
+        assert_eq!(ended(Refusal::Outdated), "outdated");
+        assert_eq!(ended(Refusal::Refused { status: 401, reason: "forgotten".into(), error: "pair again".into() }), "forgotten");
+    }
+
+    #[test]
+    fn a_feed_lost_before_it_brought_lines_waits_longer_each_time() {
+        let mut backoff = FIRST_BACKOFF;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            let (wait, next) = next_wait(backoff, false);
+            waits.push(wait.as_secs());
+            backoff = next;
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30], "a host that opens and ends the feed at once is not hammered");
+        assert_eq!(next_wait(backoff, true), (FIRST_BACKOFF, FIRST_BACKOFF * 2), "a feed that brought lines starts over");
+    }
+
+    /// A pairing forgotten here ends the feed with its own words; one whose secrets can't be read now is tried again.
+    #[tokio::test]
+    async fn a_pairing_gone_here_ends_the_feed_and_an_unreadable_one_is_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
+        let pane = RemotePane::new("gone", "demo");
+        let refusal = open(&pane, peers, true).await.unwrap_err();
+        assert!(matches!(ending(&refusal), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Pair again")));
+
+        // Kept on disk, but with no secrets to read (a keychain that refuses): not the end of it.
+        let peer = crate::backend::tower::peers::Peer {
+            id: "kept".into(),
+            hostname: "studio".into(),
+            host: "127.0.0.1".into(),
+            port: 9,
+            fingerprint: crate::backend::tower::peers::test_support::FP.into(),
+            device_id: "d".into(),
+            paired_ms: 1,
+            computer: true,
+        };
+        crate::backend::tower::peers::test_support::keep(peers, peer);
+        let refusal = open(&RemotePane::new("kept", "demo"), peers, true).await.unwrap_err();
+        assert!(matches!(refusal, Refusal::Unreachable(_)), "{refusal:?}");
+        assert_eq!(ending(&refusal), None);
+    }
+}

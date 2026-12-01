@@ -12,6 +12,7 @@ import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 import { batch, For, Match, Show, Switch, type JSX } from "solid-js";
 import { AgentBundlesTab } from "./AgentBundlesTab";
 import { AgentEnvPanel } from "./AgentEnvPanel";
+import { AgentMovePanel } from "./AgentMovePanel";
 import { AgentRowPanel } from "./AgentRowPanel";
 import { AgentSeatPanel } from "./AgentSeatPanel";
 import { AgentSpendPanel } from "./AgentSpendPanel";
@@ -21,7 +22,7 @@ import type { RowPanels, SubView } from "./my-agents-list-panels";
 
 type PanelView = "actions" | "rename" | "fork-name" | SubView;
 /** The panel's subtitle for a view; read where it is drawn, so it follows the language. */
-function panelSubtitle(view: PanelView): string | undefined {
+function panelSubtitle(view: PanelView, row: RecentSessionRow): string | undefined {
     switch (view) {
         case "rename":
             return t("myAgentsRow.subtitleRename");
@@ -35,6 +36,8 @@ function panelSubtitle(view: PanelView): string | undefined {
             return t("myAgentsRow.subtitleEnv");
         case "spend":
             return t("agentSpend.subtitle");
+        case "move":
+            return t(row?.handover ? "agentMove.subtitleBringBack" : "agentMove.subtitle");
         case "delete":
             return t("myAgentsRow.subtitleDelete");
         default:
@@ -42,7 +45,7 @@ function panelSubtitle(view: PanelView): string | undefined {
     }
 }
 // The choices are the answer to a click on the tile, so they have nothing to go back to.
-const PANEL_HAS_BACK: ReadonlySet<PanelView> = new Set(["rename", "fork-name", "seat", "bundles", "env", "spend", "delete"]);
+const PANEL_HAS_BACK: ReadonlySet<PanelView> = new Set(["rename", "fork-name", "seat", "bundles", "env", "spend", "move", "delete"]);
 
 interface PanelProps {
     row: RecentSessionRow;
@@ -111,7 +114,7 @@ export const MyAgentsRowPanel = (props: PanelProps): JSX.Element => {
     return (
         <AgentRowPanel
             title={name}
-            subtitle={panelSubtitle(view())}
+            subtitle={panelSubtitle(view(), s.row)}
             viewKey={view()}
             tile={() => tileEls.get(id)}
             onClose={() => {
@@ -156,6 +159,11 @@ function PanelBody({ s }: { s: PanelState }) {
             <Match when={view() === "spend"}>
                 <div class="agent-row-panel-embed">
                     <AgentSpendPanel agentId={id} agentName={name} onClose={toActions} />
+                </div>
+            </Match>
+            <Match when={view() === "move"}>
+                <div class="agent-row-panel-embed">
+                    <AgentMovePanel agentId={id} agentName={name} handover={s.row.handover} onClose={toActions} />
                 </div>
             </Match>
             <Match when={view() === "delete"}>

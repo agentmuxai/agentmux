@@ -186,8 +186,8 @@ mod tests {
         // The instance key is not a container: this route is theirs alone.
         let (status, _) = post("test-secret-key", body("tool_chunk", &["block:b"], chunk("x")).to_string()).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(!crate::backend::container::credential::container_route_allowed("/agentmux/wps/publish"));
-        assert!(crate::backend::container::credential::container_route_allowed("/api/v1/agent/tool-chunk"));
+        assert!(!crate::backend::container::credential::container_route_allowed("/agentmux/wps/publish", crate::server::route_table::serves));
+        assert!(crate::backend::container::credential::container_route_allowed("/api/v1/agent/tool-chunk", crate::server::route_table::serves));
     }
 
     #[test]
