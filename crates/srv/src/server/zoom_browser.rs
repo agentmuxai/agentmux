@@ -61,6 +61,20 @@ async fn host(state: &AppState, block: &str, ask: Value) -> Result<Value, Respon
         .map_err(|(_, e)| refuse("window_unreachable", format!("the browser pane did not answer: {e}"), json!({})))
 }
 
+/// The window's refusal when something waits on the person (an approval, a grant, a question), as any other pane's write
+/// gets it (`person_prompt_showing`); `None` when nothing does. The window that holds the caller's pane is asked, because
+/// the prompt is shown there. A window that does not answer is not a reason to refuse: `host` reports an unreachable pane.
+async fn held_for_person(state: &AppState, own: &str, block: &str) -> Option<Response> {
+    let ask = json!({ "block_id": own, "op": "prompt", "args": { "block": block } });
+    let answer = super::ui_handlers::proxy_value(state, "zoom_op", ask, HOST_TIMEOUT).await.ok()?;
+    is_refusal(&answer).then(|| Json(answer).into_response())
+}
+
+/// Whether the window's answer is a refusal (`{ ok: false, error, ... }`).
+fn is_refusal(answer: &Value) -> bool {
+    answer.get("ok").and_then(Value::as_bool) == Some(false)
+}
+
 /// `get`, `set` and `reset` of one browser pane the caller drives. `own` is the caller's own pane and `slug` its proven id.
 pub(super) async fn run(state: &AppState, own: &str, slug: &str, action: &str, body: &Value) -> Response {
     let block = text(body, "block");
@@ -75,6 +89,9 @@ pub(super) async fn run(state: &AppState, own: &str, slug: &str, action: &str, b
     match action {
         "get" => Json(json!({ "ok": true, "panes": [entry(&block, before)] })).into_response(),
         "set" | "reset" => {
+            if let Some(held) = held_for_person(state, own, &block).await {
+                return held;
+            }
             let ask = if action == "reset" {
                 json!({ "reset": true })
             } else {
@@ -110,6 +127,13 @@ mod tests {
         for bad in [json!({ "value": 0.24 }), json!({ "value": 2.01 }), json!({ "value": "x" }), json!({})] {
             assert!(value_of(&bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_a_refusal_from_the_window_holds_a_write_back() {
+        assert!(is_refusal(&json!({ "ok": false, "error": "person_prompt_showing", "message": "m" })));
+        assert!(!is_refusal(&json!({ "ok": true })));
+        assert!(!is_refusal(&json!({})));
     }
 
     #[test]
