@@ -87,7 +87,7 @@ async fn another_generation_a_bad_cursor_and_an_unknown_agent_are_refused() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_allowed_computer_reads_history_too() {
+async fn an_allowed_computer_reads_history_signed_and_its_token_alone_reads_nothing() {
     let host = start_host();
     let viewer = start_viewer(&host);
     let agent = seeded_with(&host, "two-srv-history-computer", 4);
@@ -96,6 +96,10 @@ async fn an_allowed_computer_reads_history_too() {
     let gen = gen_of(&viewer, &phone, &agent).await;
     let computer = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
     let (status, body) = page(&viewer, &computer, &agent, &format!("before={gen}:4&limit=2")).await;
-    assert_eq!(status, 200, "{body}");
-    assert_eq!(texts(&body), ["line 2", "line 3"]);
+    assert_eq!((status, body["reason"].as_str()), (403, Some("bad_signature")), "the token alone: {body}");
+
+    let path = format!("/agentmux/viewer/agents/{}/history?before={gen}:4&limit=2", agent.name);
+    let resp = viewer.get_as_computer(&computer, &host, &path).await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200);
+    assert_eq!(texts(&resp.json().await.unwrap()), ["line 2", "line 3"]);
 }

@@ -66,18 +66,26 @@ fn gen_changed() -> Response {
 
 /// `GET /agentmux/viewer/agents/:name/history?before=<gen:line>&limit=`: `{gen, from_line, before, lines, more}`, the
 /// lines `from_line..before`; `more` when there are older ones. 404 for an agent that isn't this channel's or is
-/// hidden, 400 for a malformed `before` or one past the end, 409 `gen_changed`.
+/// hidden, 400 for a malformed `before` or one past the end, 409 `gen_changed`. A computer's read is signed as its
+/// feed open is (`http_viewer_computers::refuse_unsigned_open`), over the path and the query, so a page asked for is
+/// the page signed for; its token alone reads nothing.
 pub(crate) async fn handle_viewer_history(
     State(state): State<AppState>,
     Extension(caller): Extension<ViewerCaller>,
     Path(name): Path<String>,
     Query(q): Query<HistoryQuery>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let Some(agent) = state.reactive_handler.get_agent(&name) else {
         return not_found();
     };
     if agent_hidden(&state, &agent.block_id) {
         return not_found();
+    }
+    let signed_path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+    if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, signed_path, &headers) {
+        return refused;
     }
     let Some((gen, before)) = feed::parse_event_id(&q.before) else {
         return refuse(StatusCode::BAD_REQUEST, "bad_cursor", "before is <gen>:<line>");
