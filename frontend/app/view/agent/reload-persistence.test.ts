@@ -32,6 +32,40 @@ describe("reload persistence", () => {
         expect(getComposerDraft("b2")).toBeUndefined();
     });
 
+    it("stores nothing while the keys keep coming, and stores the draft once on the pause", () => {
+        const stored = vi.spyOn(Storage.prototype, "setItem");
+        // Two seconds of typing, a key every 50 ms: never a pause of 300 ms.
+        let text = "";
+        for (let i = 0; i < 40; i++) {
+            text += "k";
+            setComposerDraft("b1", text);
+            vi.advanceTimersByTime(50);
+        }
+        expect(stored).not.toHaveBeenCalled();
+        expect(getComposerDraft("b1")).toBe(text); // the copy in memory is always current
+        // The last key was 50 ms ago: the pause is over 250 ms from now, not before.
+        vi.advanceTimersByTime(249);
+        expect(stored).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(stored).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(sessionStorage.getItem("agentmux:composer-draft:b1")!)).toBe(text);
+        // Nothing more is written until the draft changes again.
+        vi.advanceTimersByTime(5000);
+        expect(stored).toHaveBeenCalledTimes(1);
+        stored.mockRestore();
+    });
+
+    it("stores the drafts of two panes on the same pause", () => {
+        setComposerDraft("b1", "one");
+        vi.advanceTimersByTime(200);
+        setComposerDraft("b2", "two");
+        vi.advanceTimersByTime(299);
+        expect(sessionStorage.getItem("agentmux:composer-draft:b1")).toBeNull();
+        vi.advanceTimersByTime(1);
+        expect(JSON.parse(sessionStorage.getItem("agentmux:composer-draft:b1")!)).toBe("one");
+        expect(JSON.parse(sessionStorage.getItem("agentmux:composer-draft:b2")!)).toBe("two");
+    });
+
     it("debounces the stored draft, and pagehide flushes it", () => {
         setComposerDraft("b1", "a");
         setComposerDraft("b1", "ab");
