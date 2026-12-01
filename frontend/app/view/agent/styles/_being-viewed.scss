@@ -37,6 +37,13 @@
         color: var(--main-text-color);
         font-weight: 600;
         overflow-wrap: anywhere;
+
+        // "Studio Mac, Pixel 9": names of several words need a mark between them.
+        &:not(:last-child)::after {
+            content: ",";
+            font-weight: normal;
+            color: var(--secondary-text-color);
+        }
     }
 
     .agent-being-viewed-driving {
