@@ -1,6 +1,6 @@
 # Minimize, maximize and close: one control path that paints first, with guards
 
-**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is described in §5.1; step 3 follows.
+**Status:** active. Approved; written for task #48769; built as #48770 in three steps (§5): step 1, the click-to-paint line, is merged (PR 8469); step 2, `runControl` and its guards for the three pane controls, is merged (PR 8755, §5.1); step 3, the retire queue for a closed pane's view, is described in §5.2.
 **Author:** Loap-3@narko (2026-11-27).
 **Scope:** `frontend/layout/lib/layoutNodeModels.ts` (the three header handlers), `layoutMinimize.ts`, `layoutMinimizeMergeApply.ts`, `layoutMagnify.ts` (`closeNode`), `layoutGeometry.ts` (`updateTree`), `frontend/app/tab/tabcontent.tsx` (`beforeNodeDelete`), `frontend/app/window/window-close.ts`, `frontend/app/block/blockframe.tsx`, the view registry's pane-type teardown, and a new module for the control path. Nothing here is built yet.
 
@@ -148,6 +148,12 @@ runControl({ action: "minimize" | "maximize" | "close" | "window-minimize" | ...
 Built, with tests: `controls/controlPath.ts` (`runControl`, `afterControlPaint`, `deferToAfterPaint`, `controlPaintPassed`) and `controls/paneControls.ts` (the header's Minimize, Maximize and Close). While a control's `apply` runs, the layout's flush to srv and its caret move are held and run after the frame that draws the result, one step to a task, in the order asked; the same step asked for twice before it runs runs once, with the later function. A Close takes the pane out of the layout in the click and asks srv (`ClosePane`) after that frame and after the layout's own send. A step that throws is logged by name and does not stop the steps behind it. `scripts/check-instant-path.mjs` reads `controls/` for an await, a srv or host call, a layout read, a fire-and-forget call or a picture capture outside an `afterControlPaint(...)` call, and `frontend/layout/tests/paneControls.test.ts` counts the layout reads of each control's click (none).
 
 Not built in this step, as listed above: the retire queue (a closing pane's view still unmounts in the click's task, step 3); the pane-type registry entry (`onControl`); the window's own Close (§4 item 5); and a rollback of a close that srv refuses (D4: today a refused close shows the flash and leaves the pane out of the layout). Minimize's merge path still builds its `pane.moveTabs` call in the click, but its send waits for the frame.
+
+### 5.2 What step 3 built, and what it did not
+
+A pane's view model is disposed through `afterControlPaint` (`block.tsx`'s unmount cleanup), so when a control's Close takes the pane out of the layout, the view's teardown (`vm.dispose`: a terminal's GPU context, an editor's document, a widget's frame) runs after the frame that shows the pane gone, one view to a task, and in the click's own task when no control is applying. The pane's registration (`unregisterBlockComponentModel`, the active view model) is still cleared in the click, so nothing finds the retiring view model in the meantime. A test mounts a real `Block`, unmounts it inside a control and checks the dispose waits for the frame.
+
+Not moved: the cleanups a view's own components register with Solid (they still run in the click's task), and a closing pane's subscriptions, which can still write for the one frame before its dispose.
 
 ## 6. What the operator decides, with a recommendation
 
