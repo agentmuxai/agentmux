@@ -75,7 +75,7 @@ fn an_archive_is_sent_in_chunks_of_the_size_the_destination_expects() {
 fn a_move_that_stopped_is_remembered_so_it_can_be_resumed() {
     let uid = uuid::Uuid::new_v4().to_string();
     assert!(read_journal(&uid).is_none());
-    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), contents: vec!["memory: 1 files".into()] };
+    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()] };
     write_journal(&uid, &journal).unwrap();
     let back = read_journal(&uid).unwrap();
     assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "narko"));
@@ -140,4 +140,11 @@ fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_b
     let src = include_str!("agent_move.rs");
     assert!(src.contains("did not confirm the move ended"), "an unconfirmed end keeps the agent handed over");
     assert!(src.contains("did not answer where the move stands; nothing was changed"), "a resume that cannot read the destination's state changes nothing");
+}
+
+#[test]
+fn a_resume_goes_only_to_the_install_the_move_was_offered_to() {
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains("dest_install: tell.dest_install.to_string()"), "the journal keeps the destination's install");
+    assert!(src.contains("is not the computer this move was offered to"), "a resume against another install is refused before any question");
 }

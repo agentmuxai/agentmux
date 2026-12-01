@@ -69,6 +69,9 @@ struct Journal {
     host: String,
     file: PathBuf,
     manifest_hash: String,
+    /// The install the move was offered to: a resume goes to that one, whatever else answers to the host's name now.
+    #[serde(default)]
+    dest_install: String,
     contents: Vec<String>,
 }
 
@@ -349,6 +352,10 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
         if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
             return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
         }
+        // The same computer, not whichever one answers to its name now: the first may hold the agent already.
+        if j.dest_install != tell.dest_install {
+            return Err(refuse(StatusCode::CONFLICT, format!("{host} is not the computer this move was offered to (another computer answers to that name now): nothing was changed. Resume once the first one is back, or bring_back asks it to end the move.")));
+        }
         // The destination may have registered it already, with only the answer lost.
         let there = send::call(state, operator, host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
         // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
@@ -391,6 +398,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             host: host.to_string(),
             file,
             manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
+            dest_install: tell.dest_install.to_string(),
             contents: contents_of(&exported),
         };
         Ok(Begun::Go(journal, false))
