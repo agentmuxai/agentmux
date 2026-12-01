@@ -110,6 +110,11 @@ pub(super) fn with_sender_cert(state: &AppState, mut sender: serde_json::Value) 
 
 /// Put this install's certificate for `public_key_b64` into a lookup answer as `lan_cert`.
 pub(super) fn add_cert(state: &AppState, agent: &str, public_key_b64: &str, answer: &mut serde_json::Map<String, serde_json::Value>) {
+    // An agent that moved to another computer is no longer vouched for from here: the old key gets no certificate and no
+    // statement that this install hosts it, so a copy of it gains nothing.
+    if moved_off(state, agent) {
+        return;
+    }
     if let Some(cert) = issue_cert(state, agent, public_key_b64) {
         // The agent's own word that this install hosts it: another install can wrap the public key in a
         // certificate of its own, but cannot sign for the agent.
@@ -120,6 +125,12 @@ pub(super) fn add_cert(state: &AppState, agent: &str, public_key_b64: &str, answ
         }
         answer.insert("lan_cert".to_string(), json!(cert));
     }
+}
+
+/// Whether the agent named `agent` was moved to another computer from this one (its record carries the `moved` mark).
+fn moved_off(state: &AppState, agent: &str) -> bool {
+    let Ok(uid) = crate::backend::agent_resolve::resolve_agent_named(&state.mstore, agent) else { return false };
+    matches!(state.mstore.agent_handover_get(&uid), Ok(Some(mark)) if mark.state == crate::registry::Handover::MOVED)
 }
 
 /// The certificate's own checks, none of which need the network: it is a
@@ -424,7 +435,7 @@ async fn vouch(
     check_cert(cert, agent, observed_key, pinned.as_ref().map_or(0, |p| p.1), now).map_err(str::to_string)?;
     let path = instance_trust(state, &cert.instance_id).await?;
     if pinned.is_some() {
-        bound_install_allows(state, agent, &cert.instance_id).await?;
+        bound_install_allows(state, agent, &cert.instance_id, &BASE64.encode(observed_key)).await?;
     }
     // The pin this check was made against: the move is conditional on it still being the pin.
     Ok((path, cert.clone(), pinned))
@@ -433,12 +444,16 @@ async fn vouch(
 /// A pin moves only on the say of the install that vouched for it, or one that install handed over to (it
 /// signed a revocation naming the new one as its successor). A pin bound to no install yet does not move on
 /// its own: it binds on the next verified message, and until then a person accepts the key.
-async fn bound_install_allows(state: &AppState, agent: &str, certifying: &str) -> Result<(), String> {
+async fn bound_install_allows(state: &AppState, agent: &str, certifying: &str, observed_b64: &str) -> Result<(), String> {
     let bound = state.mstore.lan_pin_installed(agent).map_err(|e| format!("the pin's install could not be read: {e}"))?;
     let Some(bound) = bound else {
         return Err("the pin is not bound to an install yet: it binds when the agent next sends a message that verifies under it, and until then the new key is accepted by hand".to_string());
     };
-    if bound.instance_id == certifying || handed_over(state, &bound.instance_id, certifying).await {
+    // Or the bound install said, in a statement of its own about this name, that the name moved to exactly this install and key.
+    if bound.instance_id == certifying
+        || super::lan_handover::allows(agent, &bound.instance_id, certifying, observed_b64, agentmux_common::time::now_secs())
+        || handed_over(state, &bound.instance_id, certifying).await
+    {
         return Ok(());
     }
     Err(format!(

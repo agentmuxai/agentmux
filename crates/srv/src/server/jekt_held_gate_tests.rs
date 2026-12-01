@@ -6,7 +6,7 @@
 //! for it is released; without the endpoint it stays held.
 
 use super::*;
-use crate::backend::storage::agents::{test_agent_def, AgentInstance};
+use crate::backend::storage::agents::test_agent_def;
 use crate::server::tests::test_state;
 
 /// A state with an unlinked Claude agent on a pane whose `cmd:env` is `env`, refused by the gate some time ago.
@@ -25,23 +25,7 @@ fn refused_agent(env: serde_json::Value) -> (AppState, String) {
     state.mstore.insert(&mut block).unwrap();
     state
         .mstore
-        .instance_create(&AgentInstance {
-            id: format!("inst-{slug}"),
-            definition_id: uid.clone(),
-            parent_instance_id: String::new(),
-            block_id: block.oid.clone(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        })
+        .instance_create(&crate::backend::storage::agents::test_agent_instance(&format!("inst-{slug}"), &uid, &block.oid, 1000))
         .unwrap();
     state.reactive_handler.register_agent_full(&slug, &block.oid, None, 0, None, Some(&uid), "test").unwrap();
     // Refused, and the last check is older than the recheck interval, so the next replay runs the gate.

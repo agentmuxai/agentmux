@@ -11,6 +11,7 @@ import { ConfirmModal } from "@/app/element/confirm-modal";
 import { Button, IconButton, Select, type SelectOption } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
+import { errorText } from "./vault-action";
 import { VaultManagePanel } from "./vault-manage";
 import { deleteVault, vaultList } from "./vault-store";
 import { agentsSummary, ALL_VAULTS } from "./vault-vaults";
@@ -40,7 +41,7 @@ function createVaultsRow(props: { value: string; onChange: (id: string) => void 
             setEditing(undefined);
             props.onChange(ALL_VAULTS);
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(errorText(e));
         }
         setDeleting(null);
     };

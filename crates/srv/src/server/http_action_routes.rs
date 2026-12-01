@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Which HTTP routes are recorded (`super::http_action`), decided for every route that can change
-//! state. A route is `"METHOD /path/:param"`, exactly as `routes.rs` registers it; the test in
-//! `tests/http_action_tests.rs` compares these lists with the registered routes, so a new route
-//! cannot be added without deciding it. A route in no list is recorded.
+//! state. A route is `"METHOD /path/:param"`, exactly as it is registered. A route declared with
+//! `route_table::declared_routes!` carries its policy on its own line and is not in these lists;
+//! every other route is decided here. The tests in `tests/http_action_tests.rs` compare the two
+//! with the registered routes, so a new route cannot be added without deciding it, and pin every
+//! decision in a snapshot. A route decided nowhere is recorded.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Policy {
@@ -175,14 +177,6 @@ pub(super) const ALWAYS: &[&str] = &[
     "POST /api/v1/ui/shortcuts/run",
     "POST /api/v1/ui/shortcuts/set",
     "POST /api/v1/ui/zoom/:action",
-    "POST /api/v1/vault/check",
-    "POST /api/v1/vault/generate",
-    "POST /api/v1/vault/import",
-    "POST /api/v1/vault/import_batch",
-    "POST /api/v1/vault/request",
-    "POST /api/v1/vault/rotate",
-    "POST /api/v1/vault/share",
-    "POST /api/v1/vault/update",
     "POST /api/v1/widgets/install",
     "POST /api/v1/window/focus",
     "POST /api/v1/window/name",
@@ -291,16 +285,15 @@ pub(super) const NEVER: &[&str] = &[
     "POST /api/v1/ui/record",
     "POST /api/v1/ui/screenshot",
     "POST /api/v1/ui/shortcuts/list",
-    "POST /api/v1/vault/health",
-    "POST /api/v1/vault/history",
-    "POST /api/v1/vault/list",
-    "POST /api/v1/vault/show",
-    "POST /api/v1/vault/verify",
     "POST /webhook/whatsapp",
 ];
 
-/// How `route` (`"METHOD /template"`) is recorded; `None` for a route in no list.
+/// How `route` (`"METHOD /template"`) is recorded: by its declaration when it has one, else by
+/// the list it is in; `None` for a route decided nowhere.
 pub(super) fn policy(route: &str) -> Option<Policy> {
+    if let Some(declared) = super::route_table::policy(route) {
+        return Some(declared);
+    }
     if ALWAYS.contains(&route) {
         Some(Policy::Always)
     } else if PLUMBING.contains(&route) {

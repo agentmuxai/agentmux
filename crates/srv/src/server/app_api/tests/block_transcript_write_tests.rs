@@ -40,23 +40,7 @@ fn state_with_a_pane() -> (AppState, String) {
     // The launch record: srv writes it when the agent starts on the pane.
     state
         .mstore
-        .instance_create(&crate::backend::storage::agents::AgentInstance {
-            id: "inst-own-a".to_string(),
-            definition_id: "uid-own-a".to_string(),
-            parent_instance_id: String::new(),
-            block_id: PANE.to_string(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        })
+        .instance_create(&crate::backend::storage::agents::test_agent_instance("inst-own-a", "uid-own-a", PANE, 1000))
         .unwrap();
     (state, PANE.to_string())
 }

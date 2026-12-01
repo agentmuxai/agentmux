@@ -15,13 +15,13 @@ import { Logger } from "@/util/logger";
 import { endedByEscape } from "./native-cancel";
 import { dragWasStalled } from "./drag-stall";
 import { maybeDroppedInAnotherWindow } from "./foreign-drop";
-import { openTearOffWindow, measureSourcePaneSize } from "./tear-off-pool-helper";
+import { openTearOffWindow } from "./tear-off-pool-helper";
 import { getTabGrabOffset } from "@/app/tab/tab-grab-offset";
 import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
-import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isSelfRelease } from "./pane-self-release";
-import { paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
+import { paneTearOffOf } from "./pane-tearoff";
+import { tearOffPane } from "./tear-off-pane";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { endReleasedSession } from "./drag-session";
@@ -210,115 +210,9 @@ async function performTearOff(
 ) {
     const api = getApi();
     if (dragType === "pane" && payload.blockId) {
-        // PANE → chromeless floating window (just the pane: no tab bar, no
-        // widget bar). Mirrors the Windows and macOS pane branches.
-        // `TearOffBlock` moves the block into a fresh backend workspace+tab;
-        // the floating window's `initApp` → `initHostNewWindow` path
-        // attaches to it via `?workspaceId=`, and the `?floatingPaneId=`
-        // URL param makes the frontend render `<FloatingPaneWorkspace>`
-        // (chromeless) instead of `<Workspace>`.
-        //
-        // Backend creates the frameless top-level via
-        // `post_create_window(frameless=true)` — the SAME CEF Views path
-        // the legacy tear-off used — so on Linux this is purely a
-        // frontend routing change. #1182 widened the backend's
-        // `open_floating_pane_window` non-Windows branch from "not
-        // implemented" to a real impl that runs identically on Linux
-        // and macOS.
-        //
-        // See docs/specs/SPEC_LINUX_FLOATING_PANE_TEAROFF_2026_05_30.md
-        // (mirrors SPEC_MACOS_FLOATING_PANE_TEAROFF_2026_05_29.md §"Phase A").
-
-        // Snapshot the source pane's rendered size BEFORE TearOffBlock —
-        // that mutation removes the block from the source layout and
-        // unmounts the source DOM element.
-        const { width: floaterWidth, height: floaterHeight } = measureSourcePaneSize(
-            payload.blockId,
-        );
-        const newWsId = await WorkspaceService.TearOffBlock(
-            payload.blockId,
-            sourceTabId,
-            sourceWsId,
-            true,
-            members,
-        );
-        if (!newWsId) {
-            Logger.error("dnd:cross", "TearOffBlock returned no workspace id", {
-                blockId: payload.blockId,
-            });
-            return;
-        }
-
-        // CRITICAL: invoke the IPC FIRST, then mutate the layout on
-        // success. If we deleted the layout node up front and the IPC
-        // failed (e.g. the H.7 mid-close gate rejects), the pane would
-        // be orphaned — still in `blockids` but with no layout node and
-        // no floater. Reagent P1 on PR #1073 (Windows path); the same
-        // ordering is preserved here.
-        try {
-            await getApi().windows.openFloatingPane({
-                pane_id: payload.blockId,
-                workspace_id: newWsId,
-                x: screenX,
-                y: screenY,
-                width: floaterWidth,
-                height: floaterHeight,
-                source_window_label: sourceWindowLabel,
-            });
-            Logger.info("dnd:cross", "floating pane spawned (linux)", {
-                blockId: payload.blockId,
-                newWsId,
-                screenX,
-                screenY,
-                width: floaterWidth,
-                height: floaterHeight,
-                sourceWindowLabel,
-            });
-        } catch (err) {
-            const msg = String(err);
-            if (msg.includes("currently closing")) {
-                await sleep(350);
-                try {
-                    await getApi().windows.openFloatingPane({
-                        pane_id: payload.blockId,
-                        workspace_id: newWsId,
-                        x: screenX,
-                        y: screenY,
-                        width: floaterWidth,
-                        height: floaterHeight,
-                        source_window_label: sourceWindowLabel,
-                    });
-                } catch (e2) {
-                    Logger.error("dnd:cross", "open_floating_pane_window failed after retry", {
-                        error: String(e2),
-                        blockId: payload.blockId,
-                        newWsId,
-                    });
-                    await rollBackPaneTearOff({ blockId: payload.blockId, members }, newWsId, sourceTabId, sourceWsId);
-                    return;
-                }
-            } else {
-                Logger.error("dnd:cross", "open_floating_pane_window failed — rolling the pane back", {
-                    error: msg,
-                    blockId: payload.blockId,
-                    newWsId,
-                });
-                await rollBackPaneTearOff({ blockId: payload.blockId, members }, newWsId, sourceTabId, sourceWsId);
-                return;
-            }
-        }
-
-        // IPC succeeded → drop the docked layout node so the pane
-        // doesn't render twice (once in the source tab, once in the
-        // floater). Mirrors the .win32 and .darwin siblings.
-        const layoutModel = getLayoutModelForStaticTab();
-        if (layoutModel) {
-            // Every tab of the pane left with it, so each goes (stack-safe, the
-            // pane with the last). The old DeleteNode(getNodeByBlockId(...))
-            // removed the whole leaf and raced the backend's own queued delete.
-            // SPEC_PANE_TAB_DRAG_AND_DROP_2026_09_19.md §3.5 (design 3).
-            removeTornOffPane(layoutModel, members);
-        }
+        // PANE → chromeless floating window (just the pane: no tab bar, no widget bar): tear-off-pane.ts.
+        // See docs/specs/SPEC_LINUX_FLOATING_PANE_TEAROFF_2026_05_30.md.
+        await tearOffPane({ pane: { blockId: payload.blockId, members }, sourceTabId, sourceWsId, screenX, screenY, sourceWindowLabel });
     } else if (dragType === "tab" && payload.tabId) {
         const newWsId = await WorkspaceService.TearOffTab(payload.tabId, sourceWsId);
         if (newWsId) {

@@ -778,3 +778,111 @@ async fn a_peer_whose_pin_is_not_bound_to_the_hosting_install_keeps_flagging_aft
     let why = lan_refusals::get("maop-u").and_then(|r| r.why).expect("the refusal says why");
     assert!(why.contains("not bound to an install yet"), "{why}");
 }
+
+/// `receiver` trusts `sender`'s install, as it would after a message from an agent of it (`agent` names which).
+fn trust_as(state: &AppState, receiver: &Arc<WanIdentityStore>, sender: &WanIdentityStore, agent: &str) {
+    state.mstore.set_wan_identity(receiver.clone());
+    let instance = sender.instance_ensure("starpower").unwrap();
+    receiver.agent_instance_pin_get_or_set(agent, "stable", &instance.instance_id, &instance.host_hint, now()).unwrap();
+}
+
+/// The source install says the name moved to the destination's install and key.
+fn statement(src: &WanIdentityStore, dst: &WanIdentityStore, name: &str, old: &[u8; 32], new: &[u8; 32], issued: i64) -> crate::backend::agent_move::handover::HandoverCertificate {
+    let (s, d) = (src.instance_ensure("starpower").unwrap(), dst.instance_ensure("starpower").unwrap());
+    crate::backend::agent_move::handover::HandoverCertificate::sign(&s.private_key, name, "uid-moved", &fingerprint(&BASE64.encode(old)), &BASE64.encode(new), (&s.instance_id, &d.instance_id), "move-1", issued).unwrap()
+}
+
+#[tokio::test]
+async fn a_name_that_its_install_said_moved_takes_the_destinations_key_without_a_click() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    trust_as(&state, &receiver, &src, "someone");
+    trust_as(&state, &receiver, &dst, "someone-else");
+    let (old, _) = generate_lan_keypair([1u8; 32]);
+    let (new, new_private) = generate_lan_keypair([2u8; 32]);
+    pin(&state, "moved-worker", &old);
+    bind(&state, "moved-worker", &old, &src);
+    let t = now() + 5;
+    let said = statement(&src, &dst, "moved-worker", &old, &new, t);
+    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+    crate::server::reactive::lan_handover::accept(&state, &src_id, &said, t).await.unwrap();
+
+    // The new key shows up with the destination's own certificate and the agent's statement.
+    let dest_cert = cert(&dst, "moved-worker", &new, t);
+    show(&state, "moved-worker", &new, &new_private, &dest_cert);
+    let path = move_if_vouched(&state, "moved-worker", &new, Some(&dest_cert), "automatic", true).await;
+    assert!(path.is_ok(), "{path:?}");
+    assert_eq!(pinned(&state, "moved-worker"), BASE64.encode(new));
+}
+
+#[tokio::test]
+async fn without_the_sources_statement_or_for_another_key_or_install_the_destination_does_not_move_the_pin() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    let (_d, rogue) = host("rogue");
+    trust_as(&state, &receiver, &src, "someone");
+    trust_as(&state, &receiver, &dst, "someone-else");
+    trust_as(&state, &receiver, &rogue, "someone-third");
+    let (old, _) = generate_lan_keypair([3u8; 32]);
+    let (new, new_private) = generate_lan_keypair([4u8; 32]);
+    let (other_key, other_private) = generate_lan_keypair([5u8; 32]);
+    pin(&state, "guarded-worker", &old);
+    bind(&state, "guarded-worker", &old, &src);
+    let t = now() + 5;
+    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+
+    // A trusted install shows a new key, and the source has said nothing: the pin stays.
+    let dest_cert = cert(&dst, "guarded-worker", &new, t);
+    show(&state, "guarded-worker", &new, &new_private, &dest_cert);
+    assert!(move_if_vouched(&state, "guarded-worker", &new, Some(&dest_cert), "automatic", true).await.is_err());
+
+    // The source said the name went to the destination and that key. A third install, trusted too, does not get it...
+    let said = statement(&src, &dst, "guarded-worker", &old, &new, t);
+    crate::server::reactive::lan_handover::accept(&state, &src_id, &said, t).await.unwrap();
+    let rogue_cert = cert(&rogue, "guarded-worker", &other_key, t);
+    show(&state, "guarded-worker", &other_key, &other_private, &rogue_cert);
+    assert!(move_if_vouched(&state, "guarded-worker", &other_key, Some(&rogue_cert), "automatic", true).await.is_err());
+    // ...nor does the destination for a key the statement did not name.
+    let wrong_key_cert = cert(&dst, "guarded-worker", &other_key, t);
+    show(&state, "guarded-worker", &other_key, &other_private, &wrong_key_cert);
+    assert!(move_if_vouched(&state, "guarded-worker", &other_key, Some(&wrong_key_cert), "automatic", true).await.is_err());
+    assert_eq!(pinned(&state, "guarded-worker"), BASE64.encode(old));
+}
+
+#[tokio::test]
+async fn a_statement_is_taken_only_from_the_install_the_pin_is_bound_to_for_the_key_it_holds_and_not_after_the_pin() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    let (_d, rogue) = host("rogue");
+    trust_as(&state, &receiver, &src, "someone");
+    trust_as(&state, &receiver, &rogue, "someone-else");
+    let (old, _) = generate_lan_keypair([6u8; 32]);
+    let (new, _) = generate_lan_keypair([7u8; 32]);
+    let (stale, _) = generate_lan_keypair([8u8; 32]);
+    pin(&state, "taken-worker", &old);
+    bind(&state, "taken-worker", &old, &src);
+    let t = now() + 5;
+    let ids = |w: &WanIdentityStore| w.instance_ensure("starpower").unwrap().instance_id;
+    let accept = |from: String, said| {
+        let state = state.clone();
+        async move { crate::server::reactive::lan_handover::accept(&state, &from, &said, t).await }
+    };
+    // A paired computer that never hosted the agent says it moved.
+    assert!(accept(ids(&rogue), statement(&rogue, &dst, "taken-worker", &old, &new, t)).await.is_err());
+    // The right install, about a key the pin does not hold.
+    assert!(accept(ids(&src), statement(&src, &dst, "taken-worker", &stale, &new, t)).await.is_err());
+    // Older than the pin.
+    assert!(accept(ids(&src), statement(&src, &dst, "taken-worker", &old, &new, 1)).await.is_err());
+    // Sent by an install other than the one that signed it.
+    assert!(accept(ids(&rogue), statement(&src, &dst, "taken-worker", &old, &new, t)).await.is_err());
+    // A name this computer holds no pin for.
+    assert!(accept(ids(&src), statement(&src, &dst, "no-such-pin", &old, &new, t)).await.is_err());
+    // And the right one is taken.
+    assert!(accept(ids(&src), statement(&src, &dst, "taken-worker", &old, &new, t)).await.is_ok());
+}

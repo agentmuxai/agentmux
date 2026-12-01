@@ -11,6 +11,7 @@ import { Button, Field, SegmentedControl, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultAgents } from "@/types/rpc/VaultAgents";
 import type { VaultInfo } from "@/types/rpc/VaultInfo";
+import { createAsyncAction } from "./vault-action";
 import { VaultSigninVaults } from "./vault-signin-vaults";
 import { createVault, updateVault } from "./vault-store";
 
@@ -38,27 +39,21 @@ function VaultEditor(props: { vault: VaultInfo | null; onDone: (created?: string
     const [name, setName] = createSignal(props.vault?.name ?? "");
     const [mode, setMode] = createSignal<Mode>(now?.mode ?? "all");
     const [ids, setIds] = createSignal(now?.mode === "named" ? now.agents.join(", ") : "");
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { busy, error, run } = createAsyncAction({ keepError: true });
 
     const agents = (): VaultAgents => {
         const m = mode();
         return m === "named" ? { mode: m, agents: parseAgentIds(ids()) } : { mode: m };
     };
-    const save = async () => {
-        setBusy(true);
-        try {
+    const save = () =>
+        run(async () => {
             if (props.vault) {
                 await updateVault(props.vault.id, name(), agents());
                 props.onDone();
             } else {
                 props.onDone((await createVault(name(), agents()))?.id);
             }
-        } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
-            setBusy(false);
-        }
-    };
+        });
     return (
         <form
             class="vault-form-fields vault-editor"

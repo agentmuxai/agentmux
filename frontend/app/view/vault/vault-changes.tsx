@@ -11,6 +11,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { AgentChange } from "@/types/rpc/AgentChange";
+import { createAsyncAction } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { acceptProposal, dismissProposal, markAllChangesSeen, markChangeSeen, undoChange, vaultChanges } from "./vault-store";
 
@@ -100,15 +101,10 @@ function ChangeRow(props: { change: AgentChange; busy: boolean; run: (what: () =
 /** The strip at the top of the entries list: nothing while there is nothing to look at. */
 export function VaultChangesStrip(): JSX.Element {
     const [open, setOpen] = createSignal(false);
-    const [busy, setBusy] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
-    const run = (what: () => Promise<unknown>) => {
-        setBusy(true);
-        setError(null);
-        what()
-            .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-            .finally(() => setBusy(false));
-    };
+    const action = createAsyncAction();
+    const { busy, error } = action;
+    // Answers nothing: a button here waits through `busy`, and a promise handed back would give it a spinner too.
+    const run = (what: () => Promise<unknown>) => void action.run(what);
     return (
         <Show when={vaultChanges().length > 0}>
             <section class="vault-changes" aria-label={t("vault.changes.label")}>

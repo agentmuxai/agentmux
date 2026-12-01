@@ -78,7 +78,6 @@ fn segment_log_uid_and_transcript_zone_key_are_one_string_for_a_user_agent() {
 #[test]
 fn a_template_launch_shares_the_templates_transcript_but_keeps_its_own_segment_log() {
     use crate::backend::agent_session::agent_zone_for_block_meta;
-    use crate::backend::storage::store::{AgentInstance, InstanceStatus};
 
     let store = Store::open_in_memory().unwrap();
     let mut template = test_agent_def("tpl-claude", "Claude", "claude", "host", 1, "");
@@ -94,23 +93,7 @@ fn a_template_launch_shares_the_templates_transcript_but_keeps_its_own_segment_l
         ..Default::default()
     };
     store.insert(&mut block).unwrap();
-    let launch = |id: &str| AgentInstance {
-        id: id.to_string(),
-        definition_id: "tpl-claude".to_string(),
-        parent_instance_id: String::new(),
-        block_id: "block-launch".to_string(),
-        session_id: String::new(),
-        status: InstanceStatus::Running.as_str().to_string(),
-        github_context: String::new(),
-        started_at: 1,
-        ended_at: 0,
-        created_at: 1,
-        identity_id: String::new(),
-        memory_id: String::new(),
-        instance_name: String::new(),
-        working_directory: String::new(),
-        display_hidden: false,
-    };
+    let launch = |id: &str| crate::backend::storage::agents::test_agent_instance(id, "tpl-claude", "block-launch", 1);
     let created = store.instance_create(&launch("launch-1")).unwrap();
     assert_eq!(created.id, "launch-1", "a fresh template launch gets a row of its own");
 

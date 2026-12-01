@@ -28,8 +28,13 @@ fn stack_of(tree: &agentmux_common::LayoutNode, block_id: &str) -> Vec<String> {
 }
 
 /// Make each workspace's pins agree with its shelf's blocks: a pin whose block is not on the shelf goes, and a shelf
-/// block with no pin is pinned again on the left edge (it is never lost). Stores each changed list.
-pub(super) fn reconcile(state: &mut State, mstore: &Store) {
+/// block with no pin is pinned again on the left edge (it is never lost). Stores each changed list. When the blocks
+/// could not be read the tabs' block lists are empty, so every pin would look orphaned: nothing is changed then.
+pub(super) fn reconcile(state: &mut State, mstore: &Store, blocks_loaded: bool) {
+    if !blocks_loaded {
+        tracing::warn!(target: "srv-persist", "[srv-persist] bootstrap: blocks could not be read; the pins are left as stored");
+        return;
+    }
     let ids: Vec<String> = state.workspaces.keys().cloned().collect();
     for id in ids {
         let Some(shelf) = state.workspaces[&id].pin_shelf_tab_id.clone() else { continue };
@@ -96,7 +101,7 @@ mod tests {
     #[test]
     fn a_pin_whose_block_is_gone_is_dropped() {
         let (mut state, store) = state_with_shelf(&["a"], vec![pin("a"), pin("gone")]);
-        reconcile(&mut state, &store);
+        reconcile(&mut state, &store, true);
         assert_eq!(state.workspaces["w"].pins, vec![pin("a")]);
         assert_eq!(store.get::<Workspace>("w").unwrap().unwrap().pins, vec![pin("a")], "the stored list is corrected too");
     }
@@ -108,15 +113,24 @@ mod tests {
         // `a` and `b` are one pane (a stack); `c` is a block of the shelf that is in no pin's pane.
         let leaf = LayoutNode { data: Some(LayoutNodeData { block_id: "a".into(), block_stack: vec!["a".into(), "b".into()], active_block_id: "a".into(), ..Default::default() }), ..Default::default() };
         state.tabs.get_mut("shelf").unwrap().rootnode = Some(leaf);
-        reconcile(&mut state, &store);
+        reconcile(&mut state, &store, true);
         let ids: Vec<&str> = state.workspaces["w"].pins.iter().map(|p| p.block_id.as_str()).collect();
         assert_eq!(ids, vec!["a", "c"], "b rides with a; c is a lost block and is pinned again");
     }
 
     #[test]
+    fn nothing_is_dropped_when_the_blocks_could_not_be_read() {
+        // With the block rows unreadable the shelf's block list is empty, which must not read as "every block is gone".
+        let (mut state, store) = state_with_shelf(&[], vec![pin("a"), pin("b")]);
+        reconcile(&mut state, &store, false);
+        assert_eq!(state.workspaces["w"].pins, vec![pin("a"), pin("b")]);
+        assert_eq!(store.get::<Workspace>("w").unwrap().unwrap().pins, vec![pin("a"), pin("b")], "the stored list is untouched too");
+    }
+
+    #[test]
     fn a_shelf_block_with_no_pin_is_pinned_again() {
         let (mut state, store) = state_with_shelf(&["a", "b"], vec![pin("a")]);
-        reconcile(&mut state, &store);
+        reconcile(&mut state, &store, true);
         let pins = &state.workspaces["w"].pins;
         assert_eq!(pins.len(), 2);
         assert_eq!((pins[1].block_id.as_str(), pins[1].edge), ("b", PinEdge::Left));

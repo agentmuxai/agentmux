@@ -23,6 +23,7 @@ mod live_facts_ops;
 pub(crate) mod memory;
 pub(crate) mod move_consent;
 mod move_ops;
+mod moved_ops;
 pub(crate) mod op;
 mod disk_cleanup_op;
 pub(crate) mod log_ops;
@@ -207,6 +208,7 @@ pub(crate) fn lookup(op: &str) -> Option<Op> {
         "agent.move.preflight" => Op::write(|state, caller, params| Box::pin(move_ops::preflight(state, caller, params))),
         "agent.move.offer" => Op::write(|state, caller, params| Box::pin(move_ops::offer(state, caller, params))),
         "agent.move.chunk" => Op::write(|state, caller, params| Box::pin(move_ops::chunk(state, caller, params))).with_max_params(move_ops::MAX_CHUNK_PARAMS),
+        "agent.moved" => Op::write(|state, caller, params| Box::pin(moved_ops::moved(state, caller, params))),
         "agent.move.commit" => Op::write(|state, caller, params| Box::pin(move_ops::commit(state, caller, params))),
         "agent.move.status" => Op::write(|state, caller, params| Box::pin(move_ops::status(state, caller, params))),
         "agent.move.abort" => Op::write(|state, caller, params| Box::pin(move_ops::abort(state, caller, params))),

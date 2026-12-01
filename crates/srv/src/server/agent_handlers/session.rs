@@ -380,21 +380,9 @@ mod tests {
 
     fn local_agent_instance(id: &str, definition_id: &str, block_id: &str) -> AgentInstance {
         AgentInstance {
-            id: id.to_string(),
-            definition_id: definition_id.to_string(),
-            parent_instance_id: String::new(),
-            block_id: block_id.to_string(),
-            session_id: String::new(),
             status: "available".to_string(),
-            github_context: String::new(),
-            started_at: 1,
-            ended_at: 0,
-            created_at: 1,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: id.to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(id, definition_id, block_id, 1)
         }
     }
 

@@ -25,6 +25,7 @@ const PANELS = [
     "RestartToUpdatePopover",
     "SummaryPopover",
     "TokenBreakdownPopover",
+    "ViewingStatus",
     "WorkspaceStopStatus",
 ];
 
