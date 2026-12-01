@@ -1,0 +1,386 @@
+/	everyone	open
+/.well-known/	app only	refused: this route is for other AgentMux instances, not for agents.
+/.well-known/agentmux	app only	refused: this route is for other AgentMux instances, not for agents.
+/.well-known/more	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/agent/broadcast	everyone	open
+/agentmux/agent/broadcast/confirm	everyone	open
+/agentmux/agent/holding	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/agent/release	everyone	open
+/agentmux/agent/stop	everyone	open
+/agentmux/agent/stop-pending	everyone	open
+/agentmux/agents/resolve	everyone	open
+/agentmux/agents/self/keys	app only	refused: srv signs for a container agent, which holds no key to fetch.
+/agentmux/audit/own	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/cron	everyone	open
+/agentmux/cron/runs/x/report	everyone	open
+/agentmux/cron/x	everyone	open
+/agentmux/cron/x/run	everyone	open
+/agentmux/cron/x/runs	everyone	open
+/agentmux/diag/sagas	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/discovery	everyone	open
+/agentmux/file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
+/agentmux/file-icon	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
+/agentmux/fleet	everyone	open
+/agentmux/fleet/events	everyone	open
+/agentmux/hook/x	app only	refused: this is the hook a job offers to scripts on this computer, with its own secret; an agent starts a job with Run now.
+/agentmux/identity/fallbacks	everyone	open
+/agentmux/jobs	everyone	open
+/agentmux/jobs/runs/x/report	everyone	open
+/agentmux/jobs/stop-run	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/jobs/x	everyone	open
+/agentmux/jobs/x/run	everyone	open
+/agentmux/jobs/x/runs	everyone	open
+/agentmux/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/agentmux/old-versions	everyone	open
+/agentmux/quit-question	everyone	open
+/agentmux/reactive/agent	everyone	open
+/agentmux/reactive/agent-names	everyone	open
+/agentmux/reactive/agents	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/audit	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/availability	everyone	open
+/agentmux/reactive/ensure-signing-key	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/history/search	everyone	open
+/agentmux/reactive/inject	everyone	open
+/agentmux/reactive/inject-files	everyone	open
+/agentmux/reactive/poller/	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/config	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/more	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/stats	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/poller/status	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/reactive/register	app only	refused: srv does this for container agents itself.
+/agentmux/reactive/transcript	everyone	open
+/agentmux/reactive/unregister	app only	refused: this route is for the AgentMux app itself, not for agents.
+/agentmux/remote/op	everyone	open
+/agentmux/service	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
+/agentmux/stream-file	everyone	open
+/agentmux/stream-file/x	everyone	open
+/agentmux/stream-local-file	native only (host_read)	refused: this reads files on the host for the app's windows. A container agent reads its own files in /workspace directly; to show one in a pane, open it with the editor.
+/agentmux/streamed-browser	app only	refused: a streamed page runs with the server's own network reach, which a container agent does not have. Use your own Browser tool.
+/agentmux/viewer/	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/agents	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/agents/x/feed	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/hello	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/more	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/viewer/pair	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/widget-files/x/x/x/x	everyone	open
+/agentmux/widget-sdk/x	everyone	open
+/agentmux/work	everyone	open
+/agentmux/work/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/agentmux/work/act	everyone	open
+/agentmux/work/boards	everyone	open
+/agentmux/work/claim	everyone	open
+/agentmux/work/media	everyone	open
+/agentmux/work/x	everyone	open
+/agentmux/work/x/accept	everyone	open
+/agentmux/work/x/ask	everyone	open
+/agentmux/work/x/complete	everyone	open
+/agentmux/work/x/heartbeat	everyone	open
+/agentmux/work/x/hold	everyone	open
+/agentmux/work/x/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/agentmux/work/x/release	everyone	open
+/agentmux/work/x/send_back	everyone	open
+/agentmux/work/x/submit	everyone	open
+/agentmux/work/x/tokens	everyone	open
+/agentmux/work/x/unhold	everyone	open
+/agentmux/work/x/update	everyone	open
+/agentmux/wps/publish	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.
+/api/bus/agents	everyone	open
+/api/bus/broadcast	everyone	open
+/api/bus/inject	everyone	open
+/api/bus/messages	everyone	open
+/api/bus/messages/delete	everyone	open
+/api/bus/register	everyone	open
+/api/bus/send	everyone	open
+/api/lan-instances	everyone	open
+/api/messaging/	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/discord/send	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/more	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/slack/send	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/status	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/telegram/send	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/messaging/whatsapp/send	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/post-chat-message	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/agent/bring_back	everyone	open
+/api/v1/agent/bundles	everyone	open
+/api/v1/agent/compaction-started	everyone	open
+/api/v1/agent/container/caches	everyone	open
+/api/v1/agent/container/limits	everyone	open
+/api/v1/agent/container/update	everyone	open
+/api/v1/agent/create	everyone	open
+/api/v1/agent/delete	everyone	open
+/api/v1/agent/desktop/	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/authorize	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/more	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/policy	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/record	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktop/release	native only (host_exec)	refused: desktop control can launch programs on the host, so container agents can't use it. Ask a native agent or your leader.
+/api/v1/agent/desktops	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/agent/detach	everyone	open
+/api/v1/agent/dev_server/register	everyone	open
+/api/v1/agent/env	everyone	open
+/api/v1/agent/export	everyone	open
+/api/v1/agent/folder-overlap-ask	everyone	open
+/api/v1/agent/globalmemory/diff	everyone	open
+/api/v1/agent/globalmemory/history	everyone	open
+/api/v1/agent/globalmemory/list	everyone	open
+/api/v1/agent/globalmemory/reach	native only (host_write)	refused: Global Memory is read by every native agent at launch, so a container agent can read it but not change it. Ask a native agent or your leader to write it.
+/api/v1/agent/globalmemory/read	everyone	open
+/api/v1/agent/globalmemory/remove	native only (host_write)	refused: Global Memory is read by every native agent at launch, so a container agent can read it but not change it. Ask a native agent or your leader to write it.
+/api/v1/agent/globalmemory/revert	native only (host_write)	refused: Global Memory is read by every native agent at launch, so a container agent can read it but not change it. Ask a native agent or your leader to write it.
+/api/v1/agent/globalmemory/write	native only (host_write)	refused: Global Memory is read by every native agent at launch, so a container agent can read it but not change it. Ask a native agent or your leader to write it.
+/api/v1/agent/hide	everyone	open
+/api/v1/agent/history/reclaim	everyone	open
+/api/v1/agent/identity/accounts	everyone	open
+/api/v1/agent/identity/check-limits	everyone	open
+/api/v1/agent/identity/signin/notice	everyone	open
+/api/v1/agent/identity/switch	everyone	open
+/api/v1/agent/identity/validate	everyone	open
+/api/v1/agent/import	everyone	open
+/api/v1/agent/keep-running	everyone	open
+/api/v1/agent/memory/diff	everyone	open
+/api/v1/agent/memory/history	everyone	open
+/api/v1/agent/memory/list	everyone	open
+/api/v1/agent/memory/read	everyone	open
+/api/v1/agent/memory/revert	everyone	open
+/api/v1/agent/memory/session-start/ack	everyone	open
+/api/v1/agent/memory/session-start/part	everyone	open
+/api/v1/agent/memory/write	everyone	open
+/api/v1/agent/migrate-ids	everyone	open
+/api/v1/agent/move	everyone	open
+/api/v1/agent/move_status	everyone	open
+/api/v1/agent/mute-quiet	everyone	open
+/api/v1/agent/open	everyone	open
+/api/v1/agent/open_many	everyone	open
+/api/v1/agent/pane/close	everyone	open
+/api/v1/agent/pin-ask	everyone	open
+/api/v1/agent/preset/get	everyone	open
+/api/v1/agent/preset/list	everyone	open
+/api/v1/agent/remote/op	everyone	open
+/api/v1/agent/rename	everyone	open
+/api/v1/agent/rotate-token	everyone	open
+/api/v1/agent/routes	everyone	open
+/api/v1/agent/seats	everyone	open
+/api/v1/agent/self/compact	everyone	open
+/api/v1/agent/self/context	everyone	open
+/api/v1/agent/self/fresh	everyone	open
+/api/v1/agent/self/mcp-beat	app only	refused: health beats belong to persistent controllers; a container's turns are per-exec.
+/api/v1/agent/self/mcp-heal	everyone	open
+/api/v1/agent/self/mcp-health	everyone	open
+/api/v1/agent/self/quit	everyone	open
+/api/v1/agent/self/ready	everyone	open
+/api/v1/agent/self/upgrade	native only (host_write)	refused: upgrading AgentMux replaces the app on the host, so container agents can't. Ask a native agent or your leader.
+/api/v1/agent/shutdown/x	everyone	open
+/api/v1/agent/skill	everyone	open
+/api/v1/agent/spawn	everyone	open
+/api/v1/agent/spawn_many	everyone	open
+/api/v1/agent/start	everyone	open
+/api/v1/agent/status	everyone	open
+/api/v1/agent/stop	everyone	open
+/api/v1/agent/takeover	everyone	open
+/api/v1/agent/tool-chunk	everyone	open
+/api/v1/agent/unhide	everyone	open
+/api/v1/agent/update	everyone	open
+/api/v1/agent/watch	everyone	open
+/api/v1/agent/workers	everyone	open
+/api/v1/app/connectivity	everyone	open
+/api/v1/app/health	everyone	open
+/api/v1/app/logs	everyone	open
+/api/v1/app/record	everyone	open
+/api/v1/app/update-status	everyone	open
+/api/v1/app/workspace	everyone	open
+/api/v1/askpass	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/attachments/upload	everyone	open
+/api/v1/attachments/x/x	everyone	open
+/api/v1/aws/credentials	everyone	open
+/api/v1/aws/grants	everyone	open
+/api/v1/aws/grants/decide	everyone	open
+/api/v1/bulletin	everyone	open
+/api/v1/conn/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/conn/list	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/conn/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/containers	everyone	open
+/api/v1/coord/posts	everyone	open
+/api/v1/drone/x	everyone	open
+/api/v1/file/rename	everyone	open
+/api/v1/fleet/bulk-stop	everyone	open
+/api/v1/github/pr-merge	everyone	open
+/api/v1/github/push-scan	everyone	open
+/api/v1/github/token	everyone	open
+/api/v1/google/calendar	everyone	open
+/api/v1/google/connect	everyone	open
+/api/v1/google/connect/cancel	everyone	open
+/api/v1/google/connect/status	everyone	open
+/api/v1/google/disconnect	everyone	open
+/api/v1/google/drive	everyone	open
+/api/v1/google/gmail	everyone	open
+/api/v1/google/grant	everyone	open
+/api/v1/google/self/services	everyone	open
+/api/v1/google/status	everyone	open
+/api/v1/host/	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/activity	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/app_update	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_attention	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_bypass	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_dialog	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_navigation	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_pause	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_permission	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_popup	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/browser_popup_window	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/deeplink_open	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/desktop_request	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/desktop_stop	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_attest	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_nonce	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/external_revoke	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/google	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/job_templates	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/jobs	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/more	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/operator_attest	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/shutdown	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/upgrade_request	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/vault	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/widget_approval	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/hostile	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/layout	everyone	open
+/api/v1/message-flow	everyone	open
+/api/v1/message-stats	everyone	open
+/api/v1/model/x/x	everyone	open
+/api/v1/muxspect/background-tasks	everyone	open
+/api/v1/muxspect/browsers	everyone	open
+/api/v1/muxspect/conversations	everyone	open
+/api/v1/muxspect/describe	everyone	open
+/api/v1/muxspect/dock	everyone	open
+/api/v1/muxspect/dock/clear	everyone	open
+/api/v1/muxspect/find	everyone	open
+/api/v1/muxspect/instances	everyone	open
+/api/v1/muxspect/layout	everyone	open
+/api/v1/muxspect/list	everyone	open
+/api/v1/muxspect/migrations	everyone	open
+/api/v1/muxspect/verify-sender	everyone	open
+/api/v1/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/pane/open	everyone	open
+/api/v1/pane/open_link	everyone	open
+/api/v1/pane/place	everyone	open
+/api/v1/pane/title	everyone	open
+/api/v1/pr-flow	everyone	open
+/api/v1/ptyshell/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/create	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/input	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/read	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/resize	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/status	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/ptyshell/stop	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/quota-mode	everyone	open
+/api/v1/reviews	everyone	open
+/api/v1/self	everyone	open
+/api/v1/sensitive/x	everyone	open
+/api/v1/shell/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/create	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/input	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/more	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/output	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/status	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shell/stop	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
+/api/v1/shells	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/tab/activate	everyone	open
+/api/v1/tab/name	everyone	open
+/api/v1/tab/new	everyone	open
+/api/v1/tabs	everyone	open
+/api/v1/task-flow	everyone	open
+/api/v1/ui/browser/act	everyone	open
+/api/v1/ui/browser/actions	everyone	open
+/api/v1/ui/browser/back	everyone	open
+/api/v1/ui/browser/capture	everyone	open
+/api/v1/ui/browser/close	everyone	open
+/api/v1/ui/browser/dialogs	everyone	open
+/api/v1/ui/browser/dispatch_key	everyone	open
+/api/v1/ui/browser/end_bypass	everyone	open
+/api/v1/ui/browser/eval	everyone	open
+/api/v1/ui/browser/find	everyone	open
+/api/v1/ui/browser/focus_element	everyone	open
+/api/v1/ui/browser/focus_info	everyone	open
+/api/v1/ui/browser/forward	everyone	open
+/api/v1/ui/browser/generate_password	everyone	open
+/api/v1/ui/browser/handoff	everyone	open
+/api/v1/ui/browser/handoff_status	everyone	open
+/api/v1/ui/browser/hide	everyone	open
+/api/v1/ui/browser/list	everyone	open
+/api/v1/ui/browser/locate	everyone	open
+/api/v1/ui/browser/navigate	everyone	open
+/api/v1/ui/browser/open	everyone	open
+/api/v1/ui/browser/release	everyone	open
+/api/v1/ui/browser/reload	everyone	open
+/api/v1/ui/browser/request	everyone	open
+/api/v1/ui/browser/request_bypass	everyone	open
+/api/v1/ui/browser/retake	everyone	open
+/api/v1/ui/browser/scroll	everyone	open
+/api/v1/ui/browser/set_files	everyone	open
+/api/v1/ui/browser/show	everyone	open
+/api/v1/ui/browser/signin	everyone	open
+/api/v1/ui/browser/snapshot	everyone	open
+/api/v1/ui/browser/take_control	everyone	open
+/api/v1/ui/browser/terminal	everyone	open
+/api/v1/ui/browser/vault_fill	everyone	open
+/api/v1/ui/browser/wait_for	everyone	open
+/api/v1/ui/browser/zoom	everyone	open
+/api/v1/ui/capture_mask	everyone	open
+/api/v1/ui/click	everyone	open
+/api/v1/ui/query	everyone	open
+/api/v1/ui/record	everyone	open
+/api/v1/ui/screenshot	everyone	open
+/api/v1/ui/shortcuts/list	everyone	open
+/api/v1/ui/shortcuts/press	everyone	open
+/api/v1/ui/shortcuts/reset	everyone	open
+/api/v1/ui/shortcuts/run	everyone	open
+/api/v1/ui/shortcuts/set	everyone	open
+/api/v1/ui/zoom/x	everyone	open
+/api/v1/vault	everyone	open
+/api/v1/vault/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/check	everyone	open
+/api/v1/vault/generate	everyone	open
+/api/v1/vault/health	everyone	open
+/api/v1/vault/history	everyone	open
+/api/v1/vault/import	everyone	open
+/api/v1/vault/import_batch	everyone	open
+/api/v1/vault/list	everyone	open
+/api/v1/vault/more	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
+/api/v1/vault/on_screen	everyone	open
+/api/v1/vault/request	everyone	open
+/api/v1/vault/rotate	everyone	open
+/api/v1/vault/share	everyone	open
+/api/v1/vault/show	everyone	open
+/api/v1/vault/update	everyone	open
+/api/v1/vault/verify	everyone	open
+/api/v1/voice/status	everyone	open
+/api/v1/voice/transcribe	everyone	open
+/api/v1/widgets	everyone	open
+/api/v1/widgets/install	everyone	open
+/api/v1/window/focus	everyone	open
+/api/v1/window/name	everyone	open
+/api/v1/windows	everyone	open
+/api/v1/work-claims	everyone	open
+/api/v1/work-claims/release	everyone	open
+/api/v1/work-facts	everyone	open
+/api/v1/work-facts/who	everyone	open
+/api/v1/workspace/name	everyone	open
+/api/v1/workspaces	everyone	open
+/assets/index-abc.js	no entry	open
+/auth/enter	no entry	open
+/auth/enter.js	no entry	open
+/auth/hello	no entry	open
+/auth/sessions	no entry	open
+/docsite/	no entry	open
+/docsite/x	everyone	open
+/favicon.ico	no entry	open
+/health	everyone	open
+/index.html	no entry	open
+/nope	no entry	open
+/schema/x	everyone	open
+/webhook/	app only	refused: this route is for the AgentMux app itself, not for agents.
+/webhook/more	app only	refused: this route is for the AgentMux app itself, not for agents.
+/webhook/whatsapp	app only	refused: this route is for the AgentMux app itself, not for agents.
+/ws	native only (host_exec)	refused: this is a generic gateway to the host that container agents can't use. Use the specific tool for what you need.

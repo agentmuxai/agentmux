@@ -61,6 +61,7 @@ fn summary() -> OfferSummary {
         issued_at_ms: NOW,
         sealed_key: "sealed-key".into(),
         route: None,
+        harness: String::new(),
     }
 }
 

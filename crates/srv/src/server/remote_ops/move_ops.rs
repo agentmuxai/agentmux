@@ -158,6 +158,11 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     }
     // What a paid route the offer names comes to here, judged once: it is what the person is shown, and the commit keeps the route
     // only if it still comes to exactly this.
+    // The agent's harness must be, or be installable, here: said to the person deciding, or the offer is refused before they are asked.
+    let harness = match super::move_harness::harness_call(&summary.harness).await {
+        super::move_harness::HarnessCall::Unavailable(why) => return Err(RemoteRefusal::new("no_harness", format!("{} cannot run here: {why}", summary.agent_name))),
+        other => other,
+    };
     let route = moved::route_call(state, summary.route.as_ref());
     let filed = Offer {
         move_id: summary.move_id.clone(),
@@ -174,7 +179,7 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     // move that was already allowed is not asked about twice, and a failure to ask never touches such a move; a move
     // still waiting with no request to wait for is ended.
     if staging.status(&summary.move_id, &who).map_err(refuse)?.consent == Consent::Pending {
-        if let Err(refusal) = super::move_consent::ask(state, caller, &who, &summary, &route).await {
+        if let Err(refusal) = super::move_consent::ask(state, caller, &who, &summary, &route, &harness).await {
             let _ = staging.abort(&summary.move_id, &who);
             return Err(refusal);
         }

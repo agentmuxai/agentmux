@@ -9,6 +9,11 @@
 //! today how a call that can change state is recorded ([`Policy`], read by `super::http_action`).
 //! A write with no policy does not compile, so a route cannot be added without deciding it, and
 //! `tests/http_action_policy.snapshot.txt` pins every decision.
+//!
+//! Who a route is for follows from its being here: a declared route is for every agent, native or
+//! container, unless `backend::route_audience` names it among its exceptions (a route that needs
+//! the host, or is the app's own). `tests/route_audience.snapshot.txt` pins who each route is for,
+//! so a new route shows there as `everyone` unless an exception is added with it.
 
 /// How a call to a route that can change state is recorded (`super::http_action`). A call the
 /// record meets with no decision is recorded.
@@ -68,6 +73,13 @@ pub(super) const GROUPS: &[&[Declared]] = &[
 /// Every route of the main router, group after group.
 pub(super) fn declared() -> impl Iterator<Item = &'static Declared> {
     GROUPS.iter().flat_map(|group| group.iter())
+}
+
+/// Whether the main router serves a route at `path`, a request's raw path: what makes a path
+/// everyone's unless `backend::route_audience` says otherwise.
+pub(super) fn serves(path: &str) -> bool {
+    use crate::backend::route_audience::Match;
+    declared().any(|route| Match::Route(route.path).matches(path))
 }
 
 /// How `route` (`"METHOD /template"`) is recorded; `None` for a route that is not declared, or is

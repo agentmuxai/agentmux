@@ -44,7 +44,7 @@ async fn call(router: &Router, peer: &str, key: Option<&str>, path: &str) -> Sta
 async fn the_operator_surface_is_refused_on_the_container_listener() {
     let state = crate::server::tests::test_state();
     let instance_key = state.auth_key.clone();
-    let router = layer(crate::server::build_routers(state).full, || Some(subnet()));
+    let router = layer(crate::server::build_routers(state).full, || Some(subnet()), crate::server::route_table::serves);
     let token = crate::backend::container::credential::token_for_block("cl-block-real", Some("agent-tok"));
 
     // The instance key is not a container token, from the right network too.
@@ -81,7 +81,7 @@ async fn raw_status(addr: SocketAddr, target: &str, key: &str) -> String {
 #[tokio::test]
 async fn path_tricks_do_not_reach_an_operator_route() {
     let state = crate::server::tests::test_state();
-    let router = layer(crate::server::build_routers(state).full, || Subnet::parse("127.0.0.0/8"));
+    let router = layer(crate::server::build_routers(state).full, || Subnet::parse("127.0.0.0/8"), crate::server::route_table::serves);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move {

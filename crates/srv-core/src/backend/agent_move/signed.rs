@@ -148,6 +148,9 @@ pub struct OfferSummary {
     /// The paid model route the agent runs on, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route: Option<RouteRef>,
+    /// The harness (its provider id) the agent runs on: the destination checks its CLI is, or can be, there before it asks the person.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub harness: String,
 }
 
 /// An [`OfferSummary`] as it travels: the exact text that was signed, and its signature.
