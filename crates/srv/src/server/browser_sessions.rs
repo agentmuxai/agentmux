@@ -204,9 +204,15 @@ fn write_audit(state: &AppState, agent: Option<&str>, what: &str, pane: &str, si
     });
 }
 
-/// The host of `url` (no scheme, sign-in, path or query), or the text itself when it is not an address.
+/// The host of `url` (no scheme, sign-in, path or query). An address with no host (`data:`, `about:`, `javascript:`) shows
+/// its scheme only, since the rest of it can be anything the page or the agent wrote; text that is not an address shows
+/// nothing.
 fn shown_site(url: &str) -> String {
-    let authority = url.split("://").nth(1).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    let Some((_, rest)) = url.split_once("://") else {
+        let scheme = url.split_once(':').map(|(s, _)| s).filter(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)));
+        return scheme.map(|s| format!("{}:", s.chars().take(20).collect::<String>())).unwrap_or_default();
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     authority.rsplit('@').next().unwrap_or("").chars().take(120).collect()
 }
 
@@ -405,7 +411,10 @@ mod tests {
     fn the_audit_names_the_site_and_nothing_after_it() {
         assert_eq!(shown_site("https://example.com/pay?card=4111#x"), "example.com");
         assert_eq!(shown_site("http://user:secret@host.test:8080/a"), "host.test:8080");
-        assert_eq!(shown_site("no address"), "no address");
+        // No host: the scheme at most, never what follows it.
+        assert_eq!(shown_site("data:,private-credential"), "data:");
+        assert_eq!(shown_site("javascript:alert(document.cookie)"), "javascript:");
+        assert_eq!(shown_site("no address"), "");
     }
 
     #[test]
