@@ -4,9 +4,11 @@
 // A card's token line: how many tokens the task used, in which kinds. srv counts them (`card.tokens`); nothing here
 // adds, estimates or prices anything, and an older srv with no field shows the drawer as it always did.
 
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 
 import { t as tr } from "@/app/i18n/i18n";
+import { tip } from "@/app/element/tip";
+import { Tabs, tabId, tabPanelId } from "@/app/element/ui";
 import { formatTokens } from "@/app/view/audit/audit-shared";
 
 import { COLUMNS } from "./kanban-columns";
@@ -144,12 +146,14 @@ export function worthALook(detail: KanbanTokensDetail): string[] {
 }
 
 export type TokenTab = "agents" | "kinds" | "causes";
+const TAB_IDS: TokenTab[] = ["agents", "kinds", "causes"];
 
 /** The drawer's Tokens section: the total, the kinds and the named notes; with the task's detail, the stage bar, the
  *  three breakdowns and the short list worth a look. */
 
 export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTokensDetail | null }): JSX.Element {
     const [tab, setTab] = createSignal<TokenTab>("agents");
+    const tabsId = `kanban-tokens-${createUniqueId()}`;
     const rows = (): TokenRow[] => {
         const d = props.detail;
         if (tab() === "kinds") return props.card.tokens ? kindRows(props.card.tokens) : [];
@@ -184,7 +188,7 @@ export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTok
                                                 <span
                                                     class={`kanban-tokens__seg kanban-tokens__seg--${seg.key}`}
                                                     style={{ "flex-grow": String(seg.total) }}
-                                                    title={`${seg.label}: ${formatTokens(seg.total)} (${seg.pct}%)`}
+                                                    {...tip(`${seg.label}: ${formatTokens(seg.total)} (${seg.pct}%)`)}
                                                 />
                                             )}
                                         </For>
@@ -199,22 +203,16 @@ export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTok
                                         </For>
                                     </div>
                                 </Show>
-                                <div class="kanban-tokens__tabs" role="tablist">
-                                    <For each={["agents", "kinds", "causes"] as const}>
-                                        {(id) => (
-                                            <button
-                                                type="button"
-                                                role="tab"
-                                                class="kanban-tokens__tab"
-                                                aria-selected={tab() === id}
-                                                onClick={() => setTab(id)}
-                                            >
-                                                {tr(`kanban.tokens.tab.${id}`)}
-                                            </button>
-                                        )}
-                                    </For>
-                                </div>
-                                <div class="kanban-tokens__rows" role="tabpanel">
+                                <Tabs<TokenTab>
+                                    class="kanban-tokens__tabs"
+                                    idPrefix={tabsId}
+                                    ariaLabel={tr("kanban.tokens.byWhat")}
+                                    density="compact"
+                                    items={TAB_IDS.map((id) => ({ id, label: tr(`kanban.tokens.tab.${id}`) }))}
+                                    value={tab()}
+                                    onChange={setTab}
+                                />
+                                <div class="kanban-tokens__rows" role="tabpanel" id={tabPanelId(tabsId)} aria-labelledby={tabId(tabsId, tab())}>
                                     <For each={rows()}>
                                         {(r) => (
                                             <div class="kanban-tokens__row">

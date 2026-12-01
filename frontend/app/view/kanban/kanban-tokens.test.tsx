@@ -150,14 +150,14 @@ describe("the stage bar, breakdowns and worth a look", () => {
 
 describe("DrawerTokens with a task's detail", () => {
     it("shows the bar, the tabs and the list, and switches the breakdown", () => {
-        const { container, getByText } = render(() => <DrawerTokens card={card(tokens())} detail={detail()} />);
+        const { container, getByRole } = render(() => <DrawerTokens card={card(tokens())} detail={detail()} />);
         expect(container.querySelectorAll(".kanban-tokens__seg").length).toBeGreaterThan(0);
         expect(container.textContent).toContain("Loap claude-opus");
         expect(container.textContent).toContain("Worth a look");
-        fireEvent.click(getByText("By cause"));
+        fireEvent.click(getByRole("tab", { name: "By cause" }));
         expect(container.textContent).toContain("a Read answer");
         expect(container.textContent).not.toContain("Loap claude-opus");
-        fireEvent.click(getByText("By kind"));
+        fireEvent.click(getByRole("tab", { name: "By kind" }));
         expect(container.textContent).toContain("cache read");
     });
 

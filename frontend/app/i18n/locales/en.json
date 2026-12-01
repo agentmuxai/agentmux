@@ -1021,6 +1021,7 @@
     "kanban.flow.olderCommit": "an older commit",
     "kanban.tokens.afterRelease": "+{{n}} after release",
     "kanban.tokens.byStage": "Tokens by stage",
+    "kanban.tokens.byWhat": "Break the tokens down by",
     "kanban.tokens.cacheHit": "cache hit {{pct}}%",
     "kanban.tokens.cacheRead": "cache read",
     "kanban.tokens.cacheWrite": "cache write",

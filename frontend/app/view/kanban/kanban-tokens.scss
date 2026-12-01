@@ -40,7 +40,7 @@
     display: flex;
     height: 8px;
     margin-top: 4px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     overflow: hidden;
     background: var(--border-color);
 }
@@ -51,12 +51,12 @@
 }
 
 .kanban-tokens__seg--backlog { background: var(--secondary-text-color); }
-.kanban-tokens__seg--research { background: var(--info-color, var(--accent-color)); }
+.kanban-tokens__seg--research { background: var(--info-color); }
 .kanban-tokens__seg--specd { background: var(--accent-color); }
-.kanban-tokens__seg--progress { background: var(--success-color, var(--accent-color)); }
-.kanban-tokens__seg--needs { background: var(--warning-color, var(--accent-color)); }
+.kanban-tokens__seg--progress { background: var(--success-color); }
+.kanban-tokens__seg--needs { background: var(--warning-color); }
 .kanban-tokens__seg--review { background: var(--accent-color); filter: brightness(0.8); }
-.kanban-tokens__seg--merged { background: var(--success-color, var(--accent-color)); filter: brightness(0.8); }
+.kanban-tokens__seg--merged { background: var(--success-color); filter: brightness(0.8); }
 .kanban-tokens__seg--released { background: var(--secondary-text-color); filter: brightness(0.8); }
 
 .kanban-tokens__legend {
@@ -74,24 +74,7 @@
 }
 
 .kanban-tokens__tabs {
-    display: flex;
-    gap: 4px;
     margin-top: 6px;
-}
-
-.kanban-tokens__tab {
-    padding: 2px 8px;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--secondary-text-color);
-    font-size: var(--text-sm);
-    cursor: pointer;
-
-    &[aria-selected="true"] {
-        color: var(--main-text-color);
-        border-color: var(--accent-color);
-    }
 }
 
 .kanban-tokens__rows {
