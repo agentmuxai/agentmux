@@ -109,6 +109,15 @@ impl PreflightAnswer {
     }
 }
 
+/// The paid model route an agent runs on at the source, as the signed offer names it: the destination shows the person what
+/// it would bill and keeps the route only when the archive names exactly this one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteRef {
+    pub harness: String,
+    pub route: String,
+    pub model: String,
+}
+
 /// What an offer says, signed by the source install.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OfferSummary {
@@ -136,6 +145,9 @@ pub struct OfferSummary {
     pub issued_at_ms: i64,
     /// The move's content key, sealed to the destination's box key.
     pub sealed_key: String,
+    /// The paid model route the agent runs on, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<RouteRef>,
 }
 
 /// An [`OfferSummary`] as it travels: the exact text that was signed, and its signature.
