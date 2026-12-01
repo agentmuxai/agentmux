@@ -66,7 +66,6 @@
 #                                                a symlink into Helpers/AgentMux Server.app
 #       tools/bin/agentmux-{mcp,bashwrap}     ← agents' PATH; symlinks into Helpers/
 #       frontend/                             ← bundled UI (resolve_frontend_base_url)
-#       *.dylib + vk_swiftshader_icd.json     ← GL libs (Chromium DIR_MODULE = exe dir)
 #     Helpers/
 #       AgentMux Server.app, AgentMux MCP.app, AgentMux Shell Wrapper.app
 #                                             ← srv, mcp, bashwrap: real files, so
@@ -387,15 +386,18 @@ fi
 cp -R dist/schema "$APP/Contents/Resources/schema"
 ln -s "../Resources/schema" "$APP/Contents/MacOS/schema"
 
-# GL libs next to the host exe (Chromium DIR_MODULE = exe dir). These are
-# Mach-O dylibs, so codesign signs them as nested code — fine under MacOS/.
-# NOTE: vk_swiftshader_icd.json (the SwiftShader Vulkan ICD manifest) is
-# intentionally NOT copied: it's a non-code JSON file, which codesign refuses
-# to seal under Contents/MacOS/, and it's only the software-Vulkan fallback —
-# not needed with hardware GL (libGLESv2/libEGL). If a future build must ship
-# it, place it in Resources/ with a library_path that points back at MacOS/.
+# GL libs (libvk_swiftshader, libvulkan, libcef_sandbox): the CEF framework carries its own copies in
+# Versions/A/Libraries, and that is where Chromium loads them from, with hardware GL and with the software fallback
+# alike (measured on a packaged build: lsof on the GPU process names only the framework's copy, and the same run with
+# the copies next to the host exe and in the two GL helpers removed starts the GPU process, the renderers and a second
+# pane, with Metal and with --disable-gpu). Copies in Contents/MacOS and in the helper apps were never loaded and cost
+# about 48 MB. Every lib dist/cef holds must be in the framework, or this build fails: a lib that is only in dist/cef
+# would otherwise be dropped without a word.
 shopt -s nullglob
-for f in dist/cef/*.dylib; do cp "$f" "$APP/Contents/MacOS/"; done
+for f in dist/cef/*.dylib; do
+    [ -f "dist/Frameworks/Chromium Embedded Framework.framework/Versions/A/Libraries/$(basename "$f")" ] \
+        || { echo "ERROR: $(basename "$f") is in dist/cef but not in the CEF framework's Libraries; the app would lose it" >&2; exit 1; }
+done
 shopt -u nullglob
 
 # CEF framework — ditto preserves the Versions/Current symlink chain the loader follows.
@@ -433,13 +435,6 @@ for i in "${!HELPER_NAMES[@]}"; do
     ha="$APP/Contents/Frameworks/${hn}.app"
     mkdir -p "$ha/Contents/MacOS"
     cp dist/cef/agentmux-cef "$ha/Contents/MacOS/${hn}"
-    # GL libs next to generic + GPU helpers only — the GPU subprocess resolves
-    # them via its DIR_MODULE; the generic helper needs them as a fallback.
-    # Renderer/Plugin/Alloy never touch GL.
-    case "$hn" in
-        "AgentMux Helper"|"AgentMux Helper (GPU)")
-            for f in dist/cef/*.dylib; do cp "$f" "$ha/Contents/MacOS/"; done ;;
-    esac
     cat > "$ha/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -587,10 +582,8 @@ echo "==> Stripping symbols (lean build)"
 strip -S -x "$FW/Versions/A/Chromium Embedded Framework" 2>/dev/null || true
 shopt -s nullglob
 for dy in "$FW/Versions/A/Libraries/"*.dylib \
-          "$APP/Contents/MacOS/"*.dylib \
           "$APP/Contents/MacOS/agentmux-cef" \
           "$APP/Contents/MacOS/agentmux-launcher" \
-          "$APP/Contents/Frameworks/"*Helper*.app/Contents/MacOS/*.dylib \
           "$APP/Contents/Frameworks/"*Helper*.app/Contents/MacOS/"AgentMux Helper"*; do
     strip -S -x "$dy" 2>/dev/null || true
 done
