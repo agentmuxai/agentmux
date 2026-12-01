@@ -29,8 +29,15 @@ const PANES: ViewTab = {
     tooltip: "Each window, tab and pane, and what it costs",
 };
 
+const TOKENS: ViewTab = {
+    id: "tokens",
+    label: "Tokens",
+    icon: "coins",
+    tooltip: "Where the tokens went, by task",
+};
+
 export function towerViewTabs(m: TowerViewModel): ViewTab[] {
     if (!m.hasTasks()) return [{ ...PROCESSES, tooltip: "Every process on that machine" }];
     // Memory and Panes are this computer's AgentMux only (SPEC_TOWER_PANES_VIEW_2026_10_21.md §6.4).
-    return m.remote() ? [AGENTS, PROCESSES] : [MEMORY, AGENTS, PROCESSES, PANES];
+    return m.remote() ? [AGENTS, PROCESSES] : [MEMORY, AGENTS, PROCESSES, PANES, TOKENS];
 }
