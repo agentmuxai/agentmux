@@ -1,0 +1,54 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// "Being viewed by" (BeingViewedStrip.tsx): a row of its own under the pane's header, above the top band, while a
+// paired device watches this agent. Driving adds a first line in the warning colour that says what it lets the
+// device do here.
+.agent-view {
+    .agent-being-viewed {
+        // In `.agent-view`, like the top band: the chrome's zoom applies as it is.
+        zoom: var(--zoomfactor);
+        flex: 0 0 auto;
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--text-sm);
+        background: color-mix(in srgb, var(--accent-color) 10%, var(--main-bg-color));
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .agent-being-viewed--driving {
+        background: color-mix(in srgb, var(--warning-color) 12%, var(--main-bg-color));
+    }
+
+    .agent-being-viewed-drive {
+        color: var(--warning-text-color);
+        padding-bottom: var(--space-0-5);
+    }
+
+    .agent-being-viewed-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--space-1) var(--space-2);
+        min-width: 0;
+        color: var(--secondary-text-color);
+    }
+
+    .agent-being-viewed-who {
+        color: var(--main-text-color);
+        font-weight: 600;
+        overflow-wrap: anywhere;
+
+        // "Studio Mac, Pixel 9": names of several words need a mark between them.
+        &:not(:last-child)::after {
+            content: ",";
+            font-weight: normal;
+            color: var(--secondary-text-color);
+        }
+    }
+
+    .agent-being-viewed-driving {
+        margin-left: var(--space-1);
+        font-weight: normal;
+        color: var(--warning-text-color);
+    }
+}
