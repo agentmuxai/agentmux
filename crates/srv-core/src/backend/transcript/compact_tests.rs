@@ -464,6 +464,27 @@ fn an_error_event_and_a_cut_off_reply_with_an_unknown_event_are_kept() {
 }
 
 #[test]
+fn a_reply_cut_off_after_citations_is_kept_and_an_interrupted_line_cannot_stand_for_it() {
+    let cited = |with_citation: bool| {
+        let mut v = vec![start("m1"), block_start(0, json!({ "type": "text", "text": "" })), text_delta(0, "see")];
+        if with_citation {
+            v.push(delta(0, json!({ "type": "citations_delta", "citation": { "url": "u" } })));
+        }
+        v.push(result());
+        v
+    };
+    // Cut off with a citation: no complete line can carry it, and an interrupted line would drop it, so the fragments stay.
+    let with = cited(true);
+    let (new, plan) = check(&with, WindowEnd::Final);
+    assert_eq!(new, with);
+    assert_eq!(plan.stats.unproven_by_cause.get("cut_off_block_with_citations"), Some(&4));
+    // The same reply without the citation is rebuilt as an interrupted line, and the checker refuses that line for the cited one.
+    let (rebuilt, _) = check(&cited(false), WindowEnd::Final);
+    assert!(rebuilt.iter().any(|l| l.contains("\"interrupted\":true")), "{rebuilt:?}");
+    assert!(verify(&with, &rebuilt).is_err(), "the checker must fail when an interrupted line stands in for a cited block");
+}
+
+#[test]
 fn the_fragments_kept_as_unproven_are_counted_by_why() {
     // A message of another role, and a reply with a delta of a kind this module cannot reassemble.
     let other_role = ev(Value::Null, json!({ "type": "message_start", "message": { "id": "u", "role": "user", "content": [] } }));
