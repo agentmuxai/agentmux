@@ -104,7 +104,7 @@ pub const READ_ONLY: &[&str] = &[
     "history.usage", "identity.account.availability", "identity.account.usage",
     "identity.self.accounts", "install.check", "jobs.dryrun", "jobs.get", "jobs.list", "jobs.reporters.list", "jobs.runs",
     "jekt.held.summary", "jobs.templates.catalog", "jobs.templates.get", "jobs.templates.list", "jobs.templates.update_diff",
-    "kanban.list", "kanban.task", "layout.otherBuilds", "layout.preview", "listagenthistory", "listagentidentities",
+    "kanban.list", "kanban.task", "kanban.tokens", "layout.otherBuilds", "layout.preview", "listagenthistory", "listagentidentities",
     "listagentinstances", "listagents", "listagentskills", "listallagentidentities", "listbackgroundtasks",
     "listdroneapprovals", "listdroneruns", "listdrones", "listeditordir", "listidentityaccounts", "listmemories", "listnamedagents",
     "listrecentsessions", "mcp.catalog.list", "mcp.catalog.list_for_agent", "mcp.get", "mcp.list",

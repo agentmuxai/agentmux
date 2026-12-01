@@ -889,6 +889,12 @@
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanTaskDetail"
         },
         {
+            "command": "kanban.tokens",
+            "method": "KanbanTokensCommand",
+            "dataType": "{ board?: string; range: \"7d\" | \"30d\" | \"all\" }",
+            "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanTokensRollup"
+        },
+        {
             "command": "linkagentidentity",
             "method": "LinkAgentIdentityCommand"
         },

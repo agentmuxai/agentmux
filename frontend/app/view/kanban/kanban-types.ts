@@ -377,6 +377,34 @@ export interface KanbanTaskDetail {
     tokens_detail?: KanbanTokensDetail;
 }
 
+/** A set of task totals as a median and a 90th percentile (`kanban.tokens`). */
+export interface KanbanTokensSpread {
+    tasks: number;
+    median: number;
+    p90: number;
+}
+
+/** `kanban.tokens`: what a board's tasks spent in a range, all counts (the spec's section 5.3). */
+export interface KanbanTokensRollup {
+    /** The board's slug, or `all`. */
+    board: string;
+    range: "7d" | "30d" | "all";
+    /** The tasks whose pull request merged: a task's several pull requests count once. */
+    merged: KanbanTokensSpread;
+    /** The task kinds with a merged task, largest median first. */
+    by_kind: Array<KanbanTokensSpread & { kind: string }>;
+    /** Tokens by source stage over the tasks in range, largest first; the spend after release is not in it. */
+    stages: Array<{ name: string; total: number }>;
+    /** Null when there was no input. */
+    cache_hit: number | null;
+    /** Tasks in range with no counted spend. */
+    not_counted: number;
+    /** Closed without merging, listed apart: not in `merged`. */
+    apart: { cancelled: { tasks: number; total: number }; failed: { tasks: number; total: number } };
+    /** The five heaviest tasks; `ref` as the board names it (`#12`, `work#12`). */
+    top: Array<{ ref: string; title: string; total: number }>;
+}
+
 /** `kanban.act`'s request: one of the operator's moves. */
 export interface KanbanActRequest {
     action:

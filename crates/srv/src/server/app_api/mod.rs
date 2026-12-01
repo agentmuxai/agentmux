@@ -182,6 +182,7 @@ mod history_usage;
 mod shells;
 pub(crate) mod kanban;
 mod kanban_tokens;
+mod kanban_rollup;
 mod jobs;
 mod jobs_edit;
 pub(crate) mod connectivity;

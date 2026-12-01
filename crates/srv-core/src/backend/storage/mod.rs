@@ -87,6 +87,7 @@ pub mod work_media;
 pub mod work_card_prs;
 pub mod work_spend;
 pub mod work_tokens;
+pub mod work_rollup;
 pub mod work_waste;
 pub mod work_pr_match;
 pub mod work_prs;
