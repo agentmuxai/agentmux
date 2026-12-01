@@ -39,10 +39,27 @@ fn every_registered_write_route_is_decided_and_every_decided_route_is_registered
             assert!(decided.insert(route.to_string()), "{route} is in more than one list (seen again in {name})");
         }
     }
+    for route in crate::server::route_table::declared().filter(|d| d.policy.is_some()) {
+        let route = format!("{} {}", route.method, route.path);
+        assert!(decided.insert(route.clone()), "{route} is declared with its policy and is in a list too");
+    }
     let undecided: Vec<_> = registered.difference(&decided).collect();
     let stale: Vec<_> = decided.difference(&registered).collect();
     assert!(undecided.is_empty(), "routes in no list of server/http_action_routes.rs (decide whether they change anything): {undecided:?}");
     assert!(stale.is_empty(), "listed routes that routes.rs no longer registers: {stale:?}");
+}
+
+/// A declared route is one line: its path and method appear once, a read carries no policy, and
+/// a write carries one (the macro refuses a write without one; this reads the table it made).
+#[test]
+fn a_declared_route_is_declared_once_and_a_write_has_its_policy() {
+    let mut seen = BTreeSet::new();
+    for route in crate::server::route_table::declared() {
+        assert!(seen.insert((route.method, route.path)), "{} {} is declared twice", route.method, route.path);
+        assert_eq!(route.policy.is_some(), route.method != "GET", "{} {}", route.method, route.path);
+        assert_eq!(crate::server::http_action_routes::policy(&format!("{} {}", route.method, route.path)), route.policy);
+    }
+    assert!(seen.len() >= 15, "the declared groups were not found");
 }
 
 const POLICY_SNAPSHOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/server/tests/http_action_policy.snapshot.txt");
