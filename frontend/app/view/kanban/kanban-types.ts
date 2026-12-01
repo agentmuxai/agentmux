@@ -399,6 +399,8 @@ export interface KanbanTokensRollup {
     cache_hit: number | null;
     /** Tasks in range with no counted spend. */
     not_counted: number;
+    /** Present (true) when the board held more tasks than one roll-up reads: the oldest were left out. */
+    partial?: boolean;
     /** Closed without merging, listed apart: not in `merged`. */
     apart: { cancelled: { tasks: number; total: number }; failed: { tasks: number; total: number } };
     /** The five heaviest tasks; `ref` as the board names it (`#12`, `work#12`). */

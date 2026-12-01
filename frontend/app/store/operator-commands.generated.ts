@@ -286,6 +286,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "jobs.templates.update_diff",
     "kanban.act",
     "kanban.task",
+    "kanban.tokens",
     "layout.applyIntent",
     "layout.open",
     "layout.otherBuilds",

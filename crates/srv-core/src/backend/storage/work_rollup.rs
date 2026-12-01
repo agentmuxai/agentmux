@@ -75,6 +75,9 @@ pub struct Rollup {
     pub cache_hit: Option<f64>,
     /// Tasks in range with no counted spend: not a zero cost, a task srv has seen nothing of.
     pub not_counted: u64,
+    /// More tasks than one roll-up reads: the oldest were left out, so the figures are of the newest.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
     pub apart: Apart,
     pub top: Vec<TopTask>,
 }
@@ -144,7 +147,9 @@ impl Store {
         }
         drop(conn);
         let in_range = |t: &&BoardTask| since_ms.is_none_or(|since| anchor(t, closed_at.get(&t.item.id).copied(), last_spend.get(&t.item.id).copied()) >= since);
-        Ok(build(tasks.iter().filter(in_range).collect(), &per_stage))
+        let mut out = build(tasks.iter().filter(in_range).collect(), &per_stage);
+        out.partial = tasks.len() >= MAX_TASKS;
+        Ok(out)
     }
 }
 
@@ -158,8 +163,10 @@ fn build(tasks: Vec<&BoardTask>, per_stage: &HashMap<String, Vec<(String, u64)>>
     let mut heavy: Vec<(u64, &BoardTask)> = Vec::new();
     for t in tasks {
         let tokens = t.card.tokens.clone().unwrap_or_default();
+        // A task srv counted nothing for is named, never taken for a zero: it is in none of the spreads.
         if tokens.calls == 0 {
             out.not_counted += 1;
+            continue;
         }
         (fresh, read, write) = (fresh + tokens.fresh_input, read + tokens.cache_read, write + tokens.cache_write);
         for (stage, total) in per_stage.get(&t.item.id).into_iter().flatten().filter(|(s, _)| s != AFTER_RELEASE) {

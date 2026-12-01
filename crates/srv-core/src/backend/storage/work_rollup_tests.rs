@@ -85,6 +85,9 @@ fn the_roll_up_splits_merged_tasks_by_kind_and_lists_the_rest_apart() {
     task(&s, "f1", "build", "failed");
     spend(&s, "f1", "needs", 100, day(1));
     task(&s, "n1", "build", "open");
+    // Merged before the ledger counted anything: named as not counted, never a zero in the medians.
+    task(&s, "z1", "build", "done");
+    merged(&s, "z1", day(2));
     task(&s, "o1", "build", "claimed");
     spend(&s, "o1", "progress", 700, day(1));
 
@@ -93,7 +96,8 @@ fn the_roll_up_splits_merged_tasks_by_kind_and_lists_the_rest_apart() {
     let kinds: Vec<(&str, u64, u64)> = r.by_kind.iter().map(|k| (k.kind.as_str(), k.spread.tasks, k.spread.median)).collect();
     assert_eq!(kinds, [("build", 2, 2000), ("untyped", 1, 500), ("fix", 1, 200)], "largest median first, no kind without a merged task");
     assert_eq!(r.apart, Apart { cancelled: EndedTotal { tasks: 1, total: 400 }, failed: EndedTotal { tasks: 1, total: 100 } });
-    assert_eq!(r.not_counted, 1, "the open task with no spend is counted as not counted, not as zero");
+    assert_eq!(r.not_counted, 2, "a task with no spend is counted as not counted, not as zero, merged or not");
+    assert!(!r.partial);
     let stages: Vec<(&str, u64)> = r.stages.iter().map(|s| (s.name.as_str(), s.total)).collect();
     assert_eq!(stages, [("progress", 5600), ("review", 200), ("needs", 100)], "stages summed over the tasks in range");
     let top: Vec<(&str, u64)> = r.top.iter().map(|t| (t.title.as_str(), t.total)).collect();
