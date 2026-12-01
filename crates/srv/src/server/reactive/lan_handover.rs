@@ -105,10 +105,16 @@ pub(crate) async fn allows(state: &AppState, agent: &str, bound: &str, certifyin
     if !found {
         return false;
     }
-    if instance_trust(state, bound).await.is_err() {
-        // A source that is revoked says nothing any more: what it said is dropped, not kept for the rest of its days.
-        kept().retain(|a| a.source_install != bound);
-        return false;
+    match instance_trust(state, bound).await {
+        Ok(_) => {}
+        Err(why) if why == super::lan_continuity::REVOKED => {
+            // A source that is revoked says nothing any more: what it said is dropped, not kept for the rest of its days.
+            kept().retain(|a| a.source_install != bound);
+            return false;
+        }
+        // The directory could not be asked, or this machine is signed out: nothing is known against the source, so what it said
+        // is kept for when the answer comes, and is not used meanwhile.
+        Err(_) => return false,
     }
     true
 }

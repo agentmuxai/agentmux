@@ -871,6 +871,32 @@ async fn a_statement_from_a_source_revoked_since_is_not_used_and_is_dropped() {
 }
 
 #[tokio::test]
+async fn a_source_that_cannot_be_checked_for_now_keeps_its_statement_for_when_it_can() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    trust_as(&state, &receiver, &src, "someone");
+    let (old, _) = generate_lan_keypair([16u8; 32]);
+    let (new, _) = generate_lan_keypair([17u8; 32]);
+    pin(&state, "unreachable-worker", &old);
+    bind(&state, "unreachable-worker", &old, &src);
+    let t = now() + 5;
+    let said = statement(&src, &dst, "unreachable-worker", &old, &new, t);
+    let installed = src.instance_ensure("starpower").unwrap();
+    crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
+    let dest = dst.instance_ensure("starpower").unwrap();
+    let key = BASE64.encode(new);
+    // The source is no longer pinned here and this computer is not signed in to ask the directory: it cannot be checked, which is
+    // not the same as revoked.
+    assert!(receiver.agent_instance_pin_forget("someone", "stable").unwrap());
+    assert!(!crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
+    // So the statement is still there once the source can be checked again.
+    receiver.agent_instance_pin_get_or_set("someone", "stable", &installed.instance_id, &installed.host_hint, now()).unwrap();
+    assert!(crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
+}
+
+#[tokio::test]
 async fn without_the_sources_statement_or_for_another_key_or_install_the_destination_does_not_move_the_pin() {
     let state = test_state();
     let (_a, receiver) = host("receiver");
