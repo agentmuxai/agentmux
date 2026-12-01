@@ -313,6 +313,7 @@ mod registration_flags;
 pub(crate) mod former_slug;
 mod lan_v2;
 pub(crate) mod lan_continuity;
+pub(crate) mod lan_handover;
 pub(crate) mod lan_refusals;
 pub(super) mod replay;
 mod register;

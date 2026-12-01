@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 const PREFLIGHT_DOMAIN: &str = "amx-agent-move-preflight-v1";
 const OFFER_DOMAIN: &str = "amx-agent-move-offer-v1";
-const FIELD_SEP: char = '\u{1}';
+pub(super) const FIELD_SEP: char = '\u{1}';
 const STD: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
 
 /// Why a statement was not accepted.
@@ -51,18 +51,18 @@ impl std::fmt::Display for SignedError {
 
 impl std::error::Error for SignedError {}
 
-fn sign(seed: &[u8; 32], domain: &str, material: &str) -> String {
+pub(super) fn sign(seed: &[u8; 32], domain: &str, material: &str) -> String {
     let key = SigningKey::from_bytes(seed);
     STD.encode(key.sign(format!("{domain}{FIELD_SEP}{material}").as_bytes()).to_bytes())
 }
 
-fn verify(public: &[u8; 32], domain: &str, material: &str, sig_b64: &str) -> Result<(), SignedError> {
+pub(super) fn verify(public: &[u8; 32], domain: &str, material: &str, sig_b64: &str) -> Result<(), SignedError> {
     let key = VerifyingKey::from_bytes(public).map_err(|_| SignedError::BadSignature)?;
     let bytes: [u8; 64] = STD.decode(sig_b64).ok().and_then(|b| b.try_into().ok()).ok_or(SignedError::BadSignature)?;
     key.verify(format!("{domain}{FIELD_SEP}{material}").as_bytes(), &Signature::from_bytes(&bytes)).map_err(|_| SignedError::BadSignature)
 }
 
-fn clean(field: &str) -> bool {
+pub(super) fn clean(field: &str) -> bool {
     !field.is_empty() && !field.contains(FIELD_SEP)
 }
 
