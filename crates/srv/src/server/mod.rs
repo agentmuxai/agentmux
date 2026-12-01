@@ -255,6 +255,9 @@ pub(crate) mod tests;
 #[path = "tests/sender_claims_tests.rs"]
 mod sender_claims_tests;
 #[cfg(test)]
+#[path = "tests/api_error_status_tests.rs"]
+mod api_error_status_tests;
+#[cfg(test)]
 #[path = "tests/agent_status_tests.rs"]
 mod agent_status_tests;
 #[cfg(test)]
