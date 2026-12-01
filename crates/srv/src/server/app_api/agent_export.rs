@@ -139,7 +139,7 @@ pub(super) async fn run_as(state: &AppState, actor: &Actor, req: ExportRequest) 
     // The mark goes on before the agent is stopped and the file is built, so no start or message can bring it back to life in between.
     let _one_at_a_time = if req.hand_over { Some(claim_hand_over(&target)?) } else { None };
     let prior = if req.hand_over { Some(raise_fence(state, actor, &target).await?) } else { None };
-    let written = write_archive(state, &target, &caller_def, req.to.as_deref(), (memory, history, scrub_shape)).await;
+    let written = write_archive(state, &target, writer, req.to.as_deref(), (memory, history, scrub_shape)).await;
     let (file, report, bytes) = match written {
         Ok(w) => w,
         Err(r) => {

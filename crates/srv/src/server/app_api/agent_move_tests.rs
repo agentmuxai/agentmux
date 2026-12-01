@@ -196,3 +196,11 @@ async fn a_person_brings_back_an_agent_it_does_not_lead_and_an_agent_that_is_not
     let back = crate::server::app_api::agent_handover::bring_back(&state, &person, &req).ok().unwrap();
     assert_eq!(back["brought_back"], true);
 }
+
+#[test]
+fn the_archive_is_written_under_the_folder_of_the_agent_the_guard_checked() {
+    // For a person the leader only signs: the runtime guard and the folder the file is written to are the moved agent's.
+    let src = include_str!("agent_export.rs");
+    assert!(src.contains("let writer = if actor.is_person() { &target } else { &caller_def };"));
+    assert!(src.contains("write_archive(state, &target, writer,"), "the folder and the guard are the same agent's");
+}
