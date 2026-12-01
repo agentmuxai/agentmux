@@ -15,7 +15,8 @@
 //!   block and pose as an instruction;
 //! - the prompt never exceeds the input cap, its block lines included: the index is read first, then files newest first, then the most recent
 //!   session text, and what did not fit is named in `caps_hit` (the entry shows it) instead of cut silently;
-//! - the worst-case spend of the call is known before it is made (`worst_case_micro_usd`).
+//! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
+//!   count of real tokens, not a guess that a pass then overruns.
 
 use super::dream_proposal::{label, MemoryFile, Source};
 
@@ -38,7 +39,7 @@ pub struct Caps {
 
 impl Default for Caps {
     fn default() -> Self {
-        Self { max_input_tokens: 60_000, max_output_tokens: 12_000, session_share_pct: 33, max_ops: 24 }
+        Self { max_input_tokens: 120_000, max_output_tokens: 12_000, session_share_pct: 33, max_ops: 24 }
     }
 }
 
@@ -81,16 +82,14 @@ pub enum Refused {
     HeadTooLarge,
 }
 
-/// The estimate of a text's tokens: four bytes each, rounded up.
-pub fn tokens(text: &str) -> u64 {
-    (text.len() as u64).div_ceil(4)
-}
+/// The bytes one token takes, in tenths. Measured on a real memory of 224,508 bytes of notes: the provider counted
+/// 100,747 tokens for the whole prompt, 2.2 bytes each. Prose runs nearer 4.4, so a session's text is counted at up to
+/// twice its size, which keeps a cap safe.
+pub const BYTES_PER_TOKEN_TENTHS: u64 = 22;
 
-/// The most the call can cost, in millionths of a dollar, given its prices per million tokens in the same unit
-/// (so $1 is `1_000_000`). The input is counted in full and the output at its cap.
-pub fn worst_case_micro_usd(input_tokens: u64, caps: &Caps, in_price_per_m: u64, out_price_per_m: u64) -> u64 {
-    // price per million tokens times tokens, divided by a million: the price is already in millionths of a dollar.
-    (input_tokens * in_price_per_m).div_ceil(1_000_000) + (caps.max_output_tokens * out_price_per_m).div_ceil(1_000_000)
+/// The estimate of a text's tokens at the measured rate, rounded up.
+pub fn tokens(text: &str) -> u64 {
+    (text.len() as u64 * 10).div_ceil(BYTES_PER_TOKEN_TENTHS)
 }
 
 /// A block marker found in none of the carried text.
@@ -198,7 +197,8 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
             kept.push(Source { label: s.label, name: s.name.clone(), text: text.to_string() });
         } else {
             // The newest end of the text, from a character boundary.
-            let from = text.len() - ((left - wrapper) * 4) as usize;
+            let fits = ((left - wrapper) * BYTES_PER_TOKEN_TENTHS / 10) as usize;
+            let from = text.len().saturating_sub(fits);
             let from = (from..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
             let cut = text[from..].trim_start().to_string();
             used += tokens(&cut) + wrapper;

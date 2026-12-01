@@ -1201,10 +1201,10 @@
           "description": "The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it reads.",
           "x-section": "Agents"
         },
-        "dreams:maxcostusd": {
-          "type": "number",
-          "default": 0.6,
-          "description": "The most one Dreams pass may cost, in dollars at the model's list price, checked before the call from the size of the prompt. A pass that would cost more is held, with the reason on its entry.",
+        "dreams:maxtokens": {
+          "type": "integer",
+          "default": 120000,
+          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
           "x-section": "Agents"
         },
         "history:sessionfilesweep": {

@@ -600,10 +600,10 @@
     // reads.
     // "dreams:model": "claude-sonnet-5-5",
 
-    // The most one Dreams pass may cost, in dollars at the model's list price, checked before
-    // the call from the size of the prompt. A pass that would cost more is held, with the
-    // reason on its entry.
-    // "dreams:maxcostusd": 0.6,
+    // The most tokens one Dreams pass reads. The prompt is counted at the measured rate of
+    // memory text; notes that do not fit are left out of the pass, and its entry in the Memory
+    // pane says which.
+    // "dreams:maxtokens": 120000,
 
     // Remove the files of an agent's ended Claude sessions (it moved to another session, or its
     // newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps

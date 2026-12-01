@@ -6,8 +6,8 @@
 //! run now and runs one pass over the agent's memory files, and `start_loop` calls it once a minute.
 //!
 //! Dreams are **off until the person turns them on** (`dreams:enabled` in settings, default off): while off every queued
-//! dream waits and nothing is sent to a model. The model (`dreams:model`) and the most one pass may cost
-//! (`dreams:maxcostusd`) are settings too. The account is the dreamed agent's own (`dream_model`).
+//! dream waits and nothing is sent to a model. The model (`dreams:model`) and the most tokens one pass reads
+//! (`dreams:maxtokens`) are settings too. The account is the dreamed agent's own (`dream_model`).
 //!
 //! Not here yet: the triggers that queue a dream by themselves (a compaction, idle, the nightly sweep), the session text
 //! a pass reads (`sessions` is empty: a pass reads the memory files only), and Global Memory.
@@ -27,19 +27,20 @@ use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dre
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
 pub(crate) const SETTING_MODEL: &str = "dreams:model";
-pub(crate) const SETTING_MAX_COST_USD: &str = "dreams:maxcostusd";
+pub(crate) const SETTING_MAX_TOKENS: &str = "dreams:maxtokens";
 
 /// What the person set for Dreams.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Settings {
     pub enabled: bool,
     pub model: String,
-    pub max_cost_micro_usd: u64,
+    /// The most tokens a pass reads, counted at the measured rate: the notes that do not fit are left out and the entry says so.
+    pub max_tokens: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { enabled: false, model: DEFAULT_MODEL.to_string(), max_cost_micro_usd: 600_000 }
+        Self { enabled: false, model: DEFAULT_MODEL.to_string(), max_tokens: Caps::default().max_input_tokens }
     }
 }
 
@@ -48,27 +49,12 @@ pub(crate) fn settings_from_extra(extra: &std::collections::HashMap<String, serd
     Settings {
         enabled: extra.get(SETTING_ENABLED).and_then(|v| v.as_bool()).unwrap_or(d.enabled),
         model: extra.get(SETTING_MODEL).and_then(|v| v.as_str()).filter(|m| !m.trim().is_empty()).map(str::to_string).unwrap_or(d.model),
-        max_cost_micro_usd: extra
-            .get(SETTING_MAX_COST_USD)
-            .and_then(|v| v.as_f64())
-            .filter(|c| *c > 0.0)
-            .map(|c| (c * 1_000_000.0) as u64)
-            .unwrap_or(d.max_cost_micro_usd),
+        max_tokens: extra.get(SETTING_MAX_TOKENS).and_then(|v| v.as_u64()).filter(|n| *n >= 1_000).unwrap_or(d.max_tokens),
     }
 }
 
 fn settings(state: &AppState) -> Settings {
     settings_from_extra(&state.config_watcher.get_settings().extra)
-}
-
-/// What a model costs per million tokens in, as the call is billed (a cache write is twice the input price), and out,
-/// in millionths of a dollar: the worst case a pass is held against. A model not listed is priced as the dearest.
-fn prices(model: &str) -> (u64, u64) {
-    if model.contains("haiku") {
-        (1_000_000, 2_500_000)
-    } else {
-        (4_000_000, 10_000_000)
-    }
 }
 
 /// Queue a dream of an agent's personal memory. One at a time per agent: an agent that has a dream queued or running
@@ -164,22 +150,42 @@ where
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
     let config_dir = Some(crate::backend::memory::native_files::agent_claude_config_dir(&state.mstore, &dream.agent_id)).filter(|d| !d.is_empty());
-    let (in_price, out_price) = prices(&settings.model);
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
         files,
         sessions: &[],
         protected: &[],
-        caps: Caps::default(),
+        caps: Caps { max_input_tokens: settings.max_tokens, ..Caps::default() },
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
-        spend_cap_micro_usd: settings.max_cost_micro_usd,
-        in_price_per_m: in_price,
-        out_price_per_m: out_price,
     };
     let route = Call { model: settings.model.clone(), config_dir };
     let end = run(&state.id_store, &pass, now_ms, move |prompt| call(route, prompt)).await?;
     Ok(Some((dream.id.clone(), end)))
+}
+
+/// How long a pass may be `running` before it is taken for dead: the gate and the call each have the call limit, and a
+/// minute is left for reading the notes and writing the record.
+const STALE_AFTER_MS: i64 = 2 * dream_model::CALL_TIMEOUT.as_millis() as i64 + 60_000;
+
+/// End the dreams left `running` by a srv that quit, or by a loop that died, mid-pass: nothing else moves them, and a
+/// `running` dream blocks every later pass and its agent's next dream. A dream running for `older_than_ms` or more is
+/// moved to `failed`; `0` at startup takes them all, since no pass of this srv has begun. Returns how many it ended.
+pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i64) -> usize {
+    let Ok(all) = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200) else { return 0 };
+    let mut ended = 0;
+    for d in all.iter().filter(|d| d.state == dstate::RUNNING) {
+        let since = d.started_at_ms.unwrap_or(d.created_at_ms);
+        if now_ms.saturating_sub(since) < older_than_ms {
+            continue;
+        }
+        match state.id_store.dream_move(&d.id, dstate::RUNNING, dstate::FAILED, "interrupted: the pass did not end (srv quit or the pass stopped)", "", now_ms) {
+            Ok(true) => ended += 1,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(dream = %d.id, "dream.sweep: {e}"),
+        }
+    }
+    ended
 }
 
 /// The real call: the CLI of the provider, on the agent's account.
@@ -195,6 +201,11 @@ pub(crate) async fn tick(state: &AppState) {
     let settings = settings(state);
     if !settings.enabled {
         return;
+    }
+    let now = agentmux_common::time::now_ms();
+    let ended = sweep_interrupted(state, now, STALE_AFTER_MS);
+    if ended > 0 {
+        tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
     match run_next(state, &settings, agentmux_common::time::now_ms(), call_cli).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
@@ -213,6 +224,11 @@ pub(crate) fn start_loop(state: &AppState) {
     }
     let state = state.clone();
     runtime.spawn(async move {
+        // A pass left `running` by the srv that quit before this one is over: nothing of this srv has begun.
+        let ended = sweep_interrupted(&state, agentmux_common::time::now_ms(), 0);
+        if ended > 0 {
+            tracing::warn!(ended, "dream pass: ended passes interrupted by the last srv");
+        }
         let mut every = tokio::time::interval(std::time::Duration::from_secs(60));
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

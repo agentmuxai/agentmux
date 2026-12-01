@@ -1013,8 +1013,9 @@ pub const COMMAND_NATIVE_MEMORY_RELEASE: &str = "agent:memory:release";
 /// The Dreams record, read by the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Window only.
 pub const COMMAND_DREAMS_LIST: &str = "agent:memory:dreams_list";
 pub const COMMAND_DREAM_GET: &str = "agent:memory:dream_get";
-/// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
+/// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
+/// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";
 pub const COMMAND_DREAM_REVERT: &str = "agent:memory:dream_revert";

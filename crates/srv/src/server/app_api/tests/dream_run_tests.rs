@@ -58,15 +58,15 @@ fn must_not_be_called(_: Call, _: String) -> std::future::Ready<Result<ModelAnsw
 #[test]
 fn dreams_are_off_with_the_default_model_until_the_person_sets_them() {
     let d = settings_from_extra(&Default::default());
-    assert_eq!((d.enabled, d.model.as_str(), d.max_cost_micro_usd), (false, DEFAULT_MODEL, 600_000));
-    let extra = [(SETTING_ENABLED, json!(true)), (SETTING_MODEL, json!("claude-haiku-5-5")), (SETTING_MAX_COST_USD, json!(0.1))]
+    assert_eq!((d.enabled, d.model.as_str(), d.max_tokens), (false, DEFAULT_MODEL, 120_000));
+    let extra = [(SETTING_ENABLED, json!(true)), (SETTING_MODEL, json!("claude-haiku-5-5")), (SETTING_MAX_TOKENS, json!(40_000))]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect();
     let s = settings_from_extra(&extra);
-    assert_eq!((s.enabled, s.model.as_str(), s.max_cost_micro_usd), (true, "claude-haiku-5-5", 100_000));
-    let blank = [(SETTING_MODEL.to_string(), json!(" ")), (SETTING_MAX_COST_USD.to_string(), json!(0))].into_iter().collect();
-    assert_eq!(settings_from_extra(&blank), Settings::default(), "a blank model or a cost of nothing is not a setting");
+    assert_eq!((s.enabled, s.model.as_str(), s.max_tokens), (true, "claude-haiku-5-5", 40_000));
+    let blank = [(SETTING_MODEL.to_string(), json!(" ")), (SETTING_MAX_TOKENS.to_string(), json!(0))].into_iter().collect();
+    assert_eq!(settings_from_extra(&blank), Settings::default(), "a blank model or a cap of no tokens is not a setting");
 }
 
 #[tokio::test]
@@ -130,6 +130,26 @@ async fn one_pass_runs_at_a_time() {
     queue_dream(&state, "agent-other", trigger::PERSON, NOW).unwrap();
     let got = run_next(&state, &on(), NOW, must_not_be_called).await.unwrap();
     assert!(got.is_none());
+}
+
+#[tokio::test]
+async fn a_pass_left_running_by_a_srv_that_quit_does_not_block_later_dreams() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    assert!(state.id_store.dream_move(&id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    assert!(queue_dream(&state, AGENT, trigger::PERSON, NOW).is_err(), "a running dream holds the agent's next one back");
+    // A pass that has run for less than the limit is left alone.
+    assert_eq!(sweep_interrupted(&state, NOW + 1_000, STALE_AFTER_MS), 0);
+    assert_eq!(state.id_store.dream_get(&id).unwrap().unwrap().state, "running");
+    // Past the limit, or at startup (every running dream is the last srv's), it ends as failed with its reason.
+    assert_eq!(sweep_interrupted(&state, NOW + STALE_AFTER_MS, STALE_AFTER_MS), 1);
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!(d.state, "failed");
+    assert!(d.error.contains("interrupted"), "{}", d.error);
+    assert!(queue_dream(&state, AGENT, trigger::PERSON, NOW + STALE_AFTER_MS).is_ok());
+    let next = state.id_store.dream_list(None, Some(AGENT), None, 10).unwrap().into_iter().find(|d| d.state == "queued").unwrap();
+    assert!(state.id_store.dream_move(&next.id, dstate::QUEUED, dstate::RUNNING, "", "", NOW).unwrap());
+    assert_eq!(sweep_interrupted(&state, NOW, 0), 1, "at startup every running dream is ended");
 }
 
 #[tokio::test]
