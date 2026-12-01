@@ -67,6 +67,11 @@ pub fn plan(req: &ScreenshotReq, content: (f64, f64)) -> Result<PageClip, String
     Ok(PageClip { x, y, width: fit_w, height, cut })
 }
 
+/// A scroll that happens at once, whatever the page's `scroll-behavior` says.
+fn scroll_to(x: f64, y: f64) -> String {
+    format!("window.scrollTo({{ left: {x}, top: {y}, behavior: 'instant' }})")
+}
+
 /// The clip for `req` on the page as `m` reports it, the viewport being its own width: the page's real height is
 /// what `plan` is given, so a page taller than a capture reaches is reported as cut.
 fn plan_for(req: &ScreenshotReq, m: &Metrics) -> Result<PageClip, String> {
@@ -128,6 +133,11 @@ async fn set_viewport_height(cdp: &mut CdpSession, width: f64, height: f64) -> R
     Err("the page did not take the size of the capture".to_string())
 }
 
+/// Is the view at the page's top now? Unknown counts as no.
+async fn at_the_top(cdp: &mut CdpSession) -> bool {
+    metrics(cdp).await.is_ok_and(|m| m.scroll == (0.0, 0.0))
+}
+
 /// The capture, in the view made for it. The view is put back by the caller.
 async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq) -> Result<ScreenshotData, String> {
     let before = metrics(cdp).await?;
@@ -142,7 +152,7 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
         set_viewport_height(cdp, width, height).await?;
     }
     // A page taller than the view is scrolled to its top for the capture (capture() puts the scroll back).
-    let _ = cdp.call("Runtime.evaluate", json!({ "expression": "window.scrollTo(0, 0)", "returnByValue": true })).await;
+    let _ = cdp.call("Runtime.evaluate", json!({ "expression": scroll_to(0.0, 0.0), "returnByValue": true })).await;
     let now = metrics(cdp).await?;
     if now.scroll != (0.0, 0.0) {
         return Err("the page would not show from its top for the capture".to_string());
@@ -156,10 +166,14 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
     let typed = super::typed_value::TypedFilter::of(state, cdp, &req.block_id).await;
     let (mut secrets, mut cap) = (None, Value::Null);
     for _ in 0..ATTEMPTS {
+        // The boxes are the viewport's, which are the page's only while the view is at the page's top: that is checked
+        // before the scan and after the capture, and a view that moved is a scan that is not trusted.
+        let at_top_before = at_the_top(cdp).await;
         let first = super::page_state::secret_boxes(cdp, typed.as_ref()).await;
         cap = cdp.call("Page.captureScreenshot", params.clone()).await.map_err(|e| format!("CDP Page.captureScreenshot: {e}"))?;
         let after = super::page_state::secret_boxes(cdp, typed.as_ref()).await;
-        let merged = super::page_state::merge_scans(first, after);
+        let mut merged = super::page_state::merge_scans(first, after);
+        merged.complete &= at_top_before && at_the_top(cdp).await;
         let done = merged.complete;
         secrets = Some(merged);
         if done {
@@ -190,8 +204,7 @@ pub async fn capture(state: &Arc<AppState>, cdp: &mut CdpSession, req: &Screensh
     let result = captured(state, cdp, req).await;
     // Whatever came of it, the view is the pane's own again, scrolled where it was.
     let _ = cdp.call("Emulation.clearDeviceMetricsOverride", json!({})).await;
-    let restore = format!("window.scrollTo({}, {})", scroll.0, scroll.1);
-    let _ = cdp.call("Runtime.evaluate", json!({ "expression": restore, "returnByValue": true })).await;
+    let _ = cdp.call("Runtime.evaluate", json!({ "expression": scroll_to(scroll.0, scroll.1), "returnByValue": true })).await;
     result
 }
 
@@ -246,6 +259,11 @@ mod tests {
         assert_eq!(c.height, MAX_HEIGHT);
         let note = c.cut.expect("the cut is said");
         assert!(note.contains("20000") && note.contains("8000"), "{note}");
+    }
+
+    #[test]
+    fn a_scroll_is_instant_whatever_the_page_asks() {
+        assert_eq!(scroll_to(0.0, 1500.0), "window.scrollTo({ left: 0, top: 1500, behavior: 'instant' })");
     }
 
     #[test]
