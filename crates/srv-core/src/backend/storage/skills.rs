@@ -778,36 +778,8 @@ mod effective_skills_tests {
 
     fn insert_agent(store: &Store, id: &str) {
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
             slug: String::new(),
-            name: "Test Agent".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1_700_000_000_000,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1_700_000_000_000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, "Test Agent", "claude", "host", 1_700_000_000_000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
     }
@@ -924,36 +896,8 @@ mod effective_skills_tests {
 
     pub(super) fn insert_agent_with_bundle(store: &Store, id: &str, memory_id: &str) {
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
             slug: String::new(),
-            name: "Test Agent".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1_700_000_000_000,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1_700_000_000_000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, "Test Agent", "claude", "host", 1_700_000_000_000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
         store.agent_bundles_set(id, &[memory_id.to_string()]).unwrap();
