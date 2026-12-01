@@ -200,10 +200,18 @@ pub async fn capture(state: &Arc<AppState>, cdp: &mut CdpSession, req: &Screensh
     if super::zoom::input_scale(cdp.label()) != 1.0 {
         return Err("this pane is zoomed: reset the zoom (Browser zoom reset) before asking for the whole page or a region".to_string());
     }
-    let scroll = metrics(cdp).await?.scroll;
+    let own = metrics(cdp).await?;
+    let (scroll, own_height) = (own.scroll, own.client.1);
     let result = captured(state, cdp, req).await;
-    // Whatever came of it, the view is the pane's own again, scrolled where it was.
+    // Whatever came of it, the view is the pane's own again, scrolled where it was. The page takes a moment to show
+    // its own size once the emulation is cleared, and a scroll before that is held to the taller view.
     let _ = cdp.call("Emulation.clearDeviceMetricsOverride", json!({})).await;
+    for _ in 0..SETTLE_POLLS {
+        if metrics(cdp).await.is_ok_and(|m| (m.client.1 - own_height).abs() < 1.0) {
+            break;
+        }
+        tokio::time::sleep(SETTLE_POLL).await;
+    }
     let _ = cdp.call("Runtime.evaluate", json!({ "expression": scroll_to(scroll.0, scroll.1), "returnByValue": true })).await;
     result
 }
