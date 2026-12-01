@@ -469,3 +469,22 @@ async fn a_recovered_commit_that_finds_the_name_taken_is_not_left_reserved() {
     // So the source can end it.
     assert_eq!(abort(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["aborted"], json!(true));
 }
+
+#[tokio::test]
+async fn an_offer_this_computer_cannot_hold_is_refused_with_the_numbers_and_a_roomy_one_is_not() {
+    use crate::server::remote_ops::move_capacity::{Capacity, PRETEND};
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-s");
+    let sent = make_offer(&state, &caller, "uid-roomy", "Roomy");
+    // Little disk left: refused before anything is filed, naming what is free and what is needed.
+    PRETEND.with(|p| *p.borrow_mut() = Some(Capacity { free_disk_bytes: Some(1024), free_memory_bytes: Some(u64::MAX / 4), agents_running: 2 }));
+    let refused = offer(&state, &caller, offer_params(&sent)).await.unwrap_err();
+    assert_eq!(refused.code, "no_capacity");
+    assert!(refused.message.contains("GiB"), "{}", refused.message);
+    // The preflight reports the same numbers to the asker.
+    let facts = preflight(&state, &caller, json!({ "nonce": "n-1" })).await.unwrap();
+    assert!(facts["facts"].as_str().unwrap_or_default().contains("free_disk_bytes"), "{facts}");
+    // Room again: the same offer goes through.
+    PRETEND.with(|p| *p.borrow_mut() = None);
+    assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
+}
