@@ -14,11 +14,11 @@
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
+use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::http_viewer::{agent_hidden, not_found, FeedSource};
+use super::http_viewer::{agent_hidden, not_found, FeedSource, ViewerCaller};
 use crate::backend::attachments::prompt::{BLOCK_CLOSE, BLOCK_OPEN};
 use crate::backend::attachments::{self, store, Kind};
 use crate::backend::viewer::feed;
@@ -75,17 +75,26 @@ fn served_as(meta: &store::StoredMeta) -> Option<(Kind, String)> {
 }
 
 /// The attachment, as `Content-Type` and bytes; 404 for an agent that isn't this channel's or is hidden, an id the
-/// line at `at` doesn't name, or one no longer stored; 409 `gen_changed`; 415 `not_viewable`; 413 `too_large`.
+/// line at `at` doesn't name, or one no longer stored; 409 `gen_changed`; 415 `not_viewable`; 413 `too_large`. A
+/// computer's read is signed as its feed open is (`http_viewer_computers::refuse_unsigned_open`), over the path and
+/// the query, so the attachment and line asked for are the ones signed for; its token alone reads nothing.
 pub(crate) async fn handle_viewer_attachment(
     State(state): State<AppState>,
+    Extension(caller): Extension<ViewerCaller>,
     Path((name, id)): Path<(String, String)>,
     Query(q): Query<AttachmentQuery>,
+    uri: axum::http::Uri,
+    headers: axum::http::HeaderMap,
 ) -> Response {
     let Some(agent) = state.reactive_handler.get_agent(&name) else {
         return not_found();
     };
     if agent_hidden(&state, &agent.block_id) || !store::is_valid_id(&id) {
         return not_found();
+    }
+    let signed_path = uri.path_and_query().map_or(uri.path(), |p| p.as_str());
+    if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, signed_path, &headers) {
+        return refused;
     }
     let Some((gen, line)) = feed::parse_event_id(&q.at) else {
         return refuse(StatusCode::BAD_REQUEST, "bad_cursor", "at is <gen>:<line>");

@@ -9,13 +9,22 @@
 
 use serde_json::json;
 
-use super::two_srv::{start_host, start_viewer, Paired, Seeded, Viewer};
+use super::two_srv::{start_host, start_viewer, Host, Paired, Seeded, Viewer};
 use crate::backend::attachments::prompt::{BLOCK_CLOSE, BLOCK_OPEN};
 
 const ID: &str = "c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00c0ffee00";
 
 async fn fetch(viewer: &Viewer, device: &Paired, agent: &str, id: &str, at: &str) -> (u16, String) {
-    let resp = viewer.get(device, &format!("/agentmux/viewer/agents/{agent}/attachments/{id}?{at}")).await.unwrap();
+    reason_of(viewer.get(device, &format!("/agentmux/viewer/agents/{agent}/attachments/{id}?{at}")).await.unwrap()).await
+}
+
+/// The same read by a paired computer, signed over its path and query.
+async fn fetch_signed(viewer: &Viewer, computer: &Paired, host: &Host, agent: &str, id: &str, at: &str) -> (u16, String) {
+    let path = format!("/agentmux/viewer/agents/{agent}/attachments/{id}?{at}");
+    reason_of(viewer.get_as_computer(computer, host, &path).await.unwrap()).await
+}
+
+async fn reason_of(resp: reqwest::Response) -> (u16, String) {
     let status = resp.status().as_u16();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     (status, body["reason"].as_str().unwrap_or_default().to_string())
@@ -41,11 +50,13 @@ async fn only_an_attachment_a_persons_message_names_at_that_line_is_looked_for()
     let computer = viewer.pair_as(&host, "studio", Some("computer")).await.unwrap();
     let gen = gen_of(&viewer, &phone, &agent).await;
 
-    for device in [&phone, &computer] {
-        for line in [0, 1] {
-            assert_eq!(fetch(&viewer, device, &agent.name, ID, &format!("at={gen}:{line}")).await, (404, "not_named".into()), "line {line}");
-        }
+    for line in [0, 1] {
+        let at = format!("at={gen}:{line}");
+        assert_eq!(fetch(&viewer, &phone, &agent.name, ID, &at).await, (404, "not_named".into()), "line {line}");
+        assert_eq!(fetch_signed(&viewer, &computer, &host, &agent.name, ID, &at).await, (404, "not_named".into()), "line {line}");
     }
+    let at = format!("at={gen}:0");
+    assert_eq!(fetch(&viewer, &computer, &agent.name, ID, &at).await, (403, "bad_signature".into()), "a computer's token alone");
     assert_eq!(fetch(&viewer, &phone, &agent.name, ID, "at=another-gen:0").await, (409, "gen_changed".into()));
     assert_eq!(fetch(&viewer, &phone, &agent.name, ID, &format!("at={gen}")).await, (400, "bad_cursor".into()));
     assert_eq!(fetch(&viewer, &phone, &agent.name, ID, "").await.0, 400, "no line");
