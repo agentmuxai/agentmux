@@ -18,3 +18,4 @@ pub mod host;
 pub mod key;
 pub mod pane;
 pub mod ring;
+pub mod wire;

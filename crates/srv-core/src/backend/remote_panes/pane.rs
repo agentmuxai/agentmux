@@ -26,6 +26,8 @@ use crate::backend::tower::peers::Peers;
 
 /// The most remote agents open at once on this computer (D13).
 pub const MAX_PANES: usize = 6;
+/// The lines a page of older history asks the host for (its most).
+const OLDER_PAGE: u32 = 2000;
 /// The longest wait between two tries to reach a host that doesn't answer.
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
@@ -51,10 +53,15 @@ pub enum Change {
     Append { line: u64, count: usize },
     /// The host started over (its transcript was rewritten, or the feed lost its place); a snapshot follows.
     Reset { reason: String },
+    /// Older lines were read back from the host: the ring now starts at `from_line`.
+    Older { from_line: u64 },
     Status(serde_json::Value),
     Pending(serde_json::Value),
     Connection(Connection),
 }
+
+/// Told every change of every pane: its computer, its agent and the change (srv publishes it to the window).
+pub type OnChange = Arc<dyn Fn(&str, &str, &Change) + Send + Sync>;
 
 /// One remote agent, as this computer shows it.
 pub struct RemotePane {
@@ -64,6 +71,7 @@ pub struct RemotePane {
     facts: Mutex<Facts>,
     changes: broadcast::Sender<Change>,
     stop: CancellationToken,
+    on_change: Option<OnChange>,
 }
 
 /// The latest of what the feed said about the agent.
@@ -96,7 +104,32 @@ impl RemotePane {
             facts: Mutex::new(Facts::default()),
             changes: broadcast::channel(256).0,
             stop: CancellationToken::new(),
+            on_change: None,
         }
+    }
+
+    /// Reads the page of lines before the oldest held from the host, into the ring (as much as fits). How many
+    /// lines were added: none when nothing older exists, or the ring is full.
+    pub async fn read_older(&self, peers: &'static Peers) -> Result<usize, String> {
+        let (gen, before) = {
+            let ring = self.ring.lock();
+            (ring.gen().to_string(), ring.from_line())
+        };
+        if gen.is_empty() || before == 0 {
+            return Ok(0);
+        }
+        let host = Host::connect(peers, &self.peer_id).await?;
+        let page = host.history(&self.agent, &format!("{gen}:{before}"), OLDER_PAGE).await.map_err(|r| why(&r))?;
+        let lines: Vec<String> = page["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let (added, from_line) = {
+            let mut ring = self.ring.lock();
+            let added = ring.older(page["gen"].as_str().unwrap_or_default(), page["before"].as_u64().unwrap_or(u64::MAX), lines);
+            (added, ring.from_line())
+        };
+        if added > 0 {
+            self.tell(Change::Older { from_line });
+        }
+        Ok(added)
     }
 
     /// What changes from now on. A subscriber that falls behind reads the ring again.
@@ -109,8 +142,15 @@ impl RemotePane {
     }
 
     fn tell(&self, change: Change) {
+        // A stopped pane says nothing more but how it ended: its feed may finish a step after it was stopped.
+        if self.stop.is_cancelled() && !matches!(change, Change::Connection(Connection::Ended { .. })) {
+            return;
+        }
         if let Change::Connection(c) = &change {
             self.facts.lock().connection = Some(c.clone());
+        }
+        if let Some(on_change) = &self.on_change {
+            on_change(&self.peer_id, &self.agent, &change);
         }
         let _ = self.changes.send(change);
     }
@@ -234,6 +274,8 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
     let mut brought_lines = false;
     loop {
         let chunk = tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return Lost::Stopped,
             c = feed.chunk() => c,
         };
@@ -269,6 +311,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
     pane.tell(Change::Connection(Connection::Connecting));
     loop {
         let opened = tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return,
             r = open(&pane, peers, resume) => r,
         };
@@ -299,6 +343,8 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
         let (wait, next) = next_wait(backoff, brought_lines);
         backoff = next;
         tokio::select! {
+            // A stopped pane stops first, whatever else is ready.
+            biased;
             _ = pane.stop.cancelled() => return,
             _ = tokio::time::sleep(wait) => {}
         }
@@ -308,17 +354,37 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
 /// The remote agents open on this computer.
 pub struct Panes {
     open: Mutex<HashMap<(String, String), (Arc<RemotePane>, usize)>>,
+    /// Which (computer, agent) each of the window's panes shows.
+    blocks: Mutex<HashMap<String, (String, String)>>,
     peers: &'static Peers,
+    on_change: Option<OnChange>,
 }
+
+static GLOBAL: std::sync::OnceLock<Panes> = std::sync::OnceLock::new();
 
 impl Panes {
     pub fn new(peers: &'static Peers) -> Self {
-        Self { open: Mutex::new(HashMap::new()), peers }
+        Self { open: Mutex::new(HashMap::new()), blocks: Mutex::new(HashMap::new()), peers, on_change: None }
+    }
+
+    /// The same, telling `on_change` every change of every pane.
+    pub fn with_on_change(mut self, on_change: OnChange) -> Self {
+        self.on_change = Some(on_change);
+        self
+    }
+
+    /// Makes `panes` the app's, once (srv does at start, with its publisher); later calls keep the first.
+    pub fn install_global(panes: Panes) -> &'static Panes {
+        let _ = GLOBAL.set(panes);
+        Self::global()
     }
 
     pub fn global() -> &'static Panes {
-        static GLOBAL: std::sync::OnceLock<Panes> = std::sync::OnceLock::new();
         GLOBAL.get_or_init(|| Panes::new(Peers::global()))
+    }
+
+    pub fn peers(&self) -> &'static Peers {
+        self.peers
     }
 
     /// A pane showing `agent` of the host paired as `peer_id`: the open one, or a new one whose feed starts now.
@@ -333,10 +399,58 @@ impl Panes {
         if open.len() >= MAX_PANES {
             return Err(format!("At most {MAX_PANES} agents of other computers can be open at once: close one first."));
         }
-        let pane = Arc::new(RemotePane::new(peer_id, agent));
+        let pane = Arc::new(RemotePane { on_change: self.on_change.clone(), ..RemotePane::new(peer_id, agent) });
         tokio::spawn(run(pane.clone(), self.peers));
         open.insert(key, (pane.clone(), 1));
         Ok(pane)
+    }
+
+    /// The window's pane `block_id` shows `agent` of `peer_id`: opened once however often the pane asks (a reload
+    /// asks again), and the agent it showed before, if another, closed for it.
+    pub fn open_for(&self, block_id: &str, peer_id: &str, agent: &str) -> Result<Arc<RemotePane>, String> {
+        let want = (peer_id.to_string(), agent.to_string());
+        // Held across the look, the open and the record, so two opens of one pane at once count it once. (The
+        // lock order is `blocks`, then `open`, everywhere.)
+        let mut blocks = self.blocks.lock();
+        let before = blocks.get(block_id).cloned();
+        if before.as_ref() == Some(&want) {
+            if let Some(pane) = self.get(peer_id, agent) {
+                return Ok(pane);
+            }
+        }
+        if let Some((p, a)) = before {
+            blocks.remove(block_id);
+            self.close(&p, &a);
+        }
+        let pane = self.open(peer_id, agent)?;
+        blocks.insert(block_id.to_string(), want);
+        Ok(pane)
+    }
+
+    /// The pairing with `peer_id` was forgotten here: every pane of that computer ends now, saying so, and no
+    /// window pane counts as showing it.
+    pub fn end_computer(&self, peer_id: &str) {
+        let mut blocks = self.blocks.lock();
+        blocks.retain(|_, (p, _)| p != peer_id);
+        let ended: Vec<Arc<RemotePane>> = {
+            let mut open = self.open.lock();
+            let keys: Vec<_> = open.keys().filter(|(p, _)| p == peer_id).cloned().collect();
+            keys.into_iter().filter_map(|k| open.remove(&k)).map(|(pane, _)| pane).collect()
+        };
+        drop(blocks);
+        for pane in ended {
+            pane.stop.cancel();
+            let message = "This computer no longer keeps its pairing with that computer. Pair again.".to_string();
+            pane.tell(Change::Connection(Connection::Ended { reason: "forgotten".into(), message }));
+        }
+    }
+
+    /// The window's pane `block_id` is gone, or shows something else now.
+    pub fn close_for(&self, block_id: &str) {
+        let shown = self.blocks.lock().remove(block_id);
+        if let Some((peer_id, agent)) = shown {
+            self.close(&peer_id, &agent);
+        }
     }
 
     /// One shower of the pane is gone; the last one closes its feed and drops its ring.
@@ -409,6 +523,42 @@ mod tests {
         assert_eq!(ended(Refusal::Refused { status: 404, reason: String::new(), error: String::new() }), "not_found");
         assert_eq!(ended(Refusal::Outdated), "outdated");
         assert_eq!(ended(Refusal::Refused { status: 401, reason: "forgotten".into(), error: "pair again".into() }), "forgotten");
+    }
+
+    #[tokio::test]
+    async fn a_window_pane_opens_its_agent_once_and_switching_closes_the_one_it_showed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
+        let panes = Panes::new(peers);
+        panes.open_for("b1", "p", "a").unwrap();
+        panes.open_for("b1", "p", "a").expect("a reload asks again");
+        panes.open_for("b2", "p", "a").unwrap();
+        assert_eq!(panes.len(), 1);
+        panes.open_for("b1", "p", "other").unwrap();
+        assert_eq!(panes.len(), 2);
+        panes.close_for("b2");
+        assert!(panes.get("p", "a").is_none(), "b1 moved on and b2 closed: nothing shows it");
+        panes.close_for("b1");
+        panes.close_for("b1");
+        assert!(panes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_computer_ends_its_panes_at_once_and_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
+        let panes = Panes::new(peers);
+        let gone = panes.open_for("b1", "p", "a").unwrap();
+        panes.open_for("b2", "p", "b").unwrap();
+        panes.open_for("b3", "q", "a").unwrap();
+        panes.end_computer("p");
+        assert!(gone.stop.is_cancelled());
+        assert!(matches!(gone.facts().connection, Some(Connection::Ended { ref reason, .. }) if reason == "forgotten"));
+        assert_eq!(panes.len(), 1, "only the other computer's pane is left");
+        panes.close_for("b1");
+        assert_eq!(panes.len(), 1, "its window pane no longer counts as showing it");
+        panes.close_for("b3");
+        assert!(panes.is_empty());
     }
 
     #[test]

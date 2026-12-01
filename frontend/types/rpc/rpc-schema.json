@@ -7102,6 +7102,137 @@
     }
   },
   {
+    "command": "remotepane.close",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneCloseReq",
+    "requestName": "RemotePaneCloseReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneCloseReq"
+      ],
+      "name": "RemotePaneCloseReq"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
+    }
+  },
+  {
+    "command": "remotepane.computers",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemoteComputersResult",
+    "responseName": "RemoteComputersResult",
+    "responseTs": {
+      "imports": [
+        "RemoteComputersResult"
+      ],
+      "name": "RemoteComputersResult"
+    }
+  },
+  {
+    "command": "remotepane.forget",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneForgetReq",
+    "requestName": "RemotePaneForgetReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneForgetReq"
+      ],
+      "name": "RemotePaneForgetReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemoteComputersResult",
+    "responseName": "RemoteComputersResult",
+    "responseTs": {
+      "imports": [
+        "RemoteComputersResult"
+      ],
+      "name": "RemoteComputersResult"
+    }
+  },
+  {
+    "command": "remotepane.older",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneOlderReq",
+    "requestName": "RemotePaneOlderReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneOlderReq"
+      ],
+      "name": "RemotePaneOlderReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneLines",
+    "responseName": "RemotePaneLines",
+    "responseTs": {
+      "imports": [
+        "RemotePaneLines"
+      ],
+      "name": "RemotePaneLines"
+    }
+  },
+  {
+    "command": "remotepane.open",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneOpenReq",
+    "requestName": "RemotePaneOpenReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneOpenReq"
+      ],
+      "name": "RemotePaneOpenReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneOpenResult",
+    "responseName": "RemotePaneOpenResult",
+    "responseTs": {
+      "imports": [
+        "RemotePaneOpenResult"
+      ],
+      "name": "RemotePaneOpenResult"
+    }
+  },
+  {
+    "command": "remotepane.pair",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePanePairReq",
+    "requestName": "RemotePanePairReq",
+    "requestTs": {
+      "imports": [
+        "RemotePanePairReq"
+      ],
+      "name": "RemotePanePairReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemoteComputerInfo",
+    "responseName": "RemoteComputerInfo",
+    "responseTs": {
+      "imports": [
+        "RemoteComputerInfo"
+      ],
+      "name": "RemoteComputerInfo"
+    }
+  },
+  {
+    "command": "remotepane.range",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneRangeReq",
+    "requestName": "RemotePaneRangeReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneRangeReq"
+      ],
+      "name": "RemotePaneRangeReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneLines",
+    "responseName": "RemotePaneLines",
+    "responseTs": {
+      "imports": [
+        "RemotePaneLines"
+      ],
+      "name": "RemotePaneLines"
+    }
+  },
+  {
     "command": "remotesetconfig",
     "request": "agentmux_srv_core::backend::rpc_types::remotes::CommandRemoteSetConfigData",
     "requestName": "CommandRemoteSetConfigData",

@@ -174,6 +174,7 @@ pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
 pub(crate) mod agent_quit;
+pub(crate) mod remote_panes;
 pub(crate) mod tower_pane;
 mod gpu_panel;
 pub(crate) mod record_read;
@@ -232,6 +233,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     folder_overlap::register(engine, state);
     agent_quit::register(engine, state);
     tower_pane::register(engine, state);
+    remote_panes::register(engine, state);
     gpu_panel::register(engine, state);
     blockstats::register(engine, state);
     history_agents::register(engine, state);

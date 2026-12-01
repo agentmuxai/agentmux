@@ -88,6 +88,7 @@ import type { ProcessExitedEvent } from "@/types/rpc/ProcessExitedEvent";
 import type { ProcessStatus } from "@/types/rpc/ProcessStatus";
 import type { ProtocolFrame } from "@/types/rpc/ProtocolFrame";
 import type { RecordFlagsEvent } from "@/types/rpc/RecordFlagsEvent";
+import type { RemotePaneChange } from "@/types/rpc/RemotePaneChange";
 import type { ResumeRetryEvent } from "@/types/rpc/ResumeRetryEvent";
 import type { ReviewFlowEvent } from "@/types/rpc/ReviewFlowEvent";
 import type { RunEvent } from "@/types/rpc/RunEvent";
@@ -269,6 +270,7 @@ export type MuxEventPayloads = {
   [event: `agentinstances:changed:${string}`]: null;
   [event: `agentruntime:changed:${string}`]: AgentRuntime;
   [event: `dronerun:${string}`]: RunEvent;
+  [event: `remotepane:${string}`]: RemotePaneChange;
 };
 
 /** The typed events' wire names, apart from the per-id ones. */

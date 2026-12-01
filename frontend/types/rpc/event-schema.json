@@ -966,6 +966,16 @@
     }
   },
   {
+    "event": "remotepane:",
+    "payloadTs": {
+      "imports": [
+        "RemotePaneChange"
+      ],
+      "name": "RemotePaneChange"
+    },
+    "perId": true
+  },
+  {
     "event": "remoteschange",
     "payloadTs": {
       "imports": [],

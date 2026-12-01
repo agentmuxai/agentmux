@@ -363,6 +363,8 @@ per_id_events! {
     DroneRun: "dronerun:" => crate::backend::drone_run_event::RunEvent,
     /// An agent pane's output, translated (`agent_event:<block id>`).
     AgentEventStream: "agent_event:" => crate::agents::types::AgentEvent,
+    /// A change of a remote agent this computer shows (`remotepane:<computer id>:<agent>`).
+    RemotePaneChanged: "remotepane:" => crate::backend::rpc_types::RemotePaneChange,
 }
 
 macro_rules! client_events {

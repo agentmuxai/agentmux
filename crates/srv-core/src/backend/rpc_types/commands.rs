@@ -670,6 +670,15 @@ pub const COMMAND_GPU_SAMPLE: &str = "gpu.sample";
 pub const COMMAND_TOWER_PEERS: &str = "tower.peers";
 pub const COMMAND_TOWER_PAIR: &str = "tower.pair";
 pub const COMMAND_TOWER_FORGET: &str = "tower.forget";
+// Remote panes on the viewing computer (backend::remote_panes): the computers paired to watch their agents, and the
+// window's panes showing one. The window's, not an agent API.
+pub const COMMAND_REMOTE_PANE_COMPUTERS: &str = "remotepane.computers";
+pub const COMMAND_REMOTE_PANE_PAIR: &str = "remotepane.pair";
+pub const COMMAND_REMOTE_PANE_FORGET: &str = "remotepane.forget";
+pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
+pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
+pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";
+pub const COMMAND_REMOTE_PANE_CLOSE: &str = "remotepane.close";
 // A window's page tells the record what it holds (backend::record), every five minutes. The window's,
 // not an agent API.
 pub const COMMAND_RECORD_PAGE: &str = "record.page";
