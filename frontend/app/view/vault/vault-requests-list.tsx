@@ -49,7 +49,7 @@ export function VaultUseItem(props: { use: UseRequest; close?: () => void; focus
             <h4 class="vault-use-item-title" {...tip(shown === title ? undefined : title)}>
                 {shown}
             </h4>
-            <UseQuestion use={props.use} answer={answer} Body={ItemBody} Actions={ItemActions} focus={false} />
+            <UseQuestion use={props.use} answer={answer} Body={ItemBody} Actions={ItemActions} />
         </section>
     );
 }
