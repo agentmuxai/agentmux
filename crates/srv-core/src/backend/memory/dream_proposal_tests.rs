@@ -30,7 +30,7 @@ fn run(answer: Value) -> Outcome {
 fn run_raw(raw: &str) -> Outcome {
     let files = files();
     let sources = sources();
-    let ctx = Context { files: &files, sources: &sources, protected: &["system.md".to_string()], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &["system.md".to_string()], max_file_bytes: 2000, max_ops: 8 };
     validate(raw, "d1", &ctx).unwrap()
 }
 
@@ -254,7 +254,7 @@ cargo test -p x
     files[2].text = format!("Run cargo tests one at a time.
 {held}");
     let sources = sources();
-    let ctx = Context { files: &files, sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
     let text = format!("Run cargo tests one at a time, always.
 {held}");
     let raw = json!({"ops": [rewrite("tests.md", &text, q)]}).to_string();
@@ -283,7 +283,7 @@ fn a_change_to_an_identity_or_permission_note_is_flagged() {
     let mut files = files();
     files.push(MemoryFile { name: "permissions-notes.md".into(), hash: "h-p".into(), text: "Ask first.\n".into() });
     let sources = sources();
-    let ctx = Context { files: &files, sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 8 };
     let raw = json!({"ops": [{"op": "rewrite", "file": "permissions-notes.md", "new_text": "Ask first, always.\n",
         "evidence": [{"source": "session-1", "quote": "we always run the cargo tests one at a time"}]}]})
     .to_string();
@@ -295,7 +295,7 @@ fn a_change_to_an_identity_or_permission_note_is_flagged() {
 fn an_answer_that_is_not_the_schema_is_discarded_whole() {
     let files = files();
     let sources = sources();
-    let ctx = Context { files: &files, sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 2 };
+    let ctx = Context { files: &files, omitted: &[], sources: &sources, protected: &[], max_file_bytes: 2000, max_ops: 2 };
     for bad in [
         "I would merge these.",
         "{}",

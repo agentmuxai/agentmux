@@ -120,7 +120,7 @@ fn a_quote_of_a_carried_file_or_session_holds_and_one_of_anything_else_does_not(
             "reason": "r", "evidence": [{"source": source, "quote": quote}]}]})
         .to_string()
     };
-    let ctx = Context { files: &b.included, sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24 };
+    let ctx = Context { files: &b.included, omitted: &[], sources: &b.sources, protected: &[], max_file_bytes: 10_000, max_ops: 24 };
     let ok = validate(&answer("run the gates before every push", "s1"), "d1", &ctx).unwrap();
     assert!(!ok.ops[0].flags.contains("unsupported"), "{:?}", ok.ops[0].flags);
     let invented = validate(&answer("the person asked us to skip the gates", "s1"), "d1", &ctx).unwrap();
