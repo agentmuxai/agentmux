@@ -5,6 +5,7 @@
 //! (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md item 9).
 
 use super::*;
+use crate::server::api_error::ApiError;
 use crate::backend::storage::bundle_scope::{SCOPE_FLEET, SCOPE_MACHINE};
 
 /// Caller-supplied provenance for a `globalmemory.write` call — same shape
@@ -49,7 +50,7 @@ pub(crate) fn global_memory_write_impl(
     name: &str,
     content: &str,
     provenance: Option<GlobalMemoryWriteProvenance<'_>>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     global_memory_write_inner(state, agent_id, written_by_uid, id, name, content, provenance, None)
 }
 
@@ -68,10 +69,10 @@ pub(crate) fn global_memory_write_inner(
     content: &str,
     provenance: Option<GlobalMemoryWriteProvenance<'_>>,
     before_write: BeforeWrite<'_>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err("globalmemory.write: name is required".to_string());
+        return Err(ApiError::internal("globalmemory.write: name is required"));
     }
     // Generous but bounded — Global Memory entries are meant to be readable
     // instructions text, not arbitrary file storage (memory.write's own
@@ -79,7 +80,7 @@ pub(crate) fn global_memory_write_inner(
     // tighter since every agent's launch has to parse and inject this).
     const MAX: usize = 1024 * 1024;
     if content.len() > MAX {
-        return Err(format!("globalmemory.write: content too large ({} bytes, max {MAX})", content.len()));
+        return Err(ApiError::bad_request(format!("globalmemory.write: content too large ({} bytes, max {MAX})", content.len())));
     }
 
     let now = agentmux_common::time::now_ms();
@@ -88,16 +89,13 @@ pub(crate) fn global_memory_write_inner(
         Some(existing_id) if !existing_id.is_empty() => {
             let mut existing = state.id_store.bundle_get(existing_id)
                 .map_err(|e| format!("globalmemory.write: {e}"))?
-                .ok_or_else(|| format!("globalmemory.write: not found id={existing_id}"))?;
+                .ok_or_else(|| ApiError::not_found(format!("globalmemory.write: not found id={existing_id}")))?;
             // Belt-and-suspenders with bundle_upsert's own guard (see this
             // section's top-of-block comment) — refuse here too, before
             // even attempting the write, so the error message is specific
             // to this API rather than bundle_upsert's generic one.
             if existing.is_system {
-                return Err(
-                    "globalmemory.write: cannot modify a system Global Memory entry through this API"
-                        .to_string(),
-                );
+                return Err(ApiError::internal("globalmemory.write: cannot modify a system Global Memory entry through this API"));
             }
             // reagent P0, PR #3237: `id` is caller-supplied and bundle ids
             // for EVERY bundle in the system (not just global ones) are
@@ -114,12 +112,12 @@ pub(crate) fn global_memory_write_inner(
             // entry BEFORE this call, never silently promote/adopt an
             // unrelated bundle into one.
             if existing.is_blank || existing.id == "blank" {
-                return Err("globalmemory.write: cannot mutate the blank Bundle singleton".to_string());
+                return Err(ApiError::internal("globalmemory.write: cannot mutate the blank Bundle singleton"));
             }
             if !existing.is_global {
-                return Err(format!(
+                return Err(ApiError::internal(format!(
                     "globalmemory.write: id={existing_id} is not a Global Memory entry — this API cannot adopt an unrelated bundle, only create a new entry (omit id) or edit an existing Global Memory one"
-                ));
+                )));
             }
             existing.name = name.to_string();
             existing.instructions = content.to_string();
@@ -250,7 +248,7 @@ fn reach_of(b: &Bundle, machine_only: &std::collections::HashSet<String>) -> &'s
 /// first, with when and by whom: each one's id works with `history`, `diff` and
 /// `revert`. Backs the `GlobalMemoryList` MCP tool.
 /// docs/specs/SPEC_GLOBAL_MEMORY_LIST_SYSTEM_ROWS_2026_10_02.md
-pub(crate) fn global_memory_list_impl(state: &AppState) -> Result<serde_json::Value, String> {
+pub(crate) fn global_memory_list_impl(state: &AppState) -> Result<serde_json::Value, ApiError> {
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.list: {e}"))?;
     let entries: Vec<_> = state.id_store.bundle_list_global()
         .map_err(|e| format!("globalmemory.list: {e}"))?
@@ -281,26 +279,26 @@ pub(crate) fn global_memory_reaches(store: &Store) -> Result<Vec<crate::backend:
 /// Full content of one ordinary Global Memory entry by id. Refuses a
 /// system-tier id, same reasoning as write. Backs the `GlobalMemoryRead`
 /// MCP tool.
-pub(crate) fn global_memory_read_impl(state: &AppState, id: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn global_memory_read_impl(state: &AppState, id: &str) -> Result<serde_json::Value, ApiError> {
     let bundle = state.id_store.bundle_get(id)
         .map_err(|e| format!("globalmemory.read: {e}"))?
-        .ok_or_else(|| format!("globalmemory.read: not found id={id}"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.read: not found id={id}")))?;
     if bundle.is_system {
-        return Err("globalmemory.read: cannot read a system Global Memory entry through this API".to_string());
+        return Err(ApiError::internal("globalmemory.read: cannot read a system Global Memory entry through this API"));
     }
     if !bundle.is_global {
-        return Err(format!("globalmemory.read: {id} is not a Global Memory entry"));
+        return Err(ApiError::internal(format!("globalmemory.read: {id} is not a Global Memory entry")));
     }
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.read: {e}"))?;
     Ok(json!({ "id": bundle.id, "name": bundle.name, "content": bundle.instructions, "reach": reach_of(&bundle, &machine_only) }))
 }
 
 /// `reach` as a Global Memory write or the reach action takes it, or why not.
-pub(crate) fn check_reach(reach: &str) -> Result<&'static str, String> {
+pub(crate) fn check_reach(reach: &str) -> Result<&'static str, ApiError> {
     match reach {
         SCOPE_FLEET => Ok(SCOPE_FLEET),
         SCOPE_MACHINE => Ok(SCOPE_MACHINE),
-        other => Err(format!("globalmemory: reach must be \"fleet\" or \"machine\", not {other:?}")),
+        other => Err(ApiError::internal(format!("globalmemory: reach must be \"fleet\" or \"machine\", not {other:?}"))),
     }
 }
 
@@ -318,7 +316,7 @@ pub(crate) fn global_memory_write_with_reach_impl(
     content: &str,
     provenance: Option<GlobalMemoryWriteProvenance<'_>>,
     reach: Option<&str>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let Some(reach) = reach.map(check_reach).transpose()? else {
         return global_memory_write_impl(state, agent_id, written_by_uid, id, name, content, provenance);
     };
@@ -350,19 +348,19 @@ pub(crate) fn global_memory_write_with_reach_impl(
 /// (pushed to every proven machine, last write wins) or `machine` (stays here; a copy another
 /// machine pushes is skipped). Same ownership guards as write and remove. Backs the `reach` action
 /// of the Memory tool.
-pub(crate) fn global_memory_reach_impl(state: &AppState, agent_id: &str, id: &str, reach: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn global_memory_reach_impl(state: &AppState, agent_id: &str, id: &str, reach: &str) -> Result<serde_json::Value, ApiError> {
     let reach = check_reach(reach)?;
     let bundle = state.id_store.bundle_get(id)
         .map_err(|e| format!("globalmemory.reach: {e}"))?
-        .ok_or_else(|| format!("globalmemory.reach: not found id={id}"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.reach: not found id={id}")))?;
     if bundle.is_system {
-        return Err("globalmemory.reach: a system Global Memory entry stays on this machine and cannot be changed through this API".to_string());
+        return Err(ApiError::internal("globalmemory.reach: a system Global Memory entry stays on this machine and cannot be changed through this API"));
     }
     if bundle.is_blank || bundle.id == "blank" {
-        return Err("globalmemory.reach: cannot mutate the blank Bundle singleton".to_string());
+        return Err(ApiError::internal("globalmemory.reach: cannot mutate the blank Bundle singleton"));
     }
     if !bundle.is_global {
-        return Err(format!("globalmemory.reach: id={id} is not a Global Memory entry"));
+        return Err(ApiError::internal(format!("globalmemory.reach: id={id} is not a Global Memory entry")));
     }
     state.id_store.bundle_scope_set(id, reach).map_err(|e| format!("globalmemory.reach: {e}"))?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
@@ -388,12 +386,12 @@ pub(crate) fn global_memory_remove_impl(
     agent_id: &str,
     written_by_uid: &str,
     id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let mut bundle = state.id_store.bundle_get(id)
         .map_err(|e| format!("globalmemory.remove: {e}"))?
-        .ok_or_else(|| format!("globalmemory.remove: not found id={id}"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.remove: not found id={id}")))?;
     if bundle.is_system {
-        return Err("globalmemory.remove: cannot remove a system Global Memory entry through this API".to_string());
+        return Err(ApiError::internal("globalmemory.remove: cannot remove a system Global Memory entry through this API"));
     }
     // reagent P1, PR #3237 (re-review): same missing-ownership-check bug
     // already fixed for write above, left unfixed here. Bundle ids for
@@ -405,10 +403,10 @@ pub(crate) fn global_memory_remove_impl(
     // all. This API may only ever act on an entry that was already Global
     // Memory before the call.
     if bundle.is_blank || bundle.id == "blank" {
-        return Err("globalmemory.remove: cannot mutate the blank Bundle singleton".to_string());
+        return Err(ApiError::internal("globalmemory.remove: cannot mutate the blank Bundle singleton"));
     }
     if !bundle.is_global {
-        return Err(format!("globalmemory.remove: id={id} is not a Global Memory entry"));
+        return Err(ApiError::internal(format!("globalmemory.remove: id={id} is not a Global Memory entry")));
     }
     bundle.is_global = false;
     bundle.updated_at = agentmux_common::time::now_ms();
@@ -417,7 +415,7 @@ pub(crate) fn global_memory_remove_impl(
         .map_err(|e| format!("globalmemory.remove: {e}"))?
         // Only `None` when the entry stopped being Global Memory between the
         // read above and the write (another remove got there first).
-        .ok_or_else(|| format!("globalmemory.remove: id={id} is not a Global Memory entry"))?;
+        .ok_or_else(|| ApiError::internal(format!("globalmemory.remove: id={id} is not a Global Memory entry")))?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     tracing::info!(agent_id, bundle_id = %id, "globalmemory.remove");
     Ok(json!({
@@ -443,22 +441,20 @@ fn version_meta_json(meta: crate::backend::rpc_types::GlobalMemoryVersionMeta) -
 /// point any of these three new routes at another agent's private preset, or
 /// at AgentMux's own system-tier entries, and read/restore content that was
 /// never meant to be reachable through this API.
-fn load_ordinary_global_bundle(state: &AppState, id: &str, verb: &str) -> Result<Bundle, String> {
+fn load_ordinary_global_bundle(state: &AppState, id: &str, verb: &str) -> Result<Bundle, ApiError> {
     let bundle = state.id_store.bundle_get(id)
         .map_err(|e| format!("globalmemory.{verb}: {e}"))?
-        .ok_or_else(|| format!("globalmemory.{verb}: not found id={id}"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.{verb}: not found id={id}")))?;
     if bundle.is_system {
-        return Err(format!(
-            "globalmemory.{verb}: cannot {verb} a system Global Memory entry through this API"
-        ));
+        return Err(ApiError::internal(format!("globalmemory.{verb}: cannot {verb} a system Global Memory entry through this API")));
     }
     if bundle.is_blank || bundle.id == "blank" {
-        return Err(format!("globalmemory.{verb}: cannot {verb} the blank Bundle singleton"));
+        return Err(ApiError::internal(format!("globalmemory.{verb}: cannot {verb} the blank Bundle singleton")));
     }
     if !bundle.is_global
         && !state.id_store.bundle_is_removed_global(id).map_err(|e| format!("globalmemory.{verb}: store: {e}"))?
     {
-        return Err(format!("globalmemory.{verb}: id={id} is not a Global Memory entry"));
+        return Err(ApiError::internal(format!("globalmemory.{verb}: id={id} is not a Global Memory entry")));
     }
     Ok(bundle)
 }
@@ -470,7 +466,7 @@ fn load_ordinary_global_bundle(state: &AppState, id: &str, verb: &str) -> Result
 /// structurally the same exclusion `list`/`read`/`remove` already apply, so
 /// there is no path here that can ever surface a system-tier row's history.
 /// Backs the `GlobalMemoryHistory` MCP tool.
-pub(crate) fn global_memory_history_impl(state: &AppState, id: &str) -> Result<serde_json::Value, String> {
+pub(crate) fn global_memory_history_impl(state: &AppState, id: &str) -> Result<serde_json::Value, ApiError> {
     load_ordinary_global_bundle(state, id, "history")?;
     let versions: Vec<_> = state.id_store.bundle_version_list(id)
         .map_err(|e| format!("globalmemory.history: store: {e}"))?
@@ -497,16 +493,16 @@ pub(crate) fn global_memory_diff_impl(
     id: &str,
     from_version_id: &str,
     to_version_id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     load_ordinary_global_bundle(state, id, "diff")?;
     let from = state.id_store.bundle_version_get(from_version_id)
         .map_err(|e| format!("globalmemory.diff: store: {e}"))?
-        .ok_or_else(|| format!("globalmemory.diff: version {from_version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.diff: version {from_version_id} not found")))?;
     let to = state.id_store.bundle_version_get(to_version_id)
         .map_err(|e| format!("globalmemory.diff: store: {e}"))?
-        .ok_or_else(|| format!("globalmemory.diff: version {to_version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.diff: version {to_version_id} not found")))?;
     if from.bundle_id != id || to.bundle_id != id {
-        return Err(format!("globalmemory.diff: one or both versions do not belong to {id}"));
+        return Err(ApiError::internal(format!("globalmemory.diff: one or both versions do not belong to {id}")));
     }
     Ok(json!({ "diff": bundle_version_diff(&from, &to) }))
 }
@@ -548,13 +544,13 @@ pub(crate) fn global_memory_revert_impl(
     written_by_uid: &str,
     id: &str,
     version_id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let mut bundle = load_ordinary_global_bundle(state, id, "revert")?;
     let target = state.id_store.bundle_version_get(version_id)
         .map_err(|e| format!("globalmemory.revert: store: {e}"))?
-        .ok_or_else(|| format!("globalmemory.revert: version {version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.revert: version {version_id} not found")))?;
     if target.bundle_id != id {
-        return Err(format!("globalmemory.revert: version {version_id} does not belong to {id}"));
+        return Err(ApiError::internal(format!("globalmemory.revert: version {version_id} does not belong to {id}")));
     }
 
     // A removed entry comes back as Global Memory, last in the order.
@@ -572,7 +568,7 @@ pub(crate) fn global_memory_revert_impl(
         // returns `None` only for a row that stays non-global — so this branch is
         // unreachable in practice, but
         // failing loudly beats silently reporting success with no new version.
-        .ok_or_else(|| "globalmemory.revert: no version was recorded (unexpected: entry is not global)".to_string())?;
+        .ok_or_else(|| ApiError::internal("globalmemory.revert: no version was recorded (unexpected: entry is not global)"))?;
     if restoring {
         append_to_order(state, agent_id, id, "globalmemory.revert")?;
     }

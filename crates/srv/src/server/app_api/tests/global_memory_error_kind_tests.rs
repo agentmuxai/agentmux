@@ -195,3 +195,15 @@ async fn an_error_passed_on_from_below_keeps_the_status_its_words_give() {
         (INTERNAL, "globalmemory.write: reach: database is locked".to_string())
     );
 }
+
+/// The status is the error's kind, whatever a value in its words says. (Read from the words, a
+/// reach of `"invalid"` turned this 500 into a 400.)
+#[tokio::test]
+async fn the_status_does_not_follow_a_word_the_caller_typed() {
+    let state = state_with_entries();
+
+    assert_eq!(
+        answer(global_memory_reach_impl(&state, "agent-1", "missing", "invalid")),
+        (INTERNAL, "globalmemory: reach must be \"fleet\" or \"machine\", not \"invalid\"".to_string())
+    );
+}
