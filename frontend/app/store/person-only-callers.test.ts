@@ -82,7 +82,7 @@ const PROMPTS: Record<string, string[]> = {
     "app/view/agent/components/AgentSeatPanelState.ts": ["app/view/agent/components/AgentSeatPanel.tsx"],
     "app/view/agent/components/SeatRosterImport.tsx": ["app/view/agent/components/AgentSeatPanel.tsx"],
     "app/view/agent/components/AgentMovePanel.tsx": ["app/view/agent/components/AgentMovePanel.tsx"],
-    "app/view/swarm/swarm-move-panel.tsx": ["app/view/swarm/swarm-move-panel.tsx"],
+    "app/view/swarm/swarm-move-run.ts": ["app/view/swarm/swarm-move-panel.tsx"],
     "app/view/agent/failure/takeover.ts": ["app/view/agent/failure/failure-accessory.ts"],
     "app/view/agent/failure/open-in-other-pane.ts": ["app/view/agent/failure/failure-accessory.ts"],
     "app/view/drone/drone-template-picker.tsx": ["app/view/drone/drone-template-picker.tsx"],
