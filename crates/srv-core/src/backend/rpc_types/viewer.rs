@@ -32,6 +32,58 @@ pub struct ViewerDeviceInfo {
     /// It paired with a key, so it can sign what it sends. A device without
     /// one must pair again before it can be allowed to send.
     pub has_key: bool,
+    /// `phone` or `computer` (another computer's remote panes).
+    pub device_kind: String,
+    /// The host's person stopped its viewing (`viewer.stop-watching`): it opens no feed until allowed again.
+    pub viewing_stopped: bool,
+}
+
+/// One paired device watching one agent, in `viewer.watching`.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ViewerWatchInfo {
+    pub device_id: String,
+    pub device_name: String,
+    /// `phone` or `computer`.
+    pub device_kind: String,
+    /// The agent's name.
+    pub agent: String,
+    /// When its feed of the agent opened (unix ms).
+    #[ts(type = "number")]
+    pub since_ms: i64,
+    /// When it last sent the agent a message (unix ms); absent when it hasn't since srv started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub last_sent_ms: Option<i64>,
+}
+
+/// `viewer.watching`: who watches which agent now, and the time srv answered (unix ms).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ViewerWatchingResult {
+    pub watching: Vec<ViewerWatchInfo>,
+    #[ts(type = "number")]
+    pub now_ms: i64,
+}
+
+/// `viewer.stop-watching`: end a paired device's open feeds now and open none until it is allowed again (`resume`),
+/// without revoking it. Held until srv restarts.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandViewerStopWatchingData {
+    pub device_id: String,
+    /// Allow a stopped device to watch again instead.
+    #[serde(default)]
+    #[ts(optional)]
+    pub resume: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct ViewerStopWatchingResult {
+    /// How many of its open feeds were closed.
+    #[ts(type = "number")]
+    pub feeds_closed: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

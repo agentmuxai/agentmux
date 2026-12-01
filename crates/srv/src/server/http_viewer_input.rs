@@ -70,6 +70,16 @@ fn delivery_refusal(error: &str) -> Response {
 
 /// Deliver `text` to `block_id` as the user's turn, the way a Swarm
 /// broadcast is (`app_api::fleet::deliver_broadcast_turn`).
+/// After a delivery from `device` to `agent`: the send ledger learns how it went (a failed one may be retried); a
+/// delivered one shows the device as driving the agent on the host, and a failed one's origin is forgotten.
+fn settle(state: &AppState, (device_id, agent): (&str, &str), block_id: &str, message_id: &str, sent: Option<Sent>) {
+    state.viewer.sends.lock().finish(device_id, message_id, sent);
+    match sent {
+        Some(_) => state.viewer.note_sent(device_id, agent, agentmux_common::time::now_ms()),
+        None => origin::forget(block_id, message_id),
+    }
+}
+
 async fn deliver(state: &AppState, block_id: &str, text: &str) -> Result<Sent, Response> {
     let input = TurnInput { from: MessageOrigin::user(), text: text.to_string(), joins_turn: None };
     match crate::bootstrap::route_agent_message_from(block_id, text, Some(input), MessageOrigin::user(), &[], None) {
@@ -203,14 +213,11 @@ pub(crate) async fn handle_viewer_input(
         let state = state.clone();
         let device_id = device.device_id.clone();
         let origin = DeviceOrigin { device: device.device_name.clone(), message_id: message_id.clone() };
-        let message_id = message_id.clone();
+        let (message_id, agent_name) = (message_id.clone(), agent.agent_id.clone());
         async move {
             origin::expect(&block_id, &text, origin);
             let outcome = deliver(&state, &block_id, &text).await;
-            state.viewer.sends.lock().finish(&device_id, &message_id, outcome.as_ref().ok().copied());
-            if outcome.is_err() {
-                origin::forget(&block_id, &message_id);
-            }
+            settle(&state, (&device_id, &agent_name), &block_id, &message_id, outcome.as_ref().ok().copied());
             outcome
         }
     });
