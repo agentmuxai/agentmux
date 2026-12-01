@@ -8,6 +8,7 @@ import {
     bouncingTabId,
     markTabLanded,
     computeInsertionPoint,
+    gapGlideMs,
     insertionPointToIndex,
     tabWrapperRefs,
     startWindowTabDrag,
@@ -287,6 +288,8 @@ describe("the tab rects of a window-tab drag", () => {
         endDrag("cancel");
         tabWrapperRefs.clear();
         setInsertionPoint(null);
+        vi.useRealTimers();
+        setAnimationSettings({});
     });
 
     test("are read once for the drag, however many pointer moves ask", () => {
@@ -335,29 +338,75 @@ describe("the tab rects of a window-tab drag", () => {
         expect(reads).toBe(6);
     });
 
-    test("are read again when the insertion point moves: its gap moves the tabs", () => {
+    test("are read on every move while a new insertion point glides its gap open, and kept once it is open", () => {
+        vi.useFakeTimers();
         countedTab("a", 0, 100);
         countedTab("b", 100, 100);
         beginDrag("window-tab", { tabId: "dragged" });
-        // The first place: its gap opens, so the next move reads the tabs where they are now.
+        // The first place: its gap opens, and the tabs move for as long as it glides.
         setInsertionPoint(computeInsertionPoint(20));
         expect(reads).toBe(2);
         setInsertionPoint(computeInsertionPoint(25));
-        expect(reads).toBe(4);
-        // The same place, a new object each move: nothing changed, nothing is read.
         setInsertionPoint(computeInsertionPoint(30));
+        expect(reads).toBe(6);
+        vi.advanceTimersByTime(gapGlideMs() - 1);
+        setInsertionPoint(computeInsertionPoint(31));
+        expect(reads).toBe(8);
+        // The gap is open: the tabs are read where they came to rest, and kept. The same place, a new object each move.
+        vi.advanceTimersByTime(1);
         setInsertionPoint(computeInsertionPoint(35));
-        expect(reads).toBe(4);
-        // Past the first tab's centre: the gap opens elsewhere.
+        setInsertionPoint(computeInsertionPoint(40));
+        expect(reads).toBe(10);
+        // Past the first tab's centre: the gap opens elsewhere, and glides again.
         setInsertionPoint(computeInsertionPoint(60));
         expect(insertionPoint()).toEqual({ beforeTabId: "a", afterTabId: "b" });
-        expect(reads).toBe(4);
+        expect(reads).toBe(10);
         computeInsertionPoint(61);
-        expect(reads).toBe(6);
-        // No place at all: the gap closes.
+        computeInsertionPoint(61);
+        expect(reads).toBe(14);
+        vi.advanceTimersByTime(gapGlideMs());
+        computeInsertionPoint(61);
+        computeInsertionPoint(61);
+        expect(reads).toBe(16);
+        // No place at all: the gap closes, and the tabs glide back.
         setInsertionPoint(null);
         computeInsertionPoint(61);
-        expect(reads).toBe(8);
+        computeInsertionPoint(61);
+        expect(reads).toBe(20);
+    });
+
+    test("give the place the tabs at rest give, not the place they had part of the way through the glide", () => {
+        vi.useFakeTimers();
+        countedTab("a", 0, 100);
+        const b = countedTab("b", 100, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        // The gap opens before "a", and "b" glides to the right of where it was.
+        setInsertionPoint(computeInsertionPoint(20));
+        b.move(104);
+        // A pointer move part of the way: "b" is centred on 154.
+        expect(computeInsertionPoint(156)).toEqual({ beforeTabId: "b", afterTabId: null });
+        b.move(124);
+        vi.advanceTimersByTime(gapGlideMs());
+        // At rest it is centred on 174, so the same pointer is before it.
+        expect(computeInsertionPoint(156)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+        expect(computeInsertionPoint(160)).toEqual({ beforeTabId: "a", afterTabId: "b" });
+    });
+
+    test("wait for the glide as long as it takes at the window's Animations setting", () => {
+        vi.useFakeTimers();
+        const base = gapGlideMs();
+        setAnimationSettings({ "animation:preset": "slow" });
+        expect(gapGlideMs()).toBeGreaterThan(base);
+        countedTab("a", 0, 100);
+        beginDrag("window-tab", { tabId: "dragged" });
+        setInsertionPoint(computeInsertionPoint(20));
+        expect(reads).toBe(1);
+        vi.advanceTimersByTime(base);
+        moves(2);
+        expect(reads).toBe(3);
+        vi.advanceTimersByTime(gapGlideMs() - base);
+        moves(3);
+        expect(reads).toBe(4);
     });
 
     test("are read again after a look at the layout has run: a tab came, went or changed its width", async () => {
