@@ -13,14 +13,24 @@ use crate::backend::vault::route_key;
 /// `Needs a key` tag leaves its tile.
 pub(crate) fn settle_all(state: &AppState) {
     let Ok(defs) = state.mstore.agent_def_list() else { return };
+    let (taken, relaunch_these) = settle_each(state, &defs, |label| route_key::present(&state.identity_store, label));
+    if taken {
+        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
+    relaunch_off_the_runtime(state, relaunch_these);
+}
+
+/// Settles each agent that waits: whether anything changed (the windows are told), and the agents that took their route, the only ones
+/// whose panes are restarted onto it. `key_present` says whether the Vault has a key, by label.
+fn settle_each(state: &AppState, defs: &[crate::backend::storage::AgentDefinition], key_present: impl Fn(&str) -> bool) -> (bool, Vec<String>) {
     let mut taken = false;
     let mut relaunch_these = Vec::new();
-    for def in &defs {
+    for def in defs {
         // One read per agent: nearly every agent waits for nothing.
         if pending_route::pending_of(&state.mstore, &def.id).is_none() {
             continue;
         }
-        match pending_route::settle(&state.mstore, &def.id, |label| route_key::present(&state.identity_store, label)) {
+        match pending_route::settle(&state.mstore, &def.id, &key_present) {
             Settled::Taken(choice) => {
                 tracing::info!(agent = %def.id, route = %choice.route, "a moved agent took its route: its key is here");
                 taken = true;
@@ -30,10 +40,7 @@ pub(crate) fn settle_all(state: &AppState) {
             Settled::Waiting(_) | Settled::Nothing => {}
         }
     }
-    if taken {
-        state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
-    }
-    relaunch_off_the_runtime(state, relaunch_these);
+    (taken, relaunch_these)
 }
 
 /// The Vault announces a change from async handlers, and a restart can wait on a pane's controller (a lock, and for an idle pane a stop
@@ -85,6 +92,32 @@ mod tests {
         settle_all(&state);
         assert_eq!(pending_route::pending_of(&state.mstore, "needs-key-1"), Some(pending), "no key here: it keeps waiting");
         assert!(crate::backend::model_gateway::launch::choice_of(&state.mstore, "needs-key-1").is_none());
+    }
+
+    /// An agent that waits for the catalog's first route, in a state of its own.
+    fn waiting(state: &AppState, id: &str) -> crate::backend::storage::AgentDefinition {
+        let mut def = crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let first = crate::backend::model_gateway::catalog::ROUTES.first().expect("the catalog has a route");
+        let pending = Pending { harness: first.harness.to_string(), route: first.id.to_string(), model: first.default_model.to_string(), key_label: first.key_label.to_string() };
+        pending_route::set_pending(&state.mstore, id, &pending).unwrap();
+        def
+    }
+
+    #[tokio::test]
+    async fn only_an_agent_that_took_its_route_is_sent_to_restart_its_panes() {
+        let state = crate::server::tests::test_state();
+        let (took, still, chose) = (waiting(&state, "restart-took"), waiting(&state, "restart-still"), waiting(&state, "restart-chose"));
+        // The person chose a route of their own for the third meanwhile: its pending one is dropped, not taken.
+        let first = crate::backend::model_gateway::catalog::ROUTES.first().unwrap();
+        crate::backend::model_gateway::launch::set_choice(&state.mstore, "restart-chose", first.harness, first.id, first.default_model).unwrap();
+        let (changed, relaunch) = settle_each(&state, &[took], |_| true);
+        assert!(changed);
+        assert_eq!(relaunch, vec!["restart-took".to_string()], "taken: its panes restart");
+        let (changed, relaunch) = settle_each(&state, &[still], |_| false);
+        assert!(!changed && relaunch.is_empty(), "still waiting: nothing changed, nothing restarts");
+        let (changed, relaunch) = settle_each(&state, &[chose], |_| true);
+        assert!(changed && relaunch.is_empty(), "dropped: the windows are told, no pane restarts");
     }
 
     #[tokio::test]
