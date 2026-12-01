@@ -26,12 +26,13 @@
  * Task A1 (component), Task B2/B3 (agent/term migration onto it).
  */
 
-import type { Accessor, JSX } from "solid-js";
+import { splitProps, type Accessor, type JSX } from "solid-js";
 import { BlockFrame_Header } from "@/app/block/blockframe";
 import { NodeModel } from "@/layout/index";
 import { PaneTabStrip, type PaneTabStripProps } from "./PaneTabStrip";
 
-export interface PaneHeaderTabStripProps<T> extends PaneTabStripProps<T> {
+/** What the header row itself reads; everything else a caller passes is the strip's. */
+interface PaneHeaderOwnProps {
     nodeModel: NodeModel;
     /** The ACTIVE stack member's ViewModel, reactive — re-passed by the
      *  caller on every switch. `null` renders BlockFrame_Header's own
@@ -55,48 +56,32 @@ export interface PaneHeaderTabStripProps<T> extends PaneTabStripProps<T> {
     headerBgOverride?: string;
 }
 
+const HEADER_OWN_PROPS = [
+    "nodeModel",
+    "viewModel",
+    "activeBlockId",
+    "connBtnRef",
+    "changeConnModalAtom",
+    "error",
+    "headerBgOverride",
+] as const satisfies readonly (keyof PaneHeaderOwnProps)[];
+
+/**
+ * A strip's props, less the ones a Pane's header decides itself (`flashOnActivity`, `paneKey`, `sourceTabId`) and the two
+ * that are for strips inside a pane's content (`zoomFactor`, `docDrag`), plus the header row's own.
+ */
+export type PaneHeaderTabStripProps<T> = PaneHeaderOwnProps &
+    Omit<PaneTabStripProps<T>, "flashOnActivity" | "paneKey" | "sourceTabId" | "zoomFactor" | "docDrag">;
+
 export function PaneHeaderTabStrip<T>(props: PaneHeaderTabStripProps<T>): JSX.Element {
+    // Every strip prop goes through as it was given: a prop added to the strip reaches a Pane's header with no line here.
+    const [, strip] = splitProps(props, HEADER_OWN_PROPS);
     const pillStrip = (
-        <PaneTabStrip
-            tabs={props.tabs}
-            activeId={props.activeId}
-            animateWidth={props.animateWidth}
-            getId={props.getId}
-            getLabel={props.getLabel}
-            getIcon={props.getIcon}
-            getTooltip={props.getTooltip}
-            getTooltipDetail={props.getTooltipDetail}
-            getTooltipSeat={props.getTooltipSeat}
-            getTooltipModel={props.getTooltipModel}
-            getTooltipWhere={props.getTooltipWhere}
-            getTooltipAge={props.getTooltipAge}
-            getTooltipTask={props.getTooltipTask}
-            getTooltipContext={props.getTooltipContext}
-            getTooltipIdle={props.getTooltipIdle}
-            getAttention={props.getAttention}
-            getTabClass={props.getTabClass}
-            getColor={props.getColor}
+        <PaneTabStrip<T>
+            {...strip}
             // A Pane's own header: ids are blockIds, so a pill can be the
             // target of an activity flash (SPEC_AGENT_ACTIVITY_TAB_FLASH_2026_09_23.md).
             flashOnActivity
-            useProgress={props.useProgress}
-            collapsed={props.collapsed}
-            isClosing={props.isClosing}
-            onTabContextMenu={props.onTabContextMenu}
-            onActivate={props.onActivate}
-            onSelect={props.onSelect}
-            onClose={props.onClose}
-            onTabDoubleClick={props.onTabDoubleClick}
-            renderLabel={props.renderLabel}
-            onAdd={props.onAdd}
-            addTitle={props.addTitle}
-            addLabel={props.addLabel}
-            onReorder={props.onReorder}
-            onReceiveForeignTab={props.onReceiveForeignTab}
-            onReceiveForeignTabs={props.onReceiveForeignTabs}
-            acceptsForeignTabs={props.acceptsForeignTabs}
-            bodyDrop={props.bodyDrop}
-            selection={props.selection}
             // Derived from `nodeModel` (this strip's own Pane) rather than
             // requiring a redundant caller-supplied prop — `PaneTabStrip`'s
             // `canDrop` uses it to reject a pill dragged from a DIFFERENT

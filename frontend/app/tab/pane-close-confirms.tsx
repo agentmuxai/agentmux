@@ -18,11 +18,14 @@ import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
 
 type Answer = { onAnswer: (close: boolean) => void } & PaneRequestProps;
 
+/** Answering either question closes its modal, then tells whoever asked. */
+const answerOf = (props: Answer) => (close: boolean) => {
+    props.close();
+    props.onAnswer(close);
+};
+
 export function CloseBusyConfirm(props: { busy: BusyMember[] } & Answer): JSX.Element {
-    const answer = (close: boolean) => {
-        props.close();
-        props.onAnswer(close);
-    };
+    const answer = answerOf(props);
     return (
         <ConfirmModal
             open={true}
@@ -42,10 +45,7 @@ export function CloseBusyConfirm(props: { busy: BusyMember[] } & Answer): JSX.El
 }
 
 export function LeaveSiteConfirm(props: { leaving: LeavePrompt[] } & Answer): JSX.Element {
-    const answer = (close: boolean) => {
-        props.close();
-        props.onAnswer(close);
-    };
+    const answer = answerOf(props);
     return (
         <ConfirmModal
             open={true}
