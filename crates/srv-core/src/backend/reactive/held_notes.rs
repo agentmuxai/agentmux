@@ -32,7 +32,7 @@ pub const MAX_PER_PANE: usize = 8;
 pub const MAX_PANES: usize = 512;
 
 /// Between a message and the notes that go with it.
-const SEPARATOR: &str = "\n\n";
+pub(crate) const SEPARATOR: &str = "\n\n";
 
 /// Held notes, per pane (block id): `(key, text)`, oldest first.
 #[derive(Debug, Default)]

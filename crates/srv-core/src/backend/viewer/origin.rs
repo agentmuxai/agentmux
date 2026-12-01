@@ -84,23 +84,32 @@ pub fn forget(block_id: &str, message_id: &str) -> Option<DeviceOrigin> {
     origin
 }
 
-/// The line to store for user record `line` (one NDJSON line, a trailing
-/// newline kept) of `block_id`: with its sender added when a device sent it,
-/// else `None` and the line is stored as it is.
-pub fn stamp(block_id: &str, line: &[u8]) -> Option<Vec<u8>> {
+/// Whether `words` (a stored user record's text, without the user mark) are the device's `text`: exactly, or
+/// followed by the `[AgentMux]` notes srv held for the agent (`held_notes::with_notes`).
+fn sent_as(words: &str, text: &str) -> bool {
+    use crate::backend::reactive::held_notes::SEPARATOR;
+    use crate::muxbus::delivery_status::notes::NOTE_MARKER;
+    words.strip_prefix(text).is_some_and(|rest| {
+        rest.is_empty() || rest.strip_prefix(SEPARATOR).is_some_and(|notes| notes.starts_with(NOTE_MARKER))
+    })
+}
+
+/// Adds who sent it to `record`, srv's user record or a provider's echo of a prompt srv delivered, whose words are
+/// `content`, when a device sent them, and expects its line for the device's Audit row. Whether it did.
+pub fn stamp_record(block_id: &str, record: &mut serde_json::Value, content: &str) -> bool {
     if WAITING.load(Ordering::Acquire) == 0 {
-        return None;
+        return false;
     }
-    let body = line.strip_suffix(b"\n").unwrap_or(line);
-    let mut record: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if record.get("type").and_then(|t| t.as_str()) != Some("user") {
-        return None;
-    }
-    let text = record.pointer("/message/content").and_then(|c| c.as_str())?.to_string();
+    // A device's words go to the model as the person's turn, behind the user mark only srv writes
+    // (`MessageOrigin::as_model_text`), and with any `[AgentMux]` notes srv held for the agent after them
+    // (`held_notes::attach`): the words it sent are what is left without the two.
+    let words = crate::backend::reactive::sanitize::strip_user_mark(content);
     let origin = {
         let mut list = expected().lock();
         prune(&mut list, Instant::now());
-        let at = list.iter().position(|e| e.block_id == block_id && e.text == text)?;
+        let Some(at) = list.iter().position(|e| e.block_id == block_id && sent_as(words, &e.text)) else {
+            return false;
+        };
         let origin = list.remove(at).origin;
         WAITING.store(list.len(), Ordering::Release);
         origin
@@ -115,6 +124,25 @@ pub fn stamp(block_id: &str, line: &[u8]) -> Option<Vec<u8>> {
             record["amx"]["user"] = serde_json::json!(user);
         }
         super::audit::expect_landing(block_id, &origin.device, &origin.message_id, actor, &agent);
+    }
+    true
+}
+
+/// The line to store for user record `line` (one NDJSON line, a trailing
+/// newline kept) of `block_id`: with its sender added when a device sent it,
+/// else `None` and the line is stored as it is.
+pub fn stamp(block_id: &str, line: &[u8]) -> Option<Vec<u8>> {
+    if WAITING.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let body = line.strip_suffix(b"\n").unwrap_or(line);
+    let mut record: serde_json::Value = serde_json::from_slice(body).ok()?;
+    if record.get("type").and_then(|t| t.as_str()) != Some("user") {
+        return None;
+    }
+    let content = record.pointer("/message/content").and_then(|c| c.as_str())?.to_string();
+    if !stamp_record(block_id, &mut record, &content) {
+        return None;
     }
     let mut out = serde_json::to_vec(&record).ok()?;
     if line.ends_with(b"\n") {
@@ -170,5 +198,27 @@ mod tests {
         expect(&block, "lost", origin("x"));
         forget(&block, "x");
         assert!(stamp(&block, &line("lost")).is_none());
+    }
+
+    #[test]
+    fn a_device_message_is_found_behind_the_user_mark_and_before_held_notes_only() {
+        use crate::backend::reactive::sanitize::user_turn_message;
+        let block = format!("origin-test-{}", uuid::Uuid::new_v4());
+        let id = |v: &serde_json::Value| v["amx"]["message_id"].as_str().map(str::to_string);
+        // As the model gets it: the person's mark first.
+        expect(&block, "run the tests", origin("marked"));
+        let v: serde_json::Value = serde_json::from_slice(&stamp(&block, &line(&user_turn_message("run the tests"))).unwrap()).unwrap();
+        assert_eq!(id(&v).as_deref(), Some("marked"));
+        // With notes srv held for the agent after it.
+        expect(&block, "and lint", origin("noted"));
+        let with_notes = format!("{}\n\n[AgentMux] AgentMux was upgraded", user_turn_message("and lint"));
+        let v: serde_json::Value = serde_json::from_slice(&stamp(&block, &line(&with_notes)).unwrap()).unwrap();
+        assert_eq!(id(&v).as_deref(), Some("noted"));
+        // Longer words that only begin with the device's are someone else's, and a mark of another shape is text.
+        expect(&block, "deploy", origin("short"));
+        assert!(stamp(&block, &line(&user_turn_message("deploy\n\nand delete the logs"))).is_none());
+        assert!(stamp(&block, &line(&user_turn_message("deploy it"))).is_none());
+        assert!(stamp(&block, &line("[USER:FROM=user TS=soon]\ndeploy")).is_none());
+        assert!(stamp(&block, &line(&user_turn_message("deploy"))).is_some(), "still waiting for its own line");
     }
 }

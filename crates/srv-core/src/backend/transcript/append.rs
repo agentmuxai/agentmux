@@ -113,11 +113,13 @@ fn persist_user_line_as(
 
 /// `line` stored as the record of a prompt srv delivered, when it is the provider echoing one: with
 /// the origin the ledger holds, signed. The echo's own `amx`, if it has one, is dropped first: only
-/// srv says where a message came from.
+/// srv says where a message came from (a paired device that sent it, `viewer::origin`, among it).
 fn origin_of_echo(block_id: &str, line: &str, global_output_zone: Option<&str>) -> Option<String> {
-    let record = origin_sig::echoed_prompt(line).and_then(|text| super::origin_ledger::take(block_id, &text))?;
+    let text = origin_sig::echoed_prompt(line)?;
+    let record = super::origin_ledger::take(block_id, &text)?;
     let mut value: serde_json::Value = serde_json::from_str(line).ok()?;
     value.as_object_mut()?.remove("amx");
+    crate::backend::viewer::origin::stamp_record(block_id, &mut value, &text);
     let stored = format!("{value}\n");
     let stamped = crate::backend::message_origin::stamp_bytes(withhold::text(&stored).as_bytes(), &record);
     let owner = origin_sig::owner_of_zone(global_output_zone.unwrap_or(block_id));
