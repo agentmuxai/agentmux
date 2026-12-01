@@ -96,7 +96,7 @@ pub const OPS: [OpSpec; 17] = [
         ("Don't receive", "Receive now"),
         30,
         true,
-        &["agent", "from", "asked_by", "runs", "carries", "size"],
+        &["agent", "from", "asked_by", "runs", "carries", "size", "move"],
     ),
 ];
 

@@ -31,6 +31,8 @@ const HOLD: Duration = Duration::from_secs(30 * 60);
 
 /// What the request stands for.
 struct Held {
+    /// The staging area the move is in (its address): one per AgentMux, so a table shared by tests never crosses areas.
+    area: usize,
     move_id: String,
     who: Counterpart,
     attempt: u32,
@@ -40,6 +42,10 @@ struct Held {
 fn held() -> MutexGuard<'static, HashMap<String, Held>> {
     static HELD: OnceLock<Mutex<HashMap<String, Held>>> = OnceLock::new();
     HELD.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn area_of(staging: &Staging) -> usize {
+    std::ptr::from_ref(staging) as usize
 }
 
 fn fit(text: &str) -> String {
@@ -66,10 +72,14 @@ fn facts(caller: &RemoteCaller, summary: &OfferSummary) -> BTreeMap<String, Stri
     BTreeMap::from([
         ("agent".to_string(), fit(&summary.agent_name)),
         ("from".to_string(), fit(&caller.machine)),
-        ("asked_by".to_string(), fit(&format!("{} ({})", caller.actor(), summary.asker_kind))),
+        // Who asked, as the source signed it: the agent that sends the move may be another than the one that asked.
+        ("asked_by".to_string(), fit(&format!("{} ({})", summary.requester, summary.asker_kind))),
         ("runs".to_string(), fit(&summary.runtime)),
         ("carries".to_string(), fit(&carries)),
         ("size".to_string(), size_text(summary.total_bytes)),
+        // The move and the attempt the person is shown, so a higher attempt is a request of its own: a request is joined
+        // by its facts, and a joined one would carry an earlier attempt's countdown over to the replacement.
+        ("move".to_string(), format!("{} attempt {}", summary.move_id.chars().take(8).collect::<String>(), summary.attempt)),
     ])
 }
 
@@ -84,17 +94,17 @@ pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpa
     if id.is_empty() {
         return Err(RemoteRefusal::failed("the request for the person could not be filed"));
     }
+    let staging = state.move_staging.as_deref().ok_or_else(|| RemoteRefusal::new("not_available", "this AgentMux has no staging area for incoming agents"))?;
     // Moves whose requests ended since are ended first, so no entry is let go with its move left waiting.
-    if let Some(staging) = state.move_staging.as_deref() {
-        settle(staging, None);
-    }
+    settle(staging, None);
     let mut all = held();
     if all.len() >= MAX_HELD && !all.contains_key(&id) {
         drop(all);
         let _ = registry().cancel(&id, &owner, agentmux_common::time::now_ms());
         return Err(RemoteRefusal::new("busy", "too many moves are waiting for an answer here; try again when one has been decided"));
     }
-    all.insert(id, Held { move_id: summary.move_id.clone(), who: who.clone(), attempt: summary.attempt, at: Instant::now() });
+    // A request that was joined keeps what it was filed for: the facts name the move and the attempt, so it is the same.
+    all.entry(id).or_insert(Held { area: area_of(staging), move_id: summary.move_id.clone(), who: who.clone(), attempt: summary.attempt, at: Instant::now() });
     Ok(())
 }
 
@@ -114,6 +124,7 @@ fn settle(staging: &Staging, only: Option<(&str, &Counterpart)>) {
         let mut all = held();
         let ids: Vec<String> = all
             .iter()
+            .filter(|(_, h)| h.area == area_of(staging))
             .filter(|(_, h)| only.is_none_or(|(move_id, who)| h.move_id == move_id && h.who == *who))
             .filter(|(id, h)| h.at.elapsed() >= HOLD || registry().get(id).is_none_or(|r| !r.status.is_open() && r.status != Status::Done))
             .map(|(id, _)| id.clone())
