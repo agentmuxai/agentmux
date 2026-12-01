@@ -69,6 +69,9 @@ struct Journal {
     host: String,
     file: PathBuf,
     manifest_hash: String,
+    /// The install the move was offered to: a resume goes to that one, whatever else answers to the host's name now.
+    #[serde(default)]
+    dest_install: String,
     contents: Vec<String>,
 }
 
@@ -340,13 +343,18 @@ enum Begun {
 }
 
 /// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
-async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, operator: &str) -> Result<Begun, Refusal> {
+async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>) -> Result<Begun, Refusal> {
+    let operator = tell.operator;
     // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
     if req.resume {
         let mark = super::agent_handover::current_mark(state, target)?;
         let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
         if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
             return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
+        }
+        // The same computer, not whichever one answers to its name now: the first may hold the agent already.
+        if j.dest_install != tell.dest_install {
+            return Err(refuse(StatusCode::CONFLICT, format!("{host} is not the computer this move was offered to (another computer answers to that name now): nothing was changed. Resume once the first one is back, or bring_back asks it to end the move.")));
         }
         // The destination may have registered it already, with only the answer lost.
         let there = send::call(state, operator, host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
@@ -365,7 +373,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             if again["status"].as_str() != Some("registered") {
                 return Err(refuse(StatusCode::BAD_GATEWAY, "the destination did not answer that the agent is registered; the agent stays handed over here: Agents move with resume asks again"));
             }
-            return Ok(Begun::Finished(finish(state, target, host, &j).await?));
+            return Ok(Begun::Finished(finish(state, target, host, &j, &again, tell).await?));
         }
         j.attempt += 1;
         Ok(Begun::Go(j, true))
@@ -390,6 +398,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             host: host.to_string(),
             file,
             manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
+            dest_install: tell.dest_install.to_string(),
             contents: contents_of(&exported),
         };
         Ok(Begun::Go(journal, false))
@@ -416,7 +425,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         }));
     }
 
-    let (journal, resumed) = match begin(state, actor, req, &target, &host, &operator).await? {
+    let (journal, resumed) = match begin(state, actor, req, &target, &host, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }).await? {
         Begun::Finished(done) => return Ok(done),
         Begun::Go(journal, resumed) => (journal, resumed),
     };
@@ -464,7 +473,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     if committed["status"].as_str() != Some("registered") {
         return Err(stopped(unreachable(&host, "the commit", "it did not answer that the agent is registered")));
     }
-    let mut body = finish(state, &target, &host, &journal).await?;
+    let mut body = finish(state, &target, &host, &journal, &committed, &Tell { operator: &operator, me: &me, dest_install: &dest.install_id }).await?;
     body["resumed"] = json!(resumed);
     body["warnings"] = committed["warnings"].clone();
     Ok(body)
@@ -481,15 +490,18 @@ fn declined(state: &AppState, target: &crate::backend::storage::AgentDefinition,
 }
 
 /// The destination registered the agent: it is marked moved here, and the file and the journal are removed.
-async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinition, host: &str, journal: &Journal) -> Result<Value, Refusal> {
+async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinition, host: &str, journal: &Journal, registered: &Value, tell: &Tell<'_>) -> Result<Value, Refusal> {
     // The mark is written whatever it was: the agent is registered there, so it must not start here. If someone had cleared
     // the hand-over meanwhile it may be running here now, and that is said.
     let brought_back = !super::agent_handover::current_mark(state, target)?.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash);
     super::agent_handover::mark_moved(state, target, host, &journal.manifest_hash).map_err(|e| internal(format!("the agent is registered at {host}, but the mark could not be written here: {e}")))?;
     let _ = std::fs::remove_file(&journal.file);
     let _ = std::fs::remove_file(journal_path(&target.id));
+    // Only now, after the destination answered `registered` and the mark is written, are the other computers told.
+    let told = tell_peers(state, target, journal, registered, tell).await;
     Ok(json!({
         "status": "moved",
+        "peers_told": told,
         "agent": target.name,
         "agent_id": target.id,
         "to": host,
@@ -499,6 +511,48 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
             "The agent is registered at the destination, stopped, with its memory and history; start it there. It starts nowhere here. Its history was carried as it is."
         },
     }))
+}
+
+/// What telling the peers needs.
+struct Tell<'a> {
+    operator: &'a str,
+    me: &'a crate::backend::storage::wan_identity::WanInstance,
+    dest_install: &'a str,
+}
+
+/// The statement that the name moved, signed by this install and sent to every other computer on the LAN: the ones that
+/// pinned the name under this install move their pin when the new key shows up, and the others refuse it as they do not hold
+/// the name. Best effort: a computer not reached falls back to accepting the key by hand. How many accepted it.
+async fn tell_peers(state: &AppState, target: &crate::backend::storage::AgentDefinition, journal: &Journal, registered: &Value, tell: &Tell<'_>) -> usize {
+    let new_key = registered["lan_key"].as_str().unwrap_or_default();
+    // The key is under the name the agent has there: a name that changed is a new name to peers, not a moved one.
+    if new_key.is_empty() || !registered["agent"]["slug"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&target.slug)) {
+        return 0;
+    }
+    let Ok(old) = state.mstore.agent_lan_key_ensure(&target.slug) else { return 0 };
+    let old_fp = crate::server::reactive::lan_continuity::fingerprint(&old.public_key);
+    let Ok(cert) = crate::backend::agent_move::handover::HandoverCertificate::sign(
+        &tell.me.private_key,
+        &target.slug,
+        &target.id,
+        &old_fp,
+        new_key,
+        (&tell.me.instance_id, tell.dest_install),
+        &journal.move_id,
+        agentmux_common::time::now_secs(),
+    ) else {
+        return 0;
+    };
+    let peers = crate::backend::lan::discovery::one_per_instance(state.lan_discovery.get_instances());
+    let mut accepted = 0;
+    for peer in peers.iter().filter(|p| p.install_id != tell.dest_install && p.install_id != tell.me.instance_id).take(16) {
+        let host = if peer.channel.is_empty() { peer.hostname.trim().to_string() } else { format!("{}/{}", peer.hostname.trim(), peer.channel) };
+        let answer = send::call(state, tell.operator, &host, "agent.moved", json!({ "certificate": cert }), "an agent moved to another computer").await;
+        if answer.status == OpStatus::Done {
+            accepted += 1;
+        }
+    }
+    accepted
 }
 
 #[cfg(test)]
