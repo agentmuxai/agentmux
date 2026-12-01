@@ -24,6 +24,7 @@ pub(crate) mod memory;
 pub(crate) mod move_consent;
 mod move_capacity;
 mod move_harness;
+mod move_key_request;
 mod move_ops;
 mod moved_ops;
 pub(crate) mod op;
