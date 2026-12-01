@@ -98,3 +98,15 @@ async fn a_limit_check_for_an_account_name_that_fits_none_or_several_is_answered
         (INTERNAL, "\"claude-oauth\" names more than one account; use its id".to_string())
     );
 }
+
+/// The status is the error's kind, whatever a value in its words says. (Read from the words, an
+/// account name of `not found` turned this 500 into a 404.)
+#[tokio::test]
+async fn the_status_does_not_follow_a_word_the_caller_typed() {
+    let state = state_with_a_linked_agent();
+
+    assert_eq!(
+        answer(check_account_limits(state, Some("not found".to_string())).await),
+        (INTERNAL, "no account named \"not found\"; Identity with action \"accounts\" lists them".to_string())
+    );
+}
