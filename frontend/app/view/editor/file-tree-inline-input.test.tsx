@@ -46,6 +46,16 @@ describe("a new entry's box that appears while a pointer button is down", () => 
         expect(events).toEqual(["cancel"]);
     });
 
+    it("ends on a blur caused by a later press, after the first one was let go (a click elsewhere)", () => {
+        fireEvent.pointerDown(window);
+        const { events, input } = mount(true);
+        fireEvent.pointerUp(window);
+        // The person presses somewhere else: pointerdown comes before the mousedown that moves the focus.
+        fireEvent.pointerDown(window);
+        input.blur();
+        expect(events).toEqual(["cancel"]);
+    });
+
     it("confirms a name typed during the press when it loses the focus", () => {
         fireEvent.pointerDown(window);
         const { events, input } = mount(true);

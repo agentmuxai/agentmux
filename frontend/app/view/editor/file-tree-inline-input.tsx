@@ -4,7 +4,7 @@
 /** The file tree's inline name editor: for a rename, and for the name of a new file or folder. */
 
 import { createEffect, createSignal, type JSX } from "solid-js";
-import { pointerIsDown } from "./pointer-press";
+import { currentPress } from "./pointer-press";
 
 interface InlineInputProps {
     initialValue: string;
@@ -13,8 +13,8 @@ interface InlineInputProps {
     onCancel: () => void;
     /**
      * A new entry's box: when it appears while a pointer button is down (a context menu runs its item on the press,
-     * and the press's mousedown then moves the focus off the box), a blur with no name typed, before the button is
-     * let go, is not the person leaving: the box takes the focus back and stays. After the button is up, or once
+     * and the press's mousedown then moves the focus off the box), a blur with no name typed, before that button is
+     * let go (a later press elsewhere is the person leaving, and ends it), is not the person leaving: the box takes the focus back and stays. After the button is up, or once
      * something is typed, a blur ends the box as ever.
      */
     keepFocusWhilePressed?: boolean;
@@ -23,7 +23,7 @@ interface InlineInputProps {
 export function InlineInput(props: InlineInputProps): JSX.Element {
     const [value, setValue] = createSignal(props.initialValue);
     let inputRef: HTMLInputElement | undefined;
-    const openedByPress = !!props.keepFocusWhilePressed && pointerIsDown();
+    const openedInPress = props.keepFocusWhilePressed ? currentPress() : null;
 
     createEffect(() => {
         // Auto-focus and select-all on mount.
@@ -66,7 +66,7 @@ export function InlineInput(props: InlineInputProps): JSX.Element {
                 if (e.key === "Escape") cancel();
             }}
             onBlur={() => {
-                if (openedByPress && pointerIsDown() && !committed && !value().trim()) {
+                if (openedInPress != null && currentPress() === openedInPress && !committed && !value().trim()) {
                     setTimeout(() => inputRef?.isConnected && !committed && inputRef.focus(), 0);
                     return;
                 }
