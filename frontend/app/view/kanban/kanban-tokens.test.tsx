@@ -72,6 +72,13 @@ describe("tokenLine", () => {
         expect(container.textContent).toContain("+12k after release");
     });
 
+    it("words later spend by how the task closed: cancelled, failed, or released", () => {
+        const late = { final: true, after_release: 12_000 };
+        expect(tokenLine(card(tokens({ ...late, closed_as: "cancelled" })))!.notes[0]).toBe("+12k after it was cancelled");
+        expect(tokenLine(card(tokens({ ...late, closed_as: "failed" })))!.notes[0]).toBe("+12k after it failed");
+        expect(tokenLine(card(tokens(late)))!.notes[0]).toBe("+12k after release");
+    });
+
     it("never shows a money figure", () => {
         const { container } = render(() => <DrawerTokens card={card(tokens({ not_measured: ["Gemma"], outside_review_rounds: 2 }))} />);
         expect(container.textContent).not.toMatch(/[$€£]|usd|dollar|price/i);

@@ -133,6 +133,8 @@ export interface KanbanCardTokens {
     lower_bound?: boolean;
     /** Review rounds by a reviewer that runs outside AgentMux, whose tokens are not counted. */
     outside_review_rounds?: number;
+    /** A task closed without a release: its figure is final, and spend after that is "after it was cancelled" or "after it failed". Absent otherwise. */
+    closed_as?: "cancelled" | "failed";
 }
 
 export interface KanbanCardFields {
