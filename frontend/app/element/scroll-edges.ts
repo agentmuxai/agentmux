@@ -22,6 +22,7 @@
  */
 
 import { createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { MEASURE_FADE, measureTask } from "./measure-scheduler";
 import { STRIP_EDGE_FADE_PX } from "./strip-reveal";
 
 /** Whether an item `itemWidth` wide cannot sit between the two fades of a box `clientWidth` wide (both in the box's own px). */
@@ -65,10 +66,9 @@ export function createScrollEdges(
             setFadeless(narrow);
             setFlushLeft(atLeft);
         };
-        let frame: number | undefined;
-        const schedule = () => {
-            if (frame == null) frame = requestAnimationFrame(() => { frame = undefined; measure(); });
-        };
+        // After the tab strip takes its step in the same frame: the fades read the widths it leaves (measure-scheduler.ts).
+        const look = measureTask(MEASURE_FADE, measure);
+        const schedule = () => look.request();
         remeasure = schedule;
         const ro = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
         ro?.observe(box);
@@ -81,7 +81,7 @@ export function createScrollEdges(
             ro?.disconnect();
             mo?.disconnect();
             box.removeEventListener("scroll", schedule);
-            if (frame != null) cancelAnimationFrame(frame);
+            look.cancel();
         });
     });
     return { moreLeft, moreRight, flushLeft, fadeless, remeasure: () => remeasure() };
