@@ -563,6 +563,48 @@ pub struct AgentMoveHereResult {
     pub from_block: Option<String>,
 }
 
+/// Request for `agent.move-to-computer`: move `agent` to `host` (as `Agents list` shows it), asking the person at the other
+/// computer. `dry_run` only asks the destination and says what would be sent; `resume` continues a move that stopped. A person
+/// names the agent; the move is made through its leader. The operator's own client only.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentMoveToComputerData {
+    pub agent: String,
+    pub host: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub dry_run: Option<bool>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub resume: Option<bool>,
+}
+
+/// Request for `agent.bring-back`: bring `agent` (handed over or moved to another computer) back here. `force` starts it here
+/// although it may still be live where it went. The operator's own client only.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentBringBackData {
+    pub agent: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub force: Option<bool>,
+}
+
+/// Request for `agent.move-status`: where `agent`'s move stands. The operator's own client only.
+#[derive(Debug, Clone, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandAgentMoveStatusData {
+    pub agent: String,
+}
+
+/// Response for the three move commands: what `Agents move`, `bring_back` and `move_status` answer, as one object.
+#[derive(Debug, Clone, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AgentMoveAnswer {
+    #[ts(type = "Record<string, unknown>")]
+    pub answer: serde_json::Value,
+}
+
 /// Response for `agent.setSeat`: the seat as stored, `null` once cleared.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

@@ -592,6 +592,17 @@ pub const COMMAND_AGENT_TAKEOVER: &str = "agent.takeover";
 /// that runs it (`CommandAgentMoveHereData`, `AgentMoveHereResult`). The operator's client only.
 pub const COMMAND_AGENT_MOVE_HERE: &str = "agent.move-here";
 
+/// `agent.move-to-computer`: the window moves an agent to another computer on the LAN, through its leader
+/// (`CommandAgentMoveToComputerData`, `AgentMoveAnswer`). The operator's client only.
+pub const COMMAND_AGENT_MOVE_TO_COMPUTER: &str = "agent.move-to-computer";
+
+/// `agent.bring-back`: the window brings an agent that was handed over or moved back to this computer
+/// (`CommandAgentBringBackData`, `AgentMoveAnswer`). The operator's client only.
+pub const COMMAND_AGENT_BRING_BACK: &str = "agent.bring-back";
+
+/// `agent.move-status`: where an agent's move stands (`CommandAgentMoveStatusData`, `AgentMoveAnswer`). The operator's client only.
+pub const COMMAND_AGENT_MOVE_STATUS: &str = "agent.move-status";
+
 // Fleet control — select/broadcast/bulk-act on many agents at once. See
 // docs/specs/SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md. Both action
 // commands loop the existing single-target `agent.send`/`agent.stop`
