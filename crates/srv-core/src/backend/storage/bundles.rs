@@ -1413,3 +1413,7 @@ fn map_memory_row(row: &rusqlite::Row) -> rusqlite::Result<Bundle> {
         is_system: row.get::<_, i64>(15)? != 0,
     })
 }
+
+#[cfg(test)]
+#[path = "bundles_tests.rs"]
+mod tests;
