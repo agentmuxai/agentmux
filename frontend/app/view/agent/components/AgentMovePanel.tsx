@@ -18,11 +18,9 @@ import { getHostName } from "@/app/store/misc-utils";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
-import { bringBackKind, broughtBackLine, computerChoices, movedLine, type ComputerChoice } from "./my-agents-move";
+import { bringBackKind, broughtBackLine, computerChoices, MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "./my-agents-move";
 import "./AgentPrimitiveModal.scss";
 
-/** The person at the other computer has five minutes to decide, then the agent is carried: wait for the whole of it. */
-const MOVE_TIMEOUT_MS = 15 * 60 * 1000;
 const BRING_BACK_TIMEOUT_MS = 2 * 60 * 1000;
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
