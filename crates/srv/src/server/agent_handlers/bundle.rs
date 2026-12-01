@@ -245,7 +245,7 @@ pub(crate) fn global_memory_set_reach(
     cmd: CommandGlobalMemorySetReachData,
 ) -> Result<crate::backend::rpc_types::GlobalMemoryReachEntry, String> {
     let by = writer_of(ctx, "set_reach").0.to_string();
-    let answer = crate::server::app_api::global_memory_reach_impl(state, &by, &cmd.id, &cmd.reach)?;
+    let answer = crate::server::app_api::global_memory_reach_impl(state, &by, &cmd.id, &cmd.reach).map_err(|e| e.to_string())?;
     Ok(crate::backend::rpc_types::GlobalMemoryReachEntry {
         id: cmd.id,
         reach: answer["reach"].as_str().unwrap_or_default().to_string(),
