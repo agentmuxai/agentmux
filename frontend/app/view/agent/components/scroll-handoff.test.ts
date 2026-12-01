@@ -239,6 +239,36 @@ describe("attachScrollHandoff", () => {
         expect(s.pane()).toBe(1240);
     });
 
+    it("a box a hair short of its bottom is at its bottom: a fractional layout leaves one pixel of slack", () => {
+        // 299.5 and 299 of 300 are the bottom; 298.5 still has room.
+        for (const scrollTop of [299.5, 299]) {
+            const s = setup({ scrollTop, clientHeight: 200, scrollHeight: 500 });
+            expect(s.wheel(s.box, 120)).toBe(true);
+            expect(s.pane()).toBe(1120);
+        }
+        const room = setup({ scrollTop: 298.5, clientHeight: 200, scrollHeight: 500 });
+        expect(room.wheel(room.box, 120)).toBe(false);
+        expect(room.pane()).toBe(1000);
+    });
+
+    it("the top has no slack: any distance from it is room to scroll up", () => {
+        const s = setup({ scrollTop: 0.5, clientHeight: 200, scrollHeight: 500 });
+        expect(s.wheel(s.box, -120)).toBe(false);
+        expect(s.pane()).toBe(1000);
+    });
+
+    it("a box whose content is one pixel more than fits is a box that fits: it cancels what it absorbs", () => {
+        for (const scrollHeight of [201, 202]) {
+            const s = setup(midway);
+            s.toEdge(120);
+            s.geo.scrollHeight = scrollHeight;
+            s.geo.scrollTop = scrollHeight - 200;
+            // One pixel over: nothing for `contain` to act on, so the absorbed notch is cancelled. Two over: left to it.
+            expect(s.wheel(s.box, 120)).toBe(scrollHeight === 201);
+            expect(s.pane()).toBe(1000);
+        }
+    });
+
     it("a box that shrinks to fit after the wheel scrolled it cancels the absorbed notches itself", () => {
         const s = setup(midway);
         s.toEdge(120);
