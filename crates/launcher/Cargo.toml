@@ -117,6 +117,16 @@ windows = { version = "0.61", features = [
     # SHQueryUserNotificationState: whether Windows will draw a toast banner now.
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
+    # The LAN firewall helper (src/lan_firewall): the firewall's rules over COM, whether this process is elevated,
+    # and the program started again with Windows' own administrator prompt.
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_System_Registry",
+    "Win32_NetworkManagement_WindowsFirewall",
 ] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]

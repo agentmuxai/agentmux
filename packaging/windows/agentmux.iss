@@ -56,6 +56,9 @@ SolidCompression=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+; Two firewall rules by port, which no later update or build at another path needs again (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.1, 4.5).
+; Left unticked or declined, the first time LAN is turned on does it instead.
+Name: "lanfirewall"; Description: "Allow &LAN access (asks for administrator permission)"; GroupDescription: "Network:"; Flags: unchecked
 
 [Files]
 ; agentmux.exe (root launcher) + the whole runtime\ tree. Deliberately NOT shipping
@@ -83,6 +86,8 @@ Root: HKA; Subkey: "Software\Classes\agentmux\DefaultIcon"; ValueType: string; V
 Root: HKA; Subkey: "Software\Classes\agentmux\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" -- ""%1"""
 
 [Run]
+; The helper asks Windows for administrator permission itself, and only when a rule has to change.
+Filename: "{app}\{#AppExe}"; Parameters: "--configure-lan-firewall"; Tasks: lanfirewall; Flags: runhidden waituntilterminated
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -90,6 +95,8 @@ Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait pos
 ; pointing at nothing (SPEC_START_WITH_OS_2026_09_25.md G6, G7). The verb removes the entry only when it runs a file from
 ; this install's folder, so a dev build's or another install's entry stays; no entry is a success.
 Filename: "{app}\{#AppExe}"; Parameters: "--remove-autostart-for-this-install"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveLoginEntry"
+; The two LAN firewall rules go with the install. Nothing to remove asks for no administrator prompt.
+Filename: "{app}\{#AppExe}"; Parameters: "--remove-lan-firewall"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveLanFirewall"
 
 [Code]
 #include "prune-old-versions.iss"
