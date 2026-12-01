@@ -2669,7 +2669,7 @@
     "pane.backdrop.off.window": "Backdrops are off: this window uses High Contrast",
     "pane.backdrop.off.windowHint": "Pick another theme for this window in the AgentMux logo menu > Theme and they come back.",
     "pane.backdrop.off.app": "Backdrops are off: the app theme is High Contrast",
-    "pane.backdrop.off.appHint": "Pick another theme in Settings > Appearance > Theme and they come back.",
+    "pane.backdrop.off.appHint": "Pick another theme under Appearance in Settings and they come back.",
     "pane.backdrop.off.forced": "Backdrops are off: Windows contrast colors are on",
     "pane.backdrop.off.forcedHint": "Turn off the system's contrast theme and they come back.",
     "pane.tab.tip.agoNow": "just now",

@@ -102,11 +102,11 @@ describe("the Backdrop menu while backdrops are off", () => {
         });
     }
 
-    it("names where to change it: the logo menu's Theme for a window, Settings for the app", () => {
+    it("names where to change it: the logo menu's Theme for a window, Appearance in Settings for the app", () => {
         h.off = "window-theme";
         expect(rows()[0].description).toMatch(/logo menu > Theme/);
         h.off = "app-theme";
-        expect(rows()[0].description).toMatch(/Settings > Appearance > Theme/);
+        expect(rows()[0].description).toMatch(/Appearance in Settings/);
     });
 
     it("still writes a pick, which shows when the theme changes", () => {
