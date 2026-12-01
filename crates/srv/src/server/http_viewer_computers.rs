@@ -54,7 +54,7 @@ pub(crate) fn device_admitted(state: &AppState, device_id: &str) -> bool {
 /// What a computer is told when it asks for a route of this computer that isn't an agent's, as `reason`.
 pub(crate) const NOT_FOR_COMPUTERS: &str = "not_for_computers";
 
-/// Whether a computer may ask for `path`: who this is and an agent's list, feed and input. Nothing else of this
+/// Whether a computer may ask for `path`: who this is and an agent's list, feed, history and input. Nothing else of this
 /// computer (its terminals, processes, panes or system figures) is reachable from a remote pane (§5.3).
 fn open_to_computers(path: &str) -> bool {
     match path.strip_prefix("/agentmux/viewer/") {
@@ -62,7 +62,7 @@ fn open_to_computers(path: &str) -> bool {
         Some(rest) => rest
             .strip_prefix("agents/")
             .and_then(|r| r.split_once('/'))
-            .is_some_and(|(name, route)| !name.is_empty() && matches!(route, "feed" | "input")),
+            .is_some_and(|(name, route)| !name.is_empty() && matches!(route, "feed" | "history" | "input")),
         None => false,
     }
 }
@@ -91,7 +91,8 @@ fn refuse(status: StatusCode, reason: &str, error: &str) -> Option<Response> {
     Some((status, Json(json!({ "error": error, "reason": reason }))).into_response())
 }
 
-/// The answer, when a feed open of the paired device `device_id` for `path` is not signed as a computer's must be
+/// The answer, when a read of the paired device `device_id` for `path` (a feed open, or a history page with its
+/// query) is not signed as a computer's must be
 /// (§3: `signing::open_signed_text`, by the key the computer paired with, over this computer's certificate
 /// fingerprint, fresh, and with a nonce it hasn't used). A phone's open needs no signature, as before.
 pub(crate) fn refuse_unsigned_open(state: &AppState, device_id: &str, path: &str, headers: &axum::http::HeaderMap) -> Option<Response> {
@@ -111,7 +112,7 @@ pub(crate) fn refuse_unsigned_open(state: &AppState, device_id: &str, path: &str
     let (Some(timestamp), Some(nonce), Some(signature)) =
         (header(signing::TIMESTAMP_HEADER), header(signing::NONCE_HEADER), header(signing::SIGNATURE_HEADER))
     else {
-        return refuse(StatusCode::FORBIDDEN, "bad_signature", "a computer's feed open must be signed");
+        return refuse(StatusCode::FORBIDDEN, "bad_signature", "a computer's reads must be signed");
     };
     let (Ok(timestamp_ms), true) = (timestamp.parse::<i64>(), signing::nonce_shape_ok(nonce)) else {
         return refuse(StatusCode::FORBIDDEN, "bad_signature", "the signing time or the nonce is malformed");

@@ -181,35 +181,43 @@ mod tests {
         assert!(!key.verifies(text.as_bytes(), "not base64!"));
     }
 
+    /// A nonce as a computer makes one: random, never a value written in the code.
+    fn random_nonce() -> String {
+        uuid::Uuid::new_v4().simple().to_string()
+    }
+
     #[test]
     fn a_nonce_opens_once_per_device_until_it_is_forgotten() {
         let mut log = NonceLog::default();
-        assert!(log.first_use("d1", "n-0123456789abcdef", 1_000));
-        assert!(!log.first_use("d1", "n-0123456789abcdef", 2_000), "a replay");
-        assert!(log.first_use("d2", "n-0123456789abcdef", 2_000), "another device's nonce is its own");
-        assert!(log.first_use("d1", "n-0123456789abcdef", 1_000 + NONCE_MEMORY_MS + 1), "forgotten once stale anyway");
-        assert!(nonce_shape_ok("n-0123456789abcdef") && !nonce_shape_ok("short") && !nonce_shape_ok("has a space in it here"));
+        let nonce = random_nonce();
+        assert!(log.first_use("d1", &nonce, 1_000));
+        assert!(!log.first_use("d1", &nonce, 2_000), "a replay");
+        assert!(log.first_use("d2", &nonce, 2_000), "another device's nonce is its own");
+        assert!(log.first_use("d1", &nonce, 1_000 + NONCE_MEMORY_MS + 1), "forgotten once stale anyway");
+        let (short, spaced) = (nonce[..8].to_string(), format!("{} {}", &nonce[..10], &nonce[10..]));
+        assert!(nonce_shape_ok(&nonce) && !nonce_shape_ok(&short) && !nonce_shape_ok(&spaced));
     }
 
     #[test]
     fn a_full_nonce_log_refuses_instead_of_forgetting() {
         let mut log = NonceLog::default();
-        for i in 0..MAX_NONCES {
-            assert!(log.first_use("d", &format!("nonce-{i:012}"), 1));
+        for _ in 0..MAX_NONCES {
+            assert!(log.first_use("d", &random_nonce(), 1));
         }
-        assert!(!log.first_use("d", "nonce-one-too-many", 2));
+        assert!(!log.first_use("d", &random_nonce(), 2));
     }
 
     #[test]
     fn an_open_signature_is_bound_to_the_host_and_the_nonce() {
         let pair = p256();
         let key = DeviceKey::parse(&b64(pair.public_key().as_ref())).unwrap();
-        let text = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, "n-0123456789abcdef", "aa11");
+        let nonce = random_nonce();
+        let text = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &nonce, "aa11");
         let sig = b64(pair.sign(&SystemRandom::new(), text.as_bytes()).unwrap().as_ref());
         assert!(key.verifies(text.as_bytes(), &sig));
-        let other_host = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, "n-0123456789abcdef", "bb22");
+        let other_host = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &nonce, "bb22");
         assert!(!key.verifies(other_host.as_bytes(), &sig));
-        let other_nonce = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, "n-fedcba9876543210", "aa11");
+        let other_nonce = open_signed_text("GET", "/agentmux/viewer/agents/a/feed", 5, &random_nonce(), "aa11");
         assert!(!key.verifies(other_nonce.as_bytes(), &sig));
     }
 
