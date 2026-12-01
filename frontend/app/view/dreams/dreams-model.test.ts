@@ -6,6 +6,7 @@ import english from "@/app/i18n/locales/en.json";
 import {
     appendPage,
     costOf,
+    decisionsFor,
     DREAMS_PAGE,
     filesTouched,
     find,
@@ -80,5 +81,27 @@ describe("paging the list", () => {
     it("does not list a dream twice when two pages overlap", () => {
         const merged = appendPage([dream("a", 3), dream("b", 2)], [dream("b", 2), dream("c", 1)]);
         expect(merged.map((d) => d.id)).toEqual(["a", "b", "c"]);
+    });
+});
+
+describe("what the person can decide about a dream", () => {
+    it("is apply or reject for a ready personal dream, revert for an applied one", () => {
+        expect(decisionsFor({ state: "ready", memory_kind: "personal" })).toEqual(["apply", "reject"]);
+        expect(decisionsFor({ state: "applied", memory_kind: "personal" })).toEqual(["revert"]);
+    });
+
+    it("is only reject for a Global Memory dream, which is not applied from here yet", () => {
+        expect(decisionsFor({ state: "ready", memory_kind: "global" })).toEqual(["reject"]);
+        expect(decisionsFor({ state: "applied", memory_kind: "global" })).toEqual([]);
+    });
+
+    it("is nothing while a dream is queued, running, held, failed, rejected or reverted", () => {
+        for (const state of ["queued", "running", "held", "failed", "rejected", "reverted"]) {
+            expect(decisionsFor({ state, memory_kind: "personal" }), state).toEqual([]);
+        }
+    });
+
+    it("has a dictionary string for each decision", () => {
+        for (const key of ["apply", "reject", "revert"]) expect(Object.keys(english)).toContain("memory.dreams.decision." + key);
     });
 });

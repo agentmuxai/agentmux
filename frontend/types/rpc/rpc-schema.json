@@ -912,6 +912,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_apply",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamApplyData",
+    "requestName": "CommandDreamApplyData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamApplyData"
+      ],
+      "name": "CommandDreamApplyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamDecisionResult",
+    "responseName": "DreamDecisionResult",
+    "responseTs": {
+      "imports": [
+        "DreamDecisionResult"
+      ],
+      "name": "DreamDecisionResult"
+    }
+  },
+  {
     "command": "agent:memory:dream_get",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamGetData",
     "requestName": "CommandDreamGetData",
@@ -928,6 +947,44 @@
         "DreamGetResult"
       ],
       "name": "DreamGetResult"
+    }
+  },
+  {
+    "command": "agent:memory:dream_reject",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamRejectData",
+    "requestName": "CommandDreamRejectData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamRejectData"
+      ],
+      "name": "CommandDreamRejectData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamDecisionResult",
+    "responseName": "DreamDecisionResult",
+    "responseTs": {
+      "imports": [
+        "DreamDecisionResult"
+      ],
+      "name": "DreamDecisionResult"
+    }
+  },
+  {
+    "command": "agent:memory:dream_revert",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamRevertData",
+    "requestName": "CommandDreamRevertData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamRevertData"
+      ],
+      "name": "CommandDreamRevertData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamDecisionResult",
+    "responseName": "DreamDecisionResult",
+    "responseTs": {
+      "imports": [
+        "DreamDecisionResult"
+      ],
+      "name": "DreamDecisionResult"
     }
   },
   {
