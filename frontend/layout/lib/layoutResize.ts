@@ -499,8 +499,8 @@ export function onResizeMove(
         action: resizeAction,
     };
 
+    // Staging the action lays the tree out for it and publishes it: that is the move's one layout pass.
     model.treeReducer(setPendingAction);
-    model.updateTree(false);
     markEnd("pane-resize-tick");
 }
 
