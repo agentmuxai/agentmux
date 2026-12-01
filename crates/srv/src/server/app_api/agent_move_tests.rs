@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::backend::storage::agents::test_agent_def;
+use crate::server::app_api::agent_lifecycle::actor_of;
 use crate::backend::storage::AgentDefinition;
 use crate::registry::{AgentSeat, DefinitionStore};
 use crate::server::tests::test_state;
@@ -108,8 +109,8 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     assert_eq!(ask(&state, &lead, resume).await.unwrap_err().status, StatusCode::CONFLICT);
     // And bring_back waits for it.
     let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
-    let req: super::super::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
-    let e = super::super::agent_handover::bring_back(&state, &actor, &req).unwrap_err();
+    let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": worker.slug })).unwrap();
+    let e = crate::server::app_api::agent_handover::bring_back(&state, &actor, &req).unwrap_err();
     assert_eq!(e.status, StatusCode::CONFLICT, "{}", e.message);
     drop(claim);
     assert!(!move_in_flight(&worker.id), "released when the move ends");
@@ -147,4 +148,51 @@ fn a_resume_goes_only_to_the_install_the_move_was_offered_to() {
     let src = include_str!("agent_move.rs");
     assert!(src.contains("dest_install: tell.dest_install.to_string()"), "the journal keeps the destination's install");
     assert!(src.contains("is not the computer this move was offered to"), "a resume against another install is refused before any question");
+}
+
+#[tokio::test]
+async fn a_person_at_the_ui_moves_a_named_agent_through_its_leader_and_not_without_naming_one() {
+    let (state, _keep) = seated_state();
+    let lead = agent(&state, "Person-lead");
+    let worker = agent(&state, "Person-worker");
+    let alone = agent(&state, "Person-alone");
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    // No agent token: a person must name the agent.
+    let none = run(&state, None, request(None, "somewhere")).await.unwrap_err();
+    assert_eq!(none.status, StatusCode::BAD_REQUEST, "{}", none.message);
+    // Named: the person is not refused as "not the leader"; the request goes on to the destination, which is not on the LAN here.
+    let mut dry = request(Some(&worker.slug), "nowhere-on-this-lan");
+    dry.dry_run = true;
+    let refused = run(&state, None, dry).await.unwrap_err();
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "an unknown computer, not a refusal of the person: {}", refused.message);
+    assert!(!refused.message.contains("leader"), "{}", refused.message);
+    // The agent acts through its leader; one with no leader acts through itself, and a person may move it (an agent may not move itself).
+    let via_lead = crate::server::app_api::agent_lifecycle::acting(&state, None, "move", Some(&worker.slug)).ok().unwrap();
+    assert_eq!((via_lead.uid(), via_lead.is_person()), (lead.id.as_str(), true));
+    let via_self = crate::server::app_api::agent_lifecycle::acting(&state, None, "move", Some(&alone.slug)).ok().unwrap();
+    assert_eq!((via_self.uid(), via_self.is_person()), (alone.id.as_str(), true));
+    let mut dry = request(Some(&alone.slug), "nowhere-on-this-lan");
+    dry.dry_run = true;
+    let refused = run(&state, None, dry).await.unwrap_err();
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "a person may name an agent that has no leader: {}", refused.message);
+    // An agent with a token is still the agent: it may not move itself.
+    let own = ask(&state, &alone, request(Some(&alone.slug), "somewhere")).await.unwrap_err();
+    assert_eq!(own.status, StatusCode::CONFLICT, "{}", own.message);
+}
+
+#[tokio::test]
+async fn a_person_brings_back_an_agent_it_does_not_lead_and_an_agent_that_is_not_its_leader_may_not() {
+    let (state, _keep) = seated_state();
+    let other = agent(&state, "Person-other");
+    let held = agent(&state, "Person-held");
+    let mark = crate::registry::Handover { state: crate::registry::Handover::HANDED_OVER.to_string(), to: "a file".into(), at_ms: 1, manifest_hash: "h".into() };
+    state.mstore.agent_handover_set(&held.id, Some(&mark)).unwrap();
+    let req: crate::server::app_api::agent_handover::HandoverRequest = serde_json::from_value(json!({ "agent": held.slug })).unwrap();
+    // Another agent that does not lead it is refused.
+    let actor = crate::server::app_api::agent_lifecycle::actor_of(&state, Some(&Caller::Agent { uid: other.id.clone() }), "bring_back").ok().unwrap();
+    assert_eq!(crate::server::app_api::agent_handover::bring_back(&state, &actor, &req).unwrap_err().status, StatusCode::FORBIDDEN);
+    // A person is not.
+    let person = crate::server::app_api::agent_lifecycle::acting(&state, None, "bring_back", Some(&held.slug)).ok().unwrap();
+    let back = crate::server::app_api::agent_handover::bring_back(&state, &person, &req).ok().unwrap();
+    assert_eq!(back["brought_back"], true);
 }
