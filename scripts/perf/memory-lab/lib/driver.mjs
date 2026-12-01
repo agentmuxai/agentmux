@@ -307,7 +307,11 @@ export async function connect(port, home, workDir) {
             const tabId = await activeTab();
             for (let i = 0; i < n; i++) {
                 const name = `${prefix}-${agents.length + 1}`;
-                const def = await rpc("createagent", { name, provider: "claude", working_directory: workDir });
+                // A folder of its own: agents sharing one folder share its .mcp.json and its write lock, and every spawn
+                // rewrites and locks them in turn (a real agent has its own folder).
+                const agentDir = join(workDir, name);
+                mkdirSync(agentDir, { recursive: true });
+                const def = await rpc("createagent", { name, provider: "claude", working_directory: agentDir });
                 const id = def?.id ?? def?.agent?.id;
                 if (!id) throw new Error("createagent returned " + JSON.stringify(def));
                 await ev(`RpcApi.LinkAgentIdentityCommand(TabRpcClient, { agent_id: ${JSON.stringify(id)}, account_id: ${JSON.stringify(DEMO.id)}, provider: "claude" })`);
