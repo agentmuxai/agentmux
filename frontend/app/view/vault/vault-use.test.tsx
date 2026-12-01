@@ -463,6 +463,23 @@ describe("the prompt for an agent's use of an entry", () => {
         expect(document.body.innerHTML).not.toContain("4242 4242");
     });
 
+    it("offers the card's expiry as the twelve months and this year with the twenty after it, and sends the two chosen", async () => {
+        uses = [use({ needs_value: true, offer_always: false, kind: "card", what: "card", entry_label: "Alex's card", field: "the card fields: number, expiry, cvc", reason: "there is no card saved for this" })];
+        await refreshVault();
+        render(() => <UsePrompt use={uses[0]} close={vi.fn()} />);
+        const dialog = await screen.findByRole("group");
+        const optionsOf = (label: string) => Array.from((within(dialog).getByLabelText(label) as unknown as HTMLSelectElement).options).map((o) => [o.value, o.textContent]);
+        const now = new Date().getFullYear();
+        expect(optionsOf("Expiry month")).toEqual([["", "Month"], ...Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, "0")).map((m) => [m, m])]);
+        expect(optionsOf("Expiry year")).toEqual([["", "Year"], ...Array.from({ length: 21 }, (_, i) => String(now + i)).map((y) => [y, y])]);
+        fireEvent.input(within(dialog).getByLabelText("Card number"), { target: { value: "4242424242424242" } });
+        fireEvent.change(within(dialog).getByLabelText("Expiry month"), { target: { value: "04" } });
+        fireEvent.change(within(dialog).getByLabelText("Expiry year"), { target: { value: String(now + 3) } });
+        fireEvent.click(within(dialog).getByRole("button", { name: "Fill it in" }));
+        await waitFor(() => expect(calls("answer_use")).toHaveLength(1));
+        expect(JSON.parse((calls("answer_use")[0] as { value: string }).value).exp).toBe(`04/${now + 3}`);
+    });
+
     it("makes the card's text only once there is a number, and an expiry only when both its month and year are chosen", () => {
         const card = { number: "", month: "03", year: "2030", cvc: "123", name: "", zip: "" };
         expect(cardAnswerText(card)).toBe("");
