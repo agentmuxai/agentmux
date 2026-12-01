@@ -55,15 +55,18 @@ pub(crate) fn named_attachment(line: &str, id: &str) -> Option<Option<String>> {
         Value::Array(blocks) => blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect(),
         _ => Vec::new(),
     };
+    // The last list that names it wins: the writer appends its list after anything the person quoted, so a quoted
+    // list's older copy of the same id is not the one this message was sent.
     let mut named = None;
     for list in texts.into_iter().flat_map(attachment_lists) {
-        for (at, _) in list.match_indices(id) {
-            let fp = list[at + id.len()..].strip_prefix('.').and_then(|rest| rest.split('.').next()).filter(|fp| is_fingerprint(fp));
-            match fp {
-                Some(fp) => return Some(Some(fp.to_string())),
-                None => named = Some(None),
-            }
+        let mut hits = list.match_indices(id).peekable();
+        if hits.peek().is_none() {
+            continue;
         }
+        let fp = hits.find_map(|(at, _)| {
+            list[at + id.len()..].strip_prefix('.').and_then(|rest| rest.split('.').next()).filter(|fp| is_fingerprint(fp))
+        });
+        named = Some(fp.map(str::to_string));
     }
     named
 }
@@ -204,6 +207,10 @@ mod tests {
             "{BLOCK_OPEN}\n1. a.png — {ID}.png\n{BLOCK_CLOSE}\n{BLOCK_OPEN}\n1. a.png — {ID}.v1-e800.send.png\n{BLOCK_CLOSE}"
         );
         assert_eq!(named_attachment(&user(json!(quoted_then_real)), ID), Some(Some("v1-e800".into())));
+        let quoted_older_copy = format!(
+            "{BLOCK_OPEN}\n1. a.png — {ID}.v1-e2000.send.png\n{BLOCK_CLOSE}\n{BLOCK_OPEN}\n1. a.png — {ID}.v1-e800.send.png\n{BLOCK_CLOSE}"
+        );
+        assert_eq!(named_attachment(&user(json!(quoted_older_copy)), ID), Some(Some("v1-e800".into())), "the appended list's copy");
     }
 
     #[tokio::test]
