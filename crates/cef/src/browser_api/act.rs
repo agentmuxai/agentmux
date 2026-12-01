@@ -963,9 +963,7 @@ async fn act(
     let cdp = &mut in_frame;
     let frame_id = frame.map(|f| f.frame_id.as_str());
     let in_a_frame = frame.map(|f| format!(" (in a frame from {})", f.origin)).unwrap_or_default();
-    let facts = describe(cdp, backend).await.ok_or_else(|| {
-        format!("the element for {} is gone from the page; take a new snapshot", req.ref_)
-    })?;
+    let facts = super::canvas_clip::described(cdp, backend, &req.ref_).await?;
     let ctx = isolated_context(cdp, frame_id).await?;
     let obj = resolve(cdp, backend, ctx, &req.ref_).await?;
     let after = match req.action.as_str() {

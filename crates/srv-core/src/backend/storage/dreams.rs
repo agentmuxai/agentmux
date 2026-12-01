@@ -61,9 +61,20 @@ pub(crate) const SCHEMA: &str = "
         reason             TEXT NOT NULL DEFAULT '',
         evidence           TEXT NOT NULL DEFAULT '[]',
         flags              TEXT NOT NULL DEFAULT '[]',
-        applied_version_id TEXT NOT NULL DEFAULT ''
+        applied_version_id TEXT NOT NULL DEFAULT '',
+        merged_bases       TEXT NOT NULL DEFAULT '[]'
     );
     CREATE UNIQUE INDEX IF NOT EXISTS idx_ids_dream_ops_seq ON db_dream_ops(dream_id, seq);";
+
+/// Columns added after the tables' first shape, run on every open as the other stores' are: a table an earlier build
+/// created gains them, and "duplicate column" is the column already being there.
+const COLUMNS: [&str; 1] = ["ALTER TABLE db_dream_ops ADD COLUMN merged_bases TEXT NOT NULL DEFAULT '[]'"];
+
+/// Create the tables, then add any column an earlier build's table lacks.
+pub(crate) fn apply_schema(conn: &rusqlite::Connection) -> Result<(), StoreError> {
+    conn.execute_batch(SCHEMA)?;
+    super::migrations::apply_additive_columns(conn, COLUMNS)
+}
 
 /// Which memory a dream tidies.
 pub mod memory_kind {
@@ -196,6 +207,9 @@ pub struct DreamOp {
     pub flags: String,
     /// The memory version that applying this operation wrote; empty until it is applied.
     pub applied_version_id: String,
+    /// What a `merge` read of the files it merges away, as JSON `[{"file","hash","text"}]` in the order of `merged_from`
+    /// (`[]` for any other operation): apply checks each is still at that hash, and a revert puts that text back.
+    pub merged_bases: String,
 }
 
 /// What a pass reports when its model call ends. `cost` is `None` when the price is not known (a login's quota is not dollars).
@@ -214,7 +228,7 @@ const DREAM_COLS: &str = "id, memory_kind, agent_id, trigger_kind, state, hold_r
      requested_by, read_set, caps_hit, input_tokens, output_tokens, cost_usd, cost_known, created_at_ms, started_at_ms, \
      ended_at_ms, decided_at_ms, decided_by";
 const OP_COLS: &str = "id, dream_id, seq, op, filename, merged_from, base_hash, base_text, new_text, reason, evidence, \
-     flags, applied_version_id";
+     flags, applied_version_id, merged_bases";
 
 fn dream_from(r: &Row<'_>) -> rusqlite::Result<Dream> {
     Ok(Dream {
@@ -257,6 +271,7 @@ fn op_from(r: &Row<'_>) -> rusqlite::Result<DreamOp> {
         evidence: r.get(10)?,
         flags: r.get(11)?,
         applied_version_id: r.get(12)?,
+        merged_bases: r.get(13)?,
     })
 }
 
@@ -360,10 +375,10 @@ impl Store {
         let tx = conn.transaction()?;
         for (i, o) in ops.iter().enumerate() {
             tx.execute(
-                &format!("INSERT INTO db_dream_ops ({OP_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)"),
+                &format!("INSERT INTO db_dream_ops ({OP_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)"),
                 params![
                     o.id, dream_id, i as i64, o.op, o.filename, o.merged_from, o.base_hash, o.base_text, o.new_text, o.reason,
-                    o.evidence, o.flags, o.applied_version_id,
+                    o.evidence, o.flags, o.applied_version_id, o.merged_bases,
                 ],
             )?;
         }

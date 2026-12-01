@@ -696,6 +696,10 @@
           },
           "type": "array"
         },
+        "canvas": {
+          "description": "screenshot: a canvas of a browser pane's page by its ref from your last snapshot (a line `canvas`), as the page drew it: at the canvas's own pixel size, so a canvas drawn 2000 by 1000 inside a box of 500 by 250 comes back 2000 by 1000 (scaled down to 4096 pixels along its longer side). Nothing is run in the page",
+          "type": "string"
+        },
         "command": {
           "description": "command, bind, reset: a command id from shortcuts",
           "type": "string"
@@ -761,6 +765,10 @@
             }
           },
           "type": "object"
+        },
+        "scale": {
+          "description": "screenshot: with full_page, region or canvas, pixels of the image for each CSS pixel of the page (0.25 to 4; the image may not pass 32 million pixels). Without it a full_page or region image is at the screen's own density, and a canvas is at the scale of its own drawn size",
+          "type": "number"
         },
         "seconds": {
           "description": "record start: the most seconds to record, 1 to 30 (default 30)",

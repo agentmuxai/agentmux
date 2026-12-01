@@ -110,7 +110,7 @@ pub struct EvalData {
 
 // ── browser.screenshot ──────────────────────────────────────────────────
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct ScreenshotReq {
     pub block_id: String,
     /// "png" (default) or "jpeg". JPEG encodes 3-5x faster in the
@@ -134,6 +134,12 @@ pub struct ScreenshotReq {
     /// Only this part of the page, in the page's CSS pixels (a browser pane only).
     #[serde(default)]
     pub region: Option<ScreenshotRegion>,
+    /// One canvas of the page, by its reference from the last snapshot, at its drawn size (a browser pane only).
+    #[serde(default)]
+    pub canvas: Option<String>,
+    /// Pixels of the image for each CSS pixel of the page, for a full page, a region or a canvas.
+    #[serde(default)]
+    pub scale: Option<f64>,
 }
 
 /// A part of the page, in CSS pixels from its top left.

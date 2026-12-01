@@ -256,6 +256,7 @@ async fn a_store_error_after_the_call_does_not_leave_the_dream_running() {
         evidence: "[]".into(),
         flags: "[]".into(),
         applied_version_id: String::new(),
+        merged_bases: "[]".into(),
     };
     already.id = "d1-prior".into();
     s.dream_ops_insert("d1", &[already]).unwrap();
