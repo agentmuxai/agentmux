@@ -126,6 +126,9 @@ pub struct OfferSummary {
     /// Who asked for the move, as the source authenticated it, and whether that was an agent or a person.
     pub requester: String,
     pub asker_kind: String,
+    /// The agent whose key signs this move's operations at the destination (`chunk`, `status`, `abort`): the offer is
+    /// taken only from that agent, so another agent of the same install cannot file it as its own.
+    pub operator: String,
     /// What is carried, one short line each (shown to the person deciding).
     pub contents: Vec<String>,
     pub source_install: String,
@@ -159,7 +162,7 @@ impl SignedOffer {
         if age > max_age_ms || age < -60_000 {
             return Err(SignedError::Stale);
         }
-        if !clean(&summary.move_id) || !clean(&summary.source_install) || !clean(&summary.manifest_hash) || !clean(&summary.sealed_key) {
+        if !clean(&summary.move_id) || !clean(&summary.operator) || !clean(&summary.source_install) || !clean(&summary.manifest_hash) || !clean(&summary.sealed_key) {
             return Err(SignedError::Malformed("a field is empty or holds a separator"));
         }
         Ok(summary)

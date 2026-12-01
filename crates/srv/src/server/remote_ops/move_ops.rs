@@ -135,6 +135,11 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     if summary.source_install != who.source_install {
         return Err(RemoteRefusal::new("bad_offer", "the offer is signed for another source than the one asking"));
     }
+    // The move belongs to the agent that signs its operations. An offer an agent of the same install picked up cannot be
+    // filed as that agent's own: the source named who sends it.
+    if !summary.operator.eq_ignore_ascii_case(&who.requester) {
+        return Err(RemoteRefusal::new("bad_offer", "the offer names another agent to send this move"));
+    }
     // The content key must open here, for this move and attempt: an offer that cannot be received is refused now.
     let binding = MoveBinding::new(&summary.move_id, summary.attempt, &summary.manifest_hash, &summary.source_install, &summary.dest_install, summary.total_chunks)
         .map_err(|e| RemoteRefusal::new("bad_offer", e.to_string()))?;

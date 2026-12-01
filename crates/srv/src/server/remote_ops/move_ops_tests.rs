@@ -72,6 +72,7 @@ fn make_offer(state: &AppState, caller: &RemoteCaller, uid: &str, name: &str) ->
         runtime: "native".into(),
         requester: caller.slug.clone(),
         asker_kind: "agent".into(),
+        operator: caller.slug.clone(),
         contents: vec!["memory: 1 file".into()],
         source_install: caller.instance_id.clone(),
         dest_install: dest.instance_id.clone(),
@@ -125,6 +126,9 @@ async fn an_offer_that_is_not_the_sources_or_not_for_this_computer_or_cannot_be_
     // Made for another computer.
     let other = OfferSummary { dest_install: "another-dest".into(), ..summary.clone() };
     assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &other).unwrap() })).await.unwrap_err().code, "bad_offer");
+    // Another agent of the same install sending it: not the one the source named.
+    let other_agent = source_caller(&state, "rop-other");
+    assert_eq!(offer(&state, &other_agent, offer_params(&sent)).await.unwrap_err().code, "bad_offer");
     // Naming another source than the one asking.
     let other = OfferSummary { source_install: "someone-else".into(), ..summary.clone() };
     assert_eq!(offer(&state, &caller, json!({ "offer": SignedOffer::sign(&SOURCE_SEED, &other).unwrap() })).await.unwrap_err().code, "bad_offer");

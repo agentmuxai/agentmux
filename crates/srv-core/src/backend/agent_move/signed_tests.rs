@@ -52,6 +52,7 @@ fn summary() -> OfferSummary {
         runtime: "native".into(),
         requester: "lead".into(),
         asker_kind: "agent".into(),
+        operator: "lead".into(),
         contents: vec!["memory: 4 files".into(), "history: 2 sessions".into()],
         source_install: "source".into(),
         dest_install: "dest".into(),
