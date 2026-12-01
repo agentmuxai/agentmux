@@ -467,15 +467,9 @@ async fn handle_viewer_feed(
     if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, uri.path(), &headers) {
         return refused;
     }
-    let lease = match state.viewer.open_feed(&caller.device_id) {
+    let lease = match state.viewer.open_feed(&caller.device_id, Some(&agent.agent_id)) {
         Ok(lease) => lease,
-        Err(refused) => {
-            let error = match refused {
-                FeedRefused::PerDevice => "too many open feeds for this device",
-                FeedRefused::Total => "too many open feeds",
-            };
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))).into_response();
-        }
+        Err(refused) => return feed_refused(refused),
     };
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let provider = provider_of(&state, &agent.block_id);
@@ -499,6 +493,20 @@ async fn handle_viewer_feed(
         Body::from_stream(stream),
     )
         .into_response()
+}
+
+/// The answer to a feed open that got no lease: 503 past the caps, 403 `stopped_by_host` when the host's person
+/// stopped this device's viewing.
+pub(crate) fn feed_refused(refused: FeedRefused) -> Response {
+    let (status, body) = match refused {
+        FeedRefused::PerDevice => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds for this device" })),
+        FeedRefused::Total => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds" })),
+        FeedRefused::Stopped => (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "this computer's person stopped your viewing", "reason": "stopped_by_host" }),
+        ),
+    };
+    (status, Json(body)).into_response()
 }
 
 pub(super) fn not_found() -> Response {

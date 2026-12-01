@@ -253,6 +253,7 @@ export type MuxEventPayloads = {
   vault: VaultEvent;
   "viewer:paired": ViewerPairedEvent;
   "viewerdevices:changed": null;
+  "viewerwatching:changed": null;
   "waveobj:batchedupdates": MuxObjBatch;
   "waveobj:update": MuxObjUpdate;
   widgetpackages: WidgetPackagesEvent;
@@ -401,6 +402,7 @@ export const TYPED_MUX_EVENTS = [
   "vault",
   "viewer:paired",
   "viewerdevices:changed",
+  "viewerwatching:changed",
   "waveobj:batchedupdates",
   "waveobj:update",
   "widgetpackages",
@@ -437,6 +439,7 @@ const NO_PAYLOAD_MUX_EVENTS: ReadonlySet<string> = new Set([
   "remoteschange",
   "skills:changed",
   "viewerdevices:changed",
+  "viewerwatching:changed",
   "workqueue:changed",
 ]);
 

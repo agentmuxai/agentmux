@@ -15,6 +15,67 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     register_revoke(engine, state);
     register_agent_hidden(engine, state);
     register_can_send(engine, state);
+    register_watching(engine, state);
+    register_stop_watching(engine, state);
+}
+
+/// Who watches which agent now, each device named as it paired (for the "being viewed" strip and the status bar's
+/// chip). A device no longer paired is left out: its feeds are closing.
+pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, String> {
+    let devices: std::collections::HashMap<String, _> = state
+        .mstore
+        .viewer_device_list()
+        .map_err(|e| format!("viewer.watching: {e}"))?
+        .into_iter()
+        .map(|d| (d.device_id.clone(), d))
+        .collect();
+    let watching = state
+        .viewer
+        .watching()
+        .into_iter()
+        .filter_map(|w| {
+            let device = devices.get(&w.device_id)?;
+            Some(ViewerWatchInfo {
+                device_name: device.device_name.clone(),
+                device_kind: device.kind.as_str().to_string(),
+                device_id: w.device_id,
+                agent: w.agent,
+                since_ms: w.since_ms,
+                last_sent_ms: w.last_sent_ms,
+            })
+        })
+        .collect();
+    Ok(ViewerWatchingResult { watching, now_ms: agentmux_common::time::now_ms() })
+}
+
+fn register_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    engine.register_typed(COMMAND_VIEWER_WATCHING, move |_req: Option<NoArgsReq>, _ctx| {
+        let state = state.clone();
+        async move { watching_impl(&state) }
+    });
+}
+
+/// "Stop viewing": end the device's open feeds now, and refuse its next ones (`stopped_by_host`) until the person
+/// lets it watch again (`resume`). Its pairing and grants stay.
+pub(crate) fn stop_watching_impl(state: &AppState, device_id: &str, resume: bool) -> ViewerStopWatchingResult {
+    let feeds_closed = if resume {
+        state.viewer.allow_viewing(device_id);
+        0
+    } else {
+        state.viewer.stop_viewing(device_id)
+    };
+    tracing::info!(%device_id, resume, feeds_closed, "viewer: the person stopped or allowed a device's viewing");
+    state.broker.publish_event::<crate::backend::mps_events::ViewerDevicesChanged>(&(), vec![], 0);
+    ViewerStopWatchingResult { feeds_closed }
+}
+
+fn register_stop_watching(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    engine.register_typed(COMMAND_VIEWER_STOP_WATCHING, move |cmd: CommandViewerStopWatchingData, _ctx| {
+        let state = state.clone();
+        async move { Ok::<_, String>(stop_watching_impl(&state, &cmd.device_id, cmd.resume.unwrap_or(false))) }
+    });
 }
 
 /// Why there is no QR to show: the viewer listener is not up.
@@ -52,21 +113,23 @@ fn register_pair_start(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 fn register_devices(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let mstore = state.mstore.clone();
+    let (mstore, viewer) = (state.mstore.clone(), state.viewer.clone());
     engine.register_typed(COMMAND_VIEWER_DEVICES, move |_req: Option<NoArgsReq>, _ctx| {
-        let mstore = mstore.clone();
+        let (mstore, viewer) = (mstore.clone(), viewer.clone());
         async move {
             let devices = mstore
                 .viewer_device_list()
                 .map_err(|e| format!("viewer.devices: {e}"))?
                 .into_iter()
                 .map(|d| ViewerDeviceInfo {
+                    viewing_stopped: viewer.viewing_stopped(&d.device_id),
                     device_id: d.device_id,
                     device_name: d.device_name,
                     created_ms: d.created_ms,
                     last_seen_ms: d.last_seen_ms,
                     can_send: d.can_send,
                     has_key: !d.device_key.is_empty(),
+                    device_kind: d.kind.as_str().to_string(),
                 })
                 .collect();
             Ok(ViewerDevicesResult { devices })
