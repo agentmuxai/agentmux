@@ -14,6 +14,7 @@ use crate::backend::vault::route_key;
 pub(crate) fn settle_all(state: &AppState) {
     let Ok(defs) = state.mstore.agent_def_list() else { return };
     let mut taken = false;
+    let mut relaunch_these = Vec::new();
     for def in &defs {
         // One read per agent: nearly every agent waits for nothing.
         if pending_route::pending_of(&state.mstore, &def.id).is_none() {
@@ -23,7 +24,7 @@ pub(crate) fn settle_all(state: &AppState) {
             Settled::Taken(choice) => {
                 tracing::info!(agent = %def.id, route = %choice.route, "a moved agent took its route: its key is here");
                 taken = true;
-                relaunch(state, &def.id);
+                relaunch_these.push(def.id.clone());
             }
             Settled::Dropped => taken = true,
             Settled::Waiting(_) | Settled::Nothing => {}
@@ -31,6 +32,28 @@ pub(crate) fn settle_all(state: &AppState) {
     }
     if taken {
         state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    }
+    relaunch_off_the_runtime(state, relaunch_these);
+}
+
+/// The Vault announces a change from async handlers, and a restart can wait on a pane's controller (a lock, and for an idle pane a stop
+/// and a start): it runs on a blocking thread, as a route switch's does, so adding a key never holds up a runtime worker.
+fn relaunch_off_the_runtime(state: &AppState, agents: Vec<String>) {
+    if agents.is_empty() {
+        return;
+    }
+    let state = state.clone();
+    let run = move || {
+        for id in &agents {
+            relaunch(&state, id);
+        }
+    };
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => {
+            runtime.spawn_blocking(run);
+        }
+        // Not on the runtime: nothing to hold up.
+        Err(_) => run(),
     }
 }
 
