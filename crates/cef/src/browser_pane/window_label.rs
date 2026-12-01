@@ -9,6 +9,7 @@
 //! many places, each with its own `starts_with`. They ask here, so the
 //! prefixes are written once and an overlap between them (`window-pool-` is
 //! also `window-`, `floating-pool-` is also `floating-`) is decided once.
+//! It sits beside `label.rs`, which does the same for a browser pane's label.
 //!
 //! A label does not change when a pool window is promoted: `window-pool-…`
 //! names a window made in the pool, not one still in it. Whether it is still
@@ -16,7 +17,7 @@
 //! `is_unpromoted_pane_pool_label`) and of its `BrowserKind`, never of the
 //! text.
 
-use crate::browser_pane::label::is_pane_label;
+use super::label::is_pane_label;
 
 const WINDOW: &str = "window-";
 const WINDOW_POOL: &str = "window-pool-";

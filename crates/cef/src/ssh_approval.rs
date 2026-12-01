@@ -208,7 +208,7 @@ async fn ask(
 /// A pre-created window waiting in a pool: hidden, so never a parent the user
 /// would see.
 fn is_pool_window(label: &str) -> bool {
-    crate::window_label::classify(label).made_in_pool()
+    crate::browser_pane::window_label::classify(label).made_in_pool()
 }
 
 /// The full window showing `block_id`; else the main window; else any other
