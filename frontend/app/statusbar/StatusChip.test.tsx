@@ -21,6 +21,28 @@ describe("a status bar chip that acts", () => {
         expect(document.activeElement).toBe(chip);
     });
 
+    it("does not take the keyboard focus on a mouse press, so a click leaves no focus ring", () => {
+        const own = vi.fn();
+        const act = vi.fn();
+        const { container } = render(() => (
+            <>
+                <input aria-label="where the person types" />
+                <StatusChip onMouseDown={own} onClick={act}>
+                    Multi Input
+                </StatusChip>
+            </>
+        ));
+        const field = container.querySelector("input")!;
+        const chip = container.querySelector("button")!;
+        field.focus();
+        // fireEvent returns false when the default (moving the focus to the button) was prevented.
+        expect(fireEvent.mouseDown(chip)).toBe(false);
+        expect(own).toHaveBeenCalledTimes(1);
+        fireEvent.click(chip);
+        expect(act).toHaveBeenCalledTimes(1);
+        expect(document.activeElement).toBe(field);
+    });
+
     it("locks while its action runs but never turns the readout into a spinner", async () => {
         let finish!: () => void;
         const act = vi.fn(() => new Promise<void>((r) => (finish = r)));
