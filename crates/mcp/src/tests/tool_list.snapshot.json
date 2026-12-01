@@ -696,7 +696,7 @@
           "type": "number"
         },
         "full_page": {
-          "description": "screenshot: a browser pane's whole page, beyond what is on screen (cut at 3840 x 8000 CSS pixels, and the answer says so). Not while the pane is zoomed",
+          "description": "screenshot: a browser pane's whole page, beyond what is on screen (its own width; cut at 8000 CSS pixels tall, and the answer says so). Not while the pane is zoomed",
           "type": "boolean"
         },
         "include_foreign": {

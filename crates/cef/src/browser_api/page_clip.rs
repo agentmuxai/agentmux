@@ -63,8 +63,14 @@ pub fn plan(req: &ScreenshotReq, content: (f64, f64)) -> Result<PageClip, String
     if height < 1.0 {
         return Err(format!("the region starts at y {y}, below the {MAX_HEIGHT} CSS pixels a capture reaches"));
     }
-    let cut = (height < fit_h).then(|| format!("The image is cut at {fit_w} x {height} CSS pixels; the page is {cw} x {ch}. Ask for a region to see the rest."));
+    let cut = (height < fit_h).then(|| format!("The image shows {height} CSS pixels of a page {ch} tall: a capture reaches no further down than {MAX_HEIGHT}."));
     Ok(PageClip { x, y, width: fit_w, height, cut })
+}
+
+/// The clip for `req` on the page as `m` reports it, the viewport being its own width: the page's real height is
+/// what `plan` is given, so a page taller than a capture reaches is reported as cut.
+fn plan_for(req: &ScreenshotReq, m: &Metrics) -> Result<PageClip, String> {
+    plan(req, (m.client.0, m.content.1))
 }
 
 fn region_of(r: &ScreenshotRegion) -> Result<(f64, f64, f64, f64), String> {
@@ -135,11 +141,13 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
         height = wanted;
         set_viewport_height(cdp, width, height).await?;
     }
+    // A page taller than the view is scrolled to its top for the capture (capture() puts the scroll back).
+    let _ = cdp.call("Runtime.evaluate", json!({ "expression": "window.scrollTo(0, 0)", "returnByValue": true })).await;
     let now = metrics(cdp).await?;
     if now.scroll != (0.0, 0.0) {
         return Err("the page would not show from its top for the capture".to_string());
     }
-    let clip = plan(req, (width.min(now.content.0.max(width)), now.content.1.min(now.client.1)))?;
+    let clip = plan_for(req, &now)?;
     let params = json!({
         "format": "png",
         "fromSurface": true,
@@ -228,6 +236,16 @@ mod tests {
         let c = plan(&req(false, Some((0.0, 7900.0, 100.0, 500.0))), (1280.0, 20000.0)).unwrap();
         assert_eq!(c.height, 100.0);
         assert!(c.cut.is_some());
+    }
+
+    #[test]
+    fn a_page_taller_than_the_viewport_made_for_it_is_reported_as_cut_with_its_real_height() {
+        // The viewport was capped at the limit; the page is 20000 tall.
+        let m = Metrics { client: (1280.0, MAX_HEIGHT), content: (1280.0, 20000.0), scroll: (0.0, 0.0) };
+        let c = plan_for(&req(true, None), &m).unwrap();
+        assert_eq!(c.height, MAX_HEIGHT);
+        let note = c.cut.expect("the cut is said");
+        assert!(note.contains("20000") && note.contains("8000"), "{note}");
     }
 
     #[test]

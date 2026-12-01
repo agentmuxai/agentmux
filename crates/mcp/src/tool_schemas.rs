@@ -135,7 +135,7 @@ pub(crate) const UI_TOOL: &str = r#"{
     "properties": {
       "action":          { "type": "string", "enum": ["screenshot", "query", "click", "shortcuts", "command", "keys", "bind", "reset", "windows", "window", "record"], "description": "What to do" },
       "pane":            { "type": "string", "description": "screenshot, query, click, record: a browser pane you opened (its id from Browser open). Default: your own pane" },
-      "full_page":       { "type": "boolean", "description": "screenshot: a browser pane's whole page, beyond what is on screen (cut at 3840 x 8000 CSS pixels, and the answer says so). Not while the pane is zoomed" },
+      "full_page":       { "type": "boolean", "description": "screenshot: a browser pane's whole page, beyond what is on screen (its own width; cut at 8000 CSS pixels tall, and the answer says so). Not while the pane is zoomed" },
       "region":          { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "width": { "type": "number" }, "height": { "type": "number" } }, "description": "screenshot: only this part of a browser pane's page, in the page's CSS pixels from its top left (below the fold too)" },
       "op":              { "type": "string", "enum": ["start", "stop"], "description": "record: start a recording, or stop it and get the file" },
       "fps":             { "type": "number", "description": "record start: frames a second, 1 to 10 (default 5)" },
