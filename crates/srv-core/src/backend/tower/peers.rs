@@ -46,6 +46,11 @@ pub struct Peer {
     /// This computer's device id on the peer (what its user revokes).
     pub device_id: String,
     pub paired_ms: i64,
+    /// Paired as a computer that watches the peer's agents (`backend::remote_panes`): it signs with a key of its
+    /// own, kept in the secret store beside its token. The peer lets such a pairing read only its agents, so Tower
+    /// doesn't list it.
+    #[serde(default)]
+    pub computer: bool,
 }
 
 impl Peer {
@@ -58,11 +63,16 @@ impl Peer {
         }
     }
 
-    fn secret_key(&self) -> String {
+    pub fn secret_key(&self) -> String {
         format!("tower-peer:{}", self.id)
     }
 
-    fn url(&self, host: &str, path: &str) -> String {
+    /// Where a computer pairing's signing key is kept in the secret store.
+    pub fn signing_key_secret(&self) -> String {
+        format!("tower-peer-key:{}", self.id)
+    }
+
+    pub(crate) fn url(&self, host: &str, path: &str) -> String {
         url_at(host, self.port, path)
     }
 }
@@ -198,9 +208,21 @@ impl Peers {
         std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
     }
 
+    /// The computers Tower reads (paired as a viewer device, not to watch agents).
     pub fn list(&self) -> Vec<TowerPeerInfo> {
         let _g = self.lock.lock().unwrap();
-        self.load().iter().map(Peer::info).collect()
+        self.load().iter().filter(|p| !p.computer).map(Peer::info).collect()
+    }
+
+    /// The computers this one paired with to watch their agents.
+    pub fn computers(&self) -> Vec<Peer> {
+        let _g = self.lock.lock().unwrap();
+        self.load().into_iter().filter(|p| p.computer).collect()
+    }
+
+    /// Where its secrets are kept.
+    pub(crate) fn tokens(&self) -> &dyn Tokens {
+        self.tokens.as_ref()
     }
 
     pub fn get(&self, id: &str) -> Option<Peer> {
@@ -224,9 +246,13 @@ impl Peers {
         // the OS asking the user, and must not stall every listing meanwhile.
         // If it fails the entry stays, so Forget can be tried again rather
         // than leaving a token nothing points to.
-        self.tokens
-            .delete(&peer.secret_key())
-            .map_err(|e| format!("Couldn't remove the pairing with {} from the keychain: {e}", peer.hostname))?;
+        let removed = |key: String| {
+            self.tokens.delete(&key).map_err(|e| format!("Couldn't remove the pairing with {} from the keychain: {e}", peer.hostname))
+        };
+        removed(peer.secret_key())?;
+        if peer.computer {
+            removed(peer.signing_key_secret())?;
+        }
         let _g = self.lock.lock().unwrap();
         let mut all = self.load();
         all.retain(|p| p.id != id);
@@ -253,8 +279,14 @@ struct PairReply {
     hostname: String,
 }
 
-/// Pair with the computer the link names, as `device_name` (this computer).
+/// Pair with the computer the link names, as `device_name` (this computer), for Tower.
 pub async fn pair(peers: &'static Peers, link: &str, device_name: &str) -> Result<TowerPeerInfo, String> {
+    pair_with(peers, link, device_name, None).await.map(|p| p.info())
+}
+
+/// Pair with the computer the link names, as `device_name`. With `key` (the private half, PKCS#8 base64, and the
+/// public half, base64), as a computer that watches its agents and signs with that key (`backend::remote_panes`).
+pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &str, key: Option<(String, String)>) -> Result<Peer, String> {
     let link = parse_link(link)?;
     let client = pinned_client(&link.fingerprint, TIMEOUT)?;
     let probe = Peer {
@@ -265,10 +297,15 @@ pub async fn pair(peers: &'static Peers, link: &str, device_name: &str) -> Resul
         fingerprint: link.fingerprint.clone(),
         device_id: String::new(),
         paired_ms: agentmux_common::time::now_ms(),
+        computer: key.is_some(),
     };
+    let mut body = serde_json::json!({ "code": link.code, "device_name": device_name });
+    if let Some((_, public)) = &key {
+        (body["device_kind"], body["device_key"]) = (serde_json::json!("computer"), serde_json::json!(public));
+    }
     let resp = client
         .post(probe.url(&link.host, "/agentmux/viewer/pair"))
-        .json(&serde_json::json!({ "code": link.code, "device_name": device_name }))
+        .json(&body)
         .send()
         .await
         .map_err(|e| unreachable(&probe, &e))?;
@@ -280,6 +317,13 @@ pub async fn pair(peers: &'static Peers, link: &str, device_name: &str) -> Resul
         return Err("Too many wrong codes: wait a minute and try again.".into());
     }
     if !status.is_success() {
+        let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
+        if reason.as_deref() == Some("computers_off") {
+            return Err(format!(
+                "{} doesn't let other computers watch its agents. Its person can turn on \u{201c}Allow other computers to watch agents here\u{201d} in its Settings.",
+                if link.hostname.is_empty() { "The other computer" } else { &link.hostname }
+            ));
+        }
         return Err(format!("The other computer refused to pair ({status})."));
     }
     let reply: PairReply = resp.json().await.map_err(|e| format!("The other computer answered oddly: {e}"))?;
@@ -288,23 +332,39 @@ pub async fn pair(peers: &'static Peers, link: &str, device_name: &str) -> Resul
         device_id: reply.device_id,
         ..probe
     };
-    // The keychain write may wait on the OS asking the user's consent, which
+    // The keychain writes may wait on the OS asking the user's consent, which
     // can't be cancelled: never on an async worker.
-    let info = peer.info();
     let token = reply.token;
+    let kept = peer.clone();
     tokio::task::spawn_blocking(move || {
-        peers.tokens.put(&peer.secret_key(), &token)?;
-        if let Err(e) = peers.put(peer.clone()) {
-            if let Err(d) = peers.tokens.delete(&peer.secret_key()) {
-                tracing::warn!(error = %d, "tower: could not remove a token after a failed pairing");
-            }
-            return Err(e);
+        let mut secrets = vec![(peer.secret_key(), token)];
+        if let Some((private, _)) = key {
+            secrets.push((peer.signing_key_secret(), private));
         }
-        Ok(())
+        let mut written = Vec::new();
+        let mut result = Ok(());
+        for (name, value) in &secrets {
+            result = peers.tokens.put(name, value);
+            if result.is_err() {
+                break;
+            }
+            written.push(name);
+        }
+        if result.is_ok() {
+            result = peers.put(peer.clone());
+        }
+        if result.is_err() {
+            for name in written {
+                if let Err(d) = peers.tokens.delete(name) {
+                    tracing::warn!(error = %d, "tower: could not remove a secret after a failed pairing");
+                }
+            }
+        }
+        result
     })
     .await
     .map_err(|e| e.to_string())??;
-    Ok(info)
+    Ok(kept)
 }
 
 fn unreachable(peer: &Peer, e: &reqwest::Error) -> String {
@@ -321,7 +381,7 @@ fn unreachable(peer: &Peer, e: &reqwest::Error) -> String {
 /// A paired computer's snapshot. `moved`: the addresses LAN discovery has for
 /// its hostname, tried in turn when the kept one doesn't answer.
 pub async fn sample(peers: &'static Peers, id: &str, filter: &str, moved: Vec<String>) -> Result<TowerSnapshot, String> {
-    let mut peer = peers.get(id).ok_or("That computer is no longer paired.")?;
+    let mut peer = peers.get(id).filter(|p| !p.computer).ok_or("That computer is no longer paired.")?;
     // A keychain read (bounded, but blocking): off the async workers.
     let key = peer.secret_key();
     let token = tokio::task::spawn_blocking(move || peers.tokens.get(&key))
@@ -465,8 +525,12 @@ mod tests {
             fingerprint: FP.into(),
             device_id: "d1".into(),
             paired_ms: 5,
+            computer: false,
         };
         peers.put(peer.clone()).unwrap();
+        // A pairing to watch a peer's agents is kept beside it, and is not Tower's.
+        peers.put(Peer { id: "c1".into(), computer: true, ..peer.clone() }).unwrap();
+        assert_eq!(peers.computers().iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["c1"]);
         let list = peers.list();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].connection, "peer:p1");
