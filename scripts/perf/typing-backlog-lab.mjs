@@ -14,6 +14,9 @@
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 --out <dir>
 // Name a trial flag (--visible-secs, --held-secs, --hold-secs, --load-secs, --steady-secs) and only that trial runs, with the
 // older defaults (--agents 10, --streaming 4, --rounds 3).
+// --setting-writes-per-sec N (stress run and --visible-secs/--held-secs trials): a setting is also written N times a second while
+// the keys are typed (the launcher's last-used order, which opening a pane writes), so srv sends every window the config each time.
+// For a change to what a `config` event costs: without the flag no such event arrives during the typing.
 //
 // The older trials, for the A/B of a patch:
 //   node scripts/perf/typing-backlog-lab.mjs --home .dev-home/5302 [--patch <change.patch>] [--agents 12]
@@ -409,7 +412,14 @@ export function parseArgs(argv) {
     traceVisible: argv.includes("--trace-visible"),
     noStream: argv.includes("--no-stream"),
     layers: argv.includes("--layers"),
+    settingWritesPerSec: Math.max(0, Number(get("--setting-writes-per-sec", 0)) || 0),
   };
+}
+
+/** The page expression of the `n`th setting write: the launcher's last-used order, its first two entries swapped each time, so every write is a change. */
+export function settingWriteExpr(n) {
+  const order = n % 2 === 0 ? ["defwidget@agent", "defwidget@terminal"] : ["defwidget@terminal", "defwidget@agent"];
+  return `(void RpcApi.SetConfigCommand(TabRpcClient, ${JSON.stringify({ "launcher:recent": order })}).catch(() => {}), 1)`;
 }
 
 /**
@@ -513,6 +523,20 @@ async function holdTrial(d, args, css = null) {
       await sleep(500);
     }
   })();
+  // --setting-writes-per-sec: started with the typing, stopped with the run. Sent and not waited for, as the app does.
+  let writing = false;
+  let settingWrites = 0;
+  let writer = Promise.resolve();
+  const startSettingWrites = () => {
+    if (!(args.settingWritesPerSec > 0) || writing) return;
+    writing = true;
+    writer = (async () => {
+      while (writing) {
+        await d.eval(settingWriteExpr(settingWrites++)).catch(() => {});
+        await sleep(1000 / args.settingWritesPerSec);
+      }
+    })();
+  };
   try {
     // The precondition: typing waits until at least half the panes are busy, and the run fails if they never are.
     let steady = args.noStream ? 3 : 0;
@@ -544,6 +568,7 @@ async function holdTrial(d, args, css = null) {
     }
     if (visible) {
       const out = { keys: {}, proof: {}, scripts: {} };
+      startSettingWrites();
       const sel = `[data-role="pane"][data-blockid="${shown.blockId}"] .agent-input`;
       if (args.visibleSecs > 0) {
         await d.eval(`window.__typeLab.setPhase("visible")`);
@@ -654,6 +679,10 @@ async function holdTrial(d, args, css = null) {
         }
         out.max = { rows, breakHz: rows.filter((x) => x.all).reduce((m, x) => Math.max(m, x.hz), 0) };
       }
+      if (args.settingWritesPerSec > 0) {
+        out.settingWrites = settingWrites;
+        console.log(`  setting writes while typing: ${settingWrites} (${args.settingWritesPerSec} a second asked)`);
+      }
       return out;
     }
     await d.eval(`window.__typeLab.setPhase("hold")`);
@@ -674,6 +703,10 @@ async function holdTrial(d, args, css = null) {
   } finally {
     streaming = false;
     await streamer;
+    writing = false;
+    await writer;
+    // The home's settings end without the key the writes set.
+    if (settingWrites > 0) await d.eval(`RpcApi.SetConfigCommand(TabRpcClient, { "launcher:recent": null })`).catch(() => {});
     await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier }).catch(() => {});
     if (censusScript) await d.session.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: censusScript }).catch(() => {});
   }
