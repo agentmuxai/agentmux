@@ -288,7 +288,7 @@ function DrawerFacts(props: { m: DrawerState }): JSX.Element {
                 )}
             </Show>
             <DrawerPrs card={t().card} now={m.props.now} act={m.prAct} />
-            <DrawerTokens card={t().card} />
+            <DrawerTokens card={t().card} detail={m.detail()?.tokens_detail} />
         </div>
     );
 }

@@ -336,11 +336,43 @@ export interface KanbanEvent {
     body: string;
 }
 
+/** What one stage, cause, or agent and model took (`tokens_detail`): counts only. */
+export interface KanbanTokenPart {
+    /** A stage's source id (`progress`), a cause (`tool:Read`, `rebuilt`) or `agent model`. */
+    name: string;
+    total: number;
+    calls: number;
+}
+
+/** The waste signals srv counted for a task: counts, never a path or a text. */
+export interface KanbanTokenWaste {
+    rework_rounds: number;
+    ci_rounds: number;
+    outside_review_rounds: number;
+    repeated_reads: number;
+    compactions: number;
+    rebuilt_calls: number;
+    rebuilt_tokens: number;
+    total_tokens: number;
+    /** What each tool's answers added to the prompt: calls, total and largest growth. */
+    tools: { tool: string; calls: number; total: number; largest: number }[];
+}
+
+/** A task's tally split every way srv keeps it, largest first; the spend after release is in none of the lists. */
+export interface KanbanTokensDetail {
+    stages: KanbanTokenPart[];
+    causes: KanbanTokenPart[];
+    agents: KanbanTokenPart[];
+    waste: KanbanTokenWaste;
+}
+
 export interface KanbanTaskDetail {
     task: KanbanTask;
     events: KanbanEvent[];
     /** Every file the task carries, oldest first, the removed ones marked (absent from an older srv). */
     media?: KanbanMediaItem[];
+    /** Where the task's tokens went (absent from an older srv, or for a task with no spend counted). */
+    tokens_detail?: KanbanTokensDetail;
 }
 
 /** `kanban.act`'s request: one of the operator's moves. */

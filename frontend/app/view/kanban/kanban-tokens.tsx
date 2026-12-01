@@ -4,12 +4,13 @@
 // A card's token line: how many tokens the task used, in which kinds. srv counts them (`card.tokens`); nothing here
 // adds, estimates or prices anything, and an older srv with no field shows the drawer as it always did.
 
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 
 import { t as tr } from "@/app/i18n/i18n";
 import { formatTokens } from "@/app/view/audit/audit-shared";
 
-import type { KanbanCardFields, KanbanCardTokens } from "./kanban-types";
+import { COLUMNS } from "./kanban-columns";
+import type { KanbanCardFields, KanbanCardTokens, KanbanTokenPart, KanbanTokensDetail } from "./kanban-types";
 import "./kanban-tokens.scss";
 
 export interface TokenLineView {
@@ -60,8 +61,101 @@ export function tokenLine(card: KanbanCardFields): TokenLineView | null {
     };
 }
 
-/** The drawer's Tokens section: the total, the kinds and the named notes. */
-export function DrawerTokens(props: { card: KanbanCardFields }): JSX.Element {
+/** A row of a breakdown: a name in words, its count and its share of the list. */
+export interface TokenRow {
+    key: string;
+    label: string;
+    total: number;
+    pct: number;
+}
+
+const percentOf = (n: number, whole: number): number => (whole > 0 ? Math.round((n / whole) * 100) : 0);
+
+/** The rows of `parts`, each with its share of the list's own sum (so the shares add up); the nameless ones are dropped. */
+export function rowsOf(parts: readonly KanbanTokenPart[], label: (name: string) => string): TokenRow[] {
+    const live = parts.filter((p) => p.total > 0);
+    const whole = live.reduce((sum, p) => sum + p.total, 0);
+    return live.map((p) => ({ key: p.name, label: label(p.name), total: p.total, pct: percentOf(p.total, whole) }));
+}
+
+/** A stage's source id in the board's words ("progress" is "In progress"); an unknown id stays as srv sent it. */
+export const stageWords = (id: string): string => COLUMNS.find((c) => c.id === id)?.label ?? id;
+
+const CAUSES: Record<string, string> = {
+    user: "kanban.tokens.cause.user",
+    broadcast: "kanban.tokens.cause.broadcast",
+    agent: "kanban.tokens.cause.agent",
+    service: "kanban.tokens.cause.service",
+    schedule: "kanban.tokens.cause.schedule",
+    task: "kanban.tokens.cause.task",
+    supervisor: "kanban.tokens.cause.supervisor",
+    system: "kanban.tokens.cause.system",
+    tool: "kanban.tokens.cause.tool",
+    rebuilt: "kanban.tokens.cause.rebuilt",
+    compaction: "kanban.tokens.cause.compaction",
+    subagent: "kanban.tokens.cause.subagent",
+    unknown: "kanban.tokens.cause.unknown",
+};
+
+/** What made a call, in words: "tool:Read" is "a Read answer". */
+export function causeWords(name: string): string {
+    if (name.startsWith("tool:")) return tr("kanban.tokens.cause.toolNamed", { tool: name.slice(5) });
+    const key = CAUSES[name];
+    return key ? tr(key) : name;
+}
+
+/** The stacked bar's segments, one per stage that took tokens, in the board's stage order. */
+export function stageBar(detail: KanbanTokensDetail): TokenRow[] {
+    const order = COLUMNS.map((c) => c.id as string);
+    const rank = (n: string) => {
+        const i = order.indexOf(n);
+        return i < 0 ? order.length : i;
+    };
+    return rowsOf([...detail.stages].sort((a, b) => rank(a.name) - rank(b.name)), stageWords);
+}
+
+/** The "by kind" rows, from the card's own buckets. */
+export function kindRows(k: KanbanCardTokens): TokenRow[] {
+    return rowsOf(
+        [
+            { name: tr("kanban.tokens.freshInput"), total: k.fresh_input, calls: 0 },
+            { name: tr("kanban.tokens.cacheRead"), total: k.cache_read, calls: 0 },
+            { name: tr("kanban.tokens.cacheWrite"), total: k.cache_write, calls: 0 },
+            { name: tr("kanban.tokens.output"), total: k.output, calls: 0 },
+            { name: tr("kanban.tokens.thinking"), total: k.thinking ?? 0, calls: 0 },
+        ],
+        (n) => n
+    );
+}
+
+/** The short "worth a look" list: only what srv counted above zero, each a sentence with its number. */
+export function worthALook(detail: KanbanTokensDetail): string[] {
+    const w = detail.waste;
+    const out: string[] = [];
+    if (w.rework_rounds > 0) out.push(tr("kanban.tokens.look.rework", { n: String(w.rework_rounds) }));
+    if (w.ci_rounds > 0) out.push(tr("kanban.tokens.look.ci", { n: String(w.ci_rounds) }));
+    if (w.repeated_reads > 0) out.push(tr("kanban.tokens.look.repeated", { n: String(w.repeated_reads) }));
+    if (w.compactions > 0) {
+        out.push(tr("kanban.tokens.look.compactions", { n: String(w.compactions), pct: String(percentOf(w.rebuilt_tokens, w.total_tokens)) }));
+    }
+    const big = [...w.tools].filter((t) => t.largest > 0).sort((a, b) => b.largest - a.largest).slice(0, 3);
+    if (big.length) out.push(tr("kanban.tokens.look.tools", { list: big.map((t) => `${t.tool} ${formatTokens(t.largest)}`).join(", ") }));
+    return out;
+}
+
+export type TokenTab = "agents" | "kinds" | "causes";
+
+/** The drawer's Tokens section: the total, the kinds and the named notes; with the task's detail, the stage bar, the
+ *  three breakdowns and the short list worth a look. */
+
+export function DrawerTokens(props: { card: KanbanCardFields; detail?: KanbanTokensDetail | null }): JSX.Element {
+    const [tab, setTab] = createSignal<TokenTab>("agents");
+    const rows = (): TokenRow[] => {
+        const d = props.detail;
+        if (tab() === "kinds") return props.card.tokens ? kindRows(props.card.tokens) : [];
+        if (!d) return [];
+        return tab() === "agents" ? rowsOf(d.agents, (n) => n) : rowsOf(d.causes, causeWords);
+    };
     return (
         <Show when={tokenLine(props.card)}>
             {(v) => (
@@ -79,6 +173,66 @@ export function DrawerTokens(props: { card: KanbanCardFields }): JSX.Element {
                         <div class="kanban-tokens__kinds">
                             <For each={v().kinds}>{(kind) => <span>{kind}</span>}</For>
                         </div>
+                    </Show>
+                    <Show when={props.detail && !v().empty ? props.detail : null}>
+                        {(d) => (
+                            <>
+                                <Show when={stageBar(d()).length > 0}>
+                                    <div class="kanban-tokens__bar" role="img" aria-label={tr("kanban.tokens.byStage")}>
+                                        <For each={stageBar(d())}>
+                                            {(seg) => (
+                                                <span
+                                                    class={`kanban-tokens__seg kanban-tokens__seg--${seg.key}`}
+                                                    style={{ "flex-grow": String(seg.total) }}
+                                                    title={`${seg.label}: ${formatTokens(seg.total)} (${seg.pct}%)`}
+                                                />
+                                            )}
+                                        </For>
+                                    </div>
+                                    <div class="kanban-tokens__legend">
+                                        <For each={stageBar(d())}>
+                                            {(seg) => (
+                                                <span>
+                                                    <span class={`kanban-tokens__dot kanban-tokens__seg--${seg.key}`} /> {seg.label} {seg.pct}%
+                                                </span>
+                                            )}
+                                        </For>
+                                    </div>
+                                </Show>
+                                <div class="kanban-tokens__tabs" role="tablist">
+                                    <For each={["agents", "kinds", "causes"] as const}>
+                                        {(id) => (
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                class="kanban-tokens__tab"
+                                                aria-selected={tab() === id}
+                                                onClick={() => setTab(id)}
+                                            >
+                                                {tr(`kanban.tokens.tab.${id}`)}
+                                            </button>
+                                        )}
+                                    </For>
+                                </div>
+                                <div class="kanban-tokens__rows" role="tabpanel">
+                                    <For each={rows()}>
+                                        {(r) => (
+                                            <div class="kanban-tokens__row">
+                                                <span class="kanban-tokens__rowname">{r.label}</span>
+                                                <span>{formatTokens(r.total)}</span>
+                                                <span class="kanban-tokens__rowpct">{r.pct}%</span>
+                                            </div>
+                                        )}
+                                    </For>
+                                </div>
+                                <Show when={worthALook(d()).length > 0}>
+                                    <div class="kanban-tokens__look">
+                                        <span class="kanban-tokens__lookhead">{tr("kanban.tokens.look.head")}</span>
+                                        <For each={worthALook(d())}>{(line) => <div>{line}</div>}</For>
+                                    </div>
+                                </Show>
+                            </>
+                        )}
                     </Show>
                     <For each={v().notes}>{(note) => <div class="kanban-tokens__note">{note}</div>}</For>
                 </div>
