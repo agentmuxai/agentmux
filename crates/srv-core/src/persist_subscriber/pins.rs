@@ -43,11 +43,11 @@ pub(super) fn ensure_shelf(mstore: &Store, shelf_tab_id: &str, shelf_name: &str)
 /// Apply a pin event (`BlockPinned`, `BlockUnpinned`, `PinsChanged`); any other event is a no-op.
 pub(super) fn apply(mstore: &Store, event: &Event) -> Result<(), Box<dyn std::error::Error>> {
     match event {
-        Event::BlockPinned { workspace_id, block_id, src_tab_id, shelf_tab_id, shelf_name, pins, .. } => {
-            apply_block_pinned(mstore, workspace_id, block_id, src_tab_id, shelf_tab_id, shelf_name, pins)
+        Event::BlockPinned { workspace_id, block_id, src_tab_id, shelf_tab_id, shelf_name, pins, members, .. } => {
+            apply_block_pinned(mstore, workspace_id, (block_id, members), src_tab_id, shelf_tab_id, shelf_name, pins)
         }
-        Event::BlockUnpinned { workspace_id, block_id, shelf_tab_id, dst_tab_id, dst_index, pins, .. } => {
-            apply_block_unpinned(mstore, workspace_id, block_id, shelf_tab_id, dst_tab_id, *dst_index, pins)
+        Event::BlockUnpinned { workspace_id, block_id, shelf_tab_id, dst_tab_id, dst_index, pins, members, .. } => {
+            apply_block_unpinned(mstore, workspace_id, (block_id, members), shelf_tab_id, dst_tab_id, *dst_index, pins)
         }
         Event::PinsChanged { workspace_id, pins, .. } => store_pins(mstore, workspace_id, None, pins),
         _ => Ok(()),
@@ -59,7 +59,7 @@ pub(super) fn apply(mstore: &Store, event: &Event) -> Result<(), Box<dyn std::er
 fn apply_block_pinned(
     mstore: &Store,
     workspace_id: &str,
-    block_id: &str,
+    (block_id, members): (&str, &[String]),
     src_tab_id: &str,
     shelf_tab_id: &str,
     shelf_name: &str,
@@ -67,20 +67,25 @@ fn apply_block_pinned(
 ) -> Result<(), Box<dyn std::error::Error>> {
     ensure_shelf(mstore, shelf_tab_id, shelf_name)?;
     store_pins(mstore, workspace_id, Some(shelf_tab_id), pins)?;
-    super::apply_block_moved(mstore, block_id, src_tab_id, shelf_tab_id, u32::MAX)
+    for id in std::iter::once(block_id).chain(members.iter().map(String::as_str)) {
+        super::apply_block_moved(mstore, id, src_tab_id, shelf_tab_id, u32::MAX)?;
+    }
+    Ok(())
 }
 
 /// A pane was unpinned: the block moves into the tab and the list is stored.
 fn apply_block_unpinned(
     mstore: &Store,
     workspace_id: &str,
-    block_id: &str,
+    (block_id, members): (&str, &[String]),
     shelf_tab_id: &str,
     dst_tab_id: &str,
     dst_index: u32,
     pins: &[PinRecord],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    super::apply_block_moved(mstore, block_id, shelf_tab_id, dst_tab_id, dst_index)?;
+    for (i, id) in std::iter::once(block_id).chain(members.iter().map(String::as_str)).enumerate() {
+        super::apply_block_moved(mstore, id, shelf_tab_id, dst_tab_id, dst_index.saturating_add(i as u32).min(u32::MAX))?;
+    }
     store_pins(mstore, workspace_id, None, pins)
 }
 
@@ -110,7 +115,7 @@ mod tests {
     #[test]
     fn pinning_makes_the_shelf_outside_the_strip_and_moves_the_block() {
         let store = seeded();
-        apply_block_pinned(&store, "w", "a", "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
+        apply_block_pinned(&store, "w", ("a", &[]), "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
         let ws = store.get::<Workspace>("w").unwrap().unwrap();
         assert_eq!(ws.pinshelftabid, "shelf");
         assert_eq!(ws.pins, vec![pin("a")]);
@@ -123,8 +128,8 @@ mod tests {
     #[test]
     fn unpinning_moves_the_block_out_and_clears_the_pin() {
         let store = seeded();
-        apply_block_pinned(&store, "w", "a", "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
-        apply_block_unpinned(&store, "w", "a", "shelf", "t2", 0, &[]).unwrap();
+        apply_block_pinned(&store, "w", ("a", &[]), "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
+        apply_block_unpinned(&store, "w", ("a", &[]), "shelf", "t2", 0, &[]).unwrap();
         let ws = store.get::<Workspace>("w").unwrap().unwrap();
         assert!(ws.pins.is_empty());
         assert_eq!(ws.pinshelftabid, "shelf", "the shelf stays for the next pin");
@@ -136,7 +141,7 @@ mod tests {
     fn a_redelivered_pin_changes_nothing() {
         let store = seeded();
         for _ in 0..2 {
-            apply_block_pinned(&store, "w", "a", "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
+            apply_block_pinned(&store, "w", ("a", &[]), "t1", "shelf", "Pinned panes", &[pin("a")]).unwrap();
         }
         assert_eq!(store.get::<Tab>("shelf").unwrap().unwrap().blockids, vec!["a".to_string()]);
         assert_eq!(store.get_all::<Tab>().unwrap().len(), 3);

@@ -601,6 +601,9 @@ pub enum Event {
         #[serde(default)]
         shelf_name: String,
         pins: Vec<crate::pin::PinRecord>,
+        /// The other tabs of the pane's stack, which moved with it.
+        #[serde(default)]
+        members: Vec<String>,
         version: u64,
     },
     /// A pane was unpinned (`Command::UnpinBlock`): the block went from the shelf into `dst_tab_id`, and `pins` is
@@ -612,6 +615,9 @@ pub enum Event {
         dst_tab_id: String,
         dst_index: u32,
         pins: Vec<crate::pin::PinRecord>,
+        /// The other tabs of the pane's stack, which moved with it.
+        #[serde(default)]
+        members: Vec<String>,
         version: u64,
     },
     /// A pin changed edge or thickness (`Command::SetPin`); `pins` is the workspace's whole list now.

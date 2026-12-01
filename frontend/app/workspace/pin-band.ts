@@ -27,9 +27,10 @@ export function pinBandOf(ws: Pick<Workspace, "pinshelftabid" | "pins"> | null |
     };
 }
 
-/** Whether `blockId` is pinned to the window. */
-export function isPinned(ws: Pick<Workspace, "pins"> | null | undefined, blockId: string): boolean {
-    return (ws?.pins ?? []).some((p) => p.blockid === blockId);
+/** Whether `blockId` is pinned to the window: it has a pin, or it is another tab of a pinned pane's stack
+ *  (`shelfBlockIds`: the blocks the pin shelf holds; only one tab of a pinned pane has a pin). */
+export function isPinned(ws: Pick<Workspace, "pins"> | null | undefined, blockId: string, shelfBlockIds: readonly string[] = []): boolean {
+    return (ws?.pins ?? []).some((p) => p.blockid === blockId) || shelfBlockIds.includes(blockId);
 }
 
 /** A rectangle: left and top edges and the size. */

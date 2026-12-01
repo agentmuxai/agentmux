@@ -250,6 +250,7 @@ async fn resync_writes_the_pins_and_keeps_the_shelf_out_of_tabids() {
             src_tab_id: "t2".into(),
             edge: agentmux_common::PinEdge::Left,
             size: 0.3,
+            members: Vec::new(),
         },
         "shelf-1",
     );
