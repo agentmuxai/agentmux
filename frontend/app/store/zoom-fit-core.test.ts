@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { effectivePx, fitsMeasure, floorToHundredth, labelOf, searchFit } from "./zoom-fit-core";
+import { effectivePx, fitsMeasure, floorToHundredth, labelOf, overflowFree, searchFit, type Measure } from "./zoom-fit-core";
 
 /** A pane that is clean at `limit` or below: `limit` is the largest clean zoom. */
 const cleanUpTo = (limit: number) => (z: number) => z <= limit + 1e-9;
@@ -43,6 +43,27 @@ describe("searchFit", () => {
         const clean = (z: number) => z <= 0.8 + 1e-9 || Math.abs(z - 0.82) < 1e-9;
         const r = searchFit({ ceiling: 1, floor: 0.5, clean });
         expect([0.8, 0.82]).toContain(r.value);
+    });
+});
+
+describe("the text floor is not part of the search", () => {
+    // 12px text; the content has room at 0.85 and below; at 0.5 the text is 6px, under a floor of 8.
+    const measureAt = (z: number): Measure => ({
+        clipped: z > 0.85 ? [{ label: "a", kind: "ellipsis", visible_px: 1, needed_px: 2 }] : [],
+        out_of_view: [],
+        smallest_text: { label: "t", css_px: 12, effective_px: Math.round(12 * z * 100) / 100, below_floor: 12 * z < 8 },
+    });
+
+    it("finds 0.85 on overflow alone, where a search on the whole verdict gives up at the floor", () => {
+        expect(searchFit({ ceiling: 1, floor: 0.5, clean: (z) => overflowFree(measureAt(z)) }).value).toBe(0.85);
+        expect(searchFit({ ceiling: 1, floor: 0.5, clean: (z) => fitsMeasure(measureAt(z)) }).value).toBeNull();
+        expect(fitsMeasure(measureAt(0.85))).toBe(true);
+    });
+
+    it("reads the floor at the zoom found: when that is under the floor, no zoom is both", () => {
+        const at = searchFit({ ceiling: 1, floor: 0.5, clean: (z) => overflowFree({ ...measureAt(z), clipped: z > 0.6 ? measureAt(1).clipped : [] }) }).value!;
+        expect(at).toBe(0.6);
+        expect(measureAt(at).smallest_text?.below_floor).toBe(true);
     });
 });
 

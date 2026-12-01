@@ -8,7 +8,7 @@
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { MOS, atoms } from "@/app/store/global";
 import { awaitsBrowserAnswer, isAwaitingUser } from "@/app/store/swarm-line";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { selectTrace } from "@/app/util/select-trace";
 import { createFrameMemo } from "@/util/frame-memo";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
@@ -228,7 +228,7 @@ export function SwarmAgentList(props: {
 }): JSX.Element {
     const model = props.model;
     const { keyedRows, rowsByKey, remote, remoteByKey, tree } = props.agents;
-    const zoomFactor = createMemo(() => readZoom(props.ctx.meta()));
+    const zoomFactor = createMemo(() => paneZoom(props.ctx.blockId, props.ctx.meta()));
     // The order the rows are shown in: working agents first, the rest by last activity
     // (swarm-order.ts). A change waits, and waits longer while the list is in use, so a
     // row never moves under the cursor (swarm-order-hold.ts).

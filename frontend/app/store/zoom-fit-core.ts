@@ -20,8 +20,14 @@ export type SmallestText = { label: string; css_px: number; effective_px: number
 /** What one measure of a pane found, at the zoom it was taken. */
 export type Measure = { clipped: Clipped[]; out_of_view: OutOfView[]; smallest_text?: SmallestText };
 
-/** A pane fits when nothing is cut off or out of view and its smallest text is not below the floor. */
-export const fitsMeasure = (m: Measure): boolean => m.clipped.length === 0 && m.out_of_view.length === 0 && !m.smallest_text?.below_floor;
+/** Nothing is cut off or out of view. Less zoom only gives content more room, so this is what `searchFit` searches on. */
+export const overflowFree = (m: Measure): boolean => m.clipped.length === 0 && m.out_of_view.length === 0;
+
+/**
+ * A pane fits when nothing is cut off or out of view and its smallest text is not below the floor. The text floor is not
+ * part of the search: text only gets smaller as the zoom goes down, so it is read once, at the largest zoom with no overflow.
+ */
+export const fitsMeasure = (m: Measure): boolean => overflowFree(m) && !m.smallest_text?.below_floor;
 
 const MAX_LABEL = 60;
 

@@ -7,7 +7,7 @@ import { createEffect, createMemo, onCleanup, onMount, Show, type JSX } from "so
 import type { SwarmViewModel } from "./swarm-model";
 import { AccountAvailabilityStrip } from "@/app/view/account-availability/account-availability-strip";
 import { selectTrace } from "@/app/util/select-trace";
-import { readZoom } from "@/app/store/zoom-factor";
+import { paneZoom } from "@/app/store/pane-zoom-local";
 import { SwarmAgentList, useSwarmAgents, type SwarmAgents } from "./swarm-agent-list";
 import type { SwarmFilterFocus } from "./swarm-filter-bar";
 import { ClearCompletedButton } from "./swarm-view";
@@ -56,7 +56,7 @@ export function SwarmView(props: {
         if (!model.loadingAtom()) releaseContent();
     });
 
-    const zoomFactor = createMemo(() => readZoom(ctx.meta()));
+    const zoomFactor = createMemo(() => paneZoom(ctx.blockId, ctx.meta()));
     // Trace presses on agent rows whose click never arrives (select-trace.ts).
     // Capture listeners on the root, which a rebuild of the rows never replaces.
     onMount(() => {
