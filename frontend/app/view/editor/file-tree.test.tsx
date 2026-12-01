@@ -88,7 +88,8 @@ describe("the file tree's keyboard", () => {
         expect(item("docs").getAttribute("aria-expanded")).toBe("false");
         expect(item("util.ts").getAttribute("aria-level")).toBe("3");
         expect(item("util.ts").hasAttribute("aria-expanded")).toBe(false);
-        expect(src.querySelector('[role="group"]')).toBeTruthy();
+        // A flat list: a folder's items follow it as siblings, with aria-level giving the depth.
+        expect(item("util.ts").parentElement).toBe(src.parentElement);
         // Nothing selected: the first row is the tab stop.
         const stops = [...document.querySelectorAll('[role="treeitem"][tabindex="0"]')];
         expect(stops).toEqual([item("a")]);
