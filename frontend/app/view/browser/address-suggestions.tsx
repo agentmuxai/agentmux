@@ -30,7 +30,9 @@ export function AddressSuggestions(props: {
     onChoose: (match: BrowserAutocompleteMatch) => void;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
-    usePaneOverlay(() => el);
+    // The list mounts in the task that brought the matches. Its first rect comes after that frame's layout, not from
+    // a read in that task: the read lays the whole page out between a key in the address bar and its frame.
+    usePaneOverlay(() => el, { firstReadAfterLayout: true });
     return (
         <div class="browser-address-suggestions" ref={el} role="listbox">
             <For each={props.matches}>
