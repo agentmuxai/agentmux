@@ -9,14 +9,14 @@
  */
 
 import { Block } from "@/app/block/block";
-import { layoutBehind, markLayoutBehind, noteSplitterDrag, windowResizing } from "@/app/platform/window-resize";
+import { layoutBehind, markLayoutBehind, windowResizing } from "@/app/platform/window-resize";
 import { setKeepAliveBlockDormant } from "@/app/store/block-component-registry";
 import { AgentStalledBanner } from "@/app/tab/agent-stalled-banner";
 import { PaneStackMemberActiveProvider, usePaneStackMemberActive } from "@/app/tab/pane-stack-member";
 import type { NodeModel } from "@/layout/index";
 import { registerTabMember, tabLandingMountOf } from "@/layout/lib/tabLanding";
 import { Key } from "@/util/keyed";
-import { createEffect, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createEffect, For, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
 export interface PaneMembersInput {
     keepAlive: Accessor<boolean>;
@@ -26,26 +26,6 @@ export interface PaneMembersInput {
     keepAliveNodeModelFor: (id: string) => NodeModel;
     /** Whether a member's own content can stand in its landing place while its tab is dragged. Default: it can. */
     lands?: (id: string) => boolean;
-}
-
-/**
- * A splitter drag sends no window `resize` event, yet it resizes the pane's slot on every frame just the same: the
- * catch-up of the other members pauses for it and resumes when it ends (window-resize.ts). Counted once per drag,
- * and ended with the member if it goes while the drag does.
- */
-function useSplitterDragPause(dragging: () => boolean): void {
-    let counted = false;
-    createEffect(
-        on(dragging, (now) => {
-            if (now === counted) return;
-            counted = now;
-            noteSplitterDrag(now);
-        })
-    );
-    onCleanup(() => {
-        if (counted) noteSplitterDrag(false);
-        counted = false;
-    });
 }
 
 function renderKeepAliveSlot(id: string, input: PaneMembersInput): JSX.Element {
@@ -82,7 +62,6 @@ function renderKeepAliveSlot(id: string, input: PaneMembersInput): JSX.Element {
         // simply has no catch-up turn of its own, so it lays out when the drag settles.
         if ((windowResizing() || splitterDragging()) && untrack(() => id !== activeBlockId())) markLayoutBehind(behindKey);
     });
-    useSplitterDragPause(splitterDragging);
     const skipsLayout = () => id !== activeBlockId() && (windowResizing() || splitterDragging() || layoutBehind(behindKey));
 
     // The member's content, in an element of its own inside the slot: while the tab is dragged out of the

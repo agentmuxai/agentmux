@@ -388,7 +388,7 @@
 117 frontend/app/workspace/redock-ghost.ts::installFloatingRedockHoverListener
 472 frontend/app/workspace/workspace.tsx::WorkspaceElem
 119 frontend/layout/lib/layoutInvariants.ts::validateLayoutInvariants
-170 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
+167 frontend/layout/lib/layoutModel.ts::LayoutModel::constructor
 142 frontend/layout/lib/layoutNodeModels.ts::getNodeModel
 185 frontend/layout/lib/layoutPersistence.ts::handleBackendAction
 135 frontend/layout/lib/layoutResize.ts::onResizeMove

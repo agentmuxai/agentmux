@@ -17,6 +17,7 @@
  */
 
 import { createEffect, createRoot, createSignal, on, untrack } from "solid-js";
+import { gestureSource, onGesture } from "@/app/drag/gesture";
 import { chromeZoomAtom } from "@/app/store/chrome-zoom";
 
 /** How long after the last `resize` event the window counts as settled. */
@@ -64,27 +65,28 @@ export function settleLayoutBehind(): void {
     if (!untrack(resizing)) drainBehind();
 }
 
-// Splitter drags in progress. A drag resizes slots on every frame as a window resize does, so the catch-up waits for
-// it: a drain that ran under a new drag would empty the queue while those panes stay hidden, and they would all
-// lay out together when it ended.
-let splitterDrags = 0;
+// A splitter drag resizes slots on every frame as a window resize does, so the catch-up waits for it: a drain that ran
+// under a drag would empty the queue while those panes stay hidden, and they would all lay out together when it ended.
+let splitterDrag = false;
 
-/** A splitter drag began (`true`) or ended (`false`). The catch-up pauses with the first drag and resumes after the last. */
-export function noteSplitterDrag(active: boolean): void {
+/** The window's splitter drag began (`true`) or its last one ended (`false`): the catch-up pauses, then resumes. */
+function noteSplitterDrag(active: boolean): void {
+    if (active === splitterDrag) return;
+    splitterDrag = active;
     if (active) {
-        splitterDrags++;
         cancelDrain?.();
         cancelDrain = null;
-        return;
-    }
-    if (splitterDrags === 0) return;
-    if (--splitterDrags === 0) settleLayoutBehind();
+    } else settleLayoutBehind();
 }
+
+// Asked of the window (gesture.ts), once per drag: every pane member used to report the same drag for itself.
+onGesture("splitter", noteSplitterDrag);
+gestureSource("window-resize", resizing);
 
 function drainBehind(): void {
     cancelDrain?.();
     cancelDrain = null;
-    if (splitterDrags > 0) return;
+    if (splitterDrag) return;
     cancelDrain = drainWhenIdle(() => {
         const [next] = untrack(behind);
         if (next == null) return false;
@@ -119,7 +121,7 @@ export function resetWindowResizeForTests(): void {
     setResizing(false);
     cancelDrain?.();
     cancelDrain = null;
-    splitterDrags = 0;
+    splitterDrag = false;
     setBehind(new Set<string>());
     installedOn?.removeEventListener("resize", noteWindowResize);
     installedOn = null;
