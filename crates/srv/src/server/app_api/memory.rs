@@ -69,7 +69,7 @@ pub(crate) fn memory_list_impl<'o>(
     owner: impl Into<SelfOwner<'o>>,
 ) -> Result<NativeMemoryListResult, ApiError> {
     let owner = owner.into();
-    let memory_dir = owner.dir(&state.mstore).map_err(|e| format!("memory.list: {e}"))?;
+    let memory_dir = owner.dir(&state.mstore).map_err(|e| e.under("memory.list"))?;
 
     let mut files: Vec<NativeMemoryFileMeta> = Vec::new();
     let entries = match std::fs::read_dir(&memory_dir) {
@@ -141,7 +141,7 @@ pub(crate) fn memory_read_impl<'o>(
     let owner = owner.into();
     crate::server::native_memory_handlers::validate_memory_filename(filename)
         .map_err(|e| format!("memory.read: {e}"))?;
-    let path = owner.dir(&state.mstore).map_err(|e| format!("memory.read: {e}"))?.join(filename);
+    let path = owner.dir(&state.mstore).map_err(|e| e.under("memory.read"))?.join(filename);
 
     let file_type = std::fs::symlink_metadata(&path)
         .map_err(|e| format!("memory.read: {filename}: {e}"))?.file_type();
@@ -183,7 +183,7 @@ pub(crate) fn memory_write_impl<'o>(
     if content.len() > MAX {
         return Err(ApiError::bad_request(format!("memory.write: content too large ({} bytes, max {MAX})", content.len())));
     }
-    let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("memory.write: {e}"))?;
+    let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.write"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.write: mkdir: {e}"))?;
 
     // Version history recorded BEFORE the live-file write below — reagent
@@ -214,7 +214,7 @@ pub(crate) fn memory_write_impl<'o>(
     // PR exists to fix. A visible, retriable write failure is strictly
     // safer than a silent data-integrity split.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.write: {e}"))?;
+        .map_err(|e| e.under("memory.write"))?;
     let (source, detail) = match &provenance {
         Some(p) => (crate::backend::storage::agent_native_memory_versions::source_for_caller(p.source), p.detail),
         None => ("agent_inferred", "{}"),
@@ -311,7 +311,7 @@ pub(crate) fn memory_history_impl<'o>(
     // See memory_write_impl's own comment — must key by the same resolved
     // canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.history: {e}"))?;
+        .map_err(|e| e.under("memory.history"))?;
     let versions: Vec<crate::backend::rpc_types::NativeMemoryVersionMeta> = state
         .id_store
         .agent_native_memory_version_list(&version_agent_id, filename)
@@ -333,7 +333,7 @@ pub(crate) fn memory_diff_impl<'o>(
     // See memory_write_impl's own comment — must compare against the same
     // resolved canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.diff: {e}"))?;
+        .map_err(|e| e.under("memory.diff"))?;
     let from = state
         .id_store
         .agent_native_memory_version_get(from_version_id)
@@ -375,7 +375,7 @@ pub(crate) fn memory_revert_impl<'o>(
     // See memory_write_impl's own comment — must key/compare against the
     // same resolved canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.revert: {e}"))?;
+        .map_err(|e| e.under("memory.revert"))?;
 
     let target = state
         .id_store
@@ -388,7 +388,7 @@ pub(crate) fn memory_revert_impl<'o>(
         )));
     }
 
-    let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("memory.revert: {e}"))?;
+    let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.revert"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.revert: mkdir: {e}"))?;
 
     // Version recorded BEFORE the live-file write below — same fs-watch-race
