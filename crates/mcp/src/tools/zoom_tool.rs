@@ -7,7 +7,7 @@
 
 use super::*;
 
-const ACTIONS: &[&str] = &["get", "set", "reset", "undo"];
+const ACTIONS: &[&str] = &["get", "set", "reset", "undo", "fit", "check"];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     match name {
@@ -46,7 +46,7 @@ fn parse_value(v: &Value) -> Result<f64> {
 /// What srv is sent: the caller, and the arguments the actions take. Nothing in it says whose pane is whose.
 fn body_of(self_id: &str, arguments: &Value) -> Result<Value> {
     let mut body = json!({ "agent_id": self_id });
-    for key in ["scope", "target", "block", "token", "chrome"] {
+    for key in ["scope", "target", "block", "blocks", "token", "chrome", "axis", "apply", "max", "min_text_px"] {
         if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
             body[key] = v.clone();
         }
@@ -96,7 +96,7 @@ mod tests {
         let loops = LoopRegistry::default();
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "http://127.0.0.1:1", auth_key: "k", block_id: "b", client: &client, loops: &loops, loop_counter: &counter };
-        let e = call("Zoom", &json!({ "action": "fit" }), &cx).await.unwrap_err().to_string();
+        let e = call("Zoom", &json!({ "action": "delete" }), &cx).await.unwrap_err().to_string();
         assert!(e.starts_with("Zoom: unknown action"), "{e}");
     }
 }

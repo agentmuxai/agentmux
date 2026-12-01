@@ -4,7 +4,7 @@
 //! The routes of the `Zoom` tool (docs/specs/SPEC_MUXAPI_ZOOM_2026_11_24.md): an agent reads and sets the zoom of the
 //! panes in its own tab and of its own window's chrome.
 //!
-//!   POST /api/v1/ui/zoom/{get,set,reset,undo}  { agent_id, scope?, target?, block?, value?, token?, chrome? }
+//!   POST /api/v1/ui/zoom/{get,set,reset,undo,fit,check}  { agent_id, scope?, target?, block?, blocks?, value?, token?, chrome?, max?, min_text_px?, axis?, apply? }
 //!
 //! The agent's token decides who acts and which pane is its own; nothing in the body can say "my pane". A block in the
 //! body is a target, checked against the tab that holds the caller's own pane (a pinned pane's tab is the one showing,
@@ -58,6 +58,22 @@ fn text(body: &Value, key: &str) -> String {
     body.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_string()
 }
 
+/// The panes a `fit` or `check` names: `blocks` (a list), or `block` (one pane, or "all" for every pane of the tab, which
+/// is none named). `None` means every pane of the tab.
+fn panes_asked(body: &Value) -> Result<Option<Vec<String>>, Response> {
+    if let Some(list) = body.get("blocks").and_then(Value::as_array) {
+        let ids: Vec<String> = list.iter().filter_map(Value::as_str).map(str::to_string).collect();
+        if ids.len() != list.len() || ids.is_empty() {
+            return Err(refuse("not_found", "blocks is a list of pane ids from get", json!({})));
+        }
+        return Ok(Some(ids));
+    }
+    match text(body, "block").as_str() {
+        "" | "all" => Ok(None),
+        one => Ok(Some(vec![one.to_string()])),
+    }
+}
+
 /// The panes of the tab that holds a pane in tab `own_tab`: the tab itself (the one showing, for a pinned pane) and the
 /// window's pinned panes, which are on screen with it. Returns the tab's id too.
 fn tab_panes(store: &Store, own_tab: &str) -> (String, Vec<String>) {
@@ -90,8 +106,8 @@ pub(crate) async fn handle_zoom(State(state): State<AppState>, caller: Option<ax
 }
 
 async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value) -> Response {
-    if !["get", "set", "reset", "undo"].contains(&action) {
-        return refuse("not_found", format!("Zoom has no action {action:?}; use get, set, reset or undo"), json!({}));
+    if !["get", "set", "reset", "undo", "fit", "check"].contains(&action) {
+        return refuse("not_found", format!("Zoom has no action {action:?}; use get, set, reset, undo, fit or check"), json!({}));
     }
     let own = match super::app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid) {
         Ok(Some(o)) => o,
@@ -103,7 +119,8 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
     let in_tab = |b: &str| panes.iter().any(|p| p == b);
     let not_in_tab = |b: &str| refuse("not_in_your_tab", format!("{b} is not in your tab: ask the agent that is in that tab, or have the pane moved into yours"), json!({ "tab": tab }));
     let agent = super::ui_shortcuts::agent_name(slug);
-    let write = matches!(action, "set" | "reset");
+    // fit with `apply: false` only measures, so it is not a write.
+    let write = matches!(action, "set" | "reset") || (action == "fit" && body.get("apply").and_then(Value::as_bool) != Some(false));
 
     let (op, args) = match action {
         "get" => {
@@ -143,6 +160,27 @@ async fn act(state: &AppState, uid: &str, slug: &str, action: &str, body: &Value
                 "reset",
                 json!({ "agent": agent, "target": target, "block": (target == "pane").then_some(block), "blocks": blocks, "chrome": body.get("chrome").and_then(Value::as_bool).unwrap_or(false) }),
             )
+        }
+        "check" | "fit" => {
+            let wanted = match panes_asked(body) {
+                Ok(w) => w,
+                Err(e) => return e,
+            };
+            let blocks: Vec<String> = match wanted {
+                None => panes.clone(),
+                Some(w) => {
+                    if let Some(b) = w.iter().find(|b| !in_tab(b)) {
+                        return not_in_tab(b);
+                    }
+                    w
+                }
+            };
+            let opts = json!({ "axis": body.get("axis"), "minTextPx": body.get("min_text_px") });
+            if action == "check" {
+                ("check", json!({ "blocks": blocks, "axis": opts["axis"], "minTextPx": opts["minTextPx"] }))
+            } else {
+                ("fit", json!({ "agent": agent, "blocks": blocks, "max": body.get("max"), "axis": opts["axis"], "minTextPx": opts["minTextPx"], "apply": body.get("apply") }))
+            }
         }
         // The panes in the caller's tab now: a pane that has moved to another tab since is left alone.
         _ => ("undo", json!({ "agent": agent, "token": body.get("token"), "panes": panes })),
@@ -209,6 +247,17 @@ mod tests {
         let (tab, panes) = tab_panes(&store, "shelf");
         assert_eq!(tab, "t2");
         assert_eq!(panes, vec!["b".to_string(), "p".to_string()], "the tab showing, and the pinned panes once");
+    }
+
+    #[test]
+    fn fit_and_check_name_panes_by_list_by_one_or_all_of_the_tab() {
+        let asked = |v: Value| panes_asked(&v).ok().unwrap();
+        assert_eq!(asked(json!({ "blocks": ["a", "b"] })), Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(asked(json!({ "block": "a" })), Some(vec!["a".to_string()]));
+        assert_eq!(asked(json!({ "block": "all" })), None);
+        assert_eq!(asked(json!({})), None);
+        assert!(panes_asked(&json!({ "blocks": [] })).is_err(), "an empty list names nothing");
+        assert!(panes_asked(&json!({ "blocks": ["a", 7] })).is_err(), "a list of ids, not numbers");
     }
 
     #[test]
