@@ -331,7 +331,17 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         }
         // The destination may have registered it already, with only the answer lost.
         let there = send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
-        if there.status == OpStatus::Done && there.result["state"].as_str() == Some("committed") {
+        // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
+        // be placed there already: the same attempt is asked to commit again, which recovers a commit that was cut short and
+        // answers the same again for one that was done.
+        let state_there = if there.status == OpStatus::Done { there.result["state"].as_str().map(str::to_string) } else { None };
+        if matches!(state_there.as_deref(), Some("committed" | "committing")) {
+            let again = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
+                refuse(e.status, format!("{} The agent stays handed over and stopped here: Agents move with resume asks again, and bring_back is refused while it may be live there.", e.message))
+            })?;
+            if again["status"].as_str() != Some("registered") {
+                return Err(refuse(StatusCode::BAD_GATEWAY, "the destination did not answer that the agent is registered; the agent stays handed over here: Agents move with resume asks again"));
+            }
             return finish(state, &target, &host, &j).await;
         }
         j.attempt += 1;
@@ -377,7 +387,9 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
     let offered = send::call(state, &operator, &host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
-    let refused = offered.status == OpStatus::Refused;
+    // A first offer the destination refuses (a name taken, busy) returns the agent. A resumed move is kept: the destination may
+    // hold the agent from an earlier attempt, so nothing is cleared here on a refusal.
+    let refused = offered.status == OpStatus::Refused && !resumed;
     done(&host, "the offer", offered).map_err(|e| if refused { declined(state, &target, &journal, e) } else { stopped(e) })?;
     await_consent(state, &operator, &host, &journal.move_id).await.map_err(|w| match w {
         Wait::Declined(e) => declined(state, &target, &journal, e),

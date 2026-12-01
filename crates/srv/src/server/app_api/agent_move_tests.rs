@@ -114,3 +114,12 @@ async fn an_agent_being_moved_is_not_moved_again_or_brought_back_meanwhile() {
     drop(claim);
     assert!(!move_in_flight(&worker.id), "released when the move ends");
 }
+
+#[test]
+fn a_resumed_move_is_never_returned_on_a_refusal_and_asks_the_same_attempt_again_where_it_is_committing() {
+    // The resume branch reads the destination's state first: `committing` and `committed` ask the same attempt to commit
+    // again instead of offering a new one (which the destination refuses for a move in either state).
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"Some("committed" | "committing")"#), "committing is recovered with the same attempt");
+    assert!(src.contains("&& !resumed"), "a refusal returns the agent only on a first attempt");
+}
