@@ -14,6 +14,7 @@ pub(crate) mod prep;
 pub mod agent_resources;
 pub mod agent_handlers;
 mod agent_only;
+mod api_error;
 pub(crate) mod dispatch_guard;
 mod http_action;
 mod http_action_routes;
@@ -255,6 +256,9 @@ pub(crate) mod tests;
 #[path = "tests/sender_claims_tests.rs"]
 mod sender_claims_tests;
 #[cfg(test)]
+#[path = "tests/api_error_status_tests.rs"]
+mod api_error_status_tests;
+#[cfg(test)]
 #[path = "tests/agent_status_tests.rs"]
 mod agent_status_tests;
 #[cfg(test)]
@@ -370,6 +374,7 @@ mod auth;
 pub use state::*;
 pub use routes::*;
 pub use http_viewer::build_viewer_router;
+use api_error::ApiError;
 use http_health::*;
 use http_fleet::*;
 pub(crate) use http_shell::*;

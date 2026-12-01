@@ -37,11 +37,7 @@ pub(super) async fn handle_agent_preset_get(
             return app_api_response::<()>(Err(e));
         }
         if q.agent_id.is_empty() {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "error": "preset.get: provide id, name, or agent_id (for self)" })),
-            )
-                .into_response();
+            return ApiError::bad_request("preset.get: provide id, name, or agent_id (for self)").into_response();
         }
         return app_api_response(
             app_api::bundle_self_get_impl(
