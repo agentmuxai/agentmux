@@ -12,9 +12,10 @@
  * (a Pane header always shows its tabs — `pane:tabstrip` was removed).
  */
 
-import { cleanup, render, screen } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PaneHeaderTabStrip } from "./PaneHeaderTabStrip";
+import { resetTooltipTiming } from "./tooltip-timing";
 
 // PaneTabStrip's edge fades (createScrollEdges) observe the strip via
 // ResizeObserver — not present in jsdom by default. Stubbed, not exercised —
@@ -41,6 +42,8 @@ vi.mock("@/app/block/blockframe", () => ({
 vi.mock("@/app/store/global", () => ({
     getSettingsKeyAtom: (key: string) => () => (key === "pane:tabstrip" ? "multi-only" : undefined),
 }));
+
+beforeEach(() => resetTooltipTiming());
 
 afterEach(() => {
     cleanup();
@@ -103,5 +106,31 @@ describe("PaneHeaderTabStrip", () => {
         renderStrip([{ id: "a", label: "alpha" }], { connBtnRef, changeConnModalAtom });
         expect(blockFrameHeaderCalls[0].connBtnRef).toBe(connBtnRef);
         expect(blockFrameHeaderCalls[0].changeConnModalAtom).toBe(changeConnModalAtom);
+    });
+
+    // The header passes the strip's props through as it was given them. It used to name each one, and a getter it did
+    // not name (this one) never reached the pills.
+    it("gives the strip every strip prop it was given: a pill getTooltipOff names shows no tooltip", () => {
+        const { container } = renderStrip(
+            [
+                { id: "a", label: "alpha" },
+                { id: "b", label: "beta" },
+            ],
+            { getTooltipOff: (t: T) => t.id === "b" }
+        );
+        const tips = container.querySelectorAll<HTMLElement>(".pane-tab-tip");
+        fireEvent.mouseEnter(tips[1]);
+        expect(document.body.querySelector("[data-pane-overlay]")).toBeNull();
+        fireEvent.mouseLeave(tips[1]);
+        fireEvent.mouseEnter(tips[0]);
+        expect(document.body.querySelector("[data-pane-overlay]")!.textContent).toBe("alpha");
+    });
+
+    it("keeps the header row's own props out of the strip, and hands them to the header row", () => {
+        const { container } = renderStrip([{ id: "a", label: "alpha" }], { headerBgOverride: "rgb(1, 2, 3)", error: new Error("x") });
+        expect(blockFrameHeaderCalls[0].headerBgOverride).toBe("rgb(1, 2, 3)");
+        expect(blockFrameHeaderCalls[0].error).toBeInstanceOf(Error);
+        expect(blockFrameHeaderCalls[0].blockId()).toBe("b1");
+        expect(container.querySelectorAll(".pane-tab")).toHaveLength(1);
     });
 });
