@@ -337,74 +337,9 @@ impl Store {
         // too. Shared with `instance_create` so the two cannot drift.
         agent.slug = resolve_slug_collision(&conn, &base, &agent.id, shared, host)?;
         let stamped_updated_at = updated_at_override.unwrap_or(agent.created_at);
-        let is_template = if agent.is_seeded == 1 { 1_i64 } else { 0_i64 };
-        let parent_template_id = if agent.is_seeded == 1 { String::new() } else { agent.parent_id.clone() };
-        conn.execute(
-            "INSERT INTO db_agents (
-                id, name, icon, description,
-                is_template, parent_template_id,
-                provider, provider_flags, shell, environment,
-                agent_type, agent_bus_id, accounts,
-                auto_start, restart_on_crash, idle_timeout_minutes,
-                slug, branch_label, working_directory,
-                created_at, updated_at, is_seeded, user_hidden,
-                container_image, container_volumes, container_name,
-                use_ambient_login, model_vendor_base_url,
-                default_memory_id, conversation_visibility
-             ) VALUES (
-                ?1, ?2, ?3, ?4,
-                ?5, ?6,
-                ?7, ?8, ?9, ?10,
-                ?11, ?12, ?13,
-                ?14, ?15, ?16,
-                ?17, ?18, ?19,
-                ?20, ?21, ?22, ?23,
-                ?24, ?25, ?26,
-                ?27, ?28,
-                ?29, ?30
-             )",
-            params![
-                agent.id,
-                agent.name,
-                agent.icon,
-                agent.description,
-                is_template,
-                parent_template_id,
-                agent.provider,
-                agent.provider_flags,
-                agent.shell,
-                agent.environment,
-                agent.agent_type,
-                agent.agent_bus_id,
-                agent.accounts,
-                agent.auto_start,
-                agent.restart_on_crash,
-                agent.idle_timeout_minutes,
-                agent.slug,
-                agent.branch_label,
-                agent.working_directory,
-                agent.created_at,
-                // New definitions: updated_at == created_at, unless the
-                // caller supplied an override (backfill path preserving
-                // the registry record's real updated_at).
-                stamped_updated_at,
-                agent.is_seeded,
-                // Phase 2 (hide templates): new rows start visible. The
-                // user only hides via the explicit `agentdefhide` RPC,
-                // and the agent-seed re-sync forces user_hidden = 0 on
-                // any newly-added template id anyway, so honouring the
-                // caller-supplied value here is safe even when a stray
-                // 1 sneaks through.
-                agent.user_hidden,
-                agent.container_image,
-                agent.container_volumes,
-                agent.container_name,
-                agent.use_ambient_login,
-                agent.model_vendor_base_url,
-                agent.memory_id,
-                agent.conversation_visibility,
-            ],
-        )?;
+        // A new definition is updated when it was created, unless the caller supplied an override (the backfill
+        // path, preserving the registry record's real updated_at).
+        insert_definition_row(&conn, agent, stamped_updated_at)?;
         // Reagent P1 on #1013 round 2: do NOT mutate the caller's
         // `&mut AgentDefinition` here. The PR is supposed to be
         // zero-behaviour-change; the previous version reflected
@@ -562,65 +497,8 @@ impl Store {
             };
             // The shared resolver: case-insensitive, like the key tables.
             agent.slug = super::name_keys::resolve_slug_collision(&conn, &base, &agent.id, &allocation?, host?.as_ref())?;
-            let is_template = if agent.is_seeded == 1 { 1_i64 } else { 0_i64 };
-            let parent_template_id = if agent.is_seeded == 1 { String::new() } else { agent.parent_id.clone() };
-            conn.execute(
-                "INSERT INTO db_agents (
-                    id, name, icon, description,
-                    is_template, parent_template_id,
-                    provider, provider_flags, shell, environment,
-                    agent_type, agent_bus_id, accounts,
-                    auto_start, restart_on_crash, idle_timeout_minutes,
-                    slug, branch_label, working_directory,
-                    created_at, updated_at, is_seeded, user_hidden,
-                    container_image, container_volumes, container_name,
-                    use_ambient_login, model_vendor_base_url,
-                    default_memory_id, conversation_visibility
-                 ) VALUES (
-                    ?1, ?2, ?3, ?4,
-                    ?5, ?6,
-                    ?7, ?8, ?9, ?10,
-                    ?11, ?12, ?13,
-                    ?14, ?15, ?16,
-                    ?17, ?18, ?19,
-                    ?20, ?21, ?22, ?23,
-                    ?24, ?25, ?26,
-                    ?27, ?28,
-                    ?29, ?30
-                 )",
-                params![
-                    agent.id,
-                    agent.name,
-                    agent.icon,
-                    agent.description,
-                    is_template,
-                    parent_template_id,
-                    agent.provider,
-                    agent.provider_flags,
-                    agent.shell,
-                    agent.environment,
-                    agent.agent_type,
-                    agent.agent_bus_id,
-                    agent.accounts,
-                    agent.auto_start,
-                    agent.restart_on_crash,
-                    agent.idle_timeout_minutes,
-                    agent.slug,
-                    agent.branch_label,
-                    agent.working_directory,
-                    agent.created_at,
-                    agent.created_at, // updated_at = created_at for new rows
-                    agent.is_seeded,
-                    agent.user_hidden,
-                    agent.container_image,
-                    agent.container_volumes,
-                    agent.container_name,
-                    agent.use_ambient_login,
-                    agent.model_vendor_base_url,
-                    agent.memory_id,
-                    agent.conversation_visibility,
-                ],
-            )?;
+            // A new row: updated when it was created.
+            insert_definition_row(&conn, agent, agent.created_at)?;
         }
         // Do NOT mutate `agent.updated_at` here — matches
         // `agent_def_insert_local_only`'s own "zero-behaviour-change"
@@ -1061,6 +939,81 @@ impl Store {
     // AgentContent / AgentSkill / AgentHistory CRUD live in
     // `super::content` / `super::skills` / `super::history` —
     // each adds an `impl Store {}` block to this type.
+}
+
+/// The one statement that inserts a definition's `db_agents` row, for every way one is inserted:
+/// on the caller's connection, under the lock it resolved `agent.slug` with. `updated_at` is the
+/// caller's: when the definition was created for a new one, the registry record's own time for a
+/// backfill.
+///
+/// `is_seeded = 1` rows become `is_template = 1` with no parent; `is_seeded = 0` rows become
+/// `is_template = 0` with `parent_template_id = parent_id`.
+fn insert_definition_row(conn: &rusqlite::Connection, agent: &AgentDefinition, updated_at: i64) -> rusqlite::Result<usize> {
+    let is_template = if agent.is_seeded == 1 { 1_i64 } else { 0_i64 };
+    let parent_template_id = if agent.is_seeded == 1 { String::new() } else { agent.parent_id.clone() };
+    conn.execute(
+        "INSERT INTO db_agents (
+            id, name, icon, description,
+            is_template, parent_template_id,
+            provider, provider_flags, shell, environment,
+            agent_type, agent_bus_id, accounts,
+            auto_start, restart_on_crash, idle_timeout_minutes,
+            slug, branch_label, working_directory,
+            created_at, updated_at, is_seeded, user_hidden,
+            container_image, container_volumes, container_name,
+            use_ambient_login, model_vendor_base_url,
+            default_memory_id, conversation_visibility
+         ) VALUES (
+            ?1, ?2, ?3, ?4,
+            ?5, ?6,
+            ?7, ?8, ?9, ?10,
+            ?11, ?12, ?13,
+            ?14, ?15, ?16,
+            ?17, ?18, ?19,
+            ?20, ?21, ?22, ?23,
+            ?24, ?25, ?26,
+            ?27, ?28,
+            ?29, ?30
+         )",
+        params![
+            agent.id,
+            agent.name,
+            agent.icon,
+            agent.description,
+            is_template,
+            parent_template_id,
+            agent.provider,
+            agent.provider_flags,
+            agent.shell,
+            agent.environment,
+            agent.agent_type,
+            agent.agent_bus_id,
+            agent.accounts,
+            agent.auto_start,
+            agent.restart_on_crash,
+            agent.idle_timeout_minutes,
+            agent.slug,
+            agent.branch_label,
+            agent.working_directory,
+            agent.created_at,
+            updated_at,
+            agent.is_seeded,
+            // Phase 2 (hide templates): new rows start visible. The
+            // user only hides via the explicit `agentdefhide` RPC,
+            // and the agent-seed re-sync forces user_hidden = 0 on
+            // any newly-added template id anyway, so honouring the
+            // caller-supplied value here is safe even when a stray
+            // 1 sneaks through.
+            agent.user_hidden,
+            agent.container_image,
+            agent.container_volumes,
+            agent.container_name,
+            agent.use_ambient_login,
+            agent.model_vendor_base_url,
+            agent.memory_id,
+            agent.conversation_visibility,
+        ],
+    )
 }
 
 #[cfg(test)]

@@ -74,7 +74,9 @@ type Write = fn(&Store, &Bundle);
 fn a_user_tier_write_keeps_the_place_the_tier_the_blank_flag_and_the_creation_time_of_the_row() {
     let writes: [(&str, Write); 2] = [
         ("bundle_upsert", |store, b| store.bundle_upsert(b).unwrap()),
-        ("bundle_upsert_with_version", |store, b| drop(store.bundle_upsert_with_version(b, "tester", "", "test", "{}").unwrap())),
+        ("bundle_upsert_with_version", |store, b| {
+            store.bundle_upsert_with_version(b, "tester", "", "test", "{}").unwrap();
+        }),
     ];
     for (how, write) in writes {
         let store = Store::open_in_memory().unwrap();
@@ -105,9 +107,15 @@ fn a_user_tier_write_keeps_the_place_the_tier_the_blank_flag_and_the_creation_ti
 fn a_system_tier_write_forces_the_tier_and_keeps_the_place_and_the_creation_time_of_the_row() {
     let writes: [(&str, Write); 4] = [
         ("bundle_upsert_system", |store, b| store.bundle_upsert_system(b).unwrap()),
-        ("bundle_upsert_system_with_version", |store, b| drop(store.bundle_upsert_system_with_version(b, "seeder", "seed", "{}").unwrap())),
-        ("bundle_upsert_system_if_changed", |store, b| drop(store.bundle_upsert_system_if_changed(b, "seeder", "seed", "{}").unwrap())),
-        ("bundle_reseed_system_if_owned", |store, b| drop(store.bundle_reseed_system_if_owned(b, "seeder", "seed", "{}").unwrap())),
+        ("bundle_upsert_system_with_version", |store, b| {
+            store.bundle_upsert_system_with_version(b, "seeder", "seed", "{}").unwrap();
+        }),
+        ("bundle_upsert_system_if_changed", |store, b| {
+            store.bundle_upsert_system_if_changed(b, "seeder", "seed", "{}").unwrap();
+        }),
+        ("bundle_reseed_system_if_owned", |store, b| {
+            store.bundle_reseed_system_if_owned(b, "seeder", "seed", "{}").unwrap();
+        }),
     ];
     for (how, write) in writes {
         let store = Store::open_in_memory().unwrap();
