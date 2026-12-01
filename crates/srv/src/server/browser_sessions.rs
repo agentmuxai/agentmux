@@ -338,6 +338,22 @@ pub(crate) fn reveal_for_prompt(state: &AppState, pane: &str) {
     });
 }
 
+/// Before a committing click asks the person: a background session is shown first, so the question is on a screen, and
+/// the click is refused at once when it cannot be (a question in a window above every display would wait unseen for its
+/// ten minutes). Any other pane is as it is.
+pub(crate) async fn show_to_ask(state: &AppState, pane: &str) -> Result<(), String> {
+    if !crate::server::pane_openers::is_background(pane) {
+        return Ok(());
+    }
+    match bring_into_view(state, pane).await {
+        Ok(_) => {
+            audit(state, &crate::server::pane_openers::opener_of(pane).unwrap_or_default(), "show for a request to the person", pane);
+            Ok(())
+        }
+        Err((_, why)) => Err(format!("this pane is a background session no screen shows, and it could not be shown to ask the person, so nothing was asked and the click was not made: {why}")),
+    }
+}
+
 /// `POST /api/v1/ui/browser/show` — show a background session.
 pub(crate) async fn handle_ui_browser_show(
     State(state): State<AppState>,
