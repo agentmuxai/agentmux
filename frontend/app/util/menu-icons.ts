@@ -67,6 +67,7 @@ export const MENU_ICON = {
     remote: "network-wired",
     plotType: "chart-line",
     seat: "chair",
+    moveToComputer: "arrow-right-arrow-left",
     bundles: "layer-group",
     memory: "brain",
 } as const;

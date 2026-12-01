@@ -21,6 +21,7 @@ export type ModalLayerRequest =
     | AgentSeatRequest
     | AgentEnvRequest
     | AgentContainerLimitsRequest
+    | AgentMoveRequest
     | BundleImportSelectRequest
     | BundleImportPreviewRequest
     | BundleImportConfirmRequest;
@@ -75,6 +76,16 @@ export interface AgentSeatRequest {
  */
 export interface AgentEnvRequest {
     kind: "agent-env";
+    agentId: string;
+    agentName: string;
+}
+
+/**
+ * Move an agent to another computer on the LAN, opened by "Move to computer…" in the agent pane's right-click menu
+ * (AgentMovePanel; docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md §6).
+ */
+export interface AgentMoveRequest {
+    kind: "agent-move";
     agentId: string;
     agentName: string;
 }

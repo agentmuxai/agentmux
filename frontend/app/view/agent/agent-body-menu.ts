@@ -23,6 +23,8 @@ export interface AgentBodyMenuHost {
     meta: Record<string, unknown> | undefined;
     /** The pane's agent has a saved definition; a quick-launch pane (its id is a provider key) has none. */
     hasDefinition: boolean;
+    /** Another computer is on the LAN, so the agent can be moved to it (omitted: none). */
+    otherComputers?: boolean;
     /** Opens a modal in the pane's own layer; null while the pane's view isn't mounted. */
     openModal: ((req: ModalLayerRequest) => void) | null;
     quickFork: () => void;
@@ -53,6 +55,15 @@ export function agentBodyMenuItems(host: AgentBodyMenuHost): ContextMenuItem[] {
                 icon: MENU_ICON.seat,
                 click: () => host.openModal?.({ kind: "agent-seat", agentId, agentName }),
             },
+            ...(host.otherComputers
+                ? [
+                      {
+                          label: "Move to computer…",
+                          icon: MENU_ICON.moveToComputer,
+                          click: () => host.openModal?.({ kind: "agent-move", agentId, agentName }),
+                      },
+                  ]
+                : []),
             ...(isContainerAgentMode(host.meta?.["agentMode"])
                 ? [
                       {

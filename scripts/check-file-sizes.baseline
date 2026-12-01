@@ -22,7 +22,7 @@
 3199 crates/srv-core/src/backend/lan/discovery.rs
 2507 crates/srv-core/src/identity/resolver/inject.rs
 2150 crates/srv-core/src/muxbus/cloud_subscriber.rs
-2122 crates/srv-core/src/persist_subscriber.rs
+2085 crates/srv-core/src/persist_subscriber.rs
 1509 crates/srv-core/src/registry/migrate.rs
 2107 crates/srv/src/server/muxspect_handlers.rs
 1621 crates/srv/src/server/reactive.rs
