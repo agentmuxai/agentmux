@@ -317,7 +317,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         // The commit was begun and not finished (a restart in between), and the agent is not here: what it placed is taken back.
         moved::undo_partial(state, &scratch);
     }
-    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name };
+    let expect = Expect { manifest_hash: &summary.manifest_hash, source_public, uid: &summary.agent_uid, name: &summary.agent_name, route: summary.route.as_ref() };
     let verified = match moved::verify(state, &scratch, &expect) {
         Ok(v) => v,
         Err(Why::NotWhatWasOffered(why)) => return Err(over(why)),

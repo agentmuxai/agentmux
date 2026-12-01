@@ -22,6 +22,37 @@ pub(crate) struct Expect<'a> {
     pub source_public: [u8; 32],
     pub uid: &'a str,
     pub name: &'a str,
+    /// The route the signed offer names, when it does.
+    pub route: Option<&'a crate::backend::agent_move::signed::RouteRef>,
+}
+
+/// What a paid route the offer names comes to on this computer.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RouteCall {
+    /// The offer names none.
+    None,
+    /// It is kept: the catalog has it and its key is in this computer's Vault. The sentence says who pays.
+    Keep(String),
+    /// It is not kept, and why: the agent uses its harness's own sign-in until a route is chosen here.
+    Drop(String),
+}
+
+/// Judges the route a signed offer names, for the person's decision and for the registration: the same answer in both.
+pub(crate) fn route_call(state: &AppState, named: Option<&crate::backend::agent_move::signed::RouteRef>) -> RouteCall {
+    use crate::backend::model_gateway::{ask, catalog};
+    let Some(r) = named else { return RouteCall::None };
+    match catalog::validate(&r.harness, &r.route, &r.model) {
+        Err(e) => RouteCall::Drop(format!("its route {}/{} is not available here ({e}): it uses its harness's own sign-in until a route is chosen", r.route, r.model)),
+        Ok((route, model)) => {
+            if !crate::backend::vault::route_key::present(&state.identity_store, route.key_label) {
+                return RouteCall::Drop(format!(
+                    "its route {} needs the \"{}\" key in the Vault, which this computer does not have: it uses its harness's own sign-in until the key is added and a route is chosen",
+                    route.label, route.key_label
+                ));
+            }
+            RouteCall::Keep(ask::consent_line(&ask::Picked { route, model }).trim().to_string())
+        }
+    }
 }
 
 /// Why an archive is not placed.
@@ -68,12 +99,23 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     if !plan.blockers.is_empty() {
         return Err(Why::Blocked(plan.blockers.join("; ")));
     }
-    // A paid model route the archive names is not installed by a move: the person who allowed it was shown the agent, not
-    // the billing behind a route, so the agent arrives on its harness's own sign-in and a route is chosen here.
+    // A paid model route is kept only when the person was shown it (the signed offer names it, and the consent said who pays),
+    // the archive names exactly that route, and this computer has it and its key. Any other route is not installed: the agent
+    // arrives on its harness's own sign-in and a route is chosen here.
     let mut plan = plan;
     if let Some(r) = plan.definition.route.take() {
-        plan.warnings.push(format!("its route {}/{} was not set: a route is chosen on this computer, so the agent uses its harness's own sign-in until then", r.route, r.model));
-        plan.route_line.clear();
+        let named_by_offer = expect.route.is_some_and(|n| n.harness == plan.definition.harness && n.route == r.route && n.model == r.model);
+        match (named_by_offer, route_call(state, expect.route)) {
+            (true, RouteCall::Keep(_)) => plan.definition.route = Some(r),
+            (true, RouteCall::Drop(why)) => {
+                plan.warnings.push(why);
+                plan.route_line.clear();
+            }
+            _ => {
+                plan.warnings.push(format!("its route {}/{} was not set: the offer the person decided on did not name it, so the agent uses its harness's own sign-in until a route is chosen here", r.route, r.model));
+                plan.route_line.clear();
+            }
+        }
     }
     Ok(Verified { loaded, plan })
 }
