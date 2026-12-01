@@ -370,6 +370,12 @@ ln -s "../Resources/frontend" "$APP/Contents/MacOS/frontend"
 # shipped without maps, silencing frontend/log/source-map-resolver.ts (a
 # packaged crash reports as `index-<hash>.js (190)` plus a 404 for the map).
 if [ "${STRIP_MAPS:-0}" = "1" ]; then
+    # The maps leave the app but not the release: they are packed into one archive beside the DMG
+    # (AgentMux_<version>_macos-frontend-maps.tar.xz, as Windows does), which decodes a stack from an installed
+    # build (`node scripts/source-maps.mjs resolve`). The pack checks every map first and fails the build if one
+    # is missing, so the app never loses maps that the release does not hold.
+    mkdir -p "$OUTDIR"
+    bash scripts/pack-frontend-maps.sh macos "$VERSION" "$OUTDIR" "$APP/Contents/Resources/frontend"
     find "$APP/Contents/Resources/frontend" -name "*.map" -delete
     echo "  stripped .map files from frontend"
 fi
