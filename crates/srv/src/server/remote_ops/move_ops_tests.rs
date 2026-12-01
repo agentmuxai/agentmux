@@ -171,7 +171,7 @@ async fn no_chunk_is_taken_before_the_move_is_allowed_and_only_the_offering_pair
     // Not allowed yet: the offer waits for the person.
     assert_eq!(chunk(&state, &caller, chunk_params(&first)).await.unwrap_err().code, "not_allowed");
     let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
-    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, true).unwrap();
+    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, 1, true).unwrap();
     let after = chunk(&state, &caller, chunk_params(&first)).await.unwrap();
     assert_eq!((after["received"].as_u64(), after["missing"].clone()), (Some(1), json!([1])), "{after}");
     // Sent again: nothing changes.
@@ -198,7 +198,7 @@ async fn a_chunk_of_the_wrong_size_or_place_is_refused_and_the_move_ops_have_the
     let sent = make_offer(&state, &caller, "uid-moving", "Mover");
     offer(&state, &caller, offer_params(&sent)).await.unwrap();
     let ours = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
-    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, true).unwrap();
+    state.move_staging.as_ref().unwrap().decide(&sent.move_id, &ours, 1, true).unwrap();
     let short = STD.encode(vec![0u8; 100]);
     let err = chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": short })).await.unwrap_err();
     assert_eq!(err.code, "bad_params", "{err:?}");
@@ -214,4 +214,55 @@ async fn a_chunk_of_the_wrong_size_or_place_is_refused_and_the_move_ops_have_the
     assert_eq!((op.max_params, op.changes_state), (MAX_CHUNK_PARAMS, true));
     assert!(MAX_CHUNK_PARAMS > STD.encode(vec![0u8; CHUNK as usize + 16]).len(), "a full sealed chunk fits");
     let _ = Consent::Granted;
+}
+
+/// The request the offer filed for the person, as the offering agent owns it.
+fn filed_request(caller: &RemoteCaller, agent: &str) -> crate::backend::sensitive_requests::Request {
+    let owner = format!("{}{}", crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX, caller.actor());
+    crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().find(|r| r.op == "agent_move_in" && r.facts.get("agent").is_some_and(|a| a == agent)).expect("the offer filed a request")
+}
+
+#[tokio::test]
+async fn an_offer_asks_the_person_in_the_words_of_the_signed_summary_and_the_countdown_allows_the_move() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-ask");
+    let mut sent = make_offer(&state, &caller, "uid-asked", "Asked-mover");
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+
+    let request = filed_request(&caller, "Asked-mover");
+    assert_eq!(request.facts["from"], "source");
+    assert_eq!(request.facts["runs"], "native");
+    assert_eq!(request.facts["carries"], "memory: 1 file");
+    assert_eq!(request.facts["size"], "257 KB");
+    assert!(request.facts["asked_by"].starts_with("rop-ask@source"), "{:?}", request.facts);
+    let banner = crate::backend::sensitive_ops::spec("agent_move_in").unwrap().summary(&request.facts);
+    assert!(banner.contains("history carried as it is") && banner.contains("Asked-mover"), "{banner}");
+
+    // Until the countdown ends the move waits, and no chunk is taken.
+    let first = STD.encode(sent.sealer.seal(0, &vec![1u8; CHUNK as usize]).unwrap());
+    let chunk_params = json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": first });
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("pending"));
+    assert_eq!(chunk(&state, &caller, chunk_params.clone()).await.unwrap_err().code, "not_allowed");
+
+    // The countdown ended unvetoed: the move is allowed, once.
+    super::super::move_consent::run_after_countdown(state.clone(), request.clone()).await.unwrap();
+    assert_eq!(status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap()["consent"], json!("granted"));
+    assert_eq!(chunk(&state, &caller, chunk_params).await.unwrap()["received"], json!(1));
+    assert!(super::super::move_consent::run_after_countdown(state.clone(), request).await.is_err(), "an answer is used once");
+}
+
+#[tokio::test]
+async fn a_request_that_ended_without_allowing_the_move_ends_it() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-veto");
+    let mut sent = make_offer(&state, &caller, "uid-vetoed", "Vetoed-mover");
+    offer(&state, &caller, offer_params(&sent)).await.unwrap();
+    let request = filed_request(&caller, "Vetoed-mover");
+
+    // The super agent denies it (a veto in the countdown ends the same way): the source's next question finds the move over.
+    crate::backend::sensitive_requests::registry().deny(&request.id, "super", "not now", agentmux_common::time::now_ms()).unwrap();
+    let st = status(&state, &caller, json!({ "move_id": sent.move_id })).await.unwrap();
+    assert_eq!((st["consent"].as_str(), st["state"].as_str()), (Some("refused"), Some("aborted")), "{st}");
+    let first = STD.encode(sent.sealer.seal(0, &vec![1u8; CHUNK as usize]).unwrap());
+    assert!(chunk(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1, "index": 0, "bytes": first })).await.is_err(), "nothing is taken for a refused move");
 }

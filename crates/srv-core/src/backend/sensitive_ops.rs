@@ -56,7 +56,7 @@ const fn op(
 
 /// The operations. 30 s by default; a restart of AgentMux is critical and
 /// gets the longest window.
-pub const OPS: [OpSpec; 16] = [
+pub const OPS: [OpSpec; 17] = [
     op("stop_agents", "stop agents", ("Keep running", "Close now"), 15, false, &["target"]),
     op("close_pane", "close a pane", ("Keep running", "Close now"), 15, false, &["target"]),
     op("quit_agentmux", "close this AgentMux", ("Keep open", "Close now"), MAX_WINDOW_SECS, true, &[]),
@@ -87,6 +87,17 @@ pub const OPS: [OpSpec; 16] = [
     // §6.5). The facts say which drone, what its graph can do and what payload goes in; the run starts when the
     // countdown ends unvetoed, on the graph the person was shown.
     op("drone_fire", "run a drone for an agent", ("Don't run", "Run now"), 30, true, &["drone", "can_do", "payload"]),
+    // An agent of another computer is moved here (docs/specs/SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER_2026_11_24.md
+    // section 6.3). The facts come from the source's signed summary; the move is allowed when the countdown ends
+    // unvetoed, for the attempt that was shown, and until then no byte of it is taken.
+    op(
+        "agent_move_in",
+        "receive an agent moved here from another computer, its history carried as it is",
+        ("Don't receive", "Receive now"),
+        30,
+        true,
+        &["agent", "from", "asked_by", "runs", "carries", "size"],
+    ),
 ];
 
 /// The operation named `name`.
