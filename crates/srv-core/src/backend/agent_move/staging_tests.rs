@@ -66,16 +66,16 @@ fn at_most_two_moves_at_once_one_per_source_and_a_disk_quota_per_source() {
     let st = Staging::open(dir.path().join("s"), Quotas { max_bytes_per_source: CHUNK * 3, ..Quotas::default() }).unwrap();
     assert!(matches!(st.offer(&offer("big", &mine(), CHUNK * 3 + 1), 0), Err(StageError::Busy(_))));
     st.offer(&offer("fits", &mine(), CHUNK * 3), 0).unwrap();
-    let _ = st.decide("fits", &mine(), true);
+    let _ = st.decide("fits", &mine(), 1, true);
 }
 
 #[test]
 fn an_offer_sent_again_is_accepted_and_a_different_one_for_the_same_id_is_not() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.offer(&offer("m1", &mine(), 100), 1).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     assert!(matches!(st.offer(&offer("m1", &mine(), 200), 1), Err(StageError::BadOffer(_))));
     // Another computer cannot take a move id that is filed.
     assert_eq!(st.offer(&offer("m1", &who("install-b", "agent-x"), 100), 1), Err(StageError::NotYours));
@@ -86,7 +86,7 @@ fn a_chunk_outside_the_declared_archive_or_of_the_wrong_size_is_refused_before_i
     let (st, _keep) = area();
     let bytes = CHUNK * 2 + 50;
     st.offer(&offer("m1", &mine(), bytes), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     assert!(matches!(st.put_chunk("m1", &mine(), 1, 3, &sealed(2, bytes, 1), 0), Err(StageError::BadChunk(_))), "index beyond the count");
     assert!(matches!(st.put_chunk("m1", &mine(), 1, 0, &sealed(2, bytes, 1), 0), Err(StageError::BadChunk(_))), "a last-chunk size at an inner place");
     assert!(matches!(st.put_chunk("m1", &mine(), 1, 2, &sealed(0, bytes, 1), 0), Err(StageError::BadChunk(_))), "a full size at the last place");
@@ -99,7 +99,7 @@ fn a_chunk_outside_the_declared_archive_or_of_the_wrong_size_is_refused_before_i
 fn only_the_source_and_requester_that_offered_may_send_ask_or_abort() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     for stranger in [who("install-b", "agent-x"), who("install-a", "agent-y"), who("install-b", "agent-y")] {
         assert_eq!(st.put_chunk("m1", &stranger, 1, 0, &sealed(0, 100, 1), 0), Err(StageError::NotYours));
         assert_eq!(st.status("m1", &stranger), Err(StageError::NotYours));
@@ -117,7 +117,7 @@ fn only_the_source_and_requester_that_offered_may_send_ask_or_abort() {
 fn a_chunk_sent_twice_changes_nothing_and_a_different_chunk_at_the_same_index_is_refused() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     let first = st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 7), 0).unwrap();
     assert_eq!(first.state, MoveState::Receiving);
     let again = st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 7), 5).unwrap();
@@ -135,7 +135,7 @@ fn the_bitmap_survives_a_restart_and_says_what_is_missing() {
     {
         let st = Staging::open(&root, Quotas::default()).unwrap();
         st.offer(&offer("m1", &mine(), bytes), 0).unwrap();
-        let _ = st.decide("m1", &mine(), true);
+        let _ = st.decide("m1", &mine(), 1, true);
         st.put_chunk("m1", &mine(), 1, 2, &sealed(2, bytes, 3), 1).unwrap();
         st.put_chunk("m1", &mine(), 1, 0, &sealed(0, bytes, 1), 1).unwrap();
     }
@@ -151,7 +151,7 @@ fn staged_needs_every_chunk_and_commit_starts_only_from_staged() {
     let (st, _keep) = area();
     let bytes = CHUNK + 10;
     st.offer(&offer("m1", &mine(), bytes), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     assert_eq!(st.begin_commit("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Offered)));
     assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::WrongState(MoveState::Offered)));
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, bytes, 1), 1).unwrap();
@@ -171,7 +171,7 @@ fn staged_needs_every_chunk_and_commit_starts_only_from_staged() {
 fn an_aborted_move_cannot_be_committed_and_its_chunks_are_gone() {
     let (st, keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     st.mark_staged("m1", &mine(), 1).unwrap();
     st.abort("m1", &mine()).unwrap();
@@ -185,13 +185,13 @@ fn an_aborted_move_cannot_be_committed_and_its_chunks_are_gone() {
 fn an_offer_with_no_chunk_expires_and_old_staging_is_removed() {
     let (st, keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 11 * MIN), Err(StageError::Expired));
     assert_eq!(st.status("m1", &mine()), Err(StageError::Unknown));
 
     // A move that has begun is not dropped for waiting: only the 24 hours apply.
     st.offer(&offer("m2", &mine(), CHUNK * 2), 0).unwrap();
-    let _ = st.decide("m2", &mine(), true);
+    let _ = st.decide("m2", &mine(), 1, true);
     st.put_chunk("m2", &mine(), 1, 0, &sealed(0, CHUNK * 2, 1), 1 * MIN).unwrap();
     st.sweep(2 * 60 * MIN);
     assert!(st.status("m2", &mine()).is_ok());
@@ -204,7 +204,7 @@ fn an_offer_with_no_chunk_expires_and_old_staging_is_removed() {
 fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_followed() {
     let (st, keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
 
     // The same or a lower attempt with other numbers is refused; so is another computer's.
@@ -215,7 +215,7 @@ fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_follo
 
     // Attempt 2: the earlier attempt's chunks are gone and the bitmap starts empty.
     st.offer(&changed, 2).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 2, true);
     let status = st.status("m1", &mine()).unwrap();
     assert_eq!((status.attempt, status.state, status.received, status.missing.len()), (2, MoveState::Offered, 0, 1));
     assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 200, 1), 3), Err(StageError::WrongAttempt { staged: 2 }));
@@ -225,7 +225,7 @@ fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_follo
     st.abort("m1", &mine()).unwrap();
     let third = Offer { attempt: 3, ..changed };
     st.offer(&third, 4).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 3, true);
     assert_eq!(st.status("m1", &mine()).unwrap().attempt, 3);
     assert!(keep.path().join("staging").join("m1").join("chunks").is_dir());
 
@@ -241,7 +241,7 @@ fn a_higher_attempt_replaces_the_earlier_one_and_an_aborted_attempt_can_be_follo
 fn an_ended_move_reports_nothing_missing() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     st.mark_staged("m1", &mine(), 1).unwrap();
     st.begin_commit("m1", &mine(), 1).unwrap();
@@ -250,7 +250,7 @@ fn an_ended_move_reports_nothing_missing() {
     assert_eq!((done.state, done.received, done.missing.len()), (MoveState::Committed, 1, 0));
 
     st.offer(&offer("m2", &mine(), 100), 2).unwrap();
-    let _ = st.decide("m2", &mine(), true);
+    let _ = st.decide("m2", &mine(), 1, true);
     st.abort("m2", &mine()).unwrap();
     let ended = st.status("m2", &mine()).unwrap();
     assert_eq!((ended.state, ended.received, ended.missing.len()), (MoveState::Aborted, 0, 0), "an aborted move is not asking for its chunks");
@@ -262,7 +262,7 @@ fn a_move_being_committed_is_reserved_until_the_commit_ends() {
     let root = dir.path().join("staging");
     let st = Staging::open(&root, Quotas::default()).unwrap();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     st.mark_staged("m1", &mine(), 1).unwrap();
     st.begin_commit("m1", &mine(), 1).unwrap();
@@ -292,11 +292,11 @@ fn a_move_being_committed_is_reserved_until_the_commit_ends() {
 fn a_verifier_that_read_one_attempt_cannot_vouch_for_the_next() {
     let (st, _keep) = area();
     st.offer(&offer("m1", &mine(), 100), 0).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 1, true);
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     // The verifier read attempt 1; meanwhile attempt 2 replaced it and received all of its chunks.
     st.offer(&Offer { attempt: 2, ..offer("m1", &mine(), 100) }, 2).unwrap();
-    let _ = st.decide("m1", &mine(), true);
+    let _ = st.decide("m1", &mine(), 2, true);
     st.put_chunk("m1", &mine(), 2, 0, &sealed(0, 100, 9), 3).unwrap();
     assert_eq!(st.mark_staged("m1", &mine(), 1), Err(StageError::WrongAttempt { staged: 2 }));
     assert_eq!(st.status("m1", &mine()).unwrap().state, MoveState::Receiving, "attempt 2 is not marked verified");
@@ -312,20 +312,32 @@ fn no_chunk_is_taken_until_the_person_has_allowed_the_move_and_a_refusal_ends_it
     assert_eq!(st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1), Err(StageError::NotAllowed(Consent::Pending)));
     assert_eq!(st.status("m1", &mine()).unwrap().received, 0, "nothing was kept");
     // Nobody but the offering pair decides for it.
-    assert_eq!(st.decide("m1", &who("install-b", "agent-x"), true), Err(StageError::NotYours));
-    st.decide("m1", &mine(), true).unwrap();
+    assert_eq!(st.decide("m1", &who("install-b", "agent-x"), 1, true), Err(StageError::NotYours));
+    st.decide("m1", &mine(), 1, true).unwrap();
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     // A decision is made once.
-    assert!(st.decide("m1", &mine(), false).is_err());
+    assert!(st.decide("m1", &mine(), 1, false).is_err());
 
     st.offer(&offer("m2", &who("install-b", "r"), 100), 2).unwrap();
-    st.decide("m2", &who("install-b", "r"), false).unwrap();
+    st.decide("m2", &who("install-b", "r"), 1, false).unwrap();
     let refused = st.status("m2", &who("install-b", "r")).unwrap();
     assert_eq!((refused.consent, refused.state), (Consent::Refused, MoveState::Aborted));
     assert_eq!(st.put_chunk("m2", &who("install-b", "r"), 1, 0, &sealed(0, 100, 1), 3), Err(StageError::WrongState(MoveState::Aborted)), "a refused move is over");
     // A higher attempt is a new offer and is asked about again.
     st.offer(&Offer { attempt: 2, ..offer("m1", &mine(), 100) }, 4).unwrap();
     assert_eq!(st.status("m1", &mine()).unwrap().consent, Consent::Pending);
+}
+
+#[test]
+fn an_answer_to_an_earlier_attempt_does_not_decide_the_one_that_replaced_it() {
+    let (st, _keep) = area();
+    st.offer(&offer("m1", &mine(), 100), 0).unwrap();
+    // The person is shown attempt 1; before they answer, attempt 2 (another summary) replaces it.
+    st.offer(&Offer { attempt: 2, ..offer("m1", &mine(), 100) }, 1).unwrap();
+    assert_eq!(st.decide("m1", &mine(), 1, true), Err(StageError::WrongAttempt { staged: 2 }));
+    assert_eq!(st.decide("m1", &mine(), 1, false), Err(StageError::WrongAttempt { staged: 2 }), "a refusal of the old one does not end the new one either");
+    assert_eq!(st.status("m1", &mine()).unwrap().consent, Consent::Pending);
+    st.decide("m1", &mine(), 2, true).unwrap();
 }
 
 #[test]
@@ -337,7 +349,7 @@ fn the_summary_the_offer_came_with_is_kept_for_the_move_and_a_move_being_committ
     assert_eq!(st.summary_of("m1", &mine()).unwrap(), "{\"agent\":\"Worker\"}");
     assert_eq!(st.summary_of("m1", &who("install-b", "x")), Err(StageError::NotYours));
 
-    st.decide("m1", &mine(), true).unwrap();
+    st.decide("m1", &mine(), 1, true).unwrap();
     st.put_chunk("m1", &mine(), 1, 0, &sealed(0, 100, 1), 1).unwrap();
     st.mark_staged("m1", &mine(), 1).unwrap();
     st.begin_commit("m1", &mine(), 1).unwrap();
