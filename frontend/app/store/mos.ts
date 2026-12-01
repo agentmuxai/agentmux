@@ -7,6 +7,7 @@
 import { onMuxEvent } from "@/app/store/mps";
 import { authHeaders } from "./auth-headers";
 import { WpsEvent } from "@/app/store/mps-events";
+import { noteJsonAnswer } from "@/perf/json-continuations";
 import { getWebServerEndpoint, isWebServerEndpointSet } from "@/util/endpoints";
 import { fetch } from "@/util/fetchutil";
 import { retryTransient } from "@/util/transient-network";
@@ -162,6 +163,7 @@ function callBackendService(service: string, method: string, args: any[], noUICo
             return resp.json();
         })
         .then((respData: WebReturnType) => {
+            noteJsonAnswer(`service:${methodName}`);
             if (respData == null) return null;
             if (respData.updates != null) {
                 // Updates the event stream delivered before this response are applied first, so the response's own

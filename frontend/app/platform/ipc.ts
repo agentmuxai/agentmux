@@ -8,6 +8,7 @@
 //           CustomEvent dispatch for events (Rust→JS).
 
 import { hostCallTiming, recordIpcRoundtrip } from "@/perf";
+import { noteJsonAnswer } from "@/perf/json-continuations";
 
 /**
  * Detect the current host environment.
@@ -101,6 +102,7 @@ export async function invokeCommand<T = any>(cmd: string, args?: Record<string, 
                     throw new Error(`IPC HTTP error: ${resp.status} ${resp.statusText}`);
                 }
                 const parsed = await resp.json();
+                noteJsonAnswer(`ipc:${cmd}`);
                 // The split is against the whole roundtrip, so only a call answered at its first attempt has one.
                 recordIpcRoundtrip(cmd, performance.now() - t0, attempt === 1 ? hostCallTiming(parsed) : undefined);
                 if (parsed.success) {
@@ -155,6 +157,7 @@ export async function invokeBrowserApi<T = any>(
         throw new Error(`browser API HTTP error: ${resp.status} ${resp.statusText}`);
     }
     const parsed = await resp.json();
+    noteJsonAnswer(`browser:${path}`);
     if (parsed.ok) {
         return parsed.data as T;
     }
