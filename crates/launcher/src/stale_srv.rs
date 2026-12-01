@@ -53,6 +53,17 @@ pub fn headless_running_words(pid: i32) -> (&'static str, String) {
     )
 }
 
+/// [`reclaim_stale_srv_lock`], and when a server started headless runs this folder: say what is running and how to use it
+/// or replace it, and stop. A second srv would fail on the folder's lock, and the splash would end on a bare "interrupted".
+pub fn reclaim_or_say_headless_running(data_dir: &Path) {
+    if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
+        let (title, body) = headless_running_words(pid);
+        crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
+        crate::show_fatal_dialog(title, &body);
+        std::process::exit(0);
+    }
+}
+
 /// Whether an `agentmux-srv` was started headless, from its arguments and its arguments with its environment
 /// (`ps` without and with `e`); either one that could not be read counts as not.
 fn started_headless(args: Option<&str>, with_env: Option<&str>) -> bool {

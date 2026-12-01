@@ -342,14 +342,7 @@ pub(crate) async fn run_unix(
     // This launcher owns the data dir now (it won the single-instance socket
     // above), so an srv still holding the dir's lock was left behind by an
     // earlier launcher; stop it rather than fail to start.
-    if let crate::stale_srv::Reclaim::HeadlessRunning { pid } = crate::stale_srv::reclaim_stale_srv_lock(&paths.data_dir) {
-        // A server started headless runs this folder: a second srv would fail on its lock and the splash would end on a
-        // bare "interrupted". Say what is running and how to use it or replace it, and stop.
-        let (title, body) = crate::stale_srv::headless_running_words(pid);
-        log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
-        crate::show_fatal_dialog(title, &body);
-        std::process::exit(0);
-    }
+    crate::stale_srv::reclaim_or_say_headless_running(&paths.data_dir);
     let (setup_result, srv_spawn_result) = tokio::join!(
         launcher_setup,
         srv_spawner::spawn_srv(launcher_exe_dir, &paths, &srv_pipe_path, &startup_sink, None)
