@@ -541,7 +541,9 @@
 
 // ── "<n> viewing" (ViewingStatus.tsx): who watches this computer's agents ──
 // The chip takes the warning colour while a device drives an agent here.
-.status-viewing--driving {
+// As specific as the chip rule (`.status-bar .status-bar-item.status-chip`, colour inherited) and after it, so the
+// warning colour wins while a device drives an agent.
+.status-bar .status-bar-item.status-viewing--driving {
     color: var(--warning-text-color);
 }
 
