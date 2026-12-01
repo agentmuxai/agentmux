@@ -1,0 +1,506 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! `Agents move` (`POST /api/v1/agent/move`): one agent moved to another computer on the LAN, in one step
+//! (SPEC_MOVE_AN_AGENT_TO_ANOTHER_COMPUTER sections 5 and 6, step D of the build). This is the source's side; the
+//! destination's operations are `remote_ops::move_ops`.
+//!
+//! In order: **preflight** (the destination answers, signed by its install key for this asker and this nonce, with the box
+//! key the move's content key is sealed to); **hand over** (the agent is stopped and marked, and its archive written, by
+//! the same export `Agents export` makes); **offer** (signed by this install: the person at the destination decides, and
+//! `dry_run` stops before any of this); **transfer** (256 KiB sealed chunks, the destination's bitmap says which are
+//! missing); **commit** (the destination registers the agent last and answers `registered`). Only after that answer is the
+//! agent marked `moved` here. A move that stops anywhere before it leaves the agent `handed_over`: `resume` continues it as a
+//! new attempt, `bring_back` returns it. Who may ask is who may export with a hand-over: the agent's leader, never the agent
+//! itself.
+
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::agent_lifecycle::{actor_of, refuse, Actor, Refusal};
+use crate::backend::agent_archive::manifest::CHUNK_BYTES;
+use crate::backend::agent_move::seal::{self, ContentKey, MoveBinding, Sealer};
+use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
+use crate::registry::Handover;
+use crate::server::caller::Caller;
+use crate::server::remote_ops::op::{OpStatus, RemoteOpResult};
+use crate::server::remote_ops::send;
+use crate::server::state::AppState;
+
+const AUDIT_ACTION: &str = "agent.move";
+/// How long the person at the destination has to decide (the countdown is 30 s, doubled with no super agent there).
+const CONSENT_WAIT: Duration = Duration::from_secs(5 * 60);
+const POLL: Duration = Duration::from_secs(2);
+/// Tries for one chunk before the move stops (and can be resumed).
+const CHUNK_TRIES: u32 = 3;
+/// Questions in a row that may fail while waiting for the person's decision.
+const POLL_TRIES: u32 = 3;
+const STD: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct MoveRequest {
+    /// The agent's id, slug or name (default: the caller's own, which is refused: an agent does not move itself).
+    #[serde(default)]
+    agent: Option<String>,
+    /// The computer, as `Agents list` shows it (`name` or `name/channel`).
+    host: String,
+    /// Ask the destination and say what would be sent; stop there.
+    #[serde(default)]
+    dry_run: bool,
+    /// Continue a move that stopped after the agent was handed over, as a new attempt.
+    #[serde(default)]
+    resume: bool,
+}
+
+/// What a move that stopped keeps, so `resume` continues it: the archive that was written and the move's name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Journal {
+    move_id: String,
+    attempt: u32,
+    host: String,
+    file: PathBuf,
+    manifest_hash: String,
+    contents: Vec<String>,
+}
+
+/// The agents being moved from here now. One move of an agent at a time, from its hand-over to its answer: a second `move` or
+/// `resume`, or a `bring_back`, of an agent in this set is refused, so the agent never has two lives and two attempts never race.
+fn moving() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static ACTIVE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::OnceLock::new();
+    ACTIVE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether a move of `uid` is running here now.
+pub(crate) fn move_in_flight(uid: &str) -> bool {
+    moving().contains(uid)
+}
+
+struct MoveClaim(String);
+
+impl MoveClaim {
+    fn take(uid: &str) -> Result<Self, Refusal> {
+        if moving().insert(uid.to_string()) {
+            Ok(Self(uid.to_string()))
+        } else {
+            Err(refuse(StatusCode::CONFLICT, "this agent is being moved right now: ask again when that has finished (Agents move_status says where it stands)"))
+        }
+    }
+}
+
+impl Drop for MoveClaim {
+    fn drop(&mut self) {
+        moving().remove(&self.0);
+    }
+}
+
+fn journal_path(uid: &str) -> PathBuf {
+    crate::backend::base::get_mux_data_dir().join("move-journals").join(format!("{uid}.json"))
+}
+
+fn read_journal(uid: &str) -> Option<Journal> {
+    serde_json::from_slice(&std::fs::read(journal_path(uid)).ok()?).ok()
+}
+
+fn write_journal(uid: &str, j: &Journal) -> Result<(), String> {
+    let path = journal_path(uid);
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+    std::fs::write(path, serde_json::to_vec(j).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+pub(crate) async fn handle_agent_move(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<MoveRequest>) -> Response {
+    match run(&state, caller.map(|Extension(c)| c).as_ref(), req).await {
+        Ok(body) => Json(body).into_response(),
+        Err(r) => (r.status, Json(json!({ "error": r.message }))).into_response(),
+    }
+}
+
+fn audit(state: &AppState, actor: &Actor, target: &str, ok: bool, error: Option<&str>, note: &str) {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let block_id = state.reactive_handler.block_for_uid(actor.uid()).unwrap_or_default();
+    let reason = format!("{} (uid {}): {note}", actor.slug(), actor.uid());
+    state.reactive_handler.log_fleet_action_audit(Some(actor.slug()), target, &block_id, AUDIT_ACTION, ok, error, &request_id, Some(&reason));
+}
+
+async fn run(state: &AppState, caller: Option<&Caller>, req: MoveRequest) -> Result<Value, Refusal> {
+    let actor = actor_of(state, caller, "move")?;
+    let named = req.agent.clone().unwrap_or_else(|| actor.uid().to_string());
+    match move_agent(state, &actor, &req).await {
+        Ok(body) => {
+            audit(state, &actor, &named, true, None, &format!("to {}: {}", req.host.trim(), body["status"].as_str().unwrap_or("")));
+            Ok(body)
+        }
+        Err(r) => {
+            audit(state, &actor, &named, false, Some(&r.message), "stopped");
+            Err(r)
+        }
+    }
+}
+
+/// Before `bring_back` clears the mark of an agent whose move stopped: the destination is asked to end that move, because it may
+/// have registered the agent with only its answer lost, and the agent would then live in both places. The agent comes back
+/// only when the destination says the move is ended (it holds nothing of it any more) or when `force` says it is not there; a
+/// destination that cannot be reached, or that already placed the agent, keeps it handed over. The kept archive is removed.
+pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &super::agent_handover::HandoverRequest) -> Result<(), Refusal> {
+    let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "bring_back")?;
+    if move_in_flight(&target.id) {
+        return Err(refuse(StatusCode::CONFLICT, format!("{} is being handed over right now: try again when that has finished.", target.name)));
+    }
+    let Some(journal) = read_journal(&target.id) else { return Ok(()) };
+    let handed_over = super::agent_handover::current_mark(state, &target)?.is_some_and(|m| m.state == Handover::HANDED_OVER);
+    if handed_over && !req.force {
+        let operator = actor.slug().to_string();
+        let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
+        if ended.status != OpStatus::Done {
+            return Err(refuse(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} was being moved to {} and that computer did not confirm the move ended (it may have placed the agent already, or could not be reached): Agents move with resume asks again; bring_back with force: true only if it is not there.",
+                    target.name, journal.host
+                ),
+            ));
+        }
+    }
+    // The archive holds the agent's memory and history: it does not stay in the folder it was written to.
+    let _ = std::fs::remove_file(&journal.file);
+    let _ = std::fs::remove_file(journal_path(&target.id));
+    Ok(())
+}
+
+fn internal(e: impl std::fmt::Display) -> Refusal {
+    refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents move: {e}"))
+}
+
+fn unreachable(host: &str, what: &str, e: impl std::fmt::Display) -> Refusal {
+    refuse(StatusCode::BAD_GATEWAY, format!("Agents move: {what} on {host} did not work: {e}"))
+}
+
+/// The answer of an operation that was done, or why it was not.
+fn done(host: &str, what: &str, result: RemoteOpResult) -> Result<Value, Refusal> {
+    match result.status {
+        OpStatus::Done | OpStatus::Queued => Ok(result.result),
+        OpStatus::PendingVeto => Ok(result.result),
+        OpStatus::Refused | OpStatus::Failed => {
+            let why = result
+                .result
+                .get("message")
+                .or_else(|| result.result.get("error"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(result.refused_reason)
+                .unwrap_or_else(|| "refused".to_string());
+            Err(unreachable(host, what, why))
+        }
+    }
+}
+
+/// This install's keys.
+fn my_install(state: &AppState) -> Result<crate::backend::storage::wan_identity::WanInstance, Refusal> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).ok_or_else(|| internal("this install has no identity yet"))?;
+    wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(internal)
+}
+
+/// The destination install's public key, proved by a certificate one of its agents holds: the chain must verify and the
+/// install id the certificate names must be the one the peer advertises (an id is derived from its key).
+async fn destination_key(state: &AppState, peer: &crate::backend::lan::discovery::LanInstance) -> Result<[u8; 32], Refusal> {
+    if peer.install_id.is_empty() {
+        return Err(refuse(StatusCode::BAD_GATEWAY, "that computer does not say which install it is, so its key cannot be checked; it needs a newer AgentMux"));
+    }
+    for name in peer.agents.iter().take(8) {
+        state.lan_discovery.find_agent_lan_pubkey_asking_again(name, &state.http_client).await;
+        let Some(cert) = state.lan_discovery.cached_lan_cert(name) else { continue };
+        if cert.instance_id == peer.install_id && cert.check_chain().is_some() {
+            if let Some(key) = agentmux_common::jekt_sign::decode_public_key_b64(&cert.instance_pubkey) {
+                return Ok(key);
+            }
+        }
+    }
+    Err(refuse(StatusCode::BAD_GATEWAY, "no agent on that computer showed a certificate that proves its install key, so nothing can be sealed to it"))
+}
+
+/// What the destination said about itself, checked.
+struct Destination {
+    install_id: String,
+    public: [u8; 32],
+    box_key: [u8; 32],
+    facts: Value,
+}
+
+async fn preflight(state: &AppState, operator: &str, host: &str, peer: &crate::backend::lan::discovery::LanInstance, me: &str) -> Result<Destination, Refusal> {
+    let public = destination_key(state, peer).await?;
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let answer = done(host, "the preflight", send::call(state, operator, host, "agent.move.preflight", json!({ "nonce": nonce }), "move an agent here").await)?;
+    let answer: PreflightAnswer = serde_json::from_value(answer).map_err(|e| unreachable(host, "the preflight answer", e))?;
+    if answer.dest_install != peer.install_id {
+        return Err(unreachable(host, "the preflight", "it answered for another install than the one it advertises"));
+    }
+    let box_key = answer.verify(&public, me, &nonce).map_err(|e| unreachable(host, "the preflight answer", e))?;
+    let facts = serde_json::from_str(&answer.facts).unwrap_or(Value::Null);
+    Ok(Destination { install_id: answer.dest_install, public, box_key, facts })
+}
+
+fn chunk_count(bytes: u64) -> u64 {
+    bytes.div_ceil(CHUNK_BYTES).max(1)
+}
+
+/// The consent the person at the destination gives, or why not. Polled: the destination answers at once and the
+/// countdown runs there.
+async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &str) -> Result<(), Wait> {
+    let deadline = tokio::time::Instant::now() + CONSENT_WAIT;
+    let mut failed_polls = 0;
+    loop {
+        match done(host, "the question where the move stands", send::call(state, operator, host, "agent.move.status", json!({ "move_id": move_id }), "move an agent here").await) {
+            Ok(st) => {
+                failed_polls = 0;
+                match (st["consent"].as_str(), st["state"].as_str()) {
+                    (Some("granted"), _) => return Ok(()),
+                    (Some("refused"), _) | (_, Some("aborted")) => return Err(Wait::Declined(refuse(StatusCode::CONFLICT, format!("the person at {host} did not allow the move")))),
+                    _ => {}
+                }
+            }
+            // One poll that did not get through is not an answer: the destination still holds the offer. Several in a row
+            // stop the move, resumable.
+            Err(e) => {
+                failed_polls += 1;
+                if failed_polls >= POLL_TRIES {
+                    return Err(Wait::Failed(e));
+                }
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            let _ = send::call(state, operator, host, "agent.move.abort", json!({ "move_id": move_id }), "the move was not decided in time").await;
+            return Err(Wait::Declined(refuse(StatusCode::REQUEST_TIMEOUT, format!("nobody at {host} decided on the move in time; it was withdrawn"))));
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Why the wait for the person's decision ended without it: they (or the clock) said no, so the agent is returned; or the
+/// destination could not be reached, so the move is kept to be resumed.
+enum Wait {
+    Declined(Refusal),
+    Failed(Refusal),
+}
+
+/// Sends every chunk the destination is missing, one at a time, each tried a few times.
+async fn transfer(state: &AppState, operator: &str, host: &str, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
+    let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
+    let total = chunk_count(file.metadata().map_err(internal)?.len());
+    let mut buf = vec![0u8; CHUNK_BYTES as usize];
+    for index in 0..total {
+        let filled = read_full(&mut file, &mut buf).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
+        if !missing.contains(&index) {
+            continue;
+        }
+        let sealed = sealer.seal(index, &buf[..filled]).map_err(|e| internal(format!("a chunk could not be sealed: {e}")))?;
+        let params = json!({ "move_id": journal.move_id, "attempt": journal.attempt, "index": index, "bytes": STD.encode(sealed) });
+        let mut tried = 0;
+        loop {
+            tried += 1;
+            match done(host, "a chunk", send::call(state, operator, host, "agent.move.chunk", params.clone(), "move an agent here").await) {
+                Ok(_) => break,
+                Err(e) if tried >= CHUNK_TRIES => return Err(e),
+                Err(_) => tokio::time::sleep(POLL).await,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut at = 0;
+    while at < buf.len() {
+        match file.read(&mut buf[at..])? {
+            0 => break,
+            n => at += n,
+        }
+    }
+    Ok(at)
+}
+
+fn contents_of(body: &Value) -> Vec<String> {
+    let files = body["memory_files"].as_u64().unwrap_or(0);
+    let sessions = body["sessions"].as_u64().unwrap_or(0);
+    vec![format!("memory: {files} files"), format!("history: {sessions} conversations, carried as it is")]
+}
+
+/// What starting a move comes to: the agent was already placed there and the move is finished, or the move goes on with this journal
+/// (and whether it is a resumed one).
+enum Begun {
+    Finished(Value),
+    Go(Journal, bool),
+}
+
+/// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
+async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, operator: &str) -> Result<Begun, Refusal> {
+    // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
+    if req.resume {
+        let mark = super::agent_handover::current_mark(state, target)?;
+        let mut j = read_journal(&target.id).ok_or_else(|| refuse(StatusCode::CONFLICT, "there is no move of this agent to resume (Agents move_status says where it stands)"))?;
+        if !mark.as_ref().is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == j.manifest_hash) || !j.host.eq_ignore_ascii_case(host) || !j.file.is_file() {
+            return Err(refuse(StatusCode::CONFLICT, "the move that was kept is not this agent's hand-over to that computer any more; bring it back, or move it again"));
+        }
+        // The destination may have registered it already, with only the answer lost.
+        let there = send::call(state, operator, host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
+        // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
+        // be placed there already: the same attempt is asked to commit again, which recovers a commit that was cut short and
+        // answers the same again for one that was done.
+        // No answer is not "not there": the attempt stays as it was, so a later resume asks the destination again with it.
+        if matches!(there.status, OpStatus::Failed | OpStatus::Queued | OpStatus::PendingVeto) {
+            return Err(refuse(StatusCode::BAD_GATEWAY, format!("{host} did not answer where the move stands; nothing was changed: Agents move with resume asks again when it can be reached")));
+        }
+        let state_there = if there.status == OpStatus::Done { there.result["state"].as_str().map(str::to_string) } else { None };
+        if matches!(state_there.as_deref(), Some("committed" | "committing")) {
+            let again = done(host, "the commit", send::call(state, operator, host, "agent.move.commit", json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
+                refuse(e.status, format!("{} The agent stays handed over and stopped here: Agents move with resume asks again, and bring_back is refused while it may be live there.", e.message))
+            })?;
+            if again["status"].as_str() != Some("registered") {
+                return Err(refuse(StatusCode::BAD_GATEWAY, "the destination did not answer that the agent is registered; the agent stays handed over here: Agents move with resume asks again"));
+            }
+            return Ok(Begun::Finished(finish(state, target, host, &j).await?));
+        }
+        j.attempt += 1;
+        Ok(Begun::Go(j, true))
+    } else {
+        // A first move starts from an agent that is not handed over. One that is (an earlier move stopped, or an export kept
+        // it) may already be registered at the destination, so a new move would be refused there and clear the mark: it is
+        // continued with `resume`, or returned with `bring_back`, never started again.
+        if super::agent_handover::current_mark(state, target)?.is_some_and(|m| m.state == Handover::HANDED_OVER) {
+            return Err(refuse(StatusCode::CONFLICT, "this agent is already handed over (an earlier move stopped, or it was exported with a hand-over): Agents move with resume continues that move, Agents bring_back returns the agent here"));
+        }
+        // A journal left behind by a move that was brought back: its archive holds the agent's memory and history and is removed
+        // rather than orphaned by the new journal.
+        if let Some(old) = read_journal(&target.id) {
+            let _ = std::fs::remove_file(&old.file);
+            let _ = std::fs::remove_file(journal_path(&target.id));
+        }
+        let exported = super::agent_export::run_as(state, actor, super::agent_export::ExportRequest::for_move(&target.id, host)).await?;
+        let file = PathBuf::from(exported["path"].as_str().unwrap_or_default());
+        let journal = Journal {
+            move_id: uuid::Uuid::new_v4().simple().to_string(),
+            attempt: 1,
+            host: host.to_string(),
+            file,
+            manifest_hash: exported["manifest_hash"].as_str().unwrap_or_default().to_string(),
+            contents: contents_of(&exported),
+        };
+        Ok(Begun::Go(journal, false))
+    }
+}
+
+async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Result<Value, Refusal> {
+    let target = super::agent_handover::target_for(state, actor, req.agent.as_deref(), "move")?;
+    if target.id == actor.uid() {
+        return Err(refuse(StatusCode::CONFLICT, "an agent cannot move itself: it keeps running until it is stopped. Ask the agent that leads it, or the person in My Agents."));
+    }
+    let host = req.host.trim().to_string();
+    // A dry run stops and sends nothing; a move holds the agent from its hand-over to its answer.
+    let _claim = if req.dry_run { None } else { Some(MoveClaim::take(&target.id)?) };
+    let peer = send::resolve_peer(&state.lan_discovery.get_instances(), &host).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
+    let me = my_install(state)?;
+    let operator = actor.slug().to_string();
+    let dest = preflight(state, &operator, &host, &peer, &me.instance_id).await?;
+    if req.dry_run {
+        return Ok(json!({
+            "dry_run": true, "agent": target.name, "to": host,
+            "destination": dest.facts,
+            "note": "Nothing was stopped or sent. The agent's history is carried as it is: a secret someone pasted into a conversation is in it. The person at the destination decides before anything is taken.",
+        }));
+    }
+
+    let (journal, resumed) = match begin(state, actor, req, &target, &host, &operator).await? {
+        Begun::Finished(done) => return Ok(done),
+        Begun::Go(journal, resumed) => (journal, resumed),
+    };
+    write_journal(&target.id, &journal).map_err(internal)?;
+
+    let stopped = |r: Refusal| refuse(r.status, format!("{} The agent is handed over and stays stopped here: Agents move with resume continues, Agents bring_back returns it.", r.message));
+    let size = std::fs::metadata(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?.len();
+    let binding = MoveBinding::new(&journal.move_id, journal.attempt, &journal.manifest_hash, &me.instance_id, &dest.install_id, chunk_count(size)).map_err(internal)?;
+    let key = ContentKey::generate().map_err(internal)?;
+    let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
+    let summary = OfferSummary {
+        move_id: journal.move_id.clone(),
+        attempt: journal.attempt,
+        manifest_hash: journal.manifest_hash.clone(),
+        total_bytes: size,
+        total_chunks: chunk_count(size),
+        agent_uid: target.id.clone(),
+        agent_name: target.name.clone(),
+        runtime: "native".to_string(),
+        requester: actor.slug().to_string(),
+        asker_kind: "agent".to_string(),
+        operator: operator.clone(),
+        contents: journal.contents.clone(),
+        source_install: me.instance_id.clone(),
+        dest_install: dest.install_id.clone(),
+        issued_at_ms: agentmux_common::time::now_ms(),
+        sealed_key,
+    };
+    let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
+    // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
+    let offered = send::call(state, &operator, &host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
+    // A first offer the destination refuses (a name taken, busy) returns the agent. A resumed move is kept: the destination may
+    // hold the agent from an earlier attempt, so nothing is cleared here on a refusal.
+    let refused = offered.status == OpStatus::Refused && !resumed;
+    done(&host, "the offer", offered).map_err(|e| if refused { declined(state, &target, &journal, e) } else { stopped(e) })?;
+    await_consent(state, &operator, &host, &journal.move_id).await.map_err(|w| match w {
+        Wait::Declined(e) => declined(state, &target, &journal, e),
+        Wait::Failed(e) => stopped(e),
+    })?;
+    let status = done(&host, "the question where the move stands", send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
+    let missing: Vec<u64> = status["missing"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+    let mut sealer = Sealer::new(key, binding);
+    transfer(state, &operator, &host, &journal, &mut sealer, missing).await.map_err(stopped)?;
+    let committed = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": journal.move_id, "attempt": journal.attempt }), "move an agent here").await).map_err(stopped)?;
+    if committed["status"].as_str() != Some("registered") {
+        return Err(stopped(unreachable(&host, "the commit", "it did not answer that the agent is registered")));
+    }
+    let mut body = finish(state, &target, &host, &journal).await?;
+    body["resumed"] = json!(resumed);
+    body["warnings"] = committed["warnings"].clone();
+    Ok(body)
+}
+
+/// The destination refused, or nobody decided: the agent that was handed over for it is returned.
+fn declined(state: &AppState, target: &crate::backend::storage::AgentDefinition, journal: &Journal, e: Refusal) -> Refusal {
+    let _ = state.mstore.agent_handover_set(&target.id, None);
+    state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
+    // The archive holds the agent's memory and history: it does not stay in the folder it was written to.
+    let _ = std::fs::remove_file(&journal.file);
+    let _ = std::fs::remove_file(journal_path(&target.id));
+    refuse(e.status, format!("{} The agent was not moved and is back here: it starts when someone starts it.", e.message))
+}
+
+/// The destination registered the agent: it is marked moved here, and the file and the journal are removed.
+async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinition, host: &str, journal: &Journal) -> Result<Value, Refusal> {
+    // The mark is written whatever it was: the agent is registered there, so it must not start here. If someone had cleared
+    // the hand-over meanwhile it may be running here now, and that is said.
+    let brought_back = !super::agent_handover::current_mark(state, target)?.is_some_and(|m| m.state == Handover::HANDED_OVER && m.manifest_hash == journal.manifest_hash);
+    super::agent_handover::mark_moved(state, target, host, &journal.manifest_hash).map_err(|e| internal(format!("the agent is registered at {host}, but the mark could not be written here: {e}")))?;
+    let _ = std::fs::remove_file(&journal.file);
+    let _ = std::fs::remove_file(journal_path(&target.id));
+    Ok(json!({
+        "status": "moved",
+        "agent": target.name,
+        "agent_id": target.id,
+        "to": host,
+        "note": if brought_back {
+            "The agent is registered at the destination, but its hand-over was cleared here while the move ran, so it may be running here now: stop it here. It is marked moved and starts nowhere here from now on."
+        } else {
+            "The agent is registered at the destination, stopped, with its memory and history; start it there. It starts nowhere here. Its history was carried as it is."
+        },
+    }))
+}
+
+#[cfg(test)]
+#[path = "agent_move_tests.rs"]
+mod tests;

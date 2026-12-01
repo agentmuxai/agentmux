@@ -58,6 +58,7 @@ pub(super) const ACTS: &[Act] = &[
     Act { action: "import", tool: "AgentImport", rename: &[] },
     Act { action: "bring_back", tool: "AgentBringBack", rename: &[] },
     Act { action: "move_status", tool: "AgentMoveStatus", rename: &[] },
+    Act { action: "move", tool: "AgentMove", rename: &[] },
 ];
 
 pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -72,7 +73,8 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                      another agent's conversation is shared through its own visibility setting"
                 );
             }
-            if let Some(host) = remote_op::host_arg(&args) {
+            // For `move` the host is where the agent goes, not where the action runs: it is srv's to ask that computer.
+            if let Some(host) = remote_op::host_arg(&args).filter(|_| act.action != "move") {
                 let result = match act.action {
                     "list" | "status" => agents_hosts::across(cx, &args, act.action == "status", &host).await,
                     _ => remote_agents(cx, act.action, &args, &host).await,
@@ -123,6 +125,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 "AgentImport" => import_agent(&args, cx).await,
                 "AgentBringBack" => handover_action(cx, "bring_back", &args).await,
                 "AgentMoveStatus" => handover_action(cx, "move_status", &args).await,
+                "AgentMove" => move_action(cx, &args).await,
                 _ => history::call(act.tool, &args, cx).await,
             };
             let result = result.map_err(|e| anyhow::anyhow!(public_params(&format!("{e:#}"), act.rename)));
@@ -724,6 +727,39 @@ async fn export_agent(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
         anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents export: srv answered {status}: {body}")));
+    }
+    Ok(serde_json::to_string_pretty(&body)?)
+}
+
+/// `move`: one agent moved to another computer on the LAN (`POST /api/v1/agent/move`). srv does the whole move; the answer
+/// says where it ended, and a move that stopped says how to continue it.
+async fn move_action(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    let Some(host) = args.get("host").and_then(Value::as_str).map(str::trim).filter(|h| !h.is_empty()) else {
+        anyhow::bail!("Agents move needs host: the computer to move the agent to, by the name Agents list shows");
+    };
+    let mut body = serde_json::Map::new();
+    body.insert("host".to_string(), json!(host));
+    for key in ["agent", "dry_run", "resume"] {
+        if let Some(v) = args.get(key).filter(|v| !v.is_null()) {
+            body.insert(key.to_string(), v.clone());
+        }
+    }
+    let url = format!("{}/api/v1/agent/move", cx.local_url.trim_end_matches('/'));
+    // The destination's person decides while this waits: longer than a short request.
+    let resp = cx
+        .client
+        .post(&url)
+        .header(AUTH_KEY_HEADER, cx.auth_key)
+        .timeout(std::time::Duration::from_secs(60 * 30))
+        .json(&Value::Object(body))
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        anyhow::bail!("{}", body["error"].as_str().map(str::to_string).unwrap_or_else(|| format!("Agents move: srv answered {status}: {body}")));
     }
     Ok(serde_json::to_string_pretty(&body)?)
 }
