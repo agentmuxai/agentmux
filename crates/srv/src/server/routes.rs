@@ -123,7 +123,12 @@ pub(crate) fn build_routers_with(state: AppState, frontend_dir: Option<&std::pat
         None => full,
     };
     let full = full.layer(version_header).layer(cors).with_state(state.clone());
-    let container = crate::backend::container::listener::layer_reporting(full.clone(), crate::backend::container::listener::current_subnet, super::model_gateway_key::foreign_use_reporter(state));
+    let container = crate::backend::container::listener::layer_reporting(
+        full.clone(),
+        crate::backend::container::listener::current_subnet,
+        super::model_gateway_key::foreign_use_reporter(state),
+        super::route_table::serves,
+    );
 
     SrvRouters { full, lan, container }
 }
@@ -471,6 +476,7 @@ declared_routes! {
     // A deep link an agent opens (`Pane` open with `link`): srv's guard, then the window's executor.
     // Records itself: every open it decides, refused and queued ones too, with the link and the reason
     // (`deeplink_guard::record`, G9).
+    // For container agents too: srv's guard refuses a path a container agent's snapshot rule would not open.
     POST "/api/v1/pane/open_link", Handler => super::deeplink_guard::handle_pane_open_link;
     // Widgets for agents (WidgetList, WidgetInstall): an install waits
     // for the user's answer, which only the host can carry.
@@ -586,6 +592,7 @@ declared_routes! {
     POST "/api/v1/tab/new", Always => handle_tab_new;
     POST "/api/v1/window/focus", Always => handle_window_focus;
     // An agent places a floating pane it opened (`Pane` resize, move, place): srv checks the opener, the pane's window answers.
+    // For container agents too: a window call, with no host execution by the agent.
     POST "/api/v1/pane/place", Always => super::pane_place::handle_pane_place;
 }
 
@@ -748,6 +755,7 @@ declared_routes! {
     // A `UI` window capture reads what each window blacks out, just before and just after its frame.
     // Not recorded: it asks the windows what a window capture blacks out; the capture itself is recorded by the
     // agent's MCP.
+    // For container agents too: the route itself tells a container agent what to use instead.
     POST "/api/v1/ui/capture_mask", Never => super::capture_mask_route::handle_capture_mask;
     POST "/api/v1/ui/record", Never => ui_record::handle_ui_record;
     POST "/api/v1/ui/click", Always => ui_handlers::handle_ui_click;
@@ -937,7 +945,8 @@ declared_routes! {
     // same trust model as the stop forward above. The caller sends only the
     // body; this instance writes the header.
     POST "/agentmux/agent/broadcast", Always => handle_agent_broadcast_forward;
-    // The receiving instance asks the sending one whether it sent the forward from the operator's window.
+    // The receiving instance asks the sending one whether it sent the forward from the operator's window. Not
+    // refused to a container agent by its audience: the handler refuses any request that carries an agent's token.
     // Not recorded: an instance asking another whether it sent a forwarded broadcast; the forward itself is recorded.
     POST "/agentmux/agent/broadcast/confirm", Never => handle_agent_broadcast_confirm;
     // The same forward, for an agent's FleetBulkStop: this instance's

@@ -58,7 +58,12 @@ fn make_offer(state: &AppState, caller: &RemoteCaller, uid: &str, name: &str) ->
 }
 
 /// An offer for an archive of `(manifest hash, bytes, chunks)`.
-fn make_offer_of(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64)) -> Sent {
+fn make_offer_of(state: &AppState, caller: &RemoteCaller, who: (&str, &str), archive: (String, u64, u64)) -> Sent {
+    make_offer_on(state, caller, who, archive, "")
+}
+
+/// The same, for an agent that runs on `harness` (empty: the offer names none).
+fn make_offer_on(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &str), (hash, bytes, chunks): (String, u64, u64), harness: &str) -> Sent {
     let dest = me(state);
     let move_id = "0123456789abcdef0123456789abcdef".to_string();
     let binding = MoveBinding::new(&move_id, 1, &hash, &caller.instance_id, &dest.instance_id, chunks).unwrap();
@@ -83,6 +88,7 @@ fn make_offer_of(state: &AppState, caller: &RemoteCaller, (uid, name): (&str, &s
         issued_at_ms: agentmux_common::time::now_ms(),
         sealed_key,
         route: None,
+        harness: harness.into(),
     };
     Sent { move_id, signed: SignedOffer::sign(&SOURCE_SEED, &summary).unwrap(), sealer: Sealer::new(key, binding) }
 }
@@ -307,7 +313,7 @@ async fn a_move_whose_request_ended_is_still_ended_when_another_offer_is_filed_b
     let mut other: OfferSummary = serde_json::from_str(&sent.signed.summary).unwrap();
     (other.move_id, other.agent_name) = ("fedcba9876543210fedcba9876543210".to_string(), "Next-mover".to_string());
     let who = Counterpart { source_install: "another-install".into(), requester: second.slug.clone() };
-    super::super::move_consent::ask(&state, &second, &who, &other, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None).await.unwrap();
+    super::super::move_consent::ask(&state, &second, &who, &other, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None, &super::super::move_harness::HarnessCall::Fine).await.unwrap();
 
     let st = status(&state, &first, json!({ "move_id": sent.move_id })).await.unwrap();
     assert_eq!((st["consent"].as_str(), st["state"].as_str()), (Some("refused"), Some("aborted")), "{st}");
@@ -323,7 +329,7 @@ async fn a_higher_attempt_is_a_request_of_its_own_and_does_not_inherit_the_count
     let who = Counterpart { source_install: caller.instance_id.clone(), requester: caller.slug.clone() };
     // The offer files attempt 1; attempt 2 then arrives with every word the person was shown unchanged but the attempt.
     offer(&state, &caller, offer_params(&sent)).await.unwrap();
-    super::super::move_consent::ask(&state, &caller, &who, &second, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None).await.unwrap();
+    super::super::move_consent::ask(&state, &caller, &who, &second, &crate::server::app_api::agent_spawn::import::moved::RouteCall::None, &super::super::move_harness::HarnessCall::Fine).await.unwrap();
     let owner = format!("{}{}", crate::backend::sensitive_requests::REMOTE_OWNER_PREFIX, caller.actor());
     let mut asked: Vec<_> = crate::backend::sensitive_requests::registry().list(&owner, false).into_iter().filter(|r| r.facts.get("agent").is_some_and(|a| a == "Attempts-mover")).collect();
     asked.sort_by(|a, b| a.facts["move"].cmp(&b.facts["move"]));
@@ -488,6 +494,20 @@ async fn an_offer_this_computer_cannot_hold_is_refused_with_the_numbers_and_a_ro
     // Room again: the same offer goes through.
     PRETEND.with(|p| *p.borrow_mut() = None);
     assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
+}
+
+#[tokio::test]
+async fn an_offer_for_a_harness_this_computer_cannot_have_is_refused_naming_it_before_anyone_is_asked() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-h");
+    let sent = make_offer_on(&state, &caller, ("uid-h", "Hal"), ("cd".repeat(32), CHUNK + 10, 2), "no-such-harness");
+    let refused = offer(&state, &caller, offer_params(&sent)).await.unwrap_err();
+    assert_eq!(refused.code, "no_harness");
+    assert!(refused.message.contains("Hal cannot run here"), "{}", refused.message);
+    assert!(refused.message.contains("no-such-harness"), "{}", refused.message);
+    // Nothing was filed: the same agent offered with a harness this computer knows is not refused for it.
+    let known = make_offer_on(&state, &caller, ("uid-h", "Hal"), ("cd".repeat(32), CHUNK + 10, 2), "claude");
+    assert!(offer(&state, &caller, offer_params(&known)).await.is_ok());
 }
 
 #[tokio::test]
