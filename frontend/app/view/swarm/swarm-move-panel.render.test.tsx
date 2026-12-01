@@ -27,7 +27,8 @@ vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: (oref: string) => () => ({ meta: META_OF[oref.replace("block:", "")] }) },
 }));
 
-import { SwarmMovePanel } from "./swarm-move-panel";
+import { MoveRunPanel, SwarmMovePanel } from "./swarm-move-panel";
+import { dismissMoveRun, moveRun } from "./swarm-move-run";
 import type { FleetTargetInfo } from "./swarm-fleet-targets";
 import type { SwarmViewModel } from "./swarm-model";
 
@@ -51,7 +52,12 @@ function modelOf(selected: string[], ...targets: FleetTargetInfo[]): SwarmViewMo
         fleetTargets: () => new Map(targets.map((t) => [t.key, t])),
     } as unknown as SwarmViewModel;
 }
-const mount = (model: SwarmViewModel, onClose = vi.fn()) => render(() => <SwarmMovePanel model={model} onClose={onClose} />);
+// The panel that chooses, and the run panel the list mounts apart from it.
+function mount(model: SwarmViewModel, onClose = vi.fn()) {
+    const panel = render(() => <SwarmMovePanel model={model} onClose={onClose} />);
+    render(() => <MoveRunPanel />);
+    return panel;
+}
 const ask = () => screen.getByTestId("swarm-move-ask") as HTMLButtonElement;
 const three = () => modelOf(["b1", "b2", "b3"], info("b1", "One"), info("b2", "Two"), info("b3", "Three"));
 
@@ -60,7 +66,11 @@ describe("SwarmMovePanel", () => {
         h.move.mockReset();
         setPeers([peer("narko"), peer("charlie"), peer("starpower")]);
     });
-    afterEach(() => cleanup());
+    afterEach(async () => {
+        cleanup();
+        await waitFor(() => expect(moveRun()?.busy).not.toBe(true));
+        dismissMoveRun();
+    });
 
     it("counts the agents in its title and offers the other computers, asking for none until one is chosen", () => {
         mount(three());
@@ -97,6 +107,23 @@ describe("SwarmMovePanel", () => {
         fireEvent.click(ask());
         await waitFor(() => expect(h.move).toHaveBeenCalledTimes(2));
         expect(h.move.mock.calls.map((c) => c[1].agent)).toEqual(["a3", "a4"]);
+    });
+
+    it("keeps a run and its results when the toolbar's panel goes, as it does when the selection is cleared", async () => {
+        let finish: (v: unknown) => void = () => {};
+        h.move.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve))).mockResolvedValue({ answer: { note: "" } });
+        const panel = mount(three());
+        fireEvent.click(screen.getAllByTestId("swarm-move-computer")[0]);
+        fireEvent.click(ask());
+        await waitFor(() => expect(screen.getByTestId("swarm-move-busy").textContent).toContain("Waiting for the person at charlie"));
+        panel.unmount();
+        expect(screen.queryByTestId("swarm-move-panel")).toBeNull();
+        expect(screen.getByTestId("swarm-move-rows").querySelector("[data-state=asking]")).not.toBeNull();
+        finish({ answer: { note: "" } });
+        await waitFor(() => expect(screen.getByTestId("swarm-move-rows").querySelectorAll("[data-state=moved]")).toHaveLength(3));
+        expect(screen.queryByTestId("swarm-move-busy")).toBeNull();
+        fireEvent.click(screen.getByLabelText("Dismiss"));
+        expect(screen.queryByTestId("swarm-move-run")).toBeNull();
     });
 
     it("stops at a refusal and lists the agents it did not start", async () => {

@@ -1268,6 +1268,12 @@
     color: var(--secondary-text-color);
 }
 
+// While a move is out, above the rows: the frame has no body to pad it.
+.swarm-move-run-note {
+    padding: 0 10px 4px;
+    font-size: var(--text-sm);
+}
+
 .swarm-move-computers,
 .swarm-move-actions {
     display: flex;

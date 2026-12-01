@@ -3486,6 +3486,7 @@
     "swarm.move.title.other": "Move {{count}} agents to another computer",
     "swarm.move.intro.one": "Choose the computer to carry this agent to, with its history and memory.",
     "swarm.move.intro.other": "Choose the computer to carry these agents to, with their history and memory. They go one after another, and the person there is asked for each.",
+    "swarm.move.runTitle": "Moving to {{computer}}",
     "swarm.move.skipped": "Left out:",
     "swarm.move.skipRemote": "runs on another computer",
     "swarm.move.skipNoAgent": "not an agent of this AgentMux",
