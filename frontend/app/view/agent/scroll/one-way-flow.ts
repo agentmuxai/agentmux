@@ -174,11 +174,16 @@ export class OneWayFlow {
         const ch = el.clientHeight; // perf:allow-layout-read — user-initiated jump
         const sh = el.scrollHeight; // perf:allow-layout-read — user-initiated jump
         const target = Math.max(0, sh - ch);
+        let moved = false;
         if (target > el.scrollTop + MOVE_EPSILON_PX) { // perf:allow-layout-read — user-initiated jump
             el.scrollTop = target;
+            moved = true;
             this.host.wrote({ scrollTop: el.scrollTop, scrollHeight: sh, clientHeight: ch }); // perf:allow-layout-read — after a scrollTop write, which does not invalidate layout
         }
-        this.baseline = this.readAllTops(el);
+        // Already at the bottom (every keystroke once the pane follows): no row moved, and the record the last
+        // observation took is still true (a row that changes size is observed), so reading every mounted row's
+        // rectangle here would only repeat it. Read it when the jump moved the rows or there is no record yet.
+        if (moved || this.baseline === null) this.baseline = this.readAllTops(el);
     }
 
     /**

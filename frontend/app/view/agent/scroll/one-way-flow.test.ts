@@ -119,6 +119,9 @@ class Model {
         this.top = Math.min(this.top, this.max());
     }
 
+    /** How many row rectangles were read: a typing frame should add none. */
+    rectReads = 0;
+
     add(h: number, id = `n${this.rows.length}`): HTMLElement {
         const el = document.createElement("div");
         el.dataset.nodeId = id;
@@ -126,6 +129,7 @@ class Model {
         this.rows.push(row);
         this.scroller.appendChild(el);
         el.getBoundingClientRect = () => {
+            this.rectReads++;
             let docTop = 0;
             for (const r of this.rows) {
                 if (r === row) break;
@@ -645,6 +649,26 @@ describe("OneWayFlow", () => {
         m.rows[2].h += 30; // growth above the view is still compensated
         fire();
         expectV1(before, m.visible());
+    });
+
+    it("typing at the bottom reads no row rectangle, and still compensates after it", () => {
+        const { m, flow, fire } = setup();
+        const reads = m.rectReads;
+        for (let i = 0; i < 20; i++) flow.jumpToBottom(false);
+        expect(m.rectReads).toBe(reads);
+        const before = m.visible();
+        m.rows[2].h += 30; // growth above the view is still compensated against the record kept
+        fire();
+        expectV1(before, m.visible());
+    });
+
+    it("a jump that moves the pane to the bottom re-records the rows", () => {
+        const { m, flow } = setup();
+        m.top = 100;
+        const reads = m.rectReads;
+        flow.jumpToBottom(false);
+        expect(m.top).toBe(m.max());
+        expect(m.rectReads).toBeGreaterThan(reads);
     });
 
     it("reset forgets the rows it compared", () => {
