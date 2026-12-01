@@ -23,7 +23,7 @@ function ViewerRow(props: { v: ViewingState; viewer: Viewer }): JSX.Element {
                 <Button
                     tone="danger"
                     disabled={stopping()}
-                    onClick={() => void props.v.stop(props.viewer)}
+                    onClick={() => props.v.stop(props.viewer)}
                     aria-label={t("viewing.stopAria", { name: props.viewer.device_name })}
                 >
                     {stopping() ? t("viewing.stopping") : t("viewing.stop")}
