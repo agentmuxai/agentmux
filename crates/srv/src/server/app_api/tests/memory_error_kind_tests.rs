@@ -121,6 +121,26 @@ async fn a_version_of_another_agent_or_another_file_is_answered_as_a_fault() {
     );
 }
 
+/// The status is the error's kind, whatever a name in its words says. (Read from the words, a
+/// file named `invalid-notes.md` turned this 500 into a 400.)
+#[tokio::test]
+async fn the_status_does_not_follow_a_word_in_a_files_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agents(&[("agent-mek-6", tmp.path())]);
+    memory_write_impl(&state, "agent-mek-6", "MEMORY.md", "hello", None).unwrap();
+    memory_write_impl(&state, "agent-mek-6", "invalid-notes.md", "notes", None).unwrap();
+    let memory = newest_version(&state, "agent-mek-6", "MEMORY.md");
+    let notes = newest_version(&state, "agent-mek-6", "invalid-notes.md");
+
+    assert_eq!(
+        answer(memory_diff_impl(&state, "agent-mek-6", &memory, &notes)),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs invalid-notes.md)".to_string()
+        )
+    );
+}
+
 /// An error these functions pass on from below still gets its status from its words.
 #[tokio::test]
 async fn an_error_passed_on_from_below_keeps_the_status_its_words_give() {
