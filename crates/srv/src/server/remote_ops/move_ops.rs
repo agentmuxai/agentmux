@@ -106,7 +106,7 @@ pub(super) async fn preflight(state: &AppState, caller: &RemoteCaller, params: V
     let me = me(state)?;
     let box_key = crate::backend::jekt_seal::box_public(&me.private_key).ok_or_else(|| RemoteRefusal::failed("this install's box key could not be made"))?;
     // What the asker may know of this computer: its version, and that a person here decides (no standing setting yet).
-    let facts = json!({ "version": state.version, "accepts_without_asking": false }).to_string();
+    let facts = json!({ "version": state.version, "accepts_without_asking": false, "capacity": super::move_capacity::measure(state).facts() }).to_string();
     let answer = PreflightAnswer::sign(&me.private_key, &me.instance_id, &who.source_install, &req.nonce, &box_key, &facts).map_err(|e| RemoteRefusal::new("bad_params", e.to_string()))?;
     serde_json::to_value(answer).map_err(|e| RemoteRefusal::failed(e.to_string()))
 }
@@ -151,6 +151,10 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     ContentKey::open_sealed(&summary.sealed_key, &binding, &me.public_key, &me.private_key).map_err(|_| RemoteRefusal::new("bad_offer", "the content key is not sealed to this computer"))?;
     if let Some(why) = clash(state, &summary, &who.source_install) {
         return Err(RemoteRefusal::new("name_clash", why));
+    }
+    // What this computer has to hold it: refused now, with the numbers, before anything is sent.
+    if let Some(why) = super::move_capacity::shortfall(&super::move_capacity::measure(state), summary.total_bytes) {
+        return Err(RemoteRefusal::new("no_capacity", why));
     }
     let filed = Offer {
         move_id: summary.move_id.clone(),
