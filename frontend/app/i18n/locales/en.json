@@ -1194,7 +1194,7 @@
     "beingViewed.driving": "driving",
     "beingViewed.driveNative": "{{name}} can send messages to this agent, and a native agent runs commands on this computer: that computer can cause commands to run here, as this agent.",
     "beingViewed.driveContainer": "{{name}} can send messages to this agent. The agent can reach what its container can reach: its mounts and its network access.",
-    "viewing.note":"Stop viewing ends what that device watches now; it stays paired. Let it view again in Settings › Paired devices.",
+    "viewing.note": "Stop viewing ends what that device watches now; it stays paired. Let it view again in <place to=\"settings/devices\">Settings › Paired devices</place>.",
     "vault.form.deletedProfile": "A deleted profile",
     "vault.form.personal": "Personal",
     "vault.form.chooseExpiry": "Choose the expiry month and the year.",

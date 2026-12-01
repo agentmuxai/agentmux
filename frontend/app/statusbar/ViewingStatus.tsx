@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { For, Show, createSignal, type JSX } from "solid-js";
+import { For, Show, createEffect, createSignal, type JSX } from "solid-js";
 
 import { AnchoredPopover } from "@/app/element/anchored-popover";
+import { PlaceText } from "@/app/element/PlaceLink";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createViewing, type Viewer, type ViewingState } from "./viewing-state";
@@ -63,7 +64,9 @@ function ViewingPanel(props: { v: ViewingState; anchor: HTMLElement | undefined;
                 </div>
             </Show>
             <For each={props.v.viewers()}>{(viewer) => <ViewerRow v={props.v} viewer={viewer} />}</For>
-            <div class="viewing-note">{t("viewing.note")}</div>
+            <div class="viewing-note">
+                <PlaceText k="viewing.note" />
+            </div>
         </AnchoredPopover>
     );
 }
@@ -79,6 +82,8 @@ export function ViewingStatus(): JSX.Element {
     const [open, setOpen] = createSignal(false);
     let trigger: HTMLDivElement | undefined;
     const count = () => v.viewers().length;
+    // The panel closes with the chip, so it doesn't open again by itself when the next device starts watching.
+    createEffect(() => count() === 0 && setOpen(false));
     const driving = () => v.viewers().some((x) => x.driving);
     const label = () =>
         driving() ? t("viewing.chipDriving", { n: String(count()) }) : t("viewing.chip", { n: String(count()) });
