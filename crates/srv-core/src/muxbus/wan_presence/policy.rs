@@ -3,8 +3,8 @@
 
 //! Which installs publish their presence. A normal signed-in desktop does,
 //! unless the user turns off "Publish this computer to my devices"
-//! (`cloud:publishpresence`, [`setting_on`]). A `task dev` build, a headless
-//! srv, an isolated home and a test harness don't by default: each would
+//! (`cloud:publishpresence`, [`setting_on`]), and so does a headless srv. A `task dev` build,
+//! an isolated home and a test harness don't by default: each would
 //! leave an entry in the account's list of computers that is not a computer
 //! anyone uses. [`FORCE_ENV`] turns publishing on for one of those, for
 //! testing presence itself; the setting still wins over it.
@@ -24,7 +24,6 @@ pub(crate) const TEST_HARNESS_ENV: &str = "AGENTMUX_TEST_HARNESS";
 /// read once at start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Install {
-    pub headless: bool,
     pub home_override: bool,
     pub channel: String,
     pub test_harness: bool,
@@ -32,18 +31,17 @@ pub(crate) struct Install {
 }
 
 impl Install {
-    /// This process's install. `headless` is srv's own `--headless`.
-    pub(crate) fn from_env(headless: bool) -> Self {
-        Self::from_vars(headless, crate::backend::reactive::registry::local_channel_id(), |name| {
+    /// This process's install.
+    pub(crate) fn from_env() -> Self {
+        Self::from_vars(crate::backend::reactive::registry::local_channel_id(), |name| {
             std::env::var(name).ok()
         })
     }
 
     /// [`Self::from_env`] over any variables, so tests don't touch the
     /// process's own.
-    pub(crate) fn from_vars(headless: bool, channel: String, var: impl Fn(&str) -> Option<String>) -> Self {
+    pub(crate) fn from_vars(channel: String, var: impl Fn(&str) -> Option<String>) -> Self {
         Self {
-            headless,
             home_override: var("AGENTMUX_HOME_OVERRIDE").is_some_and(|v| !v.is_empty()),
             channel,
             // Present at all, like `AGENTMUX_DISABLE_CLOUD_SUBSCRIBER` itself.
@@ -54,11 +52,7 @@ impl Install {
 
     /// Why this install doesn't publish by default, if it doesn't.
     fn default_off(&self) -> Option<PresenceOffReason> {
-        // Headless first: a headless srv started with AGENTMUX_DISABLE_CLOUD_SUBSCRIBER
-        // set must read as headless, not as a test harness.
-        if self.headless {
-            Some(PresenceOffReason::Headless)
-        } else if self.test_harness {
+        if self.test_harness {
             Some(PresenceOffReason::TestHarness)
         } else if self.home_override {
             Some(PresenceOffReason::IsolatedHome)
@@ -100,18 +94,13 @@ mod tests {
 
     #[test]
     fn a_normal_install_publishes_and_the_others_are_off_by_default() {
-        let cases: [(&str, Install, Option<PresenceOffReason>); 7] = [
+        let cases: [(&str, Install, Option<PresenceOffReason>); 5] = [
+            // A headless srv is this case: it has no rule of its own, and leaves the harness variable unset.
             ("stable", normal(), None),
             ("a local package build", Install { channel: "agentmux-0-59-12-k3j9".into(), ..normal() }, None),
             ("a dev build", Install { channel: "dev-feature-x".into(), ..normal() }, Some(PresenceOffReason::DevBuild)),
-            ("headless", Install { headless: true, ..normal() }, Some(PresenceOffReason::Headless)),
             ("an isolated home", Install { home_override: true, ..normal() }, Some(PresenceOffReason::IsolatedHome)),
             ("a test harness", Install { test_harness: true, ..normal() }, Some(PresenceOffReason::TestHarness)),
-            (
-                "a headless dev build under test",
-                Install { headless: true, test_harness: true, channel: "dev-x".into(), ..normal() },
-                Some(PresenceOffReason::Headless),
-            ),
         ];
         for (what, install, expect) in cases {
             assert_eq!(install.off_reason(true), expect, "{what}");
@@ -126,7 +115,7 @@ mod tests {
         assert_eq!(dev.off_reason(true), Some(PresenceOffReason::DevBuild));
         assert_eq!(forced.off_reason(true), None, "a dev build under test publishes");
         assert_eq!(forced.off_reason(false), Some(PresenceOffReason::Setting), "the setting still wins");
-        let everything = Install { headless: true, home_override: true, test_harness: true, ..forced };
+        let everything = Install { home_override: true, test_harness: true, ..forced };
         assert_eq!(everything.off_reason(true), None);
     }
 
@@ -141,7 +130,7 @@ mod tests {
 
     fn with(vars: &[(&str, &str)]) -> Install {
         let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        Install::from_vars(false, "stable".into(), move |name| {
+        Install::from_vars("stable".into(), move |name| {
             vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone())
         })
     }
@@ -149,7 +138,6 @@ mod tests {
     #[test]
     fn the_environment_is_read() {
         assert_eq!(with(&[]), normal());
-        assert!(Install::from_vars(true, "stable".into(), |_| None).headless);
         assert!(with(&[(TEST_HARNESS_ENV, "1")]).test_harness);
         assert!(with(&[("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "")]).test_harness, "present is enough");
         assert!(with(&[("AGENTMUX_HOME_OVERRIDE", "/tmp/h")]).home_override);
@@ -158,13 +146,4 @@ mod tests {
         assert!(!with(&[(FORCE_ENV, "true")]).forced, "only 1");
     }
 
-    /// A headless srv started with AGENTMUX_DISABLE_CLOUD_SUBSCRIBER set must
-    /// still read as headless, not as a test harness.
-    #[test]
-    fn a_headless_srv_says_headless_not_test_harness() {
-        let install = Install::from_vars(true, "stable".into(), |name| {
-            (name == "AGENTMUX_DISABLE_CLOUD_SUBSCRIBER").then(|| "1".to_string())
-        });
-        assert_eq!(install.off_reason(true), Some(PresenceOffReason::Headless));
-    }
 }

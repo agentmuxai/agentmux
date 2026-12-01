@@ -32,9 +32,9 @@
 //! minutes later. Best effort, at most [`GOODBYE_TIMEOUT`]; a relay that
 //! refuses it (an older one) is not asked again, and nothing waits on it.
 //!
-//! **Who publishes** is [`policy`]: not a dev build, a headless srv, an
-//! isolated home or a test harness, unless forced; never when the setting
-//! is off.
+//! **Who publishes** is [`policy`]: not a dev build, an isolated home or a
+//! test harness, unless forced; never when the setting is off. A headless
+//! srv follows the same rule as the desktop.
 //!
 //! `presence.status` reads [`status`]; `presence.publish-now` calls
 //! [`publish_now`]; a sign-in calls [`sign_in_changed`]; a change of the
@@ -497,17 +497,15 @@ pub fn sign_in_changed() {
 }
 
 /// Start the publisher. No-op without a WAN identity store (nothing to sign
-/// with). `headless` is srv's `--headless` ([`policy`]). Stops with `token`
-/// (srv shutdown).
+/// with). Stops with `token` (srv shutdown).
 pub fn spawn(
     feed: Arc<FleetFeed>,
     id_store: Arc<Store>,
     config: Arc<ConfigState>,
-    headless: bool,
     token: CancellationToken,
 ) {
     let Some(wan) = crate::backend::storage::wan_identity::global() else { return };
-    let install = policy::Install::from_env(headless);
+    let install = policy::Install::from_env();
     let publisher = Publisher {
         session: LiveSession { wan, feed, id_store, config, install },
         http: crate::http_client::client(),

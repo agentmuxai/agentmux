@@ -38,7 +38,8 @@ pub enum PresenceOffReason {
     Setting,
     /// A `task dev` build (a `dev-` channel).
     DevBuild,
-    /// srv runs headless, with no desktop around it.
+    /// srv runs headless, with no desktop around it. No longer a reason: a headless srv publishes as the desktop does;
+    /// the name stays so an older window still reads what it reads.
     Headless,
     /// An isolated home (`AGENTMUX_HOME_OVERRIDE`).
     IsolatedHome,
