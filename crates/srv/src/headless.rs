@@ -145,6 +145,8 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // root override so srv resolves its stores the launcher's way — from the
     // exported data dir — rather than at the override root, which would put
     // every version's databases in one place (Codex P1 on #3893).
+    // Presence reads the variable too, to keep an isolated home off the account's list of computers: tell it first.
+    crate::muxbus::wan_presence::policy::note_isolated_home(std::env::var_os("AGENTMUX_HOME_OVERRIDE").as_deref());
     std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
     // Lock the directory the databases actually live in — `--wavedata` when
