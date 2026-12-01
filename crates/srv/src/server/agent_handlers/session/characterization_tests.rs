@@ -47,56 +47,19 @@ fn definition(id: &str) -> DefinitionRecord {
 
 fn local_def(id: &str) -> AgentDefinition {
     AgentDefinition {
-        id: id.to_string(),
-        slug: id.to_string(),
-        name: format!("Local {id}"),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 1,
-        agent_type: "standalone".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 1,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
-        seat: None,
         conversation_visibility: "private".to_string(),
+        ..crate::backend::storage::agents::test_agent_def(id, &format!("Local {id}"), "claude", "standalone", 1, "")
     }
 }
 
 fn local_instance(id: &str, definition_id: &str, name: &str, session_id: &str, started_at: i64) -> AgentInstance {
     AgentInstance {
-        id: id.to_string(),
-        definition_id: definition_id.to_string(),
-        parent_instance_id: String::new(),
-        block_id: String::new(),
         session_id: session_id.to_string(),
         status: "available".to_string(),
-        github_context: String::new(),
-        started_at,
-        ended_at: 0,
         created_at: 1,
-        identity_id: String::new(),
-        memory_id: String::new(),
         instance_name: name.to_string(),
         working_directory: format!("/local/{id}"),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(id, definition_id, "", started_at)
     }
 }
 

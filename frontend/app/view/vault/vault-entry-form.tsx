@@ -28,6 +28,7 @@ import {
     expiryParts,
     expiryYears,
 } from "./vault-card";
+import { createAsyncAction, type AsyncAction } from "./vault-action";
 import { kindsIn, type VaultInput, vaultKind, type VaultKind } from "./vault-kinds";
 import { firstSaveNotice } from "./vault-prompts";
 import { MachineCopyFields, offersSource, sourceFields } from "./vault-source";
@@ -81,7 +82,7 @@ interface FormProps {
     onClose: (savedId?: string) => void;
 }
 
-interface FormState {
+interface FormState extends AsyncAction {
     props: FormProps;
     t: VaultFormTarget;
     editing: VaultEntryInfo | null;
@@ -97,10 +98,6 @@ interface FormState {
     setParts: SetStoreFunction<Record<string, string>>;
     clear: Record<string, boolean>;
     setClear: SetStoreFunction<Record<string, boolean>>;
-    error: Accessor<string | null>;
-    setError: Setter<string | null>;
-    busy: Accessor<boolean>;
-    setBusy: Setter<boolean>;
     vault: Accessor<string>;
     setVault: Setter<string>;
     kindOptions: () => { value: string; label: string }[];
@@ -119,8 +116,6 @@ function createFormState(props: FormProps): FormState {
     const [fields, setFields] = createStore<Record<string, string>>({ ...(editing?.fields ?? {}) });
     const [parts, setParts] = createStore<Record<string, string>>({});
     const [clear, setClear] = createStore<Record<string, boolean>>({});
-    const [error, setError] = createSignal<string | null>(null);
-    const [busy, setBusy] = createSignal(false);
     // Where a new entry goes: the Vault the lists are on, the one an agent asked for, or Personal.
     const [vault, setVault] = createSignal((t.mode === "new" && (t.vault || t.request?.vault)) || "personal");
 
@@ -145,10 +140,7 @@ function createFormState(props: FormProps): FormState {
         setParts,
         clear,
         setClear,
-        error,
-        setError,
-        busy,
-        setBusy,
+        ...createAsyncAction(),
         vault,
         setVault,
         kindOptions,
@@ -172,44 +164,43 @@ function pick(src: Record<string, string>, inputs: VaultInput[]): Record<string,
     return Object.fromEntries(inputs.map((i) => [i.name, src[i.name] ?? ""]).filter(([, v]) => v !== ""));
 }
 
-async function save(s: FormState) {
+// Not `async`: the Save button stops waiting in the turn the answer is shown, so a press right after a failure is
+// taken. The run's own promise is handed back for that.
+function save(s: FormState): Promise<unknown> {
     const k = s.kind();
-    if (!k) return;
+    if (!k) return Promise.resolve();
     if (k.name === "card" && !!s.parts.exp_month !== !!s.parts.exp_year) {
         s.setError(t("vault.form.chooseExpiry"));
-        return;
+        return Promise.resolve();
     }
-    s.setBusy(true);
-    s.setError(null);
-    try {
-        if (s.editing) {
-            await updateEntry({
-                id: s.editing.id,
-                label: s.label(),
-                fields: savedFields(s, k),
-                tags: s.editing.tags,
-                parts: savedParts(s, k),
-                clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
-            });
-            s.props.onClose(s.editing.id);
-        } else {
-            const res = await createEntry({
-                kind: k.name,
-                label: s.label(),
-                fields: savedFields(s, k),
-                parts: savedParts(s, k),
-                request_id: s.request?.id,
-                vault: s.vault(),
-            });
-            s.props.onClose(res.id);
+    return s.run(async () => {
+        try {
+            if (s.editing) {
+                await updateEntry({
+                    id: s.editing.id,
+                    label: s.label(),
+                    fields: savedFields(s, k),
+                    tags: s.editing.tags,
+                    parts: savedParts(s, k),
+                    clear: isLinked(s.fields) ? [] : k.parts.filter((p) => s.clear[p.name]).map((p) => p.name),
+                });
+                s.props.onClose(s.editing.id);
+            } else {
+                const res = await createEntry({
+                    kind: k.name,
+                    label: s.label(),
+                    fields: savedFields(s, k),
+                    parts: savedParts(s, k),
+                    request_id: s.request?.id,
+                    vault: s.vault(),
+                });
+                s.props.onClose(res.id);
+            }
+        } finally {
+            // Typed values don't outlive the form's answer.
+            for (const p of Object.keys(s.parts)) s.setParts(p, "");
         }
-    } catch (e) {
-        s.setError(e instanceof Error ? e.message : String(e));
-    } finally {
-        s.setBusy(false);
-        // Typed values don't outlive the form's answer.
-        for (const p of Object.keys(s.parts)) s.setParts(p, "");
-    }
+    });
 }
 
 export function VaultEntryForm(props: FormProps): JSX.Element {

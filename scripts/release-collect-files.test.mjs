@@ -38,6 +38,7 @@ const GOOD = [
     "windows-installer/AgentMux-0.1.0-x64-setup.exe",
     "windows-msix/AgentMux_0.1.0_x64.msix",
     "windows-frontend-maps/AgentMux_0.1.0_windows-frontend-maps.tar.xz",
+    "macos-frontend-maps/AgentMux_0.1.0_macos-frontend-maps.tar.xz",
     "linux-appimage/AgentMux-0.1.0-x86_64.AppImage",
     "linux-deb/agentmux_0.1.0_amd64.deb",
     "linux-rpm/agentmux-0.1.0.x86_64.rpm",

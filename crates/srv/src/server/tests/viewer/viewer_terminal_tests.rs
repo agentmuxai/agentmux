@@ -71,7 +71,7 @@ fn fast() -> TermTiming {
 }
 
 fn open(state: &AppState, block_id: &str, last_event_id: Option<u64>) -> impl Stream<Item = Result<Bytes, Infallible>> {
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     terminal_stream(TermSource::of(state, block_id), last_event_id, lease, fast(), TermProbe::of(state, block_id))
 }
 

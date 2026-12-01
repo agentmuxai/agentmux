@@ -176,18 +176,7 @@ mod tests {
     use super::*;
     use agentmux_common::ipc::Event;
     use crate::backend::obj::Workspace;
-    use crate::server::tests::test_state;
-
-    async fn dispatch_apply(
-        state: &crate::server::AppState,
-        cmd: agentmux_common::ipc::Command,
-    ) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
+    use crate::server::tests::{dispatch_apply, test_state};
 
     /// Seeds a "torn-off" workspace (single tab) and a destination
     /// workspace (its own tab). Returns (state, torn_ws, torn_tab,

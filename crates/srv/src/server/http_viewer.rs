@@ -133,6 +133,11 @@ async fn viewer_auth_middleware(State(state): State<AppState>, mut req: Request<
     if let Some(refused) = super::http_viewer_computers::admit(&state, &device_id, req.uri().path()) {
         return refused;
     }
+    // Stopped by the host's person (`viewer.stop-watching`): nothing but `hello` until allowed again, so a device
+    // can't read history, an attachment or the list, or send, with what it had before the stop.
+    if state.viewer.viewing_stopped(&device_id) && req.uri().path() != "/agentmux/viewer/hello" {
+        return feed_refused(FeedRefused::Stopped);
+    }
     let now = agentmux_common::time::now_ms();
     if state.viewer.last_seen_due(&device_id, now) {
         if let Err(e) = state.mstore.viewer_device_touch(&device_id, now) {
@@ -467,15 +472,9 @@ async fn handle_viewer_feed(
     if let Some(refused) = super::http_viewer_computers::refuse_unsigned_open(&state, &caller.device_id, uri.path(), &headers) {
         return refused;
     }
-    let lease = match state.viewer.open_feed(&caller.device_id) {
+    let lease = match state.viewer.open_feed(&caller.device_id, Some(&agent.agent_id)) {
         Ok(lease) => lease,
-        Err(refused) => {
-            let error = match refused {
-                FeedRefused::PerDevice => "too many open feeds for this device",
-                FeedRefused::Total => "too many open feeds",
-            };
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": error }))).into_response();
-        }
+        Err(refused) => return feed_refused(refused),
     };
     let last_event_id = headers.get("last-event-id").and_then(|v| v.to_str().ok()).map(str::to_string);
     let provider = provider_of(&state, &agent.block_id);
@@ -499,6 +498,20 @@ async fn handle_viewer_feed(
         Body::from_stream(stream),
     )
         .into_response()
+}
+
+/// The answer to a feed open that got no lease: 503 past the caps, 403 `stopped_by_host` when the host's person
+/// stopped this device's viewing.
+pub(crate) fn feed_refused(refused: FeedRefused) -> Response {
+    let (status, body) = match refused {
+        FeedRefused::PerDevice => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds for this device" })),
+        FeedRefused::Total => (StatusCode::SERVICE_UNAVAILABLE, json!({ "error": "too many open feeds" })),
+        FeedRefused::Stopped => (
+            StatusCode::FORBIDDEN,
+            json!({ "error": "this computer's person stopped your viewing", "reason": "stopped_by_host" }),
+        ),
+    };
+    (status, Json(body)).into_response()
 }
 
 pub(super) fn not_found() -> Response {
@@ -798,6 +811,14 @@ fn pending_step(shown: &mut Option<PendingFacts>, now: PendingFacts, after_snaps
     send.then_some(now)
 }
 
+/// What waits in the agent, for a feed resumed from its `Last-Event-ID` (no snapshot): sent once even when nothing
+/// does, since the device may still show a request answered or a message sent while it was away; then
+/// [`pending_step`] sends it only when it changes.
+fn pending_on_resume(shown: &mut Option<PendingFacts>, now: PendingFacts) -> Bytes {
+    *shown = Some(now.clone());
+    feed::sse_event("pending", None, &now)
+}
+
 /// The events that tell the device what changed about the agent in `block_id`: its state (`status`,
 /// [`feed::status_step`]) and what waits in it (`pending`, [`pending_step`]): the request waiting for the user's
 /// answer by id and kind, and how many messages wait to be sent, never their text (§2).
@@ -868,6 +889,7 @@ pub(crate) fn feed_stream(
                     let line = cursor.next_line - lines.len() as u64;
                     yield Ok(append_event(&cursor, line, lines));
                 }
+                yield Ok(pending_on_resume(&mut shown.pending, (probe.pending)(&source.block_id)));
                 Some(cursor)
             }
             None => match source.snapshot().await {

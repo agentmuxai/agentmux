@@ -35,6 +35,11 @@ if [ "$COUNT" -eq 0 ]; then
     echo "ERROR: no source maps under $FRONTEND to pack." >&2
     exit 1
 fi
-# --verbatim-files-from: a name in the list is a name, never an option (GNU tar reads `-x` lines as options otherwise).
-(cd "$FRONTEND" && tar --verbatim-files-from -cJf "$ARCHIVE" -T "$LIST")
+# GNU tar reads a `-x` line of the list as an option unless told not to (--verbatim-files-from). macOS's own tar (bsdtar)
+# has no such flag and takes every line as a name; a name here always starts with a folder, so neither can misread one.
+if tar --version 2> /dev/null | grep -q "GNU tar"; then
+    (cd "$FRONTEND" && tar --verbatim-files-from -cJf "$ARCHIVE" -T "$LIST")
+else
+    (cd "$FRONTEND" && tar -cJf "$ARCHIVE" -T "$LIST")
+fi
 echo "  maps    : packed $COUNT source maps into $(basename "$ARCHIVE") ($(du -h "$ARCHIVE" | cut -f1))"

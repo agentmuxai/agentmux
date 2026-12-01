@@ -204,6 +204,17 @@ pub(crate) fn realign_workspace_mcp_json(
     let Ok(path) = wd.resolve(".mcp.json") else {
         return;
     };
+    // The common spawn has nothing to change: the file already names the agent. That is decided from one read, with no lock, so
+    // spawns into one folder (several agents may share a project folder) do not queue on it. A change is planned before the lock
+    // too: planning ensures the agent's keys in the store, which can take a while, and a lock held across it made every other
+    // spawn into the folder wait for it.
+    let Ok(first) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let mut plan = plan_realign(&first, mstore, slug, work_dir);
+    if matches!(plan, Realign::Leave) {
+        return;
+    }
     // Held from the read to the write, so a launch writing the file at the
     // same time is not overwritten with this spawn's older copy. Without it,
     // no rewrite: the next spawn tries again.
@@ -220,33 +231,55 @@ pub(crate) fn realign_workspace_mcp_json(
     let Ok(content) = std::fs::read_to_string(&path) else {
         return;
     };
-    let (patched, previous) = match set_agent_id(&content, slug) {
+    if content != first {
+        // Another launch wrote it while this one waited: plan again from what is there now (rare, so it is done under the lock).
+        plan = plan_realign(&content, mstore, slug, work_dir);
+    }
+    match plan {
+        Realign::Leave => {}
+        Realign::Strip(stripped) => {
+            let _ = wd.write(".mcp.json", stripped.as_bytes(), true);
+        }
+        Realign::Write { body, previous } => match wd.write(".mcp.json", body.as_bytes(), true) {
+            Ok(()) => tracing::info!(
+                work_dir,
+                previous = ?previous,
+                agent_id = slug,
+                "spawn: rewrote the workspace .mcp.json from the definition"
+            ),
+            Err(e) => tracing::warn!(work_dir, error = %e, "spawn: could not rewrite the workspace .mcp.json's agent id"),
+        },
+    }
+}
+
+/// What a spawn does to the workspace `.mcp.json` it read.
+enum Realign {
+    /// Nothing: the file already names the agent, is not AgentMux's, or the new body would be the same.
+    Leave,
+    /// The keys could not be ensured: the file keeps its id and loses any signing value an older version wrote.
+    Strip(String),
+    /// Rewrite it with `body` (`previous`: the id it named).
+    Write { body: String, previous: Option<String> },
+}
+
+/// Decides what to do with `content` for `slug`. Reads and writes the store (ensures the agent's keys), never the file.
+fn plan_realign(content: &str, mstore: &crate::backend::storage::store::Store, slug: &str, work_dir: &str) -> Realign {
+    let (patched, previous) = match set_agent_id(content, slug) {
         Some((patched, previous)) => (patched, Some(previous)),
-        None if carries_a_signing_value(&content, slug) => (content.clone(), None),
-        None => return,
+        None if carries_a_signing_value(content, slug) => (content.to_string(), None),
+        None => return Realign::Leave,
     };
     // Never written without the new name's keys: a later spawn would find the
     // id already matching and leave the agent unsigned. Left as it was, the
     // next spawn tries again.
     let Some(body) = crate::backend::agent_config::inject_jekt_signing_keys_into_mcp_json(&patched, mstore, slug) else {
         tracing::warn!(work_dir, agent_id = slug, "spawn: the agent's keys could not be ensured; workspace .mcp.json keeps its id and loses any signing value");
-        if let Some(stripped) = strip_signing_keys(&content) {
-            let _ = wd.write(".mcp.json", stripped.as_bytes(), true);
-        }
-        return;
+        return strip_signing_keys(content).map_or(Realign::Leave, Realign::Strip);
     };
-    if serde_json::from_str::<Value>(&body).ok() == serde_json::from_str::<Value>(&content).ok() {
-        return;
+    if serde_json::from_str::<Value>(&body).ok() == serde_json::from_str::<Value>(content).ok() {
+        return Realign::Leave;
     }
-    match wd.write(".mcp.json", body.as_bytes(), true) {
-        Ok(()) => tracing::info!(
-            work_dir,
-            previous = ?previous,
-            agent_id = slug,
-            "spawn: rewrote the workspace .mcp.json from the definition"
-        ),
-        Err(e) => tracing::warn!(work_dir, error = %e, "spawn: could not rewrite the workspace .mcp.json's agent id"),
-    }
+    Realign::Write { body, previous }
 }
 
 /// `content`'s agentmux entry names `slug` but still holds a signing value an older version wrote, or
@@ -642,6 +675,109 @@ mod tests {
             std::fs::write(dir.join(".claude"), "not a folder").unwrap();
             realign_workspace_mcp_json(&store, &dir.to_string_lossy(), "host", "loap-2");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), mcp("loap-loap-2"));
+        });
+    }
+    /// An agent's own folder (the workspace file is in it, so a spawn locks it), the data home set for the test.
+    fn own_folder(data: &std::path::Path, name: &str) -> (String, std::path::PathBuf) {
+        let dir = data.join("agents").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        (dir.to_string_lossy().into_owned(), dir.join(".mcp.json"))
+    }
+
+    /// Holds the folder's write lock, as a launch writing the file would.
+    fn hold_write_lock(work_dir: &str) -> std::fs::File {
+        let wd = crate::backend::workdir_fs::Workdir::open(std::path::Path::new(work_dir)).unwrap();
+        let f = wd.open_lock_file(crate::backend::agent_config::MCP_JSON_WRITE_LOCK).unwrap();
+        f.lock().unwrap();
+        f
+    }
+
+    /// Runs `f` on a thread and says whether it finished within `secs`.
+    fn finishes_within(secs: u64, f: impl FnOnce() + Send + 'static) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            f();
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(secs)).is_ok()
+    }
+
+    /// The common spawn (the file already names the agent) decides from one read: a lock another launch holds
+    /// does not make it wait, so spawns into one folder do not queue behind it.
+    #[test]
+    fn a_spawn_that_has_nothing_to_change_does_not_wait_for_the_lock() {
+        let data = tempfile::tempdir().unwrap();
+        let (work_dir, file) = own_folder(data.path(), "aria");
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+            std::fs::write(&file, mcp("loap-loap-2")).unwrap();
+            realign_workspace_mcp_json(&store, &work_dir, "host", "loap-2");
+            let settled = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(file_id_and_channel(&file).0, "loap-2");
+
+            let _held = hold_write_lock(&work_dir);
+            let (s, w) = (store.clone(), work_dir.clone());
+            assert!(
+                finishes_within(5, move || realign_workspace_mcp_json(&s, &w, "host", "loap-2")),
+                "a spawn with nothing to change waited for the folder's lock"
+            );
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), settled, "nothing was written");
+        });
+    }
+
+    /// A rewrite that finds the file changed while it waited for the lock plans again from what is there.
+    #[test]
+    fn a_rewrite_that_waited_for_the_lock_follows_a_file_changed_meanwhile() {
+        let data = tempfile::tempdir().unwrap();
+        let (work_dir, file) = own_folder(data.path(), "aria");
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+            std::fs::write(&file, mcp("loap-loap-2")).unwrap();
+            let held = hold_write_lock(&work_dir);
+            let (s, w) = (store.clone(), work_dir.clone());
+            let spawn = std::thread::spawn(move || realign_workspace_mcp_json(&s, &w, "host", "loap-2"));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!spawn.is_finished(), "a spawn with a rewrite to make waits for the lock");
+            // The launch that held the lock wrote the file with another stale id.
+            std::fs::write(&file, mcp("some-other-name")).unwrap();
+            drop(held);
+            spawn.join().unwrap();
+            let (id, channel) = file_id_and_channel(&file);
+            assert_eq!(id, "loap-2", "planned again from the file as the launch left it");
+            assert!(channel.is_some() && holds_no_key(&std::fs::read_to_string(&file).unwrap()));
+        });
+    }
+
+    /// Several agents sharing one folder, spawning at once: none waits for another's key work, and the file ends valid
+    /// and naming one of them.
+    #[test]
+    fn agents_sharing_one_folder_spawn_without_queueing_on_each_other() {
+        let data = tempfile::tempdir().unwrap();
+        let (work_dir, file) = own_folder(data.path(), "shared");
+        crate::backend::mcp_config_file::with_data_home(data.path(), || {
+            let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+            std::fs::write(&file, mcp("loap-loap-2")).unwrap();
+            let slugs: Vec<String> = (1..=8).map(|n| format!("agent-{n}")).collect();
+            let started = std::time::Instant::now();
+            let handles: Vec<_> = slugs
+                .iter()
+                .cloned()
+                .map(|slug| {
+                    let (s, w) = (store.clone(), work_dir.clone());
+                    std::thread::spawn(move || {
+                        for _ in 0..3 {
+                            realign_workspace_mcp_json(&s, &w, "host", &slug);
+                        }
+                    })
+                })
+                .collect();
+            for h in handles {
+                h.join().unwrap();
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(20), "8 agents x 3 spawns took {:?}", started.elapsed());
+            let (id, _) = file_id_and_channel(&file);
+            assert!(slugs.contains(&id), "the file names one of the agents, whole: {id}");
+            assert!(holds_no_key(&std::fs::read_to_string(&file).unwrap()));
         });
     }
 }

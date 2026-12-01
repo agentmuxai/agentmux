@@ -403,42 +403,14 @@ pub fn broadcast_block_update(store: &Store, event_bus: &EventBus, block_id: &st
 mod tests {
     use super::*;
     use crate::backend::obj::{Block, MetaMapType};
-    use crate::backend::storage::store::{AgentDefinition, AgentInstance, InstanceStatus};
+    use crate::backend::storage::store::AgentDefinition;
 
     /// Minimal definition satisfying `db_agent_instances`'s FK on
     /// `definition_id` — field values otherwise irrelevant to these tests.
     fn sample_agent(id: &str) -> AgentDefinition {
         AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
-            slug: id.to_string(),
-            name: id.to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 0, "")
         }
     }
 
@@ -522,23 +494,7 @@ mod tests {
         let mut def = sample_agent("def-live");
         store.agent_def_insert(&mut def).unwrap();
 
-        let inst = AgentInstance {
-            id: "inst-live".to_string(),
-            definition_id: "def-live".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block_id.to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("inst-live", "def-live", block_id, 1000);
         store.instance_create(&inst).unwrap();
 
         persist_session_id(block_id, "sess-abc", &Some(store.clone()), &None);

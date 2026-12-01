@@ -872,36 +872,8 @@ mod tests {
     // carries "codex", which `importagents` gives the imported agent.
     fn seed_drifted_agent(state: &AppState, def_id: &str, bundle_id: &str) {
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: def_id.to_string(),
-            slug: def_id.to_string(),
-            name: "Drifted Agent".to_string(),
-            icon: String::new(),
-            provider: "codex".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
             memory_id: bundle_id.to_string(),
+            ..crate::backend::storage::agents::test_agent_def(def_id, "Drifted Agent", "codex", "host", 0, "")
         };
         state.mstore.agent_def_insert(&mut def).unwrap();
     }

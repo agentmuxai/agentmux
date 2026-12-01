@@ -28,7 +28,7 @@ import { registerPaneTab } from "@/app/store/pane-tab-registry";
 registerPaneTab(stubPaneTab("kanban", { capabilities: { paneZoom: {} } }));
 registerPaneTab(stubPaneTab("widgetview"));
 
-import { zoomCheck, zoomFit } from "./zoom-agent";
+import { zoomCheck, zoomFit, zoomPrompt } from "./zoom-agent";
 
 /** A laid-out pane body, which jsdom has no layout for. */
 function pane(id: string, view: string): void {
@@ -79,5 +79,26 @@ describe("a whole-tab fit", () => {
         const r = zoomFit({ agent: "jory", blocks: ["w1"], apply: false }) as { ok: boolean; refused: { block: string; error: string }[] };
         expect(r.ok).toBe(false);
         expect(r.refused[0]).toMatchObject({ block: "w1", error: "unsupported_view" });
+    });
+});
+
+describe("the window's prompt check, asked by srv before it zooms a browser pane", () => {
+    it("is ok with nothing waiting on the person", () => {
+        expect(zoomPrompt({ block: "b1" })).toEqual({ ok: true });
+    });
+
+    it("refuses as person_prompt_showing while a prompt over the window or in that pane is open", () => {
+        const prompt = document.createElement("div");
+        prompt.setAttribute("data-operator-only", "");
+        document.body.append(prompt);
+        expect(zoomPrompt({ block: "b1" })).toMatchObject({ ok: false, error: "person_prompt_showing" });
+    });
+
+    it("is not held by a prompt open in another pane", () => {
+        const prompt = document.createElement("div");
+        prompt.setAttribute("data-operator-only", "");
+        document.querySelector('[data-blockid="k1"]')!.append(prompt);
+        expect(zoomPrompt({ block: "b1" })).toEqual({ ok: true });
+        expect(zoomPrompt({ block: "k1" })).toMatchObject({ error: "person_prompt_showing" });
     });
 });

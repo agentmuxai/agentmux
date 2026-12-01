@@ -149,18 +149,7 @@ async fn run_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::server::tests::test_state;
-
-    async fn dispatch_apply(
-        state: &crate::server::AppState,
-        cmd: agentmux_common::ipc::Command,
-    ) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
+    use crate::server::tests::{dispatch_apply, test_state};
 
     #[tokio::test]
     async fn happy_path_creates_tab_and_moves_block() {

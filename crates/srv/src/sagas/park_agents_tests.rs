@@ -6,18 +6,11 @@
 
 use super::park_agents::*;
 use super::SagaCtx;
-use crate::backend::storage::agents::{AgentInstance, InstanceStatus};
+use crate::backend::storage::agents::AgentInstance;
 use crate::server::tests::test_state;
 use crate::server::AppState;
 use agentmux_common::ipc::{Command, Event};
-
-pub(crate) async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
+pub(crate) use crate::server::tests::dispatch_apply;
 
 pub(crate) async fn seed_workspace(state: &AppState, tabs: usize) -> (String, Vec<String>) {
     let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })
@@ -65,21 +58,8 @@ pub(crate) async fn seed_agent_block(state: &AppState, tab_id: &str, id: &str) -
     state
         .mstore
         .instance_create(&AgentInstance {
-            id: id.to_string(),
-            definition_id: id.to_string(),
-            parent_instance_id: String::new(),
-            block_id: block.clone(),
             session_id: "sess".to_string(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(id, id, &block, 1000)
         })
         .unwrap();
     block
@@ -146,21 +126,8 @@ async fn a_template_launched_agents_block_is_parkable_through_its_binding() {
     state
         .mstore
         .instance_create(&AgentInstance {
-            id: "inst-1".to_string(),
-            definition_id: "inst-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block.clone(),
             session_id: "sess".to_string(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-1", "inst-1", &block, 1000)
         })
         .unwrap();
     assert!(is_parkable(&state, &block), "its bound agent exists");
@@ -306,21 +273,8 @@ async fn deleting_a_template_leaves_the_parked_blocks_of_agents_launched_from_it
     state
         .mstore
         .instance_create(&AgentInstance {
-            id: "inst-2".to_string(),
-            definition_id: "inst-2".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block.clone(),
             session_id: "sess".to_string(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-2", "inst-2", &block, 1000)
         })
         .unwrap();
     crate::sagas::close_pane::run(&state, vec![block.clone()]).await.unwrap();

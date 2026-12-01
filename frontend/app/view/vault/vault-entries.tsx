@@ -12,6 +12,7 @@ import { Button, IconButton, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import type { VaultSection } from "@/types/rpc/VaultSection";
+import { errorText } from "./vault-action";
 import { VaultEntryForm, type VaultFormTarget } from "./vault-entry-form";
 import { VaultHistoryDialog } from "./vault-history";
 import { VaultRevealDialog } from "./vault-reveal";
@@ -79,7 +80,7 @@ function CheckCopyButton(props: { entry: VaultEntryInfo; onError: (message: stri
             await checkSource(props.entry.id);
             props.onError(null);
         } catch (err) {
-            props.onError(err instanceof Error ? err.message : String(err));
+            props.onError(errorText(err));
         }
         setBusy(false);
     };
@@ -236,7 +237,7 @@ function createEntriesState(props: VaultEntriesProps) {
             await run();
             setError(null);
         } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
+            setError(errorText(err));
         }
     };
     const revoke = (id: string, origin: string) => void guarded(() => revokeGrant(id, origin));

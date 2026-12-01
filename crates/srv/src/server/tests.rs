@@ -22,6 +22,7 @@ mod two_srv_computer_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;
+mod two_srv_watching_tests;
 mod two_srv_signed_open_tests;
 mod two_srv_tests;
 
@@ -50,6 +51,16 @@ pub(crate) fn token_on_block(state: &AppState, block_id: &str) -> String {
     let uid = format!("uid-{name}");
     let _ = backend_reactive::get_global_handler().register_agent_full(&name, block_id, None, 0, Some(&name), Some(&uid), "test.shell");
     token
+}
+
+/// Run a command through the reducer and write what it emitted to the store, as a handler does:
+/// how a test makes a workspace, a tab or a pane the way the app does. Returns the events.
+pub(crate) async fn dispatch_apply(state: &AppState, cmd: agentmux_common::ipc::Command) -> Vec<agentmux_common::ipc::Event> {
+    let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
+    for event in &events {
+        crate::persist_subscriber::apply_event_to_mstore(event, &state.mstore).unwrap();
+    }
+    events
 }
 
 pub(crate) fn test_state() -> AppState {
@@ -2202,13 +2213,6 @@ async fn layout_seeders_route_through_reducer_coherently() {
     let mstore = state.mstore.clone();
     let srv_state = state.srv_state.clone();
 
-    async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-        let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-        for ev in &events {
-            crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-        }
-        events
-    }
     let ws_evs = dispatch_apply(&state, Command::CreateWorkspace { name: "ws".into() }).await;
     let ws_id = ws_evs
         .iter()

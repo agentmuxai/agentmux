@@ -9,9 +9,9 @@ use cef::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use super::helpers::{html_escape, js_string_literal};
+use super::host_page::data_url;
 use super::recovery_pages::{
-    crash_loop_terminal_page, memory_paused_page, record_memory_pause, recovery_navigation_url,
+    crash_loop_terminal_page, crash_recovery_page, memory_paused_page, record_memory_pause, recovery_navigation_url,
 };
 use super::{AgentMuxHandler, CRASH_BUDGET, CRASH_BUDGET_WINDOW, MEMORY_PAUSE_WINDOW, RESUME_FLOOR_MB};
 
@@ -160,9 +160,7 @@ impl AgentMuxHandler {
                                     "renderer OOM under low system commit — paused (NOT counted against the crash budget)",
                                 );
                                 let html = memory_paused_page(reason, error_code, commit_free, &app_url);
-                                let b64 = cef::base64_encode(Some(html.as_bytes()));
-                                let b64_str = CefString::from(&b64).to_string();
-                                let data_uri = format!("data:text/html;base64,{}", b64_str);
+                                let data_uri = data_url(&html);
                                 let uri = CefString::from(data_uri.as_str());
                                 if let Some(frame) = owned.main_frame() {
                                     frame.load_url(Some(&uri));
@@ -223,9 +221,7 @@ impl AgentMuxHandler {
                     "crash budget exceeded — abandoning auto-recovery for this browser",
                 );
                 let html = crash_loop_terminal_page(reason, error_code, crashes_in_window);
-                let b64 = cef::base64_encode(Some(html.as_bytes()));
-                let b64_str = CefString::from(&b64).to_string();
-                let data_uri = format!("data:text/html;base64,{}", b64_str);
+                let data_uri = data_url(&html);
                 let uri = CefString::from(data_uri.as_str());
                 if let Some(b) = browser {
                     if let Some(frame) = b.main_frame() {
@@ -277,163 +273,14 @@ impl AgentMuxHandler {
             }
         };
 
-        let detail_block = if detail.is_empty() {
-            String::new()
-        } else {
-            format!("<p class=\"detail\"><code>{}</code></p>", html_escape(&detail))
-        };
-
-        // Build the recovery page. Plain HTML+CSS, no JS dependencies
-        // beyond a single click handler, so it renders even if the
-        // frontend bundle is dead. The Reload button navigates directly
-        // to the real app URL (NOT location.reload() — that would just
-        // re-render the same data: URL). CEF will spawn a fresh renderer
-        // subprocess for the navigation.
-        //
-        // The recovery page's URL carries no token: the host injects the
-        // credentials when the app page it navigates to starts loading.
-        let html = format!(
-            r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <title>AgentMux — Recovery</title>
-    <style>
-        :root {{
-            color-scheme: dark;
-        }}
-        body {{
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background: #1e1e2e;
-            color: #cdd6f4;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            margin: 0;
-            padding: 24px;
-            box-sizing: border-box;
-        }}
-        .recovery {{
-            text-align: center;
-            max-width: 540px;
-            padding: 36px;
-            background: #181825;
-            border: 1px solid #313244;
-            border-radius: 10px;
-            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-        }}
-        .icon {{
-            font-size: 36px;
-            line-height: 1;
-            margin-bottom: 12px;
-        }}
-        h1 {{
-            color: #f9e2af;
-            font-size: 22px;
-            margin: 0 0 6px 0;
-        }}
-        .reason {{
-            color: #a6adc8;
-            font-size: 14px;
-            margin: 0 0 20px 0;
-            font-style: italic;
-        }}
-        p {{
-            color: #bac2de;
-            line-height: 1.55;
-            margin: 0 0 12px 0;
-            font-size: 14px;
-        }}
-        .detail code {{
-            display: inline-block;
-            background: #313244;
-            color: #f38ba8;
-            padding: 6px 10px;
-            border-radius: 4px;
-            font-size: 12px;
-            font-family: ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
-            word-break: break-all;
-            text-align: left;
-            max-width: 100%;
-        }}
-        .actions {{
-            display: flex;
-            gap: 10px;
-            justify-content: center;
-            margin-top: 24px;
-            flex-wrap: wrap;
-        }}
-        button {{
-            padding: 10px 22px;
-            border: 1px solid #45475a;
-            border-radius: 6px;
-            background: #313244;
-            color: #cdd6f4;
-            cursor: pointer;
-            font-size: 13px;
-            font-family: inherit;
-            transition: background 0.1s, border-color 0.1s;
-        }}
-        button:hover {{
-            background: #45475a;
-            border-color: #585b70;
-        }}
-        button.primary {{
-            background: #89b4fa;
-            color: #1e1e2e;
-            border-color: #89b4fa;
-            font-weight: 600;
-        }}
-        button.primary:hover {{
-            background: #74a0f8;
-            border-color: #74a0f8;
-        }}
-        .footer {{
-            color: #6c7086;
-            font-size: 11px;
-            margin-top: 18px;
-            font-family: ui-monospace, monospace;
-        }}
-    </style>
-</head>
-<body>
-    <div class="recovery" role="alertdialog" aria-labelledby="title">
-        <div class="icon">⚠</div>
-        <h1 id="title">AgentMux hit a problem</h1>
-        <p class="reason">Reason: {reason_safe}</p>
-        {detail_block}
-        <p>Your open sessions are saved on disk. Reloading will bring you back where you left off.</p>
-        <div class="actions">
-            <button class="primary" id="reload-btn">Reload window</button>
-            <button onclick="window.close()">Quit</button>
-        </div>
-        <div class="footer">error_code={error_code}</div>
-    </div>
-    <script>
-        // The Reload button navigates to the live app URL (not
-        // location.reload, which would just re-render this data: page).
-        // The URL is injected by the host at HTML-build time.
-        document.getElementById('reload-btn').addEventListener('click', function() {{
-            location.href = {app_url_js};
-        }});
-    </script>
-</body>
-</html>"#,
-            reason_safe = html_escape(reason),
-            detail_block = detail_block,
-            error_code = error_code,
-            app_url_js = js_string_literal(&app_url),
-        );
+        let html = crash_recovery_page(reason, error_code, &detail, &app_url);
 
         // Load the recovery page in the main frame of the dead browser.
         // The renderer subprocess will be re-spawned by CEF when we
         // navigate, so the new page mounts in a fresh process.
         if let Some(b) = browser {
             if let Some(frame) = b.main_frame() {
-                let b64 = cef::base64_encode(Some(html.as_bytes()));
-                let b64_str = CefString::from(&b64).to_string();
-                let data_uri = format!("data:text/html;base64,{}", b64_str);
+                let data_uri = data_url(&html);
                 let uri = CefString::from(data_uri.as_str());
                 frame.load_url(Some(&uri));
             }

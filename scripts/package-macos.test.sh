@@ -37,10 +37,14 @@ else
     run_with() { # $1 = STRIP_MAPS value ("" = unset). Prints surviving map count.
         local app="$TMP/run-$RANDOM-$RANDOM/AgentMux.app"
         mkdir -p "$app/Contents/Resources/frontend/assets"
-        : > "$app/Contents/Resources/frontend/assets/index-abc.js"
-        : > "$app/Contents/Resources/frontend/assets/index-abc.js.map"
+        # A real pair, since the strip block packs the maps first and the pack checks each one.
+        printf '//# sourceMappingURL=index-abc.js.map\n' > "$app/Contents/Resources/frontend/assets/index-abc.js"
+        printf '{"version":3,"sources":["../src/a.ts"],"names":[],"mappings":"AAAA"}\n' > "$app/Contents/Resources/frontend/assets/index-abc.js.map"
         (
+            cd "$HERE/.." || exit 1
             APP="$app"
+            OUTDIR="$(dirname "$app")/out"
+            VERSION="0.0.0-test"
             if [ -n "$1" ]; then export STRIP_MAPS="$1"; else unset STRIP_MAPS; fi
             # shellcheck disable=SC1090
             . "$BLOCK"
@@ -84,6 +88,15 @@ else
     else
         bad "STRIP_MAPS=1 strips maps (release path)" "maps survived; release would grow ~28MB"
     fi
+
+    # ...but the maps are not lost: the release path packs them into the macOS maps archive first (as Windows does),
+    # and only that run does. The two runs before it, which keep their maps, make no archive.
+    archives="$(find "$TMP" -name 'AgentMux_0.0.0-test_macos-frontend-maps.tar.xz' | wc -l | tr -d ' ')"
+    if [ "$archives" = "1" ] && [ "$(find "$TMP" -name 'AgentMux_0.0.0-test_macos-frontend-maps.tar.xz' -exec tar -tJf {} \; | grep -c 'index-abc.js.map')" = "1" ]; then
+        ok "STRIP_MAPS=1 packs the maps into the macOS maps archive before stripping them"
+    else
+        bad "STRIP_MAPS=1 packs the maps into the macOS maps archive before stripping them" "archives found: $archives (want exactly 1, holding index-abc.js.map)"
+    fi
 fi
 
 # The macOS release task must opt in, or releases silently start shipping
@@ -95,6 +108,40 @@ if grep -q "STRIP_MAPS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash
     ok "package:release:macos sets STRIP_MAPS=1"
 else
     bad "package:release:macos sets STRIP_MAPS=1" "release DMGs would ship with source maps"
+fi
+
+# The release build job must strip too (its command line does not go through the Taskfile) and hand the maps archive to the
+# release as an artifact of its own, which scripts/release-collect-files.sh takes from nowhere else.
+WORKFLOW="$HERE/../.github/workflows/build-macos.yml"
+if grep -q "STRIP_MAPS=1 REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --unsigned-app" "$WORKFLOW" \
+    && grep -q "name: macos-frontend-maps" "$WORKFLOW"; then
+    ok "the release build job strips the maps and uploads macos-frontend-maps"
+else
+    bad "the release build job strips the maps and uploads macos-frontend-maps" "the DMG would ship ~53MB of source maps, or the maps would never reach the release"
+fi
+
+# The GL libs are the framework's own: no second copy next to the host exe or in a helper app (about 48 MB, never loaded),
+# and a lib that only dist/cef holds stops the build.
+if ! grep -qE 'cp "\$f" "\$APP/Contents/MacOS/"|cp "\$f" "\$ha/Contents/MacOS/"' "$SCRIPT" \
+    && grep -q 'is in dist/cef but not in the CEF framework' "$SCRIPT"; then
+    ok "the GL libs are not copied outside the CEF framework, and one that would be lost stops the build"
+else
+    bad "the GL libs are not copied outside the CEF framework" "a copy next to the host exe or in a helper app is back (about 48 MB), or the guard is gone"
+fi
+
+# One CEF helper app, the one browser_subprocess_path names; the four per-type copies (about 38 MB) were never started.
+if grep -q '^HELPER_NAMES=("AgentMux Helper")$' "$SCRIPT" && grep -q 'join("AgentMux Helper.app")' "$HERE/../crates/cef/src/lib.rs"; then
+    ok "the app holds one CEF helper app, and the host's browser_subprocess_path names it"
+else
+    bad "the app holds one CEF helper app" "the helper list changed, or the host no longer points CEF at AgentMux Helper.app"
+fi
+
+# The guard looks at the framework's public Libraries path, which a flat framework (cef-dll-sys cache, no Versions/) and a
+# versioned one (Libraries -> Versions/Current/Libraries) both have; Versions/A/Libraries would abort a flat one.
+if grep -q 'Chromium Embedded Framework.framework/Libraries/\$(basename' "$SCRIPT" && ! grep -q 'Versions/A/Libraries/\$(basename' "$SCRIPT"; then
+    ok "the GL-lib guard checks the framework's public Libraries path"
+else
+    bad "the GL-lib guard checks the framework's public Libraries path" "a flat framework would abort the build"
 fi
 
 # srv signs as the fixed identifier ai.agentmux.srv, whatever the version. srv is the only

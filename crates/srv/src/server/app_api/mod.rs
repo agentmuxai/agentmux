@@ -59,6 +59,7 @@ pub(crate) mod agent_rotate_token;
 pub(crate) mod agent_seats;
 pub(crate) mod agent_export;
 pub(crate) mod agent_handover;
+pub(crate) mod agent_move;
 pub(crate) mod agent_rename;
 pub(crate) mod agent_definition;
 pub(crate) mod agent_model;
@@ -97,6 +98,7 @@ pub(crate) mod agent_own_tab;
 #[path = "tests/agent_tab_default_tests.rs"]
 mod agent_tab_default_tests;
 mod pane_open_tab;
+mod open_updates;
 mod pane_open_steps;
 #[cfg(test)]
 #[path = "tests/pane_open_steps_tests.rs"]
@@ -685,6 +687,10 @@ mod pane_open_reducer_tests;
 #[cfg(test)]
 #[path = "tests/floater_open_tests.rs"]
 mod floater_open_tests;
+
+#[cfg(test)]
+#[path = "tests/open_updates_tests.rs"]
+mod open_updates_tests;
 
 #[cfg(test)]
 #[path = "tests/stop_agents_tests.rs"]

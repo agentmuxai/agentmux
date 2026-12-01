@@ -196,3 +196,9 @@ test("naming a trial runs only that trial, with the older defaults", async () =>
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).visibleSecs, 30);
   assert.equal(parseArgs(["--home", "h", "--visible-secs", "30", "--keys-per-sec", "50"]).keysPerSec, 50);
 });
+
+test("--reuse-panes is off unless named", async () => {
+  const { parseArgs } = await import("./typing-backlog-lab.mjs");
+  assert.equal(parseArgs(["--home", "h"]).reusePanes, false);
+  assert.equal(parseArgs(["--home", "h", "--reuse-panes"]).reusePanes, true);
+});

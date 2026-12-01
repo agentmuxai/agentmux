@@ -575,36 +575,10 @@ mod tests {
     // carries "codex".
     fn seed_drifted_template(state: &AppState, def_id: &str, bundle_id: &str) {
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: def_id.to_string(),
             slug: String::new(),
-            name: "Drifted Template".to_string(),
-            icon: String::new(),
-            provider: "codex".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
             memory_id: bundle_id.to_string(),
+            ..crate::backend::storage::agents::test_agent_def(def_id, "Drifted Template", "codex", "host", 0, "")
         };
         state.mstore.agent_def_insert(&mut def).unwrap();
     }
@@ -883,7 +857,6 @@ mod tests {
         fork_id: &str,
     ) -> Result<std::collections::HashMap<String, String>, crate::identity::resolver::SpawnGateError> {
         use crate::backend::obj::{Block, MetaMapType};
-        use crate::backend::storage::store::{AgentInstance, InstanceStatus};
         let block_id = format!("block-{fork_id}");
         let mut block = Block {
             oid: block_id.clone(),
@@ -902,23 +875,7 @@ mod tests {
         state.mstore.insert(&mut block).unwrap();
         state
             .mstore
-            .instance_create(&AgentInstance {
-                id: fork_id.to_string(),
-                definition_id: fork_id.to_string(),
-                parent_instance_id: String::new(),
-                block_id: block_id.clone(),
-                session_id: String::new(),
-                status: InstanceStatus::Running.as_str().to_string(),
-                github_context: String::new(),
-                started_at: 0,
-                ended_at: 0,
-                created_at: 0,
-                identity_id: String::new(),
-                memory_id: String::new(),
-                instance_name: String::new(),
-                working_directory: String::new(),
-                display_hidden: false,
-            })
+            .instance_create(&crate::backend::storage::agents::test_agent_instance(fork_id, fork_id, &block_id, 0))
             .unwrap();
         let mut env = std::collections::HashMap::new();
         crate::identity::resolver::inject_identity_env(

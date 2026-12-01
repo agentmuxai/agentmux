@@ -35,7 +35,7 @@ fn parse_factor(v: &Value) -> Result<f64> {
 }
 
 fn parse_width(v: &Value) -> Result<f64> {
-    let bad = || anyhow::anyhow!("width must be a number of CSS pixels, 320 to 3840");
+    let bad = || anyhow::anyhow!("layout_width must be a number of CSS pixels, 320 to 3840");
     match v {
         Value::Number(n) => n.as_f64().ok_or_else(bad),
         Value::String(s) => s.trim().parse::<f64>().map_err(|_| bad()),
@@ -48,8 +48,9 @@ fn ask_from(arguments: &Value) -> Result<Ask> {
     let flag = |k: &str| given(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let ask = Ask {
         factor: given("factor").map(parse_factor).transpose()?,
-        // `width: true` is a desktop viewport, 1280 CSS pixels wide.
-        width: match given("width") {
+        // `layout_width: true` is a desktop viewport, 1280 CSS pixels wide. `width` is what zoom read before the
+        // floating window's size took that name, and is still read when `layout_width` is not given.
+        width: match given("layout_width").or_else(|| given("width")) {
             Some(Value::Bool(true)) => Some(1280.0),
             Some(Value::Bool(false)) | None => None,
             Some(v) => Some(parse_width(v)?),
@@ -59,7 +60,7 @@ fn ask_from(arguments: &Value) -> Result<Ask> {
     };
     let asked = [ask.factor.is_some(), ask.width.is_some(), ask.fit, ask.reset].iter().filter(|a| **a).count();
     if asked != 1 {
-        anyhow::bail!("zoom takes exactly one of factor (0.25 to 2.0, or \"50%\"), width (a desktop viewport in CSS pixels, e.g. 1280), fit or reset");
+        anyhow::bail!("zoom takes exactly one of factor (0.25 to 2.0, or \"50%\"), layout_width (a desktop viewport in CSS pixels, e.g. 1280), fit or reset");
     }
     Ok(ask)
 }
@@ -129,8 +130,11 @@ mod tests {
     fn exactly_one_thing_is_asked_for() {
         let ask = ask_from(&json!({ "action": "zoom", "factor": "50%" })).unwrap();
         assert_eq!(ask, Ask { factor: Some(0.5), width: None, fit: false, reset: false });
-        assert_eq!(ask_from(&json!({ "width": 1280 })).unwrap().width, Some(1280.0));
-        assert_eq!(ask_from(&json!({ "width": true })).unwrap().width, Some(1280.0));
+        assert_eq!(ask_from(&json!({ "layout_width": 1280 })).unwrap().width, Some(1280.0));
+        assert_eq!(ask_from(&json!({ "layout_width": true })).unwrap().width, Some(1280.0));
+        // The old spelling still works, and the new one wins when both are given.
+        assert_eq!(ask_from(&json!({ "width": 1024 })).unwrap().width, Some(1024.0));
+        assert_eq!(ask_from(&json!({ "width": 1024, "layout_width": 800 })).unwrap().width, Some(800.0));
         assert!(ask_from(&json!({ "fit": true })).unwrap().fit);
         assert!(ask_from(&json!({ "reset": true })).unwrap().reset);
         assert!(ask_from(&json!({})).is_err(), "nothing asked");

@@ -13,36 +13,10 @@ fn choices() {
 fn definition(kind: &str, name: &str, working_directory: &str, volumes: &str) -> AgentDefinition {
     let id = format!("{name}-{}", uuid::Uuid::new_v4().simple());
     AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id,
         slug: String::new(),
-        name: name.to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
         working_directory: working_directory.to_string(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 1_700_000_000_000,
-        agent_type: kind.to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 1_700_000_000_000,
-        user_hidden: 0,
-        container_image: String::new(),
         container_volumes: volumes.to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def(&id, name, "claude", kind, 1_700_000_000_000, "")
     }
 }
 

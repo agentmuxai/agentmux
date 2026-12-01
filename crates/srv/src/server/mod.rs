@@ -230,6 +230,7 @@ pub(crate) mod vault_import_batch;
 pub(crate) mod vault_inspect;
 pub(crate) mod vault_prompt_share;
 pub(crate) mod vault_rotate;
+mod vault_routes;
 pub(crate) mod vault_source;
 pub(crate) mod browser_capture;
 pub(crate) mod browser_capture_card;
@@ -341,6 +342,7 @@ use agentmux_common::api_types::{
 // ---- AppState ----
 
 mod state;
+mod route_table;
 mod routes;
 mod http_health;
 mod old_versions_handlers;

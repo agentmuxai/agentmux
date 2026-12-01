@@ -12,7 +12,7 @@
 use super::super::*;
 use crate::backend::obj::MetaMapType;
 use crate::backend::storage::store::{
-    AgentDefinition, AgentInstance, IdentityAccount, InstanceStatus, SecretRef,
+    AgentDefinition, AgentInstance, IdentityAccount, SecretRef,
 };
 
 fn make_store() -> Arc<Store> {
@@ -60,36 +60,9 @@ fn wire_ungated_agent(store: &Store, block_id: &str) {
     store.insert(&mut block).unwrap();
 
     let mut def = AgentDefinition {
-        seat: None,
-        conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-        id: "def-1".to_string(),
         slug: String::new(),
-        name: "T".to_string(),
         icon: "\u{2726}".to_string(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: String::new(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
+        ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
     };
     store.agent_def_insert(&mut def).unwrap();
 
@@ -111,21 +84,8 @@ fn wire_ungated_agent(store: &Store, block_id: &str) {
     store.agent_identity_link("def-1", "acct-bad", "claude").unwrap();
 
     let inst = AgentInstance {
-        id: format!("inst-{block_id}"),
-        definition_id: "def-1".to_string(),
-        parent_instance_id: String::new(),
-        block_id: block_id.to_string(),
-        session_id: String::new(),
-        status: InstanceStatus::Running.as_str().to_string(),
-        github_context: String::new(),
-        started_at: 0,
-        ended_at: 0,
-        created_at: 0,
         identity_id: "id-1".to_string(),
-        memory_id: String::new(),
-        instance_name: String::new(),
-        working_directory: String::new(),
-        display_hidden: false,
+        ..crate::backend::storage::agents::test_agent_instance(&format!("inst-{block_id}"), "def-1", block_id, 0)
     };
     store.instance_create(&inst).unwrap();
 }

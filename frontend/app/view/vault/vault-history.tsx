@@ -15,6 +15,7 @@ import { t } from "@/app/i18n/i18n";
 import type { AgentChange } from "@/types/rpc/AgentChange";
 import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import type { VaultChain } from "@/types/rpc/VaultChain";
+import { errorText } from "./vault-action";
 import { formatWhen } from "./vault-format";
 import { loadChain, loadEntryChanges, loadHistory, undoChange } from "./vault-store";
 
@@ -104,7 +105,7 @@ export function VaultHistoryDialog(props: { entryId: string; label: string; onCl
         setUndoError(null);
         undoChange(seq)
             .then(() => Promise.all([refetch(), refetchChanges()]))
-            .catch((e) => setUndoError(e instanceof Error ? e.message : String(e)))
+            .catch((e) => setUndoError(errorText(e)))
             .finally(() => setBusy(false));
     };
     const [filter, setFilter] = createSignal<Filter>("all");

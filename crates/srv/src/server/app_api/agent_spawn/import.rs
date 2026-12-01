@@ -24,6 +24,8 @@ use crate::backend::agent_archive::manifest::Manifest;
 use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
 
+pub(crate) mod moved;
+
 /// The audit entry's action.
 const AUDIT_ACTION: &str = "agent.import";
 /// The names of the notes the agent is given, in its Personal Memory.

@@ -1972,6 +1972,14 @@
             "method": "ViewerRevokeCommand"
         },
         {
+            "command": "viewer.stop-watching",
+            "method": "ViewerStopWatchingCommand"
+        },
+        {
+            "command": "viewer.watching",
+            "method": "ViewerWatchingCommand"
+        },
+        {
             "command": "watcheditorfile",
             "method": "WatchEditorFileCommand"
         },

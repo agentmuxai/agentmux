@@ -13,12 +13,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::act::{fail, unauthorized};
+use super::act::fail;
 use super::types::ApiResponse;
 use crate::state::AppState;
 
@@ -48,12 +48,8 @@ pub struct FileInputsReq {
 /// inputs (every frame), and how many frames could not be read.
 pub async fn file_inputs_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<FileInputsReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "file_inputs").await {
         Ok(c) => c,
         Err(e) => return fail(e),
@@ -61,7 +57,6 @@ pub async fn file_inputs_route(
     let (frames, _) = super::frames::current_frames(&mut cdp).await;
     // No frame listed at all is a read that failed, not a page with no files: say so, so it is not taken for "none".
     if let Err(e) = frames_listed(frames.len()) {
-        let _ = cdp.close().await;
         return fail(e);
     }
     let mut names: Vec<String> = Vec::new();
@@ -81,7 +76,6 @@ pub async fn file_inputs_route(
             _ => unreadable += 1,
         }
     }
-    let _ = cdp.close().await;
     (StatusCode::OK, Json(ApiResponse::ok(json!({ "names": names, "unreadable": unreadable }))))
 }
 

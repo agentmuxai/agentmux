@@ -306,36 +306,9 @@
         let store = make_store();
 
         let mut a1 = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "id-a".to_string(),
             slug: String::new(),
-            name: "Agent X".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("id-a", "Agent X", "claude", "host", 0, "")
         };
         store.agent_def_insert(&mut a1).unwrap();
         // "Agent X" → "agent-x"
@@ -377,36 +350,9 @@
         let store = make_store();
 
         let mut a1 = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "id-a".to_string(),
             slug: "explicit".to_string(),
-            name: "First".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("id-a", "First", "claude", "host", 0, "")
         };
         store.agent_def_insert(&mut a1).unwrap();
         assert_eq!(a1.slug, "explicit");
@@ -443,36 +389,9 @@
 
     fn sample_agent(id: &str, slug: &str) -> AgentDefinition {
         AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
             slug: slug.to_string(),
-            name: id.to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: "".to_string(),
-            working_directory: "".to_string(),
-            shell: "".to_string(),
-            provider_flags: "".to_string(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "host".to_string(),
-            environment: "".to_string(),
-            agent_bus_id: "".to_string(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 0, "")
         }
     }
 
@@ -583,23 +502,7 @@
         let mut agent = sample_agent("def1", "agent-x");
         store.agent_def_insert(&mut agent).unwrap();
 
-        let inst = AgentInstance {
-            id: "inst1".to_string(),
-            definition_id: "def1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-abc".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("inst1", "def1", "block-abc", 1000);
         // `def1` is a user agent, so the launch folds into ITS row and that
         // row's id is the agent id — `instance_create` returns it.
         let created = store.instance_create(&inst).unwrap();
@@ -643,23 +546,7 @@
 
         // A launch folds into the same row (`instance_create` upserts); the
         // remembered runtime must not be wiped by it.
-        let inst = AgentInstance {
-            id: "x".to_string(),
-            definition_id: "rt1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-1".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("x", "rt1", "block-1", 1000);
         store.instance_create(&inst).unwrap();
         assert_eq!(store.agent_last_runtime_get("rt1").unwrap(), json);
 
@@ -719,21 +606,9 @@
         let mut agent = sample_agent("defp", "agent-p");
         store.agent_def_insert(&mut agent).unwrap();
         let inst = AgentInstance {
-            id: "instp".to_string(),
-            definition_id: "defp".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-1".to_string(),
             session_id: "sess-1".to_string(),
-            status: InstanceStatus::Running.as_str().to_string(),
             github_context: "ctx-1".to_string(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("instp", "defp", "block-1", 1000)
         };
         store.instance_create(&inst).unwrap();
 
@@ -794,23 +669,7 @@
         let store = v6_test_store();
         let mut agent = sample_agent("defq", "agent-q");
         store.agent_def_insert(&mut agent).unwrap();
-        let inst = AgentInstance {
-            id: "instq".to_string(),
-            definition_id: "defq".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-q".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 1000,
-            ended_at: 0,
-            created_at: 1000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("instq", "defq", "block-q", 1000);
         store.instance_create(&inst).unwrap();
 
         let found = store.instance_get_by_block_id("block-q").unwrap().expect("row");
@@ -841,23 +700,7 @@
         store.agent_def_insert(&mut b).unwrap();
         store.agent_def_insert(&mut c).unwrap();
 
-        let mk = |id: &str, def: &str, started: i64| AgentInstance {
-            id: id.to_string(),
-            definition_id: def.to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: started,
-            ended_at: 0,
-            created_at: started,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let mk = |id: &str, def: &str, started: i64| crate::backend::storage::agents::test_agent_instance(id, def, "", started);
         // Launch def-a, then def-b later. def-c is never launched.
         store.instance_create(&mk("i-a", "def-a", 500)).unwrap();
         store.instance_create(&mk("i-b", "def-b", 600)).unwrap();
@@ -878,23 +721,7 @@
         let store = v6_test_store();
         let mut agent = sample_agent("def1", "agent-x");
         store.agent_def_insert(&mut agent).unwrap();
-        let inst = AgentInstance {
-            id: "inst1".to_string(),
-            definition_id: "def1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst = crate::backend::storage::agents::test_agent_instance("inst1", "def1", "", 0);
         store.instance_create(&inst).unwrap();
 
         store.agent_def_delete("def1").unwrap();
@@ -1352,21 +1179,10 @@
         // relative-path resolver picks it up.
         let wd = agents_root.join(format!("{name}-fixture")).to_string_lossy().to_string();
         AgentInstance {
-            id: id.to_string(),
-            definition_id: "def-mirror".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1_000,
-            ended_at: 0,
             created_at: 900,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: name.to_string(),
             working_directory: wd,
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(id, "def-mirror", "", 1_000)
         }
     }
 
@@ -3556,36 +3372,12 @@
     fn dual_write_agent_def_insert_seeded_creates_template_row() {
         let store = make_store();
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-dw-seeded".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
             description: "desc".to_string(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-dw-seeded", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
         // db_agents row exists, projected as template.
@@ -3600,36 +3392,11 @@
         let store = make_store();
         // Seed the template first so the FK exists in the old table.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-parent".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-parent", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         // User-cloned def has is_seeded=0 + parent_id pointing at template.
@@ -3650,36 +3417,11 @@
     fn dual_write_agent_def_update_refreshes_name_in_db_agents() {
         let store = make_store();
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-update".to_string(),
             slug: String::new(),
-            name: "Old Name".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-update", "Old Name", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
         def.name = "New Name".to_string();
@@ -3701,36 +3443,12 @@
     fn dual_write_agent_def_update_persists_branch_label_change() {
         let store = make_store();
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "fork-rename-test".to_string(),
             slug: String::new(),
-            name: "Fork Name".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
             parent_id: "some-parent".to_string(),
             branch_label: "Old Branch".to_string(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("fork-rename-test", "Fork Name", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
         def.branch_label = "New Branch".to_string();
@@ -3749,36 +3467,11 @@
     fn dual_write_agent_def_delete_removes_db_agents_row() {
         let store = make_store();
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-del".to_string(),
             slug: String::new(),
-            name: "Goner".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-del", "Goner", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
         assert_eq!(count_agents(&store, "id = 'tpl-del'"), 1);
@@ -3791,36 +3484,10 @@
     fn agent_def_delete_purges_dependent_tables_not_just_the_agent_row() {
         let store = make_store();
         let mut def = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "dep-del".to_string(),
             slug: String::new(),
-            name: "Goner".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("dep-del", "Goner", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -4525,55 +4192,22 @@
         let store = make_store();
         // Seed template.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-for-inst".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
             description: "desc".to_string(),
             working_directory: "/wd/tpl-cfg".to_string(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-for-inst", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
 
         let inst = AgentInstance {
-            id: "inst-dw".to_string(),
-            definition_id: "tpl-for-inst".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "blk-head".to_string(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
             identity_id: "id-1".to_string(),
             memory_id: "mem-1".to_string(),
             instance_name: "Maks".to_string(),
             working_directory: "/wd/maks".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-dw", "tpl-for-inst", "blk-head", 2000)
         };
         store.instance_create(&inst).unwrap();
         // Projected row: id == inst.id, is_template = 0, parent = tpl id,
@@ -4632,36 +4266,10 @@
     fn instance_lifecycle_keeps_launch_state_current_on_the_agent_row() {
         let store = make_store();
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-ls".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-ls", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         let launch_state = |id: &str| {
@@ -4676,21 +4284,8 @@
 
         // Create: a template launch is its own row, launch state copied.
         let head = AgentInstance {
-            id: "inst-ls".to_string(),
-            definition_id: "tpl-ls".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "blk-1".to_string(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "Maks".to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-ls", "tpl-ls", "blk-1", 2000)
         };
         store.instance_create(&head).unwrap();
         assert_eq!(launch_state("inst-ls"), (String::new(), "running".into(), 2000, 0, "blk-1".into()));
@@ -4768,36 +4363,12 @@
         let store = make_store();
         // Seed a template.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-folded".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
             description: "desc".to_string(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-folded", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
 
@@ -4823,21 +4394,12 @@
         // user-clone-1 row — NOT create a separate inst-fold-1 row
         // with parent_template_id pointing at a non-template row.
         let inst = AgentInstance {
-            id: "inst-fold-1".to_string(),
-            definition_id: "user-clone-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "blk-fold".to_string(),
-            session_id: String::new(),
-            status: "running".to_string(),
             github_context: "gh-ctx-A".to_string(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
             identity_id: "id-folded".to_string(),
             memory_id: "mem-folded".to_string(),
             instance_name: "Maks v2".to_string(),
             working_directory: "/wd/folded".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-fold-1", "user-clone-1", "blk-fold", 2000)
         };
         store.instance_create(&inst).unwrap();
 
@@ -4867,54 +4429,17 @@
     fn dual_write_instance_set_hidden_flips_user_hidden_bit() {
         let store = make_store();
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-hide".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-hide", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         let inst = AgentInstance {
-            id: "inst-hide".to_string(),
-            definition_id: "tpl-hide".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "H".to_string(),
             working_directory: "/wd/h".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-hide", "tpl-hide", "", 2000)
         };
         store.instance_create(&inst).unwrap();
         assert_eq!(read_agent_int(&store, "inst-hide", "user_hidden"), Some(0));
@@ -4928,54 +4453,17 @@
     fn dual_write_instance_delete_drops_db_agents_row() {
         let store = make_store();
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-instdel".to_string(),
             slug: String::new(),
-            name: "Coder".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-instdel", "Coder", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         let inst = AgentInstance {
-            id: "inst-del".to_string(),
-            definition_id: "tpl-instdel".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "D".to_string(),
             working_directory: "/wd/d".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-del", "tpl-instdel", "", 2000)
         };
         store.instance_create(&inst).unwrap();
         assert_eq!(count_agents(&store, "id = 'inst-del'"), 1);
@@ -4987,36 +4475,11 @@
     fn dual_write_instance_repoint_updates_parent_template_id() {
         let store = make_store();
         let mut tpl_a = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-A".to_string(),
             slug: String::new(),
-            name: "A".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-A", "A", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl_a).unwrap();
         let mut tpl_b = tpl_a.clone();
@@ -5025,21 +4488,9 @@
         store.agent_def_insert(&mut tpl_b).unwrap();
 
         let inst = AgentInstance {
-            id: "inst-rp".to_string(),
-            definition_id: "tpl-A".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "R".to_string(),
             working_directory: "/wd/r".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-rp", "tpl-A", "", 2000)
         };
         store.instance_create(&inst).unwrap();
         assert_eq!(
@@ -5058,36 +4509,11 @@
         let store = make_store();
         for id in &["s1", "s2", "s3"] {
             let mut d = AgentDefinition {
-                seat: None,
-                conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-                id: id.to_string(),
                 slug: String::new(),
-                name: id.to_string(),
                 icon: "✦".to_string(),
-                provider: "claude".to_string(),
-                description: String::new(),
-                working_directory: String::new(),
                 shell: "bash".to_string(),
-                provider_flags: String::new(),
-                auto_start: 0,
-                restart_on_crash: 0,
-                idle_timeout_minutes: 0,
-                created_at: 1000,
-                agent_type: "standalone".to_string(),
-                environment: String::new(),
-                agent_bus_id: String::new(),
                 is_seeded: 1,
-                accounts: String::new(),
-                parent_id: String::new(),
-                branch_label: String::new(),
-                updated_at: 1000,
-                user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+                ..crate::backend::storage::agents::test_agent_def(id, id, "claude", "standalone", 1000, "")
             };
             store.agent_def_insert(&mut d).unwrap();
         }
@@ -5104,36 +4530,11 @@
         let store = make_store();
         // Seeded template.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-keep-check".to_string(),
             slug: String::new(),
-            name: "TplCheck".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-keep-check", "TplCheck", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         // User-clone DEF of that template (Phase 1 created this).
@@ -5149,23 +4550,7 @@
         };
         store.agent_def_insert(&mut clone).unwrap();
         // Instance ON the seeded template (cascaded instance projection).
-        let inst_on_tpl = AgentInstance {
-            id: "inst-on-tpl-keep".to_string(),
-            definition_id: "tpl-keep-check".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
-            identity_id: String::new(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
-        };
+        let inst_on_tpl = crate::backend::storage::agents::test_agent_instance("inst-on-tpl-keep", "tpl-keep-check", "", 2000);
         store.instance_create(&inst_on_tpl).unwrap();
         // Reseeding replaces TEMPLATES only. Consolidation Phase 3b: an
         // agent launched from a template is the user's agent, with its own
@@ -5186,36 +4571,11 @@
         let store = make_store();
         // Template, user-clone def of it, instance on the user-clone.
         let mut tpl = AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "tpl-rt".to_string(),
             slug: String::new(),
-            name: "Tpl".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
             shell: "bash".to_string(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1000,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
             is_seeded: 1,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1000,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("tpl-rt", "Tpl", "claude", "standalone", 1000, "")
         };
         store.agent_def_insert(&mut tpl).unwrap();
         let mut clone = AgentDefinition {
@@ -5230,21 +4590,12 @@
         };
         store.agent_def_insert(&mut clone).unwrap();
         let inst = AgentInstance {
-            id: "inst-rt".to_string(),
-            definition_id: "user-rt".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
             github_context: "gh-initial".to_string(),
-            started_at: 2000,
-            ended_at: 0,
-            created_at: 2000,
             identity_id: "id-init".to_string(),
             memory_id: "mem-init".to_string(),
             instance_name: "Maks v1".to_string(),
             working_directory: "/wd".to_string(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("inst-rt", "user-rt", "", 2000)
         };
         store.instance_create(&inst).unwrap();
         // Sanity: no inst-rt row (folded).

@@ -28,23 +28,9 @@
 use agentmux_common::ipc::{Command, Event};
 
 use crate::backend::obj::{Block, Tab, Workspace};
-use crate::persist_subscriber::apply_event_to_mstore;
 use crate::sagas;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use crate::server::AppState;
-
-/// Boilerplate: dispatch a command through the reducer + apply
-/// emitted events to mstore, returning the events. Mirrors what RPC
-/// handlers do during normal operation; the seeding helpers below
-/// chain these to bootstrap a workspace + tabs + blocks before the
-/// saga-under-test runs.
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = crate::server::service::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
 
 /// Seed a workspace + N named tabs. Returns `(workspace_id, tab_ids)`.
 async fn seed_workspace_with_tabs(state: &AppState, n: usize) -> (String, Vec<String>) {

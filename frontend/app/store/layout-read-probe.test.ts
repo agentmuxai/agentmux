@@ -10,6 +10,7 @@ import {
     MAX_PLACES,
     READ_MIN_MS,
     REPEAT_MS,
+    watchInputEvents,
     wrapLayoutReads,
 } from "./layout-read-probe";
 
@@ -245,5 +246,62 @@ describe("wrapLayoutReads", () => {
         expect(el.getBoundingClientRect()).toEqual({ width: 10 });
         expect(lines).toEqual([]);
         expect(Object.getOwnPropertyDescriptor(FakeElement.prototype, "clientWidth")?.get?.name).toBe("get clientWidth");
+    });
+});
+
+describe("input events", () => {
+    function fakeWindow() {
+        const listeners: { type: string; fn: (e: Event) => void; capture: boolean }[] = [];
+        const timers: (() => void)[] = [];
+        return {
+            listeners,
+            timers,
+            win: {
+                addEventListener: (type: string, fn: (e: Event) => void, capture?: boolean | AddEventListenerOptions) =>
+                    listeners.push({ type, fn, capture: capture === true }),
+                removeEventListener: (type: string, fn: (e: Event) => void) => {
+                    const i = listeners.findIndex((l) => l.type === type && l.fn === fn);
+                    if (i >= 0) listeners.splice(i, 1);
+                },
+                setTimeout: (fn: () => void) => timers.push(fn),
+                clearTimeout: () => {},
+            } as unknown as Pick<Window, "addEventListener" | "removeEventListener" | "setTimeout" | "clearTimeout">,
+            fire: (type: string, phase: "capture" | "bubble") => {
+                for (const l of listeners) if (l.type === type && l.capture === (phase === "capture")) l.fn({ type } as Event);
+            },
+        };
+    }
+
+    it("names a slow read inside a keydown handler, and stops naming once the event has bubbled", () => {
+        const { probe, lines } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("keydown", "capture");
+        probe.read("getBoundingClientRect", 5);
+        w.fire("keydown", "bubble");
+        probe.read("getBoundingClientRect", 5);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("[perf] layout-read kind=input:keydown api=getBoundingClientRect ");
+    });
+
+    it("a handler that stopped the event is covered by the end-of-task timer", () => {
+        const { probe } = setup();
+        const w = fakeWindow();
+        watchInputEvents(probe, w.win);
+        w.fire("focusin", "capture");
+        expect(probe.active()).toBe(true);
+        w.timers.forEach((f) => f());
+        expect(probe.active()).toBe(false);
+    });
+
+    it("does nothing while the probe is off, and stopping removes the listeners", () => {
+        const { probe } = setup();
+        probe.setEnabled(false);
+        const w = fakeWindow();
+        const stop = watchInputEvents(probe, w.win);
+        w.fire("keyup", "capture");
+        expect(probe.active()).toBe(false);
+        stop();
+        expect(w.listeners).toHaveLength(0);
     });
 });

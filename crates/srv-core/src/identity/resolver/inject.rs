@@ -577,7 +577,7 @@ mod tests {
     use super::*;
     use super::super::oauth_probe::oauth_status;
     use crate::backend::storage::store::{
-        AgentInstance, IdentityAccount, InstanceStatus, Bundle, SecretRef,
+        AgentInstance, IdentityAccount, Bundle, SecretRef,
     };
 
     fn make_store() -> Arc<Store> {
@@ -762,21 +762,8 @@ mod tests {
 
     fn make_instance(block_id: &str, identity_id: &str) -> AgentInstance {
         AgentInstance {
-            id: format!("inst-{block_id}"),
-            definition_id: "def-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: block_id.to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: identity_id.to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance(&format!("inst-{block_id}"), "def-1", block_id, 0)
         }
     }
 
@@ -786,36 +773,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -866,36 +826,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -949,36 +882,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -1049,36 +955,9 @@ mod tests {
         let identity_store = Arc::new(Store::open_identity_store(identity_store_tmp.path()).unwrap());
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         mstore.agent_def_insert(&mut def).unwrap();
 
@@ -1138,36 +1017,9 @@ mod tests {
         // `make_instance` below hardcodes `definition_id: "def-1"` — match it
         // rather than parameterizing a helper shared with other tests.
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         mstore.agent_def_insert(&mut def).unwrap();
 
@@ -1246,36 +1098,9 @@ mod tests {
 
         let store = make_store();
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -1317,36 +1142,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -1395,36 +1193,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -1462,36 +1233,10 @@ mod tests {
     /// (claude). `use_ambient_login` is settable only to prove it is inert.
     fn gate_def(use_ambient_login: i64) -> crate::backend::storage::store::AgentDefinition {
         crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
             use_ambient_login,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         }
     }
 
@@ -1669,21 +1414,8 @@ mod tests {
         // creates a NEW row keyed by the launch id, not the template's —
         // exactly the shape that used to be invisible to `agent_def_get`.
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "launch-ambient".to_string(),
-            definition_id: "tpl-ambient".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-ambient".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-ambient".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-ambient", "tpl-ambient", "block-gate-ambient", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "launch-ambient", "sanity: a template launch creates its own row");
@@ -1728,21 +1460,8 @@ mod tests {
         store.agent_identity_link("tpl-bound", "acct-tpl", "claude").unwrap();
 
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "launch-bound".to_string(),
-            definition_id: "tpl-bound".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-bound".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-tpl-bound".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-bound", "tpl-bound", "block-gate-bound", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "launch-bound", "sanity: a template launch creates its own row");
@@ -1803,21 +1522,8 @@ mod tests {
         store.agent_def_insert(&mut fork).unwrap();
 
         let inst = crate::backend::storage::store::AgentInstance {
-            id: "agent-fork".to_string(),
-            definition_id: "agent-fork".to_string(),
-            parent_instance_id: String::new(),
-            block_id: "block-gate-fork".to_string(),
-            session_id: String::new(),
-            status: InstanceStatus::Running.as_str().to_string(),
-            github_context: String::new(),
-            started_at: 0,
-            ended_at: 0,
-            created_at: 0,
             identity_id: "id-fork".to_string(),
-            memory_id: String::new(),
-            instance_name: String::new(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("agent-fork", "agent-fork", "block-gate-fork", 0)
         };
         let canonical = store.instance_create(&inst).unwrap();
         assert_eq!(canonical.id, "agent-fork", "sanity: a fork of a non-template agent folds into its own row");
@@ -2345,36 +2051,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "codex".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "codex", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -2494,36 +2173,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "codex".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "codex", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -2573,36 +2225,9 @@ mod tests {
         let store = make_store();
 
         let mut def = crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: "def-1".to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def("def-1", "T", "claude", "", 0, "")
         };
         store.agent_def_insert(&mut def).unwrap();
 
@@ -2767,36 +2392,9 @@ mod tests {
 
     fn make_agent_def_with_provider(id: &str, provider: &str) -> crate::backend::storage::store::AgentDefinition {
         crate::backend::storage::store::AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
             slug: String::new(),
-            name: "T".to_string(),
             icon: "✦".to_string(),
-            provider: provider.to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: String::new(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, "T", provider, "", 0, "")
         }
     }
 

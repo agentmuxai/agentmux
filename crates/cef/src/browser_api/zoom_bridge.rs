@@ -9,17 +9,15 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::HeaderMap;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::routes::authorized_pub as authorized;
-use super::shortcuts::{eval, js_str, open_app_window, reply, unauthorized, Reply};
+use super::shortcuts::{eval, js_str, open_app_window, reply, Reply};
 use crate::state::AppState;
 
 /// What the page's zoom API does; anything else is refused before a page is touched.
-const OPS: &[&str] = &["get", "set", "reset", "undo", "check", "fit"];
+const OPS: &[&str] = &["get", "set", "reset", "undo", "check", "fit", "prompt"];
 
 #[derive(Deserialize)]
 pub struct ZoomOpReq {
@@ -42,21 +40,14 @@ fn call_expr(op: &str, args: &Value) -> Result<String, String> {
 }
 
 /// `POST /agentmux/browser/zoom_op`
-pub async fn zoom_op(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ZoomOpReq>) -> Reply {
-    if !authorized(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn zoom_op(State(state): State<Arc<AppState>>, Json(req): Json<ZoomOpReq>) -> Reply {
     let expr = match call_expr(&req.op, &req.args) {
         Ok(e) => e,
         Err(e) => return reply(Err(e)),
     };
     reply(match open_app_window(&state, &req.block_id).await {
         Err(e) => Err(e),
-        Ok(mut cdp) => {
-            let r = eval(&mut cdp, &expr).await;
-            let _ = cdp.close().await;
-            r
-        }
+        Ok(mut cdp) => eval(&mut cdp, &expr).await,
     })
 }
 
@@ -71,7 +62,7 @@ mod tests {
             assert!(call_expr(op, &json!({})).is_ok());
         }
         // The two the Zoom tool sends for fit and check must be let through, or every such call fails in the window.
-        for op in ["fit", "check"] {
+        for op in ["fit", "check", "prompt"] {
             assert!(call_expr(op, &json!({})).is_ok(), "{op}");
         }
         assert!(call_expr("constructor", &json!({})).is_err());

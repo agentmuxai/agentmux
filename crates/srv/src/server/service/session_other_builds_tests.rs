@@ -8,7 +8,7 @@ use super::*;
 use crate::backend::service::WebCallType;
 use crate::server::service::session_restore::{restore_last_session, save_last_session_snapshot, snapshot_workspace};
 use crate::server::service::window::handle_window_service;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 
 /// A build `channel`/`version` under `root` whose database holds `record` as
 /// its session record (none for `None`), made with the real store schema.
@@ -47,14 +47,6 @@ fn work_record(saved_at_ms: Option<i64>) -> Value {
         r["saved_at_ms"] = json!(at);
     }
     r
-}
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
 }
 
 fn roots(root: &Path, own: Option<&Path>) -> ScanRoots {

@@ -5,6 +5,7 @@ import { getApi } from "@/store/global";
 import { isWindows } from "@/util/platformutil";
 import { fireAndForget } from "@/util/util";
 import { createFloaterFade, createHeaderFlash, createHeldTarget } from "./redock-ghost-state";
+import { containerRectOf } from "@/layout/lib/containerRect";
 
 /** DropDirection.Center: the floater joins the hovered pane's tabs (types.ts; the host's `dir` 8). */
 const CENTER = 8;
@@ -92,7 +93,7 @@ export function installFloatingRedockHoverListener(): void {
                 return;
             }
             const client = { x: cursorX / invScale - window.screenX, y: cursorY / invScale - window.screenY };
-            const box = container.getBoundingClientRect();
+            const box = containerRectOf(model, container);
             const offset = { x: client.x - box.x, y: client.y - box.y };
             // Outside the layout (the tab bar, a margin): nothing is dropped there.
             if (offset.x < 0 || offset.y < 0 || offset.x > box.width || offset.y > box.height) {

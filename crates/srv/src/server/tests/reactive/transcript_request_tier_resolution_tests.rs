@@ -14,36 +14,9 @@ fn insert_agent_def(state: &AppState, slug: &str, conversation_visibility: &str)
 
 fn insert_named_agent_def(state: &AppState, slug: &str, name: &str, conversation_visibility: &str) {
     let mut def = AgentDefinition {
-        id: uuid::Uuid::new_v4().to_string(),
         slug: slug.to_string(),
-        name: name.to_string(),
-        icon: String::new(),
-        provider: "claude".to_string(),
-        description: String::new(),
-        working_directory: String::new(),
-        shell: String::new(),
-        provider_flags: String::new(),
-        auto_start: 0,
-        restart_on_crash: 0,
-        idle_timeout_minutes: 0,
-        created_at: 0,
-        agent_type: "standalone".to_string(),
-        environment: String::new(),
-        agent_bus_id: String::new(),
-        is_seeded: 0,
-        accounts: String::new(),
-        parent_id: String::new(),
-        branch_label: String::new(),
-        updated_at: 0,
-        user_hidden: 0,
-        container_image: String::new(),
-        container_volumes: "[]".to_string(),
-        container_name: String::new(),
-        use_ambient_login: 0,
-        model_vendor_base_url: String::new(),
-        memory_id: String::new(),
-        seat: None,
         conversation_visibility: conversation_visibility.to_string(),
+        ..crate::backend::storage::agents::test_agent_def(&(uuid::Uuid::new_v4().to_string()), name, "claude", "standalone", 0, "")
     };
     state.mstore.agent_def_insert(&mut def).unwrap();
 }
@@ -187,36 +160,9 @@ async fn matches_on_slug_not_display_name() {
     let state_clone = &state;
     {
         let mut def = AgentDefinition {
-            id: uuid::Uuid::new_v4().to_string(),
             slug: "agent1".to_string(),
-            name: "Totally Different Display Name".to_string(),
-            icon: String::new(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 0,
-            agent_type: "standalone".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 0,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
-            seat: None,
             conversation_visibility: "ask".to_string(),
+            ..crate::backend::storage::agents::test_agent_def(&(uuid::Uuid::new_v4().to_string()), "Totally Different Display Name", "claude", "standalone", 0, "")
         };
         state_clone.mstore.agent_def_insert(&mut def).unwrap();
     }

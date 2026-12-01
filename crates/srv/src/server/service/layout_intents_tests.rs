@@ -10,16 +10,8 @@ use agentmux_common::{FlexDirection, LayoutIntent, LayoutNode, LayoutNodeData, L
 use crate::backend::obj::{LayoutState, Tab};
 use crate::backend::rpc_types::CommandLayoutIntentData;
 use crate::server::app_api::layout_intent::apply_intent;
-use crate::server::tests::test_state;
+use crate::server::tests::{dispatch_apply, test_state};
 use crate::server::AppState;
-
-async fn dispatch_apply(state: &AppState, cmd: Command) -> Vec<Event> {
-    let events = super::dispatch_to_reducer(state, cmd).await;
-    for ev in &events {
-        crate::persist_subscriber::apply_event_to_mstore(ev, &state.mstore).unwrap();
-    }
-    events
-}
 
 fn leaf(id: &str, block: &str) -> LayoutNode {
     LayoutNode {

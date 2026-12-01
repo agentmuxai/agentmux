@@ -12,6 +12,7 @@ import { BrowserPauseAllStatus } from "./BrowserPauseAllStatus";
 import { FloaterStatus } from "./FloaterStatus";
 import { GpuStatus } from "./GpuStatus";
 import { HostPopover } from "./HostPopover";
+import { ViewingStatus } from "./ViewingStatus";
 import { InstancePanel } from "./InstancePanel";
 import { SummaryStatus } from "./SummaryStatus";
 import { LastSoundStatus } from "./LastSoundStatus";
@@ -146,6 +147,8 @@ function registerBuiltinStatusBarItems(): void {
         ["floaters", "right", () => <FloaterStatus />],
         ["version-skew", "right", () => <VersionSkewStatus />],
         ["update", "right", () => <UpdateStatus />],
+        // Who is watching this computer's agents: no drop tier, so a narrow bar keeps it (it is the one place that says so).
+        ["viewing", "right", () => <ViewingStatus />],
         ["host", "right", () => <HostPopover />],
         ["version", "right", () => <VersionChip />],
     ];

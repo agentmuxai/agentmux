@@ -18,13 +18,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use cef::ImplBrowser;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call_on, fail, unauthorized, PREPARE_FILL, SET_VALUE};
+use super::act::{call_on, fail, PREPARE_FILL, SET_VALUE};
 use super::cdp::CdpSession;
 use super::types::ApiResponse;
 use super::vault_fill::TAINT_ATTR;
@@ -147,10 +147,7 @@ const IN_ORIGIN: &str = r#"function (origin) {
 }"#;
 
 /// `POST /agentmux/browser/signin_fill`.
-pub async fn signin_fill_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SigninFillReq>) -> (StatusCode, Json<ApiResponse<SigninFillData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn signin_fill_route(State(state): State<Arc<AppState>>, Json(req): Json<SigninFillReq>) -> (StatusCode, Json<ApiResponse<SigninFillData>>) {
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "signin-fill").await {
         Ok(c) => c,
         Err(e) => return fail(e),
@@ -165,7 +162,6 @@ pub async fn signin_fill_route(State(state): State<Arc<AppState>>, headers: Head
     if typed {
         super::typed_value::note_typed(&state, &mut cdp, &req.block_id, &req.password).await;
     }
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),
@@ -180,10 +176,7 @@ pub struct SigninListClearReq {
 /// `POST /agentmux/browser/signin_list_clear`, for srv only: the person pressed in the app's own UI while
 /// the pane's list of saved sign-ins showed, and srv closed it. The page saw no press, so the listener is
 /// told here that no list shows, and its keys are the page's again.
-pub async fn signin_list_clear_route(State(state): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<SigninListClearReq>) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
+pub async fn signin_list_clear_route(State(state): State<Arc<AppState>>, Json(req): Json<SigninListClearReq>) -> (StatusCode, Json<ApiResponse<Value>>) {
     let resolved = match state.browser_api.target_cache.resolve(&state, &req.block_id).await {
         Ok(r) => r,
         Err(e) => return fail(e),

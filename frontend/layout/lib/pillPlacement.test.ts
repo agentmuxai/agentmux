@@ -415,3 +415,66 @@ describe("a tab that is not in this layout (it comes from another window tab)", 
         expect(m.futureLayout()).toBeUndefined();
     });
 });
+
+// A drag does not change the layout's container, so the container is measured once for the drag and every
+// pointer sample is read against that: a measure per sample, after the drag's own writes, lays the page out again.
+describe("the container during a tab's placing", () => {
+    /** The layout, with its container counting how often it is measured. */
+    function counted() {
+        const m = layout(true);
+        const measured = { count: 0 };
+        m.displayContainerRef.current = {
+            getBoundingClientRect: () => {
+                measured.count++;
+                return { x: 0, y: 0, top: 0, left: 0, width: 1200, height: 800 };
+            },
+        } as any;
+        return { m, measured };
+    }
+    const samples = [LEFT_OF_B, { x: 850, y: 210 }, RIGHT_OF_B, { x: 950, y: 190 }, LEFT_OF_B];
+
+    it("is measured once for a held drag, however many samples are read, and the samples read the same drop", () => {
+        const { m, measured } = counted();
+        registerB(m);
+        m.holdContainerRect();
+        expect(measured.count).toBe(1);
+        // The pane reads the pointer itself until the layout takes the drag, then the layout does.
+        for (const at of samples) {
+            expect(panePillZone({ model: m, nodeId: "b", blockId: "a2", pointer: at, ownPane: false, hasBody: true }).kind).toBe("place");
+        }
+        expect(beginPillPlacement(m, "a2", LEFT_OF_B)).toBe(true);
+        for (const at of samples) followPill(m, at);
+        expect(measured.count).toBe(1);
+        // The same drop as without the hold: the pane b gives up its left half.
+        expect(shownPx(m.futureLayout()!.rects["pill:a2"])).toEqual({ left: 600, top: 0, width: 300, height: 400 });
+
+        // Released: the container is measured afresh again.
+        m.releaseContainerRect();
+        followPill(m, RIGHT_OF_B);
+        expect(measured.count).toBeGreaterThan(1);
+    });
+
+    it("reads a held container where it was measured, not where the page has it now", () => {
+        const { m } = counted();
+        const now = { x: 0, y: 0 };
+        m.displayContainerRef.current = {
+            getBoundingClientRect: () => ({ x: now.x, y: now.y, top: now.y, left: now.x, width: 1200, height: 800 }),
+        } as any;
+        m.holdContainerRect();
+        // Nothing moves a container during a drag; if a later measure differed, the drag would still read its own.
+        now.x = 300;
+        beginPillPlacement(m, "a2", LEFT_OF_B);
+        const shown = m.futureLayout()?.rects["pill:a2"];
+        expect(shown && shownPx(shown)).toEqual({ left: 600, top: 0, width: 300, height: 400 });
+    });
+
+    it("is measured again once the container changes size, which ends what the drag held", () => {
+        const { m, measured } = counted();
+        m.holdContainerRect();
+        m.onContainerResize(undefined, { borderBoxSize: [{ inlineSize: 1200, blockSize: 800 }] } as any);
+        measured.count = 0;
+        expect(beginPillPlacement(m, "a2", LEFT_OF_B)).toBe(true);
+        followPill(m, RIGHT_OF_B);
+        expect(measured.count).toBeGreaterThan(0);
+    });
+});

@@ -10,12 +10,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{describe_markup, fail, isolated_context, page_url, unauthorized};
+use super::act::{describe_markup, fail, isolated_context, page_url};
 use super::cdp::CdpSession;
 use super::frames::{self, FrameRef, RawFrame};
 use super::types::ApiResponse;
@@ -168,12 +168,8 @@ fn still_waiting(secs: f64, url: &str, loading: bool) -> String {
 /// `POST /agentmux/browser/wait_for`.
 pub async fn wait_for_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<WaitForReq>,
 ) -> (StatusCode, Json<ApiResponse<WaitForData>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let conditions = [req.text.is_some(), req.url_contains.is_some(), req.gone.is_some(), req.state.is_some()];
     if conditions.iter().filter(|c| **c).count() > 1 {
         return fail("give at most one of `text`, `url_contains`, `gone` or `state`");
@@ -205,7 +201,6 @@ pub async fn wait_for_route(
         Err(e) => return fail(e),
     };
     if gone.is_some() && !state.browser_api.ref_tables.still_at(&req.block_id, table_epoch) {
-        let _ = cdp.close().await;
         return fail("the page closed while this was starting; take a new snapshot");
     }
     let mut worlds = Worlds::new();
@@ -246,11 +241,9 @@ pub async fn wait_for_route(
         };
         let waited_ms = started.elapsed().as_millis() as u64;
         if met {
-            let _ = cdp.close().await;
             return (StatusCode::OK, Json(ApiResponse::ok(WaitForData { waited_ms, url, frame })));
         }
         if started.elapsed() >= timeout {
-            let _ = cdp.close().await;
             return fail(still_waiting(timeout.as_secs_f64(), &url, crate::browser_pane::open_timing::in_flight(&req.block_id)));
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;

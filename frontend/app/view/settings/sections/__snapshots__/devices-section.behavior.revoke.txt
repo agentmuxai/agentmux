@@ -8,7 +8,7 @@ ViewerRevokeCommand {"device_id":"d2"}
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
       <div class="setting-devices-description">
-        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let one send messages to your agents as you. Revoke one to stop it."
+        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let a phone send messages to your agents as you, or Can drive for another computer. Revoke one to stop it."
       <table class="setting-devices">
         <thead>
           <tr>
@@ -25,6 +25,8 @@ ViewerRevokeCommand {"device_id":"d2"}
           <tr>
             <td class="setting-devices-name">
               "Pixel 9"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "2 h ago"
             <td data-label="Last seen">
@@ -37,6 +39,8 @@ ViewerRevokeCommand {"device_id":"d2"}
           <tr>
             <td class="setting-devices-name">
               "Tablet"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "just now"
             <td data-label="Last seen">
@@ -49,6 +53,8 @@ ViewerRevokeCommand {"device_id":"d2"}
           <tr>
             <td class="setting-devices-name">
               "Old phone"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "5 min ago"
             <td data-label="Last seen">
@@ -59,6 +65,8 @@ ViewerRevokeCommand {"device_id":"d2"}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
@@ -88,7 +96,7 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
       <div class="setting-devices-description">
-        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let one send messages to your agents as you. Revoke one to stop it."
+        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let a phone send messages to your agents as you, or Can drive for another computer. Revoke one to stop it."
       <table class="setting-devices">
         <thead>
           <tr>
@@ -105,6 +113,8 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
           <tr>
             <td class="setting-devices-name">
               "Pixel 9"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "2 h ago"
             <td data-label="Last seen">
@@ -117,6 +127,8 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
           <tr>
             <td class="setting-devices-name">
               "Old phone"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "5 min ago"
             <td data-label="Last seen">
@@ -127,6 +139,8 @@ store.set [{"device_id":"d1","device_name":"Pixel 9","created_ms":1799992800000,
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
@@ -156,7 +170,7 @@ ViewerRevokeCommand {"device_id":"d1"}
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
       <div class="setting-devices-description">
-        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let one send messages to your agents as you. Revoke one to stop it."
+        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let a phone send messages to your agents as you, or Can drive for another computer. Revoke one to stop it."
       <div class="settings-config-error" role="alert">
         "Couldn't revoke Pixel 9: srv refused"
       <table class="setting-devices">
@@ -175,6 +189,8 @@ ViewerRevokeCommand {"device_id":"d1"}
           <tr>
             <td class="setting-devices-name">
               "Pixel 9"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "2 h ago"
             <td data-label="Last seen">
@@ -187,6 +203,8 @@ ViewerRevokeCommand {"device_id":"d1"}
           <tr>
             <td class="setting-devices-name">
               "Old phone"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "5 min ago"
             <td data-label="Last seen">
@@ -197,6 +215,8 @@ ViewerRevokeCommand {"device_id":"d1"}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
@@ -226,7 +246,7 @@ ViewerRevokeCommand {"device_id":"d1"}
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
       <div class="setting-devices-description">
-        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let one send messages to your agents as you. Revoke one to stop it."
+        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let a phone send messages to your agents as you, or Can drive for another computer. Revoke one to stop it."
       <div class="settings-config-error" role="alert">
         "Couldn't revoke Pixel 9: plain refusal"
       <table class="setting-devices">
@@ -245,6 +265,8 @@ ViewerRevokeCommand {"device_id":"d1"}
           <tr>
             <td class="setting-devices-name">
               "Pixel 9"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "2 h ago"
             <td data-label="Last seen">
@@ -257,6 +279,8 @@ ViewerRevokeCommand {"device_id":"d1"}
           <tr>
             <td class="setting-devices-name">
               "Old phone"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "5 min ago"
             <td data-label="Last seen">
@@ -267,6 +291,8 @@ ViewerRevokeCommand {"device_id":"d1"}
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
@@ -297,7 +323,7 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
       "Paired devices"
     <div class="setting-row" id="setting-devices.paired">
       <div class="setting-devices-description">
-        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let one send messages to your agents as you. Revoke one to stop it."
+        "Devices paired with this computer can watch its agents over your local network. Turn on Can send to let a phone send messages to your agents as you, or Can drive for another computer. Revoke one to stop it."
       <table class="setting-devices">
         <thead>
           <tr>
@@ -314,6 +340,8 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
           <tr>
             <td class="setting-devices-name">
               "Old phone"
+              <span class="setting-devices-kind">
+                "Phone"
             <td data-label="Paired">
               "5 min ago"
             <td data-label="Last seen">
@@ -324,6 +352,8 @@ store.set [{"device_id":"d3","device_name":"Old phone","created_ms":179999970000
             <td>
               <span data-stand="Button" data-tone="danger" data-disabled="false">
                 "Revoke"
+    <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
+      <span data-stand="ToggleControl" data-checked="false">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">

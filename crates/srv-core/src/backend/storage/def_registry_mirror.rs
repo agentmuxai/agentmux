@@ -680,36 +680,8 @@ mod tests {
 
     fn local_def(id: &str, name: &str) -> AgentDefinition {
         AgentDefinition {
-            seat: None,
-            conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
-            id: id.to_string(),
-            slug: id.to_string(),
-            name: name.to_string(),
             icon: "✦".to_string(),
-            provider: "claude".to_string(),
-            description: String::new(),
-            working_directory: String::new(),
-            shell: String::new(),
-            provider_flags: String::new(),
-            auto_start: 0,
-            restart_on_crash: 0,
-            idle_timeout_minutes: 0,
-            created_at: 1,
-            agent_type: "host".to_string(),
-            environment: String::new(),
-            agent_bus_id: String::new(),
-            is_seeded: 0,
-            accounts: String::new(),
-            parent_id: String::new(),
-            branch_label: String::new(),
-            updated_at: 1,
-            user_hidden: 0,
-            container_image: String::new(),
-            container_volumes: "[]".to_string(),
-            container_name: String::new(),
-            use_ambient_login: 0,
-            model_vendor_base_url: String::new(),
-            memory_id: String::new(),
+            ..crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 1, "")
         }
     }
 
@@ -973,21 +945,8 @@ mod tests {
         assert!(!def_store.exists("tpl-1"));
 
         let launch = crate::backend::storage::store::AgentInstance {
-            id: "launch-1".to_string(),
-            definition_id: "tpl-1".to_string(),
-            parent_instance_id: String::new(),
-            block_id: String::new(),
-            session_id: String::new(),
-            status: "running".to_string(),
-            github_context: String::new(),
-            started_at: 1,
-            ended_at: 0,
-            created_at: 1,
-            identity_id: String::new(),
-            memory_id: String::new(),
             instance_name: "Coder".to_string(),
-            working_directory: String::new(),
-            display_hidden: false,
+            ..crate::backend::storage::agents::test_agent_instance("launch-1", "tpl-1", "", 1)
         };
         let canonical = store.instance_create(&launch).unwrap();
         assert_eq!(canonical.id, "launch-1", "sanity: a template launch creates its own row");

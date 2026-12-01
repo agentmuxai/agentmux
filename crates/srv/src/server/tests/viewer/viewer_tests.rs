@@ -577,6 +577,8 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     assert_eq!(data["line"], 2);
     assert_eq!(lines_of(&data), vec!["{\"n\":2}", "{\"n\":3}", "{\"n\":4}"]);
     assert_eq!(id.as_deref(), Some(format!("{gen}:5").as_str()));
+    let (event, _, data) = next_event(&mut body).await.unwrap();
+    assert_eq!((event.as_str(), data), ("pending", serde_json::json!({ "queued": 0 })), "then what waits, once");
     append(&state, &block, "{\"n\":5}");
     let (_, _, next) = next_event(&mut body).await.unwrap();
     assert_eq!(next["line"], 5);
@@ -586,6 +588,7 @@ async fn a_reconnect_resumes_without_gaps_or_duplicates() {
     // Up to date: nothing until something new.
     let (_, mut body) = open_feed(&state, &name, &token, Some(&format!("{gen}:6"))).await;
     assert_eq!(next_chunk(&mut body).await.unwrap(), "retry: 3000\n\n");
+    assert_eq!(next_event(&mut body).await.unwrap().0, "pending", "what waits, once");
     append(&state, &block, "{\"n\":6}");
     let (event, _, data) = next_event(&mut body).await.unwrap();
     assert_eq!((event.as_str(), data["line"].as_u64()), ("append", Some(6)));
@@ -794,7 +797,7 @@ async fn an_agent_hidden_while_watched_is_reset_and_closed() {
     let state = test_state();
     let (name, block, def) = register_defined(&state, "viewer-hide-live");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_millis(50), status_poll: std::time::Duration::from_secs(3600), follow_poll: std::time::Duration::from_secs(3600) };
     let stream = feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name));
     let mut stream = Box::pin(stream);
@@ -871,7 +874,7 @@ async fn an_agent_without_a_state_gets_no_status_event() {
     let state = test_state();
     let (name, block, _) = register_defined(&state, "viewer-status-absent");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_secs(3600), status_poll: std::time::Duration::from_millis(20), follow_poll: std::time::Duration::from_secs(3600) };
     let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name)));
     next_bytes(&mut stream).await.unwrap();
@@ -887,7 +890,7 @@ async fn a_feed_follows_state_changes_and_says_when_the_state_is_gone() {
     let state = test_state();
     let (name, block) = register_working(&state, "viewer-status-change");
     append(&state, &block, "{\"a\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let timing = FeedTiming { heartbeat: std::time::Duration::from_secs(3600), status_poll: std::time::Duration::from_millis(20), follow_poll: std::time::Duration::from_secs(3600) };
     let mut stream = Box::pin(feed_stream(FeedSource::of(&state, &block), "claude".into(), None, lease, timing, AgentProbe::of(&state, &name)));
     next_bytes(&mut stream).await.unwrap();
@@ -961,7 +964,7 @@ async fn a_feed_follows_its_agent_to_a_new_block() {
     let state = test_state();
     let (name, old_block, _) = register_defined(&state, "viewer-moved");
     append(&state, &old_block, "{\"old\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &old_block),
         "claude".into(),
@@ -1002,7 +1005,7 @@ async fn a_feed_does_not_follow_its_agent_into_a_hidden_block() {
     let state = test_state();
     let (name, old_block, _) = register_defined(&state, "viewer-moved-hidden");
     append(&state, &old_block, "{\"old\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &old_block),
         "claude".into(),
@@ -1041,7 +1044,7 @@ async fn lines_another_writer_adds_to_the_shared_transcript_reach_the_feed_once(
     let (name, block, def) = register_defined(&state, "viewer-shared");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
     shared_append(&gfs, &zone, b"{\"n\":0}\n{\"n\":1}\n");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),
@@ -1078,7 +1081,7 @@ async fn a_feed_on_the_blocks_own_transcript_moves_to_a_shared_one_that_starts_l
     let (name, block, def) = register_defined(&state, "viewer-shared-after-local");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
     append(&state, &block, "{\"local\":1}");
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),
@@ -1106,7 +1109,7 @@ async fn a_feed_opened_before_any_transcript_picks_up_the_shared_one() {
     let mut state = test_state();
     let (name, block, def) = register_defined(&state, "viewer-shared-late");
     let (gfs, zone) = with_shared_zone(&mut state, &def);
-    let lease = state.viewer.open_feed("dev").unwrap();
+    let lease = state.viewer.open_feed("dev", None).unwrap();
     let mut stream = Box::pin(feed_stream(
         FeedSource::of(&state, &block),
         "claude".into(),
@@ -1165,4 +1168,16 @@ fn what_waits_is_sent_when_it_changes_and_after_a_snapshot_when_anything_waits()
     assert_eq!(pending_step(&mut shown, question.clone(), true), Some(question.clone()), "the device started over");
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), Some(PendingFacts::default()), "answered");
     assert_eq!(pending_step(&mut shown, PendingFacts::default(), true), None);
+}
+
+#[test]
+fn a_resumed_feed_is_told_what_waits_once_even_when_nothing_does() {
+    use crate::backend::blockcontroller::PendingRequest;
+    let mut shown = None;
+    let event = String::from_utf8(pending_on_resume(&mut shown, PendingFacts::default()).to_vec()).unwrap();
+    assert!(event.starts_with("event: pending\n"), "{event}");
+    assert!(event.contains(r#""queued":0"#) && !event.contains(r#""open""#), "nothing waits, said so: {event}");
+    assert_eq!(pending_step(&mut shown, PendingFacts::default(), false), None, "then only on a change");
+    let question = PendingFacts { open: Some(PendingRequest { id: "t1".into(), kind: "question" }), queued: 0 };
+    assert_eq!(pending_step(&mut shown, question.clone(), false), Some(question));
 }

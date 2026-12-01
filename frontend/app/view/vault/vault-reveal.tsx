@@ -16,6 +16,7 @@ import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { getPlatform } from "@/util/platformutil";
+import { errorText } from "./vault-action";
 import { vaultKind } from "./vault-kinds";
 import { copyVaultPart, revealVaultPart } from "./vault-store";
 
@@ -80,7 +81,7 @@ export function VaultRevealDialog(props: { entry: VaultEntryInfo; onClose: () =>
         try {
             await what();
         } catch (e) {
-            const m = e instanceof Error ? e.message : String(e);
+            const m = errorText(e);
             if (!/\bcancelled\b/i.test(m)) setError(m);
         } finally {
             setBusy(null);

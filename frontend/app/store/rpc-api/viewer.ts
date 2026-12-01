@@ -7,3 +7,5 @@
 
 export type { ViewerDeviceInfo } from "@/types/rpc/ViewerDeviceInfo";
 export type { ViewerPairStartResult } from "@/types/rpc/ViewerPairStartResult";
+export type { ViewerWatchInfo } from "@/types/rpc/ViewerWatchInfo";
+export type { ViewerWatchingResult } from "@/types/rpc/ViewerWatchingResult";

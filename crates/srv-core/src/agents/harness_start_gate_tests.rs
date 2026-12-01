@@ -16,7 +16,6 @@ use std::path::{Path, PathBuf};
 
 /// Files that start a process and name a folder, and are not a harness's start.
 const NOT_A_HARNESS: &[(&str, &str)] = &[
-    ("crates/srv/src/sagas/close_pane.rs", "the process starts are test fixtures"),
     ("crates/srv/src/server/agent_resources.rs", "the process starts are test fixtures"),
     ("crates/srv/src/server/shell_handlers.rs", "the person's own `!` command in a pane's folder: a shell, not a harness"),
 ];

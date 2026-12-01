@@ -32,7 +32,7 @@ use serde::Deserialize;
 use super::http_viewer::{ViewerCaller, FEED_HEARTBEAT, HEARTBEAT, RETRY_PREAMBLE};
 use super::*;
 use crate::backend::mps::{Broker, EVENT_SYS_INFO};
-use crate::backend::viewer::{FeedLease, FeedRefused};
+use crate::backend::viewer::FeedLease;
 
 /// How often the feed looks for new samples: the sysinfo loop's own cadence.
 const SAMPLE_POLL: Duration = Duration::from_secs(1);
@@ -77,15 +77,9 @@ pub(super) async fn handle_viewer_sysinfo_feed(
     Query(q): Query<SysinfoFeedQuery>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let lease = match state.viewer.open_feed(&caller.device_id) {
+    let lease = match state.viewer.open_feed(&caller.device_id, None) {
         Ok(lease) => lease,
-        Err(FeedRefused::PerDevice) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "too many open feeds for this device" })))
-                .into_response()
-        }
-        Err(FeedRefused::Total) => {
-            return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": "too many open feeds" }))).into_response()
-        }
+        Err(why) => return super::http_viewer::feed_refused(why),
     };
     // A reconnect resumes after the last sample it got.
     let since = headers

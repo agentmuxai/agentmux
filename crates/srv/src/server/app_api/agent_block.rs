@@ -236,7 +236,7 @@ mod tests {
     /// A block launched from a template keeps the template's id in `agentId`; its agent is the bound instance.
     #[test]
     fn a_template_launched_agents_block_is_found_through_its_binding() {
-        use crate::backend::storage::agents::{AgentInstance, InstanceStatus};
+        use crate::backend::storage::agents::AgentInstance;
         let store = Store::open_in_memory().unwrap();
         let mut meta = MetaMapType::new();
         meta.insert("view".to_string(), serde_json::json!("agent"));
@@ -254,21 +254,8 @@ mod tests {
         store.agent_def_insert(&mut def).unwrap();
         store
             .instance_create(&AgentInstance {
-                id: "inst".to_string(),
-                definition_id: "inst".to_string(),
-                parent_instance_id: String::new(),
-                block_id: block.oid.clone(),
                 session_id: "sess".to_string(),
-                status: InstanceStatus::Running.as_str().to_string(),
-                github_context: String::new(),
-                started_at: 1000,
-                ended_at: 0,
-                created_at: 1000,
-                identity_id: String::new(),
-                memory_id: String::new(),
-                instance_name: String::new(),
-                working_directory: String::new(),
-                display_hidden: false,
+                ..crate::backend::storage::agents::test_agent_instance("inst", "inst", &block.oid, 1000)
             })
             .unwrap();
         let found = find_agent_block_by_uid(&store, "inst").unwrap().unwrap();

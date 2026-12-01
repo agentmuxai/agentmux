@@ -17,12 +17,12 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call_on, fail, isolated_context, resolve, unauthorized};
+use super::act::{call_on, fail, isolated_context, resolve};
 use super::types::ApiResponse;
 use super::vault_fill::{locate, TAINT_ATTR};
 use crate::state::AppState;
@@ -79,18 +79,13 @@ const MARK: &str = r#"function (attr) {
 /// `POST /agentmux/browser/capture_value`.
 pub async fn capture_value_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<CaptureReq>,
 ) -> (StatusCode, Json<ApiResponse<Captured>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-capture").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let result = capture(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),
@@ -119,18 +114,13 @@ async fn capture(state: &Arc<AppState>, root: &mut super::cdp::CdpSession, req: 
 /// `POST /agentmux/browser/capture_mark`: the element's value is in the Vault now.
 pub async fn capture_mark_route(
     State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
     Json(req): Json<CaptureReq>,
 ) -> (StatusCode, Json<ApiResponse<Value>>) {
-    if !super::routes::authorized_pub(&headers, &state.ipc_token) {
-        return unauthorized();
-    }
     let mut cdp = match super::routes::open_dedicated_pane(&state, &req.block_id, "vault-capture-mark").await {
         Ok(c) => c,
         Err(e) => return fail(e),
     };
     let result = mark(&state, &mut cdp, &req).await;
-    let _ = cdp.close().await;
     match result {
         Ok(()) => (StatusCode::OK, Json(ApiResponse::ok(json!({ "marked": true })))),
         Err(e) => fail(e),
