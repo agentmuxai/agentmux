@@ -28,13 +28,14 @@ export function computerChoices(peers: readonly LanInstance[], localName: string
         if (seen.has(p.instance_id)) continue;
         seen.add(p.instance_id);
         const name = p.hostname.trim();
-        const channel = p.channel.trim();
-        const shared = others.some((q) => q.instance_id !== p.instance_id && same(q.hostname, name));
-        choices.push({
-            host: shared && channel !== "" ? `${name}/${channel}` : name,
-            label: channel !== "" && channel.toLowerCase() !== "stable" ? `${name} (${channel})` : name,
-            os: p.os,
-        });
+        const channel = (p.channel ?? "").trim();
+        const install = (p.install ?? "").trim();
+        const sameName = others.filter((q) => q.instance_id !== p.instance_id && same(q.hostname, name));
+        // `name` reaches it alone; else `name/channel`; else, for two of one channel (a Store and a standalone build), `name/channel/install`.
+        const sameChannel = sameName.some((q) => same(q.channel ?? "", channel));
+        const host = sameName.length === 0 || channel === "" ? name : sameChannel && install !== "" ? `${name}/${channel}/${install}` : `${name}/${channel}`;
+        const extra = [channel !== "" && channel.toLowerCase() !== "stable" ? channel : "", sameChannel ? install : ""].filter((x) => x !== "");
+        choices.push({ host, label: extra.length > 0 ? `${name} (${extra.join(", ")})` : name, os: p.os });
     }
     return choices.sort((a, b) => a.label.localeCompare(b.label));
 }

@@ -139,6 +139,11 @@ function BringBack(props: { m: Move; agentName: string; handover: HandoverSummar
             <Show when={kind() === "moved"}>
                 <p class="agent-primitive-modal-global-note">{t("agentMove.forceNote", { computer: computer() })}</p>
             </Show>
+            <Show when={kind() === "handed_over" && m.error()}>
+                <p class="agent-primitive-modal-global-note" data-testid="agent-move-force-note">
+                    {t("agentMove.forceNoteHandedOver")}
+                </p>
+            </Show>
         </>
     );
 }
@@ -154,7 +159,7 @@ export interface AgentMovePanelProps {
 export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
     const m = createMove(props);
     return (
-        <div class="agent-primitive-modal-detail agent-move-panel" data-testid="agent-move-panel">
+        <div class="agent-primitive-modal-detail agent-move-panel" data-testid="agent-move-panel" data-operator-only="">
             <div class="agent-primitive-modal-readonly">
                 <Show when={!m.done()}>
                     <Show
@@ -198,6 +203,18 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                                 </Button>
                             </Match>
                             <Match when={props.handover}>
+                                <Show when={m.error()}>
+                                    <Button
+                                        tone="danger"
+                                        icon="rotate-left"
+                                        busy={m.busy()}
+                                        disabled={m.busy()}
+                                        data-testid="agent-move-bring-back-force"
+                                        onClick={() => m.bringBack(true)}
+                                    >
+                                        {t("agentMove.bringBackAnyway")}
+                                    </Button>
+                                </Show>
                                 <Button
                                     tone="accent"
                                     icon="rotate-left"

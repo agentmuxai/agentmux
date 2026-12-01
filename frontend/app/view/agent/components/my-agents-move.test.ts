@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { bringBackKind, broughtBackLine, computerChoices, movedLine } from "./my-agents-move";
 
 const peer = (hostname: string, over: Partial<LanInstance> = {}): LanInstance =>
-    ({ instance_id: `id-${hostname}-${over.channel ?? ""}`, hostname, channel: "stable", os: "linux", ...over }) as LanInstance;
+    ({ instance_id: `id-${hostname}-${over.channel ?? ""}-${over.install ?? ""}`, hostname, channel: "stable", os: "linux", install: "", ...over }) as LanInstance;
 
 describe("computerChoices", () => {
     it("offers the other computers, never this one, by name", () => {
@@ -28,6 +28,14 @@ describe("computerChoices", () => {
         ]);
         const both = computerChoices([peer("starpower"), peer("starpower", { channel: "dev" })], "narko");
         expect(both.map((x) => x.host).sort()).toEqual(["starpower/dev", "starpower/stable"]);
+    });
+
+    it("tells two installs of one channel apart by the install, in the name it asks for and the label", () => {
+        const c = computerChoices([peer("starpower", { install: "windows-store" }), peer("starpower", { install: "standalone" })], "narko");
+        expect(c.map((x) => [x.host, x.label])).toEqual([
+            ["starpower/stable/standalone", "starpower (standalone)"],
+            ["starpower/stable/windows-store", "starpower (windows-store)"],
+        ]);
     });
 
     it("lists a running AgentMux once", () => {

@@ -980,7 +980,7 @@ describe("the actions", () => {
     const labels = (a: ReturnType<RowPanels["rowActions"]>) => a.map((x) => x.label);
 
     it("offer Move to computer once another computer is on the LAN, and open its view", () => {
-        h.peers.mockReturnValue([{ instance_id: "i1", hostname: "charlie", channel: "stable", os: "linux" }]);
+        h.peers.mockReturnValue([{ instance_id: "i1", hostname: "charlie", channel: "stable", os: "linux", install: "" }]);
         try {
             const { panels } = build();
             expect(labels(panels.rowActions(A, true))).toContain("Move to computer…");

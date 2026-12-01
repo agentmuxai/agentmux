@@ -24,7 +24,7 @@ vi.mock("@/app/store/global", () => ({ lanInstancesAtom: () => peers(), pushNoti
 
 import { AgentMovePanel } from "./AgentMovePanel";
 
-const peer = (hostname: string): LanInstance => ({ instance_id: `id-${hostname}`, hostname, channel: "stable", os: "linux" }) as LanInstance;
+const peer = (hostname: string): LanInstance => ({ instance_id: `id-${hostname}`, hostname, channel: "stable", os: "linux", install: "" }) as LanInstance;
 const mount = (handover?: { to: string; state: string } | null, onClose = vi.fn()) =>
     render(() => <AgentMovePanel agentId="uid-x" agentName="Alpha" handover={handover as never} onClose={onClose} />);
 const ask = () => screen.getByTestId("agent-move-ask") as HTMLButtonElement;
@@ -95,6 +95,18 @@ describe("AgentMovePanel", () => {
         fireEvent.click(screen.getByTestId("agent-move-bring-back"));
         await waitFor(() => expect(screen.getByTestId("agent-move-done").textContent).toContain("Brought back"));
         expect(h.back).toHaveBeenCalledWith({}, { agent: "uid-x", force: false }, { timeout: 120000 });
+    });
+
+    it("offers Bring back anyway for a handed-over agent only after the plain bring back was refused", async () => {
+        h.back.mockRejectedValueOnce(new Error("the other computer could not confirm the move was stopped; bring back with force"));
+        mount({ to: "charlie", state: "handed_over" });
+        expect(screen.queryByTestId("agent-move-bring-back-force")).toBeNull();
+        fireEvent.click(screen.getByTestId("agent-move-bring-back"));
+        await waitFor(() => expect(screen.getByTestId("agent-move-error")).toBeTruthy());
+        expect(screen.getByTestId("agent-move-force-note").textContent).toContain("cannot be reached");
+        h.back.mockResolvedValueOnce({ answer: { brought_back: true } });
+        fireEvent.click(screen.getByTestId("agent-move-bring-back-force"));
+        await waitFor(() => expect(h.back).toHaveBeenLastCalledWith({}, { agent: "uid-x", force: true }, { timeout: 120000 }));
     });
 
     it("brings back a moved agent only through a button that says it may be running there", async () => {
