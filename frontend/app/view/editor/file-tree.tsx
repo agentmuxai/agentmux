@@ -18,20 +18,11 @@
 
 import { mergeProps, Show, type JSX } from "solid-js";
 import { IconButton } from "@/app/element/ui";
-import { TreeList, type TreeListRow } from "@/app/element/ui/TreeList";
+import { TreeList } from "@/app/element/ui/TreeList";
 import { FileTreeModel } from "./file-tree-model";
 import { createFileTreeState, type FileTreeProps } from "./file-tree-state";
 import { NodeAfter, NodeRow, type TreeNodeProps } from "./file-tree-node";
-import type { TreeRow } from "./tree-keyboard";
-
-/** A row as the shared list wants it: its id is the path, and the row itself is what the Editor draws it from. */
-const listRow = (r: TreeRow): TreeListRow<TreeRow> => ({
-    id: r.path,
-    label: r.name,
-    depth: r.depth,
-    expanded: r.isDir ? r.expanded : undefined,
-    data: r,
-});
+import { listRows, pathOfId } from "./file-tree-list-rows";
 
 export function FileTree(props: FileTreeProps): JSX.Element {
     const s = createFileTreeState(props);
@@ -52,9 +43,9 @@ export function FileTree(props: FileTreeProps): JSX.Element {
                 itemClass="file-tree-item"
                 idAttr="data-path"
                 label="Files"
-                rows={s.rows().map(listRow)}
+                rows={listRows(s.rows())}
                 tabStop={s.tabStop()}
-                isSelected={(path) => props.model.selectedPath() === path}
+                isSelected={(id) => props.model.selectedPath() === pathOfId(id)}
                 registerItem={s.registerRow}
                 renderRow={(row) => <NodeRow p={rowProps} row={() => row().data} />}
                 renderAfter={(row) => <NodeAfter p={rowProps} row={() => row().data} />}

@@ -12,7 +12,10 @@ import { createMemo, For, onCleanup, type Accessor, type JSX } from "solid-js";
 
 /** One visible row, in display order. */
 export interface TreeListRow<T = unknown> {
+    /** Names the row among the rows shown: no two share one. */
     id: string;
+    /** What the id attribute carries, when that is not the id itself (two rows may stand for one thing). */
+    attr?: string;
     /** The row's accessible name. */
     label: string;
     /** 0 for a top-level row. */
@@ -107,7 +110,7 @@ export function TreeList<T>(props: TreeListProps<T>): JSX.Element {
                                 }}
                                 class={props.itemClass}
                                 role="treeitem"
-                                {...{ [idAttr()]: id }}
+                                {...{ [idAttr()]: row().attr ?? id }}
                                 tabIndex={props.tabStop === id ? 0 : -1}
                                 aria-label={row().label}
                                 aria-level={row().depth + 1}
