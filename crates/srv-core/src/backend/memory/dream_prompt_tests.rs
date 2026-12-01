@@ -146,3 +146,25 @@ fn the_instructions_name_the_protected_files_and_the_cap() {
     assert!(b.prompt.contains("identity.md"));
     assert!(b.prompt.contains("at most 7 operations"));
 }
+
+#[test]
+fn the_cap_holds_for_the_whole_prompt_at_any_size() {
+    // The block lines count against the cap: with no slack left over, the prompt still fits.
+    let files: Vec<MemoryFile> = std::iter::once(file("MEMORY.md", "h0", "- index\n"))
+        .chain((0..12).map(|i| file(&format!("f{i}.md"), &format!("h{i}"), &"word ".repeat(10 + i * 7))))
+        .collect();
+    let sessions = [session(label::PERSON, "s1", &"abc ".repeat(300)), session(label::AGENT, "s2", &"def ".repeat(120))];
+    let head = tokens(&instructions(&input(&files, &sessions, &[]), &Caps::default(), "=====DREAM-d1-0"));
+    for extra in (1..900).step_by(13) {
+        let caps = Caps { max_input_tokens: head + extra, ..Caps::default() };
+        let b = build(&input(&files, &sessions, &[]), &caps).unwrap();
+        assert!(b.input_tokens <= caps.max_input_tokens, "cap {} but the prompt is {}", caps.max_input_tokens, b.input_tokens);
+    }
+}
+
+#[test]
+fn instructions_that_fill_the_cap_leave_no_prompt() {
+    let files = [file("MEMORY.md", "h0", "i\n")];
+    let caps = Caps { max_input_tokens: 50, ..Caps::default() };
+    assert_eq!(build(&input(&files, &[], &[]), &caps).unwrap_err(), Refused::HeadTooLarge);
+}

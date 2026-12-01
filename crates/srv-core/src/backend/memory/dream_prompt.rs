@@ -9,11 +9,11 @@
 //!
 //! What it guarantees, so the model's behaviour is never relied on:
 //! - only trusted text is carried: memory files and the person's and the agent's own session text. The caller is
-//!   handed no way to pass tool output, a web page, mail or a jekt body, because a `Source` label other than
-//!   `person`, `agent` or `memory` is refused;
+//!   handed no way to pass tool output, a web page, mail or a jekt body, because a session's label must be `person`
+//!   or `agent` (the memory files are labelled `memory` by this module itself) and any other is refused;
 //! - every block is fenced by a marker that occurs nowhere in what it carries, so a memory file cannot close its own
 //!   block and pose as an instruction;
-//! - the prompt never exceeds the input cap: the index is read first, then files newest first, then the most recent
+//! - the prompt never exceeds the input cap, its block lines included: the index is read first, then files newest first, then the most recent
 //!   session text, and what did not fit is named in `caps_hit` (the entry shows it) instead of cut silently;
 //! - the worst-case spend of the call is known before it is made (`worst_case_micro_usd`).
 
@@ -64,7 +64,7 @@ pub struct Built {
     pub included: Vec<MemoryFile>,
     /// The text a quote may cite, with its label: each included file, each session part carried.
     pub sources: Vec<Source>,
-    /// What the input cap kept out, one line each (`file omitted: x.md`, `session cut: s1 (oldest part)`).
+    /// What the input cap kept out, one line each (`file omitted: x.md`, `session cut: s1 (oldest part left out)`).
     pub caps_hit: Vec<String>,
     /// The estimate of what the prompt costs to send.
     pub input_tokens: u64,
@@ -73,10 +73,12 @@ pub struct Built {
 /// Why no prompt was built.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
-    /// A source carried a label other than `person`, `agent` or `memory`: untrusted text, never sent (§6.1).
+    /// A session carried a label other than `person` or `agent`: untrusted text, never sent (§6.1).
     UntrustedSource(String),
     /// There is nothing to organize: no memory file and no session text.
     Nothing,
+    /// The instructions alone fill the input cap, so no memory text could be carried.
+    HeadTooLarge,
 }
 
 /// The estimate of a text's tokens: four bytes each, rounded up.
@@ -145,6 +147,14 @@ fn instructions(input: &Input, caps: &Caps, mark: &str) -> String {
     )
 }
 
+fn file_block(mark: &str, f: &MemoryFile) -> String {
+    format!("\n{mark} FILE name={} version={}\n{}\n{mark} END\n", f.name, f.hash, f.text.trim_end())
+}
+
+fn session_block(mark: &str, by: &str, name: &str, text: &str) -> String {
+    format!("\n{mark} SESSION id={name} by={by}\n{text}\n{mark} END\n")
+}
+
 /// Assemble the prompt, within `caps`.
 pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     for s in input.sessions {
@@ -159,7 +169,11 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     let mark = marker(input.dream_id, &texts);
     let head = instructions(input, caps, &mark);
 
-    let budget = caps.max_input_tokens.saturating_sub(tokens(&head));
+    let head_tokens = tokens(&head);
+    if head_tokens >= caps.max_input_tokens {
+        return Err(Refused::HeadTooLarge);
+    }
+    let budget = caps.max_input_tokens - head_tokens;
     let session_budget = budget * caps.session_share_pct.min(100) / 100;
     let mut caps_hit = Vec::new();
 
@@ -173,19 +187,21 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
             continue;
         }
         let left = session_budget.saturating_sub(used);
-        if left == 0 {
+        // What the block's own lines cost, counted with the text so the cap holds for the whole prompt.
+        let wrapper = tokens(&session_block(&mark, s.label, &s.name, ""));
+        if left <= wrapper {
             caps_hit.push(format!("session omitted: {}", s.name));
             continue;
         }
-        if tokens(text) <= left {
-            used += tokens(text);
+        if tokens(text) + wrapper <= left {
+            used += tokens(text) + wrapper;
             kept.push(Source { label: s.label, name: s.name.clone(), text: text.to_string() });
         } else {
             // The newest end of the text, from a character boundary.
-            let from = text.len() - (left * 4) as usize;
+            let from = text.len() - ((left - wrapper) * 4) as usize;
             let from = (from..text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len());
             let cut = text[from..].trim_start().to_string();
-            used += tokens(&cut);
+            used += tokens(&cut) + wrapper;
             caps_hit.push(format!("session cut: {} (oldest part left out)", s.name));
             kept.push(Source { label: s.label, name: s.name.clone(), text: cut });
         }
@@ -199,7 +215,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     let mut file_used = 0u64;
     let ordered = input.files.iter().filter(|f| f.name == INDEX_NAME).chain(input.files.iter().filter(|f| f.name != INDEX_NAME));
     for f in ordered {
-        let cost = tokens(&f.text);
+        let cost = tokens(&file_block(&mark, f));
         if file_used + cost <= file_budget {
             file_used += cost;
             included.push(f.clone());
@@ -211,11 +227,11 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     let mut prompt = head;
     let mut sources = Vec::new();
     for f in &included {
-        prompt.push_str(&format!("\n{mark} FILE name={} version={}\n{}\n{mark} END\n", f.name, f.hash, f.text.trim_end()));
+        prompt.push_str(&file_block(&mark, f));
         sources.push(Source { label: label::MEMORY, name: f.name.clone(), text: f.text.clone() });
     }
     for s in &kept {
-        prompt.push_str(&format!("\n{mark} SESSION id={} by={}\n{}\n{mark} END\n", s.name, s.label, s.text));
+        prompt.push_str(&session_block(&mark, s.label, &s.name, &s.text));
     }
     sources.extend(kept);
     let input_tokens = tokens(&prompt);
