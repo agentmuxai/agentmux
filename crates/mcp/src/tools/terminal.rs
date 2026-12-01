@@ -103,10 +103,6 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 // ── Which terminal ───────────────────────────────────────────────────────
 
-fn str_arg<'a>(arguments: &'a Value, key: &str) -> Option<&'a str> {
-    arguments.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty())
-}
-
 /// The platform and shell a terminal runs on, so an agent that needs shell
 /// syntax reads it instead of guessing. Local: this machine; srv runs the
 /// Windows PTY shell as cmd.exe (http_pty_shell.rs).
@@ -231,7 +227,7 @@ async fn probe_family(cx: &ToolCtx<'_>, id: &str) -> Result<ShellFamily> {
 /// The `terminal` an action names (`shell_id` is accepted too), else the
 /// agent's drawer, opened if this process hasn't opened it yet.
 async fn resolve(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    if let Some(id) = str_arg(arguments, "terminal").or_else(|| str_arg(arguments, "shell_id")) {
+    if let Some(id) = arg_str(arguments, "terminal").or_else(|| arg_str(arguments, "shell_id")) {
         return Ok(id.to_string());
     }
     if let Some(id) = STATE.lock().unwrap().drawer.clone() {
@@ -245,7 +241,7 @@ async fn resolve(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 async fn open(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
     let id = pty_shell::call("PtyShell", arguments, cx).await?;
-    let connection = str_arg(arguments, "connection").map(str::to_string);
+    let connection = arg_str(arguments, "connection").map(str::to_string);
     remember(&id, Kind::Pty, connection.clone());
     // A remote shell's family is probed now, and only while it sits at a
     // prompt: the probe is typed, and a busy terminal would hand it to
@@ -989,7 +985,7 @@ async fn run_with_secrets(arguments: &Value, command: &str, cx: &ToolCtx<'_>) ->
 
 /// Waits for job `id`, started by [`run_with_secrets`], and returns its output.
 async fn wait_for_job(arguments: &Value, id: String, cx: &ToolCtx<'_>) -> Result<Value> {
-    remember(&id, Kind::Background, str_arg(arguments, "connection").map(str::to_string));
+    remember(&id, Kind::Background, arg_str(arguments, "connection").map(str::to_string));
     if captures(arguments) {
         CAPTURES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone());
     }
@@ -1099,7 +1095,7 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
     args["cmd"] = json!(command);
     let created = shell::create(&args, cx).await?;
     let id = created.shell_id;
-    remember(&id, Kind::Background, str_arg(arguments, "connection").map(str::to_string));
+    remember(&id, Kind::Background, arg_str(arguments, "connection").map(str::to_string));
     if captures(arguments) {
         CAPTURES.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone());
     }
@@ -1116,7 +1112,7 @@ async fn run_background(arguments: &Value, command: &str, cx: &ToolCtx<'_>) -> R
 }
 
 async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
-    let command = str_arg(arguments, "command").ok_or_else(|| anyhow::anyhow!("run needs command"))?;
+    let command = arg_str(arguments, "command").ok_or_else(|| anyhow::anyhow!("run needs command"))?;
     let background = arguments.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
     check_run_arguments(arguments)?;
     // A command given Vault secrets never goes through the terminal the person watches (its
@@ -1135,9 +1131,9 @@ async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
     // A connection other than the drawer's goes through open, so srv answers
     // as it does for open: the drawer switches, or a conflict says why not.
     // Without this the command would run on whatever the drawer is on.
-    if let Some(wanted) = str_arg(arguments, "connection") {
+    if let Some(wanted) = arg_str(arguments, "connection") {
         let current = known(&id).connection.unwrap_or_else(|| "local".to_string());
-        if wanted != current && str_arg(arguments, "terminal").is_none() {
+        if wanted != current && arg_str(arguments, "terminal").is_none() {
             id = open(arguments, cx).await?["terminal"].as_str().unwrap_or_default().to_string();
         }
     }
@@ -1152,7 +1148,7 @@ async fn run_action(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Value> {
              complete it, or for one that keeps running pass background: true"
         );
     }
-    let line = match str_arg(arguments, "cwd") {
+    let line = match arg_str(arguments, "cwd") {
         Some(cwd) => in_dir(command, cwd, family)?,
         None => command.to_string(),
     };

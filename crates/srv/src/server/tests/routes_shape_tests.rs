@@ -5,7 +5,6 @@ use axum::body::Body;
 use axum::http::{Method, Request};
 use tower::ServiceExt;
 
-use crate::server::route_scan::registered_routes;
 use crate::server::routes::{build_routers_with, SrvRouters};
 use crate::server::tests::test_state;
 
@@ -18,15 +17,11 @@ async fn status(router: &axum::Router, method: &Method, uri: &str) -> u16 {
     router.clone().oneshot(req).await.unwrap().status().as_u16()
 }
 
-/// Every route in `routes.rs`, one `(METHOD, path)` per method it names.
+/// Every route of the main router, one `(METHOD, path)` each. The model gateway takes any method and is not asked.
 fn method_paths() -> Vec<(Method, String)> {
     let mut out = Vec::new();
-    for route in registered_routes() {
-        for (name, method) in [("get", Method::GET), ("post", Method::POST), ("put", Method::PUT), ("patch", Method::PATCH), ("delete", Method::DELETE)] {
-            if route.methods.contains(&format!("{name}(")) {
-                out.push((method, sample(&route.path)));
-            }
-        }
+    for route in crate::server::route_table::declared().filter(|route| route.method != "ANY") {
+        out.push((Method::from_bytes(route.method.as_bytes()).expect("a method"), sample(route.path)));
     }
     out.sort_by(|a, b| (a.1.as_str(), a.0.as_str()).cmp(&(b.1.as_str(), b.0.as_str())));
     out.dedup();

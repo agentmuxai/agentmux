@@ -5,7 +5,7 @@
 //! put it back (srv's `GET /api/v1/app/workspace` and `POST /api/v1/agent/keep-running`). Both work for host and
 //! container agents. The request is recorded as the agent; whether to honour it is up to the workspace's timer.
 
-use super::app_tool::str_arg;
+use super::str_arg;
 use super::*;
 
 /// The most one request may ask for, minutes (srv refuses more).

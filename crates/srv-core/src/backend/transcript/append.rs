@@ -387,6 +387,8 @@ fn append_lines_run(
     use crate::backend::agent_session::OUTPUT_FILE;
     let mut offset = None;
     let mut pos = Vec::new();
+    // Whether any copy was written (a copy in a file that isn't counted has no position).
+    let mut stored = false;
     // The agent's zone first; the block's copy only if that failed.
     let global_only = global.is_some_and(|(_, zone)| is_defined_agent_zone(zone));
     let mut global_pos = None;
@@ -415,6 +417,7 @@ fn append_lines_run(
         if let Some(p) = append_transcript_lines(fs, block_id, OUTPUT_FILE, &records, stamp_tsidx, "filestore", false) {
             // Past the `\n` that closed a torn last line, if one was written.
             offset = Some(p.records_offset.max(0) as u64);
+            stored = true;
             if let Some(c) = p.counted {
                 pos.push(mps::StreamPos { stream: format!("b:{block_id}"), gen: c.gen, line: c.first_line, lines: c.lines });
             }
@@ -435,12 +438,13 @@ fn append_lines_run(
             // A prompt srv delivered: its origin is the cause of the call that answers it.
             crate::backend::token_ledger::note_prompt(zone, &records);
         }
+        stored |= landed.is_some();
         if let Some(c) = landed.and_then(|p| p.counted) {
             pos.push(mps::StreamPos { stream: format!("g:{zone}"), gen: c.gen, line: c.first_line, lines: c.lines });
         }
     }
     // A paired device's message gets its Audit row, with where its line landed.
-    crate::backend::viewer::audit::note_landed(&records, &pos);
+    crate::backend::viewer::audit::note_landed(block_id, &records, &pos, stored);
 
     let event_data = mps::WSFileEventData {
         zoneid: block_id.to_string(),
