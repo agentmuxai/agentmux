@@ -192,8 +192,6 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     let _ = PORTS.set((cli.web_port, cli.ws_port));
     let _ = WEB.set(web);
 
-
-
     ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(generated)
 }

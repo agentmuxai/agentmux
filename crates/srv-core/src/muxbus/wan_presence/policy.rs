@@ -54,9 +54,8 @@ impl Install {
 
     /// Why this install doesn't publish by default, if it doesn't.
     fn default_off(&self) -> Option<PresenceOffReason> {
-        // Headless first: a headless srv sets AGENTMUX_DISABLE_CLOUD_SUBSCRIBER
-        // itself (headless::prepare_env), which would otherwise read as a test
-        // harness.
+        // Headless first: a headless srv started with AGENTMUX_DISABLE_CLOUD_SUBSCRIBER
+        // set must read as headless, not as a test harness.
         if self.headless {
             Some(PresenceOffReason::Headless)
         } else if self.test_harness {
@@ -159,8 +158,8 @@ mod tests {
         assert!(!with(&[(FORCE_ENV, "true")]).forced, "only 1");
     }
 
-    /// A real headless srv sets AGENTMUX_DISABLE_CLOUD_SUBSCRIBER itself, so it
-    /// must still read as headless, not as a test harness.
+    /// A headless srv started with AGENTMUX_DISABLE_CLOUD_SUBSCRIBER set must
+    /// still read as headless, not as a test harness.
     #[test]
     fn a_headless_srv_says_headless_not_test_harness() {
         let install = Install::from_vars(true, "stable".into(), |name| {
