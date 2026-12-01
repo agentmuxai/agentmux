@@ -19,7 +19,8 @@ describe("the floater icons' stylesheet", () => {
 
     it("draws a chip, which is itself the item, at the bar's height with no frame", () => {
         expect(css).not.toMatch(/\.status-bar-item \.floater-chip\b/);
-        const chip = css.match(/\.status-bar \.status-bar-item\.floater-chip\s*\{([^}]*)\}/);
+        // Every chip that acts (StatusChip.tsx, which the floater icons use) shares the one rule.
+        const chip = css.match(/\.status-bar \.status-bar-item\.status-chip\s*\{([^}]*)\}/);
         expect(chip).not.toBeNull();
         expect(chip![1]).toMatch(/height:\s*100%;/);
         expect(chip![1]).toMatch(/min-height:\s*0;/);

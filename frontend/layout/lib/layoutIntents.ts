@@ -14,6 +14,7 @@
  */
 
 import { batch } from "solid-js";
+import { afterControlPaint } from "./controls/controlPath";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { LayoutIntent } from "@/types/rpc/LayoutIntent";
@@ -36,13 +37,13 @@ export type LayoutOutboxItem =
 /** Queue an intent with no tree change: the focused and magnified pane only. */
 export function sendViewIntent(model: LayoutModel): void {
     model.layoutOutbox.push({ kind: "intent", actionId: crypto.randomUUID(), intent: { type: "view" } });
-    void flushLayoutOutbox(model);
+    afterControlPaint(model, "flush", () => void flushLayoutOutbox(model));
 }
 
 /** Queue a pane-tab command behind everything already queued. */
 export function queueLayoutCommand(model: LayoutModel, run: () => Promise<void>): void {
     model.layoutOutbox.push({ kind: "command", run });
-    void flushLayoutOutbox(model);
+    afterControlPaint(model, "flush", () => void flushLayoutOutbox(model));
 }
 
 const SEND_ATTEMPTS = 3;

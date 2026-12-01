@@ -32,16 +32,19 @@ const LINE_PX = 40;
 const roomOf = (el: HTMLElement, axis: Axis): number =>
     axis === "y" ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
 
+/** The part holds more than fits on this axis. The one reading of "it overflows" for the wheel (scroll-handoff.ts too). */
+export const hasRoom = (el: HTMLElement, axis: Axis): boolean => roomOf(el, axis) > SLACK;
+
 /** The part scrolls on this axis: it has more than fits, and its overflow lets the wheel move it. */
 function scrolls(el: HTMLElement, axis: Axis): boolean {
-    if (roomOf(el, axis) <= SLACK) return false;
+    if (!hasRoom(el, axis)) return false;
     const style = getComputedStyle(el);
     const mode = axis === "y" ? style.overflowY : style.overflowX;
     return mode === "auto" || mode === "scroll" || mode === "overlay";
 }
 
-/** The part can move one way from where it is. */
-function canMove(el: HTMLElement, axis: Axis, dir: -1 | 1): boolean {
+/** The part can move one way from where it is: it is not at that edge. The slack is at the far edge only. */
+export function canMove(el: HTMLElement, axis: Axis, dir: -1 | 1): boolean {
     const at = axis === "y" ? el.scrollTop : el.scrollLeft;
     return dir < 0 ? at > 0 : at + SLACK < roomOf(el, axis);
 }

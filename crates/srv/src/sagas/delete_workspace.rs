@@ -310,6 +310,7 @@ mod tests {
                 src_tab_id: tab_ids[0].clone(),
                 edge: agentmux_common::PinEdge::Left,
                 size: 0.3,
+                members: Vec::new(),
             },
         )
         .await;

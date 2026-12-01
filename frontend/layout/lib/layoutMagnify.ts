@@ -19,6 +19,7 @@ import { clearLeafRevealGate } from "@/app/store/tab-reveal";
 import { sendViewIntent } from "./layoutIntents";
 import { askBeforeClose, beginClosing, endClosing } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
+import { controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
 
 /**
  * Toggle magnification of a given node.
@@ -114,7 +115,7 @@ export function removeMovedBlock(model: LayoutModel, blockId: string): boolean {
  * this pane and the user said yes — skip asking again. Used by
  * close-agent-tab.ts, which has to ask before it changes the pane.
  */
-export async function closeNode(model: LayoutModel, nodeId: string, opts?: { confirmed?: boolean }) {
+export async function closeNode(model: LayoutModel, nodeId: string, opts?: { confirmed?: boolean; paintFirst?: boolean }) {
     // A pane is closed once at a time: a second click while the first is still asking (the
     // busy-agent check, a prompt) or closing would run the whole thing again, and the second
     // ClosePane for the same blocks is what reported a failure for a close that was working.
@@ -144,7 +145,7 @@ export async function closeNode(model: LayoutModel, nodeId: string, opts?: { con
 /** The nodes of each layout whose close is under way (`closeNode`). */
 const closingNodes = new WeakMap<LayoutModel, Set<string>>();
 
-async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirmed?: boolean } | undefined, trace: CloseTrace) {
+async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirmed?: boolean; paintFirst?: boolean } | undefined, trace: CloseTrace) {
     const nodeToDelete = findNode(model.treeState.rootNode, nodeId);
     if (!nodeToDelete) {
         // TODO: clean up the ephemeral node handling
@@ -186,11 +187,13 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
         closingData = current.data;
     }
 
+    // A control's close: the pane leaves in this task, and the send and the caret move wait for the paint.
+    const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
         // Not focused: focusing the pane about to be deleted only to lose the
         // caret again. The survivor gets it from the selection observer.
         // SPEC_FOCUS_FOLLOWS_SELECTION_2026_10_08.md R5.
-        magnifyNodeToggle(model, nodeId, true, false);
+        hold(() => magnifyNodeToggle(model, nodeId, true, false));
     }
     const deleteAction: LayoutTreeDeleteNodeAction = {
         type: LayoutTreeActionType.DeleteNode,
@@ -204,7 +207,7 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
     // reports the error after; still in the tree means nothing changed and the error is the close's own.
     let commitError: unknown;
     try {
-        model.treeReducer(deleteAction);
+        hold(() => model.treeReducer(deleteAction));
     } catch (err) {
         if (findNode(model.treeState.rootNode, nodeId)) throw err;
         commitError = err;
@@ -218,6 +221,8 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
     clearLeafRevealGate(nodeId);
 
     try {
+        // srv is asked after the frame that shows the pane gone, and after the layout's own send queued by the delete.
+        if (opts?.paintFirst) await controlPaintPassed(model, "closePane");
         await model.onNodeDelete?.(closingData);
         trace.mark("closePane");
     } catch (err) {

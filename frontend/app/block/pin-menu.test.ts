@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ pins: [{ blockid: "a", edge: "left", size: 0.3, order: 0 }] }));
 vi.mock("@/app/store/global", () => ({ atoms: { workspace: () => ({ pins: h.pins }) } }));
-vi.mock("@/app/store/pin-actions", () => ({ togglePin: vi.fn() }));
+vi.mock("@/app/store/pin-actions", () => ({
+    togglePin: vi.fn(),
+    paneIsPinned: (blockId: string) => h.pins.some((p) => p.blockid === blockId),
+}));
 vi.mock("@/app/keybindings", () => ({ shortcutFor: () => "" }));
 
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";

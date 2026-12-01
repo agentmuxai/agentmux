@@ -22,6 +22,11 @@ pub(super) fn shelf_and_pins(ws: &Workspace, tabs: &[Tab]) -> (Option<String>, V
     }
 }
 
+/// The tabs of the pane that holds `block_id` in the shelf's layout (just `block_id` when it has no stack there).
+fn stack_of(tree: &agentmux_common::LayoutNode, block_id: &str) -> Vec<String> {
+    crate::backend::layout::find_leaf_containing_block(tree, block_id).and_then(|n| n.data.as_ref()).map(crate::backend::layout::leaf_members).unwrap_or_default()
+}
+
 /// Make each workspace's pins agree with its shelf's blocks: a pin whose block is not on the shelf goes, and a shelf
 /// block with no pin is pinned again on the left edge (it is never lost). Stores each changed list. When the blocks
 /// could not be read the tabs' block lists are empty, so every pin would look orphaned: nothing is changed then.
@@ -34,11 +39,14 @@ pub(super) fn reconcile(state: &mut State, mstore: &Store, blocks_loaded: bool) 
     for id in ids {
         let Some(shelf) = state.workspaces[&id].pin_shelf_tab_id.clone() else { continue };
         let on_shelf: Vec<String> = state.tabs.get(&shelf).map(|t| t.block_ids.clone()).unwrap_or_default();
+        let tree = state.tabs.get(&shelf).and_then(|t| t.rootnode.clone());
         let record = state.workspaces.get_mut(&id).expect("listed above");
         let before = record.pins.clone();
         record.pins.retain(|p| on_shelf.contains(&p.block_id));
+        // The other tabs of a pinned pane's stack are on the shelf too, and have no pin of their own.
+        let stacked: Vec<String> = tree.as_ref().map(|t| record.pins.iter().flat_map(|p| stack_of(t, &p.block_id)).collect()).unwrap_or_default();
         for block_id in &on_shelf {
-            if !record.pins.iter().any(|p| &p.block_id == block_id) {
+            if !record.pins.iter().any(|p| &p.block_id == block_id) && !stacked.contains(block_id) {
                 tracing::warn!(target: "srv-persist", workspace = %id, block = %block_id, "[srv-persist] bootstrap: a block on the pin shelf had no pin; pinning it again");
                 let order = next_order(&record.pins, PinEdge::Left);
                 record.pins.push(PinRecord { block_id: block_id.clone(), edge: PinEdge::Left, size: clamp_size(DEFAULT_PIN_SIZE), order });
@@ -96,6 +104,18 @@ mod tests {
         reconcile(&mut state, &store, true);
         assert_eq!(state.workspaces["w"].pins, vec![pin("a")]);
         assert_eq!(store.get::<Workspace>("w").unwrap().unwrap().pins, vec![pin("a")], "the stored list is corrected too");
+    }
+
+    #[test]
+    fn the_other_tabs_of_a_pinned_stack_are_not_pinned_again() {
+        use agentmux_common::{LayoutNode, LayoutNodeData};
+        let (mut state, store) = state_with_shelf(&["a", "b", "c"], vec![pin("a")]);
+        // `a` and `b` are one pane (a stack); `c` is a block of the shelf that is in no pin's pane.
+        let leaf = LayoutNode { data: Some(LayoutNodeData { block_id: "a".into(), block_stack: vec!["a".into(), "b".into()], active_block_id: "a".into(), ..Default::default() }), ..Default::default() };
+        state.tabs.get_mut("shelf").unwrap().rootnode = Some(leaf);
+        reconcile(&mut state, &store, true);
+        let ids: Vec<&str> = state.workspaces["w"].pins.iter().map(|p| p.block_id.as_str()).collect();
+        assert_eq!(ids, vec!["a", "c"], "b rides with a; c is a lost block and is pinned again");
     }
 
     #[test]

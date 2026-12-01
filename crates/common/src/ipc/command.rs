@@ -481,6 +481,9 @@ pub enum Command {
         edge: crate::pin::PinEdge,
         /// A fraction of the content area; clamped.
         size: f64,
+        /// The other tabs of the pane's stack, which move with it and have no pin of their own.
+        #[serde(default)]
+        members: Vec<String>,
     },
     /// Unpin a pane: move `block_id` from the shelf into `dst_tab_id` (at `dst_index`, clamped) and drop its pin.
     /// The layout node goes separately.
@@ -489,6 +492,9 @@ pub enum Command {
         block_id: String,
         dst_tab_id: String,
         dst_index: u32,
+        /// The other tabs of the pane's stack, which move with it.
+        #[serde(default)]
+        members: Vec<String>,
     },
     /// Move a pin to another edge and/or change its band's thickness.
     SetPin {

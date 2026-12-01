@@ -6,7 +6,7 @@
 // where the pane is on screen, and says why a pin was refused.
 
 import { isPinned, nearestEdge, pinBandOf, sizeFor, type Rect } from "@/app/workspace/pin-band";
-import { atoms, pushNotification } from "./global";
+import { atoms, MOS, pushNotification } from "./global";
 import * as services from "./services";
 
 const TAB_AREA_SELECTOR = "[data-pin-area]";
@@ -28,6 +28,15 @@ export function pinPlacementFor(blockId: string): { edge: PinEdge; size: number 
     return { edge, size: sizeFor(edge, pane, area) };
 }
 
+/** Whether the pane `blockId` is pinned: it has a pin, or it is another tab of a pinned pane's stack (the pin shelf holds
+ *  every tab of a pinned pane). Reactive: the shelf tab is read through its atom, so a memo that calls this re-runs when the
+ *  shelf's block list changes, whichever of the workspace and the tab updates first. */
+export function paneIsPinned(blockId: string): boolean {
+    const ws = atoms.workspace();
+    const shelf = ws?.pinshelftabid ? (MOS.getMuxObjectAtom<Tab>(MOS.makeORef("tab", ws.pinshelftabid))()?.blockids ?? []) : [];
+    return isPinned(ws, blockId, shelf);
+}
+
 function say(title: string, message: string): void {
     pushNotification({
         icon: "fa-thumbtack",
@@ -43,7 +52,7 @@ function say(title: string, message: string): void {
 export async function pinPane(blockId: string): Promise<void> {
     const ws = atoms.workspace();
     const tabId = atoms.activeTabId();
-    if (!ws || !tabId || isPinned(ws, blockId)) return;
+    if (!ws || !tabId || paneIsPinned(blockId)) return;
     const { edge, size } = pinPlacementFor(blockId);
     try {
         await services.WorkspaceService.PinBlockToWindow(ws.oid, blockId, tabId, edge, size);
@@ -56,7 +65,7 @@ export async function pinPane(blockId: string): Promise<void> {
 export async function unpinPane(blockId: string): Promise<void> {
     const ws = atoms.workspace();
     const tabId = atoms.activeTabId();
-    if (!ws || !isPinned(ws, blockId)) return;
+    if (!ws || !paneIsPinned(blockId)) return;
     try {
         await services.WorkspaceService.UnpinBlockFromWindow(ws.oid, blockId, tabId ?? "");
     } catch (e) {
@@ -66,7 +75,7 @@ export async function unpinPane(blockId: string): Promise<void> {
 
 /** Pin the pane if it is not pinned, unpin it if it is. */
 export function togglePin(blockId: string): Promise<void> {
-    return isPinned(atoms.workspace(), blockId) ? unpinPane(blockId) : pinPane(blockId);
+    return paneIsPinned(blockId) ? unpinPane(blockId) : pinPane(blockId);
 }
 
 /** Change the band's edge or thickness: every pinned pane follows it. */
