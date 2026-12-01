@@ -59,9 +59,34 @@ pub fn reclaim_or_say_headless_running(data_dir: &Path) {
     if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
         let (title, body) = headless_running_words(pid);
         crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
-        crate::show_fatal_dialog(title, &body);
+        tell_the_person(title, &body);
         std::process::exit(0);
     }
+}
+
+/// Print the words, and on macOS show them in a native alert too: a launcher started from the Finder has no terminal to print
+/// to. The text goes to `osascript` as arguments, never into the script, so nothing in it is parsed. Not
+/// `show_fatal_dialog`, whose other callers (out of memory, an expired upgrade) do not wait on a button.
+fn tell_the_person(title: &str, body: &str) {
+    eprintln!("{body}");
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon caution",
+                "-e",
+                "end run",
+            ])
+            .arg(title)
+            .arg(body)
+            .stdin(std::process::Stdio::null())
+            .output();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
 }
 
 /// Whether an `agentmux-srv` was started headless, from its arguments and its arguments with its environment

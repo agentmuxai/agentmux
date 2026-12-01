@@ -539,28 +539,8 @@ pub(crate) fn show_fatal_dialog(title: &str, body: &str) {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn show_fatal_dialog(title: &str, body: &str) {
+pub(crate) fn show_fatal_dialog(_title: &str, body: &str) {
     eprintln!("{}", body);
-    // A launcher started from the Finder has no terminal to print to: macOS gets a native alert (`osascript`, as the
-    // upgrade question does). The text goes in as arguments, never into the script, so nothing in it is parsed.
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("/usr/bin/osascript")
-            .args([
-                "-e",
-                "on run argv",
-                "-e",
-                "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon caution",
-                "-e",
-                "end run",
-            ])
-            .arg(title)
-            .arg(body)
-            .stdin(std::process::Stdio::null())
-            .output();
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = title;
 }
 
 // This test binary must hold this checkout's code, not another clone's from
