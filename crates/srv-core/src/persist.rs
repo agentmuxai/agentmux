@@ -239,7 +239,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
             },
         );
     }
-    pins::reconcile(&mut state, mstore);
+    pins::reconcile(&mut state, mstore, blocks_loaded);
     // Phase E.5 — load Window→Workspace mappings. Used by sagas
     // (TearOff/Restore/CreateWindow/CloseWindow) that coordinate
     // window+workspace lifecycle. Skip windows whose `workspaceid`
