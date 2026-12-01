@@ -26,42 +26,22 @@ import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isSelfRelease } from "./pane-self-release";
 import { paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
-import { handlePaneTabDragEnd, type PaneTabDragPayload } from "./pane-tab-tearoff";
+import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { openTearOffWindow, measureSourcePaneSize } from "./tear-off-pool-helper";
 import { endLiveFollow } from "./live-follow";
 import { getTabGrabOffset } from "@/app/tab/tab-grab-offset";
 import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
-import type { LayoutNode } from "@/layout/lib/types";
 import { endDrag, endReleasedSession, session } from "./drag-session";
 import { endedByEscape } from "./native-cancel";
 import { dragWasStalled } from "./drag-stall";
 import { probeNativePicture } from "./native-picture-probe";
 import { paneDragCandidate, pressIsOnTab, prewarmTearOffSnapshot, takeTearOffSnapshot, takeWindowTabSnapshot } from "./tearoff-snapshot";
 
-// Shared drag state set by TileLayout / TabBar drag handlers
-export type DragItemPayload =
-    // sourceTabId: the tab the tile drag originated in — consumed by the
-    // in-window pane->tab drop path (droppable-tab.tsx) to build the
-    // cross-tab redock call. Optional: cross-window consumers don't use it.
-    // selfRelease: released over its own pane, so it tears off wherever the pointer is (pane-self-release.ts).
-    | { kind: "tile"; node: LayoutNode; sourceTabId?: string; selfRelease?: boolean }
-    | { kind: "tab"; tabId: string; workspaceId: string }
-    // One Pane Tab pill (PaneTabStrip) — torn off on its own, never via
-    // the "tab" (whole window tab) path below. pane-tab-tearoff.ts.
-    | PaneTabDragPayload;
-
-// Module-level drag state so TileLayout/TabBar can set it before dragend fires
-let _currentDragPayload: DragItemPayload | null = null;
-
-export function setCurrentDragPayload(payload: DragItemPayload | null) {
-    _currentDragPayload = payload;
-}
-
-export function getCurrentDragPayload(): DragItemPayload | null {
-    return _currentDragPayload;
-}
+// The payload of the drag in progress has one holder for every platform (drag-payload.ts).
+export { getCurrentDragPayload, setCurrentDragPayload };
 
 /**
  * A pane about to be dragged: picture it now, while it's still drawn normally, in case the drag tears it off
@@ -98,7 +78,7 @@ function CrossWindowDragMonitor(): JSX.Element {
 
         const checkAndFireFallback = async () => {
             fallbackTimer = null;
-            const payload = _currentDragPayload;
+            const payload = getCurrentDragPayload();
             if (!payload) return;
             // dragend never reached this window, so the source never
             // released its session; end it here once the fallback decides.
@@ -115,7 +95,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             // no-ops).
             if (dragSession?.escaped) {
                 endSession();
-                _currentDragPayload = null;
+                setCurrentDragPayload(null);
                 Logger.info("dnd:cross", "cross-window drag fallback aborted via Escape");
                 return;
             }
@@ -134,7 +114,7 @@ function CrossWindowDragMonitor(): JSX.Element {
 
             // The drag's own dragend may have arrived during that query and
             // handled the release already; then it isn't this fallback's.
-            if (_currentDragPayload !== payload) {
+            if (getCurrentDragPayload() !== payload) {
                 Logger.debug("dnd:cross", "fallback: dragend handled the release meanwhile");
                 return;
             }
@@ -147,7 +127,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             }
 
             // Button released outside our window — OLE didn't deliver dragend.
-            _currentDragPayload = null;
+            setCurrentDragPayload(null);
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
@@ -157,7 +137,7 @@ function CrossWindowDragMonitor(): JSX.Element {
         // Cursor left our WebView2 window — arm the fallback.
         const handleDragLeave = (e: DragEvent) => {
             if (e.relatedTarget !== null) return; // just moved to another element inside us
-            if (!_currentDragPayload) return;
+            if (!getCurrentDragPayload()) return;
             if (fallbackTimer === null) {
                 Logger.debug("dnd:cross", "dragleave (outside window) — arming fallback timer");
                 fallbackTimer = setTimeout(checkAndFireFallback, 800);
@@ -176,8 +156,8 @@ function CrossWindowDragMonitor(): JSX.Element {
         const handleDragEnd = async (e: DragEvent) => {
             clearFallback();
             const dragSession = endReleasedSession("dragend");
-            const payload = _currentDragPayload;
-            _currentDragPayload = null;
+            const payload = getCurrentDragPayload();
+            setCurrentDragPayload(null);
 
             // Snapshot the grab offset RIGHT NOW. pragmatic-dnd's onDrop
             // in droppable-tab.tsx clears it via setTabGrabOffset(null);

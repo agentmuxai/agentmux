@@ -14,37 +14,19 @@ import { WorkspaceService } from "@/app/store/services";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isSelfRelease } from "./pane-self-release";
 import { paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
-import { handlePaneTabDragEnd, type PaneTabDragPayload } from "./pane-tab-tearoff";
+import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { endedByEscape } from "./native-cancel";
 import { dragWasStalled } from "./drag-stall";
 import { openTearOffWindow, measureSourcePaneSize } from "./tear-off-pool-helper";
 import { onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
-import type { LayoutNode } from "@/layout/lib/types";
 import { endReleasedSession } from "./drag-session";
 import { onWindowDrag } from "./window-drag-events";
 
-export type DragItemPayload =
-    // sourceTabId: the tab the tile drag originated in — consumed by the
-    // in-window pane->tab drop path (droppable-tab.tsx) to build the
-    // cross-tab redock call. Optional: cross-window consumers don't use it.
-    // selfRelease: released over its own pane, so it tears off wherever the pointer is (pane-self-release.ts).
-    | { kind: "tile"; node: LayoutNode; sourceTabId?: string; selfRelease?: boolean }
-    | { kind: "tab"; tabId: string; workspaceId: string }
-    // One Pane Tab pill (PaneTabStrip) — torn off on its own, never via
-    // the "tab" (whole window tab) path below. pane-tab-tearoff.ts.
-    | PaneTabDragPayload;
-
-let _currentDragPayload: DragItemPayload | null = null;
-
-export function setCurrentDragPayload(payload: DragItemPayload | null) {
-    _currentDragPayload = payload;
-}
-
-export function getCurrentDragPayload(): DragItemPayload | null {
-    return _currentDragPayload;
-}
+// The payload of the drag in progress has one holder for every platform (drag-payload.ts).
+export { getCurrentDragPayload, setCurrentDragPayload };
 
 function CrossWindowDragMonitor(): JSX.Element {
     let windowLabelRef: string | null = null;
@@ -55,8 +37,8 @@ function CrossWindowDragMonitor(): JSX.Element {
 
         const handleDragEnd = async (e: DragEvent) => {
             const dragSession = endReleasedSession("dragend");
-            const payload = _currentDragPayload;
-            _currentDragPayload = null;
+            const payload = getCurrentDragPayload();
+            setCurrentDragPayload(null);
 
             Logger.info("dnd:cross", "dragend fired", { hasPayload: !!payload, dropEffect: e.dataTransfer?.dropEffect });
 
@@ -107,12 +89,12 @@ function CrossWindowDragMonitor(): JSX.Element {
         // `dragend` then completes successfully, so the user sees a clear
         // mismatch: cursor says "no", behavior says "yes". Telling the
         // browser "this is a valid drop target everywhere" while a cross-
-        // window drag is in flight (i.e. _currentDragPayload is set) keeps
+        // window drag is in flight (i.e. the drag payload is set) keeps
         // the cursor on the "move" affordance throughout, matching the
         // actual outcome. Gated on payload so we don't hijack unrelated DnD
         // sessions (file drops, etc.).
         const handleDragOver = (e: DragEvent) => {
-            if (_currentDragPayload == null) return;
+            if (getCurrentDragPayload() == null) return;
             e.preventDefault();
             if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
         };

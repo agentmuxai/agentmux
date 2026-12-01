@@ -25,9 +25,9 @@ import {
 } from "@/layout/lib/tabTearOff";
 import { beginDrag, isUnderway, markReleased, onSessionEnded, session } from "./drag-session";
 import { watchEscapeDuringDrag } from "./escape-watch";
-import { endedByEscape } from "./native-cancel";
 import type { HomeLayout } from "./pane-live-follow";
 import { ensureTabPicture } from "./tearoff-snapshot";
+import { watchDragWindowExit } from "./window-exit-watch";
 
 /** Stops the window watch of the tab drag that is on (or of the last one, until its `dragend`). */
 let stopWindowWatch: (() => void) | undefined;
@@ -43,31 +43,19 @@ let outside = false;
 function watchWindowExit(): void {
     stopWindowWatch?.();
     outside = false;
-    if (typeof document === "undefined") return;
-    const left = (e: DragEvent) => {
-        if (e.relatedTarget !== null) return;
-        outside = true;
-        tabTearOffShown();
-    };
-    const entered = (e: DragEvent) => {
-        if (e.relatedTarget === null) outside = false;
-    };
-    const ended = (e: DragEvent) => {
-        stop();
-        if (e.dataTransfer?.dropEffect !== "none") return;
-        void endedByEscape("none").then((cancelled) => {
-            if (cancelled) endTabTearOff();
-        });
-    };
-    const stop = () => {
-        document.removeEventListener("dragleave", left);
-        document.removeEventListener("dragenter", entered);
-        document.removeEventListener("dragend", ended);
-        if (stopWindowWatch === stop) stopWindowWatch = undefined;
-    };
-    document.addEventListener("dragleave", left);
-    document.addEventListener("dragenter", entered);
-    document.addEventListener("dragend", ended);
+    const stop = watchDragWindowExit({
+        left: () => {
+            outside = true;
+            tabTearOffShown();
+        },
+        entered: () => {
+            outside = false;
+        },
+        cancelled: () => endTabTearOff(),
+        stopped: () => {
+            if (stopWindowWatch === stop) stopWindowWatch = undefined;
+        },
+    });
     stopWindowWatch = stop;
 }
 
