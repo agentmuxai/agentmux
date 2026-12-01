@@ -95,3 +95,21 @@ fn the_detail_text_names_the_waste_and_what_is_not_counted() {
         assert!(text.contains(want), "{want:?} missing from:\n{text}");
     }
 }
+
+#[test]
+fn the_kanban_answer_carries_the_splits_and_waste_without_repeating_the_card_figure() {
+    let (_d, s) = store_with_task();
+    spend(&s, "progress", "tool:Read", "loap", 3, 100, 800, 100);
+    spend(&s, AFTER_RELEASE, "user", "loap", 1, 0, 0, 40);
+    let v = s.work_tokens_detail("t1").unwrap().unwrap().for_card();
+    let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["agents", "causes", "stages", "waste"]);
+    // Largest first, the spend after release in none of them.
+    assert_eq!(v["stages"], serde_json::json!([{ "name": "progress", "total": 1000, "calls": 3 }]));
+    assert_eq!(v["causes"][0]["name"], "tool:Read");
+    assert_eq!(v["agents"][0]["name"], "loap sonnet");
+    for k in ["rework_rounds", "ci_rounds", "outside_review_rounds", "repeated_reads", "compactions", "rebuilt_calls", "rebuilt_tokens", "total_tokens", "tools"] {
+        assert!(v["waste"].get(k).is_some(), "waste has {k}: {v}");
+    }
+}
