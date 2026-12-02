@@ -95,7 +95,7 @@ pub fn lines(r: &Reach, settings: &Path) -> Vec<String> {
         format!("relay: no, because {RELAY_OFF_ENV} is set")
     };
     let presence = match &r.presence_off {
-        None => "listed among your devices: yes (the setting `cloud:publishpresence` turns it off)".to_string(),
+        None => "listed among your devices: yes, once an AgentMux account is connected (the setting `cloud:publishpresence` turns it off)".to_string(),
         Some(why) => format!("listed among your devices: no, because {}", why_off(why)),
     };
     vec![lan, relay, presence]
@@ -163,6 +163,15 @@ mod tests {
         let all_off = lines(&Reach { lan: false, relay: false, presence_off: Some(Off::Setting) }, file);
         assert!(all_off.iter().all(|l| l.contains(": no")), "{all_off:?}");
         assert!(all_off[0].contains("/x/settings.json"), "the file to change is named: {all_off:?}");
+    }
+
+    #[test]
+    fn the_lines_that_need_an_account_say_so() {
+        // With no account connected the server publishes nothing, and the relay carries nothing: a plain "yes" would
+        // tell a fresh install that device discovery already works.
+        let on = lines(&Reach { lan: true, relay: true, presence_off: None }, Path::new("/x/settings.json"));
+        assert!(on[1].contains("once an AgentMux account is connected"), "{on:?}");
+        assert!(on[2].contains("once an AgentMux account is connected"), "{on:?}");
     }
 
     #[test]
