@@ -15,29 +15,16 @@ use agentmux_common::lan_firewall_rules::Mode;
 #[cfg(windows)]
 mod win;
 
-/// Make the machine's firewall let LAN peers in: the two port rules, no blocking rule of ours, no rule of a program
-/// that is gone.
-pub const CONFIGURE_FLAG: &str = "--configure-lan-firewall";
+/// The flag, and the exit codes the helper says how it went with, are shared with the server, which runs the helper when
+/// the person asks for the setup.
+#[cfg_attr(not(windows), allow(unused_imports))]
+pub use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_FAILED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
 /// Remove the two port rules (the uninstaller).
 pub const REMOVE_FLAG: &str = "--remove-lan-firewall";
 /// Given to the copy this one starts with administrator permission, so that copy never asks again.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub const ELEVATED_FLAG: &str = "--lan-firewall-elevated";
 
-/// The rules are as asked, or were already.
-pub const EXIT_OK: i32 = 0;
-/// The administrator answered no to Windows' prompt (`ERROR_CANCELLED`).
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const EXIT_CANCELLED: i32 = 1223;
-/// A policy decides the firewall's rules: local rules are ignored, so nothing here can help.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const EXIT_MANAGED: i32 = 2;
-/// Anything else; the reason is on stderr.
-pub const EXIT_FAILED: i32 = 3;
-/// The rules are as asked, but some of the firewall's rules could not be read, so it cannot be said that none of them
-/// blocks AgentMux (or, when removing, is one of ours). Not a success: the count is on stderr.
-#[cfg_attr(not(windows), allow(dead_code))]
-pub const EXIT_UNVERIFIED: i32 = 4;
 
 /// The mode the arguments ask for, if either flag is there. Configure wins when both are.
 fn requested_mode(args: &[String]) -> Option<Mode> {

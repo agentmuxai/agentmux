@@ -1122,6 +1122,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
     super::native_memory_handlers::register_native_memory_handlers(engine, &state);
     super::native_memory_adopt_handlers::register(engine, &state);
     super::dreams_handlers::register(engine, &state);
+    super::lan_firewall_handlers::register(engine);
 
     // Memory delivery: the hidden reinjection's claim against the
     // SessionStart hook (memorydelivery:claim_fallback).

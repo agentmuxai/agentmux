@@ -2,8 +2,8 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
 -- ok: nothing
 -- unknown: nothing
 -- off: nothing
--- needs-setup: ⚠ LAN needs one-time setup: Windows Firewall has no rule letting other devices reach this AgentMux
--- blocked: ⚠ LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the "Block all incoming connections" setting. Other devices can't reach this one
+-- needs-setup: ⚠ LAN needs one-time setup: Windows Firewall has no rule letting other devices reach this AgentMuxSet up
+-- blocked: ⚠ LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the "Block all incoming connections" setting. Other devices can't reach this oneSet up
 -- public-network: ⚠ LAN: Windows treats this network as Public, which blocks incoming connections. Mark it Private to use LAN
 -- managed: ⚠ LAN: your administrator manages the firewall for this device, so AgentMux cannot open it
 -- off: nothing
@@ -46,6 +46,8 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span>
         "⚠"
         "LAN: Windows Firewall is blocking incoming connections to AgentMux, through a Block rule or the "Block all incoming connections" setting. Other devices can't reach this one"
+      <button data-testid="lan-firewall-setup" type="button" class="ui-button ui-tone-neutral ui-density-compact">
+        "Set up"
     <div class="status-bar-popover-row" style="padding-left:12px;opacity:0.5;font-size:0.85em">
       <span>
         "Searching for peers…"

@@ -165,6 +165,7 @@ pub const ALWAYS: &[&str] = &[
     "jobs.templates.make_drone",
     "jobs.templates.uninstall",
     "kanban.act",
+    "lan:firewall:setup",
     "linkagentidentity",
     "lspstart",
     "lspstop",

@@ -11,6 +11,7 @@ import { getHostName } from "@/store/global";
 import { devModeOn } from "@/app/store/dev-mode";
 import { Show, type JSX } from "solid-js";
 import { firewallMessage } from "./lan-indicator";
+import { createLanFirewallSetup, LanFirewallSetupAnswer, LanFirewallSetupButton } from "./LanFirewallNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { isLinux, isMacOS } from "@/util/platformutil";
@@ -95,6 +96,7 @@ export function ProcessRows(props: StateProps): JSX.Element {
 /** The LAN discovery switch, then what is wrong (the error, the firewall, being undiscoverable), then the peers. */
 export function LanRows(props: Props): JSX.Element {
     const p = props.p;
+    const setup = createLanFirewallSetup();
     return (
         <>
             {/* Network — LAN discovery toggle.
@@ -147,6 +149,8 @@ export function LanRows(props: Props): JSX.Element {
                         }}
                     >
                         <span>⚠ {message()}</span>
+                        <LanFirewallSetupButton status={p.lanFirewall()?.status} setup={setup} />
+                        <LanFirewallSetupAnswer setup={setup} />
                     </div>
                 )}
             </Show>

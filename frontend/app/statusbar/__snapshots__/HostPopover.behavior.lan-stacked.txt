@@ -44,6 +44,8 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span>
         "⚠"
         "LAN needs one-time setup: Windows Firewall has no rule letting other devices reach this AgentMux"
+      <button data-testid="lan-firewall-setup" type="button" class="ui-button ui-tone-neutral ui-density-compact">
+        "Set up"
     <div class="status-bar-popover-row" data-testid="lan-undiscoverable" style="padding-left:12px;font-size:0.85em;color:var(--warning-text-color)">
       <span>
         "⚠ Other machines can't see this one, even though it may see them. Another program may be using the mDNS port (UDP 5353). AgentMux keeps retrying on its own ("

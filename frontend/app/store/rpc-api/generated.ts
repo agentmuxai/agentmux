@@ -231,6 +231,7 @@ import type { CommandInputHistoryRestoreData } from "@/types/rpc/CommandInputHis
 import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHistorySearchData";
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
+import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
 import type { CommandLayoutPreviewData } from "@/types/rpc/CommandLayoutPreviewData";
@@ -484,6 +485,7 @@ import type { JobsRunsResult } from "@/types/rpc/JobsRunsResult";
 import type { JobsSaveRequest } from "@/types/rpc/JobsSaveRequest";
 import type { JobsSaveResult } from "@/types/rpc/JobsSaveResult";
 import type { JobsUpdateDiffRequest } from "@/types/rpc/JobsUpdateDiffRequest";
+import type { LanFirewallSetupResult } from "@/types/rpc/LanFirewallSetupResult";
 import type { LaunchCost } from "@/types/rpc/LaunchCost";
 import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
 import type { LayoutOpenResult } from "@/types/rpc/LayoutOpenResult";
@@ -2329,6 +2331,14 @@ export const GeneratedApi = {
   // command "agent:memory:dream_now"
   DreamNowCommand(client: RpcClient, data: CommandDreamNowData, opts?: RpcOpts): Promise<DreamNowResult> {
     return client.rpcCall("agent:memory:dream_now", data, opts);
+  },
+  // command "lan:firewall:setup"
+  LanFirewallSetupCommand(
+    client: RpcClient,
+    data: CommandLanFirewallSetupData,
+    opts?: RpcOpts
+  ): Promise<LanFirewallSetupResult> {
+    return client.rpcCall("lan:firewall:setup", data, opts);
   },
   // command "agent:memory:dream_apply"
   DreamApplyCommand(client: RpcClient, data: CommandDreamApplyData, opts?: RpcOpts): Promise<DreamDecisionResult> {

@@ -33,7 +33,8 @@ vi.mock("@/app/store/mps", () => ({
 vi.mock("@/app/store/ws", () => ({ addWSReconnectHandler: () => {} }));
 const setConfig = vi.fn();
 let settings: Record<string, unknown> = {};
-vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings }));
+let firewall: { status: string } | null = null;
+vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings, lanFirewallAtom: () => firewall }));
 
 import { ago, DevicesSection } from "./devices-section";
 
@@ -56,6 +57,7 @@ describe("DevicesSection", () => {
         canSend.mockReset();
         setConfig.mockReset();
         settings = {};
+        firewall = null;
     });
     afterEach(() => cleanup());
 
@@ -165,6 +167,17 @@ describe("DevicesSection", () => {
         expect(await screen.findByText(/No devices paired/)).toBeInTheDocument();
     });
 
+    it("says what Windows Firewall does to other computers, with the setup button, only when it is a problem", async () => {
+        listDevices.mockResolvedValue({ devices: [] });
+        const { unmount } = render(() => <DevicesSection />);
+        await screen.findByText("Cloud presence");
+        expect(screen.queryByTestId("lan-firewall-notice")).toBeNull();
+        unmount();
+        firewall = { status: "needs-setup" };
+        render(() => <DevicesSection />);
+        expect(await screen.findByTestId("lan-firewall-notice")).toHaveTextContent("one-time setup");
+        expect(screen.getByTestId("lan-firewall-setup")).toBeInTheDocument();
+    });
     it("shows Cloud presence below the paired devices", async () => {
         listDevices.mockResolvedValue({ devices: [] });
         render(() => <DevicesSection />);

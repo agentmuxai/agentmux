@@ -12,6 +12,7 @@
 
 import type { JSX } from "solid-js";
 
+import { LanFirewallNotice } from "@/app/statusbar/LanFirewallNotice";
 import { settingsAtom } from "@/app/store/global";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader, set, SettingRow, ToggleControl } from "../settings-controls";
@@ -83,6 +84,7 @@ export function DevicesSection(): JSX.Element {
     return (
         <div class="settings-section-body settings-section-body--single">
             <SectionHeader label={DEVICES_SETTINGS.pairedDevices.label} />
+            <LanFirewallNotice />
             <PairedDevices
                 s={s}
                 id={DEVICES_SETTINGS.pairedDevices.id}

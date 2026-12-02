@@ -5583,6 +5583,25 @@
     }
   },
   {
+    "command": "lan:firewall:setup",
+    "request": "agentmux_srv_core::backend::rpc_types::lan_firewall::CommandLanFirewallSetupData",
+    "requestName": "CommandLanFirewallSetupData",
+    "requestTs": {
+      "imports": [
+        "CommandLanFirewallSetupData"
+      ],
+      "name": "CommandLanFirewallSetupData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_firewall::LanFirewallSetupResult",
+    "responseName": "LanFirewallSetupResult",
+    "responseTs": {
+      "imports": [
+        "LanFirewallSetupResult"
+      ],
+      "name": "LanFirewallSetupResult"
+    }
+  },
+  {
     "command": "layout.applyIntent",
     "request": "agentmux_srv_core::backend::rpc_types::layout::CommandLayoutIntentData",
     "requestName": "CommandLayoutIntentData",
