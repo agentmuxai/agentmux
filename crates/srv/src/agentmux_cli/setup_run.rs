@@ -15,7 +15,7 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         data_home_override().is_some(),
         settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME),
     );
-    let current = match settings::read_for_setup(&paths.instance_dir, never_ran) {
+    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
@@ -88,7 +88,7 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             open_code = cmd_client(paths, "open", &[]);
         }
     }
-    say_what_happens_next(paths, &plan, open_code);
+    say_what_happens_next(paths, &plan, open_code, files_because.as_deref());
     if open_code != 0 {
         open_code
     } else if left_undone {
@@ -143,8 +143,12 @@ fn apply_service(paths: &DataPaths, home: &Path, args: &setup::SetupArgs, plan: 
 }
 
 /// The closing block: how to open AgentMux, and where things are.
-fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32) {
+fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32, files_because: Option<&str>) {
     println!("\nWhat happens next");
+    // The keychain is what a first run takes wherever one works: files are said, with why, so no one finds out later.
+    if let Some(why) = files_because.filter(|_| plan.settings.secret_store == settings::SecretStore::File) {
+        tell!("  Secrets are kept in owner-only files, because {why}. `agentmux setup --secret-store keychain` chooses the keychain.");
+    }
     if plan.open && open_code != 0 {
         tell!("  The browser step did not finish. Run `agentmux open` to try again, or `agentmux open --print` to get a line to open in your own browser (a server you reached over ssh has no screen to open one on).");
     } else if !plan.start {

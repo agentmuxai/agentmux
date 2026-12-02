@@ -27,6 +27,17 @@ const POLL: Duration = Duration::from_millis(500);
 /// Runs `open` or `logout` and exits when that is what srv was started as; returns for any other start.
 pub(crate) async fn exit_if_requested() {
     let Ok(cli) = <CliArgs as clap::Parser>::try_parse_from(std::env::args_os()) else { return };
+    if matches!(cli.command, Some(SrvCommand::ProbeKeychain)) {
+        use crate::identity::secret_store::KeychainProbe;
+        let line = match crate::identity::secret_store::probe_keychain(Duration::from_secs(8)) {
+            KeychainProbe::Works => "works".to_string(),
+            KeychainProbe::Absent(why) => format!("absent: {why}"),
+            KeychainProbe::NoAnswer => "no-answer".to_string(),
+            KeychainProbe::RoundTripFailed(why) => format!("failed: {why}"),
+        };
+        println!("{line}");
+        std::process::exit(if line == "works" { 0 } else { 1 });
+    }
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
