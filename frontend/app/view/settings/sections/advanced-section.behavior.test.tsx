@@ -135,6 +135,9 @@ const CONFIGURED = {
     "agent:container_cpus": 0,
     "model:spend_cap_usd:openrouter": "none",
     "model:spend_cap_usd:anthropic": 500,
+    "model:spend_cap_usd:bedrock": 50,
+    "model:bedrock_region": "eu-west-1",
+    "model:bedrock_profile": "us",
     "agent:subagentmodel": "opus",
     "agent:exploremodel": "inherit",
     "agent:compacthints": false,
@@ -206,6 +209,8 @@ describe("AdvancedSection, pinned", () => {
         trigger("compact_at", -3);
         trigger("route_spend_cap_openrouter", 250);
         trigger("route_spend_cap_openrouter", -5);
+        trigger("route_spend_cap_bedrock", 75);
+        trigger("route_spend_cap_bedrock", -1);
         trigger("route_spend_cap_anthropic", 500);
         trigger("route_spend_cap_anthropic", -1);
         trigger("preview_skid_notches", 4.6);
@@ -226,6 +231,34 @@ describe("AdvancedSection, pinned", () => {
         blurWith(input("explore_model"), "");
         await flush();
         await snapshot("models");
+    });
+
+    it("writes the Bedrock region on blur when it is a region's name, and puts back what is not", async () => {
+        setSettings({ "model:bedrock_region": "eu-west-1" });
+        mount();
+        await flush();
+        const box = input("bedrock_region");
+        blurWith(box, " ap-southeast-2 ");
+        blurWith(box, "us-east-1");
+        blurWith(box, "");
+        blurWith(box, "evil.example.com/x-1");
+        log(`region box after a host name: ${box.value}`);
+        blurWith(box, "US-EAST-1");
+        log(`region box after upper case: ${box.value}`);
+        await flush();
+        await snapshot("bedrock-region");
+    });
+
+    it("writes the Bedrock profile as us, and clears it for global", async () => {
+        setSettings({ "model:bedrock_profile": "us" });
+        mount();
+        await flush();
+        const [globalButton, usButton] = [...row("bedrock_profile").querySelectorAll("button")] as HTMLButtonElement[];
+        log(`pressed: ${[globalButton, usButton].filter((b) => b.getAttribute("aria-checked") === "true").map((b) => b.textContent).join(",")}`);
+        fireEvent.click(globalButton);
+        fireEvent.click(usButton);
+        await flush();
+        await snapshot("bedrock-profile");
     });
 
     it("writes a container limit as auto, none or a number, and puts back what it can't use", async () => {

@@ -49,6 +49,8 @@ export interface ProcessRuntime extends RuntimeFlags {
      * Unlike the flags above this is not what was ASKED but what is IN FORCE.
      */
     effectiveModel?: string;
+    /** The model the last reply of this process came from (srv drops an earlier process's): absent before its first reply. */
+    observedModel?: string;
     effectiveEffort?: string;
 }
 
@@ -93,6 +95,7 @@ export function parseAgentRuntimeEvent(data: unknown): ProcessRuntime | null {
         effort: str(d.effort),
         permissionMode: str(d.permission_mode),
         effectiveModel: str(d.effective_model),
+        observedModel: str(d.observed_model),
         effectiveEffort: str(d.effective_effort),
     };
 }

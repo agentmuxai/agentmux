@@ -6,6 +6,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { push, remove } from "@/app/element/modal-stack";
 import {
     cancelComposerFocusRequest,
     focusComposer,
@@ -102,6 +103,18 @@ describe("focusComposer (giveFocus)", () => {
         content.setAttribute("inert", "");
         expect(focusComposer(ta)).toBe(false);
         expect(document.activeElement).not.toBe(ta);
+    });
+
+    it("returns false (caller falls back) when a modal covers the composer, though nothing is inert", () => {
+        const { ta } = makeBlock("blk");
+        push({ id: "m1", scope: "window", lockEl: document.body, close: () => {} });
+        try {
+            expect(focusComposer(ta)).toBe(false);
+            expect(document.activeElement).not.toBe(ta);
+        } finally {
+            remove("m1");
+        }
+        expect(focusComposer(ta)).toBe(true);
     });
 
     it("returns false and keeps a non-collapsed text selection inside the block", () => {

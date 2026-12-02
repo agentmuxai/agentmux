@@ -56,7 +56,7 @@ describe("WindowedList", () => {
     function list(n: number) {
         return render(() => (
             <div class="scroller" style={{ "overflow-y": "auto" }}>
-                <WindowedList items={items(n)} keyOf={(t) => t.id} each={(t) => <span class="row">{t.id}</span>} />
+                <WindowedList items={items(n)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
             </div>
         ));
     }
@@ -118,7 +118,7 @@ describe("WindowedList in a zoomed pane and in the lanes view", () => {
         });
         const { container } = render(() => (
             <div class="scroller" style={{ "overflow-y": "auto" }}>
-                <WindowedList items={items(500)} keyOf={(t) => t.id} each={(t) => <span class="row">{t.id}</span>} />
+                <WindowedList items={items(500)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
             </div>
         ));
         scrollTop = 24_000;
@@ -149,7 +149,7 @@ describe("WindowedList in a zoomed pane and in the lanes view", () => {
         const { container } = render(() => (
             <div class="lanes" style={{ "overflow-y": "auto" }}>
                 <div class="board" style={{ "overflow-y": "auto" }}>
-                    <WindowedList items={items(500)} keyOf={(t) => t.id} each={(t) => <span class="row">{t.id}</span>} />
+                    <WindowedList items={items(500)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
                 </div>
             </div>
         ));

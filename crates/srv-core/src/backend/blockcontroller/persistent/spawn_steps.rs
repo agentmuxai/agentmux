@@ -305,6 +305,10 @@ impl PersistentSubprocessController {
                 spawn_args,
             ));
             inner.effective_runtime = None;
+            // A reply from before this start, from another model, says nothing about the model it runs.
+            if let Some(model) = inner.spawn_runtime.as_ref().and_then(|rt| rt.model.as_deref()) {
+                crate::backend::context_reading::drop_model_other_than(&self.block_id, model);
+            }
             // Ask the CLI what it is really using as soon as it is up: the argv
             // carries an alias, the CLI resolves it. Only a control-protocol
             // process reads such requests from stdin. An answer is folded into

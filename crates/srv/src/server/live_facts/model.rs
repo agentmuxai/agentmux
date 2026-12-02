@@ -4,14 +4,15 @@
 //! Which model an agent runs on, and where that answer came from (spec §3 and §7). Pure: the caller reads
 //! the runtime state and hands it in, so every order of preference is a test.
 //!
-//! In order: the model the agent's route sends to; what the CLI itself reported using (`effective`);
-//! the model of its last call (`observed`); what its process was started with, then what its pane
-//! remembers asking for (`requested`); and otherwise `unknown`, with why.
+//! In order: the model the agent's route sends to; the model its last reply came from (`observed`: the API's
+//! own `model` field, so what really answered); what the CLI itself reported using (`effective`: its settings,
+//! which a container's turns can run past); what its process was started with, then what its pane remembers
+//! asking for (`requested`); and otherwise `unknown`, with why.
 
 use serde::Serialize;
 
 use crate::backend::agent_runtime::AgentRuntimeEvent;
-use crate::backend::model_label::label_of;
+use crate::backend::model_label::{label_of, same_model};
 
 /// Where a model answer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -20,7 +21,7 @@ use crate::backend::model_label::label_of;
 pub enum ModelSource {
     /// The CLI reported it (`get_settings`, read after every turn).
     Effective,
-    /// The model of the last call the agent made.
+    /// The model the agent's last reply came from.
     Observed,
     /// The agent's model route: the gateway sends its requests to this model.
     Route,
@@ -72,7 +73,8 @@ pub struct ModelFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub route: Option<RouteFacts>,
-    /// The model it runs is not the one its definition asks for (a switch from the menu, a route, a resume).
+    /// The model it runs (the one its last reply came from) is not the one it was asked to run: its definition's
+    /// `--model`, else the one its pane picker asks for (a switch from the menu, a route, a resume).
     pub differs_from_definition: bool,
 }
 
@@ -94,22 +96,15 @@ pub struct Inputs<'a> {
     pub running: bool,
 }
 
-/// Two names for one model: equal, or one is the other's alias (`sonnet` and `claude-sonnet-5-5`).
-pub fn same_model(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches("[1m]").to_ascii_lowercase();
-    let (a, b) = (norm(a), norm(b));
-    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
-}
-
 /// The model and effort of an agent, and where they came from.
 pub fn resolve(i: &Inputs) -> ModelFacts {
     let live = i.event.filter(|e| e.running);
     let (id, source) = if let Some((_, _, model, _)) = i.route {
         (Some(model.to_string()), ModelSource::Route)
-    } else if let Some(m) = live.and_then(|e| e.effective_model.clone()) {
-        (Some(m), ModelSource::Effective)
     } else if let Some(m) = i.observed {
         (Some(m.to_string()), ModelSource::Observed)
+    } else if let Some(m) = live.and_then(|e| e.effective_model.clone()) {
+        (Some(m), ModelSource::Effective)
     } else if let Some(m) = live.and_then(|e| e.model.clone()).or_else(|| i.meta_model.map(str::to_string)) {
         (Some(m), ModelSource::Requested)
     } else {
@@ -126,8 +121,11 @@ pub fn resolve(i: &Inputs) -> ModelFacts {
     let effort = live
         .and_then(|e| e.effective_effort.clone().or_else(|| e.effort.clone()))
         .or_else(|| i.meta_effort.map(str::to_string));
-    let differs = source != ModelSource::Route
-        && matches!((&id, i.definition_model), (Some(now), Some(asked)) if !same_model(now, asked));
+    // What it was asked to run: its definition's `--model`, else the picker's choice (not while a switch to it waits
+    // for the end of the turn: the reply that stands is then the previous model's, and `pending_label` says so).
+    let waiting = i.event.is_some_and(|e| e.restart_pending);
+    let asked = i.definition_model.or(i.meta_model.filter(|_| !waiting)).filter(|m| !m.trim().is_empty());
+    let differs = source != ModelSource::Route && matches!((&id, asked), (Some(now), Some(asked)) if !same_model(now, asked));
     // The model the change will run is what the pane now asks for (its meta); the event's `model` is what the
     // running process was started with, which is the one being replaced.
     let pending_label = i
@@ -136,7 +134,7 @@ pub fn resolve(i: &Inputs) -> ModelFacts {
         .and(i.meta_model)
         .filter(|asked| id.as_deref().is_none_or(|now| !same_model(now, asked)))
         .map(label_of);
-    let definition_label = i.definition_model.filter(|_| differs).map(label_of);
+    let definition_label = asked.filter(|_| differs).map(label_of);
     ModelFacts {
         id,
         label,
@@ -167,8 +165,48 @@ mod tests {
     #[test]
     fn what_the_cli_reported_beats_what_was_asked_for_and_says_so() {
         let e = event(true, Some("sonnet"), Some("claude-opus-5-5"), false);
-        let m = resolve(&Inputs { event: Some(&e), observed: Some("claude-haiku-5-5"), running: true, ..Default::default() });
+        let m = resolve(&Inputs { event: Some(&e), running: true, ..Default::default() });
         assert_eq!((m.id.as_deref(), m.label.as_deref(), m.source), (Some("claude-opus-5-5"), Some("Opus 5.5"), ModelSource::Effective));
+    }
+
+    #[test]
+    fn the_model_a_reply_came_from_beats_what_the_cli_reports() {
+        // A container agent's CLI reports its settings (Sonnet) while its replies say they came from another model.
+        let e = event(true, Some("sonnet"), Some("claude-sonnet-5-5"), false);
+        let m = resolve(&Inputs { event: Some(&e), observed: Some("claude-fable-5-2"), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.label.as_deref(), m.source), (Some("claude-fable-5-2"), Some("Fable 5.2"), ModelSource::Observed));
+    }
+
+    #[test]
+    fn a_definition_that_pins_another_model_than_the_replies_shows_as_differing() {
+        let e = event(true, Some("sonnet"), Some("claude-sonnet-5-5"), false);
+        let m = resolve(&Inputs {
+            event: Some(&e),
+            observed: Some("claude-fable-5-2"),
+            definition_model: Some("sonnet"),
+            meta_model: Some("opus"),
+            running: true,
+            ..Default::default()
+        });
+        assert!(m.differs_from_definition, "the replies say fable, the definition pins sonnet");
+        assert_eq!(m.definition_label.as_deref(), Some("Sonnet"), "the model it was asked to run is the definition's, not the picker's");
+        let agrees = resolve(&Inputs { observed: Some("claude-sonnet-5-5"), definition_model: Some("sonnet"), running: true, ..Default::default() });
+        assert!(!agrees.differs_from_definition);
+    }
+
+    #[test]
+    fn with_no_pin_the_pickers_choice_is_what_it_was_asked_to_run() {
+        let m = resolve(&Inputs { observed: Some("claude-fable-5-2"), meta_model: Some("sonnet"), running: true, ..Default::default() });
+        assert!(m.differs_from_definition);
+        assert_eq!(m.definition_label.as_deref(), Some("Sonnet"));
+        let same = resolve(&Inputs { observed: Some("claude-sonnet-5-5"), meta_model: Some("sonnet"), running: true, ..Default::default() });
+        assert!(!same.differs_from_definition);
+        let blank = resolve(&Inputs { observed: Some("claude-sonnet-5-5"), meta_model: Some(" "), running: true, ..Default::default() });
+        assert!(!blank.differs_from_definition, "a picker that names no model asks for nothing");
+        // A switch waiting for the end of the turn: the reply that stands is the old model's, which is not a difference.
+        let e = event(true, Some("fable"), None, true);
+        let waiting = resolve(&Inputs { event: Some(&e), observed: Some("claude-fable-5-2"), meta_model: Some("sonnet"), running: true, ..Default::default() });
+        assert!(!waiting.differs_from_definition && waiting.pending_label.is_some());
     }
 
     #[test]

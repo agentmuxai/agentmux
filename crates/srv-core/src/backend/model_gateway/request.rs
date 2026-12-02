@@ -17,10 +17,10 @@ pub fn path_allowed(harness: &str, tail: &str) -> bool {
     }
 }
 
-pub fn upstream_url(route: &Route, tail: &str, query: Option<&str>) -> String {
+pub fn upstream_url(route: &Route, region: &str, tail: &str, query: Option<&str>) -> String {
     match query {
-        Some(q) if !q.is_empty() => format!("{}/{tail}?{q}", route.base()),
-        _ => format!("{}/{tail}", route.base()),
+        Some(q) if !q.is_empty() => format!("{}/{tail}?{q}", route.base_in(region)),
+        _ => format!("{}/{tail}", route.base_in(region)),
     }
 }
 
@@ -67,6 +67,11 @@ pub fn with_served_model(body: &[u8], chosen: &str, serves: impl Fn(&str) -> boo
     serde_json::to_vec(&json).unwrap_or_else(|_| body.to_vec())
 }
 
+/// The `model` the request body names, when it is JSON and names one.
+pub fn named_model(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(body).ok()?.get("model").and_then(Value::as_str).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,8 +89,16 @@ mod tests {
     #[test]
     fn the_upstream_address_comes_from_the_route_alone() {
         let route = catalog::route("openrouter").unwrap();
-        assert_eq!(upstream_url(route, "v1/messages", None), "https://openrouter.ai/api/v1/messages");
-        assert_eq!(upstream_url(route, "v1/messages", Some("beta=true")), "https://openrouter.ai/api/v1/messages?beta=true");
+        assert_eq!(upstream_url(route, "us-east-1", "v1/messages", None), "https://openrouter.ai/api/v1/messages");
+        assert_eq!(upstream_url(route, "us-east-1", "v1/messages", Some("beta=true")), "https://openrouter.ai/api/v1/messages?beta=true");
+    }
+
+    #[test]
+    fn bedrocks_address_has_the_persons_region_and_nothing_else_of_theirs() {
+        let route = catalog::route("bedrock").unwrap();
+        assert_eq!(upstream_url(route, "eu-west-1", "v1/messages", None), "https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic/v1/messages");
+        assert!(route.key_in_x_api_key());
+        assert!(!catalog::route("openrouter").unwrap().key_in_x_api_key());
     }
 
     #[test]

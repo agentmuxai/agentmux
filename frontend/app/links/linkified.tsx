@@ -96,10 +96,37 @@ export function AgentLink(props: { id: string; name: string }): JSX.Element {
     return <EntityLink seg={seg()} />;
 }
 
+function sameSegment(a: Segment, b: Segment): boolean {
+    if (a.type === "text") return b.type === "text" && a.text === b.text;
+    if (b.type === "text") return false;
+    return (
+        a.kind === b.kind &&
+        a.label === b.label &&
+        a.state === b.state &&
+        a.name === b.name &&
+        a.reason === b.reason &&
+        JSON.stringify(a.destination) === JSON.stringify(b.destination)
+    );
+}
+
+/** `next`, with each segment that reads the same as the one at its place in `prev` being that one: the list below
+ *  is keyed by the segment, so a recognition run again (the roster or the tasks changed) writes nothing to the
+ *  links and texts that came out the same. The same array when nothing differs. */
+export function keepSegments(prev: readonly Segment[], next: Segment[]): Segment[] {
+    let same = prev.length === next.length;
+    const kept = next.map((seg, i) => {
+        const old = prev[i];
+        if (old && sameSegment(old, seg)) return old;
+        same = false;
+        return seg;
+    });
+    return same ? (prev as Segment[]) : kept;
+}
+
 /** Text with its agent names, task numbers, pull requests and web addresses as links. */
 export function Linkified(props: { text: string; surface?: SurfaceContext }): JSX.Element {
     followAgentNames();
-    const segments = createMemo(() => linkify(props.text, linkContext(props.surface)));
+    const segments = createMemo<Segment[]>((prev) => keepSegments(prev, linkify(props.text, linkContext(props.surface))), []);
     return (
         <For each={segments()}>{(seg) => (seg.type === "link" ? <EntityLink seg={seg} /> : <>{seg.text}</>)}</For>
     );

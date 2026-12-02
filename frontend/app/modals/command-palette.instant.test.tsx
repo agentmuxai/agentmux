@@ -269,17 +269,72 @@ describe("a typed character and the arrow keys", () => {
     });
 });
 
-describe("closing, in the key's own task", () => {
-    it("Escape reads nothing, and the page stays locked until the frame that shows the palette gone", async () => {
+describe("the page behind the palette", () => {
+    // Setting `inert` on the window's content makes the browser work out the style of all of it again, on the open and
+    // on the close: hundreds of milliseconds on a window of tens of thousands of elements, inside the press.
+    it("is left as it was: not made inert and not scroll-locked, when it opens and when it closes", async () => {
+        const page = document.createElement("main");
+        document.body.append(page);
+        const { unmount } = open();
+        drawFrame();
+        expect(page.hasAttribute("inert")).toBe(false);
+        expect(document.body.style.overflow).not.toBe("hidden");
+        expect(document.querySelector(".command-palette-input")).not.toBeNull();
+        fireEvent.keyDown(document.querySelector(".modal-root")!, { key: "Escape" });
+        drawFrame();
+        expect(page.hasAttribute("inert")).toBe(false);
+        unmount();
+        page.remove();
+    });
+
+    it("keeps the caret: a field behind that takes focus while it is open is sent back to the search line", () => {
+        const behind = document.createElement("textarea");
+        document.body.append(behind);
+        const { unmount } = open();
+        drawFrame();
+        input().focus();
+        behind.focus();
+        expect(document.activeElement).toBe(input());
+        unmount();
+        behind.remove();
+    });
+
+    it("lets the caret go once it is closed", () => {
+        const behind = document.createElement("textarea");
+        document.body.append(behind);
         open();
         drawFrame();
-        expect(document.querySelector("[inert]")).not.toBeNull();
+        fireEvent.keyDown(document.querySelector(".modal-root")!, { key: "Escape" });
+        drawFrame();
+        behind.focus();
+        expect(document.activeElement).toBe(behind);
+        behind.remove();
+    });
+
+    it("still takes a press outside the panel, which closes it and lands on nothing else", () => {
+        const page = document.createElement("main");
+        const behind = vi.fn();
+        page.onclick = behind;
+        document.body.append(page);
+        const { unmount } = open();
+        drawFrame();
+        const backdrop = document.querySelector<HTMLElement>(".modal-backdrop")!;
+        fireEvent.pointerDown(backdrop);
+        fireEvent.click(backdrop);
+        expect(document.querySelector(".command-palette-input")).toBeNull();
+        expect(behind).not.toHaveBeenCalled();
+        unmount();
+        page.remove();
+    });
+});
+
+describe("closing, in the key's own task", () => {
+    it("Escape reads nothing, and the palette is gone in the key's task", async () => {
+        open();
+        drawFrame();
         const seen = await readsDuring(() => void fireEvent.keyDown(document.querySelector(".modal-root")!, { key: "Escape" }));
         expect(seen).toEqual([]);
         expect(document.querySelector(".command-palette-input")).toBeNull();
-        expect(document.querySelector("[inert]")).not.toBeNull();
-        drawFrame();
-        expect(document.querySelector("[inert]")).toBeNull();
     });
 
     it("Enter runs the command after the page is live again, not in the key's task", async () => {

@@ -80,3 +80,31 @@ describe("Select shows its value on first render", () => {
         expect(select().value).toBe("c");
     });
 });
+
+describe("Select with its options as a prop", () => {
+    it("keeps the option elements when the array is made again, and writes what changed into them", () => {
+        const [opts, setOpts] = createSignal([
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+        ]);
+        render(() => <Select value="b" onChange={vi.fn()} ariaLabel="Pick" options={opts()} />);
+        const before = [...select().options];
+        setOpts([
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+        ]);
+        expect([...select().options]).toEqual(before);
+        [...select().options].forEach((o, i) => expect(o).toBe(before[i]));
+        setOpts([
+            { value: "a", label: "Alpha" },
+            { value: "b", label: "B" },
+            { value: "c", label: "C" },
+        ]);
+        const after = [...select().options];
+        expect(after.length).toBe(3);
+        expect(after[0]).toBe(before[0]);
+        expect(after[1]).toBe(before[1]);
+        expect(after.map((o) => o.textContent)).toEqual(["Alpha", "B", "C"]);
+        expect(select().value).toBe("b");
+    });
+});

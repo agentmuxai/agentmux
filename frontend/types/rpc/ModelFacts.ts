@@ -35,6 +35,7 @@ definition_label?: string,
  */
 route?: RouteFacts, 
 /**
- * The model it runs is not the one its definition asks for (a switch from the menu, a route, a resume).
+ * The model it runs (the one its last reply came from) is not the one it was asked to run: its definition's
+ * `--model`, else the one its pane picker asks for (a switch from the menu, a route, a resume).
  */
 differs_from_definition: boolean, };

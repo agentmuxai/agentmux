@@ -7,7 +7,9 @@
 // column's height are those of the whole list. Cards differ in height: each is measured as it is drawn,
 // and a card not yet drawn counts as the average of those that were.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
+
+import { Key } from "@/util/keyed";
 
 /** A list this long or shorter is drawn whole. */
 export const WINDOW_MIN = 60;
@@ -82,7 +84,8 @@ interface Props<T> {
     items: readonly T[];
     /** A card's key: the same across refreshes, so its measured height is kept. */
     keyOf: (t: T) => string;
-    each: (t: T) => JSX.Element;
+    /** A card, from its task as an accessor: a refresh that changes a task writes into the card it has. */
+    each: (t: Accessor<T>) => JSX.Element;
     /** Longest list drawn whole (WINDOW_MIN). */
     min?: number;
 }
@@ -92,7 +95,11 @@ export function WindowedList<T>(props: Props<T>): JSX.Element {
     return (
         <Show
             when={props.items.length > (props.min ?? WINDOW_MIN)}
-            fallback={<For each={props.items}>{(t) => props.each(t)}</For>}
+            fallback={
+                <Key each={props.items} by={props.keyOf}>
+                    {(t) => props.each(t)}
+                </Key>
+            }
         >
             <Windowed {...props} />
         </Show>
@@ -244,13 +251,13 @@ function Windowed<T>(props: Props<T>): JSX.Element {
             <Show when={layout.above() > 0}>
                 <div class="kanban-window__spacer" style={{ height: `${layout.above()}px` }} aria-hidden="true" />
             </Show>
-            <For each={layout.shown()}>
+            <Key each={layout.shown()} by={props.keyOf}>
                 {(t) => (
-                    <div class="kanban-window__item" ref={(el) => page.watch(el, props.keyOf(t))}>
+                    <div class="kanban-window__item" ref={(el) => page.watch(el, props.keyOf(t()))}>
                         {props.each(t)}
                     </div>
                 )}
-            </For>
+            </Key>
             <Show when={layout.below() > 0}>
                 <div class="kanban-window__spacer" style={{ height: `${layout.below()}px` }} aria-hidden="true" />
             </Show>

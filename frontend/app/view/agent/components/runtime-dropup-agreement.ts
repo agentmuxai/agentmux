@@ -25,6 +25,7 @@ export function useRuntimeAgreement(s: DropupState) {
         processRuntime();
         if (s.isCodex()) refreshCodexModels();
     });
+    createEffect(() => s.setObservedModel(processRuntime()?.observedModel ?? null));
     const agreement = createMemo(() => {
         const meta = props.blockAtom()?.meta;
         return compareRuntime(

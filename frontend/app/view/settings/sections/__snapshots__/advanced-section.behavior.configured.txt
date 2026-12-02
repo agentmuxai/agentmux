@@ -57,6 +57,19 @@
           <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"0\"}">
             <span data-cb="onChange">
               "change"
+    <div class="setting-row" id="setting-advanced.route_spend_cap_bedrock">
+      <div class="ui-field ui-field--inline">
+        <div class="ui-field-text">
+          <div class="ui-field-label-row">
+            <label class="ui-field-label" id="ui-field-label-cl-N">
+              "Bedrock daily cap"
+            <span class="setting-saved" role="status" aria-live="polite">
+          <div class="ui-field-description" id="ui-field-desc-cl-N">
+            "Dollars a day that all agents together may use through the Bedrock model route. When it is used, every agent on the route stops until you raise it here or the UTC day ends. 0 is no cap"
+        <div class="ui-field-control">
+          <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"50\"}">
+            <span data-cb="onChange">
+              "change"
     <div class="setting-row" id="setting-advanced.route_spend_cap_anthropic">
       <div class="ui-field ui-field--inline">
         <div class="ui-field-text">
@@ -73,6 +86,32 @@
           <div data-stand="NumberControl" data-props="{\"class\":\"\\\"setting-number setting-number--wide\\\"\",\"min\":\"0\",\"step\":\"1\",\"value\":\"500\"}">
             <span data-cb="onChange">
               "change"
+    <div class="setting-row" id="setting-advanced.bedrock_region">
+      <div class="ui-field ui-field--inline">
+        <div class="ui-field-text">
+          <div class="ui-field-label-row">
+            <label class="ui-field-label" id="ui-field-label-cl-N">
+              "Bedrock region"
+            <span class="setting-saved" role="status" aria-live="polite">
+          <div class="ui-field-description" id="ui-field-desc-cl-N">
+            "The AWS region the Bedrock model route sends its requests to, such as us-east-1 or eu-west-1. It must be a region that serves the models the route lists. Takes effect at the next request"
+        <div class="ui-field-control">
+          <input data-stand="TextInput" class="setting-number setting-number--wide" placeholder="us-east-1" value="eu-west-1">
+    <div class="setting-row" id="setting-advanced.bedrock_profile">
+      <div class="ui-field ui-field--inline">
+        <div class="ui-field-text">
+          <div class="ui-field-label-row">
+            <label class="ui-field-label" id="ui-field-label-cl-N">
+              "Bedrock profile"
+            <span class="setting-saved" role="status" aria-live="polite">
+          <div class="ui-field-description" id="ui-field-desc-cl-N">
+            "Which cross-region inference profile the Bedrock route asks for. Global may use any commercial region and has no premium; US stays in US regions and costs about 10 percent more per token. Takes effect at the next request"
+        <div class="ui-field-control">
+          <div role="radiogroup" class="ui-segmented" aria-label="Bedrock profile" aria-describedby="ui-field-desc-cl-N">
+            <button type="button" role="radio" class="ui-segmented-option" aria-checked="false">
+              "Global"
+            <button type="button" role="radio" class="ui-segmented-option" aria-checked="true">
+              "US"
     <div class="setting-row" id="setting-advanced.preview_skid_notches">
       <div class="ui-field ui-field--inline">
         <div class="ui-field-text">

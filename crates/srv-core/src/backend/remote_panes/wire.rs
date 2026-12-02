@@ -7,9 +7,16 @@ use super::pane::{Change, Connection, RemotePane};
 use crate::backend::rpc_types::{RemoteComputerInfo, RemotePaneChange, RemotePaneConnection, RemotePaneLines, RemotePaneOpenResult};
 use crate::backend::tower::peers::Peer;
 
-/// The event a pane's changes come under: `remotepane:<computer>:<agent>`.
+/// The id a pane's changes are published under, before `RemotePaneChanged` adds its `remotepane:`
+/// prefix.
 pub fn event_id(peer_id: &str, agent: &str) -> String {
     format!("{peer_id}:{agent}")
+}
+
+/// The full broker name a window subscribes to: `remotepane:<computer>:<agent>`. [`opened`] gives
+/// this, not [`event_id`], because a subscriber uses the whole name.
+pub fn broker_event_id(peer_id: &str, agent: &str) -> String {
+    format!("remotepane:{}", event_id(peer_id, agent))
 }
 
 pub fn computer(peer: &Peer) -> RemoteComputerInfo {
@@ -60,7 +67,7 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
     let facts = pane.facts();
     let next = pane.ring.lock().next_line();
     RemotePaneOpenResult {
-        event: event_id(&pane.peer_id, &pane.agent),
+        event: broker_event_id(&pane.peer_id, &pane.agent),
         lines: lines(pane, next.saturating_sub(tail as u64), tail),
         provider: facts.provider,
         identity: facts.identity,
@@ -73,6 +80,14 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window subscribes with what `opened()` gave it, so that must include the broker's prefix;
+    /// the publisher keeps the unprefixed id it passes to `publish_event_for` (#8795).
+    #[test]
+    fn the_open_result_names_the_full_broker_event() {
+        assert_eq!(event_id("peer-1", "agent-2"), "peer-1:agent-2");
+        assert_eq!(broker_event_id("peer-1", "agent-2"), "remotepane:peer-1:agent-2");
+    }
 
     #[test]
     fn changes_reach_the_window_with_only_their_own_fields() {

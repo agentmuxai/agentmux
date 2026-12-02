@@ -147,6 +147,34 @@ describe("the kept command palette", () => {
         expect(document.body.lastElementChild).toBe(boxOf);
     });
 
+    it("an open leaves the page as it was, and a close does too", async () => {
+        mountCommandPaletteHost();
+        const page = document.createElement("main");
+        document.body.append(page);
+        const handle = modalsModel.openModal(CommandPaletteReveal);
+        await tick();
+        expect(page.hasAttribute("inert")).toBe(false);
+        expect(document.body.style.overflow).not.toBe("hidden");
+        handle.close();
+        await tick();
+        expect(page.hasAttribute("inert")).toBe(false);
+    });
+
+    it("does not release a lock another dialog holds when it closes", async () => {
+        const { acquireRegionLock, releaseRegionLock } = await import("@/app/element/modal-region-lock");
+        mountCommandPaletteHost();
+        const page = document.createElement("main");
+        document.body.append(page);
+        acquireRegionLock(document.body);
+        const handle = modalsModel.openModal(CommandPaletteReveal);
+        await tick();
+        handle.close();
+        await new Promise<void>((r) => setTimeout(r, 80));
+        expect(page.hasAttribute("inert")).toBe(true);
+        releaseRegionLock(document.body);
+        expect(page.hasAttribute("inert")).toBe(false);
+    });
+
     it("is not made inert by a lock taken while it is closed (a dialog opened over the window)", async () => {
         const { acquireRegionLock, releaseRegionLock } = await import("@/app/element/modal-region-lock");
         mountCommandPaletteHost();

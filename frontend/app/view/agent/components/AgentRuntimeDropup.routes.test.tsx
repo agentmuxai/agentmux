@@ -120,6 +120,34 @@ describe("the model panel's routes", () => {
         expect(switchCommand).not.toHaveBeenCalled();
     });
 
+    it("lists Bedrock as the second route row, under OpenRouter, each opening its own models", async () => {
+        const SONNET = "anthropic.claude-sonnet-5-5";
+        const HAIKU = "anthropic.claude-haiku-5-5";
+        const claude = (id: string, label: string, price_in: number, price_out: number) =>
+            model(id, label, { context: 1_000_000, price_in, price_out, default: id === SONNET });
+        panelCommand.mockResolvedValue(
+            panelOf({
+                routes: [
+                    { id: "openrouter", label: "OpenRouter", key_present: true, key_label: "OpenRouter API key", models: [model(FLASH, "DeepSeek V4.1 Flash")] },
+                    { id: "bedrock", label: "Bedrock", key_present: false, key_label: "Bedrock API key", models: [claude(SONNET, "Claude Sonnet 5.5", 3, 15), claude(HAIKU, "Claude Haiku 5.5", 1, 5)] },
+                ],
+            })
+        );
+        mount(plain);
+        await openPanel();
+        expect(optionLabels().slice(-2)).toEqual(["OpenRouter", "Bedrock"]);
+        expect(option(/^Bedrock$/).textContent).toContain("key missing");
+        expect(option(/^OpenRouter$/).textContent).toContain("billed to your key in the Vault");
+        expect(screen.queryByText("Claude Sonnet 5.5")).toBeNull();
+        fireEvent.click(option(/^Bedrock$/));
+        await flush();
+        expect(option(/^Bedrock$/).getAttribute("aria-expanded")).toBe("true");
+        expect(option(/^OpenRouter$/).getAttribute("aria-expanded")).toBe("false");
+        expect(optionLabels().slice(-3)).toEqual(["Bedrock", "Claude Sonnet 5.5", "Claude Haiku 5.5"]);
+        expect(option(/Claude Haiku 5.5/).textContent).toContain("1M context");
+        expect(option(/Claude Haiku 5.5/).textContent).toContain("$1.00 in / $5.00 out per million");
+    });
+
     it("keeps the harness's models and Effort together, and the routes after them", async () => {
         panelCommand.mockResolvedValue(panelOf());
         mount(plain);
@@ -458,6 +486,7 @@ describe("the route rows' words", () => {
     });
 
     it("round-trips a route model id that has slashes and dots", () => {
+        expect(parseRouteValue(routeValue("bedrock", "anthropic.claude-sonnet-5-5"))).toEqual({ route: "bedrock", model: "anthropic.claude-sonnet-5-5" });
         expect(parseRouteValue(routeValue("openrouter", FLASH))).toEqual({ route: "openrouter", model: FLASH });
         expect(parseRouteValue("sonnet")).toBeNull();
         expect(parseRouteValue("back")).toBeNull();

@@ -301,22 +301,33 @@ describe("AgentRuntimeDropup behavior", () => {
 
     it("shows the running model line", async () => {
         setMeta(runtimeMeta("sonnet"));
+        // srv says which model the running process's last reply came from (it drops one from before a switch).
+        const process = { running: true, restartPending: false, model: "sonnet", effort: "high", permissionMode: "default" };
+        setReport({ ...process, observedModel: "claude-sonnet-5-5" });
         mount("claude", "claude-sonnet-5-5");
         click(trigger());
         view("a reply from the selected family");
         cleanup();
         T.length = 0;
+        setReport({ ...process, observedModel: "claude-opus-5-5" });
         mount("claude", "claude-opus-5-5");
         click(trigger());
         view("a reply from another family");
         cleanup();
         T.length = 0;
+        setReport(process);
+        mount("claude", "claude-opus-5-5");
+        click(trigger());
+        view("a page reply srv has not confirmed (from before a switch): not held against the selection");
+        cleanup();
+        T.length = 0;
+        setReport(undefined);
         mount("claude", null);
         click(trigger());
         view("no reply yet");
         cleanup();
         T.length = 0;
-        setReport({ running: true, restartPending: false, model: "sonnet", effort: "high", permissionMode: "default" });
+        setReport({ ...process, observedModel: "claude-opus-5-5" });
         mount("claude", "claude-opus-5-5");
         click(trigger());
         view("a reply from another family under a process that was spawned with the selection");
@@ -328,6 +339,7 @@ describe("AgentRuntimeDropup behavior", () => {
             permissionMode: "default",
             effectiveModel: "claude-haiku-4-5",
             effectiveEffort: "low",
+            observedModel: "claude-opus-5-5",
         } as ProcessRuntime);
         view("the CLI's own report wins over the last reply");
         await expect(T.join("\n") + "\n").toMatchFileSnapshot(SNAP("running-note"));

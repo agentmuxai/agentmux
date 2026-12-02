@@ -19,8 +19,9 @@
 import { LinkifiedText } from "@/app/element/linkified-text";
 import "@/app/element/shiki-themed.scss";
 import clsx from "clsx";
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { highlightDoc, type CodeToken } from "../preview-text/highlight";
+import { keepLines } from "../preview-text/keep-lines";
 import type { PreviewDoc, PreviewLine, PreviewMode } from "../preview-text/types";
 import { OutputHiddenMarker } from "./OutputHiddenMarker";
 
@@ -58,6 +59,9 @@ export function PreviewLines(props: PreviewLinesProps): JSX.Element {
     });
 
     const mode = () => props.mode ?? DEFAULT_MODE[props.doc.kind];
+    // A line that did not change stays the same object, so its row is not touched when a stream is drawn again
+    // (preview-text/keep-lines.ts).
+    const lines = createMemo<PreviewLine[]>((prev) => keepLines(prev, props.doc.lines), []);
     // Memos: read once per line below, and the gutter width walks every line.
     const gutterWidth = createMemo(() => {
         let max = 0;
@@ -79,31 +83,31 @@ export function PreviewLines(props: PreviewLinesProps): JSX.Element {
                 <OutputHiddenMarker hidden={props.doc.hidden!.count} noun="line" from="tail" />
             </Show>
             <div class="agent-preview-lines">
-                <Index each={props.doc.lines}>
+                <For each={lines()}>
                     {(line, i) => (
                         <div
                             class={clsx(
                                 "agent-preview-line",
-                                line().marker && `agent-preview-line--${MARKER_CLASS[line().marker!]}`,
-                                line().stream && `agent-preview-line--${line().stream}`
+                                line.marker && `agent-preview-line--${MARKER_CLASS[line.marker]}`,
+                                line.stream && `agent-preview-line--${line.stream}`
                             )}
                         >
                             <Show when={gutterWidth() > 0}>
                                 <span class="agent-preview-gutter" aria-hidden="true">
-                                    {line().number ?? ""}
+                                    {line.number ?? ""}
                                 </span>
                             </Show>
-                            <Show when={hasMarkers() && line().marker !== "@@"}>
+                            <Show when={hasMarkers() && line.marker !== "@@"}>
                                 <span class="agent-preview-marker" aria-hidden="true">
-                                    {line().marker}
+                                    {line.marker}
                                 </span>
                             </Show>
                             <span class="agent-preview-text">
-                                <LineText line={line()} tokens={tokens()?.[i] ?? null} linkify={props.linkify} />
+                                <LineText line={line} tokens={tokens()?.[i()] ?? null} linkify={props.linkify} />
                             </span>
                         </div>
                     )}
-                </Index>
+                </For>
             </div>
             <Show when={props.doc.hidden?.from === "head"}>
                 <OutputHiddenMarker hidden={props.doc.hidden!.count} noun="line" from="head" />

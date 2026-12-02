@@ -6,7 +6,9 @@
  * the change that follow from it. Nothing here makes an effect; the hook groups that do take this object.
  */
 
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
+import { labelFromId } from "../../../agent-model/model-tag";
+import { createReplyFacts } from "./runtime-dropup-reply";
 import { getRuntimeConfig } from "../buildRuntimeArgs";
 import { getProvider, type ProviderModel } from "../providers";
 import type { RuntimeAgreement } from "../process-runtime";
@@ -30,6 +32,8 @@ function createDropupSignals() {
     // REQUESTED (`agent:runtime`); when applying it failed — the process may be
     // running something else — it says so instead of looking fine.
     const [applyError, setApplyError] = createSignal<string | null>(null);
+    // The model the last reply of the running process came from, as srv says (`useRuntimeAgreement` sets it).
+    const [observedModel, setObservedModel] = createSignal<string | null>(null);
     const [shownAgreement, setShownAgreement] = createSignal<RuntimeAgreement>({ kind: "unknown" });
     // The trigger's width while the panel is open: what it was when it opened.
     // Its label changes with every pick, and the composer strip lays its slots
@@ -45,6 +49,8 @@ function createDropupSignals() {
         setApplyError,
         shownAgreement,
         setShownAgreement,
+        observedModel,
+        setObservedModel,
         heldWidth,
         setHeldWidth,
     };
@@ -111,11 +117,14 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const routeModel = () => routeModelOf(props.blockAtom()?.meta);
     const routes = createRoutePanel(props);
 
+    const { replyModel, replyMismatchId } = createReplyFacts(props, sig, shown, routeModel);
     const compactSummary = (): string => {
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says
         // what the agent runs, and "Haiku · high" would claim an effort it never gets.
-        const parts = [modeLabel(r.permissionMode), routeModel()?.label ?? modelLabel(r.model)];
+        const asked = routeModel()?.label ?? modelLabel(r.model);
+        const answered = replyMismatchId();
+        const parts = [modeLabel(r.permissionMode), answered ? `${labelFromId(answered)} (asked ${asked})` : asked];
         if (effortApplies(props.providerId, runningModel())) parts.push(effortLabel(runningEffort()));
         return parts.join(" · ");
     };
@@ -137,6 +146,8 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         runningModel,
         runningEffort,
         compactSummary,
+        replyModel,
+        replyMismatchId,
         /** The trigger button and the floating panel, set by the view. */
         referenceEl: undefined as HTMLButtonElement | undefined,
         floatingEl: undefined as HTMLDivElement | undefined,

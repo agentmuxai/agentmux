@@ -79,6 +79,11 @@ pub fn env_for(route: &Route, model: &Model, token: &str, local_url: &str) -> Ve
     if let Some(budget) = model.compact_budget() {
         env.push(var(COMPACT_WINDOW_VAR, budget.to_string()));
     }
+    // Bedrock may refuse the beta flags Claude Code adds for features it does not know; this turns them off on the client, so
+    // the gateway forwards no flag Bedrock has not heard of.
+    if route.id == super::bedrock::ROUTE_ID {
+        env.push(var(super::bedrock::BETAS_OFF_VAR, "1".to_string()));
+    }
     env
 }
 

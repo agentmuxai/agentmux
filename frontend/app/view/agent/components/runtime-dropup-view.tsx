@@ -27,7 +27,9 @@ function triggerTitle(s: DropupState, a: DropupAgreement): string {
           ? `The agent is not running what is selected. ${a.driftSummary()}. Open this menu to restart it with your selection.`
           : kind === "pending"
             ? `Applies after the current turn. ${a.driftSummary()}.`
-            : "Mode / Model / Effort — applies on the next turn";
+            : s.replyMismatchId() != null
+              ? `The last reply came from ${s.replyMismatchId()}, not the model selected here.`
+              : "Mode / Model / Effort — applies on the next turn";
 }
 
 function triggerAriaLabel(s: DropupState): string {
@@ -37,7 +39,9 @@ function triggerAriaLabel(s: DropupState): string {
             ? " — the agent is not running this selection"
             : kind === "pending"
               ? " — applies after the current turn"
-              : ""
+              : s.replyMismatchId() != null
+                ? " — the last reply came from another model than the one selected"
+                : ""
     }`;
 }
 
@@ -63,7 +67,7 @@ function DropupTrigger(props: DropupViewProps): JSX.Element {
             onClick={() => props.act.toggleOpen()}
         >
             <span class="agent-runtime-dropup-trigger-label">{s.compactSummary()}</span>
-            <Show when={s.applyError() != null || s.shownAgreement().kind === "differs"}>
+            <Show when={s.applyError() != null || s.shownAgreement().kind === "differs" || s.replyMismatchId() != null}>
                 <span class="agent-runtime-dropup-trigger-warn" aria-hidden="true">
                     {" ⚠"}
                 </span>
