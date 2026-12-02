@@ -395,7 +395,7 @@ mod tests {
         let (child, child_started_s) = child.expect("the shell started its child");
         // Not before the second after the child's start: a process that gets the child's PID once it
         // is dead then has a later start time, and cannot be taken for the child below.
-        let now_s = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let now_s = agentmux_common::time::now_secs_u64;
         let until = Instant::now() + Duration::from_secs(5);
         while now_s() <= child_started_s && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(50));
