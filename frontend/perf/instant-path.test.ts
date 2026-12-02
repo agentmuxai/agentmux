@@ -109,9 +109,14 @@ describe("the timed gesture", () => {
         run({ handlerMs: 10, paintMs: 10 });
         expect(info).toHaveBeenCalledTimes(1);
         expect(info.mock.calls[0][0]).toMatch(
-            /^\[perf\] palette click-to-paint action=open ms=\d+ input-delay-ms=0 handler-ms=10 worst-frame-ms=\d+ items=94$/
+            /^\[perf\] palette click-to-paint action=open ms=\d+ input-delay-ms=0 handler-ms=10 worst-frame-ms=\d+ items=94 to-frame-ms=\d+ frame-ms=\d+$/
         );
         expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("says where the time after the handler went: to the first frame, and in the frame that drew the result", () => {
+        run({ handlerMs: 5, paintMs: 300 });
+        expect(String(warn.mock.calls[0][0])).toContain("to-frame-ms=300 frame-ms=16");
     });
 
     it("warns over the first-paint budget and names a slow handler", () => {

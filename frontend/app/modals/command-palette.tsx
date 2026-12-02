@@ -348,6 +348,7 @@ const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
             placement="dropdown"
             backdrop="none"
             paintFirst
+            lockPage={false}
             panelClass="command-palette-panel"
             ariaLabel="Command palette"
         >
