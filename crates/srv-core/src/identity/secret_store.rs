@@ -455,6 +455,51 @@ pub fn isolate_for_home_override() -> Result<bool, String> {
     }
 }
 
+/// What a try of the OS keychain found ([`probe_keychain`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeychainProbe {
+    /// A test entry was stored, read back and deleted.
+    Works,
+    /// The store could not be made: no Secret Service on the session bus, or no OS keychain at all.
+    Absent(String),
+    /// Nothing came back in time: a locked keyring waiting for a prompt, which a headless run has nobody to answer.
+    NoAnswer,
+    /// The store answered, but the test entry could not be stored, read back or deleted.
+    RoundTripFailed(String),
+}
+
+/// Try the OS keychain as the server would use it: make the store, then store one test entry, read it back and delete it,
+/// giving up after `wait`. A call that waits on a prompt is left running on its own thread (the caller is a short program that
+/// then ends), never waited for.
+pub fn probe_keychain(wait: Duration) -> KeychainProbe {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(probe_now());
+    });
+    rx.recv_timeout(wait).unwrap_or(KeychainProbe::NoAnswer)
+}
+
+fn probe_now() -> KeychainProbe {
+    const SECRET: &str = "probe";
+    if let Err(e) = credential_store() {
+        return KeychainProbe::Absent(e);
+    }
+    let id = format!("keychain-probe-{}", std::process::id());
+    if let Err(e) = put(&id, SECRET) {
+        return KeychainProbe::RoundTripFailed(format!("write: {e}"));
+    }
+    let read = get_optional(&id);
+    let deleted = delete(&id);
+    match read {
+        Ok(Some(v)) if v.as_str() == SECRET => match deleted {
+            Ok(()) => KeychainProbe::Works,
+            Err(e) => KeychainProbe::RoundTripFailed(format!("delete: {e}")),
+        },
+        Ok(_) => KeychainProbe::RoundTripFailed("read back: not what was stored".to_string()),
+        Err(e) => KeychainProbe::RoundTripFailed(format!("read back: {e}")),
+    }
+}
+
 /// Which backend this process uses, for logs: `"keychain"` or `"file"`.
 pub fn backend_name() -> &'static str {
     if FILE_STORE.get().is_some() {
