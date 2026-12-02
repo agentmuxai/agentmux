@@ -112,6 +112,11 @@ async fn the_preflight_answer_is_signed_for_the_asker_and_its_nonce_and_carries_
     assert_eq!(preflight(&state, &stranger, json!({ "nonce": nonce })).await.unwrap_err().code, "needs_certificate");
 }
 
+/// The audit steps recorded for a move on this computer (`agent.move.<step>`), in order.
+fn steps(state: &AppState, move_id: &str) -> Vec<String> {
+    state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == move_id).filter_map(|e| e.outcome).collect()
+}
+
 #[tokio::test]
 async fn an_offer_is_verified_and_filed_awaiting_the_persons_decision() {
     let (state, _keep) = with_identity();
@@ -121,6 +126,7 @@ async fn an_offer_is_verified_and_filed_awaiting_the_persons_decision() {
     assert_eq!((out["status"].as_str(), out["move"]["consent"].as_str(), out["move"]["total_chunks"].as_u64()), (Some("pending"), Some("pending"), Some(2)), "{out}");
     // The same offer again is the same move.
     assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
+    assert_eq!(steps(&state, &sent.move_id)[0], "agent.move.received", "this computer records that an offer came, naming no content");
 }
 
 #[tokio::test]
@@ -389,6 +395,7 @@ async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_on
     // Asked again (the answer was lost): the same answer, nothing made twice.
     let again = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
     assert_eq!((again["status"].as_str(), again["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
+    assert_eq!(steps(&state, &sent.move_id).iter().filter(|s| *s == "agent.move.registered").count(), 1, "the arrival is one row, however often the answer is asked for");
 }
 
 #[tokio::test]
