@@ -30,6 +30,7 @@ import { SNAPSHOT_SCHEMA_VERSION } from "./useHistoryPagination";
 import type { AgentAtoms } from "../../../agent-model/state";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 import type { LogFn } from "./useAgentControllerStatus";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 
 export interface UseSnapshotPersistenceOptions {
     blockId: string;
@@ -129,8 +130,8 @@ export function useSnapshotPersistence(opts: UseSnapshotPersistenceOptions): voi
         // snapshot whose sourceBlockId names another block) overwrite the
         // agent-anchored snapshot. It holds no durable history of its own, so a
         // write would repoint the agent's snapshot at this near-empty block and
-        // make the original block's conversation unrestorable. See spec §15 / #1397.
-        if (opts.snapshotIsForeignBlock()) {
+        // make the original block's conversation unrestorable. See spec §15 / #1397. A remote pane keeps nothing.
+        if (opts.snapshotIsForeignBlock() || isRemotePane(opts.blockId)) {
             // Nothing of its own to save, so nothing is left unsaved: a write that failed before
             // this pane became one would otherwise stay "not saved", and block every recycle.
             lastWriteOk = true;

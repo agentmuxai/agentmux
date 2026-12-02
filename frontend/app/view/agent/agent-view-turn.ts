@@ -20,6 +20,7 @@ import { useAgentDecisions } from "./hooks/useAgentDecisions";
 import { useAgentLaunchStatus } from "./hooks/useAgentLaunchStatus";
 import { useAgentQuestions } from "./hooks/useAgentQuestions";
 import { useTurnEndSweep } from "./hooks/useTurnEndSweep";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 
 export type TurnAndLaunch = ReturnType<typeof useTurnAndLaunch>;
 
@@ -98,7 +99,8 @@ export function useTurnAndLaunch(p: {
         const provName = provider()?.displayName ?? providerKey();
         log("agent", `${agentName()} selected (provider: ${provName})`);
         if (meta.cwd()) log("env", `working directory: ${meta.cwd()}`);
-        status.startLaunchFlow();
+        // A remote pane launches nothing here: its agent runs on its host (remote-pane-guard.ts).
+        if (!isRemotePane(model.blockId)) status.startLaunchFlow();
     });
 
     return { pendingDecisions, handleDecide, pendingQuestions, handleAnswer, handleCancel, turnConfirmation, status, showingLaunchActivity, loginStatus };

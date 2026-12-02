@@ -3,7 +3,7 @@
 
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyFrame, pageState, type LongFrame } from "./long-frames";
+import { classifyFrame, hadLongTask, pageState, type LongFrame } from "./long-frames";
 import {
     BUDGET_P99_MS,
     createTypingProbe,
@@ -243,6 +243,22 @@ describe("classifying a long frame", () => {
         // None: the frame was produced late.
         expect(classifyFrame({ startTime: 0, duration: 800, scripts: [] })).toBe("late-frame");
         expect(classifyFrame({ startTime: 0, duration: 800 })).toBe("late-frame");
+    });
+    it("does not take a blocking figure that only the rendering time made positive for a long task", () => {
+        // Four tasks of 20 ms, none listed, then 40 ms of rendering: the browser adds the rendering to the longest task
+        // (20 + 40 - 50 = 10), and no task was long.
+        const shortTasks: LongFrame = { startTime: 0, duration: 120, blockingDuration: 10, renderStart: 80, scripts: [] };
+        expect(hadLongTask(shortTasks)).toBe(false);
+        expect(classifyFrame(shortTasks)).toBe("late-frame");
+        // The same frame with one task of 70 ms: its 20 ms over, and the rendering on top.
+        const oneLong: LongFrame = { startTime: 0, duration: 120, blockingDuration: 60, renderStart: 80, scripts: [] };
+        expect(hadLongTask(oneLong)).toBe(true);
+        expect(classifyFrame(oneLong)).toBe("other-task");
+        // A task of exactly 50 ms adds nothing of its own: the figure is the rendering time, and that is a long task.
+        expect(hadLongTask({ startTime: 0, duration: 90, blockingDuration: 40, renderStart: 50 })).toBe(true);
+        // A frame that never rendered: any blocking is a task's own.
+        expect(hadLongTask({ startTime: 0, duration: 90, blockingDuration: 1 })).toBe(true);
+        expect(hadLongTask({ startTime: 0, duration: 90 })).toBe(false);
     });
     it("does not name such a frame after a small script that happens to be in it", () => {
         // 7 ms of websocket handling in a 118 ms frame with 7 ms of rendering: the message is not what was slow.

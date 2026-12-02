@@ -32,6 +32,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { bashDescription, isAcceptedBackgroundLaunch, parseTaskNotification } from "../../agent-model/tool-adapter";
 import { injectedTurn } from "../../agent-model/cli-wrappers";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 import { cancelStreamFlush, requestStreamFlush, type FlushRate } from "./stream-scheduler";
 import type { DocumentNode, ShellNode, ToolLogChunk } from "../../agent-model/types";
 
@@ -65,6 +66,8 @@ let queueSeq = 0;
  * case instead of a signal.
  */
 function pushDockNodeStatus(model: AgentPaneModel, node: DocumentNode) {
+    // A remote pane writes nothing for the agent it shows (remote-pane-guard.ts, which also refuses these calls).
+    if (isRemotePane(model.blockId)) return;
     if (node.type === "tool") {
         void RpcApi.DockNodeStatusCommand(TabRpcClient, {
             blockid: model.blockId,

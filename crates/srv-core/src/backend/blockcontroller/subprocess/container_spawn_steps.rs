@@ -68,6 +68,9 @@ pub(super) struct Read {
     /// that the silence watchdog is gone, so this is its only path.
     last_result_frame: Option<serde_json::Value>,
     last_inband_error: Option<serde_json::Value>,
+    /// The CLI's `result` came and its exec is still alive (a command the model sent to the background keeps it
+    /// up): the pass is over. A `system/init` after a finished background task's notice starts the next one.
+    pass_over: bool,
 }
 
 /// Run one container turn to its end.
@@ -503,6 +506,7 @@ impl Turn {
                             // Stream ended — flush any remaining partial line.
                             if !line_buf.trim().is_empty() {
                                 SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                self.note_pass_frame(&line_buf, &mut read);
                             }
                             tracing::info!(block_id = %block_id, "container exec output EOF");
                             break;
@@ -529,6 +533,7 @@ impl Turn {
                                 if ch == '\n' {
                                     if !line_buf.trim().is_empty() {
                                         SubprocessController::publish_line(&line_buf, block_id, &session_id_field, inner_arc, mstore, event_bus, broker, filestore, &mut stats, global_output_zone.as_deref(), &mut read.last_result_frame, &mut read.last_inband_error, &mut parked_notices_due);
+                                self.note_pass_frame(&line_buf, &mut read);
                                     }
                                     line_buf.clear();
                                 } else {
@@ -544,6 +549,45 @@ impl Turn {
         tracing::info!(block_id = %block_id, "container exec output reader exiting");
 
         read
+    }
+
+    /// The CLI's own pass boundaries, read from its frames, as the host's persistent reader reads them: a `result` ends the
+    /// pass, and the turn is idle from then on even while the exec lives on for a command the model sent to the
+    /// background (an upgrade waits for no such turn; a restart ends the command). A finished background task's notice
+    /// followed by a fresh `system/init` is a pass the CLI starts by itself, and the agent reads busy for it again.
+    fn note_pass_frame(&self, line: &str, read: &mut Read) {
+        if !(line.contains("\"result\"") || line.contains("task_notification") || line.contains("\"init\"")) {
+            return;
+        }
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return };
+        let kind = frame.get("type").and_then(|v| v.as_str());
+        let subtype = frame.get("subtype").and_then(|v| v.as_str());
+        let flipped = match (kind, subtype) {
+            // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
+            // `finish`, which classifies it: ending the pass here would record the turn as completed first.
+            (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => false,
+            (Some("result"), _) => {
+                read.pass_over = true;
+                self.health_monitor.end_pass(None);
+                true
+            }
+            (Some("system"), Some("task_notification")) => {
+                self.health_monitor.note_cli_task_notification(frame.get("summary").and_then(|v| v.as_str()));
+                false
+            }
+            (Some("system"), Some("init")) if read.pass_over && self.health_monitor.mark_turn_active_from_cli() => {
+                read.pass_over = false;
+                true
+            }
+            _ => false,
+        };
+        if let (true, Some(b)) = (flipped, &self.broker) {
+            let status = {
+                let inner = self.inner_arc.lock().unwrap();
+                SubprocessController::build_status_snapshot(&inner, &self.block_id, self.health_monitor.is_active_turn())
+            };
+            publish_controller_status(b, &status);
+        }
     }
 
     /// A stop arrived mid-turn: interrupt the CLI inside the container and remove its prompt.
