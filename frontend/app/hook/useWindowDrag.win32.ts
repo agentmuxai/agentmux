@@ -27,6 +27,7 @@
 
 import { hostHas } from "@/util/host-caps";
 import { getApi } from "@/util/app-api";
+import { pressOnControl } from "@/app/util/press-on-control";
 
 let cefDragListenerInstalled = false;
 
@@ -87,7 +88,7 @@ function installNativeDragListener() {
             // Left button only; right/middle pass through to standard handling
             // (contextmenu etc) — the whole reason we keep the region HTCLIENT.
             if (e.button !== 0) return;
-            if (!isInDragRegion(e.target as HTMLElement)) return;
+            if (!isInDragRegion(e.target as HTMLElement) || pressOnControl(e.target)) return;
             pressX = e.clientX;
             pressY = e.clientY;
             pressArmed = true;
@@ -172,7 +173,7 @@ function installJsDragListener() {
         "mousedown",
         async (e: MouseEvent) => {
             if (e.button !== 0) return;
-            if (!isInDragRegion(e.target as HTMLElement)) return;
+            if (!isInDragRegion(e.target as HTMLElement) || pressOnControl(e.target)) return;
             e.preventDefault();
             currentMouseDownId += 1;
             const myId = currentMouseDownId;
