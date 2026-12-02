@@ -13,6 +13,42 @@ DMG="${2:-}"
 [ -d "$APP/Contents" ] || { echo "❌ dmg: not an .app: ${APP:-<none>}" >&2; exit 1; }
 [ -n "$DMG" ] || { echo "usage: make-macos-dmg.sh <AgentMux.app> <output.dmg>" >&2; exit 1; }
 
+# hdiutil fails now and then for a reason that is gone a few seconds later: a volume Finder or Spotlight still holds,
+# a disk image the system has not finished with ("convert failed - Resource temporarily unavailable"). Each hdiutil
+# step is tried up to three times, DMG_RETRY_SLEEP seconds apart; the last failure fails the script.
+DMG_RETRY_SLEEP="${DMG_RETRY_SLEEP:-5}"
+retry() {
+    local what="$1" n=1
+    shift
+    until "$@"; do
+        if [ "$n" -ge 3 ]; then
+            echo "❌ dmg: $what failed $n times" >&2
+            return 1
+        fi
+        echo "  ⚠ $what failed (try $n of 3); trying again in ${DMG_RETRY_SLEEP}s" >&2
+        sleep "$DMG_RETRY_SLEEP"
+        n=$((n + 1))
+    done
+}
+# The read-write image is detached before it is converted. A detach that fails (the volume is still busy after the
+# Finder layout) is tried again, and the last try is forced. What cannot be detached is the convert's to report: it
+# fails, after its own tries, on an image that is still attached.
+detach_rw() {
+    local n
+    for n in 1 2 3; do
+        hdiutil detach "$RWMNT" >/dev/null && return 0
+        echo "  ⚠ detach of $RWMNT failed (try $n of 3); trying again in ${DMG_RETRY_SLEEP}s" >&2
+        sleep "$DMG_RETRY_SLEEP"
+    done
+    echo "  ⚠ detach of $RWMNT still failing; forcing it" >&2
+    hdiutil detach -force "$RWMNT" >/dev/null
+}
+# `convert -o` does not overwrite: a file a failed try left is taken away first.
+convert_to_dmg() {
+    rm -f "$DMG"
+    hdiutil convert "$RW" -format ULFO -o "$DMG"
+}
+
 echo "==> Creating DMG (icon-view drag-to-install layout)"
 mkdir -p "$(dirname "$DMG")"
 rm -f "$DMG"
@@ -36,7 +72,7 @@ RW="$(mktemp -u).dmg"
 # in CEF. APFS images get the same `z` attribute but their decompressor is
 # unaffected on macOS 26, so switching here fixes the bug. APFS DMGs have been
 # mountable since macOS 10.14 and we target 11+, so this is safe.
-hdiutil create -volname "$DMG_VOL" -srcfolder "$STAGE" -ov -format UDRW -fs APFS "$RW" >/dev/null
+retry "hdiutil create" hdiutil create -volname "$DMG_VOL" -srcfolder "$STAGE" -ov -format UDRW -fs APFS "$RW" >/dev/null
 RWMNT="$(hdiutil attach "$RW" -nobrowse -noautoopen 2>/dev/null | sed -n 's/.*\(\/Volumes\/.*\)/\1/p' | tail -1)"
 if [ -n "$RWMNT" ]; then
     osascript >/dev/null 2>&1 <<OSA || echo "  ⚠ Finder layout skipped (automation unavailable) — DMG uses default view"
@@ -59,7 +95,7 @@ tell application "Finder"
 end tell
 OSA
     sync
-    hdiutil detach "$RWMNT" >/dev/null 2>&1 || true
+    detach_rw || echo "  ⚠ $RWMNT could not be detached; the convert below reports it if it matters" >&2
 fi
 # ULFO (LZFSE) compression. Every page of the app read from a mounted DMG is
 # decompressed on the way in: the first launch from a fresh mount, and the
@@ -68,7 +104,8 @@ fi
 # 0.4 s with ULFO, and a cold launch from the mount 16.1 s vs 10.1 s. The cost
 # is size: ULMO 170 MB, ULFO 223 MB (UDZO/zlib was ~248 MB). ULFO mounts on
 # macOS 10.11+ (we target 11+).
-hdiutil convert "$RW" -format ULFO -o "$DMG" >/dev/null
+# A try that failed may have left a part of the image: the script does not leave it where a caller looks for the DMG.
+retry "hdiutil convert" convert_to_dmg >/dev/null || { rm -f "$DMG"; exit 1; }
 rm -f "$RW"
 rm -rf "$(dirname "$STAGE")"
 echo "✓ DMG: $DMG"
