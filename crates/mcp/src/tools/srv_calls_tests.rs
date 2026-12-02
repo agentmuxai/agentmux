@@ -21,6 +21,8 @@ enum Family {
     Ui,
     Panes,
     Browser,
+    Fleet,
+    AgentsTool,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -95,6 +97,10 @@ fn calls() -> Vec<Call> {
         c(Browser, "BrowserFocusInfo", json!({}), "focus_info", true),
         c(Browser, "BrowserShow", json!({ "pane": "b1" }), "Browser show", false),
         c(Browser, "BrowserHide", json!({ "pane": "b1" }), "Browser hide", false),
+        c(Fleet, "FleetList", json!({}), "discovery", true),
+        c(Fleet, "FleetBulkStop", json!({ "targets": ["b1"] }), "fleet bulk-stop", true),
+        // This one has always had a hyphen where the others have a dash.
+        Call { mark: "-", ..c(AgentsTool, "Agents", json!({ "action": "message_stats", "days": 3 }), "message stats", true) },
     ]
 }
 
@@ -112,6 +118,8 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Ui => ui::call(call.tool, &call.args, &cx).await,
         Family::Panes => panes::call(call.tool, &call.args, &cx).await,
         Family::Browser => browser::call(call.tool, &call.args, &cx).await,
+        Family::Fleet => fleet::call(call.tool, &call.args, &cx).await,
+        Family::AgentsTool => agents_tool::call(call.tool, &call.args, &cx).await,
     }
 }
 
@@ -194,4 +202,23 @@ async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
     assert!(err.starts_with("request failed: "), "{err}");
     let said: Value = cx.post_as_within("/api/v1/shell/create", &json!({}), "shell/create", Duration::from_secs(10)).await.unwrap();
     assert_eq!(said, json!({ "shell_id": "s-1" }));
+}
+
+/// The two GETs whose query depends on the arguments ask the address they always did.
+#[tokio::test]
+async fn a_get_with_a_query_asks_the_address_it_always_did() {
+    for (tool, args, address) in [
+        ("Agents", json!({ "action": "message_stats" }), "/api/v1/message-stats"),
+        ("Agents", json!({ "action": "message_stats", "days": 3 }), "/api/v1/message-stats?days=3"),
+        ("FleetList", json!({}), "/agentmux/discovery"),
+        ("FleetList", json!({ "state": "working now", "limit": 5 }), "/agentmux/discovery?state=working+now&limit=5"),
+    ] {
+        let srv = stub_srv("200 OK", json!({}));
+        let fx = Fixture::new(&srv);
+        let cx = fx.cx();
+        // Only the address matters here: what each tool makes of an empty answer is its own test's.
+        let _ = if tool == "Agents" { agents_tool::call(tool, &args, &cx).await } else { fleet::call(tool, &args, &cx).await };
+        let asked = srv.seen.lock().unwrap().first().map(|(path, _)| path.clone());
+        assert_eq!(asked.as_deref(), Some(address), "{tool} {args}");
+    }
 }
