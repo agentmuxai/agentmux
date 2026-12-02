@@ -108,6 +108,17 @@ impl From<String> for ApiError {
     }
 }
 
+impl From<crate::server::account_episodes::SwitchError> for ApiError {
+    /// These are the statuses the account switch answers today: every one a 500, a caller's
+    /// mistake included. This match is the one place to change one.
+    fn from(e: crate::server::account_episodes::SwitchError) -> Self {
+        use crate::server::account_episodes::SwitchRefusal;
+        match e.reason() {
+            SwitchRefusal::NoAgentNamed | SwitchRefusal::UnknownAgent | SwitchRefusal::NoSuchAccount | SwitchRefusal::CantRun | SwitchRefusal::Failed => ApiError::internal(e.to_string()),
+        }
+    }
+}
+
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)

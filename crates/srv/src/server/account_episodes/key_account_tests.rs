@@ -92,7 +92,7 @@ async fn a_key_known_to_be_rejected_is_refused_saying_so() {
     let state = test_state();
     let block = setup(&state).await;
     state.id_store.identity_upsert(&key("bad", "invalid")).unwrap();
-    let err = switch::switch(&state, "", &switch_req("ag", "bad", AfterTurn)).unwrap_err();
+    let err = switch::switch(&state, "", &switch_req("ag", "bad", AfterTurn)).unwrap_err().to_string();
     assert!(err.contains("ACCOUNT_CANT_RUN") && err.contains("Work key") && err.contains("rejected"), "{err}");
     assert_eq!(links(&state), [("claude".to_string(), "old".to_string())]);
     cleanup(&[&block]);
@@ -128,7 +128,7 @@ async fn a_container_agent_takes_a_key_like_a_host_agent_and_an_agent_on_a_model
     assert!(switch::receiving(&state, "ag", "key1").is_some(), "before it is on a route, a key can be received");
     crate::backend::model_gateway::launch::set_choice(&state.mstore, "ag", "claude", "openrouter", "").unwrap();
     assert!(switch::receiving(&state, "ag", "key1").is_none(), "a switch that waited for a turn is rechecked when it is applied");
-    let err = switch::switch(&state, "", &switch_req("ag", "key1", AfterTurn)).unwrap_err();
+    let err = switch::switch(&state, "", &switch_req("ag", "key1", AfterTurn)).unwrap_err().to_string();
     assert!(err.contains("model route"), "{err}");
     cleanup(&[&boxed]);
 }
@@ -138,14 +138,14 @@ async fn any_with_quota_never_picks_a_key_and_a_key_is_never_a_move_between_agen
     let state = test_state();
     let block = setup(&state).await;
     state.id_store.identity_upsert(&account("plan2", "claude", "expired")).unwrap();
-    let err = switch::switch(&state, "", &switch_req("ag", "any with quota", AfterTurn)).unwrap_err();
+    let err = switch::switch(&state, "", &switch_req("ag", "any with quota", AfterTurn)).unwrap_err().to_string();
     assert!(err.contains("NO_ACCOUNT_WITH_QUOTA"), "a valid key is there, and it is not what `any` stands for: {err}");
     assert_eq!(links(&state), [("claude".to_string(), "old".to_string())]);
 
     // An agent of another harness is never offered the Anthropic key.
     let mut other = crate::backend::storage::agents::test_agent_def("cx", "Agent cx", "codex", "host", 1, "");
     state.mstore.agent_def_insert(&mut other).unwrap();
-    let err = switch::switch(&state, "", &switch_req("cx", "key1", AfterTurn)).unwrap_err();
+    let err = switch::switch(&state, "", &switch_req("cx", "key1", AfterTurn)).unwrap_err().to_string();
     assert!(err.contains("UNKNOWN_ACCOUNT"), "{err}");
     cleanup(&[&block]);
 }
