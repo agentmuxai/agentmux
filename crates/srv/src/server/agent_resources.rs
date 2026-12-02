@@ -223,18 +223,44 @@ pub fn force_kill_tree(pid: u32, started_at_ms: u64) -> usize {
         Some(p) if same_start(started_at_ms, p.start_time() * 1000) => {}
         _ => return 0, // gone, or the PID now belongs to another process
     }
-    // Breadth-first over parent links, then kill deepest first.
+    let procs: Vec<ProcLink> = sys.processes().iter().map(|(id, p)| (id.as_u32(), p.parent().map(|pp| pp.as_u32()), p.start_time())).collect();
+    // Parents come before their children in the tree: kill deepest first.
+    tree_of(pid, &procs)
+        .iter()
+        .rev()
+        .filter(|id| {
+            sys.process(sysinfo::Pid::from_u32(**id)).is_some_and(|p| p.kill_with(sysinfo::Signal::Kill).unwrap_or_else(|| p.kill()))
+        })
+        .count()
+}
+
+/// One process of a snapshot: its PID, the PID it names as its parent, and its start time in whole
+/// seconds (0 = unknown).
+type ProcLink = (u32, Option<u32>, u64);
+
+/// `root` and its descendants, each parent before its children.
+///
+/// A process is taken as a child only if it started no earlier than the parent it names. On Windows
+/// a process keeps naming its parent's PID after the parent has exited, and the OS gives a freed PID
+/// to the next new process, so a stranger can name `root`, or one of its descendants, as its parent.
+/// Such stale links can also form a loop, so no process is taken twice. A start time that is not
+/// known rules nothing out.
+fn tree_of(root: u32, procs: &[ProcLink]) -> Vec<u32> {
+    let started: std::collections::HashMap<u32, u64> = procs.iter().map(|(pid, _, start)| (*pid, *start)).collect();
     let mut tree = vec![root];
     let mut i = 0;
     while i < tree.len() {
         let parent = tree[i];
-        tree.extend(sys.processes().iter().filter(|(_, p)| p.parent() == Some(parent)).map(|(id, _)| *id));
+        let parent_start = started.get(&parent).copied().unwrap_or(0);
+        let children: Vec<u32> = procs
+            .iter()
+            .filter(|(pid, names, start)| *names == Some(parent) && (*start == 0 || *start >= parent_start) && !tree.contains(pid))
+            .map(|(pid, _, _)| *pid)
+            .collect();
+        tree.extend(children);
         i += 1;
     }
-    tree.iter()
-        .rev()
-        .filter(|id| sys.process(**id).is_some_and(|p| p.kill_with(sysinfo::Signal::Kill).unwrap_or_else(|| p.kill())))
-        .count()
+    tree
 }
 
 /// `recorded` 0 means the start time wasn't known; the OS reports seconds.
@@ -301,42 +327,104 @@ mod tests {
         assert!(live_background_pids(&[no_pid]).is_empty());
     }
 
+    #[test]
+    fn a_tree_is_the_root_and_what_it_started_parents_first() {
+        // root 10 started 4 and 5; 5 started 6. 7 belongs to someone else.
+        let procs = [(10, Some(1), 100), (4, Some(10), 100), (5, Some(10), 101), (6, Some(5), 102), (7, Some(1), 90)];
+        let tree = tree_of(10, &procs);
+        assert_eq!(tree[0], 10);
+        let place = |pid: u32| tree.iter().position(|p| *p == pid).unwrap_or_else(|| panic!("{pid} is not in {tree:?}"));
+        assert!(place(5) < place(6), "a parent comes before its child: {tree:?}");
+        assert_eq!(tree.len(), 4, "{tree:?}");
+        // A root the snapshot does not list is still the root, alone.
+        assert_eq!(tree_of(99, &procs), vec![99]);
+    }
+
+    /// A PID is given to a new process after its owner exits, and a process whose parent has exited
+    /// still names that PID: it is not a child of whoever has the PID now.
+    #[test]
+    fn a_process_that_started_before_the_parent_it_names_is_not_its_child() {
+        // 20 started at 500. 30 has been running since 100 and names 20: its real parent had that PID.
+        // 31 is 30's own child. 21 is 20's real child. 22 names 20 with no start time known.
+        let procs = [(20, Some(1), 500), (30, Some(20), 100), (31, Some(30), 150), (21, Some(20), 500), (22, Some(20), 0)];
+        let mut tree = tree_of(20, &procs);
+        tree.sort_unstable();
+        assert_eq!(tree, vec![20, 21, 22]);
+    }
+
+    /// Stale parent PIDs can name each other; the walk still ends, with each process once.
+    #[test]
+    fn processes_that_name_each_other_as_parent_are_walked_once() {
+        let procs = [(40, Some(41), 100), (41, Some(40), 100), (42, Some(42), 100)];
+        let mut tree = tree_of(40, &procs);
+        tree.sort_unstable();
+        assert_eq!(tree, vec![40, 41]);
+        assert_eq!(tree_of(42, &procs), vec![42], "a process that names itself");
+    }
+
     /// The verify step's forced kill takes the whole tree, and a child that
     /// would ignore a polite signal still dies.
     #[test]
     fn force_kill_tree_takes_the_child_too() {
+        use std::time::{Duration, Instant};
         #[cfg(windows)]
-        let mut parent = std::process::Command::new("cmd").args(["/C", "ping -n 30 127.0.0.1 > nul"]).spawn().unwrap();
+        let (mut parent, child_name) =
+            (std::process::Command::new("cmd").args(["/C", "ping -n 30 127.0.0.1 > nul"]).spawn().unwrap(), "ping");
         #[cfg(unix)]
-        let mut parent = std::process::Command::new("sh").args(["-c", "trap '' TERM; sleep 30 & wait"]).spawn().unwrap();
+        let (mut parent, child_name) =
+            (std::process::Command::new("sh").args(["-c", "trap '' TERM; sleep 30 & wait"]).spawn().unwrap(), "sleep");
         let pid = parent.id();
-        // Let the shell start its child.
+        // The shell's child, by name, with its start time (whole seconds). By parent alone it could be
+        // the shell's console host on Windows, or a process whose own parent once had the shell's PID.
         let child_of = |pid: u32| {
             let mut sys = sysinfo::System::new();
             sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
             sys.processes()
                 .iter()
-                .find(|(_, p)| p.parent() == Some(sysinfo::Pid::from_u32(pid)))
-                .map(|(id, _)| id.as_u32())
+                .find(|(_, p)| {
+                    p.parent() == Some(sysinfo::Pid::from_u32(pid)) && p.name().to_string_lossy().to_ascii_lowercase().starts_with(child_name)
+                })
+                .map(|(id, p)| (id.as_u32(), p.start_time()))
         };
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(10);
         let mut child = None;
-        while child.is_none() && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+        while child.is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
             child = child_of(pid);
         }
-        let child = child.expect("the shell started a child");
+        let (child, child_started_s) = child.expect("the shell started its child");
+        // Not before the second after the child's start: a process that gets the child's PID once it
+        // is dead then has a later start time, and cannot be taken for the child below.
+        let now_s = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let until = Instant::now() + Duration::from_secs(5);
+        while now_s() <= child_started_s && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
 
         assert_eq!(force_kill_tree(pid, 60_000), 0, "a start time that doesn't match: not this process, nothing killed");
         // Children go first; a shell whose child died may exit on its own
         // before its turn, so count >= 1 and check both are gone below.
         assert!(force_kill_tree(pid, 0) >= 1);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while (start_times(&[pid, child]).len() > 0) && std::time::Instant::now() < until {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // The parent, by its handle: the wait is bounded, and a PID alone may be another process by now.
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut exited = parent.try_wait().unwrap().is_some();
+        while !exited && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            exited = parent.try_wait().unwrap().is_some();
         }
-        let _ = parent.wait();
-        assert!(start_times(&[pid, child]).is_empty(), "the parent and its child are gone");
+        if !exited {
+            let _ = parent.kill();
+            let _ = parent.wait();
+        }
+        assert!(exited, "the parent is gone");
+        // The child, by PID and start time.
+        let child_runs = || start_times(&[child]).get(&child).is_some_and(|started_ms| *started_ms == child_started_s * 1000);
+        let until = Instant::now() + Duration::from_secs(10);
+        while child_runs() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!child_runs(), "the child is gone");
     }
 
     #[test]
