@@ -497,7 +497,7 @@ describe("the Files pane: navigation", () => {
     const chooseFromMenu = async (v: ReturnType<typeof mount>, name: string, label: string) => {
         fireEvent.contextMenu(v.row(name));
         const item = [...document.body.querySelectorAll(".ctx-menu .ctx-menu-item")].find((row) => row.querySelector(".ctx-menu-label")?.textContent === label);
-        fireEvent.pointerDown(item!);
+        fireEvent.click(item!);
     };
 
     it("asks before the menu's Open with default app runs a script, and not for a document", async () => {
@@ -1507,7 +1507,7 @@ describe("the Files pane: pane tabs", () => {
         const v = mount();
         await waitFor(() => expect(v.names()).toHaveLength(4));
         fireEvent.contextMenu(v.row("src"));
-        fireEvent.pointerDown(await waitFor(() => screen.getByText("Open in new tab")));
+        fireEvent.click(await waitFor(() => screen.getByText("Open in new tab")));
         await waitFor(() => expect(tabs.opened).toEqual([["b1", `${HOME}\\src`]]));
     });
 });
@@ -1867,12 +1867,12 @@ describe("the Files pane: a narrow pane (#47504)", () => {
         await waitFor(() => expect(v.names()).toHaveLength(4));
         await frame();
         openMore(v, "less");
-        fireEvent.pointerDown(menuRows()[0]);
+        fireEvent.click(menuRows()[0]);
         await waitFor(() => expect(v.names()).toContain(".env"));
         expect(v.meta()["files:hidden"]).toBe(true);
         openMore(v, "less");
         expect(menuLabels()).toEqual(["Hide hidden files", "Show as thumbnails"]);
-        fireEvent.pointerDown(menuRows()[1]);
+        fireEvent.click(menuRows()[1]);
         await waitFor(() => expect(v.container.querySelector(".files-grid")).toBeTruthy());
         openMore(v, "less");
         expect(menuLabels()).toEqual(["Hide hidden files", "Show as a list"]);

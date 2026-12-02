@@ -18,6 +18,7 @@ mod browsers;
 mod doctor;
 mod logs;
 mod uninstall;
+mod keyring_probe;
 mod process;
 mod reach;
 mod service;
