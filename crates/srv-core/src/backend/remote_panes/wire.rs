@@ -5,11 +5,17 @@
 
 use super::pane::{Change, Connection, RemotePane};
 use crate::backend::rpc_types::{RemoteComputerInfo, RemotePaneChange, RemotePaneConnection, RemotePaneLines, RemotePaneOpenResult};
+use crate::backend::mps_events::{PerIdEvent, RemotePaneChanged};
 use crate::backend::tower::peers::Peer;
 
-/// The event a pane's changes come under: `remotepane:<computer>:<agent>`.
+/// The id a pane's changes are published for (`RemotePaneChanged`): `<computer>:<agent>`.
 pub fn event_id(peer_id: &str, agent: &str) -> String {
     format!("{peer_id}:{agent}")
+}
+
+/// The event a pane's changes come under, as the window subscribes to it: `remotepane:<computer>:<agent>`.
+pub fn event_name(peer_id: &str, agent: &str) -> String {
+    format!("{}{}", RemotePaneChanged::PREFIX, event_id(peer_id, agent))
 }
 
 pub fn computer(peer: &Peer) -> RemoteComputerInfo {
@@ -60,7 +66,7 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
     let facts = pane.facts();
     let next = pane.ring.lock().next_line();
     RemotePaneOpenResult {
-        event: event_id(&pane.peer_id, &pane.agent),
+        event: event_name(&pane.peer_id, &pane.agent),
         lines: lines(pane, next.saturating_sub(tail as u64), tail),
         provider: facts.provider,
         identity: facts.identity,
@@ -73,6 +79,11 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_window_is_told_the_whole_event_name() {
+        assert_eq!(event_name("c1", "korp"), "remotepane:c1:korp");
+    }
 
     #[test]
     fn changes_reach_the_window_with_only_their_own_fields() {

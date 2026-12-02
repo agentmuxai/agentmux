@@ -105,13 +105,13 @@ async fn the_window_opens_a_remote_agent_and_is_told_its_changes() {
     let on_change: crate::backend::remote_panes::pane::OnChange = {
         let told = told.clone();
         std::sync::Arc::new(move |computer: &str, agent: &str, change: &Change| {
-            told.lock().push((crate::backend::remote_panes::wire::event_id(computer, agent), crate::backend::remote_panes::wire::change(change)));
+            told.lock().push((crate::backend::remote_panes::wire::event_name(computer, agent), crate::backend::remote_panes::wire::change(change)));
         })
     };
     let panes = Panes::new(peers).with_on_change(on_change);
     let req = crate::backend::rpc_types::RemotePaneOpenReq { block_id: "block-1".into(), computer: peer.id.clone(), agent: agent.name.clone() };
     let opened = crate::server::app_api::remote_panes::open(&panes, &req).unwrap();
-    assert_eq!(opened.event, format!("{}:{}", peer.id, agent.name));
+    assert_eq!(opened.event, format!("remotepane:{}:{}", peer.id, agent.name));
 
     let pane = panes.get(&peer.id, &agent.name).unwrap();
     let mut changes = pane.subscribe();
