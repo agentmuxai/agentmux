@@ -51,6 +51,8 @@ export interface RendererState {
     drop: { mb: number; agoMin: number } | null;
     dom: number;
     panes: { n: number; rows: number; maxRows: number; searches: number };
+    /** Transcript rows in the document now: in the panes' always-mounted tails (all of them, and the largest one) and in their virtualized parts. */
+    mounted: { tail: number; maxTail: number; head: number };
     top: Array<{ b: string; rows: number; s: PaneStats["search"] }>;
     blocked: Array<{ why: string; heldMin: number }>;
 }
@@ -74,6 +76,20 @@ export function resetRendererStateForTests(): void {
     lastDrop = null;
 }
 
+/** Counted from the document, a few queries each report: what is mounted is the document's fact, not a store's. */
+function mountedRows(): RendererState["mounted"] {
+    let tail = 0;
+    let maxTail = 0;
+    let head = 0;
+    for (const el of document.querySelectorAll(".agent-document-streaming-buffer")) {
+        const n = el.childElementCount;
+        tail += n;
+        if (n > maxTail) maxTail = n;
+    }
+    for (const el of document.querySelectorAll(".agent-document-virtualizer")) head += el.querySelectorAll(":scope > .agent-document-row").length;
+    return { tail, maxTail, head };
+}
+
 /** The state of this renderer now, without logging it. */
 export function collectRendererState(now = Date.now()): RendererState {
     const heap = heapMb();
@@ -89,6 +105,7 @@ export function collectRendererState(now = Date.now()): RendererState {
         drop: lastDrop ? { mb: lastDrop.mb, agoMin: Math.floor((now - lastDrop.at) / 60_000) } : null,
         dom: domNodes(),
         panes: { n: totals.panes, rows: totals.rows, maxRows: totals.maxRows, searches: totals.searches },
+        mounted: mountedRows(),
         top: stats.slice(0, TOP_PANES).map((s) => ({ b: s.blockId.slice(0, ID_CHARS), rows: s.rows, s: s.search })),
         blocked: recycleBlockerHolds(now).map((h) => ({ why: h.reason, heldMin: Math.floor(h.heldMs / 60_000) })),
     };
