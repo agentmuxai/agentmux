@@ -205,6 +205,9 @@ pub const FILE_OP_INVALIDATE: &str = "invalidate";
 
 const MAX_PERSIST: usize = 4096;
 const REMAKE_ARR_THRESHOLD: usize = 10 * 1024;
+/// A scope's kept events of one name are also trimmed to this many bytes (`kept_event_bytes`), oldest
+/// first, and the newest always stays. A keep-count alone lets a pane hold 1,024 large output chunks.
+const MAX_KEPT_BYTES_PER_SCOPE: usize = 2 * 1024 * 1024;
 
 // ---- Types ----
 
@@ -334,9 +337,28 @@ struct PersistKey {
     scope: String,
 }
 
+/// One kept event. It is stored once and shared by every list it is in: its scopes' and the ""
+/// scope's.
+#[derive(Clone)]
+struct Kept {
+    event: std::sync::Arc<MuxEvent>,
+    bytes: usize,
+}
+
 struct PersistEventWrap {
     arr_total_adds: usize,
-    events: Vec<MuxEvent>,
+    events: Vec<Kept>,
+    /// The sum of the events' bytes.
+    bytes: usize,
+}
+
+/// An estimate of the bytes one kept event holds: the event, and what its strings and payload own.
+fn kept_event_bytes(e: &MuxEvent) -> usize {
+    std::mem::size_of::<MuxEvent>()
+        + e.event.capacity()
+        + e.sender.capacity()
+        + e.scopes.iter().map(|s| s.capacity() + std::mem::size_of::<String>()).sum::<usize>()
+        + e.data.as_ref().map_or(0, crate::backend::mem_census::json_bytes)
 }
 
 // ---- Broker ----
@@ -480,8 +502,8 @@ impl Broker {
                 scope: scope.clone(),
             };
             if let Some(pe) = inner.persist_map.get(&pkey) {
-                for event in &pe.events {
-                    to_send.push(event.clone());
+                for kept in &pe.events {
+                    to_send.push(MuxEvent::clone(&kept.event));
                 }
             }
             inner.replayed.insert(key);
@@ -593,32 +615,26 @@ impl Broker {
         }
     }
 
-    /// The kept events, by event name: how many are stored (an event kept for a scope is stored
-    /// again under the "" scope, and counted for both), in how many scopes, and an estimate of
-    /// their bytes with the room each scope's list reserves. For the `srv memory` log line
-    /// (`mem_census`).
+    /// The kept events, by event name: how many are stored (an event is stored once, however many
+    /// scopes' lists share it), in how many lists, and an estimate of their bytes with the lists'
+    /// own. For the `srv memory` log line (`mem_census`).
     pub fn kept_events_census(&self) -> Vec<crate::backend::mem_census::Held> {
-        use crate::backend::mem_census::{json_bytes, Held};
+        use crate::backend::mem_census::Held;
         let inner = self.inner.lock().unwrap();
         let mut by_event: HashMap<String, Held> = HashMap::new();
+        let mut counted: HashSet<*const MuxEvent> = HashSet::new();
         for (key, kept) in &inner.persist_map {
             let held = by_event
                 .entry(key.event.clone())
                 .or_insert_with(|| Held { name: format!("kept events: {}", key.event), ..Held::default() });
-            let content: usize = kept
-                .events
-                .iter()
-                .map(|e| {
-                    e.event.capacity()
-                        + e.sender.capacity()
-                        + e.scopes.iter().map(|s| s.capacity() + std::mem::size_of::<String>()).sum::<usize>()
-                        + e.data.as_ref().map_or(0, json_bytes)
-                })
-                .sum();
-            let list = kept.events.capacity() * std::mem::size_of::<MuxEvent>();
             held.groups += 1;
-            held.count += kept.events.len() as u64;
-            held.bytes += (list + content + key.event.capacity() + key.scope.capacity()) as u64;
+            held.bytes += (kept.events.capacity() * std::mem::size_of::<Kept>() + key.event.capacity() + key.scope.capacity()) as u64;
+            for k in &kept.events {
+                if counted.insert(std::sync::Arc::as_ptr(&k.event)) {
+                    held.count += 1;
+                    held.bytes += k.bytes as u64;
+                }
+            }
         }
         drop(inner);
         by_event.into_values().collect()
@@ -642,7 +658,7 @@ impl Broker {
         match inner.persist_map.get(&key) {
             Some(pe) if !pe.events.is_empty() => {
                 let n = max_items.min(pe.events.len());
-                pe.events[pe.events.len() - n..].to_vec()
+                pe.events[pe.events.len() - n..].iter().map(|k| MuxEvent::clone(&k.event)).collect()
             }
             _ => Vec::new(),
         }
@@ -650,6 +666,7 @@ impl Broker {
 
     fn persist_event(inner: &mut BrokerInner, event: &MuxEvent) {
         let num_persist = event.persist.min(MAX_PERSIST);
+        let kept = Kept { bytes: kept_event_bytes(event), event: std::sync::Arc::new(event.clone()) };
         let mut scope_set: Vec<String> = event.scopes.clone();
         scope_set.push(String::new()); // "" scope for global persistence
 
@@ -658,21 +675,23 @@ impl Broker {
                 event: event.event.clone(),
                 scope,
             };
-            let pe = inner.persist_map.entry(key).or_insert_with(|| {
-                PersistEventWrap {
-                    arr_total_adds: 0,
-                    events: Vec::with_capacity(num_persist),
-                }
-            });
-            pe.events.push(event.clone());
+            // No room is reserved: most lists hold a few events, and room for the whole keep-count
+            // in every list cost more than the events did.
+            let pe = inner.persist_map.entry(key).or_insert_with(|| PersistEventWrap { arr_total_adds: 0, events: Vec::new(), bytes: 0 });
+            pe.events.push(kept.clone());
             pe.arr_total_adds += 1;
-            // Trim to max persist
-            if pe.events.len() > num_persist {
-                pe.events.drain(..pe.events.len() - num_persist);
+            // Trim to the keep-count, then to the byte cap, oldest first; the newest always stays.
+            let mut gone = pe.events.len().saturating_sub(num_persist);
+            let mut bytes = pe.bytes + kept.bytes - pe.events[..gone].iter().map(|k| k.bytes).sum::<usize>();
+            while bytes > MAX_KEPT_BYTES_PER_SCOPE && gone + 1 < pe.events.len() {
+                bytes -= pe.events[gone].bytes;
+                gone += 1;
             }
+            pe.events.drain(..gone);
+            pe.bytes = bytes;
             // Compact if too many additions (reduce memory fragmentation)
             if pe.arr_total_adds > REMAKE_ARR_THRESHOLD {
-                let compacted: Vec<MuxEvent> = pe.events.drain(..).collect();
+                let compacted: Vec<Kept> = pe.events.drain(..).collect();
                 pe.events = compacted;
                 pe.arr_total_adds = pe.events.len();
             }
@@ -802,7 +821,7 @@ mod tests {
     /// A kept event is stored for its scope and again for the "" scope; the census counts both
     /// copies, the room each list reserves, and the event's content.
     #[test]
-    fn the_census_counts_a_kept_event_once_per_list_it_is_stored_in() {
+    fn the_census_counts_a_kept_event_once_however_many_lists_share_it() {
         let broker = Broker::new();
         assert!(broker.kept_events_census().is_empty());
         let text = "x".repeat(1000);
@@ -825,11 +844,40 @@ mod tests {
         let held = &census[0];
         assert_eq!(held.name, "kept events: bash:output");
         assert_eq!(held.groups, 3, "two block scopes and the shared one");
-        assert_eq!(held.count, 12, "6 events, each stored twice");
-        let content = 12 * 1000;
-        let lists = 3 * 8 * std::mem::size_of::<MuxEvent>() as u64;
-        assert!(held.bytes >= content + lists, "{} bytes for {content} of text and {lists} of lists", held.bytes);
-        assert!(held.bytes < 2 * (content + lists), "{} bytes is more than twice the content and the lists", held.bytes);
+        assert_eq!(held.count, 6, "6 events, each stored once and in two lists");
+        let stored = 6 * (1000 + std::mem::size_of::<MuxEvent>() as u64);
+        assert!(held.bytes >= stored, "{} bytes for {stored} of events", held.bytes);
+        assert!(held.bytes < 2 * stored, "{} bytes is more than twice the events: a second copy is back", held.bytes);
+        assert_eq!(broker.read_event_history("bash:output", "", 10).len(), 6, "the shared list still has them all");
+    }
+
+    #[test]
+    fn a_scope_keeps_its_newest_events_within_the_byte_cap_and_reserves_nothing() {
+        let broker = Broker::new();
+        let publish = |n: usize, text: &str| {
+            broker.publish(MuxEvent {
+                event: "bash:output".into(),
+                scopes: vec!["block:a".into()],
+                sender: String::new(),
+                persist: 1024,
+                data: Some(serde_json::json!({ "n": n, "text": text })),
+            })
+        };
+        // Each is a quarter of the cap and a little more: three fit.
+        let quarter = "x".repeat(MAX_KEPT_BYTES_PER_SCOPE / 4);
+        for n in 0..10 {
+            publish(n, &quarter);
+        }
+        let kept = broker.read_event_history("bash:output", "block:a", usize::MAX);
+        let ns: Vec<u64> = kept.iter().map(|e| e.data.as_ref().unwrap()["n"].as_u64().unwrap()).collect();
+        assert_eq!(ns, [7, 8, 9]);
+        // One event larger than the whole cap is still kept, alone: the newest always is.
+        publish(10, &"y".repeat(2 * MAX_KEPT_BYTES_PER_SCOPE));
+        assert_eq!(broker.read_event_history("bash:output", "block:a", usize::MAX).len(), 1);
+        // A scope that keeps one small event of a large keep-count holds little more than the event.
+        broker.publish(MuxEvent { event: "tiny".into(), scopes: vec!["block:b".into()], sender: String::new(), persist: 1024, data: None });
+        let tiny = broker.kept_events_census().into_iter().find(|h| h.name == "kept events: tiny").unwrap();
+        assert!(tiny.bytes < 1024, "{tiny:?}");
     }
 
     #[test]
