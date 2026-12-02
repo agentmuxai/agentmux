@@ -1,6 +1,6 @@
 # Spec: Amazon Bedrock as a model route beside OpenRouter, with a Bedrock list in the model selector
 
-**Status:** active — approved with all eleven recommendations of section 5; P0 is dropped (section 10). P1, the `bedrock` route for Claude models, is built in the PR that carries this file; P2 (the adapter and Ergo) and P3 (the first real session) remain. **Author:** Naki-2@narko, 2026-12-01; build notes by Mirin@narko, 2026-12-02. **Read at:** `origin/main` `1acdd42887`, and the AWS and OpenRouter documentation named under Sources, read the same day. No AWS call was made for this spec.
+**Status:** active — approved with all eleven recommendations of section 5; P0 is dropped (section 10). P1, the `bedrock` route for Claude models, is built in #8887; P2 (the adapter and Ergo) and P3 (the first real session) remain. **Author:** Naki-2@narko, 2026-12-01; build notes by Mirin@narko, 2026-12-02. **Read at:** `origin/main` `1acdd42887`, and the AWS and OpenRouter documentation named under Sources, read the same day. No AWS call was made for this spec.
 **Builds on:** `SPEC_AGENT_MODEL_ROUTES_ANY_MODEL_SPAWN_AND_SWITCH_2026_11_06.md` (routes, the gateway, the model panel) and `SPEC_ROUTE_AGENT_BRAKES_2026_11_10.md` (spend caps).
 
 Marks: **[code]** read in the repository, **[read]** stated by AWS or OpenRouter documentation, **[to test]** not run; the first real session of the build (a feature test, not a lab) settles it.

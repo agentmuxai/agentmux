@@ -143,7 +143,7 @@ pub fn refusal(status: u16, error_type: Option<&str>, body: &str, model: &str, p
         400 | 404 if any(&["invalid model identifier", "model identifier is invalid", "no longer", "end-of-life", "end of life"]) => {
             refuse(404, "not_found_error", format!("{model} is no longer served here; pick another."))
         }
-        400 | 404 if any(&["not supported in this region", "isn't supported", "is not supported", "not available in", "in-region"]) => refuse(
+        400 | 404 if any(&["in this region", "in-region", "on-demand throughput isn't supported"]) => refuse(
             400,
             "invalid_request_error",
             format!("{model} is not served through the {profile_id} profile in {region}; set {REGION_SETTING} to a region that has it."),
@@ -254,6 +254,15 @@ mod tests {
     fn what_is_not_named_goes_to_the_harness_as_it_came() {
         assert_eq!(said(400, None, r#"{"message":"messages.0.content: text is required"}"#), None);
         assert_eq!(said(500, Some("InternalServerException"), "oops"), None);
+        // Words that only sound like a region problem are Bedrock's own, and the person needs them: a parameter, a beta
+        // flag or a thinking option the model does not take.
+        for body in [
+            r#"{"message":"thinking.type: adaptive isn't supported by this model"}"#,
+            r#"{"message":"The anthropic-beta header value fast-mode-2026 is not supported"}"#,
+            r#"{"message":"This feature is not available in your plan"}"#,
+        ] {
+            assert_eq!(said(400, None, body), None, "{body}");
+        }
         assert_eq!(said(529, None, "overloaded"), None);
     }
 }
