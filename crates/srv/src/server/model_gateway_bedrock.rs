@@ -33,6 +33,14 @@ pub(super) async fn answer_here(route: &'static catalog::Route, tail: &str, body
     }
 }
 
+/// The request with its model made one the route serves, and that model: the one the request names when the route serves it,
+/// else the agent's own. The wire and the price both follow it.
+pub(super) fn served(route: &'static catalog::Route, chosen: &'static catalog::Model, request: &[u8]) -> (Vec<u8>, &'static catalog::Model) {
+    let served = super::model_gateway_handlers::served_body(request, chosen.id, route);
+    let model = crate::backend::model_gateway::request::named_model(&served).and_then(|named| route.model(&named)).unwrap_or(chosen);
+    (served, model)
+}
+
 /// What Bedrock answered with when it did not serve the request.
 struct Failed {
     status: StatusCode,

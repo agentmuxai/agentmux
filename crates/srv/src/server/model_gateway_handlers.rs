@@ -64,6 +64,11 @@ async fn route_key(state: &AppState, route: &'static catalog::Route, grant: &tok
     }
 }
 
+/// The request body with its model made one the route serves (the agent's `chosen` when it names none that the route does).
+pub(super) fn served_body(request: &[u8], chosen: &str, route: &catalog::Route) -> Vec<u8> {
+    gw::with_served_model(request, chosen, |named| route.model(named).is_some())
+}
+
 /// A header value marked sensitive, so no log of the request prints it.
 pub(super) fn sensitive(key: &str) -> header::HeaderValue {
     let mut value = header::HeaderValue::from_str(key).unwrap_or_else(|_| header::HeaderValue::from_static(""));
@@ -155,16 +160,15 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     // and counts the answer at the price of the model the request names.
     let region = bedrock::region(&settings);
     let profile = bedrock::profile(&settings);
-    // A model that does not speak Messages is reached through Chat Completions, with the adapter in between.
-    if let Some(m) = chosen.filter(|m| route.id == bedrock::ROUTE_ID && bedrock::wire_of(m) == bedrock::Wire::Chat) {
-        return bedrock_chat::forward(&grant, route, m, profile, &region, &key, &bytes).await;
-    }
     let (bytes, model) = match chosen {
         // The model that goes upstream is the one the request names when the route serves it, and it is the one that is counted:
-        // Bedrock reports no charge, so what an agent's cap sees is this model's price.
+        // Bedrock reports no charge, so what an agent's cap sees is this model's price. A model that does not speak Messages is
+        // reached through Chat Completions, with the adapter in between.
         Some(m) if route.id == bedrock::ROUTE_ID => {
-            let served = gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some());
-            let forwarded = gw::named_model(&served).and_then(|named| route.model(&named)).unwrap_or(m);
+            let (served, forwarded) = bedrock_chat::served(route, m, &bytes);
+            if bedrock::wire_of(forwarded) == bedrock::Wire::Chat {
+                return bedrock_chat::forward(&grant, route, forwarded, profile, &region, &key, &bytes).await;
+            }
             (bedrock::with_profile_model(&served, profile), forwarded)
         }
         Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),

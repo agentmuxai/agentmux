@@ -163,6 +163,39 @@ async fn the_model_that_goes_upstream_is_the_model_that_is_counted() {
     assert!((used.cost_usd - expected).abs() < 1e-9, "counted at Fable's price: {} against {expected}", used.cost_usd);
 }
 
+/// The wire follows the model that is asked for, whichever the agent is set to: a Claude agent that names Ergo is translated for,
+/// and an Ergo agent that names a Claude model is not.
+#[tokio::test]
+async fn the_wire_follows_the_model_the_request_names() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = bedrock_answering(None).await;
+
+    let claude_agent = agent_on_bedrock(&state, "bd-wire-claude", "anthropic.claude-sonnet-5-5", true);
+    let mut asks_ergo = hello();
+    asks_ergo["model"] = json!("amazon.ergo-1.0");
+    let (status, _) = call(&state, Some(&claude_agent), URI, asks_ergo).await;
+    assert_eq!(status, StatusCode::OK);
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.path, "/v1/chat/completions", "a request for Ergo is translated, whoever asks");
+        assert_eq!(seen.body["model"], "global.amazon.ergo-1.0");
+        assert!(seen.body["max_completion_tokens"].is_number(), "it is a Chat Completions body");
+    }
+
+    let ergo_agent = agent_on_bedrock(&state, "bd-wire-ergo", "amazon.ergo-1.0", true);
+    let mut asks_haiku = hello();
+    asks_haiku["model"] = json!("anthropic.claude-haiku-5-5");
+    let (status, _) = call(&state, Some(&ergo_agent), URI, asks_haiku).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.path, "/v1/messages", "a request for a Claude model goes on as Messages");
+    assert_eq!(seen.body["model"], "global.anthropic.claude-haiku-5-5");
+    let used = spend::today("bd-wire-ergo", agentmux_common::time::now_ms());
+    let haiku = catalog::route("bedrock").unwrap().model("anthropic.claude-haiku-5-5").unwrap();
+    assert!((used.cost_usd - catalog::key_route_cost(haiku, &used.tokens, None)).abs() < 1e-9, "counted at Haiku's price");
+}
+
 #[tokio::test]
 async fn the_harness_is_answered_a_count_without_a_key_or_an_upstream() {
     let state = test_state();
