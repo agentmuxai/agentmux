@@ -214,6 +214,21 @@ pub(crate) fn agent_tabs(store: &Store, workspace_id: Option<&str>) -> serde_jso
     json!({ "tabs": tabs })
 }
 
+/// Whether the pane that holds `block_id` is pinned in `ws`: a pin names one block, and covers every tab of its pane's stack.
+fn pin_covers(store: &Store, tab: &Tab, ws: &Workspace, block_id: &str) -> bool {
+    if ws.pins.iter().any(|p| p.block_id == block_id) {
+        return true;
+    }
+    let members = store
+        .get::<LayoutState>(&tab.layoutstate)
+        .ok()
+        .flatten()
+        .and_then(|l| l.rootnode)
+        .and_then(|root| crate::backend::layout::find_leaf_containing_block(&root, block_id).and_then(|leaf| leaf.data.as_ref().map(crate::backend::layout::leaf_members)))
+        .unwrap_or_default();
+    ws.pins.iter().any(|p| members.contains(&p.block_id))
+}
+
 /// Walk block → tab → workspace → window from an agent pane's block id.
 ///
 /// Tabs carry no parent reference, so the workspace and window are found by
@@ -246,7 +261,7 @@ pub(crate) fn resolve_agent_context(store: &Store, block_id: &str) -> Result<Age
         {
             workspace_name = ws.name.clone();
             workspace_id = Some(ws.oid.clone());
-            pinned = ws.pins.iter().any(|p| p.block_id == block_id);
+            pinned = pin_covers(store, &tab, &ws, block_id);
             if let Ok(windows) = store.get_all::<Window>() {
                 if let Some(win) = windows.into_iter().find(|w| w.workspaceid == ws.oid) {
                     window_name = meta_get_string(&win.meta, "window:displayname", "");
@@ -355,6 +370,43 @@ mod pinned_tests {
         assert_eq!(ctx.workspace_id.as_deref(), Some("ws1"));
         assert_eq!(ctx.window_id.as_deref(), Some("w1"));
         assert_eq!(serde_json::to_value(&ctx).unwrap()["pinned"], true);
+    }
+
+    #[test]
+    fn every_tab_of_a_pinned_panes_stack_is_pinned() {
+        let store = Store::open_in_memory().unwrap();
+        pinned_window(&store);
+        // `bq` is a second tab of the pane `bp` leads: the pin names `bp`, and covers the whole stack.
+        let mut stacked = Block { oid: "bq".into(), parentoref: "tab:t1".into(), ..Default::default() };
+        store.insert(&mut stacked).unwrap();
+        let mut other = Block { oid: "bo".into(), parentoref: "tab:t1".into(), ..Default::default() };
+        store.insert(&mut other).unwrap();
+        let leaf = |id: &str, stack: Vec<&str>| agentmux_common::LayoutNode {
+            id: id.into(),
+            size: 10.0,
+            data: Some(agentmux_common::LayoutNodeData {
+                block_id: stack.first().copied().unwrap_or(id).into(),
+                active_block_id: stack.first().map(|s| s.to_string()).unwrap_or_default(),
+                block_stack: stack.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let root = agentmux_common::LayoutNode {
+            id: "root".into(),
+            size: 10.0,
+            children: vec![leaf("n1", vec!["bp", "bq"]), leaf("n2", vec!["bo"])],
+            ..Default::default()
+        };
+        let mut layout = LayoutState { oid: "l1".into(), rootnode: Some(root), ..Default::default() };
+        store.insert(&mut layout).unwrap();
+        let mut t = store.get::<Tab>("t1").unwrap().unwrap();
+        t.layoutstate = "l1".into();
+        t.blockids = vec!["bp".into(), "bq".into(), "bo".into()];
+        store.update(&mut t).unwrap();
+        assert!(resolve_agent_context(&store, "bp").unwrap().pinned, "the block the pin names");
+        assert!(resolve_agent_context(&store, "bq").unwrap().pinned, "another tab of its stack");
+        assert!(!resolve_agent_context(&store, "bo").unwrap().pinned, "a pane beside it is not");
     }
 
     #[test]
