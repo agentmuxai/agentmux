@@ -5,6 +5,7 @@ import type { PaneReadiness } from "@/app/store/pane-readiness";
 import { useWindowTabId } from "@/app/workspace/window-tab-visibility";
 import { createEffect, type Accessor } from "solid-js";
 import { giveBlockFocus } from "@/app/store/focusManager";
+import { paneIsPinned } from "@/app/store/pin-state";
 import { useBodyTurn } from "./mount-turns";
 import { usePaneTabVisibility } from "./pane-tab-visibility";
 
@@ -20,7 +21,11 @@ export function useBlockBodyTurn(
     windowTabDisplayed: Accessor<boolean>,
     preview?: boolean
 ): Accessor<boolean> {
-    const open = preview ? () => true : useBodyTurn(useWindowTabId(), windowTabDisplayed, () => nodeModel.isFocused?.() === true);
+    // A pinned pane is on screen whichever tab shows (pin-layer.tsx), so "its tab is displayed" is true for it in a tab
+    // that never was: its body opens at once, and it does not start or end the turns of its tab's other panes.
+    const pinned = () => !preview && paneIsPinned(nodeModel.blockId);
+    const turn = preview ? () => true : useBodyTurn(useWindowTabId(), () => windowTabDisplayed() && !pinned(), () => nodeModel.isFocused?.() === true);
+    const open = () => turn() || pinned();
     if (open()) return open;
     const visibility = usePaneTabVisibility(nodeModel.blockId);
     const releaseTurnGate = readiness.gate("tab-turn");

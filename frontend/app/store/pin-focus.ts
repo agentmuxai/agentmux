@@ -1,26 +1,41 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Which layout a pane command (close, magnify, pin, unpin) acts on from the keyboard or the palette. A pinned pane belongs
-// to the pin shelf tab's layout, not to the tab that is showing, so a pane focused in the pin band is not the active
-// tab's focused node.
+// Which layout a pane command (close, magnify, pin, unpin) acts on from the keyboard or the palette, and which pane the
+// caret belongs to. A pinned pane is a pane of its own tab's layout and is drawn over the other tabs: while the person
+// works in it there, it is not the showing tab's focused node.
 
 import { atoms } from "@/app/store/global";
-import { inPinBand } from "@/app/store/pin-region";
+import { workedPaneBlockId } from "@/app/store/pin-region";
+import { pinnedPane, type PinnedPane } from "@/app/store/pin-state";
 import { getLayoutModelForStaticTab, peekLayoutModelForTab } from "@/layout/lib/layoutModelHooks";
 
-/** The pin shelf's layout model when keyboard focus is in the pin band, else undefined. */
-export function bandLayoutModelInFocus(): ReturnType<typeof getLayoutModelForStaticTab> | undefined {
-    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
-    return shelfTabId && inPinBand() ? peekLayoutModelForTab(shelfTabId) : undefined;
+/** The pinned pane, when it is the pane the person is working in. */
+function workedPinnedPane(): PinnedPane | null {
+    const pane = pinnedPane();
+    const worked = pane ? workedPaneBlockId() : null;
+    return pane && worked != null && pane.members.includes(worked) ? pane : null;
 }
 
-/** The layout of the focused pane: the pin band's when focus is there, else the showing tab's. */
+/** The layout of the pinned pane's own tab when the person is working in the pinned pane, else undefined. In its own tab
+ *  that is the showing tab's layout. */
+export function pinnedLayoutModelInFocus(): ReturnType<typeof getLayoutModelForStaticTab> | undefined {
+    const pane = workedPinnedPane();
+    return pane ? peekLayoutModelForTab(pane.tabId) : undefined;
+}
+
+/** Whether the person is working in the pinned pane while a tab that is not its own is showing. */
+export function inPinnedPaneOverAnotherTab(): boolean {
+    const pane = workedPinnedPane();
+    return pane != null && pane.tabId !== atoms.activeTabId();
+}
+
+/** The layout of the pane the person is working in: the pinned pane's own tab's, else the showing tab's. */
 export function focusedLayoutModel(): ReturnType<typeof getLayoutModelForStaticTab> {
-    return bandLayoutModelInFocus() ?? getLayoutModelForStaticTab();
+    return pinnedLayoutModelInFocus() ?? getLayoutModelForStaticTab();
 }
 
-/** The block id of the focused pane. */
+/** The block id of the pane the person is working in. */
 export function focusedPaneBlockId(): string | undefined {
-    return focusedLayoutModel().focusedNode?.()?.data?.blockId;
+    return workedPinnedPane()?.blockId ?? getLayoutModelForStaticTab().focusedNode?.()?.data?.blockId;
 }

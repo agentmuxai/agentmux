@@ -1062,7 +1062,7 @@ async fn enforce_register_first(
             "MoveBlock is a srv-pipe command; sent to launcher pipe by mistake".to_string(),
             false,
         ),
-        Command::PinBlock { .. } | Command::UnpinBlock { .. } | Command::SetPin { .. } => ("the pin commands are srv-pipe commands; sent to launcher pipe by mistake".to_string(), false),
+        Command::PinBlock { .. } | Command::UnpinBlock { .. } => ("the pin commands are srv-pipe commands; sent to launcher pipe by mistake".to_string(), false),
         Command::ParkBlock { .. } => (
             "ParkBlock is a srv-pipe command; sent to launcher pipe by mistake".to_string(),
             false,

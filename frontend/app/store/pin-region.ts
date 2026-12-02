@@ -1,34 +1,38 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Whether the person is working in the pin band (the panes pinned to the window) or in the tab that is showing. The
-// keyboard focus says so when it is in a pane. It says nothing when it fell to <body>, which a click on a pane's body can
-// do (a terminal's canvas, a view with nothing to focus): then the last press says where the person is, so a pane command
-// (close, unpin) acts on the pane they clicked and not on the showing tab's selected pane.
+// Which pane the person is working in: the one that holds the keyboard focus, or, when no pane holds it (it fell to
+// <body>, as a click on a terminal's canvas can leave it, or it is on a tab pill the person just clicked), the pane they
+// last pressed or focused. The showing tab's selected pane does not answer this while a pinned pane is drawn over that
+// tab: the pinned pane is a pane of another tab's layout, so a pane command (close, unpin) and the caret after a tab
+// switch must go by where the person is, not by the showing tab's selection.
 
-type Region = "band" | "tab";
+const PANE = "[data-blockid]";
 
-let lastPress: Region | null = null;
+let lastPane: string | null = null;
 
-function onPress(e: Event): void {
-    const target = e.target as Element | null;
-    lastPress = target?.closest?.("[data-pin-band]") != null ? "band" : "tab";
+function paneOf(el: Element | null | undefined): string | null {
+    return el?.closest?.(PANE)?.getAttribute("data-blockid") ?? null;
+}
+
+function note(e: Event): void {
+    const pane = paneOf(e.target as Element | null);
+    if (pane) lastPane = pane;
 }
 
 if (typeof document !== "undefined") {
-    // Capture: a pane that stops the press still counts.
-    document.addEventListener("pointerdown", onPress, true);
+    // Capture: a pane that stops the event still counts.
+    document.addEventListener("pointerdown", note, true);
+    document.addEventListener("focusin", note, true);
 }
 
-/** Whether the person is working in the pin band: the focused element is in it, or nothing holds focus and the last press was. */
-export function inPinBand(): boolean {
-    if (typeof document === "undefined") return false;
-    const focused = document.activeElement;
-    if (focused != null && focused !== document.body) return focused.closest("[data-pin-band]") != null;
-    return lastPress === "band";
+/** The block id of the pane the person is working in; null before they touched any. */
+export function workedPaneBlockId(): string | null {
+    if (typeof document === "undefined") return null;
+    return paneOf(document.activeElement) ?? lastPane;
 }
 
-/** For tests: forget the last press. */
+/** For tests: forget the last pane. */
 export function resetPinRegion(): void {
-    lastPress = null;
+    lastPane = null;
 }

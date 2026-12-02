@@ -19,8 +19,6 @@ fn request(op: &str, target: &str, own: Option<&str>) -> PanePlaceRequest {
         place: PlaceArgs::default(),
         split: None,
         block_id: own.map(str::to_string),
-        edge: None,
-        size: None,
     }
 }
 

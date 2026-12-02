@@ -22,7 +22,7 @@ pub(crate) struct AgentContext {
     pub window_name: String,
     pub workspace_id: Option<String>,
     pub workspace_name: String,
-    /// The pane is pinned to its window: it is in every tab, and `tab_id` is the tab that is showing.
+    /// The pane is pinned to its window: every tab shows it, and `tab_id` is its own tab.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
 }
@@ -119,7 +119,7 @@ pub(crate) fn agent_layout(store: &Store) -> serde_json::Value {
                 "workspace_name": ws.map(|x| x.name.clone()).unwrap_or_default(),
                 "tabs": tabs_json,
             });
-            // The panes pinned to the window are in every tab: they are listed once, here, not under a tab.
+            // The pane pinned to the window shows in every tab: it is a pane of its own tab, and is named here too.
             let pinned = ws.map(|ws| pinned_panes(ws, &blocks)).unwrap_or_default();
             if !pinned.is_empty() {
                 window["pinned"] = json!(pinned);
@@ -131,14 +131,16 @@ pub(crate) fn agent_layout(store: &Store) -> serde_json::Value {
     json!({ "windows": windows_json })
 }
 
-/// The window's pinned panes, in band order: the pane, its view, and the band's edge and size.
+/// The window's pinned panes: the pane, its view and its own tab.
 fn pinned_panes(ws: &Workspace, blocks: &[Block]) -> Vec<serde_json::Value> {
     let mut pins: Vec<&agentmux_common::PinRecord> = ws.pins.iter().collect();
     pins.sort_by_key(|p| p.order);
     pins.iter()
         .map(|p| {
-            let view = blocks.iter().find(|b| b.oid == p.block_id).map(|b| meta_get_string(&b.meta, "view", "")).unwrap_or_default();
-            json!({ "pane": p.block_id, "view": view, "edge": p.edge, "size": p.size, "order": p.order })
+            let block = blocks.iter().find(|b| b.oid == p.block_id);
+            let view = block.map(|b| meta_get_string(&b.meta, "view", "")).unwrap_or_default();
+            let tab = block.and_then(|b| b.parentoref.strip_prefix("tab:")).unwrap_or_default();
+            json!({ "pane": p.block_id, "view": view, "tab_id": tab })
         })
         .collect()
 }
@@ -226,22 +228,11 @@ pub(crate) fn resolve_agent_context(store: &Store, block_id: &str) -> Result<Age
         .ok_or_else(|| format!("block not found: {block_id}"))?;
     let block_title = meta_get_string(&block.meta, "frame:title", "");
     let tab_id = block.parentoref.strip_prefix("tab:").unwrap_or("").to_string();
-    let mut tab = store
+    let tab = store
         .get::<Tab>(&tab_id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("tab not found for block {block_id}"))?;
-    // A pinned pane is in the workspace's shelf tab, which no `tabids` lists: its tab, for what an agent sees, is the
-    // one showing now.
-    let shelf_ws = super::pin_shelf::workspace_of_shelf(store, &tab_id);
-    let pinned = shelf_ws.is_some();
-    let mut tab_id = tab_id;
-    if pinned {
-        let showing = super::pin_shelf::showing_tab(store, &tab_id);
-        if let Ok(Some(t)) = store.get::<Tab>(&showing) {
-            tab_id = showing;
-            tab = t;
-        }
-    }
+    let mut pinned = false;
 
     let mut workspace_id = None;
     let mut workspace_name = String::new();
@@ -255,6 +246,7 @@ pub(crate) fn resolve_agent_context(store: &Store, block_id: &str) -> Result<Age
         {
             workspace_name = ws.name.clone();
             workspace_id = Some(ws.oid.clone());
+            pinned = ws.pins.iter().any(|p| p.block_id == block_id);
             if let Ok(windows) = store.get_all::<Window>() {
                 if let Some(win) = windows.into_iter().find(|w| w.workspaceid == ws.oid) {
                     window_name = meta_get_string(&win.meta, "window:displayname", "");
@@ -336,37 +328,30 @@ mod pinned_tests {
     use crate::backend::obj::*;
     use crate::backend::storage::store::Store;
 
-    /// A window of tabs `t1` (showing `t2`) and `t2`, with `bp` pinned: its block lives in the shelf tab.
+    /// A window of tabs `t1` and `t2` (showing `t2`), with `bp`, a pane of `t1`, pinned.
     fn pinned_window(store: &Store) {
-        let mut block = Block { oid: "bp".into(), parentoref: "tab:shelf".into(), ..Default::default() };
+        let mut block = Block { oid: "bp".into(), parentoref: "tab:t1".into(), ..Default::default() };
         block.meta.insert("view".into(), serde_json::json!("term"));
         store.insert(&mut block).unwrap();
-        for (id, name, blocks) in [("t1", "One", vec![]), ("t2", "Two", vec![]), ("shelf", "", vec!["bp".to_string()])] {
+        for (id, name, blocks) in [("t1", "One", vec!["bp".to_string()]), ("t2", "Two", vec![])] {
             let mut t = Tab { oid: id.into(), name: name.into(), blockids: blocks, ..Default::default() };
             store.insert(&mut t).unwrap();
         }
-        let pin = agentmux_common::PinRecord { block_id: "bp".into(), edge: agentmux_common::PinEdge::Left, size: 0.3, order: 0 };
-        let mut ws = Workspace {
-            oid: "ws1".into(),
-            tabids: vec!["t1".into(), "t2".into()],
-            activetabid: "t2".into(),
-            pinshelftabid: "shelf".into(),
-            pins: vec![pin],
-            ..Default::default()
-        };
+        let pin = agentmux_common::PinRecord { block_id: "bp".into(), order: 0 };
+        let mut ws = Workspace { oid: "ws1".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pins: vec![pin], ..Default::default() };
         store.insert(&mut ws).unwrap();
         let mut w = Window { oid: "w1".into(), workspaceid: "ws1".into(), ..Default::default() };
         store.insert(&mut w).unwrap();
     }
 
     #[test]
-    fn a_pinned_pane_knows_its_window_and_the_tab_that_is_showing() {
+    fn a_pinned_pane_knows_its_window_and_stays_in_its_own_tab() {
         let store = Store::open_in_memory().unwrap();
         pinned_window(&store);
         let ctx = resolve_agent_context(&store, "bp").unwrap();
         assert!(ctx.pinned);
-        assert_eq!(ctx.tab_id, "t2", "the tab that is showing, not the shelf");
-        assert_eq!(ctx.tab_name, "Two");
+        assert_eq!(ctx.tab_id, "t1", "its own tab, whichever is showing");
+        assert_eq!(ctx.tab_name, "One");
         assert_eq!(ctx.workspace_id.as_deref(), Some("ws1"));
         assert_eq!(ctx.window_id.as_deref(), Some("w1"));
         assert_eq!(serde_json::to_value(&ctx).unwrap()["pinned"], true);
@@ -376,9 +361,9 @@ mod pinned_tests {
     fn a_docked_pane_is_not_pinned_and_says_nothing_of_it() {
         let store = Store::open_in_memory().unwrap();
         pinned_window(&store);
-        let mut b = Block { oid: "bd".into(), parentoref: "tab:t1".into(), ..Default::default() };
+        let mut b = Block { oid: "bd".into(), parentoref: "tab:t2".into(), ..Default::default() };
         store.insert(&mut b).unwrap();
-        let mut t = store.get::<Tab>("t1").unwrap().unwrap();
+        let mut t = store.get::<Tab>("t2").unwrap().unwrap();
         t.blockids.push("bd".into());
         store.update(&mut t).unwrap();
         let ctx = resolve_agent_context(&store, "bd").unwrap();
@@ -387,13 +372,13 @@ mod pinned_tests {
     }
 
     #[test]
-    fn the_layout_lists_the_pinned_panes_once_under_the_window() {
+    fn the_layout_names_the_pinned_pane_under_the_window_and_lists_it_in_its_tab() {
         let store = Store::open_in_memory().unwrap();
         pinned_window(&store);
         let layout = agent_layout(&store);
         let window = &layout["windows"][0];
-        assert_eq!(window["pinned"][0], serde_json::json!({ "pane": "bp", "view": "term", "edge": "left", "size": 0.3, "order": 0 }));
+        assert_eq!(window["pinned"][0], serde_json::json!({ "pane": "bp", "view": "term", "tab_id": "t1" }));
         let in_tabs = window["tabs"].as_array().unwrap().iter().flat_map(|t| t["panes"].as_array().unwrap().clone()).count();
-        assert_eq!(in_tabs, 0, "a pinned pane is not listed under a tab, and the shelf is not a tab");
+        assert_eq!(in_tabs, 1, "it is a pane of its own tab, listed there once");
     }
 }

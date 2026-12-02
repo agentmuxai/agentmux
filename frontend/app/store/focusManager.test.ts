@@ -25,8 +25,13 @@ const activeLayoutModel = {
 };
 // Window tabs' own layout models, by tab id (a tab shown ahead of the commit).
 let shownTabModels: Record<string, typeof activeLayoutModel> = {};
-// The window's pin shelf tab, when something is pinned.
-let pinShelfTabId = "";
+// The window's pinned pane, and whether the person is working in it.
+let pinned: { blockId: string; tabId: string; nodeId: string | null; members: string[] } | null = null;
+let workingInPinned = false;
+vi.mock("@/app/store/pin-state", () => ({ pinnedPane: () => pinned }));
+vi.mock("@/app/store/pin-focus", () => ({
+    pinnedLayoutModelInFocus: () => (pinned && workingInPinned ? shownTabModels[pinned.tabId] : undefined),
+}));
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => activeLayoutModel,
     getLayoutModelForTabById: (tabId: string) => shownTabModels[tabId],
@@ -42,7 +47,7 @@ vi.mock("@/app/store/tab-reveal", () => ({
     gatingNodeIds: () => gatingNodeIds(),
 }));
 vi.mock("@/app/store/global", () => ({
-    atoms: { activeTabId: () => activeTabId(), workspace: () => ({ pinshelftabid: pinShelfTabId }) },
+    atoms: { activeTabId: () => activeTabId() },
 }));
 vi.mock("@/app/store/block-component-models", () => ({
     blockComponentModelMap: { get: (blockId: string) => bcmForBlockId[blockId] },
@@ -96,7 +101,8 @@ describe("focusManager", () => {
         focusedNode = { id: "node-1", data: { blockId: "block-1" } };
         caretInBlock = null;
         shownTabModels = {};
-        pinShelfTabId = "";
+        pinned = null;
+        workingInPinned = false;
         caretOutsidePanes = false;
         overlayOver = null;
         frames = [];
@@ -125,38 +131,61 @@ describe("focusManager", () => {
             expect(giveFocus).toHaveBeenCalledTimes(1);
         });
 
-        it("follows the selection of the pin band when the caret is in the band, not the showing tab's", () => {
-            pinShelfTabId = "shelf";
-            shownTabModels = { shelf: { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel };
-            const bandGive = vi.fn(() => true);
-            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
-            document.body.innerHTML = '<div data-pin-band><input id="in-band" /></div>';
-            (document.getElementById("in-band") as HTMLInputElement).focus();
+        /** The pinned pane, a pane of tab `home` (not the showing one), selected in that tab's layout. */
+        function pinnedPaneOfAnotherTab() {
+            const home = { focusedNode: () => ({ id: "pin-node", data: { blockId: "pin-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel;
+            shownTabModels = { home };
+            pinned = { blockId: "pin-block", tabId: "home", nodeId: "pin-node", members: ["pin-block"] };
+            const pinGive = vi.fn(() => true);
+            bcmForBlockId["pin-block"] = { viewModel: { giveFocus: pinGive } };
+            return { home, pinGive };
+        }
+
+        it("stays with the pinned pane while the person works in it, not the showing tab's selection", () => {
+            const { pinGive } = pinnedPaneOfAnotherTab();
+            workingInPinned = true;
 
             focusManager.refocusNode();
 
-            expect(focusNode).toHaveBeenCalledWith("band-node");
-            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(focusNode).toHaveBeenCalledWith("pin-node");
+            expect(pinGive).toHaveBeenCalledTimes(1);
             expect(giveFocus).not.toHaveBeenCalled();
         });
 
-        it("follows a selection the pin band's layout reports even before the caret is in the band", () => {
-            pinShelfTabId = "shelf";
-            const band = { focusedNode: () => ({ id: "band-node", data: { blockId: "band-block" } }), focusNode: (id: string) => focusNode(id) } as unknown as typeof activeLayoutModel;
-            shownTabModels = { shelf: band };
-            const bandGive = vi.fn(() => true);
-            bcmForBlockId["band-block"] = { viewModel: { giveFocus: bandGive } };
+        it("follows a click in the pinned pane, reported by its own tab's layout, before the caret is in it", () => {
+            const { home, pinGive } = pinnedPaneOfAnotherTab();
 
-            focusManager.requestNodeFocus(band);
+            focusManager.requestNodeFocus(home);
 
-            expect(focusNode).toHaveBeenCalledWith("band-node");
-            expect(bandGive).toHaveBeenCalledTimes(1);
+            expect(focusNode).toHaveBeenCalledWith("pin-node");
+            expect(pinGive).toHaveBeenCalledTimes(1);
             expect(giveFocus).not.toHaveBeenCalled();
+        });
+
+        it("ignores a selection the pinned pane's tab reports for another of its panes: that tab is not showing", () => {
+            const { home, pinGive } = pinnedPaneOfAnotherTab();
+            pinned = { ...pinned!, nodeId: "another-node" };
+
+            focusManager.requestNodeFocus(home);
+
+            expect(focusNode).toHaveBeenCalledWith("node-1");
+            expect(pinGive).not.toHaveBeenCalled();
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+        });
+
+        it("follows the showing tab when the person clicks one of its panes after working in the pinned pane", () => {
+            const { pinGive } = pinnedPaneOfAnotherTab();
+            workingInPinned = true;
+
+            focusManager.requestNodeFocus(activeLayoutModel);
+
+            expect(focusNode).toHaveBeenCalledWith("node-1");
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+            expect(pinGive).not.toHaveBeenCalled();
         });
 
         it("ignores a selection reported by any other layout, as before", () => {
-            pinShelfTabId = "shelf";
-            shownTabModels = { shelf: { focusedNode: () => null, focusNode: vi.fn() } as unknown as typeof activeLayoutModel };
+            pinnedPaneOfAnotherTab();
             focusManager.requestNodeFocus({ some: "background tab" });
             expect(focusNode).toHaveBeenCalledWith("node-1");
             expect(giveFocus).toHaveBeenCalledTimes(1);

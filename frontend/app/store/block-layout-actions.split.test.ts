@@ -28,7 +28,7 @@ describe("a split of a pane that is not in the showing tab", () => {
     it.each([
         ["right", createBlockSplitHorizontally],
         ["down", createBlockSplitVertically],
-    ])("%s: creates no block (a pinned pane is in the band's layout)", async (_name, split) => {
+    ])("%s: creates no block (a pinned pane drawn over this tab is a pane of another tab)", async (_name, split) => {
         await expect(split(def, "pinned", "after")).rejects.toThrow(/targetNodeId not found/);
         expect(createBlockService).not.toHaveBeenCalled();
         expect(treeReducer).not.toHaveBeenCalled();

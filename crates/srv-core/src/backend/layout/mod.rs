@@ -8,6 +8,7 @@
 
 pub mod drop_split;
 pub mod intent;
+pub mod place;
 
 use agentmux_common::{FlexDirection, LayoutNode, StackMovePosition};
 

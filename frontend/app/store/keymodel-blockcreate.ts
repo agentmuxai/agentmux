@@ -6,7 +6,7 @@ import { shortcutsSplitBlockDef } from "@/app/store/split-block-def";
 import { getSettingsKeyAtom, MOS } from "@/app/store/global";
 import { createBlock, createBlockSplitHorizontally, createBlockSplitVertically } from "@/app/store/block-layout-actions";
 import { getLayoutModelForStaticTab } from "@/layout/index";
-import { bandLayoutModelInFocus } from "@/app/store/pin-focus";
+import { inPinnedPaneOverAnotherTab } from "@/app/store/pin-focus";
 
 function getDefaultNewBlockDef(): BlockDef {
     const adnbAtom = getSettingsKeyAtom("app:defaultnewblock");
@@ -53,8 +53,9 @@ export async function handleCmdN() {
 }
 
 export async function handleSplitHorizontal(position: "before" | "after") {
-    // A pinned pane is in the pin band's layout, not the showing tab's: a split goes through the tab, so it is not offered.
-    if (bandLayoutModelInFocus()) return;
+    // The pinned pane drawn over another tab is a pane of its own tab: a split would open in a tab that is not showing, so
+    // it is not offered there.
+    if (inPinnedPaneOverAnotherTab()) return;
     const layoutModel = getLayoutModelForStaticTab();
     const focusedNode = layoutModel.focusedNode?.();
     if (focusedNode == null) {
@@ -65,7 +66,7 @@ export async function handleSplitHorizontal(position: "before" | "after") {
 }
 
 export async function handleSplitVertical(position: "before" | "after") {
-    if (bandLayoutModelInFocus()) return;
+    if (inPinnedPaneOverAnotherTab()) return;
     const layoutModel = getLayoutModelForStaticTab();
     const focusedNode = layoutModel.focusedNode?.();
     if (focusedNode == null) {

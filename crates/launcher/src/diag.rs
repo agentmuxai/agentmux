@@ -467,8 +467,6 @@ fn srv_event_kind_name(e: &Event) -> &'static str {
         Event::BlockCreated { .. } => "BlockCreated",
         Event::BlockDeleted { .. } => "BlockDeleted",
         Event::BlockMoved { .. } => "BlockMoved",
-        Event::BlockPinned { .. } => "BlockPinned",
-        Event::BlockUnpinned { .. } => "BlockUnpinned",
         Event::PinsChanged { .. } => "PinsChanged",
         Event::BlockParked { .. } => "BlockParked",
         Event::BlockAttached { .. } => "BlockAttached",

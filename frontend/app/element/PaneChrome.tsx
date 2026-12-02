@@ -24,6 +24,7 @@ import { getPaneScope, identityInPane } from "@/app/backdrop/scope";
 import { useBackdropSuppressed } from "@/app/backdrop/usePaneBackdrop";
 import { UnseenTurnsDot } from "@/app/block/UnseenTurnsDot";
 import { computeFocusRingBorderColor } from "@/app/block/blockframe";
+import { paneIsAlone } from "@/app/element/pane-alone";
 import { isLightThemeActive } from "@/app/block/pane-identity";
 import { atoms, MOS } from "@/app/store/global";
 import { remoteDisplay } from "@/app/store/remote-display";
@@ -84,7 +85,7 @@ type ShellState = ReturnType<typeof createShellState>;
 
 /** How the pane looks around its tabs: alone or not, the remote's stripe and swatches, the focus ring. */
 function createShellLook(nodeModel: NodeModel, s: ShellState) {
-    const isAlone = () => nodeModel.numLeafs() <= 1;
+    const isAlone = () => paneIsAlone(nodeModel);
     // A stripe in the remote's colour when the active tab is on one (SPEC_REMOTES_PANE_2026_10_05.md §4.8).
     const remoteColor = createMemo(
         () => remoteDisplay(atoms.fullConfigAtom()?.connections, s.activeBlockData()?.meta?.connection)?.color

@@ -364,7 +364,7 @@ pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Reduced {
         // Phase E.5.5 — saga-driven move commands are srv-pipe.
         Command::MoveTab { .. } => srv_pipe_only(state, "MoveTab"),
         Command::MoveBlock { .. } => srv_pipe_only(state, "MoveBlock"),
-        Command::PinBlock { .. } | Command::UnpinBlock { .. } | Command::SetPin { .. } => srv_pipe_only(state, "PinBlock"),
+        Command::PinBlock { .. } | Command::UnpinBlock { .. } => srv_pipe_only(state, "PinBlock"),
         Command::ParkBlock { .. } => srv_pipe_only(state, "ParkBlock"),
         Command::AttachBlock { .. } => srv_pipe_only(state, "AttachBlock"),
         // Phase E.4 (Option A) — layout-focused/magnified setters are

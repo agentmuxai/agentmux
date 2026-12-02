@@ -62,9 +62,8 @@ pub(super) async fn resync_from_reducer(state: &Arc<Mutex<State>>, mstore: &Stor
     for ws in &snapshot.workspaces {
         note("workspace insert", &ws.workspace_id, super::apply_workspace_created(mstore, &ws.workspace_id, &ws.name));
     }
-    let shelves: Vec<&String> = snapshot.workspaces.iter().filter_map(|w| w.pin_shelf_tab_id.as_ref()).collect();
     for tab in &snapshot.tabs {
-        note("tab", &tab.tab_id, resync_tab(mstore, tab, shelves.contains(&&tab.tab_id)));
+        note("tab", &tab.tab_id, resync_tab(mstore, tab));
     }
     for ws in &snapshot.workspaces {
         note("workspace", &ws.workspace_id, resync_workspace(mstore, ws));
@@ -85,7 +84,7 @@ pub(super) async fn resync_from_reducer(state: &Arc<Mutex<State>>, mstore: &Stor
     }
 }
 
-/// Name, ordered `tabids`, `activetabid`, and the pin shelf and pins. Tabs the reducer lists are
+/// Name, ordered `tabids`, `activetabid`, and the pins. Tabs the reducer lists are
 /// drained from the legacy `pinnedtabids`, as `TabsReorderedBulk` does.
 fn resync_workspace(mstore: &Store, rec: &WorkspaceRecord) -> ResyncResult {
     let Some(mut ws) = mstore.get::<Workspace>(&rec.workspace_id)? else {
@@ -98,17 +97,14 @@ fn resync_workspace(mstore: &Store, rec: &WorkspaceRecord) -> ResyncResult {
         .cloned()
         .collect();
     let active = rec.active_tab_id.clone().unwrap_or_default();
-    let shelf = rec.pin_shelf_tab_id.clone().unwrap_or_default();
     if ws.name == rec.name
         && ws.tabids == rec.tab_ids
         && ws.pinnedtabids == pinned
         && ws.activetabid == active
-        && ws.pinshelftabid == shelf
         && ws.pins == rec.pins
     {
         return Ok(());
     }
-    ws.pinshelftabid = shelf;
     ws.pins = rec.pins.clone();
     ws.name = rec.name.clone();
     ws.tabids = rec.tab_ids.clone();
@@ -120,13 +116,8 @@ fn resync_workspace(mstore: &Store, rec: &WorkspaceRecord) -> ResyncResult {
 
 /// The tab row (inserted with its layout row if missing), its name and
 /// `blockids`, and its layout row's tree, focus and magnify.
-fn resync_tab(mstore: &Store, rec: &TabRecord, is_shelf: bool) -> ResyncResult {
-    if is_shelf {
-        // The pin shelf is a tab row in no workspace's `tabids`.
-        super::pins::ensure_shelf(mstore, &rec.tab_id, &rec.name)?;
-    } else {
-        super::apply_tab_created(mstore, &rec.workspace_id, &rec.tab_id, &rec.name)?;
-    }
+fn resync_tab(mstore: &Store, rec: &TabRecord) -> ResyncResult {
+    super::apply_tab_created(mstore, &rec.workspace_id, &rec.tab_id, &rec.name)?;
     let Some(mut tab) = mstore.get::<Tab>(&rec.tab_id)? else {
         return Ok(());
     };

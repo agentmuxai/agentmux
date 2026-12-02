@@ -1751,20 +1751,14 @@ declare global {
         tabids: string[];
         pinnedtabids: string[];
         activetabid: string;
-        /** The hidden tab that holds the window's pinned panes; never in `tabids`. Absent until the first pin. */
-        pinshelftabid?: string;
-        /** The panes pinned to the window; each one's block is in the shelf tab. */
+        /** The panes pinned to the window (at most one); each is a pane of one of the workspace's tabs. */
         pins?: PinRecord[];
     };
 
-    // pin::PinRecord (crates/common/src/pin.rs): where a pinned pane sits.
-    type PinEdge = "left" | "right" | "top" | "bottom";
+    // pin::PinRecord (crates/common/src/pin.rs): a pinned pane. It stays in its own tab; its place is read from that tab's layout.
     type PinRecord = {
         blockid: string;
-        edge: PinEdge;
-        /** The band's thickness as a fraction (0..1) of the window's content area across its axis. */
-        size: number;
-        /** The order of the pins on one edge, outermost first. */
+        /** The order the pins were made in. */
         order: number;
     };
 

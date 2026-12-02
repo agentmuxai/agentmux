@@ -1,13 +1,15 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// An agent's pin and unpin of a pane (docs/specs/SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md §7).
+// An agent's pin and unpin of a pane (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9).
 
 use super::*;
 use crate::server::pane_openers;
+use crate::server::service::layout_intents::{place_block, Placement};
 use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use agentmux_common::place_args::PlaceArgs;
+use agentmux_common::SplitPosition;
 
 async fn said(resp: Response) -> (StatusCode, serde_json::Value) {
     let status = resp.status();
@@ -15,7 +17,19 @@ async fn said(resp: Response) -> (StatusCode, serde_json::Value) {
     (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
-/// A workspace of two tabs, each with one pane placed in its layout; tab 2 is showing. `(workspace, tabs, blocks)`.
+async fn new_block(state: &AppState, tab: &str) -> String {
+    dispatch_apply(state, Command::CreateBlock { tab_id: tab.into(), meta: json!({ "view": "term" }) })
+        .await
+        .iter()
+        .find_map(|e| match e {
+            Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
+            _ => None,
+        })
+        .unwrap()
+}
+
+/// A workspace of two tabs; tab 1 holds two panes side by side, tab 2 one; tab 2 is showing.
+/// `(workspace, tabs, [tab 1's left pane, tab 1's right pane, tab 2's pane])`.
 async fn two_tabs(state: &AppState) -> (String, Vec<String>, Vec<String>) {
     let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })
         .await
@@ -35,32 +49,23 @@ async fn two_tabs(state: &AppState) -> (String, Vec<String>, Vec<String>) {
                 _ => None,
             })
             .unwrap();
-        let block = dispatch_apply(state, Command::CreateBlock { tab_id: tab.clone(), meta: json!({ "view": "term" }) })
-            .await
-            .iter()
-            .find_map(|e| match e {
-                Event::BlockCreated { block_id, .. } => Some(block_id.clone()),
-                _ => None,
-            })
-            .unwrap();
+        let block = new_block(state, &tab).await;
         crate::server::service::setup_torn_off_block_layout(state, &tab, &block).await.unwrap();
+        blocks.push(block.clone());
+        if n == 1 {
+            let right = new_block(state, &tab).await;
+            let beside = Placement::Split { target_block_id: block, horizontal: true, position: SplitPosition::After, size_fraction: None, focused: false };
+            place_block(state, &tab, &right, beside).await.unwrap();
+            blocks.push(right);
+        }
         tabs.push(tab);
-        blocks.push(block);
     }
     state.srv_state.lock().await.workspaces.get_mut(&ws).unwrap().active_tab_id = Some(tabs[1].clone());
     (ws, tabs, blocks)
 }
 
-fn request(op: &str, target: &str, edge: Option<&str>, size: Option<f64>) -> PanePlaceRequest {
-    PanePlaceRequest {
-        op: op.to_string(),
-        target_id: target.to_string(),
-        place: PlaceArgs::default(),
-        split: None,
-        block_id: None,
-        edge: edge.map(str::to_string),
-        size,
-    }
+fn request(op: &str, target: &str) -> PanePlaceRequest {
+    PanePlaceRequest { op: op.to_string(), target_id: target.to_string(), place: PlaceArgs::default(), split: None, block_id: None }
 }
 
 fn an_agent() -> String {
@@ -71,10 +76,10 @@ fn an_agent() -> String {
 async fn a_pane_the_caller_did_not_open_is_refused() {
     let state = test_state();
     let (_ws, _tabs, blocks) = two_tabs(&state).await;
-    let (status, body) = said(pin(&state, &an_agent(), &request("pin", &blocks[0], None, None)).await).await;
+    let (status, body) = said(pin(&state, &an_agent(), &request("pin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body["error"].as_str().unwrap().starts_with("NOT_YOURS"), "{body}");
-    let (status, _) = said(unpin(&state, &an_agent(), &request("unpin", &blocks[0], None, None)).await).await;
+    let (status, _) = said(unpin(&state, &an_agent(), &request("unpin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
@@ -84,41 +89,28 @@ async fn a_floating_pane_is_not_pinnable() {
     let (_ws, _tabs, blocks) = two_tabs(&state).await;
     let agent = an_agent();
     pane_openers::record(&blocks[0], &agent, true);
-    let (status, body) = said(pin(&state, &agent, &request("pin", &blocks[0], None, None)).await).await;
+    let (status, body) = said(pin(&state, &agent, &request("pin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body["error"].as_str().unwrap().starts_with("FLOATING"), "{body}");
 }
 
 #[tokio::test]
-async fn a_bad_edge_is_refused_and_pins_nothing() {
-    let state = test_state();
-    let (ws, _tabs, blocks) = two_tabs(&state).await;
-    let agent = an_agent();
-    pane_openers::record(&blocks[0], &agent, false);
-    let (status, _) = said(pin(&state, &agent, &request("pin", &blocks[0], Some("middle"), None)).await).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty());
-}
-
-#[tokio::test]
-async fn pin_puts_the_pane_in_the_band_and_unpin_puts_it_in_the_tab_that_is_showing() {
+async fn pin_leaves_the_pane_in_its_tab_and_unpin_puts_it_in_the_tab_that_is_showing() {
     let state = test_state();
     let (ws, tabs, blocks) = two_tabs(&state).await;
     let agent = an_agent();
     pane_openers::record(&blocks[0], &agent, false);
-    let (status, body) = said(pin(&state, &agent, &request("pin", &blocks[0], Some("top"), Some(0.2))).await).await;
+    let (status, body) = said(pin(&state, &agent, &request("pin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!((body["pinned"].clone(), body["edge"].clone(), body["size"].clone()), (json!(true), json!("top"), json!(0.2)));
-    {
-        let s = state.srv_state.lock().await;
-        let shelf = s.workspaces[&ws].pin_shelf_tab_id.clone().expect("the first pin makes the shelf");
-        assert_eq!(s.blocks[&blocks[0]].tab_id, shelf);
-    }
-    // Pinning it again changes nothing and says where it is.
-    let (status, again) = said(pin(&state, &agent, &request("pin", &blocks[0], Some("left"), None)).await).await;
-    assert_eq!((status, again["edge"].clone()), (StatusCode::OK, json!("top")));
+    assert_eq!((body["pinned"].clone(), body["tab_id"].clone()), (json!(true), json!(tabs[0])), "pinned, and still a pane of its own tab");
+    assert_eq!((body["rect"]["left"].clone(), body["rect"]["height"].clone()), (json!(0.0), json!(1.0)), "the left column: {body}");
+    assert_eq!(state.srv_state.lock().await.blocks[&blocks[0]].tab_id, tabs[0]);
 
-    let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[0], None, None)).await).await;
+    // Pinning it again changes nothing and says where it is.
+    let (status, again) = said(pin(&state, &agent, &request("pin", &blocks[0])).await).await;
+    assert_eq!((status, again), (StatusCode::OK, body));
+
+    let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[0])).await).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["tab_id"], json!(tabs[1]), "the tab that is showing");
     let s = state.srv_state.lock().await;
@@ -127,21 +119,25 @@ async fn pin_puts_the_pane_in_the_band_and_unpin_puts_it_in_the_tab_that_is_show
 }
 
 #[tokio::test]
-async fn a_second_pin_joins_the_band_and_an_unpinned_pane_cannot_be_unpinned() {
+async fn a_second_pin_and_a_lone_pane_are_refused_and_an_unpinned_pane_cannot_be_unpinned() {
     let state = test_state();
-    let (_ws, _tabs, blocks) = two_tabs(&state).await;
+    let (ws, _tabs, blocks) = two_tabs(&state).await;
     let agent = an_agent();
     for b in &blocks {
         pane_openers::record(b, &agent, false);
     }
-    let (_, first) = said(pin(&state, &agent, &request("pin", &blocks[0], Some("right"), Some(0.25))).await).await;
-    let (status, second) = said(pin(&state, &agent, &request("pin", &blocks[1], Some("bottom"), Some(0.4))).await).await;
-    assert_eq!(status, StatusCode::OK, "{second}");
-    assert_eq!(second["edge"], first["edge"], "later pins join the band, which keeps its edge");
-    assert_eq!(second["order"], json!(1));
-    let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[1], None, None)).await).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[1], None, None)).await).await;
+    let (status, lone) = said(pin(&state, &agent, &request("pin", &blocks[2])).await).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(lone["error"].as_str().unwrap().starts_with("NOT_PINNED: The only pane"), "{lone}");
+
+    let (status, _) = said(pin(&state, &agent, &request("pin", &blocks[0])).await).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, second) = said(pin(&state, &agent, &request("pin", &blocks[1])).await).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{second}");
+    assert!(second["error"].as_str().unwrap().contains(agentmux_common::pin::REFUSE_FULL), "{second}");
+    assert_eq!(state.srv_state.lock().await.workspaces[&ws].pins.len(), 1);
+
+    let (status, body) = said(unpin(&state, &agent, &request("unpin", &blocks[1])).await).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body["error"].as_str().unwrap().starts_with("NOT_PINNED"), "{body}");
 }

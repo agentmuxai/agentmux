@@ -409,10 +409,11 @@ pub struct Workspace {
     pub pinnedtabids: Vec<String>,
     #[serde(default)]
     pub activetabid: String,
-    /// The hidden tab that holds the window's pinned panes (never in `tabids`); empty until the first pin.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
+    /// Read only, never written: the hidden tab the pin band this replaced kept a window's pinned panes in. A row that
+    /// still has one is brought into `tabids` at boot (`persist::pins::adopt_stored_shelves`).
+    #[serde(default, skip_serializing)]
     pub pinshelftabid: String,
-    /// The panes pinned to the window, each one's block in the shelf tab.
+    /// The panes pinned to the window (`agentmux_common::pin`): each one's block is a pane of one of `tabids`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pins: Vec<agentmux_common::PinRecord>,
     #[serde(default, serialize_with = "serialize_meta_as_null_if_empty", deserialize_with = "deserialize_meta_or_null")]

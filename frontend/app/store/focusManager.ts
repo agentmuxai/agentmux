@@ -6,7 +6,8 @@
 
 import { createEffect, createRoot, on } from "solid-js";
 import { atoms } from "@/app/store/global";
-import { inPinBand } from "@/app/store/pin-region";
+import { pinnedLayoutModelInFocus } from "@/app/store/pin-focus";
+import { pinnedPane } from "@/app/store/pin-state";
 import { blockComponentModelMap } from "@/app/store/block-component-models";
 import { modalsModel } from "@/app/store/modalmodel";
 import { modalCovers } from "@/app/element/modal-stack";
@@ -32,14 +33,17 @@ const DELIBERATE_PRESS_MS = 300;
  */
 export const WINDOW_FOCUS_SETTLE_MS = 100;
 
-/** The layout whose selected pane the caret follows: the pin band's (the pin shelf tab's) when the selection that changed
- *  is the band's (`changed`) or the caret is in the band already, else the showing tab's. A pane pinned to the window is
- *  selected in the shelf's layout, not the tab's, so a click in a second pinned pane must not hand the caret to the tab. */
+/** The layout whose selected pane the caret follows. The pinned pane is a pane of its own tab's layout and is drawn over
+ *  the other tabs, so the showing tab's layout is not always the answer:
+ *  - a selection change reported by the pinned pane's tab (`changed`) that selects the pinned pane is a click in it,
+ *    whichever tab shows: the caret goes there, though it is still in the pane the person came from;
+ *  - with no layout named, the caret stays with the pinned pane while the person works in it;
+ *  - anything else follows the showing tab, as it always did. */
 function caretLayoutModel(changed?: unknown) {
-    const shelfTabId = atoms.workspace?.()?.pinshelftabid;
-    const band = shelfTabId ? getLayoutModelForTabById(shelfTabId) : undefined;
-    const inBand = changed === band || inPinBand();
-    return (band && inBand && band) || getLayoutModelForStaticTab();
+    const pane = pinnedPane();
+    const home = pane ? getLayoutModelForTabById(pane.tabId) : undefined;
+    if (pane && home && changed === home && home.focusedNode?.()?.id === pane.nodeId) return home;
+    return (changed == null && pinnedLayoutModelInFocus()) || getLayoutModelForStaticTab();
 }
 
 class FocusManager {
@@ -102,6 +106,9 @@ class FocusManager {
         // focus and can raise the window. The window's own focus event runs
         // this again when the user comes back.
         if (!windowHasFocus()) return;
+        // The pinned pane the person is working in keeps the caret, whichever tab shows.
+        const pinned = pinnedLayoutModelInFocus();
+        if (pinned && (model == null || model === pinned)) return this.focusSelectionOf(pinned);
         const active = getLayoutModelForStaticTab();
         if (model != null && model !== active) return;
         this.focusSelectionOf(active);
@@ -118,7 +125,8 @@ class FocusManager {
      */
     focusShownTab(tabId: string): void {
         if (!windowHasFocus()) return;
-        this.focusSelectionOf(getLayoutModelForTabById(tabId));
+        // A tab switch does not take the caret out of the pinned pane: the pane is on screen in the new tab too.
+        this.focusSelectionOf(pinnedLayoutModelInFocus() ?? getLayoutModelForTabById(tabId));
     }
 
     private focusSelectionOf(active: LayoutModelLike): void {

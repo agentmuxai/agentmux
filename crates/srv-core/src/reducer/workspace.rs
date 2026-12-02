@@ -60,8 +60,7 @@ pub(super) fn handle_delete_workspace(
     // live/loaded in a window (issue #2218, B.4) — same rationale as
     // TabDeleted's `block_ids` (reducer/tab.rs::handle_delete_tab).
     let mut cascaded_block_ids: Vec<String> = Vec::new();
-    // The pin shelf goes with the workspace, and its blocks with it.
-    for tab_id in removed.all_tab_ids() {
+    for tab_id in &removed.tab_ids {
         if let Some(tab) = state.tabs.remove(tab_id) {
             cascaded_block_ids.extend(tab.block_ids.iter().cloned());
             for block_id in &tab.block_ids {

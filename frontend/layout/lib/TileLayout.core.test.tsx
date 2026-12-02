@@ -126,6 +126,7 @@ function makeModel() {
     const [animTime, setAnimTime] = createSignal(0.2);
     const [magnifiedId, setMagnifiedId] = createSignal<string | undefined>(undefined);
     const [magnifyMount, setMagnifyMount] = createSignal<HTMLElement | undefined>(undefined);
+    const [pinMount, setPinMount] = createSignal<{ nodeId: string; el: HTMLElement } | null>(null);
     const [isResizing, setIsResizing] = createSignal(false);
     const [ready, setReady] = createSignal(false);
     const [handles, setHandles] = createSignal<Array<{ id: string }>>([]);
@@ -144,6 +145,7 @@ function makeModel() {
         animationTimeS: animTime,
         magnifiedNodeIdAtom: magnifiedId,
         magnifyMount,
+        pinMount,
         isResizing,
         ready: Object.assign(ready, { _set: vi.fn((v: boolean) => setReady(v)) }),
         resizeHandles: handles,
@@ -151,7 +153,7 @@ function makeModel() {
         treeReducer: vi.fn(),
         renderContent: vi.fn((nm: { content?: () => HTMLElement }) => nm.content?.() ?? document.createElement("div")),
         renderPreview: vi.fn(() => document.createElement("span")),
-        set: { setActiveDrag, setOverlay, setGap, setAnimTime, setMagnifiedId, setMagnifyMount, setIsResizing, setHandles, setReflow, setTearOffOffered, setPass },
+        set: { setActiveDrag, setOverlay, setGap, setAnimTime, setMagnifiedId, setMagnifyMount, setPinMount, setIsResizing, setHandles, setReflow, setTearOffOffered, setPass },
     };
 }
 
@@ -605,6 +607,61 @@ describe("createTileLayout: a tile", () => {
             nm.set.setMagnified(false);
             expect(leaf.parentElement).toBe(el);
             expect(el.firstChild).toBe(leaf);
+        });
+    });
+
+    describe("the pin layer", () => {
+        it("moves the one leaf into the layer's slot while the layout names this node, and back when it does not", () => {
+            const { el } = mountWithTile(makePlatform());
+            const slot = document.createElement("div");
+            const leaf = el.querySelector(".tile-leaf")!;
+            h.model.set.setPinMount({ nodeId: "another-node", el: slot });
+            expect(leaf.parentElement).toBe(el);
+            h.model.set.setPinMount({ nodeId: "n1", el: slot });
+            expect(leaf.parentElement).toBe(slot);
+            expect(el.querySelector(".tile-leaf")).toBeNull();
+            h.model.set.setPinMount(null);
+            expect(leaf.parentElement).toBe(el);
+            expect(el.firstChild).toBe(leaf);
+        });
+
+        it("wins over magnify: a pinned pane shown in another tab is in the layer, not in its tab's magnify overlay", () => {
+            const { el } = mountWithTile(makePlatform());
+            const nm = h.nodeModels.get("n1")!;
+            const [slot, magnify] = [document.createElement("div"), document.createElement("div")];
+            const leaf = el.querySelector(".tile-leaf")!;
+            h.model.set.setMagnifyMount(magnify);
+            nm.set.setMagnified(true);
+            h.model.set.setPinMount({ nodeId: "n1", el: slot });
+            expect(leaf.parentElement).toBe(slot);
+            h.model.set.setPinMount(null);
+            expect(leaf.parentElement).toBe(magnify);
+        });
+
+        it("keeps the caret in the pane through the move", () => {
+            const { el } = mountWithTile(makePlatform());
+            const slot = document.createElement("div");
+            document.body.append(slot);
+            const leaf = el.querySelector(".tile-leaf")!;
+            const input = document.createElement("input");
+            leaf.append(input);
+            input.focus();
+            expect(document.activeElement).toBe(input);
+            h.model.set.setPinMount({ nodeId: "n1", el: slot });
+            expect(document.activeElement).toBe(input);
+            h.model.set.setPinMount(null);
+            expect(document.activeElement).toBe(input);
+            slot.remove();
+        });
+
+        it("takes its leaf out of the slot when the pane goes away while it is drawn there", () => {
+            const { el, tile } = mountWithTile(makePlatform());
+            const slot = document.createElement("div");
+            const leaf = el.querySelector(".tile-leaf")!;
+            h.model.set.setPinMount({ nodeId: "n1", el: slot });
+            expect(slot.contains(leaf)).toBe(true);
+            tile.unmount();
+            expect(slot.childElementCount).toBe(0);
         });
     });
 

@@ -7,7 +7,7 @@ import { setActiveTab } from "@/app/store/tab-actions";
 import { getLayoutModelForStaticTab, NavigateDirection } from "@/layout/index";
 import { fireAndForget } from "@/util/util";
 import { triggerTabCloseRequest } from "@/app/tab/tab-close-request";
-import { bandLayoutModelInFocus } from "./pin-focus";
+import { pinnedLayoutModelInFocus } from "./pin-focus";
 import { WorkspaceService } from "./services";
 
 export function getFocusedBlockInStaticTab() {
@@ -34,10 +34,11 @@ export function simpleCloseStaticTab() {
 }
 
 export function genericClose() {
-    // A pane focused in the pin band closes there, not in the tab that is showing.
-    const bandModel = bandLayoutModelInFocus();
-    if (bandModel) {
-        fireAndForget(bandModel.closeFocusedNode.bind(bandModel));
+    // The pinned pane, focused over a tab that is not its own, closes in its own tab's layout: the showing tab's
+    // selected pane is another pane.
+    const pinnedModel = pinnedLayoutModelInFocus();
+    if (pinnedModel) {
+        fireAndForget(pinnedModel.closeFocusedNode.bind(pinnedModel));
         return;
     }
     const blockCount = getStaticTabBlockCount();

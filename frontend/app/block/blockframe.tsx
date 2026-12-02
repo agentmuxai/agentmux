@@ -45,6 +45,8 @@ import { FloatingMaximizeButton } from "./floating-maximize";
 import { canTackFloatingPane, FloatingAlwaysOnTopButton } from "./floating-ontop";
 import { FloatingRedockButton } from "./floating-redock";
 import { PinToWindowButton } from "./pin-to-window";
+import { paneIsPinned } from "@/app/store/pin-actions";
+import { paneIsAlone } from "@/app/element/pane-alone";
 import { pinMenuItems, pinnedMenuOmit } from "./pin-menu";
 import { partitionHeaderElems } from "./header-elems";
 import { buildPaneContextMenu, type PaneMenuSection } from "./pane-actions";
@@ -446,6 +448,12 @@ function EndIcons(props: {
                 hot-reload can pair this (new) header with a pre-canMinimize
                 cached model — degrade to showing the button (the toggle's own
                 countExpandedLeaves guard still enforces the policy). */}
+            {/* The pin tack, first of a docked pane's window controls. Not on a maximized pane, nor on the only pane of its
+                tab: neither can be pinned. A pinned pane always has it, to unpin. */}
+            <Show when={!ephemeral() && !floatingLabel() && (paneIsPinned(props.blockId()) || (numLeafs() > 1 && !magnified()))}>
+                <PinToWindowButton blockId={props.blockId} />
+            </Show>
+
             <Show when={!ephemeral() && numLeafs() > 1 && (props.nodeModel.canMinimize?.() ?? true)}>
                 <OptMinimizeButton minimized={minimized() && !magnified()} toggleMinimize={props.nodeModel.toggleMinimize} />
             </Show>
@@ -457,9 +465,8 @@ function EndIcons(props: {
                         when={floatingLabel()}
                         fallback={
                             <>
-                                {/* The pin tack: the same thumbtack, in the same place, as a floater's "Always on top". */}
-                                <PinToWindowButton blockId={props.blockId} />
-                                <OptMagnifyButton magnified={magnified()} toggleMagnify={props.nodeModel.toggleMagnify} disabled={magnifyDisabled()} alone={numLeafs() <= 1} />
+                                {/* A pinned pane is drawn at its own place in every tab: no Maximize. */}
+                                <OptMagnifyButton magnified={magnified()} toggleMagnify={props.nodeModel.toggleMagnify} disabled={magnifyDisabled()} alone={numLeafs() <= 1 || paneIsPinned(props.blockId())} />
                             </>
                         }
                     >
@@ -1249,7 +1256,7 @@ function createFrameState(props: BlockFrameProps): FrameState {
     // "focused" from "unfocused" against, so the focus ring carries no
     // signal — same reasoning as the floating-pane-workspace's always-on
     // suppression (frontend/app/workspace/floating-pane-workspace.scss).
-    const isAlone = () => nodeModel.numLeafs() <= 1;
+    const isAlone = () => paneIsAlone(nodeModel);
     const manageConnection = util.useAtomValueSafe(props.viewModel?.manageConnection);
     const changeConnModalAtom = useBlockAtom(nodeModel.blockId, "changeConn", () => {
         return util.createSignalAtom(false);

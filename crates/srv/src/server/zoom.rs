@@ -108,19 +108,17 @@ fn fit_request(body: &Value) -> Result<Option<Vec<String>>, Response> {
     panes_asked(body)
 }
 
-/// The panes of the tab that holds a pane in tab `own_tab`: the tab itself (the one showing, for a pinned pane) and the
-/// window's pinned panes, which are on screen with it. Returns the tab's id too.
+/// The panes on screen with tab `own_tab`: its own, and the window's pinned pane when that is a pane of another tab
+/// (it is drawn over this one). Returns the tab's id too.
 fn tab_panes(store: &Store, own_tab: &str) -> (String, Vec<String>) {
-    use super::service::pin_shelf::{showing_tab, workspace_of_shelf};
-    let tab = showing_tab(store, own_tab);
-    let blocks_of = |id: &str| store.get::<Tab>(id).ok().flatten().map(|t| t.blockids).unwrap_or_default();
-    let ws = workspace_of_shelf(store, own_tab)
-        .or_else(|| store.get_all::<Workspace>().ok().and_then(|all| all.into_iter().find(|w| w.tabids.iter().any(|t| *t == tab))));
-    let mut panes = blocks_of(&tab);
-    if let Some(shelf) = ws.map(|w| w.pinshelftabid).filter(|s| !s.is_empty() && *s != tab) {
-        panes.extend(blocks_of(&shelf));
+    let mut panes = store.get::<Tab>(own_tab).ok().flatten().map(|t| t.blockids).unwrap_or_default();
+    let ws = store.get_all::<Workspace>().ok().and_then(|all| all.into_iter().find(|w| w.tabids.iter().chain(w.pinnedtabids.iter()).any(|t| t == own_tab)));
+    for pin in ws.map(|w| w.pins).unwrap_or_default() {
+        if !panes.contains(&pin.block_id) {
+            panes.push(pin.block_id);
+        }
     }
-    (tab, panes)
+    (own_tab.to_string(), panes)
 }
 
 pub(crate) async fn handle_zoom(State(state): State<AppState>, caller: Option<axum::Extension<Caller>>, Path(action): Path<String>, Json(body): Json<Value>) -> Response {
@@ -326,28 +324,21 @@ mod tests {
 
     fn store_with_pin() -> Store {
         let store = Store::open_in_memory().unwrap();
-        for (id, blocks) in [("t1", vec!["a"]), ("t2", vec!["b"]), ("shelf", vec!["p"])] {
+        for (id, blocks) in [("t1", vec!["a", "p"]), ("t2", vec!["b"])] {
             let mut t = Tab { oid: id.into(), blockids: blocks.into_iter().map(String::from).collect(), ..Default::default() };
             store.insert(&mut t).unwrap();
         }
-        let mut ws = Workspace { oid: "ws".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pinshelftabid: "shelf".into(), ..Default::default() };
+        let pins = vec![agentmux_common::PinRecord { block_id: "p".into(), order: 0 }];
+        let mut ws = Workspace { oid: "ws".into(), tabids: vec!["t1".into(), "t2".into()], activetabid: "t2".into(), pins, ..Default::default() };
         store.insert(&mut ws).unwrap();
         store
     }
 
     #[test]
-    fn a_tab_is_its_panes_and_the_windows_pinned_panes() {
+    fn a_tab_is_its_panes_and_the_windows_pinned_pane_once() {
         let store = store_with_pin();
-        assert_eq!(tab_panes(&store, "t1"), ("t1".to_string(), vec!["a".to_string(), "p".to_string()]));
-        assert_eq!(tab_panes(&store, "t2").1, vec!["b".to_string(), "p".to_string()]);
-    }
-
-    #[test]
-    fn a_pinned_pane_is_in_the_tab_that_is_showing() {
-        let store = store_with_pin();
-        let (tab, panes) = tab_panes(&store, "shelf");
-        assert_eq!(tab, "t2");
-        assert_eq!(panes, vec!["b".to_string(), "p".to_string()], "the tab showing, and the pinned panes once");
+        assert_eq!(tab_panes(&store, "t1"), ("t1".to_string(), vec!["a".to_string(), "p".to_string()]), "its own tab lists it once");
+        assert_eq!(tab_panes(&store, "t2").1, vec!["b".to_string(), "p".to_string()], "another tab has it drawn over its panes");
     }
 
     #[test]

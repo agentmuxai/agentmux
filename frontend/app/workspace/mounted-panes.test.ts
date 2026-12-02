@@ -27,6 +27,15 @@ describe("mountedPaneIds", () => {
         expect(mountedPaneIds(el).size).toBe(0);
     });
 
+    it("counts the pinned pane drawn in the pin layer: the tab's own pinned pane is there while another pane is maximized", () => {
+        const el = tab(`<div class="block block-frame-default" data-blockid="a"></div>`);
+        const layer = tab(`<div data-pin-slot><div class="tile-leaf"><div class="block block-frame-default" data-blockid="p"></div></div></div>`);
+        document.body.append(el, layer);
+        expect([...mountedPaneIds(el)].sort()).toEqual(["a", "p"]);
+        el.remove();
+        layer.remove();
+    });
+
     it("is empty for no tab", () => {
         expect(mountedPaneIds(undefined).size).toBe(0);
         expect(mountedPaneIds(null).size).toBe(0);

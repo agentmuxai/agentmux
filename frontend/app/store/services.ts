@@ -378,22 +378,16 @@ class WorkspaceServiceType {
         return MOS.callBackendService("workspace", "MoveBlockToTab", Array.from(arguments))
     }
 
-    // Pin a pane (a block of `sourceTabId`) to the window: it stays on screen in every tab. `edge` is left, right, top or bottom; `size` the band's thickness as a fraction of the content area
+    // Pin a pane to the window: it stays where it is, and shows there in every tab. Nothing moves
     // @returns object updates
-    PinBlockToWindow(workspaceId: string, blockId: string, sourceTabId: string, edge: PinEdge, size: number): Promise<void> {
+    PinBlockToWindow(workspaceId: string, blockId: string): Promise<void> {
         return MOS.callBackendService("workspace", "PinBlockToWindow", Array.from(arguments))
     }
 
-    // Unpin a pane: it becomes a pane of `destTabId`, the tab that is showing
+    // Unpin a pane: it is an ordinary pane of `showingTabId`, the tab that is showing (it moves there when that is not its own tab)
     // @returns object updates
-    UnpinBlockFromWindow(workspaceId: string, blockId: string, destTabId: string): Promise<void> {
+    UnpinBlockFromWindow(workspaceId: string, blockId: string, showingTabId: string): Promise<void> {
         return MOS.callBackendService("workspace", "UnpinBlockFromWindow", Array.from(arguments))
-    }
-
-    // Move the pin band to another edge or change its thickness; `blockId` names a pinned pane
-    // @returns object updates
-    SetPin(workspaceId: string, blockId: string, edge: PinEdge, size: number): Promise<void> {
-        return MOS.callBackendService("workspace", "SetPin", Array.from(arguments))
     }
 
     // Promote a block from a tab into a new tab

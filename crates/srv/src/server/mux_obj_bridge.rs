@@ -382,19 +382,7 @@ async fn bridge_block_event(event: Event, mstore: &Arc<Store>, event_bus: &Arc<E
             emit_fetched::<Block>(mstore, event_bus, OTYPE_BLOCK, block_id, "BlockAttached").await;
             emit_fetched::<Tab>(mstore, event_bus, OTYPE_TAB, dst_tab_id, "BlockAttached parent").await;
         }
-        // The pinned list rides on the workspace; the block moves between a tab and the pin shelf.
-        Event::BlockPinned { workspace_id, block_id, src_tab_id, shelf_tab_id, .. } => {
-            emit_fetched::<Tab>(mstore, event_bus, OTYPE_TAB, shelf_tab_id, "BlockPinned shelf").await;
-            emit_fetched::<Block>(mstore, event_bus, OTYPE_BLOCK, block_id, "BlockPinned").await;
-            emit_fetched::<Tab>(mstore, event_bus, OTYPE_TAB, src_tab_id, "BlockPinned src").await;
-            emit_fetched::<Workspace>(mstore, event_bus, OTYPE_WORKSPACE, workspace_id, "BlockPinned ws").await;
-        }
-        Event::BlockUnpinned { workspace_id, block_id, shelf_tab_id, dst_tab_id, .. } => {
-            emit_fetched::<Block>(mstore, event_bus, OTYPE_BLOCK, block_id, "BlockUnpinned").await;
-            emit_fetched::<Tab>(mstore, event_bus, OTYPE_TAB, shelf_tab_id, "BlockUnpinned shelf").await;
-            emit_fetched::<Tab>(mstore, event_bus, OTYPE_TAB, dst_tab_id, "BlockUnpinned dst").await;
-            emit_fetched::<Workspace>(mstore, event_bus, OTYPE_WORKSPACE, workspace_id, "BlockUnpinned ws").await;
-        }
+        // The pinned list rides on the workspace; a pin moves no block.
         Event::PinsChanged { workspace_id, .. } => {
             emit_fetched::<Workspace>(mstore, event_bus, OTYPE_WORKSPACE, workspace_id, "PinsChanged").await;
         }

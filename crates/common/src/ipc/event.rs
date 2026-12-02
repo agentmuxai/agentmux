@@ -588,39 +588,8 @@ pub enum Event {
         dst_index: u32,
         version: u64,
     },
-    /// A pane was pinned to its window (`Command::PinBlock`): the block went from `src_tab_id` into the pin shelf
-    /// tab `shelf_tab_id` (made by this command when `shelf_created`, named `shelf_name`), and `pins` is the
-    /// workspace's whole list now.
-    BlockPinned {
-        workspace_id: String,
-        block_id: String,
-        src_tab_id: String,
-        shelf_tab_id: String,
-        #[serde(default)]
-        shelf_created: bool,
-        #[serde(default)]
-        shelf_name: String,
-        pins: Vec<crate::pin::PinRecord>,
-        /// The other tabs of the pane's stack, which moved with it.
-        #[serde(default)]
-        members: Vec<String>,
-        version: u64,
-    },
-    /// A pane was unpinned (`Command::UnpinBlock`): the block went from the shelf into `dst_tab_id`, and `pins` is
-    /// the workspace's whole list now.
-    BlockUnpinned {
-        workspace_id: String,
-        block_id: String,
-        shelf_tab_id: String,
-        dst_tab_id: String,
-        dst_index: u32,
-        pins: Vec<crate::pin::PinRecord>,
-        /// The other tabs of the pane's stack, which moved with it.
-        #[serde(default)]
-        members: Vec<String>,
-        version: u64,
-    },
-    /// A pin changed edge or thickness (`Command::SetPin`); `pins` is the workspace's whole list now.
+    /// The workspace's pinned panes changed (`Command::PinBlock`, `UnpinBlock`, or a pinned pane that was closed,
+    /// parked or moved to another window); `pins` is the workspace's whole list now. No block moved.
     PinsChanged {
         workspace_id: String,
         pins: Vec<crate::pin::PinRecord>,
