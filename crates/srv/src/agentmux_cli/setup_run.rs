@@ -15,7 +15,7 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         data_home_override().is_some(),
         settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME),
     );
-    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store(args.srv_bin.as_deref())) {
+    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };

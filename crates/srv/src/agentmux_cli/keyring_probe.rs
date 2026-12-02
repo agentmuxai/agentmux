@@ -61,7 +61,9 @@ pub fn store_for(probe: &Probe) -> (SecretStore, Option<String>) {
 
 /// Run the server's probe, waiting a little longer than it waits itself, and read what it says.
 pub fn run(srv: &Path) -> Probe {
+    use agentmux_common::win32::NoWindow;
     let spawned = std::process::Command::new(srv)
+        .no_window()
         .arg("probe-keychain")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())

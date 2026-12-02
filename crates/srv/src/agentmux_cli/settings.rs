@@ -54,6 +54,15 @@ impl Settings {
     }
 }
 
+/// The store a first run starts from: the one `--secret-store` named, without trying the keychain (a person who chose files must
+/// not wait on a keyring that may be locked), else what `find` finds.
+pub fn first_run_store_unless_named(named: Option<SecretStore>, find: impl FnOnce() -> (SecretStore, Option<String>)) -> (SecretStore, Option<String>) {
+    match named {
+        Some(store) => (store, None),
+        None => find(),
+    }
+}
+
 /// The store a first run takes when nobody chose, and when it is files the one line that says why: the operating system's own
 /// keychain wherever one works, owner-only files only where none does. Windows and macOS have one. Linux is tried (a session bus
 /// and a screen prove nothing: a bare window-manager session has both and no Secret Service): the server's own probe stores,
@@ -187,6 +196,8 @@ mod tests {
     fn a_first_run_keeps_secrets_in_the_keychain_where_there_is_one_and_in_files_where_there_is_not() {
         assert_eq!(Settings::first_run(SecretStore::Keychain).secret_store, SecretStore::Keychain);
         assert_eq!(Settings::first_run(SecretStore::File), Settings::default());
+        assert_eq!(first_run_store_unless_named(Some(SecretStore::File), || panic!("a named store is not probed for")), (SecretStore::File, None));
+        assert_eq!(first_run_store_unless_named(None, || (SecretStore::Keychain, None)), (SecretStore::Keychain, None));
         #[cfg(any(windows, target_os = "macos"))]
         assert_eq!(first_run_store(None), (SecretStore::Keychain, None), "the OS has one");
         // A folder of its own keeps files, whatever the machine has and whether or not the channel ever ran.
