@@ -168,6 +168,17 @@ type Cached = ((i64, i32, i64), Vec<u8>, Vec<u8>, Arc<Vec<u8>>);
 static CACHE: LazyLock<Mutex<Vec<Cached>>> = LazyLock::new(Default::default);
 const CACHE_FRAMES: usize = 12;
 
+/// The decoded frames kept: how many, and their bytes (each is kept decoded and as stored). For the
+/// `srv memory` log line (`mem_census`).
+pub(crate) fn cache_census() -> crate::backend::mem_census::Held {
+    let (count, bytes) = {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let bytes: usize = cache.iter().map(|(_, hash, stored, decoded)| hash.capacity() + stored.capacity() + decoded.capacity()).sum();
+        (cache.len(), bytes)
+    };
+    crate::backend::mem_census::Held { name: "decoded frame cache".to_string(), count: count as u64, bytes: bytes as u64, groups: 0 }
+}
+
 /// Decode a frame (from the cache when it was decoded lately).
 pub(crate) fn decode(frame: &Frame) -> Result<Arc<Vec<u8>>, StoreError> {
     {

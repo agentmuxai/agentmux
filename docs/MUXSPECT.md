@@ -143,7 +143,7 @@ works for `list`, `describe`, `watch`, `dock`, `layout`, `browsers` and
 `verify-sender`; the instance you are in forwards the request, minus the
 channel, to the other one's own route and returns its answer. `dock clear`
 never takes it, and neither do `find`, `conversations`, `conversation`,
-`work` or `migrations` (the first two already look across channels on
+`work`, `migrations` or `memory` (the first two already look across channels on
 their own). stderr says which instance answered and its srv version
 (`[channel dev-posa-fix, srv v0.60.28]`).
 
@@ -240,6 +240,29 @@ always-global identity store, so `muxspect work` shows items enqueued from
 *any* channel on this machine, not just the instance you are inside. That is
 deliberate — a per-channel queue would defeat the point — but it does mean this
 one command is not subject to the single-instance limitation described below.
+
+## The server's own memory (`memory`)
+
+```bash
+muxspect memory          # what the system has given srv, what srv has allocated, and what holds it
+muxspect memory --json   # the same reading, every field
+```
+
+One reading of srv's memory, taken when you ask. Three things side by side:
+
+- **What the operating system has given the process:** private memory (Windows), resident memory,
+  threads and handles.
+- **What srv has allocated and not freed.** srv counts its own allocations. Private memory far
+  above this figure is memory the heap keeps after it was freed: no structure holds it. The line
+  about allocations of 1 MB or more counts the large short-lived buffers that push a heap up.
+- **The structures that grow with use,** largest first, each with its count and an estimate of its
+  bytes: the event broker's kept events by event name, the subagent watcher's events, the tool
+  status cache and the decoded frame cache. Allocated bytes far above their sum means something
+  not counted here is holding memory.
+
+srv writes the same reading to its log every five minutes as the line `srv memory`
+(`muxlog srv grep srv_mem`), so how the figures move over a day can be read afterwards. What each
+figure decides: [`docs/reports/REPORT_SRV_MEMORY_UNDER_400MB_2026_12_01.md`](reports/REPORT_SRV_MEMORY_UNDER_400MB_2026_12_01.md).
 
 ## Checking migration state (`migrations`)
 

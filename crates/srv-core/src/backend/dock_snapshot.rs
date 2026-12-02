@@ -74,6 +74,26 @@ impl DockSnapshotCache {
         Self::default()
     }
 
+    /// How many nodes are kept, for how many blocks, and an estimate of their bytes. For the
+    /// `srv memory` log line (`mem_census`): a node nobody reads again is never dropped.
+    pub fn census(&self) -> crate::backend::mem_census::Held {
+        let guard = self.inner.lock();
+        let mut held = crate::backend::mem_census::Held {
+            name: "tool status cache".to_string(),
+            groups: guard.len() as u64,
+            ..Default::default()
+        };
+        for nodes in guard.values() {
+            held.count += nodes.len() as u64;
+            // The node id is held twice: in the node and as its key.
+            held.bytes += nodes
+                .values()
+                .map(|n| std::mem::size_of::<DockNodeSnapshot>() + 2 * n.node_id.capacity() + n.tool_name.capacity() + n.status.capacity())
+                .sum::<usize>() as u64;
+        }
+        held
+    }
+
     /// Record (or overwrite) one node's latest status for `block_id`.
     pub fn push_delta(&self, block_id: &str, node: DockNodeSnapshot) {
         let mut guard = self.inner.lock();
@@ -141,6 +161,20 @@ mod tests {
             observed_at: 2000,
             run_in_background: None,
         }
+    }
+
+    #[test]
+    fn the_census_counts_every_node_of_every_block() {
+        let cache = DockSnapshotCache::new();
+        assert_eq!(cache.census().count, 0);
+        cache.push_delta("block-a", node("n1", "running"));
+        cache.push_delta("block-a", node("n2", "done"));
+        cache.push_delta("block-b", node("n1", "done"));
+        // The same node again replaces it.
+        cache.push_delta("block-b", node("n1", "error"));
+        let held = cache.census();
+        assert_eq!((held.groups, held.count), (2, 3));
+        assert!(held.bytes >= 3 * std::mem::size_of::<DockNodeSnapshot>() as u64, "{held:?}");
     }
 
     #[test]

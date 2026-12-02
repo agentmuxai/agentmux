@@ -18,6 +18,11 @@ mod open_cli;
 #[cfg(windows)]
 mod crash_monitor;
 
+/// The system allocator with counters in front of it, so the `srv memory` log line can say how much
+/// of what the process has committed is in use (`backend::mem_census::alloc`).
+#[global_allocator]
+static ALLOCATOR: agentmux_srv_core::backend::mem_census::alloc::CountingAlloc = agentmux_srv_core::backend::mem_census::alloc::CountingAlloc;
+
 use agentmux_srv_core::{adoption, agents, ambient, backend, boot_timing, broker, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
 use server::build_routers;
 

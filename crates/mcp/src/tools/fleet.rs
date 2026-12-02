@@ -147,7 +147,7 @@ pub(super) async fn run_discover_agents(arguments: &Value, status: bool, cx: &To
 
 /// This machine's discovery answer as a value; with `all_hosts` it also names the LAN peers (`Agents` with `host: all`).
 pub(super) async fn discover_value(arguments: &Value, status: bool, all_hosts: bool, cx: &ToolCtx<'_>) -> Result<Value> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!(
             "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
@@ -155,26 +155,12 @@ pub(super) async fn discover_value(arguments: &Value, status: bool, all_hosts: b
         );
     }
 
-    let url = format!("{}/agentmux/discovery", local_url.trim_end_matches('/'));
     let mut query = discovery_query(arguments, status);
     if all_hosts {
         query.push(("host", "all".to_string()));
     }
-    let resp = client
-        .get(&url)
-        .query(&query)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let code = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("discovery failed: HTTP {code} — {text}");
-    }
-
-    resp.json().await.map_err(|e| anyhow::anyhow!("response parse failed: {e}"))
+    let query: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    cx.get_json("/agentmux/discovery", &query, "discovery").await
 }
 
 async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -408,7 +394,7 @@ fn broadcast_report(succeeded: Vec<String>, failed: Vec<Value>, held: Vec<Value>
 }
 
 async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let targets = arguments
         .get("targets")
         .and_then(|v| v.as_array())
@@ -429,7 +415,6 @@ async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
         );
     }
 
-    let url = format!("{}/api/v1/fleet/bulk-stop", local_url.trim_end_matches('/'));
     let mut body = json!({ "targets": targets, "signal": signal });
     if let Some(staged) = staged {
         body["staged"] = staged;
@@ -438,24 +423,7 @@ async fn run_fleet_bulk_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
     if let Ok(auth) = sign_ui_automation_auth() {
         body["auth"] = serde_json::to_value(auth).unwrap_or(Value::Null);
     }
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("fleet bulk-stop failed: HTTP {status} — {text}");
-    }
-
-    let mut result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let mut result = cx.post_json("/api/v1/fleet/bulk-stop", &body, "fleet bulk-stop").await?;
     if result["status"] == "pending_user_override" {
         // The user's 30 s window runs in srv, which tells this agent by note if it is kept or fails:
         // answer now with what was opened. Several targets share one window.

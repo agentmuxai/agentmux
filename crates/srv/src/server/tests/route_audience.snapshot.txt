@@ -258,6 +258,7 @@
 /api/v1/muxspect/instances	everyone	open
 /api/v1/muxspect/layout	everyone	open
 /api/v1/muxspect/list	everyone	open
+/api/v1/muxspect/memory	everyone	open
 /api/v1/muxspect/migrations	everyone	open
 /api/v1/muxspect/verify-sender	everyone	open
 /api/v1/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
