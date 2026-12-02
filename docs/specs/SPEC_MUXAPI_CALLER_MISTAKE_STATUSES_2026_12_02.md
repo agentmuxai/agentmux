@@ -1,7 +1,7 @@
 # Spec: the HTTP status of a caller's mistake in MuxAPI
 
-Status: approved as a fix (statuses only), with a fifth kind added (409). Built in four PRs, one per family.
-Author: Mirin@narko, 2026-12-02.
+**Status:** active — approved as a fix (statuses only), with a fifth kind added (409). Built in four PRs, one per family: memory and the 409 kind ship with this file; Global Memory (#8870) and skills with the sign-in notice (#8873) are merged; accounts with the account switch remain.
+**Author:** Mirin@narko, 2026-12-02.
 
 ## 1. The problem
 
