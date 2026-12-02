@@ -553,11 +553,9 @@ fn spawn_definition_summary(deps: &RecentSessionsDeps, inst: &AgentInstance, def
 
 // ── The row, and the order ─────────────────────────────────────────────────
 
-/// Where the agent went, when it carries a hand-over mark. A mark that cannot be read is no mark here: the row still lists, and the
-/// launch gate is what keeps the agent stopped.
+/// Where the agent went, when it carries a hand-over mark (the same answer its runtime row gives).
 pub(super) fn handover_of(mstore: &Store, definition_id: &str) -> Option<crate::backend::rpc_types::HandoverSummary> {
-    let mark = mstore.agent_handover_get(definition_id).ok().flatten()?;
-    Some(crate::backend::rpc_types::HandoverSummary { state: mark.state, to: mark.to, at_ms: mark.at_ms })
+    crate::backend::agent_runtime_state::handover_summary(mstore, definition_id)
 }
 
 fn build_row(

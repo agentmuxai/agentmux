@@ -5,6 +5,8 @@
 
 import { Show, type JSX } from "solid-js";
 import type { AgentViewModel } from "./agent-model";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { AgentMovedPane } from "./agent-moved-pane";
 import { AgentPresentationView } from "./agent-view";
 import { AgentPicker } from "./components/AgentPicker";
 import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
@@ -46,6 +48,8 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
     // independently subscribing a second time — see AgentViewModel.agentDefinitions'
     // own doc comment (agent-model.ts).
     const agentDefinitions = model.agentDefinitions;
+    // An agent that moved to another computer (or was handed over) is not here: its pane says where it went and offers the way back.
+    const moved = () => sharedAgentRuntime().rowOfBlock(model.blockId);
 
     return (
         <Show
@@ -53,12 +57,19 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
             fallback={
                 <>
                     <Show when={agentId()}>
-                        <AgentPresentationView
-                            model={model}
-                            agentId={agentId()}
-                            agentDefinitions={agentDefinitions}
-                            progressBarMount={model.progressBarMount}
-                        />
+                        <Show
+                            when={moved()?.handover}
+                            fallback={
+                                <AgentPresentationView
+                                    model={model}
+                                    agentId={agentId()}
+                                    agentDefinitions={agentDefinitions}
+                                    progressBarMount={model.progressBarMount}
+                                />
+                            }
+                        >
+                            {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
+                        </Show>
                     </Show>
                     <Show when={!agentId()}>
                         <div class="agent-picker-host">

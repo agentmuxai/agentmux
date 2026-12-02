@@ -230,6 +230,7 @@ pub(crate) fn list(state: &AppState, now_ms: u64) -> Vec<AgentRuntime> {
                 pending_switch: model.pending_label,
                 definition_model_label: model.definition_label,
                 quiet_since_ms: crate::backend::quiet_watch::quiet_view(&d.id).map(|q| q.since_ms),
+                handover: crate::backend::agent_runtime_state::handover_summary(mstore, &d.id),
                 blocked,
                 color,
                 agent_id: d.id,
@@ -477,6 +478,7 @@ mod tests {
             pending_switch: None,
             definition_model_label: None,
             quiet_since_ms: None,
+            handover: None,
         }
     }
 
@@ -645,6 +647,31 @@ mod tests {
         assert_eq!(fixes, vec![(block.oid.clone(), false)]);
         write(&state, fixes);
         assert_eq!(browser_flag_fixes(&state.mstore, std::slice::from_ref(&after)), vec![]);
+    }
+
+    /// A pane that follows its agent's row shows where the agent went: the row carries the hand-over mark while it stands and
+    /// not after it is cleared.
+    #[tokio::test]
+    async fn the_row_says_where_a_moved_agent_went_until_it_is_brought_back() {
+        let state = crate::server::tests::test_state();
+        let shared = tempfile::tempdir().unwrap();
+        state.mstore.set_def_registry(Arc::new(crate::registry::DefinitionStore::open(shared.path().join("definitions")).unwrap()));
+        let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
+            "id": "def-rt-moved", "slug": "rt-moved", "name": "Rt Moved", "icon": "robot", "provider": "claude",
+            "description": "", "created_at": 1,
+        }))
+        .unwrap();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let handover_of = |state: &AppState| list(state, 10_000).into_iter().find(|r| r.agent_id == "def-rt-moved").expect("the agent is listed").handover;
+        assert_eq!(handover_of(&state), None, "an agent that is here has no mark");
+
+        let mark = crate::registry::Handover { state: crate::registry::Handover::MOVED.into(), to: "Annex".into(), at_ms: 4242, manifest_hash: "h".into() };
+        state.mstore.agent_handover_set("def-rt-moved", Some(&mark)).unwrap();
+        let there = handover_of(&state).expect("the row carries the mark");
+        assert_eq!((there.state.as_str(), there.to.as_str(), there.at_ms), ("moved", "Annex", 4242));
+
+        state.mstore.agent_handover_set("def-rt-moved", None).unwrap();
+        assert_eq!(handover_of(&state), None, "brought back: the row says it is here");
     }
 
     /// A headless agent whose process ended without a stop: its parked block is in no tab, still records
