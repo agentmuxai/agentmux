@@ -19,6 +19,7 @@ import { describePaneTab, PaneTabIconView } from "@/element/pane-tab-model";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
 import { agentPaneTab, agentTabIcon } from "./agent-pane-tab";
+import { iconInputFor } from "./pane-icon-input";
 
 // As in block-registry.ts's agent manifest.
 registerPaneTab(stubPaneTab("agent", { label: "Agent", icon: "sparkles", tab: agentPaneTab }));
@@ -78,6 +79,26 @@ describe("agent pane tab", () => {
         model: "deepseek/deepseek-v4.1-flash-1017",
         label: "DeepSeek V4.1 Flash",
     };
+
+    it("the Swarm row's icon input agrees with the tab's for every kind of pane", () => {
+        const routed = { agentProvider: "claude", "agent:route_model": ROUTED };
+        const metas: Record<string, unknown>[] = [
+            { agentProvider: "claude" },
+            { agentId: "claude" },
+            { agentProvider: "codex" },
+            { agentProvider: "claude-code" },
+            routed,
+            { ...routed, "agent:route_model": null },
+            { ...routed, "agent:route_model": { ...ROUTED, model: "moonshotai/kimi-k3", label: "Kimi K3" } },
+        ];
+        for (const meta of metas) {
+            const tab = agentTabIcon(asMeta(meta));
+            const swarm = iconInputFor(meta, "something-else");
+            expect(tab && tab.kind === "provider" ? { harness: tab.provider, vendor: tab.vendor } : null).toEqual(
+                swarm ? { harness: swarm.harness, vendor: swarm.vendor } : null
+            );
+        }
+    });
 
     it("the pill's icon is the harness with the model answering as its badge, and follows a switch", () => {
         const meta = { agentProvider: "claude", "agent:route_model": ROUTED };

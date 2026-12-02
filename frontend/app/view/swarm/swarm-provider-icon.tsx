@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { Show, type JSX } from "solid-js";
-import { ProviderLogo } from "@/app/element/ProviderLogo";
+import { createMemo, Show, type JSX } from "solid-js";
+import { DualProviderLogo } from "@/app/element/DualProviderLogo";
 import { tip } from "@/app/element/tip";
+import { iconInputFor, samePaneIconInput } from "@/app/view/agent/pane-icon-input";
 
 /** Why a remote row has no provider: its instance didn't say. */
 export const REMOTE_PROVIDER_UNKNOWN =
@@ -12,22 +13,28 @@ export const REMOTE_PROVIDER_UNKNOWN =
 export const LOCAL_PROVIDER_UNKNOWN = "No provider is recorded for this agent";
 
 /**
- * An agent's provider icon in the Swarm. With none known, a neutral mark of
- * the same size keeps the rows aligned. It is never the AgentMux logo, which
- * would read as the agent's provider
- * (REPORT_SWARM_REMOTE_PROVIDER_ICON_RCA_2026_10_18.md §6.2).
+ * An agent's icon in the Swarm: the harness with the model's maker as the small badge, the mark the agent's pane tab
+ * draws (`iconInputFor` is the one rule). A row with a pane passes its block meta; one without (a remote agent) only
+ * its provider. With none known, a neutral mark of the same size keeps the rows aligned. It is never the AgentMux
+ * logo, which would read as the agent's provider (REPORT_SWARM_REMOTE_PROVIDER_ICON_RCA_2026_10_18.md §6.2).
  */
-export function SwarmProviderIcon(props: { provider: string | null | undefined; unknownTitle: string }): JSX.Element {
+export function SwarmProviderIcon(props: {
+    provider: string | null | undefined;
+    meta?: Record<string, unknown> | null;
+    unknownTitle: string;
+}): JSX.Element {
+    // Compared by value: a block-meta write that changes neither harness nor vendor builds no new icon.
+    const shown = createMemo(() => iconInputFor(props.meta, props.provider), null, { equals: samePaneIconInput });
     return (
         <Show
-            when={props.provider?.trim()}
+            when={shown()}
             fallback={
                 <span class="swarm-provider-unknown" role="img" aria-label="Provider unknown" {...tip(props.unknownTitle)}>
                     <i class="fa-regular fa-circle" aria-hidden="true" />
                 </span>
             }
         >
-            {(p) => <ProviderLogo provider={p()} size={16} />}
+            {(s) => <DualProviderLogo harness={s().harness} vendor={s().vendor} vendorLabel={s().modelText} size={16} />}
         </Show>
     );
 }

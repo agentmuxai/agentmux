@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentDefinition } from "@/app/store/rpc-api";
 
-import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
+import { iconInputFor, paneIconInput, samePaneIconInput } from "./pane-icon-input";
 
 const ROUTED = {
     route: "openrouter",
@@ -71,5 +71,27 @@ describe("samePaneIconInput", () => {
         expect(samePaneIconInput(a, b)).toBe(true);
         expect(samePaneIconInput(a, null)).toBe(false);
         expect(samePaneIconInput(null, null)).toBe(true);
+    });
+});
+
+describe("iconInputFor", () => {
+    it("is the pane's own input when the pane has launched an agent, route and all", () => {
+        const meta = { agentProvider: "claude", "agent:route_model": ROUTED };
+        expect(iconInputFor(meta, "claude")).toEqual(paneIconInput(meta, []));
+        expect(iconInputFor(meta, undefined)?.vendor).toBe("deepseek");
+    });
+
+    it("is the harness with its usual maker when only a provider is known", () => {
+        expect(iconInputFor(undefined, "claude")).toEqual({ harness: "claude", vendor: "anthropic" });
+        expect(iconInputFor({ agentIcon: "robot" }, "codex")).toEqual({ harness: "codex", vendor: "openai" });
+    });
+
+    it("resolves an alias as a pane does", () => {
+        expect(iconInputFor(undefined, "claude-code")).toEqual(iconInputFor({ agentProvider: "claude-code" }, undefined));
+    });
+
+    it("is null when nothing is known, never a guess", () => {
+        for (const provider of [undefined, null, "", "  "]) expect(iconInputFor(undefined, provider)).toBeNull();
+        expect(iconInputFor({ agentIcon: "robot" }, null)).toBeNull();
     });
 });

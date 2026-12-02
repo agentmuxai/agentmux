@@ -44,6 +44,23 @@ export function paneIconInput(
     return { harness, vendor: resolveEffectiveVendor(harness, definition?.model_vendor_base_url) };
 }
 
+/**
+ * The icon input for a row that may have a pane's meta, a provider string, both or neither (the Swarm's rows). A pane
+ * that launched an agent is read by `paneIconInput`, the tab's own rule. Without one, only the provider is known and
+ * the icon is that harness with its usual maker, what a pane with no route shows. Nothing known is null: never a guess.
+ */
+export function iconInputFor(
+    meta: Record<string, unknown> | null | undefined,
+    provider: string | null | undefined
+): PaneIconInput | null {
+    const fromPane = paneIconInput(meta, []);
+    if (fromPane) return fromPane;
+    const named = provider?.trim();
+    if (!named) return null;
+    const harness = resolveProviderAlias(named);
+    return { harness, vendor: resolveEffectiveVendor(harness, undefined) };
+}
+
 /** Value equality, for the memo: a meta write that changed none of these builds no new icon. */
 export function samePaneIconInput(a: PaneIconInput | null, b: PaneIconInput | null): boolean {
     if (a == null || b == null) return a === b;

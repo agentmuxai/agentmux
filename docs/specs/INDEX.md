@@ -270,6 +270,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 |---|---|---|---|---|
 | [`SPEC_MUXAPI_CALLER_MISTAKE_STATUSES_2026_12_02`](SPEC_MUXAPI_CALLER_MISTAKE_STATUSES_2026_12_02.md) | Spec: the HTTP status of a caller's mistake in MuxAPI | implemented | 2026-12-02 |  |
 | [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02`](SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md) | SPEC: Pin as a layout transform: pinning changes nothing, other tabs lay out around the pane | active | 2026-12-02 | replaces [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) |
+| [`SPEC_SWARM_AGENT_ICON_HARNESS_AND_MODEL_2026_12_02`](SPEC_SWARM_AGENT_ICON_HARNESS_AND_MODEL_2026_12_02.md) | Spec: the Swarm's agent icon shows the harness and the model, as the pane tabs do | implemented | 2026-12-02 |  |
 | [`SPEC_BEDROCK_MODEL_ROUTE_2026_12_01`](SPEC_BEDROCK_MODEL_ROUTE_2026_12_01.md) | Spec: Amazon Bedrock as a model route beside OpenRouter, with a Bedrock list in the model selector | active | 2026-12-01 |  |
 | [`SPEC_AGENT_PANE_WATERMARK_2026_11_30`](SPEC_AGENT_PANE_WATERMARK_2026_11_30.md) | Spec: Agent pane watermark: the agent's name, faint, in its own colour | active | 2026-11-30 |  |
 | [`SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30`](SPEC_CONVERSATION_HISTORY_ONE_TOTAL_AND_COMPRESSION_AT_THE_BOUNDARY_2026_11_30.md) | SPEC: conversation history: one total, space that comes back by itself, compression at the boundary | active | 2026-11-30 |  |

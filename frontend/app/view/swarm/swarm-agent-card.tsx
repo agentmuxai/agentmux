@@ -96,7 +96,7 @@ export function AgentCardHead(props: AgentCardHeadProps): JSX.Element {
                 />
             </Show>
             <span class="swarm-agent-icon">
-                <SwarmProviderIcon provider={node().agentProvider} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={node().agentProvider} meta={blockMeta()} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
             </span>
             <span class="swarm-agent-label">
                 <Highlight text={node().agentName} words={highlightWords(model, "name")} />
