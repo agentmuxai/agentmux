@@ -50,6 +50,12 @@
             height: var(--held-height);
         }
 
+        // The body of a pane in a window tab shown for the first time, until its turn (mount-turns.ts): its
+        // contents skip layout and paint, so the tab's shells show first, and its own cost lands in its own frame.
+        &.block-content--waiting {
+            content-visibility: hidden;
+        }
+
         // What shows while a read in the view is pending: over the view, which stays where it is and is
         // not covered or dimmed. Nothing here takes a click.
         > .pane-view-pending {

@@ -10,6 +10,8 @@ import {
     DREAMS_PAGE,
     dreamableAgents,
     filesTouched,
+    hasOpenDream,
+    mergeFresh,
     find,
     HOLD_REASONS,
     listOf,
@@ -116,5 +118,28 @@ describe("which agents a dream can be asked for, and why a pass was skipped", ()
         expect(skippedWhy("skipped: the account is at its usage limit")).toBe("the account is at its usage limit");
         expect(skippedWhy("typing")).toBeNull();
         expect(skippedWhy("")).toBeNull();
+    });
+});
+
+describe("keeping the list current while a dream waits for its pass", () => {
+    const d = (id: string, state: string, hold_reason = "") => ({ id, state, hold_reason }) as never;
+    it("is open while a dream is queued or running, and not otherwise", () => {
+        expect(hasOpenDream([d("a", "ready"), d("b", "queued")])).toBe(true);
+        expect(hasOpenDream([d("a", "running")])).toBe(true);
+        expect(hasOpenDream([d("a", "ready"), d("b", "held"), d("c", "applied"), d("e", "failed")])).toBe(false);
+        expect(hasOpenDream([])).toBe(false);
+    });
+    it("takes the new record of a dream that changed and keeps the object of one that did not", () => {
+        const [a, b] = [d("a", "queued"), d("b", "ready")];
+        const merged = mergeFresh([a, b], [d("a", "ready"), d("b", "ready")]);
+        expect(merged.map((x: { state: string }) => x.state)).toEqual(["ready", "ready"]);
+        expect(merged[1]).toBe(b);
+        expect(mergeFresh([a], [d("a", "held", "skipped: x")])[0].state).toBe("held");
+    });
+    it("puts a dream the list lacks at the top and keeps the older pages", () => {
+        const older = d("old", "applied");
+        const merged = mergeFresh([d("a", "queued"), older], [d("n", "queued"), d("a", "queued")]);
+        expect(merged.map((x: { id: string }) => x.id)).toEqual(["n", "a", "old"]);
+        expect(merged[2]).toBe(older);
     });
 });

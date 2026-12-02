@@ -11,6 +11,8 @@ import type { DreamView } from "@/types/rpc/DreamView";
 
 /** The most dreams one page of the list holds: what srv returns at most for one call. */
 export const DREAMS_PAGE = 50;
+/** How often the list is read again while a dream is queued or running. */
+export const REFRESH_MS = 10_000;
 
 interface Named {
     id: string;
@@ -106,6 +108,25 @@ export function nextCursor(page: readonly Pick<DreamView, "id" | "created_at_ms"
 export function appendPage(list: readonly DreamView[], page: readonly DreamView[]): DreamView[] {
     const have = new Set(list.map((d) => d.id));
     return [...list, ...page.filter((d) => !have.has(d.id))];
+}
+
+/** Whether a dream is still waiting for, or in, its pass: the list is read again until none is. */
+export function hasOpenDream(list: readonly Pick<DreamView, "state">[]): boolean {
+    return list.some((d) => d.state === "queued" || d.state === "running");
+}
+
+/**
+ * A fresh first page laid over the list the pane holds: a dream that changed takes its new record, one that did not
+ * keeps its object (its row is not drawn again), and one the list lacks is put at the top, in the page's order.
+ */
+export function mergeFresh(list: readonly DreamView[], page: readonly DreamView[]): DreamView[] {
+    const fresh = new Map(page.map((d) => [d.id, d]));
+    const have = new Set(list.map((d) => d.id));
+    const merged = list.map((d) => {
+        const f = fresh.get(d.id);
+        return f && (f.state !== d.state || f.hold_reason !== d.hold_reason) ? f : d;
+    });
+    return [...page.filter((d) => !have.has(d.id)), ...merged];
 }
 
 export type Decision = "apply" | "reject" | "revert";

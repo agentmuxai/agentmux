@@ -101,4 +101,20 @@ describe("tab-switch-log-summary", () => {
         expect(frames[0]).toMatchObject({ state: "page hidden", notLogged: 2 });
         expect(frames[0].scripts).toEqual([{ key: "event-listener onclick W @ web.js", ms: 300, forced: 250 }]);
     });
+    it("reads the shells field of a cold swap line and says how long the pane shells took", async () => {
+        const dir = mkdtempSync(join(tmpdir(), "tsls-"));
+        const file = join(dir, "agentmux-host-v0.60.51.log");
+        writeFileSync(
+            file,
+            [
+                swap("2026-12-02T10:00:01.000Z", 400, "cold", " first-frame=60ms shells=45ms"),
+                swap("2026-12-02T10:00:05.000Z", 500, "cold", " first-frame=70ms shells=95ms"),
+            ].join("\n")
+        );
+        const log = await readLog([file]);
+        expect(log.swaps.map((s) => s.shells)).toEqual([45, 95]);
+        const text = format({ attributed: attribute(log), switches: [], dirties: [] }, { perSwitch: true });
+        expect(text).toContain("click to pane shells handed to the frame (ms), 2 cold switches: median 95, max 95");
+        expect(text).toContain("shells=45 ");
+    });
 });

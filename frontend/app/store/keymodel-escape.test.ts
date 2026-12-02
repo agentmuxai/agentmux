@@ -41,7 +41,7 @@ vi.mock("./modalmodel", () => ({
     modalsModel: { hasOpenModals: () => h.modalOpen, closeTopModal: h.closeTopModal },
     openModal: vi.fn(),
 }));
-vi.mock("@/app/modals/command-palette", () => ({ CommandPaletteModal: {} }));
+vi.mock("@/app/modals/command-palette-host", () => ({ CommandPaletteReveal: {}, commandPaletteHostBuilt: () => false, mountCommandPaletteHost: () => {} }));
 vi.mock("@/app/modals/replace-pane-confirm", () => ({ ReplacePaneConfirm: {} }));
 vi.mock("./keymodel-blockcreate", () => ({
     handleCmdN: vi.fn(),
