@@ -94,12 +94,16 @@ pub fn with_profile_model(body: &[u8], profile: Profile) -> Vec<u8> {
     serde_json::to_vec(&json).unwrap_or_else(|_| body.to_vec())
 }
 
-/// Adds up the text of a request: every string in it except an image's bytes.
+/// Adds up the text of a request: every string in it except the bytes of an image. Those are the `data` of a `base64` source;
+/// a property that is only named `data` (a tool's input, say) is prompt text like any other.
 fn text_tokens(value: &Value) -> u64 {
     match value {
         Value::String(s) => agentmux_common::tokens::estimate_tokens(s),
         Value::Array(items) => items.iter().map(text_tokens).sum(),
-        Value::Object(map) => map.iter().filter(|(key, _)| key.as_str() != "data").map(|(_, v)| text_tokens(v)).sum(),
+        Value::Object(map) => {
+            let is_image_bytes = map.get("type").and_then(Value::as_str) == Some("base64");
+            map.iter().filter(|(key, _)| !(is_image_bytes && key.as_str() == "data")).map(|(_, v)| text_tokens(v)).sum()
+        }
         _ => 0,
     }
 }
@@ -208,6 +212,10 @@ mod tests {
         let n = count_tokens_answer(with_image.as_bytes())["input_tokens"].as_u64().unwrap();
         assert!((1_000..5_000).contains(&n), "an image counts for a fixed amount, not for its bytes: {n}");
         assert_eq!(count_tokens_answer(b"not json")["input_tokens"], 1, "an answer is always at least one token");
+        // A property named `data` that is not an image's bytes is text the model reads.
+        let tool_input = format!(r#"{{"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"write","input":{{"data":"{big}"}}}}]}}]}}"#);
+        let n = count_tokens_answer(tool_input.as_bytes())["input_tokens"].as_u64().unwrap();
+        assert!(n > 100_000, "a tool input's `data` is counted: {n}");
     }
 
     const MODEL: &str = "Claude Sonnet 5.5";

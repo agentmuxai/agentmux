@@ -158,7 +158,13 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     let region = bedrock::region(&settings);
     let profile = bedrock::profile(&settings);
     let (bytes, model) = match chosen {
-        Some(m) if route.id == bedrock::ROUTE_ID => (bedrock::with_profile_model(&gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), profile), m),
+        // The model that goes upstream is the one the request names when the route serves it, and it is the one that is counted:
+        // Bedrock reports no charge, so what an agent's cap sees is this model's price.
+        Some(m) if route.id == bedrock::ROUTE_ID => {
+            let served = gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some());
+            let forwarded = gw::named_model(&served).and_then(|named| route.model(&named)).unwrap_or(m);
+            (bedrock::with_profile_model(&served, profile), forwarded)
+        }
         Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),
         None => {
             let model = catalog::key_route_price(&super::model_gateway_key::requested_model(&bytes));

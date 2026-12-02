@@ -67,6 +67,11 @@ pub fn with_served_model(body: &[u8], chosen: &str, serves: impl Fn(&str) -> boo
     serde_json::to_vec(&json).unwrap_or_else(|_| body.to_vec())
 }
 
+/// The `model` the request body names, when it is JSON and names one.
+pub fn named_model(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Value>(body).ok()?.get("model").and_then(Value::as_str).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

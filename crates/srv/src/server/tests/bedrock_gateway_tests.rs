@@ -140,6 +140,27 @@ async fn a_claude_name_the_harness_insists_on_is_mapped_to_the_agents_model_and_
     assert!((used.cost_usd - global * 1.1).abs() < 1e-9, "{} against {}", used.cost_usd, global * 1.1);
 }
 
+/// The agent's cap sees the price of the model that was really asked for: an agent set to Haiku that names Fable is counted at
+/// Fable's prices, because Bedrock reports no charge of its own.
+#[tokio::test]
+async fn the_model_that_goes_upstream_is_the_model_that_is_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = bedrock_answering(None).await;
+    let token = agent_on_bedrock(&state, "bd-names-another", "anthropic.claude-haiku-5-5", true);
+
+    let mut req = hello();
+    req["model"] = json!("anthropic.claude-fable-5-2");
+    let (status, _) = call(&state, Some(&token), URI, req).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(seen.lock().unwrap().body["model"], "global.anthropic.claude-fable-5-2");
+    let used = spend::today("bd-names-another", agentmux_common::time::now_ms());
+    let fable = catalog::route("bedrock").unwrap().model("anthropic.claude-fable-5-2").unwrap();
+    let expected = catalog::key_route_cost(fable, &used.tokens, None);
+    assert!((used.cost_usd - expected).abs() < 1e-9, "counted at Fable's price: {} against {expected}", used.cost_usd);
+}
+
 #[tokio::test]
 async fn the_harness_is_answered_a_count_without_a_key_or_an_upstream() {
     let state = test_state();
