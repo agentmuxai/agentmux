@@ -333,6 +333,7 @@ impl Turn {
         prompt_path_for_kill: &mut String,
     ) -> Result<ExecSession, Option<ContainerError>> {
         let cmd = std::mem::take(&mut self.cmd);
+        self.drop_reply_of_another_model(&cmd);
         let (cm, container_name, turn_id, turn_message) = (&self.cm, &self.container_name, &self.turn_id, &self.turn_message);
         let (container_env, user_record) = (&self.container_env, &self.user_record);
         if startup_failed {
@@ -697,6 +698,16 @@ impl Turn {
         }
     }
 
+    /// This turn's process runs on the model its argv names: a reply from another model, seen before it, says nothing about
+    /// it, so the pane's chip is told it has none until this turn's own reply names one.
+    fn drop_reply_of_another_model(&self, cmd: &[String]) {
+        let Some(model) = crate::backend::agent_runtime::flag_value(cmd, &["--model", "-m"]) else { return };
+        crate::backend::context_reading::drop_model_other_than(&self.block_id, model);
+        if let Some(b) = self.broker.as_deref() {
+            crate::backend::agent_runtime::publish_container_reply(b, &self.block_id);
+        }
+    }
+
     /// Record the exit, mark the turn done and publish the status.
     fn mark_done(&self, exit_code: i32, run_failure: &Option<crate::agents::failure::AgentFailure>) {
         let inner_arc = &self.inner_arc;
@@ -739,6 +750,10 @@ impl Turn {
         // Some or None. Mirrors host_spawn.rs's process_waiter.
         core::persist_last_failure(block_id, run_failure.as_ref(), mstore, event_bus);
         core::report_provider_turn(block_id, run_failure.as_ref(), mstore);
+        // The turn's reply names the model it came from: the pane's chip holds it against the selection.
+        if let Some(b) = broker.as_deref() {
+            crate::backend::agent_runtime::publish_container_reply(b, block_id);
+        }
         // A finished turn is when the agent's running summary may be due for an update (a host agent's
         // persistent reader does this; without it a container agent never got one, so a compaction
         // delivered its memory but no summary).
