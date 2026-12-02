@@ -59,6 +59,13 @@ pub(super) fn spawn_base(block: &Block) -> SpawnBase {
     // A pane stored without --model/--effort (saved before the launch fixes, or
     // written by a path that forgot) would spawn on the CLI default; fill what
     // its `agent:runtime` says. Never overrides a flag already there.
+    // A container agent's turns are one-shot and read `cmd:args` again each time; its runtime picker records the
+    // choice in `agent:runtime` alone, so the model and effort stored at launch must not outrank it.
+    let cli_args = if crate::backend::obj::meta_get_string(&block.meta, "agentMode", "") == "container" {
+        crate::backend::agent_runtime::runtime_over_stale_flags(&block.meta, cli_args)
+    } else {
+        cli_args
+    };
     let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
     let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
     SpawnBase { cli_command, cli_args, working_dir }
