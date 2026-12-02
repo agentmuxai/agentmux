@@ -108,7 +108,7 @@ function BacklogGroupView(props: {
                 keyOf={(t) => t.id}
                 each={(t) => (
                     <KanbanCard
-                        task={t}
+                        task={t()}
                         now={props.now}
                         agents={props.agents}
                         colors={props.colors}
@@ -333,7 +333,7 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
             aria-label={stage.name}
         >
             <Show when={!stripped(stage.id)} fallback={<ColumnStrip s={s} stage={stage} tasks={tasks} />}>
-                {columnHead(s, stage, stageCount(props, stage))}
+                <ColumnHead s={s} stage={stage} count={stageCount(props, stage)} />
                 <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} />}>
                     <ColumnList s={s} stage={stage} finished={finished} cancelled={cancelled} />
                 </Show>
@@ -365,7 +365,11 @@ function ColumnStrip({ s, stage, tasks }: { s: BoardState; stage: KanbanStage; t
     );
 }
 
-function columnHead(s: BoardState, stage: KanbanStage, count: number) {
+/** A stage's head. A component, so a refresh writes the new count into the head that is there; called as a function
+ *  inside the section's markup it was built again each time the tasks array changed, which is every refresh. */
+function ColumnHead(head: { s: BoardState; stage: KanbanStage; count: number }) {
+    // `count` is read where it is shown, never taken out of `head` here: it is what changes.
+    const { s, stage } = head;
     const { props, foldable, folded, toggle } = s;
     return (
         <div
@@ -402,12 +406,13 @@ function columnHead(s: BoardState, stage: KanbanStage, count: number) {
                     />
                 )}
             </Show>
-            <ColumnCount s={s} stage={stage} count={count} />
+            <ColumnCount s={s} stage={stage} count={head.count} />
         </div>
     );
 }
 
-function ColumnCount({ s, stage, count }: { s: BoardState; stage: KanbanStage; count: number }) {
+function ColumnCount(shown: { s: BoardState; stage: KanbanStage; count: number }) {
+    const { s, stage } = shown;
     const { props, review, over } = s;
     // Review's load is said on the stage that shows Review, whatever it is called.
     const hasReview = stage.takes.includes("review");
@@ -417,7 +422,7 @@ function ColumnCount({ s, stage, count }: { s: BoardState; stage: KanbanStage; c
             classList={{ "kanban-column__count--over": hasReview && over() }}
             {...tip(hasReview && over() ? `More than ${props.reviewLimit} waiting for review` : undefined)}
         >
-            {count}
+            {shown.count}
             <Show when={hasReview && review().specs > 0}>
                 {" · "}
                 {review().specs} spec{review().specs === 1 ? "" : "s"}
@@ -428,9 +433,9 @@ function ColumnCount({ s, stage, count }: { s: BoardState; stage: KanbanStage; c
     );
 }
 
-function card(s: BoardState, t: KanbanTask) {
+function card(s: BoardState, t: () => KanbanTask) {
     const { props } = s;
-    return <KanbanCard task={t} now={props.now} agents={props.agents} colors={props.colors} onOpen={props.onOpen} />;
+    return <KanbanCard task={t()} now={props.now} agents={props.agents} colors={props.colors} onOpen={props.onOpen} />;
 }
 
 /** A waiting stage: one group per agent, each a drop target. A stage that shows Backlog always shows Anyone,

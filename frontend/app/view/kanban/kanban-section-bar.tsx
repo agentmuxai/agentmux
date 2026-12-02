@@ -8,7 +8,7 @@
  * top and opens the section if it is folded; Collapse all folds every section, and Expand all opens them again.
  */
 
-import { createEffect, createSignal, For, onCleanup, onMount, type JSX } from "solid-js";
+import { createEffect, createSignal, Index, onCleanup, onMount, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -69,25 +69,30 @@ export function KanbanSectionBar(props: SectionBarProps): JSX.Element {
     return (
         <nav class="kanban-section-bar" aria-label={t("kanban.bar.label")} ref={(el) => props.bindBar?.(el)}>
             <div class="kanban-section-bar__links">
-                <For each={props.entries}>
-                    {(entry) => (
-                        <a
-                            class="kanban-section-bar__link"
-                            classList={{ "kanban-section-bar__link--current": props.current === entry.id }}
-                            data-stage-colour={entry.colour}
-                            href={`#kanban-section-${entry.id}`}
-                            aria-label={sectionLinkLabel(entry)}
-                            aria-current={props.current === entry.id ? "location" : undefined}
-                            onClick={(e) => {
-                                e.preventDefault();
-                                props.onGo(entry.id);
-                            }}
-                        >
-                            <span class="kanban-section-bar__name">{entry.name}</span>
-                            <span class="kanban-section-bar__count">{entry.count}</span>
-                        </a>
-                    )}
-                </For>
+                {/* By position: the bar's entries are made again on every refresh, and a link is written in place
+                    (its count, its current mark) rather than built again. The sections do not reorder. */}
+                <Index each={props.entries}>
+                    {(entryAt) => {
+                        const entry = entryAt;
+                        return (
+                            <a
+                                class="kanban-section-bar__link"
+                                classList={{ "kanban-section-bar__link--current": props.current === entry().id }}
+                                data-stage-colour={entry().colour}
+                                href={`#kanban-section-${entry().id}`}
+                                aria-label={sectionLinkLabel(entry())}
+                                aria-current={props.current === entry().id ? "location" : undefined}
+                                onClick={(e) => {
+                                    e.preventDefault();
+                                    props.onGo(entry().id);
+                                }}
+                            >
+                                <span class="kanban-section-bar__name">{entry().name}</span>
+                                <span class="kanban-section-bar__count">{entry().count}</span>
+                            </a>
+                        );
+                    }}
+                </Index>
             </div>
             <Button density="compact" tone="quiet" class="kanban-section-bar__all" onClick={() => props.onToggleAll()}>
                 {props.allFolded ? t("kanban.bar.expandAll") : t("kanban.bar.collapseAll")}
