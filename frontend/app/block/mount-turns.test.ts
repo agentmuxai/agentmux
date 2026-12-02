@@ -7,10 +7,13 @@ import { createRoot, createSignal } from "solid-js";
 const liftRevealGateForShells = vi.fn((_tabId: string) => true);
 const shells = new Map<string, number>();
 const exempt = new Set<string>();
+const forgetting = vi.hoisted(() => ({ cb: (_tabId: string) => {} }));
+const forgotten = (id: string) => forgetting.cb(id);
 vi.mock("@/app/store/tab-reveal", () => ({
     liftRevealGateForShells: (id: string) => liftRevealGateForShells(id),
     noteShellsHandedToFrame: (id: string, at: number) => shells.set(id, at),
     tabExemptFromTurns: (id: string) => exempt.has(id),
+    onTabForgotten: (cb: (tabId: string) => void) => void (forgetting.cb = cb),
 }));
 
 import { __setTurnDepsForTests, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
@@ -117,6 +120,24 @@ describe("useBodyTurn", () => {
         caps[0].cb();
         expect([a.open(), b.open()]).toEqual([true, true]);
         expect(lines[0]).toContain("capped=true");
+    });
+
+    it("gives the panes of a forgotten tab their turns again when they mount later", () => {
+        const first = pane("t5", () => true);
+        expect(first.open()).toBe(true);
+        expect(pane("t5", () => false).open()).toBe(true);
+        forgotten("t5");
+        const [displayed, setDisplayed] = createSignal(false);
+        const again = pane("t5", displayed);
+        expect(again.open()).toBe(false);
+        createRoot(() => setDisplayed(true));
+        nextFrame();
+        nextFrame();
+        expect(again.open()).toBe(true);
+        // Another tab's state is left alone.
+        expect(pane("t6", () => true).open()).toBe(true);
+        forgotten("t6");
+        forgotten("never-seen");
     });
 
     it("gives no turn to a pane that went away, and still finishes", () => {
