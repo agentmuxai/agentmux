@@ -15,7 +15,15 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRoot } from "solid-js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Two other computers are on the LAN: a local pane still carries no computer chip.
+vi.mock("@/app/store/global", async (orig) => ({
+    ...(await orig<object>()),
+    lanInstancesAtom: () => [{ hostname: "gamerlove" }, { hostname: "charlie" }],
+}));
+vi.mock("@/app/store/misc-utils", async (orig) => ({ ...(await orig<object>()), getHostName: () => "narko" }));
+vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => undefined }) }));
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { agentPaneTabManifest } from "./agent-manifest";
 import { AGENT_VIEW_SOURCES } from "./agent-view-sources";
@@ -55,7 +63,7 @@ describe("agent pane header", () => {
         createRoot((dispose) => {
             const instance = agentPaneTabManifest.create(makeCtx({ agentId: "uid-x", agentName: "AgentX" }));
             expect(instance.headerText).toBeTypeOf("function");
-            // No other computer is on the LAN here: the chip says nothing.
+            // Other computers are on the LAN (mocked above): a local pane says nothing about which computer it is on.
             expect(instance.headerText?.()).toEqual([]);
             dispose();
         });
