@@ -29,6 +29,28 @@ export function modelFamily(model: string | null | undefined): ModelFamily | und
     return found.length === 1 ? found[0] : undefined;
 }
 
+/** Two names for one model: equal, or one is the other's alias (`sonnet`, `claude-sonnet-5-5`). Mirrors srv's `same_model`. */
+export function sameModel(a: string | null | undefined, b: string | null | undefined): boolean {
+    const norm = (s: string | null | undefined) => (s ?? "").trim().replace(/\[1m\]$/, "").toLowerCase();
+    const [x, y] = [norm(a), norm(b)];
+    return x !== "" && y !== "" && (x === y || x.includes(y) || y.includes(x));
+}
+
+/**
+ * The model the last reply came from, when it is not the one the pane is set to run: the id to show instead, or `null`.
+ * Only a settled process and a current reply can be judged: while a restart is on its way, or after the setting changed
+ * since the reply, the reply is expected to differ.
+ */
+export function replyMismatch(args: {
+    selected: string;
+    lastReply: string | null | undefined;
+    agreement: RuntimeAgreement["kind"];
+}): string | null {
+    const { selected, lastReply, agreement } = args;
+    if (!lastReply || !selected || agreement === "pending" || agreement === "differs") return null;
+    return sameModel(selected, lastReply) ? null : lastReply;
+}
+
 export interface LastReplyModel {
     /** One line for the menu. */
     text: string;
@@ -85,6 +107,16 @@ export function runningModelNote(args: {
 }): LastReplyModel | null {
     const { effective } = args;
     if (!effective?.model) return lastReplyModel(args.selectedModel, args.lastReply, args.agreement);
+    // The reply's own model field is what really answered: when it is not the model the CLI reports, the report is
+    // only its settings (a container's turns can run past them), so the reply wins.
+    if (args.lastReply && !sameModel(effective.model, args.lastReply)) {
+        const modelDiffers = replyMismatch({ selected: args.selectedModel, lastReply: args.lastReply, agreement: args.agreement.kind }) !== null;
+        const effortDiffers =
+            args.agreement.kind === "agrees" && args.effortApplies && effective.effort !== undefined && effective.effort !== args.selectedEffort;
+        let text = `Last reply used ${args.lastReply}${modelDiffers ? `, not ${args.selectedModel}` : ""} (the CLI reports ${effective.model})`;
+        if (effortDiffers) text += ` · effort ${effective.effort} (not effort ${args.selectedEffort})`;
+        return { text, differs: modelDiffers || effortDiffers };
+    }
 
     // Judge only a process that was spawned with the selection: otherwise the
     // drift notice already says what is wrong.

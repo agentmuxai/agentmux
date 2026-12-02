@@ -185,6 +185,11 @@ pub struct AgentRuntimeEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub effective_effort: Option<String>,
+    /// The model the last reply of this process came from (the API's own `model` field), when it has replied: srv drops
+    /// what it saw from an earlier process that ran another model, so this is never the previous model's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub observed_model: Option<String>,
 }
 
 /// The `agentruntime` event for one pane (persisted, so a menu that mounts late
@@ -207,7 +212,14 @@ pub fn agent_runtime_event(
         permission_mode: running.and_then(|rt| rt.permission_mode.clone()),
         effective_model: effective.and_then(|e| e.model.clone()),
         effective_effort: effective.and_then(|e| e.effort.clone()),
+        observed_model: None,
     }
+}
+
+/// The model the last reply of `block_id`'s running process came from: none while nothing runs or before its first reply
+/// (a process started on another model has dropped what an earlier one's reply named: `context_reading::drop_model_other_than`).
+fn observed_model(block_id: &str, running: bool) -> Option<String> {
+    running.then(|| crate::backend::context_reading::get(block_id)).flatten().and_then(|r| r.model)
 }
 
 pub fn publish_agent_runtime(
@@ -217,7 +229,8 @@ pub fn publish_agent_runtime(
     restart_pending: bool,
     effective: Option<&EffectiveRuntime>,
 ) {
-    let payload = agent_runtime_event(block_id, running, restart_pending, effective);
+    let mut payload = agent_runtime_event(block_id, running, restart_pending, effective);
+    payload.observed_model = observed_model(block_id, running.is_some());
     crate::backend::agent_runtime_latest::record(&payload);
     broker.publish_event::<crate::backend::mps_events::AgentRuntime>(&payload, vec![format!("block:{block_id}")], 1);
 }
@@ -1448,5 +1461,21 @@ mod tests {
         let meta = meta_with("claude", Some(json!({"model": "sonnet", "effort": "high", "permissionMode": "bypass"})));
         let args = ss(&["--print", "--model", "opus", "--effort", "max"]);
         assert_eq!(with_runtime_flags_listed(&meta, args.clone(), &[]), args);
+    }
+
+    #[test]
+    fn the_event_names_the_model_of_the_running_process_last_reply_and_nothing_before_it() {
+        let block = format!("rt-{}", uuid::Uuid::new_v4());
+        assert_eq!(observed_model(&block, true), None, "no reply yet");
+        crate::backend::context_reading::observe_claude_frame(
+            &block,
+            &serde_json::json!({"type": "assistant", "message": {"id": "m1", "model": "claude-fable-5-2",
+                "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 99_000}}}),
+        );
+        assert_eq!(observed_model(&block, true).as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(observed_model(&block, false), None, "nothing runs: nothing is said");
+        crate::backend::context_reading::drop_model_other_than(&block, "sonnet");
+        assert_eq!(observed_model(&block, true), None, "a process started on another model has not replied yet");
+        crate::backend::context_reading::forget(&block);
     }
 }

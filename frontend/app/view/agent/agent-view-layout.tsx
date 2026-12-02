@@ -334,7 +334,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
                 contextWindow={context.reading()?.window ?? undefined}
                 contextNote={context.note()}
                 autoCompact={context.autoCompact()}
-                lastReplyModel={paneModel.state.lastContextModel}
+                lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
                 authStatus={turn.loginStatus()}
                 authEmail={account.authEmail()}
                 signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}

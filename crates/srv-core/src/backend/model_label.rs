@@ -5,6 +5,13 @@
 //! "Sonnet 5.5", `claude-opus-4-1-20250805` is "Opus 4.1", `sonnet[1m]` is "Sonnet (1M)". An id this does not
 //! recognise is returned as it is, so a label is never a guess.
 
+/// Two names for one model: equal, or one is the other's alias (`sonnet` and `claude-sonnet-5-5`).
+pub fn same_model(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches("[1m]").to_ascii_lowercase();
+    let (a, b) = (norm(a), norm(b));
+    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
+}
+
 /// The label of `model`: see the module doc.
 pub fn label_of(model: &str) -> String {
     let id = model.trim();

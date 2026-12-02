@@ -142,6 +142,16 @@ pub fn tokens_now(block_id: &str) -> u64 {
     BY_BLOCK.lock().get(block_id).and_then(|r| r.tokens).unwrap_or(0)
 }
 
+/// A process was started on `model`: a reply from another model, seen before it, says nothing about it. Its model is dropped
+/// until the first reply of the new process names its own; the rest of the reading (the conversation's size) stands.
+pub fn drop_model_other_than(block_id: &str, model: &str) {
+    if let Some(r) = BY_BLOCK.lock().get_mut(block_id) {
+        if r.model.as_deref().is_some_and(|seen| !crate::backend::model_label::same_model(seen, model)) {
+            r.model = None;
+        }
+    }
+}
+
 /// Forget `block_id` (its pane closed).
 pub fn forget(block_id: &str) {
     BY_BLOCK.lock().remove(block_id);
@@ -431,6 +441,22 @@ mod tests {
     fn call(id: &str, tokens: u64) -> Value {
         json!({"type": "assistant", "message": {"id": id, "model": "claude-opus-5-5",
                "usage": {"input_tokens": 2, "cache_creation_input_tokens": 1000, "cache_read_input_tokens": tokens - 1002}}})
+    }
+
+    #[test]
+    fn a_process_started_on_another_model_drops_the_model_a_reply_before_it_named() {
+        let b = block();
+        observe_claude_frame(&b, &call("m1", 100_000));
+        assert_eq!(get(&b).unwrap().model.as_deref(), Some("claude-opus-5-5"));
+        drop_model_other_than(&b, "opus");
+        assert_eq!(get(&b).unwrap().model.as_deref(), Some("claude-opus-5-5"), "the same model by its alias: kept");
+        drop_model_other_than(&b, "sonnet");
+        let r = get(&b).unwrap();
+        assert_eq!((r.model, r.tokens), (None, Some(100_000)), "another model: its name goes, the conversation's size stays");
+        observe_claude_frame(&b, &call("m2", 110_000));
+        assert_eq!(get(&b).unwrap().model.as_deref(), Some("claude-opus-5-5"), "the next reply names its own");
+        drop_model_other_than("no-such-block", "sonnet");
+        forget(&b);
     }
 
     #[test]

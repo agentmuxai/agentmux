@@ -549,6 +549,7 @@ describe("AgentRuntimeDropup — says what the CLI resolved the model to", () =>
         render(() => (
             <AgentRuntimeDropup blockId="block-1" blockAtom={() => undefined} providerId="claude" lastReplyModel={lastReplyModel} />
         ));
+    const trigger = () => screen.getByRole("button", { name: /Runtime settings/i });
     const notes = () => Array.from(document.querySelectorAll(".agent-runtime-dropup-note")).map((n) => n.textContent ?? "");
 
     it("shows nothing before there has been a reply", async () => {
@@ -560,7 +561,7 @@ describe("AgentRuntimeDropup — says what the CLI resolved the model to", () =>
 
     it("shows the resolved id without a warning when it matches the selection", async () => {
         renderWith("claude-sonnet-5-5");
-        setReport(AGREES);
+        setReport({ ...AGREES, observedModel: "claude-sonnet-5-5" });
         await openPanel();
         const n = notes().find((t) => t.includes("Last reply"));
         expect(n).toBe("Last reply used claude-sonnet-5-5");
@@ -568,20 +569,56 @@ describe("AgentRuntimeDropup — says what the CLI resolved the model to", () =>
 
     it("warns when the reply came from another family although the process was spawned with the selection", async () => {
         renderWith("claude-opus-5-5");
-        setReport(AGREES);
+        setReport({ ...AGREES, observedModel: "claude-opus-5-5" });
         await openPanel();
         const n = notes().find((t) => t.includes("Last reply"))!;
         expect(n).toContain("⚠");
         expect(n).toContain("claude-opus-5-5");
     });
 
-    it("uses what the CLI itself reported, which is current, over the last reply", async () => {
-        renderWith("claude-opus-5-5"); // an old reply from before a model change
+    it("uses what the CLI itself reported when there is no current reply (none yet, or the model was switched since)", async () => {
+        renderWith(null);
         setReport({ ...AGREES, effectiveModel: "claude-sonnet-5-5", effectiveEffort: "high" });
         await openPanel();
         const n = notes().find((t) => t.includes("Running"))!;
         expect(n).toBe("Running claude-sonnet-5-5 · effort high");
         expect(notes().some((t) => t.includes("Last reply"))).toBe(false);
+    });
+
+    it("believes the reply over the CLI's report: a reply from another model than the one it reports is what answered", async () => {
+        renderWith("claude-fable-5-2");
+        setReport({ ...AGREES, effectiveModel: "claude-sonnet-5-5", observedModel: "claude-fable-5-2" });
+        await openPanel();
+        const n = notes().find((t) => t.includes("Last reply"))!;
+        expect(n).toContain("⚠");
+        expect(n).toContain("claude-fable-5-2");
+        expect(n).toContain("the CLI reports claude-sonnet-5-5");
+    });
+
+    it("the trigger shows the model the last reply came from, and what was asked, when they differ", () => {
+        renderWith("claude-fable-5-2");
+        setReport({ ...AGREES, observedModel: "claude-fable-5-2" });
+        expect(trigger().textContent).toContain("Fable 5.2 (asked");
+        expect(trigger().textContent).toContain("⚠");
+        expect(trigger().getAttribute("title")).toContain("claude-fable-5-2");
+    });
+
+    it("the trigger does not hold a reply from before a switch against the new selection (srv confirms none yet)", async () => {
+        renderWith("claude-fable-5-2");
+        setReport(AGREES);
+        expect(trigger().textContent).not.toContain("asked");
+        expect(trigger().textContent).not.toContain("⚠");
+        await openPanel();
+        expect(notes().some((t) => t.includes("Last reply"))).toBe(false);
+    });
+
+    it("the trigger shows the selection when the reply agrees, and before a reply", () => {
+        const { unmount } = renderWith("claude-sonnet-5-5");
+        setReport({ ...AGREES, observedModel: "claude-sonnet-5-5" });
+        expect(trigger().textContent).not.toContain("asked");
+        unmount();
+        renderWith(null);
+        expect(trigger().textContent).not.toContain("asked");
     });
 
     it("warns when the CLI reports a different model than the one selected", async () => {
@@ -596,7 +633,7 @@ describe("AgentRuntimeDropup — says what the CLI resolved the model to", () =>
 
     it("does not warn while the process itself is not what is selected (the drift banner says that)", async () => {
         renderWith("claude-opus-5-5");
-        setReport({ ...AGREES, model: undefined, effort: undefined });
+        setReport({ ...AGREES, model: undefined, effort: undefined, observedModel: "claude-opus-5-5" });
         await openPanel();
         const n = notes().find((t) => t.includes("Last reply"))!;
         expect(n).not.toContain("⚠");
