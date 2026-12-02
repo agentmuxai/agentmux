@@ -11,10 +11,11 @@
  */
 
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const FRONTEND = new URL("..", import.meta.url).pathname;
+const FRONTEND = fileURLToPath(new URL("..", import.meta.url));
 
 function styleFiles(dir: string, out: string[] = []): string[] {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -34,7 +35,7 @@ describe("style rules", () => {
         for (const file of styleFiles(FRONTEND)) {
             const lines = withoutComments(readFileSync(file, "utf8")).split("\n");
             lines.forEach((line, i) => {
-                if (/\[\s*class\s*([~|^$*]?=[^\]]*)?\]/.test(line)) found.push(`${file.slice(FRONTEND.length)}:${i + 1}: ${line.trim()}`);
+                if (/\[\s*class\s*([~|^$*]?=[^\]]*)?\]/.test(line)) found.push(`${relative(FRONTEND, file)}:${i + 1}: ${line.trim()}`);
             });
         }
         expect(found).toEqual([]);
