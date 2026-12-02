@@ -12,7 +12,7 @@
 use serde::Serialize;
 
 use crate::backend::agent_runtime::AgentRuntimeEvent;
-use crate::backend::model_label::label_of;
+use crate::backend::model_label::{label_of, same_model};
 
 /// Where a model answer came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -94,13 +94,6 @@ pub struct Inputs<'a> {
     pub definition_model: Option<&'a str>,
     /// A process is alive in it.
     pub running: bool,
-}
-
-/// Two names for one model: equal, or one is the other's alias (`sonnet` and `claude-sonnet-5-5`).
-pub fn same_model(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches("[1m]").to_ascii_lowercase();
-    let (a, b) = (norm(a), norm(b));
-    !a.is_empty() && !b.is_empty() && (a == b || a.contains(&b) || b.contains(&a))
 }
 
 /// The model and effort of an agent, and where they came from.
