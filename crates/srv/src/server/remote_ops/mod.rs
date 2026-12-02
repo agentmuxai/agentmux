@@ -21,6 +21,7 @@ mod google_ops;
 pub(crate) mod identity_ops;
 mod live_facts_ops;
 pub(crate) mod memory;
+pub(crate) mod move_audit;
 pub(crate) mod move_consent;
 mod move_capacity;
 mod move_harness;

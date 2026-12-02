@@ -130,7 +130,17 @@ fn clash(state: &AppState, summary: &OfferSummary, source_install: &str) -> Opti
     elsewhere.then(|| format!("another computer on the network already hosts an agent named {}", summary.agent_name))
 }
 
+/// An offer that is refused is a row too: who sent it and why it was not taken (a refusal before the offer verifies has no move to name).
 pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
+    let answer = receive(state, caller, params).await;
+    if let Err(refusal) = &answer {
+        let id = uuid::Uuid::new_v4().to_string();
+        super::move_audit::row(state, "refused", &caller.actor(), "(an agent on its way)", &id, Some(&refusal.message), &format!("an offer from {}", caller.machine));
+    }
+    answer
+}
+
+async fn receive(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let req: OfferReq = parse("agent.move.offer", params)?;
     let who = counterpart(caller)?;
     let staging = staging(state)?;
@@ -185,6 +195,7 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
         }
     }
     let st = staging.status(&summary.move_id, &who).map_err(refuse)?;
+    super::move_audit::row(state, "received", &who.requester, &summary.agent_name, &summary.move_id, None, &format!("from {}: {}, asked by {} ({}), waits for the person here", caller.machine, super::move_audit::size_text(summary.total_bytes), summary.requester, summary.asker_kind));
     Ok(json!({ "move_id": summary.move_id, "status": "pending", "move": status_json(&st) }))
 }
 
@@ -224,6 +235,7 @@ pub(super) async fn abort(state: &AppState, caller: &RemoteCaller, params: Value
     let req: MoveReq = parse("agent.move.abort", params)?;
     let who = counterpart(caller)?;
     staging(state)?.abort(&req.move_id, &who).map_err(refuse)?;
+    super::move_audit::row(state, "aborted", &caller.actor(), "(an agent on its way)", &req.move_id, None, &format!("the move was ended by {}", caller.machine));
     Ok(json!({ "move_id": req.move_id, "aborted": true }))
 }
 
@@ -347,6 +359,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         Ok(placed) => {
             staging.mark_committed(&req.move_id, who).map_err(refuse)?;
             tracing::info!(uid = %placed.uid, "agent move: registered here");
+            super::move_audit::row(state, "registered", &who.requester, &placed.name, &req.move_id, None, &format!("from {}: {}, manifest {}", summary.source_install, super::move_audit::size_text(summary.total_bytes), super::move_audit::short(&summary.manifest_hash)));
             // A route whose key is not in this computer's Vault: the person gets the request for it, never a value from the source.
             if let Some(key) = &placed.needs_key {
                 super::move_key_request::ask(&state.broker, &placed.uid, &placed.name, key);
