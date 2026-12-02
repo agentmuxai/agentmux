@@ -7,7 +7,8 @@
 //! The kind decides the HTTP status. The words are for the agent or person who reads them and
 //! decide nothing: a refusal may keep its `FORBIDDEN:` prefix because callers know it, not because
 //! anything reads it. Code that knows why it fails says so ([`ApiError::refused`],
-//! [`ApiError::not_found`], [`ApiError::bad_request`], [`ApiError::internal`]).
+//! [`ApiError::not_found`], [`ApiError::bad_request`], [`ApiError::conflict`],
+//! [`ApiError::internal`]).
 //!
 //! Most of the service layer still returns a plain `String`. Such an error becomes an `ApiError`
 //! through `From<String>`, which reads the kind from the text as the routes always did
@@ -28,6 +29,8 @@ pub(crate) enum ErrorKind {
     NotFound,
     /// The request cannot be served as it was written: 400.
     BadRequest,
+    /// The request is right, and cannot be served as things stand now: 409.
+    Conflict,
     /// The service failed: 500.
     Internal,
 }
@@ -38,6 +41,7 @@ impl ErrorKind {
             ErrorKind::Refused => StatusCode::FORBIDDEN,
             ErrorKind::NotFound => StatusCode::NOT_FOUND,
             ErrorKind::BadRequest => StatusCode::BAD_REQUEST,
+            ErrorKind::Conflict => StatusCode::CONFLICT,
             ErrorKind::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -81,6 +85,12 @@ impl ApiError {
     /// The request cannot be served as it was written.
     pub(crate) fn bad_request(message: impl Into<String>) -> Self {
         ApiError { kind: ErrorKind::BadRequest, message: message.into() }
+    }
+
+    /// Nothing in the request is wrong, and it cannot be served as things stand now: the caller
+    /// can do nothing about it by writing the request differently.
+    pub(crate) fn conflict(message: impl Into<String>) -> Self {
+        ApiError { kind: ErrorKind::Conflict, message: message.into() }
     }
 
     /// The service failed. Also what a caller's mistake gets where it was answered as a fault
@@ -146,6 +156,7 @@ mod tests {
             (ApiError::refused("the entry was not found"), StatusCode::FORBIDDEN),
             (ApiError::not_found("FORBIDDEN: no"), StatusCode::NOT_FOUND),
             (ApiError::bad_request("database is locked"), StatusCode::BAD_REQUEST),
+            (ApiError::conflict("the entry was not found"), StatusCode::CONFLICT),
             (ApiError::internal("memory.diff: version 12 not found"), StatusCode::INTERNAL_SERVER_ERROR),
             (ApiError::not_found("calling agent uid-1 has no row").under("memory.list"), StatusCode::NOT_FOUND),
             (ApiError::from("database is locked".to_string()), StatusCode::INTERNAL_SERVER_ERROR),

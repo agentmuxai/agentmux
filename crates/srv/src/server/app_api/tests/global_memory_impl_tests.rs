@@ -71,7 +71,7 @@ async fn memory_write_for_a_registry_only_agent_without_a_spawn_is_refused() {
     assert_eq!(
         (status, err.as_str()),
         (
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            axum::http::StatusCode::CONFLICT,
             "memory.write: memory: agent regonly has no local row and no spawn on record, so its memory directory can't be verified for a write"
         )
     );
