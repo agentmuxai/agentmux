@@ -55,6 +55,54 @@ pub fn frac_rect_of(root: &LayoutNode, node_id: &str) -> Option<FracRect> {
     rects_of(root).into_iter().find(|(id, _)| id == node_id).map(|(_, rect)| rect)
 }
 
+/// One piece of the free space around a pane's rectangle: the subtree of the pane's own tab that fills it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Slot {
+    /// The id of the subtree (a pane, a stack, or a split of them) that fills this slot in the pane's own tab.
+    pub node_id: String,
+    pub rect: FracRect,
+}
+
+/// A pane's rectangle `rect` in its tab, and the `slots` the rest of that tab's area is cut into.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Frame {
+    pub rect: FracRect,
+    /// The sibling subtrees along the path from the root to the pane, outermost first and in their order in the tree. Each
+    /// is the one the pane's own tab draws in that slot (the origin assignment), so the tab draws what it drew before the
+    /// pane left. The slots and `rect` tile the whole area, with no gap and no overlap.
+    pub slots: Vec<Slot>,
+}
+
+/// The frame of node `node_id` in `root`'s tab (SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §3): its rectangle, and the free
+/// space around it cut into rectangles by the splits on the path from the root to it. In `[a | [b / c]]` the frame of `c`
+/// is the bottom right corner and two slots, `a`'s column and `b`'s cell; the frame of `a` is its column and one slot, the
+/// rest (a strip). A stack is one node, so it is framed whole. None when the tree does not hold the node, or the node is
+/// the root (a tab with nothing around it to frame).
+pub fn frame_for(root: &LayoutNode, node_id: &str) -> Option<Frame> {
+    fn path<'a>(node: &'a LayoutNode, id: &str, out: &mut Vec<&'a LayoutNode>) -> bool {
+        out.push(node);
+        if node.id == id || node.children.iter().any(|c| path(c, id, out)) {
+            return true;
+        }
+        out.pop();
+        false
+    }
+    let mut nodes = Vec::new();
+    if !path(root, node_id, &mut nodes) || nodes.len() < 2 {
+        return None;
+    }
+    let rects = rects_of(root);
+    let rect_of = |id: &str| rects.iter().find(|(r, _)| r == id).map(|(_, rect)| *rect);
+    let mut slots = Vec::new();
+    for pair in nodes.windows(2) {
+        let (parent, on_path) = (pair[0], pair[1]);
+        for sibling in parent.children.iter().filter(|c| c.id != on_path.id) {
+            slots.push(Slot { node_id: sibling.id.clone(), rect: rect_of(&sibling.id)? });
+        }
+    }
+    Some(Frame { rect: rect_of(node_id)?, slots })
+}
+
 /// The edge of the tab's area a pane at `rect` belongs to, and how thick a band across that edge it makes (a fraction
 /// of the area). A pane that runs the whole length of an edge (a full-height column, a full-width row) is on one of
 /// those edges, the nearer; any other pane on its nearest edge. On a tie: left, top, right, bottom.
@@ -148,6 +196,108 @@ mod tests {
         // A middle column: it touches the top and the bottom, and runs the left and right edges' length.
         let column = FracRect { left: 0.5, top: 0.0, width: 0.2, height: 1.0 };
         assert_eq!(edge_band_of(column).0, LayoutEdge::Right);
+    }
+
+    // ── Frames ──────────────────────────────────────────────────────────────────
+
+    fn slot_ids(frame: &Frame) -> Vec<&str> {
+        frame.slots.iter().map(|s| s.node_id.as_str()).collect()
+    }
+
+    fn area(r: FracRect) -> f64 {
+        r.width * r.height
+    }
+
+    fn overlap(a: FracRect, b: FracRect) -> f64 {
+        let w = (a.left + a.width).min(b.left + b.width) - a.left.max(b.left);
+        let h = (a.top + a.height).min(b.top + b.height) - a.top.max(b.top);
+        if w > 1e-9 && h > 1e-9 { w * h } else { 0.0 }
+    }
+
+    /// The frame and its slots tile the whole area: their areas add up to 1 and no two share any.
+    fn assert_tiles(frame: &Frame) {
+        let all: Vec<FracRect> = std::iter::once(frame.rect).chain(frame.slots.iter().map(|s| s.rect)).collect();
+        assert!(close(all.iter().map(|r| area(*r)).sum::<f64>(), 1.0), "{all:?}");
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                assert!(overlap(*a, *b) == 0.0, "{a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pane_that_runs_an_edge_has_one_slot_the_strip_beside_it() {
+        let frame = frame_for(&three(), "a").unwrap();
+        assert!(close(frame.rect.width, 1.0 / 3.0) && close(frame.rect.height, 1.0), "{:?}", frame.rect);
+        assert_eq!(slot_ids(&frame), ["right"]);
+        let strip = frame.slots[0].rect;
+        assert!(close(strip.left, 1.0 / 3.0) && close(strip.width, 2.0 / 3.0) && close(strip.height, 1.0), "{strip:?}");
+        assert_tiles(&frame);
+    }
+
+    #[test]
+    fn a_corner_pane_has_a_slot_for_each_split_on_its_path() {
+        // c is the bottom right corner: a's column and b's cell are what is left.
+        let frame = frame_for(&three(), "c").unwrap();
+        assert_eq!(slot_ids(&frame), ["a", "b"]);
+        let [a, b] = [frame.slots[0].rect, frame.slots[1].rect];
+        assert!(close(a.width, 1.0 / 3.0) && close(a.height, 1.0), "{a:?}");
+        assert!(close(b.left, 1.0 / 3.0) && close(b.top, 0.0) && close(b.width, 2.0 / 3.0) && close(b.height, 0.4), "{b:?}");
+        assert_tiles(&frame);
+    }
+
+    #[test]
+    fn a_middle_pane_has_a_slot_on_each_side_and_the_first_and_last_have_one_side() {
+        let row = branch("r", FlexDirection::Row, 10.0, vec![leaf("x", 5.0), leaf("m", 10.0), leaf("y", 5.0)]);
+        let middle = frame_for(&row, "m").unwrap();
+        assert_eq!(slot_ids(&middle), ["x", "y"]);
+        assert!(close(middle.rect.left, 0.25) && close(middle.rect.width, 0.5), "{:?}", middle.rect);
+        assert_tiles(&middle);
+        let first = frame_for(&row, "x").unwrap();
+        assert_eq!(slot_ids(&first), ["m", "y"]);
+        assert_tiles(&first);
+        let last = frame_for(&row, "y").unwrap();
+        assert_eq!(slot_ids(&last), ["x", "m"]);
+        assert_tiles(&last);
+    }
+
+    #[test]
+    fn a_stack_is_framed_whole_like_any_pane() {
+        let mut stack = leaf("s", 10.0);
+        stack.data = Some(LayoutNodeData { block_id: "b2".into(), block_stack: vec!["b1".into(), "b2".into()], active_block_id: "b2".into(), ..Default::default() });
+        let tree = branch("r", FlexDirection::Row, 10.0, vec![leaf("a", 10.0), stack]);
+        let frame = frame_for(&tree, "s").unwrap();
+        assert_eq!(slot_ids(&frame), ["a"]);
+        assert!(close(frame.rect.left, 0.5) && close(frame.rect.width, 0.5), "{:?}", frame.rect);
+        assert_tiles(&frame);
+    }
+
+    #[test]
+    fn a_slot_is_the_whole_subtree_beside_the_pane_not_its_panes() {
+        // Pinning a leaves one slot that holds the split [b / c] as one: the origin tab draws it as it drew it.
+        let frame = frame_for(&three(), "a").unwrap();
+        assert_eq!(frame.slots, vec![Slot { node_id: "right".into(), rect: frac_rect_of(&three(), "right").unwrap() }]);
+        // A split is framed like a pane: pinning [b / c] as a whole leaves a's column.
+        assert_eq!(frame_for(&three(), "right").map(|f| f.slots.len()), Some(1));
+    }
+
+    #[test]
+    fn every_pane_of_every_case_tile_has_a_frame_that_tiles_the_area() {
+        for (name, tree) in rects_cases() {
+            for (id, _) in rects_of(&tree) {
+                match frame_for(&tree, &id) {
+                    Some(frame) => assert_tiles(&frame),
+                    None => assert_eq!(id, tree.id, "{name}: only the root has no frame"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_frame_for_the_root_a_lone_pane_or_a_node_the_tree_does_not_hold() {
+        assert_eq!(frame_for(&three(), "root"), None);
+        assert_eq!(frame_for(&leaf("a", 10.0), "a"), None);
+        assert_eq!(frame_for(&three(), "gone"), None);
     }
 
     // ── Vectors shared with the frontend (`layoutRectsVectors.test.ts`) ──────────
