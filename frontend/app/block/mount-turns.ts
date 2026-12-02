@@ -16,7 +16,7 @@
  * new tab) and any pane added to a tab already shown mount as before.
  */
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { liftRevealGateForShells, noteShellsHandedToFrame, tabExemptFromTurns } from "@/app/store/tab-reveal";
+import { liftRevealGateForShells, noteShellsHandedToFrame, onTabForgotten, tabExemptFromTurns } from "@/app/store/tab-reveal";
 
 /** The longest the bodies of one tab wait for their turns: past it every body opens at once. */
 export const TURN_CAP_MS = 3000;
@@ -33,6 +33,9 @@ interface TabTurns {
 }
 
 const tabs = new Map<string, TabTurns>();
+
+// A tab the workspace forgets (closed, or its components destroyed) gives its next panes turns again.
+onTabForgotten((tabId) => void tabs.delete(tabId));
 
 /** Timing primitives, injectable for the tests. */
 export interface TurnDeps {

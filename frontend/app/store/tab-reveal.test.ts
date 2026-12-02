@@ -19,6 +19,7 @@ import {
     shellsHandedToFrameAt,
     holdRevealGate,
     liftRevealGateForShells,
+    onTabForgotten,
     tabExemptFromTurns,
     scheduleLeafRevealLift,
     scheduleRevealLift,
@@ -441,5 +442,12 @@ describe("forgetTabShown", () => {
         expect(shellsHandedToFrameAt("tab-z")).toBe(5);
         forgetTabShown("tab-z");
         expect(shellsHandedToFrameAt("tab-z")).toBeNull();
+    });
+
+    test("tells whoever asked to hear of a forgotten tab", () => {
+        const heard: string[] = [];
+        onTabForgotten((id) => heard.push(id));
+        forgetTabShown("tab-y");
+        expect(heard).toEqual(["tab-y"]);
     });
 });

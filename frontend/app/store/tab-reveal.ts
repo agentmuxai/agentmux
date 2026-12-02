@@ -85,6 +85,14 @@ export function tabWasShown(tabId: string): boolean {
 export function forgetTabShown(tabId: string): void {
     shownTabIds.delete(tabId);
     forgetShellsHandedToFrame(tabId);
+    for (const cb of forgottenListeners) cb(tabId);
+}
+
+const forgottenListeners = new Set<(tabId: string) => void>();
+
+/** Called with the id of every tab `forgetTabShown` drops, for state that lives elsewhere (block/mount-turns.ts). */
+export function onTabForgotten(cb: (tabId: string) => void): void {
+    forgottenListeners.add(cb);
 }
 
 /** Forget every tab: called when `window:keepinactivetabslaidout` changes,
