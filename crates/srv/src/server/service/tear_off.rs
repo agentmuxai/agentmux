@@ -80,6 +80,7 @@ pub(crate) async fn handle_tear_off_block(state: &AppState, call: &WebCallType) 
         Err(reason) => return WebReturnType::error(reason),
     };
     redock_origin::remember(state, &order, origin.as_ref()).await;
+    super::pin::mark_floating_window(state, &new_ws_oid).await;
 
     // Layout setup for the new tab — make the moved block its
     // single root node so the frontend renders it. Best-effort;
