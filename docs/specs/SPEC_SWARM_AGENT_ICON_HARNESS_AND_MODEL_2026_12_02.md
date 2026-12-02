@@ -1,6 +1,6 @@
 # Spec: the Swarm's agent icon shows the harness and the model, as the pane tabs do
 
-Status: approved, built in task #49058 (spec #49057). Owner: Agent1.
+**Status:** implemented - built by task #49058 (spec task #49057). Owner: Agent1.
 Written 2026-12-02.
 
 ## 1. The requirement
