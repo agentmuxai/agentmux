@@ -1,6 +1,8 @@
 # Report: srv memory under heavy use, and a plan to keep it under 400 MB
 
-Date: 2026-12-01, measurement added 2026-12-02. Status: **half A (code read) and half B (one measurement) complete.** The measurement gave process figures only, with no heap breakdown: it sizes the fixed part of srv and leaves one question open, which step 0 of the plan answers (sections 7 and 8). No code is changed by this report.
+**Status:** analysis. The code read and one measurement are complete; step 0 of the plan (srv reporting its own memory) ships with this report, and the later steps are not built.
+
+Date: 2026-12-01, measurement added 2026-12-02. The measurement gave process figures only, with no heap breakdown: it sizes the fixed part of srv and leaves one question open, which step 0 of the plan answers (sections 7 and 8).
 
 ## 1. The question
 
