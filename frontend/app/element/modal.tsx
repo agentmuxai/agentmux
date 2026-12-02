@@ -470,7 +470,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             data-placement={props.placement ?? "center"}
                             data-backdrop={props.backdrop === "none" ? "none" : undefined}
                             data-operator-only={props.operatorOnly || forcedOperatorOnly ? "" : undefined}
-                            {...(props.keepMounted && !mounted() ? { "data-closed": "", inert: true } : {})}
+                            data-closed={props.keepMounted && !mounted() ? "" : undefined} inert={props.keepMounted && !mounted()}
                             role="dialog"
                             aria-modal="true"
                             aria-label={props.ariaLabelledBy ? undefined : props.ariaLabel}
