@@ -28,11 +28,12 @@ export async function createBlockSplitHorizontally(
     position: "before" | "after"
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
+    // Before the block exists: a target that is not a pane of the showing tab (a pane of the pin band) must not leave a block behind.
+    const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
+    if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const rtOpts: RuntimeOpts = { termsize: { rows: 25, cols: 80 } };
     const newBlockId = await ObjectService.CreateBlock(blockDef, rtOpts);
     recordBlockOpened(blockDef);
-    const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
-    if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const splitAction: LayoutTreeSplitHorizontalAction = {
         type: LayoutTreeActionType.SplitHorizontal,
         targetNodeId,
@@ -50,11 +51,12 @@ export async function createBlockSplitVertically(
     position: "before" | "after"
 ): Promise<string> {
     const layoutModel = getLayoutModelForStaticTab();
+    // Before the block exists: a target that is not a pane of the showing tab (a pane of the pin band) must not leave a block behind.
+    const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
+    if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const rtOpts: RuntimeOpts = { termsize: { rows: 25, cols: 80 } };
     const newBlockId = await ObjectService.CreateBlock(blockDef, rtOpts);
     recordBlockOpened(blockDef);
-    const targetNodeId = layoutModel.getNodeByBlockId(targetBlockId)?.id;
-    if (targetNodeId == null) throw new Error(`targetNodeId not found for blockId: ${targetBlockId}`);
     const splitAction: LayoutTreeSplitVerticalAction = {
         type: LayoutTreeActionType.SplitVertical,
         targetNodeId,
