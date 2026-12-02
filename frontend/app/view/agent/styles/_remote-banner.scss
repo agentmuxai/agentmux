@@ -1,0 +1,70 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+@use "../../../mixins.scss" as mixins;
+
+// "Remote · <host>" (RemotePaneBanner.tsx): the band across the top of a pane that shows an agent on another
+// computer. A red of its own (--remote-banner-bg / --remote-banner-fg, themes/remote-banner.test.ts), so it is never
+// taken for a local pane. It follows the chrome zoom like the pane's other controls, wraps to a second line before it
+// clips, and cuts the middle of a long host name, never the word "Remote".
+.agent-view {
+    .agent-remote-banner {
+        // In `.agent-view`, like the strip under it: the chrome's zoom applies as it is.
+        zoom: var(--zoomfactor);
+        flex: 0 0 auto;
+        padding: var(--space-1) var(--space-2);
+        font-size: var(--text-sm);
+        font-weight: 600;
+        background: var(--remote-banner-bg);
+        color: var(--remote-banner-fg);
+        border-bottom: 2px solid var(--remote-banner-fg);
+    }
+
+    // The words a screen reader gets; the visible line below is hidden from it so it is not read twice.
+    .agent-remote-banner-sr {
+        @include mixins.sr-only;
+    }
+
+    .agent-remote-banner-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0 var(--space-2);
+        min-width: 0;
+    }
+
+    .agent-remote-banner-glyph {
+        flex: 0 0 auto;
+    }
+
+    // "Remote · " stays whole; the host name is what gives way (the title is one inline run, so the whole line wraps).
+    .agent-remote-banner-title {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .agent-remote-banner-state {
+        font-weight: normal;
+    }
+
+    // The feed is not live: the state word says so in words, and the band keeps the glyph and the border, so it is not
+    // colour that tells it.
+    .agent-remote-banner--down .agent-remote-banner-state {
+        font-style: italic;
+    }
+
+    .agent-remote-banner-message {
+        font-weight: normal;
+        overflow-wrap: anywhere;
+    }
+
+    // High contrast and forced colours: the system's warning and text colours, and a 3px border (never colour alone).
+    @media (forced-colors: active) {
+        .agent-remote-banner {
+            background: Canvas;
+            color: CanvasText;
+            border: 3px solid Mark;
+            forced-color-adjust: none;
+        }
+    }
+}
