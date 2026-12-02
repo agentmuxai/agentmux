@@ -511,13 +511,25 @@ describe("HistoryAgents", () => {
     });
 
     describe("staying current", () => {
+        // These tests say what has NOT been read yet at an exact time, so their clock moves only when the test
+        // moves it. The clock of the tests above also follows real time (`waitFor` needs that), and there a
+        // slow moment between the mount and an "advance 29,999 ms" put the clock past the 30 s being checked.
+        beforeEach(() => {
+            vi.useFakeTimers();
+            vi.setSystemTime(NOW);
+        });
+
+        /** Let what is already due finish (a read's answer, an effect) without moving the clock. */
+        const settle = () => vi.advanceTimersByTimeAsync(0);
+
         it("loads nothing while hidden, follows once shown, and stops when hidden again", async () => {
             const [visible, setVisible] = createSignal(false);
             render(() => <HistoryAgents paneBlockId="pane-1" visible={visible()} />);
             await vi.advanceTimersByTimeAsync(1000);
             expect(HistoryAgentsCommand).not.toHaveBeenCalled();
             setVisible(true);
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1));
+            await settle();
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1);
             setVisible(false);
             fireMux("history:sessions:changed");
             await vi.advanceTimersByTimeAsync(40_000);
@@ -526,28 +538,30 @@ describe("HistoryAgents", () => {
 
         it("reads again 500 ms after a session or an agent changes, not before", async () => {
             mountAgents();
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1));
+            await settle();
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1);
             fireMux("history:sessions:changed");
             await vi.advanceTimersByTimeAsync(499);
             expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1);
             await vi.advanceTimersByTimeAsync(1);
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(2));
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(2);
             fireMux("agents:changed");
             await vi.advanceTimersByTimeAsync(499);
             expect(HistoryAgentsCommand).toHaveBeenCalledTimes(2);
             await vi.advanceTimersByTimeAsync(1);
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(3));
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(3);
         });
 
         it("reads again every 30 seconds as a safety net, for a write srv did not announce", async () => {
             mountAgents();
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1));
+            await settle();
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1);
             await vi.advanceTimersByTimeAsync(29_999);
             expect(HistoryAgentsCommand).toHaveBeenCalledTimes(1);
             await vi.advanceTimersByTimeAsync(1);
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(2));
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(2);
             await vi.advanceTimersByTimeAsync(30_000);
-            await waitFor(() => expect(HistoryAgentsCommand).toHaveBeenCalledTimes(3));
+            expect(HistoryAgentsCommand).toHaveBeenCalledTimes(3);
         });
     });
 });
