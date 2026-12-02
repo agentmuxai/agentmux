@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::caller::Caller;
 use super::AppState;
-use crate::backend::obj::{Tab, Workspace};
+use crate::backend::obj::{Block, LayoutState, Tab, Workspace};
 use crate::backend::storage::store::Store;
 
 /// The most writes (`set`, `reset`) one agent makes in a minute.
@@ -108,14 +108,33 @@ fn fit_request(body: &Value) -> Result<Option<Vec<String>>, Response> {
     panes_asked(body)
 }
 
+/// Every tab of the pane that holds `block_id` (a stack), `block_id` first; just `block_id` when its layout does not say.
+fn stack_of(store: &Store, block_id: &str) -> Vec<String> {
+    let members = store
+        .get::<Block>(block_id)
+        .ok()
+        .flatten()
+        .and_then(|b| b.parentoref.strip_prefix("tab:").map(str::to_string))
+        .and_then(|tab| store.get::<Tab>(&tab).ok().flatten())
+        .and_then(|tab| store.get::<LayoutState>(&tab.layoutstate).ok().flatten())
+        .and_then(|l| l.rootnode)
+        .and_then(|root| crate::backend::layout::find_leaf_containing_block(&root, block_id).and_then(|leaf| leaf.data.as_ref().map(crate::backend::layout::leaf_members)))
+        .unwrap_or_default();
+    let mut all = vec![block_id.to_string()];
+    all.extend(members.into_iter().filter(|m| m != block_id));
+    all
+}
+
 /// The panes on screen with tab `own_tab`: its own, and the window's pinned pane when that is a pane of another tab
-/// (it is drawn over this one). Returns the tab's id too.
+/// (it is drawn over this one), with every tab of its stack. Returns the tab's id too.
 fn tab_panes(store: &Store, own_tab: &str) -> (String, Vec<String>) {
     let mut panes = store.get::<Tab>(own_tab).ok().flatten().map(|t| t.blockids).unwrap_or_default();
     let ws = store.get_all::<Workspace>().ok().and_then(|all| all.into_iter().find(|w| w.tabids.iter().chain(w.pinnedtabids.iter()).any(|t| t == own_tab)));
     for pin in ws.map(|w| w.pins).unwrap_or_default() {
-        if !panes.contains(&pin.block_id) {
-            panes.push(pin.block_id);
+        for member in stack_of(store, &pin.block_id) {
+            if !panes.contains(&member) {
+                panes.push(member);
+            }
         }
     }
     (own_tab.to_string(), panes)
@@ -339,6 +358,35 @@ mod tests {
         let store = store_with_pin();
         assert_eq!(tab_panes(&store, "t1"), ("t1".to_string(), vec!["a".to_string(), "p".to_string()]), "its own tab lists it once");
         assert_eq!(tab_panes(&store, "t2").1, vec!["b".to_string(), "p".to_string()], "another tab has it drawn over its panes");
+    }
+
+    #[test]
+    fn the_pinned_pane_brings_every_tab_of_its_stack() {
+        let store = store_with_pin();
+        for id in ["p", "q"] {
+            let mut b = Block { oid: id.into(), parentoref: "tab:t1".into(), ..Default::default() };
+            store.insert(&mut b).unwrap();
+        }
+        let leaf = |id: &str, stack: &[&str]| agentmux_common::LayoutNode {
+            id: id.into(),
+            size: 10.0,
+            data: Some(agentmux_common::LayoutNodeData {
+                block_id: stack[0].into(),
+                active_block_id: stack[0].into(),
+                block_stack: stack.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let root = agentmux_common::LayoutNode { id: "root".into(), size: 10.0, children: vec![leaf("n1", &["a"]), leaf("n2", &["p", "q"])], ..Default::default() };
+        let mut layout = LayoutState { oid: "l1".into(), rootnode: Some(root), ..Default::default() };
+        store.insert(&mut layout).unwrap();
+        let mut t = store.get::<Tab>("t1").unwrap().unwrap();
+        t.layoutstate = "l1".into();
+        t.blockids = vec!["a".into(), "p".into(), "q".into()];
+        store.update(&mut t).unwrap();
+        assert_eq!(tab_panes(&store, "t2").1, vec!["b".to_string(), "p".to_string(), "q".to_string()], "the other tab of the stack is drawn too");
+        assert_eq!(tab_panes(&store, "t1").1, vec!["a".to_string(), "p".to_string(), "q".to_string()], "and listed once in its own tab");
     }
 
     #[test]
