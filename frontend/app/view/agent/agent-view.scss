@@ -573,3 +573,30 @@
     flex: 1 1 auto;
     min-height: 0;
 }
+
+// The pane of an agent that moved to another computer: where it went, and the way back (agent-moved-pane.tsx).
+.agent-moved-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-3);
+    gap: var(--space-1);
+
+    .agent-moved-pane-title {
+        font-size: var(--text-md);
+        font-weight: 600;
+        color: var(--main-text-color);
+    }
+
+    .agent-moved-pane-when {
+        font-size: var(--text-xs);
+        color: var(--secondary-text-color);
+    }
+
+    .agent-move-panel {
+        height: auto;
+        flex: 0 0 auto;
+    }
+}

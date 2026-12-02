@@ -40,13 +40,17 @@ export interface AgentRuntimeStore {
     dispose: () => void;
 }
 
+const sameHandover = (a: AgentRuntime["handover"], b: AgentRuntime["handover"]): boolean =>
+    a === b || (!!a && !!b && a.state === b.state && a.to === b.to && a.at_ms === b.at_ms);
+
 /** A row says the same as another: every field of a row is a plain value. */
 export function sameRow(a: AgentRuntime | undefined, b: AgentRuntime | undefined): boolean {
     if (a === b) return true;
     if (!a || !b) return false;
     const ka = Object.keys(a) as (keyof AgentRuntime)[];
     if (ka.length !== Object.keys(b).length) return false;
-    return ka.every((k) => Object.is(a[k], b[k]));
+    // The hand-over mark is a small object: it is the same when it says the same.
+    return ka.every((k) => (k === "handover" ? sameHandover(a.handover, b.handover) : Object.is(a[k], b[k])));
 }
 
 const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id, i) => id === b[i]);

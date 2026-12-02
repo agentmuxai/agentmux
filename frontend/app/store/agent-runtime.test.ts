@@ -206,6 +206,25 @@ describe("what an event wakes", () => {
         });
     });
 
+    it("wakes a pane when its agent is marked as moved, and not again for an event that says the same mark", async () => {
+        await createRoot(async (dispose) => {
+            const { f, store } = await start(dispose);
+            const seen: (string | undefined)[] = [];
+            createEffect(() => seen.push(store.rowOfBlock("blk4")?.handover?.to));
+            await Promise.resolve();
+            const moved = () => row("a4", "stopped", { block_id: "blk4", handover: { state: "moved", to: "charlie", at_ms: 5 } });
+            f.handlers.get("a4")!(moved());
+            await Promise.resolve();
+            f.handlers.get("a4")!(moved());
+            await Promise.resolve();
+            expect(seen).toEqual([undefined, "charlie"]);
+            f.handlers.get("a4")!(row("a4", "stopped", { block_id: "blk4" }));
+            await Promise.resolve();
+            expect(seen).toEqual([undefined, "charlie", undefined]);
+            dispose();
+        });
+    });
+
     it("wakes the readers of the list once per event, and a pane's reader only for its own agent", async () => {
         await createRoot(async (dispose) => {
             const { f, store } = await start(dispose);
