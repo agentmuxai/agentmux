@@ -21,6 +21,7 @@ use crate::server::AppState;
 
 use super::accounts::pick;
 use super::key_account::{can_take_a_key, is_key, is_link_of, serves};
+use super::switch_error::{SwitchError, SwitchRefusal};
 use super::moves::{busy, can_receive, relink, restart, signed_in};
 use super::{agent_name, canonical, tab_blocks};
 
@@ -239,7 +240,7 @@ pub(super) fn switch_all_limited(state: &AppState, caller: &str, req: &AgentAcco
         let one = AgentAccountSwitchReq { agent_id: Some(agent_id.clone()), account: req.account.clone(), when: req.when };
         let (result, error) = match switch(state, caller, &one) {
             Ok(r) => (Some(r), None),
-            Err(e) => (None, Some(e)),
+            Err(e) => (None, Some(e.to_string())),
         };
         agents.push(AccountSwitchAllEntry { agent_id, agent_name, result, error });
     }
@@ -248,7 +249,7 @@ pub(super) fn switch_all_limited(state: &AppState, caller: &str, req: &AgentAcco
 
 /// The agent a person or agent named: by id or slug, else by the display name the panes show
 /// ("Camper-2") when exactly one agent has it.
-fn resolve_named(store: &crate::backend::storage::store::Store, named: &str) -> Result<String, String> {
+fn resolve_named(store: &crate::backend::storage::store::Store, named: &str) -> Result<String, SwitchError> {
     let err = match resolve_agent_id(store, named) {
         Ok(id) => return Ok(id),
         Err(e) => e,
@@ -257,8 +258,10 @@ fn resolve_named(store: &crate::backend::storage::store::Store, named: &str) -> 
     let mut by_name = defs.iter().filter(|d| d.name.trim().eq_ignore_ascii_case(named));
     match (by_name.next(), by_name.next()) {
         (Some(d), None) => Ok(d.id.clone()),
-        (Some(_), Some(_)) => Err(format!("more than one agent is named '{named}'; use its agent_id")),
-        _ => Err(err),
+        (Some(_), Some(_)) => Err(SwitchError::new(SwitchRefusal::UnknownAgent, format!("more than one agent is named '{named}'; use its agent_id"))),
+        // The resolver's store failure is AgentMux failing, not a name nobody has.
+        _ if err.starts_with("resolve_agent_id: store:") => Err(SwitchError::from(err)),
+        _ => Err(SwitchError::new(SwitchRefusal::UnknownAgent, err)),
     }
 }
 
@@ -271,13 +274,13 @@ fn actor_named(caller: &str) -> String {
 
 /// `agent.account.switch`. `caller` is the connection's agent slug, empty for the window.
 /// BLOCKING (store reads, link writes, restarts).
-pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq) -> Result<AgentAccountSwitchResult, String> {
+pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq) -> Result<AgentAccountSwitchResult, SwitchError> {
     let named = req.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()).unwrap_or(caller);
     if named.is_empty() {
-        return Err("agent.account.switch: say which agent".to_string());
+        return Err(SwitchError::new(SwitchRefusal::NoAgentNamed, "agent.account.switch: say which agent"));
     }
-    let def_id = resolve_named(&state.mstore, named).map_err(|e| format!("agent.account.switch: {e}"))?;
-    let provider = agent_provider(state, &def_id).ok_or("agent.account.switch: no such agent")?;
+    let def_id = resolve_named(&state.mstore, named).map_err(|e| e.under("agent.account.switch"))?;
+    let provider = agent_provider(state, &def_id).ok_or_else(|| SwitchError::new(SwitchRefusal::UnknownAgent, "agent.account.switch: no such agent"))?;
     let accounts: Vec<IdentityAccount> = super::fresh::identity_list(state)
         .map_err(|e| format!("agent.account.switch: accounts: {e}"))?
         .into_iter()
@@ -292,9 +295,9 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         .filter(|l| is_link_of(&provider, &l.provider))
         .map(|l| l.account_id)
         .collect();
-    let to = pick(state, &accounts, req.account.trim(), &on, &provider)?;
+    let to = pick(state, &accounts, req.account.trim(), &on, &provider).map_err(|e| SwitchError::new(SwitchRefusal::NoSuchAccount, e))?;
     if is_key(to) {
-        can_take_a_key(state, &def_id)?;
+        can_take_a_key(state, &def_id).map_err(|e| SwitchError::new(SwitchRefusal::CantRun, e))?;
     }
     if !(signed_in(&to.status) || (is_key(to) && can_receive(&to.status))) {
         let why = match to.status.as_str() {
@@ -302,7 +305,7 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
             "expired" => "its access token has lapsed and AgentMux cannot tell that it will renew; sign in to it again",
             _ => "it is not signed in; sign in to it first",
         };
-        return Err(format!("ACCOUNT_CANT_RUN: {}: {why}", account_label_in(to, &accounts)));
+        return Err(SwitchError::new(SwitchRefusal::CantRun, format!("ACCOUNT_CANT_RUN: {}: {why}", account_label_in(to, &accounts))));
     }
     let actor = actor_named(caller);
     switch_to(state, &actor, &def_id, to, &provider, &accounts, req.when)
@@ -311,9 +314,9 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
 /// Move the agent `def_id` to `to` (a signed-in account of `provider`; `accounts` are all of the
 /// provider's, for the labels): at once, or queued while a pane of it is in a turn. Also the door
 /// for the account strip's move of a whole episode (`moves::move_agents`).
-pub(super) fn switch_to(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount], when: AccountSwitchWhen) -> Result<AgentAccountSwitchResult, String> {
+pub(super) fn switch_to(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount], when: AccountSwitchWhen) -> Result<AgentAccountSwitchResult, SwitchError> {
     if is_key(to) && provider != "claude" {
-        return Err("agent.account.switch: an API key is chosen from a Claude agent's own account menu".to_string());
+        return Err(SwitchError::new(SwitchRefusal::CantRun, "agent.account.switch: an API key is chosen from a Claude agent's own account menu"));
     }
     let blocks = open_panes(state, def_id);
     // Every link stored for the provider, an alias row (`claude-code`) included. Only when all of

@@ -51,7 +51,7 @@ pub(super) async fn switch(state: &AppState, caller: &RemoteCaller, params: Valu
         return serde_json::to_value(all).map_err(|e| failed(e.to_string()));
     }
     let req = AgentAccountSwitchReq { agent_id: Some(agent.to_string()), account: p.account, when: p.when };
-    let done = episodes::switch_account(state.clone(), actor.clone(), req).await.map_err(failed)?;
+    let done = episodes::switch_account(state.clone(), actor.clone(), req).await.map_err(|e| failed(e.to_string()))?;
     tracing::info!(actor = %actor, agent = %agent, status = ?done.status, "remote identity.switch: switched an agent's account");
     Ok(json!(done))
 }

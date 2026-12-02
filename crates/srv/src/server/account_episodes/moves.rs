@@ -203,6 +203,7 @@ pub(super) fn move_agents(state: &AppState, req: &IdentityAccountMoveAgentsReq) 
                 result.moved.extend(panes);
             }
             Err(error) => {
+                let error = error.to_string();
                 result.failed.extend(agents.into_iter().map(|a| AccountMoveFailure { block_id: a.block_id, agent_name: a.agent_name, error: error.clone() }))
             }
         }

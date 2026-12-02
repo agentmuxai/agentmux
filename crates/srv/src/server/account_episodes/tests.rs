@@ -987,13 +987,13 @@ async fn a_switch_names_the_account_by_id_or_numbered_label_and_refuses_what_can
     let r = switch::switch(&state, "", &switch_req("ag", "me@example.com", AfterTurn)).unwrap();
     assert_eq!((r.account_id.as_str(), r.status), ("one", switch::AccountSwitchStatus::Unchanged));
     agent_def(&state, "elsewhere");
-    let e = switch::switch(&state, "", &switch_req("elsewhere", "me@example.com", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("elsewhere", "me@example.com", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("AMBIGUOUS_ACCOUNT") && e.contains("me@example.com \u{b7}2"), "two with quota share the email: {e}");
-    let e = switch::switch(&state, "", &switch_req("ag", "out", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "out", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("ACCOUNT_CANT_RUN"), "{e}");
-    let e = switch::switch(&state, "", &switch_req("ag", "gh", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "gh", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("UNKNOWN_ACCOUNT"), "another provider's account isn't offered: {e}");
-    let e = switch::switch(&state, "", &switch::AgentAccountSwitchReq { agent_id: None, account: "two".into(), when: AfterTurn }).unwrap_err();
+    let e = switch::switch(&state, "", &switch::AgentAccountSwitchReq { agent_id: None, account: "two".into(), when: AfterTurn }).unwrap_err().to_string();
     assert!(e.contains("say which agent"), "{e}");
 
     let r = switch::switch(&state, "", &switch_req("ag", "me@example.com \u{b7}2", AfterTurn)).unwrap();
@@ -1021,7 +1021,7 @@ async fn a_stored_valid_sign_in_that_its_file_no_longer_backs_is_shown_and_refus
     let sign_in = |id: &str| listed.accounts.iter().find(|a| a.account_id == id).unwrap().sign_in.clone();
     assert_eq!((sign_in("live"), sign_in("lapsed"), sign_in("emptied")), ("valid".into(), "valid".into(), "needs_reauth".into()));
 
-    let e = switch::switch(&state, "", &switch_req("ag", "emptied", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "emptied", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("ACCOUNT_CANT_RUN") && e.contains("not signed in"), "{e}");
     assert_eq!(switch::switch(&state, "", &switch_req("ag", "lapsed", AfterTurn)).unwrap().status, switch::AccountSwitchStatus::Switched);
 }
@@ -1137,7 +1137,7 @@ async fn a_switch_to_any_with_quota_picks_an_account_that_can_run_or_refuses_wit
 
     // Now a is the only one left that is not ag's own, and it is limited too.
     let second = pane(&state, &tab, "ag", "Ag", "a", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
-    let e = switch::switch(&state, "", &switch_req("ag", "any_with_quota", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "any_with_quota", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("NO_ACCOUNT_WITH_QUOTA") && e.contains("a@x.com") && e.contains("d@x.com"), "{e}");
     cleanup(&[&limited, &second]);
 }
@@ -1161,7 +1161,7 @@ async fn a_switch_names_the_account_by_stable_id_or_by_an_email_with_exactly_one
     let r = switch::switch(&state, "", &switch_req("ag", &solo, AfterTurn)).unwrap();
     assert_eq!(r.account_id, "solo", "by stable id");
 
-    let e = switch::switch(&state, "", &switch_req("ag", "m@x.com", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "m@x.com", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("AMBIGUOUS_ACCOUNT"), "two sign-ins of m@x.com have quota: {e}");
     agent_def(&state, "on_x1");
     state.identity_store.agent_identity_link("on_x1", "x1", "claude").unwrap();
@@ -1173,7 +1173,7 @@ async fn a_switch_names_the_account_by_stable_id_or_by_an_email_with_exactly_one
     assert_eq!(r.account_id, "x2", "the email names the one with quota");
 
     let limited_too = pane(&state, &tab, "other", "Other", "x2", Some(failure("usage_limit", Some(in_an_hour()), None)), false).await;
-    let e = switch::switch(&state, "", &switch_req("ag", "m@x.com", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("ag", "m@x.com", AfterTurn)).unwrap_err().to_string();
     assert!(e.starts_with("NO_ACCOUNT_WITH_QUOTA"), "{e}");
     cleanup(&[&limited, &limited_too]);
 }
@@ -1233,7 +1233,7 @@ async fn a_switch_names_the_agent_by_its_display_name() {
     assert_eq!(linked_account(&state, "camper"), ["b"]);
     let mut twin = crate::backend::storage::agents::test_agent_def("twin-2", "Agent twin-1", "claude", "host", 1, "");
     state.mstore.agent_def_insert(&mut twin).unwrap();
-    let e = switch::switch(&state, "", &switch_req("Agent twin-1", "b", AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("Agent twin-1", "b", AfterTurn)).unwrap_err().to_string();
     assert!(e.contains("more than one agent"), "{e}");
 }
 
@@ -1312,3 +1312,17 @@ async fn an_idle_agent_and_a_failover_are_never_asked() {
 
 #[path = "key_account_tests.rs"]
 mod key_account_tests;
+
+/// The status follows the reason the engine gives, never a word inside a value the caller typed:
+/// an agent named `not found` used to turn this 500 into a 404.
+#[tokio::test]
+async fn the_status_does_not_follow_a_word_the_caller_typed() {
+    let state = test_state();
+    let e = switch::switch(&state, "", &switch_req("not found", "a", switch::AccountSwitchWhen::AfterTurn)).unwrap_err();
+    let error: crate::server::api_error::ApiError = e.into();
+    assert_eq!(error.status(), axum::http::StatusCode::INTERNAL_SERVER_ERROR, "{error}");
+    assert!(error.to_string().contains("unknown agent 'not found'"), "{error}");
+}
+
+#[path = "switch_error_tests.rs"]
+mod switch_error_tests;
