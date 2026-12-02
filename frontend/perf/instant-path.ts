@@ -64,14 +64,21 @@ export interface InstantSample {
     worstFrameMs: number;
     /** More fields the surface wants on its line, in order. */
     extra?: Readonly<Record<string, string | number>>;
+    /** The end of the handler to the start of the next frame: what the press's own task still did (a microtask, a
+     *  focus, a layout it forced) and any wait for the frame. Where `ms` is long and the handler is not, one of this
+     *  and `frameMs` says which. */
+    toFrameMs?: number;
+    /** The start of that frame to the start of the one after it: the style, layout and paint that drew the result. */
+    frameMs?: number;
 }
 
-/** `[perf] palette click-to-paint action=open ms=38 input-delay-ms=1 handler-ms=12 worst-frame-ms=16 items=94` */
+/** `[perf] palette click-to-paint action=open ms=38 input-delay-ms=1 handler-ms=12 worst-frame-ms=16 items=94 to-frame-ms=4 frame-ms=20` */
 export function formatInstantLine(s: InstantSample): string {
     const extra = Object.entries(s.extra ?? {}).map(([k, v]) => ` ${k}=${v}`).join("");
     return (
         `[perf] ${s.surface} click-to-paint action=${s.action} ms=${Math.round(s.ms)} input-delay-ms=${Math.round(s.inputDelayMs)}` +
-        ` handler-ms=${Math.round(s.handlerMs)} worst-frame-ms=${Math.round(s.worstFrameMs)}${extra}`
+        ` handler-ms=${Math.round(s.handlerMs)} worst-frame-ms=${Math.round(s.worstFrameMs)}${extra}` +
+        (s.toFrameMs === undefined || s.frameMs === undefined ? "" : ` to-frame-ms=${Math.round(s.toFrameMs)} frame-ms=${Math.round(s.frameMs)}`)
     );
 }
 
@@ -148,6 +155,7 @@ export function startInstant(
             done = true;
             const handlerEnd = clock.now();
             clock.raf(() => {
+                const frameStart = clock.now();
                 clock.raf(() => {
                     const painted = clock.now();
                     let last = painted;
@@ -167,6 +175,8 @@ export function startInstant(
                                     handlerMs: handlerEnd - began,
                                     worstFrameMs: worst,
                                     extra: opts?.extra?.(),
+                                    toFrameMs: frameStart - handlerEnd,
+                                    frameMs: painted - frameStart,
                                 },
                                 budget,
                                 { quiet: opts?.quiet }

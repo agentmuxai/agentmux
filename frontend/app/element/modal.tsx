@@ -216,6 +216,13 @@ export interface ModalProps {
      *  first frame must not wait for its building (the command palette). Window scope only: it is built into the window's
      *  body when the component is created. */
     keepMounted?: boolean;
+    /** Whether opening it locks the page behind it: the region's scroll, and `inert` on what is in it (default). With
+     *  `false` the page is left as it was, and a press outside the panel still lands on the backdrop and closes it. Setting
+     *  `inert` makes the browser work out the style of everything it covers again, on the open and on the close, which on a
+     *  window of tens of thousands of elements is hundreds of milliseconds: for a surface that must show at once (the
+     *  command palette), which keeps its keys and its focus in the panel by other means (the keys are the window's off
+     *  while it is open, the backdrop takes the pointer, the sentinels hold the Tab key). */
+    lockPage?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
     panelClass?: string;
@@ -375,7 +382,7 @@ export const Modal: Component<ModalProps> = (props) => {
 
         const resolved = resolveScope();
         mountNode = resolved.mount;
-        lockRegion = resolved.region;
+        lockRegion = props.lockPage === false ? null : resolved.region;
         setPortalMount(mountNode);
         if (props.keepMounted) bringToFront(rootRef, mountNode);
         setResolvedScope(resolved.scope);
@@ -385,11 +392,11 @@ export const Modal: Component<ModalProps> = (props) => {
         // per lock-region element: the first modal in a region performs
         // the real lock; later modals just bump the count so the lock
         // stays active until the *last* modal in that region closes.
-        acquireRegionLock(lockRegion);
+        if (lockRegion) acquireRegionLock(lockRegion);
 
         // Register in the scope-aware stack so ESC / backdrop dispatch
         // to the reachable topmost.
-        stackEntry = { id, scope: resolved.scope, lockEl: lockRegion, close: props.onClose };
+        stackEntry = { id, scope: resolved.scope, lockEl: resolved.region, close: props.onClose };
         push(stackEntry);
 
         setMounted(true);
