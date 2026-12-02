@@ -19,6 +19,16 @@ fn wall() -> u64 {
     agentmux_common::time::now_secs_u64()
 }
 
+/// A temp folder that only the user and the system can open, as the server's data folder is. A temp folder inherits what the
+/// profile it sits in lists, which can include an account Windows cannot name: the folder is then "open to someone else" and
+/// these tests would refuse their own files for a reason that is the machine's, not the code's.
+fn private_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    #[cfg(windows)]
+    agentmux_common::owner_only::restrict_to_user(dir.path()).expect("make the temp folder private");
+    dir
+}
+
 // ---- the bytes ----
 
 #[test]
@@ -107,7 +117,7 @@ fn a_time_that_cannot_be_is_refused() {
 #[test]
 fn the_file_holds_the_digests_only_and_no_text_of_what_they_come_from() {
     let store = SessionStore::default();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let now = Instant::now();
     store.keep_in(path.clone(), KeyBinding::Generated, now, wall());
@@ -123,7 +133,7 @@ fn the_file_holds_the_digests_only_and_no_text_of_what_they_come_from() {
 
 #[test]
 fn a_file_is_written_whole_and_owner_only_and_read_back() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let b = KeyBinding::Generated;
     assert_eq!(load(&path, &b, NOW), Ok(None), "no file is not a refusal");
@@ -139,7 +149,7 @@ fn a_file_is_written_whole_and_owner_only_and_read_back() {
 
 #[test]
 fn a_refused_file_is_deleted() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let b = KeyBinding::Generated;
     save(&path, &b, NOW, &[rec(1, NOW - 80, NOW - 20)]).unwrap();
@@ -159,7 +169,7 @@ fn a_refused_file_is_deleted() {
 #[test]
 fn a_file_or_folder_others_can_open_is_refused() {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let b = KeyBinding::Generated;
     for mode in [0o640, 0o644, 0o660, 0o666, 0o604] {
@@ -177,7 +187,7 @@ fn a_file_or_folder_others_can_open_is_refused() {
 #[cfg(windows)]
 #[test]
 fn a_file_someone_else_can_open_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let b = KeyBinding::Generated;
     save(&path, &b, NOW, &[rec(1, NOW - 80, NOW - 20)]).unwrap();
@@ -223,7 +233,7 @@ fn restarted(path: &std::path::Path, binding: KeyBinding, wall_secs: u64) -> Ses
 
 #[test]
 fn a_session_survives_a_restart_and_a_stranger_still_does_not_get_in() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let first = SessionStore::default();
     first.keep_in(path.clone(), KeyBinding::Generated, Instant::now(), wall());
@@ -240,7 +250,7 @@ fn a_session_survives_a_restart_and_a_stranger_still_does_not_get_in() {
 
 #[test]
 fn a_session_past_its_idle_limit_or_its_absolute_limit_is_not_taken_back() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let first = SessionStore::default();
     first.keep_in(path.clone(), KeyBinding::Generated, Instant::now(), wall());
@@ -274,7 +284,7 @@ fn a_session_past_its_idle_limit_or_its_absolute_limit_is_not_taken_back() {
 
 #[test]
 fn a_clock_that_moved_back_clears_every_session_and_the_file() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let first = SessionStore::default();
     first.keep_in(path.clone(), KeyBinding::Generated, Instant::now(), wall());
@@ -288,7 +298,7 @@ fn a_clock_that_moved_back_clears_every_session_and_the_file() {
 
 #[test]
 fn a_changed_provided_key_clears_every_session_and_a_generated_key_does_not_matter() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let key = provided("the-first-key-of-at-least-thirty-two-chars");
     let first = SessionStore::default();
@@ -313,7 +323,7 @@ fn a_changed_provided_key_clears_every_session_and_a_generated_key_does_not_matt
 
 #[test]
 fn a_damaged_file_starts_the_store_empty_and_works_after() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let first = SessionStore::default();
     first.keep_in(path.clone(), KeyBinding::Generated, Instant::now(), wall());
@@ -333,7 +343,7 @@ fn a_damaged_file_starts_the_store_empty_and_works_after() {
 
 #[test]
 fn signing_out_everywhere_ends_every_session_and_deletes_the_file_and_one_sign_out_ends_one() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let store = SessionStore::default();
     store.keep_in(path.clone(), KeyBinding::Generated, Instant::now(), wall());
@@ -353,7 +363,7 @@ fn signing_out_everywhere_ends_every_session_and_deletes_the_file_and_one_sign_o
 
 #[test]
 fn a_use_is_written_at_most_every_few_minutes_and_a_confirm_at_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let store = SessionStore::default();
     let t0 = Instant::now();
@@ -379,7 +389,7 @@ fn a_store_with_no_file_given_keeps_nothing() {
 #[test]
 fn a_socket_that_stays_open_is_written_at_most_every_few_minutes_like_any_other_use() {
     use crate::server::local_session::SessionId;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     let path = dir.path().join(FILE_NAME);
     let store = SessionStore::default();
     let t0 = Instant::now();
@@ -398,7 +408,7 @@ fn a_socket_that_stays_open_is_written_at_most_every_few_minutes_like_any_other_
 
 #[test]
 fn a_file_that_cannot_be_deleted_is_emptied_and_one_that_cannot_be_either_says_so() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_dir();
     // Nothing there: nothing wrong.
     assert!(clear(&dir.path().join(FILE_NAME), &KeyBinding::Generated, NOW).is_ok());
     // A folder where the file should be cannot be deleted as a file nor replaced: the failure is returned, not swallowed.
