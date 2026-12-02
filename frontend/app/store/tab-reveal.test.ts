@@ -13,8 +13,13 @@ import {
     gateTargetTabId,
     gatingNodeIds,
     holdLeafRevealGate,
+    exemptTabFromTurns,
+    forgetTabShown,
+    noteShellsHandedToFrame,
+    shellsHandedToFrameAt,
     holdRevealGate,
     liftRevealGateForShells,
+    tabExemptFromTurns,
     scheduleLeafRevealLift,
     scheduleRevealLift,
     tabSwitching,
@@ -419,5 +424,22 @@ describe("liftRevealGateForShells", () => {
 
     test("does nothing when no gate is up", () => {
         expect(liftRevealGateForShells("tab-a")).toBe(false);
+    });
+});
+
+describe("exemptTabFromTurns", () => {
+    test("marks a tab whose panes mount with their bodies", () => {
+        expect(tabExemptFromTurns("new-tab")).toBe(false);
+        exemptTabFromTurns("new-tab");
+        expect(tabExemptFromTurns("new-tab")).toBe(true);
+    });
+});
+
+describe("forgetTabShown", () => {
+    test("also forgets when the tab's shells were handed to the frame", () => {
+        noteShellsHandedToFrame("tab-z", 5);
+        expect(shellsHandedToFrameAt("tab-z")).toBe(5);
+        forgetTabShown("tab-z");
+        expect(shellsHandedToFrameAt("tab-z")).toBeNull();
     });
 });

@@ -6,13 +6,14 @@ import { createRoot, createSignal } from "solid-js";
 
 const liftRevealGateForShells = vi.fn((_tabId: string) => true);
 const shells = new Map<string, number>();
+const exempt = new Set<string>();
 vi.mock("@/app/store/tab-reveal", () => ({
     liftRevealGateForShells: (id: string) => liftRevealGateForShells(id),
     noteShellsHandedToFrame: (id: string, at: number) => shells.set(id, at),
-    forgetShellsHandedToFrame: (id: string) => shells.delete(id),
+    tabExemptFromTurns: (id: string) => exempt.has(id),
 }));
 
-import { __setTurnDepsForTests, forgetTabTurns, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
+import { __setTurnDepsForTests, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
 const shellsHandedToFrameAt = (id: string) => shells.get(id) ?? null;
 
 let frames: Array<() => void> = [];
@@ -34,6 +35,7 @@ beforeEach(() => {
     lines = [];
     liftRevealGateForShells.mockClear();
     shells.clear();
+    exempt.clear();
     __setTurnDepsForTests({
         frame: (cb) => void frames.push(cb),
         now: () => clock,
@@ -65,6 +67,12 @@ describe("useBodyTurn", () => {
         expect(first.open()).toBe(true);
         const later = pane("t1", () => false);
         expect(later.open()).toBe(true);
+        expect(frames).toHaveLength(0);
+    });
+
+    it("opens at once in a tab that is built hidden and shown when its content has settled", () => {
+        exempt.add("new-tab");
+        expect(pane("new-tab", () => false).open()).toBe(true);
         expect(frames).toHaveLength(0);
     });
 
@@ -122,15 +130,5 @@ describe("useBodyTurn", () => {
         expect(b.open()).toBe(true);
         expect(a.open()).toBe(false);
         expect(lines).toHaveLength(1);
-    });
-
-    it("forgets a closed tab", () => {
-        const [displayed, setDisplayed] = createSignal(false);
-        pane("t5", displayed);
-        createRoot(() => setDisplayed(true));
-        nextFrame();
-        expect(shellsHandedToFrameAt("t5")).not.toBeNull();
-        forgetTabTurns("t5");
-        expect(shellsHandedToFrameAt("t5")).toBeNull();
     });
 });

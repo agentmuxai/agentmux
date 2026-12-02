@@ -84,6 +84,7 @@ export function tabWasShown(tabId: string): boolean {
  *  (ReAgent P2 on #3687; same reasoning as `clearLeafRevealGate`). */
 export function forgetTabShown(tabId: string): void {
     shownTabIds.delete(tabId);
+    forgetShellsHandedToFrame(tabId);
 }
 
 /** Forget every tab: called when `window:keepinactivetabslaidout` changes,
@@ -302,6 +303,20 @@ export function scheduleRevealLift(): void {
 }
 
 const shellsAt = new Map<string, number>();
+const noTurnTabs = new Set<string>();
+
+/**
+ * The tab is being built hidden and shown in one frame once its content has settled (`createTab`): its panes mount
+ * with their bodies, not in turns, or the settle it waits for could not come until it is displayed.
+ */
+export function exemptTabFromTurns(tabId: string): void {
+    noTurnTabs.add(tabId);
+}
+
+/** Whether the tab's pane bodies mount at once (`exemptTabFromTurns`). */
+export function tabExemptFromTurns(tabId: string): boolean {
+    return noTurnTabs.has(tabId);
+}
 
 /** The tab's pane shells were handed to the frame at `at` (`performance.now()`): block/mount-turns.ts gave it turns. */
 export function noteShellsHandedToFrame(tabId: string, at: number): void {
@@ -313,9 +328,10 @@ export function shellsHandedToFrameAt(tabId: string): number | null {
     return shellsAt.get(tabId) ?? null;
 }
 
-/** The tab is gone: forget when its shells were handed to the frame. */
+/** The tab is gone: forget when its shells were handed to the frame, and that it was exempt from turns. */
 export function forgetShellsHandedToFrame(tabId: string): void {
     shellsAt.delete(tabId);
+    noTurnTabs.delete(tabId);
 }
 
 /**
