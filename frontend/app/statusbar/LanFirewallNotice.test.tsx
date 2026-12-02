@@ -73,6 +73,15 @@ describe("LanFirewallNotice", () => {
         expect(rpc.LanFirewallSetupCommand, "a cancel is not asked again by itself").toHaveBeenCalledTimes(1);
     });
 
+    it("the call waits longer than the helper does, so Windows' prompt is never cut off by the default five seconds", async () => {
+        const manifest = (await import("@/app/store/rpc-api/generated-manifest.json")).default as {
+            stubs: { command: string; opts?: string }[];
+        };
+        const entry = manifest.stubs.find((c) => c.command === "lan:firewall:setup");
+        expect(entry?.opts).toMatch(/timeout: (\d+)/);
+        expect(Number(/timeout: (\d+)/.exec(entry!.opts!)![1])).toBeGreaterThan(300_000);
+    });
+
     it("a call that could not be made says so", async () => {
         rpc.LanFirewallSetupCommand.mockRejectedValue(new Error("not allowed here"));
         render(() => <LanFirewallNotice />);

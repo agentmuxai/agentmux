@@ -2338,7 +2338,7 @@ export const GeneratedApi = {
     data: CommandLanFirewallSetupData,
     opts?: RpcOpts
   ): Promise<LanFirewallSetupResult> {
-    return client.rpcCall("lan:firewall:setup", data, opts);
+    return client.rpcCall("lan:firewall:setup", data, { timeout: 330000, ...opts });
   },
   // command "agent:memory:dream_apply"
   DreamApplyCommand(client: RpcClient, data: CommandDreamApplyData, opts?: RpcOpts): Promise<DreamDecisionResult> {

@@ -15,6 +15,8 @@ use agentmux_common::lan_firewall_rules::{CONFIGURE_FLAG, EXIT_CANCELLED, EXIT_M
 use crate::backend::rpc_types::{LanFirewallSetupResult, SetupOutcome};
 
 /// How long the helper may take: Windows' own prompt waits for the person, and a prompt left alone is not waited on forever.
+/// The call's timeout in the window's stub (`lan:firewall:setup` in `generated-manifest.json`, 330 seconds) is longer than
+/// this, so the answer is never cut off by the default five seconds.
 const HELPER_WAIT: Duration = Duration::from_secs(300);
 
 /// The helper that goes with the program at `srv_exe`, if its folder has one.

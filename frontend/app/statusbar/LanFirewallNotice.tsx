@@ -11,6 +11,7 @@
 
 import { createSignal, Show, type JSX } from "solid-js";
 import { Button, Notice } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { lanFirewallAtom } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -24,7 +25,7 @@ export function setupCanFix(status: string | null | undefined): boolean {
 
 /** What to tell the person when the call itself failed (not when the helper said how it went). */
 function failure(e: unknown): string {
-    return `The setup could not be started: ${e instanceof Error ? e.message : String(e)}`;
+    return t("lan.firewall.failed", { error: e instanceof Error ? e.message : String(e) });
 }
 
 /** The click's state: whether Windows' prompt is open, and how the last setup ended. */
@@ -51,7 +52,7 @@ export function LanFirewallSetupButton(props: { status: string | null | undefine
     return (
         <Show when={setupCanFix(props.status)}>
             <Button density="compact" busy={props.setup.busy()} onClick={props.setup.run} data-testid="lan-firewall-setup">
-                Set up
+                {t("lan.firewall.setup")}
             </Button>
         </Show>
     );
@@ -76,10 +77,7 @@ export function LanFirewallNotice(): JSX.Element {
                 <Notice tone="warning" class="lan-firewall-notice" actions={<LanFirewallSetupButton status={status()} setup={setup} />}>
                     <div data-testid="lan-firewall-notice">{message()}</div>
                     <Show when={setupCanFix(status()) && !setup.answer()}>
-                        <div>
-                            AgentMux will ask Windows for permission to accept connections from other devices on your
-                            private network.
-                        </div>
+                        <div>{t("lan.firewall.willAsk")}</div>
                     </Show>
                     <div>
                         <LanFirewallSetupAnswer setup={setup} />
