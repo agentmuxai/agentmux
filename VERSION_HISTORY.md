@@ -1,5 +1,11 @@
 # AgentMux Version History
 
+## 0.60.52 — 2026-12-02
+
+- 0.60.51 was never published: this release carries every change listed under 0.60.51 below, as well as the two that follow
+- Pinning a pane no longer moves anything: the pane stays in its own tab at its place and size, every other tab shows it there, and unpinning in its own tab changes nothing. One pane is pinned per window; the pin band and its hidden tab are gone, and panes pinned by the earlier build come back as an ordinary tab
+- Release debug line tables are built into the Windows release only, so the macOS and Linux release builds no longer carry debug info through a full LTO link (the macOS build had gone from about 90 minutes to 5 hours)
+
 ## 0.60.51 — 2026-12-02
 
 - Tower has a Tokens tab: the tokens the tasks of a board used, as a median per merged task, by kind and by stage, for 7 days, 30 days or all
