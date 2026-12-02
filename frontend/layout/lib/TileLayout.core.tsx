@@ -523,10 +523,28 @@ function useTileDrag(
     });
 }
 
-/** Move `leaf` into `into` (before `before`), keeping the focus it holds: a move takes the caret off a focused element. */
+/** The scrolled elements inside `leaf` and where each is scrolled to: a browser puts a list that was taken out of the
+ *  document and put back at the top, and a pane that is already shown (a pinned agent pane) has no "shown again" step
+ *  to find its place again. */
+function scrollPositions(leaf: HTMLElement): Array<[HTMLElement, number, number]> {
+    const out: Array<[HTMLElement, number, number]> = [];
+    for (const el of leaf.querySelectorAll<HTMLElement>("*")) {
+        const [top, left] = [el.scrollTop, el.scrollLeft]; // perf:allow-layout-read — once per move, before the pane is taken out
+        if (top > 0 || left > 0) out.push([el, top, left]);
+    }
+    return out;
+}
+
+/** Move `leaf` into `into` (before `before`), keeping the focus it holds (a move takes the caret off a focused element)
+ *  and the place of every list scrolled inside it. */
 function moveLeaf(leaf: HTMLElement, into: HTMLElement, before: Node | null): void {
     const focused = document.activeElement instanceof HTMLElement && leaf.contains(document.activeElement) ? document.activeElement : null;
+    const scrolled = scrollPositions(leaf);
     into.insertBefore(leaf, before);
+    for (const [el, top, left] of scrolled) {
+        el.scrollTop = top;
+        el.scrollLeft = left;
+    }
     if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
 }
 

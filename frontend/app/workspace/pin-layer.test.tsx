@@ -80,12 +80,12 @@ describe("PinLayer", () => {
     it("holds nothing, its slot hidden, with no pinned pane", () => {
         setPane(null);
         setDisplayed("t2");
-        expect(slot()!.style.display).toBe("none");
+        expect(slot()!.style.visibility).toBe("hidden");
         expect(mount()).toBeNull();
     });
 
     it("keeps its slot hidden, and the pane in its own layout, while the pane's own tab shows", () => {
-        expect(slot()!.style.display).toBe("none");
+        expect(slot()!.style.visibility).toBe("hidden");
         expect(mount()).toBeNull();
     });
 
@@ -105,7 +105,7 @@ describe("PinLayer", () => {
         expect(slot()!.style.width).toBe("400px");
         setDisplayed("t1");
         expect(mount()).toBeNull();
-        expect(slot()!.style.display).toBe("none");
+        expect(slot()!.style.visibility).toBe("hidden");
     });
 
     it("keeps the pane while its own tab comes in hidden, until that tab is revealed", () => {

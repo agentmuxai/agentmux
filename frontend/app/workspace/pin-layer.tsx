@@ -69,11 +69,14 @@ export function PinLayer(props: { tabShown: (tabId: string) => boolean }): JSX.E
         });
     });
 
-    // The tile's own box in its tab's layout, to the pixel.
+    // The tile's own box in its tab's layout, to the pixel. Hidden with `visibility`, not `display: none`: the pane's
+    // leaf is still in the slot for the moment it takes to leave, and `display: none` would put every list in it back at
+    // the top before it does (a pinned agent pane then showed its first rows, not its latest).
     const box = createMemo<JSX.CSSProperties>(() => {
         const nodeId = pinnedPane()?.nodeId;
         const transform = nodeId ? (model()?.additionalProps()[nodeId]?.transform as JSX.CSSProperties | undefined) : undefined;
-        return { ...transform, "pointer-events": "auto", display: held() && transform ? undefined : "none" };
+        const shown = held() && !!transform;
+        return { ...transform, "pointer-events": shown ? "auto" : "none", visibility: shown ? undefined : "hidden" };
     });
     // A DOM pane drawn over the tab's own panes: a browser pane of that tab under it is cut away where the slot is
     // (pane-overlay-auto.ts). Not when the pinned pane shows a browser pane itself: the cut would open its own page too.
