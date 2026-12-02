@@ -14,6 +14,7 @@ import {
     gatingNodeIds,
     holdLeafRevealGate,
     holdRevealGate,
+    liftRevealGateForShells,
     scheduleLeafRevealLift,
     scheduleRevealLift,
     tabSwitching,
@@ -403,5 +404,20 @@ describe("shown-tab tracking", () => {
         markTabShown("tab-closed");
         forgetTabShown("tab-closed");
         expect(tabWasShown("tab-closed")).toBe(false);
+    });
+});
+
+describe("liftRevealGateForShells", () => {
+    test("lifts the gate held for that tab, and only that one", () => {
+        holdRevealGate("tab-a");
+        expect(liftRevealGateForShells("tab-b")).toBe(false);
+        expect(read(tabSwitching)).toBe(true);
+        expect(liftRevealGateForShells("tab-a")).toBe(true);
+        expect(read(tabSwitching)).toBe(false);
+        expect(read(gateTargetTabId)).toBeNull();
+    });
+
+    test("does nothing when no gate is up", () => {
+        expect(liftRevealGateForShells("tab-a")).toBe(false);
     });
 });
