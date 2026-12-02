@@ -142,7 +142,7 @@ function mirroredLeaf(action: LayoutActionData) {
 function mirrorMoveToEdge(model: LayoutModel, action: LayoutActionData) {
     const node = model.treeState.rootNode && findNodeByBlockId(model.treeState.rootNode, action.blockid);
     if (!node || !["top", "bottom", "middle", "left", "right"].includes(action.position)) return;
-    const toEdge: LayoutTreeMoveToEdgeAction = { type: LayoutTreeActionType.MoveToEdge, nodeId: node.id, edge: action.position as LayoutEdge };
+    const toEdge: LayoutTreeMoveToEdgeAction = { type: LayoutTreeActionType.MoveToEdge, nodeId: node.id, edge: action.position as LayoutEdge, size: action.nodesizefraction ?? undefined };
     model.treeReducer(toEdge, false, { actionId: action.actionid });
 }
 

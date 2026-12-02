@@ -98,6 +98,8 @@ export interface LayoutTreeMoveToEdgeAction extends LayoutTreeAction {
     type: LayoutTreeActionType.MoveToEdge;
     nodeId: string;
     edge: LayoutEdge;
+    /** The share of the layout the band takes, a fraction; without it the default third. */
+    size?: number;
 }
 
 export interface LayoutTreeComputeMoveNodeAction extends LayoutTreeAction {

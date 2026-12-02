@@ -12,7 +12,7 @@ import { applyLayoutAction, intentForAction, sameLayoutTree } from "../lib/layou
 import { balanceNode, withDerivedNodeIds } from "../lib/layoutNode";
 import { LayoutEdge, LayoutNode, LayoutTreeActionType, LayoutTreeMoveToEdgeAction, LayoutTreeState } from "../lib/types";
 
-type Case = { name: string; initial: LayoutNode; nodeId: string; edge: LayoutEdge; actionId: string; applied: boolean; final: LayoutNode };
+type Case = { name: string; initial: LayoutNode; nodeId: string; edge: LayoutEdge; size?: number; actionId: string; applied: boolean; final: LayoutNode };
 
 const file = JSON.parse(readFileSync(new URL("./fixtures/layout-edge-vectors.json", import.meta.url), "utf8"));
 const cases: Case[] = file.cases;
@@ -20,7 +20,7 @@ const copy = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
 /** One step as `LayoutModel.treeReducer` + `updateTree` run it. */
 function step(state: LayoutTreeState, c: Case): void {
-    const action: LayoutTreeMoveToEdgeAction = { type: LayoutTreeActionType.MoveToEdge, nodeId: c.nodeId, edge: c.edge };
+    const action: LayoutTreeMoveToEdgeAction = { type: LayoutTreeActionType.MoveToEdge, nodeId: c.nodeId, edge: c.edge, size: c.size };
     const before = copy(state.rootNode);
     try {
         withDerivedNodeIds(c.actionId, () => applyLayoutAction(state, action));

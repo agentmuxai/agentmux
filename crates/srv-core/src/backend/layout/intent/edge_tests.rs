@@ -33,8 +33,12 @@ fn col(id: &str, children: Vec<LayoutNode>) -> LayoutNode {
 }
 
 fn to_edge(tree: &LayoutNode, node: &str, edge: LayoutEdge) -> Result<LayoutNode, LayoutError> {
+    to_edge_sized(tree, node, edge, None)
+}
+
+fn to_edge_sized(tree: &LayoutNode, node: &str, edge: LayoutEdge, size: Option<f64>) -> Result<LayoutNode, LayoutError> {
     let mut root = Some(tree.clone());
-    apply_intent(&mut root, LayoutIntent::MoveToEdge { node_id: node.into(), edge }, &mut NodeIds::new(ACTION))?;
+    apply_intent(&mut root, LayoutIntent::MoveToEdge { node_id: node.into(), edge, size }, &mut NodeIds::new(ACTION))?;
     Ok(root.expect("a tree is left"))
 }
 
@@ -102,7 +106,7 @@ fn a_band_across_the_middle_of_a_row_puts_its_first_half_above_and_the_rest_belo
 fn a_pane_with_no_other_to_part_from_has_no_middle_and_nothing_changes() {
     let two = row("r", vec![leaf("a"), leaf("b")]);
     let mut root = Some(two.clone());
-    let refused = apply_intent(&mut root, LayoutIntent::MoveToEdge { node_id: "a".into(), edge: LayoutEdge::Middle }, &mut NodeIds::new(ACTION));
+    let refused = apply_intent(&mut root, LayoutIntent::MoveToEdge { node_id: "a".into(), edge: LayoutEdge::Middle, size: None }, &mut NodeIds::new(ACTION));
     assert!(matches!(refused, Err(LayoutError::Refused(_))), "{refused:?}");
     assert_eq!(root, Some(two));
     // The top and the bottom of two panes are fine.
@@ -137,6 +141,31 @@ fn a_column_down_the_left_or_right_is_one_more_column_of_a_row_or_wraps_the_rest
     assert!(wrapped.children[0].size < wrapped.children[1].size, "the band is a third of the width");
     let two = row("r", vec![leaf("a"), leaf("b")]);
     assert_eq!(after(&two, "b", LayoutEdge::Left), "(b a)");
+}
+
+/// The share of the layout a band takes along its cross axis, from the flex sizes of its siblings.
+fn share_of(band: &LayoutNode, parent: &LayoutNode) -> f64 {
+    f64::from(band.size) / parent.children.iter().map(|c| f64::from(c.size)).sum::<f64>()
+}
+
+#[test]
+fn a_band_given_a_size_takes_that_share_beside_its_siblings_and_beside_the_wrapped_rest() {
+    // Beside siblings: three in a row, the band is 30% of the width however many there are.
+    let row3 = row("r", vec![leaf("a"), leaf("b"), leaf("c")]);
+    let sized = to_edge_sized(&row3, "c", LayoutEdge::Left, Some(0.3)).unwrap();
+    assert_eq!(shape(&sized), "(c a b)");
+    assert!((share_of(&sized.children[0], &sized) - 0.3).abs() < 0.005, "{:?}", sized.children.iter().map(|c| c.size).collect::<Vec<_>>());
+    let col4 = col("r", vec![leaf("a"), leaf("b"), leaf("c"), leaf("d")]);
+    let bottom = to_edge_sized(&col4, "a", LayoutEdge::Bottom, Some(0.2)).unwrap();
+    assert!((share_of(&bottom.children[3], &bottom) - 0.2).abs() < 0.005);
+    // Wrapped: the rest goes beside the band, which takes its share of the two.
+    let wrapped = to_edge_sized(&col4, "a", LayoutEdge::Right, Some(0.4)).unwrap();
+    assert_eq!(wrapped.flex_direction, FlexDirection::Row);
+    assert!((share_of(&wrapped.children[1], &wrapped) - 0.4).abs() < 0.005);
+    // No size: the default third, as before. A size outside a tenth to a half is held to it.
+    assert_eq!(to_edge(&row3, "c", LayoutEdge::Left).unwrap().children[0].size, 10.0);
+    let held = to_edge_sized(&row3, "c", LayoutEdge::Left, Some(0.9)).unwrap();
+    assert!((share_of(&held.children[0], &held) - 0.5).abs() < 0.005);
 }
 
 #[test]
@@ -175,9 +204,12 @@ fn edge_vectors_json() -> serde_json::Value {
     let mut cases = Vec::new();
     for (name, tree) in edge_trees() {
         for node in leaf_ids(&tree) {
-            for edge in [LayoutEdge::Top, LayoutEdge::Bottom, LayoutEdge::Middle, LayoutEdge::Left, LayoutEdge::Right] {
-                let result = to_edge(&tree, &node, edge);
-                cases.push(serde_json::json!({
+            // Each edge with no size, and the four band edges with a size too (a pane unpinned back to its pin's edge).
+            let edges = [LayoutEdge::Top, LayoutEdge::Bottom, LayoutEdge::Middle, LayoutEdge::Left, LayoutEdge::Right].map(|e| (e, None));
+            let sized = [LayoutEdge::Top, LayoutEdge::Bottom, LayoutEdge::Left, LayoutEdge::Right].map(|e| (e, Some(0.3)));
+            for (edge, size) in edges.into_iter().chain(sized) {
+                let result = to_edge_sized(&tree, &node, edge, size);
+                let mut case = serde_json::json!({
                     "name": name,
                     "initial": tree,
                     "nodeId": node,
@@ -185,7 +217,11 @@ fn edge_vectors_json() -> serde_json::Value {
                     "actionId": ACTION,
                     "applied": result.is_ok(),
                     "final": result.as_ref().ok().unwrap_or(&tree),
-                }));
+                });
+                if let Some(size) = size {
+                    case["size"] = serde_json::json!(size);
+                }
+                cases.push(case);
             }
         }
     }

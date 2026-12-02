@@ -341,6 +341,21 @@ export function moveNode(layoutState: LayoutTreeState, action: LayoutTreeMoveNod
 /** Flex size of a band, and of the rest of the layout beside a band that wraps it (a third of the layout). */
 const BAND_SIZE = DefaultNodeSize;
 const BESIDE_BAND_SIZE = 2 * DefaultNodeSize;
+/** The flex size of a band that takes `size` (a fraction, between a tenth and a half) of the layout beside the children of
+ *  `rest`; the default third without one. Rounded to hundredths, as srv does (`band_beside`, intent.rs). */
+function bandBeside(rest: LayoutNode, size?: number): number {
+    if (size == null) return BAND_SIZE;
+    const share = Math.min(0.5, Math.max(0.1, size));
+    const others = rest.children.reduce((sum, c) => sum + c.size, 0);
+    return Math.round(((others * share) / (1 - share)) * 100) / 100;
+}
+/** The flex sizes of a band and of the rest wrapped beside it, the band taking `size` of the two. */
+function bandAndRest(size?: number): [number, number] {
+    if (size == null) return [BAND_SIZE, BESIDE_BAND_SIZE];
+    const share = Math.min(0.5, Math.max(0.1, size));
+    const whole = 3 * DefaultNodeSize;
+    return [Math.round(whole * share * 100) / 100, Math.round(whole * (1 - share) * 100) / 100];
+}
 /** Flex size of each half of the rest of the layout, above and below a band across the middle. */
 const HALF_SIZE = 1.5 * DefaultNodeSize;
 
@@ -383,19 +398,21 @@ export function moveToEdge(layoutState: LayoutTreeState, action: LayoutTreeMoveT
     const inRow = rest.flexDirection === FlexDirection.Row && !!rest.children?.length;
     let placed: LayoutNode;
     if ((edge === "left" || edge === "right") && inRow) {
+        node.size = bandBeside(rest, action.size);
         addChildAt(rest, edge === "left" ? 0 : rest.children.length, node);
         placed = rest;
     } else if (edge === "left" || edge === "right") {
-        rest.size = BESIDE_BAND_SIZE;
+        [node.size, rest.size] = bandAndRest(action.size);
         placed = newLayoutNode(FlexDirection.Row, DefaultNodeSize, edge === "left" ? [node, rest] : [rest, node]);
     } else if (inColumn && edge !== "middle") {
+        node.size = bandBeside(rest, action.size);
         addChildAt(rest, edge === "top" ? 0 : rest.children.length, node);
         placed = rest;
     } else if (inColumn) {
         addChildAt(rest, Math.ceil(rest.children.length / 2), node);
         placed = rest;
     } else if (edge !== "middle") {
-        rest.size = BESIDE_BAND_SIZE;
+        [node.size, rest.size] = bandAndRest(action.size);
         placed = newLayoutNode(FlexDirection.Column, DefaultNodeSize, edge === "top" ? [node, rest] : [rest, node]);
     } else if (rest.children?.length >= 2) {
         const half = Math.ceil(rest.children.length / 2);
