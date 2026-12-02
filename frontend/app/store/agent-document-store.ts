@@ -31,6 +31,7 @@ import {
     type ReducerOptions,
     initialState,
 } from "./agent-document/types";
+import { isRemotePane } from "./remote-pane-guard";
 import { type CommandSource, recordDispatch } from "./command-source";
 
 /**
@@ -45,6 +46,8 @@ import { type CommandSource, recordDispatch } from "./command-source";
  * instead of touching each of the 5 scrub call sites individually.
  */
 function pushResolvedDockNodes(blockId: string, events: AgentDocumentEvent[]) {
+    // A remote pane writes nothing for the agent it shows (remote-pane-guard.ts).
+    if (isRemotePane(blockId)) return;
     for (const ev of events) {
         if (ev.type !== "orphans-scrubbed") continue;
         for (const n of ev.resolvedToolNodes) {

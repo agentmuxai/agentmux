@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { sendAsOperator, sendRetryingUnproven, waitsForProof } from "@/app/store/operator-proof";
+import { remotePaneRefusal } from "@/app/store/remote-pane-guard";
 import { sendRpcCommand, sendRpcResponse } from "@/app/store/rpc-util-base";
 import * as util from "@/util/util";
 
@@ -50,6 +51,11 @@ class RpcClient {
     }
 
     rpcCall(command: string, data: any, opts: RpcOpts): Promise<any> {
+        // A remote pane writes nothing for the agent it shows, here or on its host (remote-pane-guard.ts).
+        const refused = remotePaneRefusal(command, data);
+        if (refused != null) {
+            return Promise.reject(new Error(refused));
+        }
         // Operator-only actions need the host's proof: they wait for it.
         if (waitsForProof(command, data)) {
             return sendAsOperator(() => this.sendRpcCall(command, data, opts));

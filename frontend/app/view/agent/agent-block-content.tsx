@@ -3,7 +3,8 @@
 
 // Split out of agent-view.tsx (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md §3.5 step 1).
 
-import { Show, type JSX } from "solid-js";
+import { createRenderEffect, onCleanup, Show, type JSX } from "solid-js";
+import { markRemotePane, remoteTargetOf } from "@/app/store/remote-pane-guard";
 import type { AgentViewModel } from "./agent-model";
 import { AgentPresentationView } from "./agent-view";
 import { AgentPicker } from "./components/AgentPicker";
@@ -24,6 +25,10 @@ import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
 export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Element => {
     const block = model.blockAtom;
     const agentId = () => block()?.meta?.["agentId"];
+    // A remote pane (another computer's agent) says so before anything below it mounts, so none of the
+    // pane's calls for its agent are sent (remote-pane-guard.ts).
+    createRenderEffect(() => markRemotePane(model.blockId, remoteTargetOf(block()?.meta) != null));
+    onCleanup(() => markRemotePane(model.blockId, false));
     // A block opened as a read-only history reader (openOrFocusHistoryTab)
     // — takes priority over the live/picker gate below, and never toggles
     // back: closing this reading posture is closing the tab, not swapping
