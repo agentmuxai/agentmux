@@ -95,7 +95,7 @@ const item = (name: string) => screen.getByRole("treeitem", { name }).querySelec
 const menuLabels = () => [...document.querySelectorAll(".ctx-menu > *")].map((n) => (n.classList.contains("ctx-menu-sep") ? "-" : n.querySelector(".ctx-menu-label")!.textContent));
 const pick = (label: string) => {
     const row = [...document.querySelectorAll(".ctx-menu-item")].find((n) => n.querySelector(".ctx-menu-label")!.textContent === label)!;
-    fireEvent.pointerDown(row);
+    fireEvent.click(row);
 };
 
 describe("the empty editor", () => {
