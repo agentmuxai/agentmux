@@ -103,6 +103,29 @@ describe("a window modal", () => {
     });
 });
 
+describe("a tab's modal", () => {
+    it("sends back a field in the tab it covers, and leaves one outside it (the tab bar) alone", async () => {
+        const bar = document.createElement("input");
+        document.body.append(bar);
+        const [open, setOpen] = createSignal(true);
+        const view = render(() => (
+            <ModalLayer scope="tab" fill>
+                <input data-testid="tab-field" />
+                <Modal open={open()} onClose={() => setOpen(false)} scope="tab" ariaLabel="A viewer">
+                    <button>Close</button>
+                </Modal>
+            </ModalLayer>
+        ));
+        await nextFrame();
+        const inside = document.querySelector<HTMLButtonElement>(".modal-panel button")!;
+        inside.focus();
+        view.getByTestId("tab-field").focus();
+        expect(document.activeElement).toBe(inside);
+        bar.focus();
+        expect(document.activeElement).toBe(bar);
+    });
+});
+
 describe("a pane's modal", () => {
     it("still locks its pane, and nothing outside it", async () => {
         const outside = document.createElement("aside");
