@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::api_error::ApiError;
 
 /// `identity.self.accounts` and `identity.self.unlink`: the agent asking.
 #[derive(Debug, serde::Deserialize, ts_rs::TS)]
@@ -131,7 +132,7 @@ fn register_identity_self_accounts(engine: &Arc<WshRpcEngine>, state: &AppState)
         let state = state.clone();
         async move {
             check_s1(&state.mstore, &ctx, &req.agent_id)?;
-            identity_self_accounts_impl(&state, &req.agent_id).await
+            identity_self_accounts_impl(&state, &req.agent_id).await.map_err(|e| e.to_string())
         }
     });
 }
@@ -342,7 +343,7 @@ pub(crate) async fn identity_account_validate(
         // Stored-account path: S1 + ownership verification, then probe
         // using the stored keychain secret (shared with the REST path).
         check_s1(&state.mstore, ctx, &req.agent_id)?;
-        return identity_account_validate_stored_impl(state, &req.agent_id, &req.account_id).await;
+        return identity_account_validate_stored_impl(state, &req.agent_id, &req.account_id).await.map_err(|e| e.to_string());
     }
     if !req.provider.is_empty() && !req.secret.is_empty() {
         // Ad-hoc probe — caller supplies their own secret, nothing
@@ -407,12 +408,11 @@ pub(crate) fn identity_self_unlink(
 pub(crate) async fn identity_self_accounts_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
-) -> Result<IdentitySelfAccountsResult, String> {
+) -> Result<IdentitySelfAccountsResult, ApiError> {
     // Link rows are keyed by definition id, not the S1 slug callers
     // authenticate with — see resolve_agent_definition_id. Identity M4c-2c:
     // an attributed caller's is its own row's (`SelfOwner`).
-    let def_id = owner.into().owner_id(&state.mstore)
-        .map_err(|e| format!("identity.self.accounts: {e}"))?;
+    let def_id = owner.into().owner_id(&state.mstore).map_err(|e| e.under("identity.self.accounts"))?;
     let links = state.identity_store.agent_identity_list_for_agent(&def_id)
         .map_err(|e| format!("identity.self.accounts: {e}"))?;
     let mut accounts = Vec::new();
@@ -485,17 +485,16 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
     account_id: &str,
-) -> Result<IdentityAccountValidateResult, String> {
+) -> Result<IdentityAccountValidateResult, ApiError> {
     // Link rows are keyed by definition id, not the S1 slug — without the
     // resolution this ownership check always saw zero links and rejected.
     // Identity M4c-2c: an attributed caller's is its own row's, so it can
     // no longer live-probe a same-named agent's stored secret.
-    let def_id = owner.into().owner_id(&state.mstore)
-        .map_err(|e| format!("identity.account.validate: {e}"))?;
+    let def_id = owner.into().owner_id(&state.mstore).map_err(|e| e.under("identity.account.validate"))?;
     let links = state.identity_store.agent_identity_list_for_agent(&def_id)
         .map_err(|e| format!("identity.account.validate: {e}"))?;
     if !links.iter().any(|l| l.account_id == account_id) {
-        return Err("FORBIDDEN: account not linked to this agent".to_string());
+        return Err(ApiError::refused("FORBIDDEN: account not linked to this agent"));
     }
     // resolve_account (WITH the global-mirror fallback) — same reagentx P1
     // review as identity_self_accounts_impl above.
@@ -511,7 +510,7 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     // "this agent can launch". See the note in identity_self_accounts_impl.
     let (acct, _account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
         .map_err(|e| format!("identity.account.validate: {e}"))?
-        .ok_or_else(|| format!("identity.account.validate: account {account_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("identity.account.validate: account {account_id} not found")))?;
     // An OAuth account is validated by its access token, refreshed first when
     // it is near expiry; a grant the provider dropped answers "Reconnect
     // needed" (and marks the account) rather than probing a dead token.

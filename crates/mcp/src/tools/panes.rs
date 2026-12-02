@@ -38,7 +38,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 /// into the Editor: the same open, with the tab following newer files
 /// in the folder. SPEC_EDITOR_REVAMP_UNIFIED_VIEWERS_2026_10_15.md §4.11.
 async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let media = name == "OpenMedia";
     let connection = connection_arg(arguments);
     let (viewer, line, offset, page) = viewer_args(arguments);
@@ -59,7 +59,6 @@ async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         .and_then(|v| v.as_str())
         .filter(|s| matches!(*s, "right" | "left" | "down" | "up"));
 
-    let url = format!("{}/api/v1/pane/open", local_url.trim_end_matches('/'));
     // Place the editor relative to the calling agent pane when we know
     // its block id (AGENTMUX_BLOCKID); otherwise the sidecar inserts it
     // at the tab root.
@@ -101,24 +100,7 @@ async fn run_open_editor(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         place: PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?,
     };
 
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("pane.open failed: HTTP {status} — {text}");
-    }
-
-    let result: PaneOpenResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
 
     let note = format!("{}{}", result.note.as_deref().map(|n| format!(" {n}")).unwrap_or_default(), placed_note(&result));
     Ok(if media {
@@ -271,7 +253,7 @@ pub(super) fn describe_open_outcome(body: &Value) -> String {
 /// Navigation only (SPEC_FILE_BROWSER_PANE_2026_10_01.md §8.1, §9:
 /// agents don't mutate through this pane).
 async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let connection = connection_arg(arguments);
     let path = arguments
         .get("path")
@@ -296,7 +278,6 @@ async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         .and_then(|v| v.as_str())
         .filter(|s| matches!(*s, "right" | "left" | "down" | "up"));
 
-    let url = format!("{}/api/v1/pane/open", local_url.trim_end_matches('/'));
     // Only a split the agent asked for is sent: with none, srv opens the pane as a tab of the agent's own pane group.
     let split_direction = split.map(str::to_string);
     let split_reference_block_id = (!block_id.is_empty()).then(|| block_id.to_string());
@@ -331,30 +312,13 @@ async fn run_open_files(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         place: PlaceArgs::of(arguments).map_err(|e| anyhow::anyhow!("INVALID_ARG: {e}"))?,
     };
 
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("pane.open failed: HTTP {status} — {text}");
-    }
-
-    let result: PaneOpenResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result: PaneOpenResponse = cx.post_as("/api/v1/pane/open", &req, "pane.open").await?;
 
     Ok(format!("Opened {path} in a Files pane (block {}).{}", result.block_id, placed_note(&result)))
 }
 
 async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, .. } = *cx;
     let agent_id = arguments
         .get("agent_id")
         .and_then(|v| v.as_str())
@@ -370,36 +334,18 @@ async fn run_open_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         );
     }
 
-    let url = format!("{}/api/v1/agent/open", local_url.trim_end_matches('/'));
     let body = json!({
         "agent_id": agent_id,
         "tab_id": tab_id,
         "focus": focus,
     });
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("agent open failed: HTTP {status} — {text}");
-    }
-
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.post_json("/api/v1/agent/open", &body, "agent open").await?;
 
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_who_am_i(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!(
             "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
@@ -413,25 +359,7 @@ async fn run_who_am_i(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         );
     }
 
-    let url = format!("{}/api/v1/self", local_url.trim_end_matches('/'));
-    let resp = client
-        .get(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .query(&[("block_id", block_id)])
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("self lookup failed: HTTP {status} — {text}");
-    }
-
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let result = cx.get_json("/api/v1/self", &[("block_id", block_id)], "self lookup").await?;
 
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
@@ -570,7 +498,7 @@ async fn run_rename_file(arguments: &Value, name: &str, cx: &ToolCtx<'_>) -> Res
 }
 
 async fn run_layout(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     if local_url.is_empty() || auth_key.is_empty() {
         anyhow::bail!(
             "AGENTMUX_LOCAL_URL and AGENTMUX_AUTH_KEY must be set. \
@@ -592,30 +520,16 @@ async fn run_layout(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
             "invalid query '{other}' — expected one of: layout, windows, workspaces, tabs"
         ),
     };
-    let url = format!("{}/api/v1/{path}", local_url.trim_end_matches('/'));
-    let mut reqb = client.get(&url).header(AUTH_KEY_HEADER, auth_key);
     // The "tabs" query scopes to the caller's own workspace when we know it.
-    if query == "tabs" && !block_id.is_empty() {
-        reqb = reqb.query(&[("block_id", block_id)]);
-    }
-    let resp = reqb
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("Layout {query} failed: HTTP {status} — {text}");
-    }
-    let result: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let own = [("block_id", block_id)];
+    let scope: &[(&str, &str)] = if query == "tabs" && !block_id.is_empty() { &own } else { &[] };
+    let label = format!("Layout {query}");
+    let result = cx.get_json(&format!("/api/v1/{path}"), scope, label.as_str()).await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 async fn run_set_active_tab(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     let tab_id = arguments
         .get("tab_id")
         .and_then(|v| v.as_str())
@@ -623,43 +537,20 @@ async fn run_set_active_tab(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Strin
         .filter(|s| !s.is_empty())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: tab_id"))?;
     require_agent_env(local_url, auth_key, block_id)?;
-    let url = format!("{}/api/v1/tab/activate", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&TabActivateRequest { tab_id: tab_id.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("set active tab failed: HTTP {status} — {text}");
-    }
+    cx.post("/api/v1/tab/activate", &TabActivateRequest { tab_id: tab_id.to_string() }, "set active tab").await?;
     Ok(format!("Switched to tab {tab_id}"))
 }
 
 async fn run_new_tab(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let name = arguments.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let url = format!("{}/api/v1/tab/new", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&TabNewRequest {
-            block_id: Some(block_id.to_string()),
-            workspace_id: None,
-            name: if name.is_empty() { None } else { Some(name.to_string()) },
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("new tab failed: HTTP {status} — {text}");
-    }
+    let request = TabNewRequest {
+        block_id: Some(block_id.to_string()),
+        workspace_id: None,
+        name: if name.is_empty() { None } else { Some(name.to_string()) },
+    };
+    cx.post("/api/v1/tab/new", &request, "new tab").await?;
     Ok(if name.is_empty() {
         "Opened a new tab".to_string()
     } else {
@@ -668,25 +559,14 @@ async fn run_new_tab(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 }
 
 async fn run_focus_window(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let window_id = arguments.get("window_id").and_then(|v| v.as_str()).unwrap_or("");
-    let url = format!("{}/api/v1/window/focus", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&WindowFocusRequest {
-            block_id: Some(block_id.to_string()),
-            window_id: if window_id.is_empty() { None } else { Some(window_id.to_string()) },
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("focus window failed: HTTP {status} — {text}");
-    }
+    let request = WindowFocusRequest {
+        block_id: Some(block_id.to_string()),
+        window_id: if window_id.is_empty() { None } else { Some(window_id.to_string()) },
+    };
+    cx.post("/api/v1/window/focus", &request, "focus window").await?;
     Ok("Focused window".to_string())
 }
 
@@ -834,7 +714,7 @@ async fn run_quit_self(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 }
 
 async fn run_register_dev_server(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let project = arguments
@@ -851,26 +731,8 @@ async fn run_register_dev_server(arguments: &Value, cx: &ToolCtx<'_>) -> Result<
         as u16;
     let text = |key: &str| arguments.get(key).and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
     let (command, dir) = (text("command"), text("dir"));
-    let url = format!(
-        "{}/api/v1/agent/dev_server/register",
-        local_url.trim_end_matches('/')
-    );
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&RegisterDevServerRequest { auth, project: project.clone(), port, command, dir })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("RegisterDevServer failed: HTTP {status} — {text}");
-    }
-    let body: RegisterDevServerResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let request = RegisterDevServerRequest { auth, project: project.clone(), port, command, dir };
+    let body: RegisterDevServerResponse = cx.post_as("/api/v1/agent/dev_server/register", &request, "RegisterDevServer").await?;
     let starting = if body.starting {
         format!(" The server is still starting, so the URL works once it is listening; its output is in /tmp/amx-dev-{}.log in your container.", project.trim().to_lowercase())
     } else {

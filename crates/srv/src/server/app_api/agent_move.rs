@@ -550,7 +550,8 @@ async fn tell_peers(state: &AppState, target: &crate::backend::storage::AgentDef
     let peers = crate::backend::lan::discovery::one_per_instance(state.lan_discovery.get_instances());
     let mut accepted = 0;
     for peer in peers.iter().filter(|p| p.install_id != tell.dest_install && p.install_id != tell.me.instance_id).take(16) {
-        let host = if peer.channel.is_empty() { peer.hostname.trim().to_string() } else { format!("{}/{}", peer.hostname.trim(), peer.channel) };
+        // Named so that exactly this install is found: two installs of one channel on a computer differ only by how they are installed.
+        let host = send::host_for(peer, &peers);
         let answer = send::call(state, tell.operator, &host, "agent.moved", json!({ "certificate": cert }), "an agent moved to another computer").await;
         if answer.status == OpStatus::Done {
             accepted += 1;

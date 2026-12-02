@@ -544,10 +544,12 @@
     text-overflow: ellipsis;
 
     // A found row that shows a folder: the name stays whole while the folder after it takes the ellipsis, down to the
-    // width the folder keeps (below), and then the name takes the ellipsis too.
+    // width the folder keeps (below), and then the name takes the ellipsis too. The name's own floor is small on
+    // purpose: in a narrow Name column a larger one (it was 8ch) pushed the folder past the cell's edge, where the
+    // cell cut the folder's text and its ellipsis with it (#48658).
     &.files-name--found {
         flex-shrink: 1;
-        min-width: 8ch;
+        min-width: 3ch;
         max-width: 100%;
     }
 }
