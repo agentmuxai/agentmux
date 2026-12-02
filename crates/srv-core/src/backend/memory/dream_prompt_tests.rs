@@ -128,13 +128,13 @@ fn a_quote_of_a_carried_file_or_session_holds_and_one_of_anything_else_does_not(
 }
 
 #[test]
-fn the_worst_case_spend_counts_the_whole_input_and_the_output_cap() {
-    // $1 and $5 per million tokens, in millionths of a dollar.
-    let caps = Caps::default();
-    let cost = worst_case_micro_usd(51_000, &caps, 1_000_000, 5_000_000);
-    assert_eq!(cost, 51_000 + 60_000);
-    // A pass on the largest memory stays under the $0.25 cap of §8.
-    assert!(cost < 250_000);
+fn tokens_are_counted_at_the_measured_rate_not_four_bytes_each() {
+    // A real memory of 224,508 bytes was counted at 100,747 tokens by the provider: never under it, and not far over.
+    let counted = tokens(&"x".repeat(224_508));
+    assert!((100_747..=105_000).contains(&counted), "{counted}");
+    assert_eq!(tokens(""), 0);
+    // The largest memory seen fits the default cap with room for the instructions.
+    assert!(counted < Caps::default().max_input_tokens);
 }
 
 #[test]

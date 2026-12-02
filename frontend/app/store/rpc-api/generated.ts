@@ -187,6 +187,7 @@ import type { CommandDeleteSubBlockData } from "@/types/rpc/CommandDeleteSubBloc
 import type { CommandDockNodeStatusData } from "@/types/rpc/CommandDockNodeStatusData";
 import type { CommandDreamApplyData } from "@/types/rpc/CommandDreamApplyData";
 import type { CommandDreamGetData } from "@/types/rpc/CommandDreamGetData";
+import type { CommandDreamNowData } from "@/types/rpc/CommandDreamNowData";
 import type { CommandDreamRejectData } from "@/types/rpc/CommandDreamRejectData";
 import type { CommandDreamRevertData } from "@/types/rpc/CommandDreamRevertData";
 import type { CommandDreamsListData } from "@/types/rpc/CommandDreamsListData";
@@ -347,6 +348,7 @@ import type { DeleteIdentityAccountResult } from "@/types/rpc/DeleteIdentityAcco
 import type { DesktopEvent } from "@/types/rpc/DesktopEvent";
 import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
+import type { DreamNowResult } from "@/types/rpc/DreamNowResult";
 import type { DreamsListResult } from "@/types/rpc/DreamsListResult";
 import type { DroneAccess } from "@/types/rpc/DroneAccess";
 import type { DroneApproval } from "@/types/rpc/DroneApproval";
@@ -2323,6 +2325,10 @@ export const GeneratedApi = {
   // command "agent:memory:dream_get"
   DreamGetCommand(client: RpcClient, data: CommandDreamGetData, opts?: RpcOpts): Promise<DreamGetResult> {
     return client.rpcCall("agent:memory:dream_get", data, opts);
+  },
+  // command "agent:memory:dream_now"
+  DreamNowCommand(client: RpcClient, data: CommandDreamNowData, opts?: RpcOpts): Promise<DreamNowResult> {
+    return client.rpcCall("agent:memory:dream_now", data, opts);
   },
   // command "agent:memory:dream_apply"
   DreamApplyCommand(client: RpcClient, data: CommandDreamApplyData, opts?: RpcOpts): Promise<DreamDecisionResult> {

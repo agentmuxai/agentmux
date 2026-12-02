@@ -116,6 +116,43 @@ pub fn agent_claude_config_dir(mstore: &crate::backend::storage::store::Store, a
         .unwrap_or_default()
 }
 
+/// The account a Dreams pass of an agent's memory runs on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DreamAccount {
+    /// The config folder of the agent's own account.
+    Dir(String),
+    /// The agent has no account recorded: the machine's default sign-in.
+    Default,
+    /// The agent has an account recorded but it cannot be resolved (its row was deleted, it is not a Claude account, or it
+    /// is the machine's own sign-in): the pass is held, never run on another account. The text says why.
+    Unresolved(String),
+}
+
+/// The decision of [`agent_dream_account`] from what was found: `bound` is `None` when the agent has no account
+/// recorded, else what resolving it gave; `env_dir` is the agent's own `CLAUDE_CONFIG_DIR` override (or empty).
+pub fn dream_account_from(bound: Option<Option<String>>, env_dir: String) -> DreamAccount {
+    match bound {
+        Some(Some(dir)) => DreamAccount::Dir(dir),
+        Some(None) => DreamAccount::Unresolved("the agent's account could not be resolved".to_string()),
+        None if env_dir.trim().is_empty() => DreamAccount::Default,
+        None => DreamAccount::Dir(env_dir),
+    }
+}
+
+/// The account a pass of this agent's memory runs on: its recorded account's config folder, else its own config
+/// override, else (nothing recorded) the machine's default sign-in. An agent whose recorded account does not resolve is
+/// not given the default: `agent_claude_config_dir` answers `""` for it, which would mean another account.
+pub fn agent_dream_account(mstore: &crate::backend::storage::store::Store, agent_id: &str) -> DreamAccount {
+    let bound = IDENTITY_STORES.get().and_then(|(id_store, identity_store)| {
+        crate::identity::resolver::agent_has_identity_binding(mstore, identity_store, agent_id).then(|| {
+            crate::identity::resolver::resolve_bound_claude_config_dir_for_agent(mstore, id_store, identity_store, agent_id)
+                .map(|d| d.to_string_lossy().into_owned())
+        })
+    });
+    let env_dir = mstore.agent_content_get(agent_id, "env").ok().flatten().map(|c| parse_claude_config_dir(&c.content)).unwrap_or_default();
+    dream_account_from(bound, env_dir)
+}
+
 /// Resolve the memory directory for `agent_id`. Reads the agent definition and
 /// its stored env blob to find `CLAUDE_CONFIG_DIR`. Returns an error only if
 /// the agent cannot be resolved at all — an instance row with a blank

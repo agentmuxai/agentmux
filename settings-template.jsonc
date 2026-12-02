@@ -590,6 +590,21 @@
     // See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.
     // "agent:rawsessionidledays": 7,
 
+    // Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy
+    // them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a
+    // model and queued dreams wait. A dream only proposes: nothing changes until you apply it
+    // in the Memory pane.
+    // "dreams:enabled": false,
+
+    // The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it
+    // reads.
+    // "dreams:model": "claude-sonnet-5-5",
+
+    // The most tokens one Dreams pass reads. The prompt is counted at the measured rate of
+    // memory text; notes that do not fit are left out of the pass, and its entry in the Memory
+    // pane says which.
+    // "dreams:maxtokens": 120000,
+
     // Remove the files of an agent's ended Claude sessions (it moved to another session, or its
     // newest session went unused for agent:rawsessionidledays) once the history AgentMux keeps
     // is proved to hold what they hold. Off until the history migration turns it on. See

@@ -13,11 +13,12 @@ use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    CommandDreamApplyData, CommandDreamGetData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
-    DreamDecisionResult, DreamGetResult, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST, COMMAND_DREAM_APPLY,
-    COMMAND_DREAM_GET, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
+    CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
+    COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
 use crate::backend::storage::dreams::trigger;
+use crate::server::app_api::dream_run;
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
 
 use super::AppState;
@@ -91,7 +92,14 @@ async fn dream_reject(state: &AppState, ctx: &RpcContext, cmd: CommandDreamRejec
     .map_err(|e| format!("agent:memory:dream_reject: {e}"))?
 }
 
+/// Queue a dream of one agent's memory (the pass itself runs in the loop).
+fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Result<DreamNowResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    dream_run::dream_now(state, &cmd.agent_id, agentmux_common::time::now_ms()).map(|id| DreamNowResult { id })
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    dream_run::start_loop(state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
@@ -101,6 +109,11 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_DREAM_GET, move |cmd: CommandDreamGetData, ctx| {
         let s = s.clone();
         async move { dream_get(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_NOW, move |cmd: CommandDreamNowData, ctx| {
+        let s = s.clone();
+        async move { dream_now(&s, &ctx, cmd) }
     });
     let s = state.clone();
     engine.register_typed(COMMAND_DREAM_APPLY, move |cmd: CommandDreamApplyData, ctx| {
@@ -215,6 +228,18 @@ mod tests {
             let e = dream_reject(&state, &ctx, CommandDreamRejectData { id: "d1".into() }).await.unwrap_err();
             assert!(e.starts_with("FORBIDDEN"), "{e}");
         }
+    }
+
+    #[tokio::test]
+    async fn only_the_person_can_ask_for_a_dream_now() {
+        let state = test_state();
+        let agent = RpcContext { agent_id: "worker".to_string(), operator_proven: true, ..Default::default() };
+        for ctx in [agent, RpcContext::default()] {
+            let e = dream_now(&state, &ctx, CommandDreamNowData { agent_id: "a".into() }).unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+        }
+        let e = dream_now(&state, &RpcContext::operator_for_tests(), CommandDreamNowData { agent_id: "nobody".into() }).unwrap_err();
+        assert!(e.contains("no agent"), "{e}");
     }
 
     #[tokio::test]

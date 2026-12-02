@@ -454,6 +454,8 @@ mod spawn_site_coverage {
          "test: runs git on a pseudoterminal in a scratch repository whose own configuration names marker programs, to prove no pager it names runs; no agent code"),
         ("src/backend/git_program_settings_tests.rs", "program", 1,
          "test: runs git in a scratch repository whose own configuration names marker programs, with none of the person's configuration, to prove they do not run; loopback addresses only, no agent code"),
+        ("src/backend/memory/dream_model_tests.rs", "program", 1,
+         "test: runs stock programs (`cat` or `findstr` to echo its input; `sleep` or `ping` as a child that never reads it or never ends) to prove the model call gives its prompt and reads its output, and that its one deadline stops a stalled child and its process group; fixed arguments, no agent code"),
         ("src/backend/transcript/framer_tests.rs", "&exe", 1,
          "test: re-runs the test harness as writer, framer and reader children on one scratch store (ignored; the multi-process stress)"),
         ("src/backend/transcript/framer_tests.rs", "\"ping\"", 1,

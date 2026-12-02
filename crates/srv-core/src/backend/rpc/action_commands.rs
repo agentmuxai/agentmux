@@ -47,6 +47,7 @@ pub const ALWAYS: &[&str] = &[
     "agent.takeover",
     "agent:memory:adopt",
     "agent:memory:dream_apply",
+    "agent:memory:dream_now",
     "agent:memory:dream_reject",
     "agent:memory:dream_revert",
     "agent:memory:release",

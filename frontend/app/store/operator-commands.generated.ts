@@ -57,6 +57,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "agent:memory:diff",
     "agent:memory:dream_apply",
     "agent:memory:dream_get",
+    "agent:memory:dream_now",
     "agent:memory:dream_reject",
     "agent:memory:dream_revert",
     "agent:memory:dreams_list",

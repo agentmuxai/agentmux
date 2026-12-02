@@ -364,6 +364,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window()/creation_flags in this file"),
     ("crates/srv-core/src/backend/mcp_probe.rs", "command", 1,
      "no-window: calls no_window()/creation_flags in this file"),
+    ("crates/srv-core/src/backend/memory/dream_model_tests.rs", "program", 1,
+     "test: unit-test or fixture code, never on a user machine"),
     ("crates/srv-core/src/backend/remote/helper_install.rs", "\"sh\"", 2,
      "not-windows: a unix-only test (cfg(unix), target_os, or a branch cfg!(windows) skips)"),
     ("crates/srv-core/src/backend/fs_ops/host_jobs.rs", "\"mkfifo\"", 1,

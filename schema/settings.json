@@ -1189,6 +1189,24 @@
           "description": "How many days an agent's newest Claude session may go unused, with nothing running it, before AgentMux ends it: it checks that the history it keeps holds everything in the session's files, keeps whatever it lacks, and removes the files by session id. The agent then continues from its history in a new session. A shorter limit removes the files sooner; the most it accepts is 30. A stop, a restart or a quit does not end a session. See docs/specs/SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md section 5.4.",
           "x-section": "Agents"
         },
+        "dreams:enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let Dreams run: a queued dream reads one agent's memory notes and asks a model to tidy them (merge duplicates, drop stale notes). Off by default; while off nothing is sent to a model and queued dreams wait. A dream only proposes: nothing changes until you apply it in the Memory pane.",
+          "x-section": "Agents"
+        },
+        "dreams:model": {
+          "type": "string",
+          "default": "claude-sonnet-5-5",
+          "description": "The model a Dreams pass runs on. It runs on the sign-in of the agent whose memory it reads.",
+          "x-section": "Agents"
+        },
+        "dreams:maxtokens": {
+          "type": "integer",
+          "default": 120000,
+          "description": "The most tokens one Dreams pass reads. The prompt is counted at the measured rate of memory text; notes that do not fit are left out of the pass, and its entry in the Memory pane says which.",
+          "x-section": "Agents"
+        },
         "history:sessionfilesweep": {
           "type": "boolean",
           "default": false,

@@ -184,3 +184,17 @@ pub struct DreamDecisionResult {
     pub steps: u32,
     pub stale: Vec<String>,
 }
+
+/// `agent:memory:dream_now`: queue a dream of one agent's personal memory, which the loop runs at its next round when
+/// Dreams are on and nothing holds it back. The answer is the new dream's id.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamNowData {
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamNowResult {
+    pub id: String,
+}
