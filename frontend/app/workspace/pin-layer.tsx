@@ -58,6 +58,17 @@ export function PinLayer(props: { tabShown: (tabId: string) => boolean }): JSX.E
         });
     });
 
+    // The pinned pane is never maximized, from any control (layoutMagnify.ts).
+    createEffect(() => {
+        const m = model();
+        const nodeId = pinnedPane()?.nodeId;
+        if (!m || !nodeId) return;
+        m.pinnedNodeId = nodeId;
+        onCleanup(() => {
+            if (m.pinnedNodeId === nodeId) m.pinnedNodeId = null;
+        });
+    });
+
     // The tile's own box in its tab's layout, to the pixel.
     const box = createMemo<JSX.CSSProperties>(() => {
         const nodeId = pinnedPane()?.nodeId;
@@ -65,14 +76,11 @@ export function PinLayer(props: { tabShown: (tabId: string) => boolean }): JSX.E
         return { ...transform, "pointer-events": "auto", display: held() && transform ? undefined : "none" };
     });
     // A DOM pane drawn over the tab's own panes: a browser pane of that tab under it is cut away where the slot is
-    // (pane-overlay-auto.ts). Not when the pinned pane is itself a browser pane: the cut would open its own page too.
+    // (pane-overlay-auto.ts). Not when the pinned pane shows a browser pane itself: the cut would open its own page too.
     const cutsBrowserPanes = createMemo(() => {
-        const members = pinnedPane()?.members ?? [];
-        const isBrowser = (blockId: string) => {
-            const view = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta?.["view"];
-            return resolveEffectiveViewType(typeof view === "string" ? view : "") === "browser";
-        };
-        return held() && !members.some(isBrowser);
+        const shown = pinnedPane()?.shownBlockId;
+        const view = shown ? MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", shown))()?.meta?.["view"] : undefined;
+        return held() && !!shown && resolveEffectiveViewType(typeof view === "string" ? view : "") !== "browser";
     });
     const minimized = createMemo(() => {
         const nodeId = pinnedPane()?.nodeId;

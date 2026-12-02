@@ -6,7 +6,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Pane = { blockId: string; tabId: string; nodeId: string | null; members: string[] };
+type Pane = { blockId: string; tabId: string; nodeId: string | null; members: string[]; shownBlockId: string };
 type Mount = { nodeId: string; el: HTMLElement } | null;
 
 const [pane, setPane] = createSignal<Pane | null>(null);
@@ -14,6 +14,7 @@ const [magnified, setMagnified] = createSignal<string | undefined>(undefined);
 const [rects, setRects] = createSignal<Record<string, { transform: Record<string, unknown> }>>({});
 const [mount, setMount] = createSignal<Mount>(null);
 const [view, setView] = createSignal("term");
+const [viewOfBlock, setViewOfBlock] = createSignal<Record<string, string>>({});
 const pinMount = Object.assign(() => mount(), { _set: (v: Mount) => setMount(v) });
 const homeModel = {
     magnifiedNodeIdAtom: () => magnified(),
@@ -21,13 +22,14 @@ const homeModel = {
     minimizedNodeIds: () => new Set<string>(),
     gapSizePx: () => 3,
     pinMount,
+    pinnedNodeId: null as string | null,
 };
 
 vi.mock("@/app/store/pin-state", () => ({ pinnedPane: () => pane() }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({ getLayoutModelForTabById: () => homeModel }));
 vi.mock("@/app/block/block", () => ({ resolveEffectiveViewType: (v: string) => v }));
 vi.mock("@/app/store/global", () => ({
-    MOS: { makeORef: (t: string, id: string) => `${t}:${id}`, getMuxObjectAtom: () => () => ({ meta: { view: view() } }) },
+    MOS: { makeORef: (t: string, id: string) => `${t}:${id}`, getMuxObjectAtom: (oref: string) => () => ({ meta: { view: viewOfBlock()[oref.slice("block:".length)] ?? view() } }) },
 }));
 
 import { drawnInLayer, PinLayer } from "./pin-layer";
@@ -40,7 +42,8 @@ let host: HTMLDivElement;
 const slot = () => host.querySelector<HTMLElement>("[data-pin-slot]");
 
 beforeEach(() => {
-    setPane({ blockId: "a", tabId: "t1", nodeId: "n-a", members: ["a"] });
+    setPane({ blockId: "a", tabId: "t1", nodeId: "n-a", members: ["a"], shownBlockId: "a" });
+    setViewOfBlock({});
     setMagnified(undefined);
     setRects({ "n-a": { transform: { top: 0, left: 0, transform: "translate3d(12px,34px, 0)", position: "absolute", width: "560px", height: "780px" } } });
     setMount(null);
@@ -130,5 +133,20 @@ describe("PinLayer", () => {
         setView("term");
         setDisplayed("t1");
         expect(slot()!.hasAttribute("data-pane-overlay")).toBe(false);
+    });
+
+    it("follows the tab of the pinned pane that shows: an unshown browser tab does not stop the cut", () => {
+        setDisplayed("t2");
+        setPane({ blockId: "a", tabId: "t1", nodeId: "n-a", members: ["a", "b"], shownBlockId: "a" });
+        setViewOfBlock({ a: "term", b: "browser" });
+        expect(slot()!.hasAttribute("data-pane-overlay")).toBe(true);
+        setPane({ blockId: "a", tabId: "t1", nodeId: "n-a", members: ["a", "b"], shownBlockId: "b" });
+        expect(slot()!.hasAttribute("data-pane-overlay")).toBe(false);
+    });
+
+    it("marks the pinned pane's node on its own layout, so no control maximizes it, and clears it when unpinned", () => {
+        expect(homeModel.pinnedNodeId).toBe("n-a");
+        setPane(null);
+        expect(homeModel.pinnedNodeId).toBeNull();
     });
 });

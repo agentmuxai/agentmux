@@ -20,6 +20,8 @@ export type PinnedPane = {
     nodeId: string | null;
     /** Every tab of the pane: a pane with several tabs is pinned whole. */
     members: string[];
+    /** The tab of the pane that shows now. */
+    shownBlockId: string;
 };
 
 /** The tab of `tabIds` whose block list holds `blockId`. */
@@ -38,12 +40,13 @@ function readPinnedPane(): PinnedPane | null {
         ?.leafs()
         .find((l) => effectiveStack(l.data).includes(pin.blockid));
     const members = leaf ? effectiveStack(leaf.data).filter(Boolean) : [pin.blockid];
-    return { blockId: pin.blockid, tabId, nodeId: leaf?.id ?? null, members };
+    const shownBlockId = (leaf?.data?.activeBlockId && members.includes(leaf.data.activeBlockId) ? leaf.data.activeBlockId : undefined) ?? pin.blockid;
+    return { blockId: pin.blockid, tabId, nodeId: leaf?.id ?? null, members, shownBlockId };
 }
 
 function same(a: PinnedPane | null, b: PinnedPane | null): boolean {
     if (a == null || b == null) return a === b;
-    return a.blockId === b.blockId && a.tabId === b.tabId && a.nodeId === b.nodeId && a.members.join("\n") === b.members.join("\n");
+    return a.blockId === b.blockId && a.tabId === b.tabId && a.nodeId === b.nodeId && a.shownBlockId === b.shownBlockId && a.members.join("\n") === b.members.join("\n");
 }
 
 let shared: (() => PinnedPane | null) | undefined;

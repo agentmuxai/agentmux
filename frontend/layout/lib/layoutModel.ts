@@ -346,6 +346,8 @@ export class LayoutModel {
      * window tab is showing): `DisplayNode` moves the node's single `.tile-leaf` into `el`, as it does for magnify, so
      * the pane is never mounted twice. Published by `PinLayer` (app/workspace/pin-layer.tsx).
      */
+    /** The node of this tab's layout that holds the window's pinned pane, or null (set by the pin layer). It is not maximized. */
+    pinnedNodeId: string | null = null;
     pinMount: SignalAtom<{ nodeId: string; el: HTMLElement } | null> = createSignalAtom<{ nodeId: string; el: HTMLElement } | null>(null);
 
     /**
