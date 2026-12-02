@@ -185,6 +185,53 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
     );
 }
 
+/** One dream of the list: its head, why it is held, and the open detail. */
+function DreamRow(props: {
+    dream: DreamView;
+    whose: string;
+    when: string;
+    state: string;
+    open: boolean;
+    onToggle: () => void;
+    onState: (state: string) => void;
+}): JSX.Element {
+    const d = props.dream;
+    const state = () => find(STATES, props.state);
+    const trigger = () => find(TRIGGERS, d.trigger_kind);
+    const hold = () => find(HOLD_REASONS, d.hold_reason);
+    return (
+        <li class="dreams-row" classList={{ "is-open": props.open }}>
+            <Button
+                variant="row"
+                class="dreams-row-head"
+                pressed={props.open}
+                aria-expanded={props.open}
+                onClick={props.onToggle}
+            >
+                <span class="dreams-row-when">{props.when}</span>
+                <span class="dreams-row-whose">{props.whose}</span>
+                <span class="dreams-row-trigger">{trigger() ? t(trigger()!.labelKey) : d.trigger_kind}</span>
+                <Pill tone={state()?.tone ?? "neutral"}>{state() ? t(state()!.labelKey) : props.state}</Pill>
+                <span class="dreams-row-cost">
+                    <CostText dream={d} />
+                </span>
+            </Button>
+            <Show when={props.state === "held" && d.hold_reason}>
+                <div class="dreams-row-hold">
+                    {hold()
+                        ? t(hold()!.labelKey)
+                        : skippedWhy(d.hold_reason) !== null
+                          ? t("memory.dreams.hold.skipped", { why: skippedWhy(d.hold_reason) })
+                          : d.hold_reason}
+                </div>
+            </Show>
+            <Show when={props.open}>
+                <DreamDetail dream={d} state={props.state} onState={props.onState} />
+            </Show>
+        </li>
+    );
+}
+
 export function DreamsManager(): JSX.Element {
     const [dreams, setDreams] = createSignal<DreamView[]>([]);
     const [more, setMore] = createSignal<{ before_ms: number; before_id: string } | undefined>();
@@ -231,51 +278,17 @@ export function DreamsManager(): JSX.Element {
                 </Show>
                 <ul class="dreams-list">
                     <For each={dreams()}>
-                        {(d) => {
-                            const stateId = () => decided()[d.id] ?? d.state;
-                            const state = () => find(STATES, stateId());
-                            const trigger = () => find(TRIGGERS, d.trigger_kind);
-                            const hold = () => find(HOLD_REASONS, d.hold_reason);
-                            return (
-                                <li class="dreams-row" classList={{ "is-open": open() === d.id }}>
-                                    <Button
-                                        variant="row"
-                                        class="dreams-row-head"
-                                        pressed={open() === d.id}
-                                        aria-expanded={open() === d.id}
-                                        onClick={() => setOpen(open() === d.id ? null : d.id)}
-                                    >
-                                        <span class="dreams-row-when">{when(d.created_at_ms)}</span>
-                                        <span class="dreams-row-whose">{whose(d)}</span>
-                                        <span class="dreams-row-trigger">
-                                            {trigger() ? t(trigger()!.labelKey) : d.trigger_kind}
-                                        </span>
-                                        <Pill tone={state()?.tone ?? "neutral"}>
-                                            {state() ? t(state()!.labelKey) : stateId()}
-                                        </Pill>
-                                        <span class="dreams-row-cost">
-                                            <CostText dream={d} />
-                                        </span>
-                                    </Button>
-                                    <Show when={stateId() === "held" && d.hold_reason}>
-                                        <div class="dreams-row-hold">
-                                            {hold()
-                                                ? t(hold()!.labelKey)
-                                                : skippedWhy(d.hold_reason) !== null
-                                                  ? t("memory.dreams.hold.skipped", { why: skippedWhy(d.hold_reason) })
-                                                  : d.hold_reason}
-                                        </div>
-                                    </Show>
-                                    <Show when={open() === d.id}>
-                                        <DreamDetail
-                                            dream={d}
-                                            state={stateId()}
-                                            onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
-                                        />
-                                    </Show>
-                                </li>
-                            );
-                        }}
+                        {(d) => (
+                            <DreamRow
+                                dream={d}
+                                whose={whose(d)}
+                                when={when(d.created_at_ms)}
+                                state={decided()[d.id] ?? d.state}
+                                open={open() === d.id}
+                                onToggle={() => setOpen(open() === d.id ? null : d.id)}
+                                onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
+                            />
+                        )}
                     </For>
                 </ul>
                 <Show when={more()}>
