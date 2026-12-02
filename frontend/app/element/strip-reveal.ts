@@ -7,7 +7,8 @@
 // docs/specs/SPEC_PANE_TAB_STRIP_REVEAL_SELECTED_2026_10_15.md §5).
 //
 // The last item scrolls the strip to its very end, so it shows whole with
-// whatever follows it (a separator, the add button). Any other item scrolls
+// whatever follows it (a separator, the add button); when the item and what follows it are wider than the strip,
+// it scrolls to the item's start instead, so the label is not cut. Any other item scrolls
 // the least amount that brings it fully into view; a strip that fades its
 // edges passes `edgeClearance` so the item lands beside the fade, not under it.
 //
@@ -64,10 +65,17 @@ export function revealTargetScrollLeft(
         const next = Math.min(max, Math.max(0, target));
         return next === g.scrollLeft ? null : next;
     };
-    if (isLast) return pick(max);
-    if (isFirst) return pick(0);
     const left = g.itemLeft / g.zoom;
     const right = g.itemRight / g.zoom;
+    if (isLast) {
+        // Measured, and with what follows it too wide for the room to show the item's start at the very end: the item's
+        // start is what to show, beside the fade, not the end of the item's tail.
+        const measured = g.itemRight > g.itemLeft;
+        const startAtEnd = left - (max - g.scrollLeft);
+        if (measured && startAtEnd < 0) return pick(g.scrollLeft + left - edgeClearance);
+        return pick(max);
+    }
+    if (isFirst) return pick(0);
     // A fade only covers an edge with more content beyond it.
     const leftFade = g.scrollLeft > 1 ? edgeClearance : 0;
     const rightFade = g.scrollLeft < max - 1 ? edgeClearance : 0;
@@ -84,7 +92,7 @@ export function revealTargetScrollLeft(
 export function revealInStrip(strip: HTMLElement, item: HTMLElement, isLast: boolean, options: StripRevealOptions = {}): boolean {
     if (strip.scrollWidth <= strip.clientWidth) return false; // nothing scrolls
     let g: StripRevealGeometry;
-    if (isLast || options.isFirst) {
+    if (options.isFirst && !isLast) {
         g = { scrollLeft: strip.scrollLeft, scrollWidth: strip.scrollWidth, clientWidth: strip.clientWidth, itemLeft: 0, itemRight: 0, zoom: 1 };
     } else {
         const stripRect = strip.getBoundingClientRect();
