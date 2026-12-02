@@ -176,10 +176,24 @@ if [ "${STRIP_MAPS:-0}" = "1" ]; then
 fi
 phase_done "frontend"
 
+# A release keeps line tables in its PDBs, so a minidump of a wedged srv names every function and not only
+# offsets (pack-windows-symbols.sh, below, keeps the PDBs; the shipped exes are the same size, because on
+# Windows the symbols live in the PDB). Asked for here, for the two Windows builds whose PDBs are packed, and
+# not in [profile.release]: there it reached every platform, and macOS and Linux paid for debug info in a full
+# LTO link only to strip it. A value the caller set wins.
+RELEASE_DEBUG_SET_HERE=0
+if [ "${STRIP_MAPS:-0}" = "1" ] && [ -z "${CARGO_PROFILE_RELEASE_DEBUG:-}" ]; then
+    export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+    RELEASE_DEBUG_SET_HERE=1
+fi
 task build:backend
 phase_done "srv (cargo build --release)"
 task build:host
 phase_done "host"
+# Only those two: what is built after this (the remote helpers, for other platforms) keeps the profile as it is.
+if [ "$RELEASE_DEBUG_SET_HERE" = "1" ]; then
+    unset CARGO_PROFILE_RELEASE_DEBUG
+fi
 # The release's PDBs, kept for reading a wedged srv's dump. Packed beside the output, not in it (the
 # release workflow decides where they are stored; they are private and never a release asset).
 if [ "${STRIP_MAPS:-0}" = "1" ] && [ -n "$OUTDIR" ]; then

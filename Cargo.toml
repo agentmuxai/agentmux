@@ -20,10 +20,10 @@ debug = "line-tables-only"
 
 [profile.release]
 strip = true
-# Line tables, so the PDB a release build writes names every function (the shipped exe is the same size:
-# on Windows the symbols live in the PDB, not in the exe). Without them a minidump of a wedged srv shows
-# only offsets. scripts/pack-windows-symbols.sh keeps the PDB; it is never shipped.
-debug = "line-tables-only"
+# No `debug` here. The Windows release build asks for line tables itself (scripts/package.sh sets
+# CARGO_PROFILE_RELEASE_DEBUG for it, so its PDBs name every function). Set here it applies to every
+# platform, and under full LTO with one codegen unit macOS and Linux carry the debug info through the
+# whole link only to strip it: the macOS release build went from about 90 minutes to 5 hours.
 lto = true
 codegen-units = 1
 opt-level = "s"
