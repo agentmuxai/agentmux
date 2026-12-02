@@ -704,7 +704,7 @@ impl Turn {
         let Some(model) = crate::backend::agent_runtime::flag_value(cmd, &["--model", "-m"]) else { return };
         crate::backend::context_reading::drop_model_other_than(&self.block_id, model);
         if let Some(b) = self.broker.as_deref() {
-            crate::backend::agent_runtime::publish_container_reply(b, &self.block_id);
+            crate::backend::agent_runtime_container::publish_container_reply(b, &self.block_id);
         }
     }
 
@@ -752,7 +752,7 @@ impl Turn {
         core::report_provider_turn(block_id, run_failure.as_ref(), mstore);
         // The turn's reply names the model it came from: the pane's chip holds it against the selection.
         if let Some(b) = broker.as_deref() {
-            crate::backend::agent_runtime::publish_container_reply(b, block_id);
+            crate::backend::agent_runtime_container::publish_container_reply(b, block_id);
         }
         // A finished turn is when the agent's running summary may be due for an update (a host agent's
         // persistent reader does this; without it a container agent never got one, so a compaction
