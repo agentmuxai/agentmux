@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::backend::agent_state::{unavailable_of_block, AgentState};
 use crate::backend::obj::{self, Block};
+use crate::server::api_error::ApiError;
 use crate::server::AppState;
 
 /// What `check_limits` did.
@@ -53,7 +54,7 @@ fn limited_panes(state: &AppState, blocks: &[Block], now_ms: u64) -> Vec<(String
 
 /// Checks the agents out of quota: those on `account` (its id, label or email) when given, else all of them.
 /// BLOCKING.
-fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimitsResult, String> {
+fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimitsResult, ApiError> {
     let now_ms = agentmux_common::time::now_ms_u64();
     let accounts = state.id_store.identity_list(None).unwrap_or_default();
     let wanted: Option<String> = match account.map(str::trim).filter(|a| !a.is_empty()) {
@@ -62,8 +63,8 @@ fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimits
             let found: Vec<&_> = accounts.iter().filter(|a| crate::identity::account_numbering::names(a, wanted, &accounts)).collect();
             match found.as_slice() {
                 [one] => Some(one.id.clone()),
-                [] => return Err(format!("no account named \"{wanted}\"; Identity with action \"accounts\" lists them")),
-                _ => return Err(format!("\"{wanted}\" names more than one account; use its id")),
+                [] => return Err(ApiError::internal(format!("no account named \"{wanted}\"; Identity with action \"accounts\" lists them"))),
+                _ => return Err(ApiError::internal(format!("\"{wanted}\" names more than one account; use its id"))),
             }
         }
     };
@@ -87,6 +88,6 @@ fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimits
 }
 
 /// [`check_blocking`] off the async workers.
-pub(crate) async fn check_account_limits(state: AppState, account: Option<String>) -> Result<CheckLimitsResult, String> {
+pub(crate) async fn check_account_limits(state: AppState, account: Option<String>) -> Result<CheckLimitsResult, ApiError> {
     tokio::task::spawn_blocking(move || check_blocking(&state, account.as_deref())).await.map_err(|e| e.to_string())?
 }
