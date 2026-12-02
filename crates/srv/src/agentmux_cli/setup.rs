@@ -31,6 +31,12 @@ pub struct SetupArgs {
     /// Do not install a service.
     #[arg(long)]
     pub no_service: bool,
+    /// Let other AgentMux computers on the local network find this one (turns on `network:lan_discovery`).
+    #[arg(long, conflicts_with = "no_lan")]
+    pub lan: bool,
+    /// Keep this computer off the local network (turns off `network:lan_discovery`).
+    #[arg(long)]
+    pub no_lan: bool,
     /// Do not start the server now.
     #[arg(long)]
     pub no_start: bool,
@@ -50,6 +56,8 @@ pub struct SetupArgs {
 pub struct Plan {
     pub settings: Settings,
     pub service: bool,
+    /// The local network choice (`network:lan_discovery`) when it was named or asked; `None` leaves the setting as it is.
+    pub lan: Option<bool>,
     pub start: bool,
     pub open: bool,
 }
@@ -77,6 +85,8 @@ const SECRETS_QUESTION: &str = "Where should secrets (API keys and connected acc
   keychain  this machine's keychain, where the desktop app keeps them";
 const SERVICE_QUESTION: &str = "Start AgentMux at every login?
   It runs as you, with no administrator or root rights.";
+const LAN_QUESTION: &str = "Let other AgentMux computers on your local network find this one?
+  They still need your approval to pair. Your firewall must also let them in; AgentMux does not change it from here.";
 const OPEN_QUESTION: &str = "Open AgentMux in your browser now?
   This opens your browser at this server's address. The page shows a short phrase; you check it matches the one here, which keeps another user of this computer from opening your AgentMux.";
 
@@ -86,7 +96,7 @@ pub fn asks(args: &SetupArgs) -> bool {
 }
 
 /// What setup would do, from the flags, the current settings and the answers.
-pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, service_installed: bool, ask: &mut impl Ask) -> Result<Plan, String> {
+pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, service_installed: bool, current_lan: bool, ask: &mut impl Ask) -> Result<Plan, String> {
     if !ask.interactive() && !args.yes {
         return Err("setup asks questions and there is no terminal: add --yes to take the defaults, and give each choice as a flag (--port, --secret-store, --service or --no-service)".into());
     }
@@ -119,10 +129,20 @@ pub fn plan(args: &SetupArgs, current: &Settings, service_supported: bool, servi
         // Not named and not asked: the service stays as it is, so a rerun changes only what it is told to.
         service_installed
     };
+    // The local network, a choice the desktop app has as a setting too: named by a flag, asked, or left as it is.
+    let lan = if args.lan {
+        Some(true)
+    } else if args.no_lan {
+        Some(false)
+    } else if asking {
+        Some(ask.yes_no(LAN_QUESTION, current_lan))
+    } else {
+        None
+    };
     let start = !args.no_start;
     // Opening the browser needs the person at a terminal to confirm the page; a script is told the command instead.
     let open = start && !args.no_open && ask.interactive() && (!asking || ask.yes_no(OPEN_QUESTION, true));
-    Ok(Plan { settings: Settings { port, secret_store, public_origin }, service, start, open })
+    Ok(Plan { settings: Settings { port, secret_store, public_origin }, service, lan, start, open })
 }
 
 fn parse_port(text: &str) -> Result<u16, String> {
@@ -240,7 +260,7 @@ mod tests {
 
     #[test]
     fn no_question_speaks_of_signing_in_to_agentmux() {
-        for q in [PORT_QUESTION, SECRETS_QUESTION, SERVICE_QUESTION, OPEN_QUESTION] {
+        for q in [PORT_QUESTION, SECRETS_QUESTION, SERVICE_QUESTION, LAN_QUESTION, OPEN_QUESTION] {
             assert!(!q.to_ascii_lowercase().contains("sign"), "{q}");
             assert!(q.lines().next().unwrap().len() < 80, "the question is a short line: {q}");
         }
@@ -295,7 +315,7 @@ mod tests {
     #[test]
     fn with_no_terminal_and_no_yes_setup_refuses_and_asks_nothing() {
         let mut ask = Script::new(false, &[]);
-        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut ask).unwrap_err();
+        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, false, &mut ask).unwrap_err();
         assert!(e.contains("--yes") && e.contains("no terminal"), "{e}");
         assert!(ask.asked.is_empty());
     }
@@ -303,12 +323,12 @@ mod tests {
     #[test]
     fn yes_with_no_terminal_takes_the_defaults_and_leaves_the_service_as_it_is() {
         let mut ask = Script::new(false, &[]);
-        let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, false, &mut ask).unwrap();
-        assert_eq!(p, Plan { settings: Settings::default(), service: false, start: true, open: false });
+        let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, false, false, &mut ask).unwrap();
+        assert_eq!(p, Plan { settings: Settings::default(), service: false, lan: None, start: true, open: false });
         assert!(ask.asked.is_empty(), "nothing is asked");
-        let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, true, &mut Script::new(false, &[])).unwrap();
+        let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, true, false, &mut Script::new(false, &[])).unwrap();
         assert!(p.service, "an installed service is kept by a rerun that does not name it");
-        let p = plan(&flags(|a| a.port = Some(7500)), &Settings::default(), true, false, &mut Script::new(false, &[])).unwrap_err();
+        let p = plan(&flags(|a| a.port = Some(7500)), &Settings::default(), true, false, false, &mut Script::new(false, &[])).unwrap_err();
         assert!(p.contains("--yes"), "{p}");
     }
 
@@ -321,34 +341,56 @@ mod tests {
             a.service = true;
             a.no_open = true;
         });
-        let p = plan(&a, &Settings::default(), true, false, &mut Script::new(false, &[])).unwrap();
+        let p = plan(&a, &Settings::default(), true, false, false, &mut Script::new(false, &[])).unwrap();
         assert_eq!((p.settings.port, p.settings.secret_store, p.service, p.start, p.open), (7380, SecretStore::File, true, true, false));
     }
 
     #[test]
     fn yes_keeps_what_an_earlier_run_chose() {
         let current = Settings { port: 7500, secret_store: SecretStore::Keychain, public_origin: Some("http://127.0.0.1:9000".into()) };
-        let p = plan(&flags(|a| a.yes = true), &current, true, false, &mut Script::new(true, &[])).unwrap();
+        let p = plan(&flags(|a| a.yes = true), &current, true, false, false, &mut Script::new(true, &[])).unwrap();
         assert_eq!(p.settings, current);
     }
 
     #[test]
     fn a_flag_is_not_asked_and_the_rest_are() {
-        let mut ask = Script::new(true, &["keychain", "n", ""]);
-        let p = plan(&flags(|a| a.port = Some(7400)), &Settings::default(), true, false, &mut ask).unwrap();
+        let mut ask = Script::new(true, &["keychain", "n", "", ""]);
+        let p = plan(&flags(|a| a.port = Some(7400)), &Settings::default(), true, false, false, &mut ask).unwrap();
         assert_eq!(p.settings.port, 7400);
         assert_eq!(p.settings.secret_store, SecretStore::Keychain);
         assert!(!p.service, "the person said no to the service");
+        assert_eq!(p.lan, Some(false), "the person took the default: off the local network");
         assert!(p.open, "the person took the default: open the browser now");
-        assert_eq!(ask.asked.len(), 3, "secret store, service, open the browser: {:?}", ask.asked);
+        assert_eq!(ask.asked.len(), 4, "secret store, service, local network, open the browser: {:?}", ask.asked);
         assert!(ask.asked.iter().all(|q| !q.contains("Web port")), "the port had a flag");
+    }
+
+    #[test]
+    fn the_local_network_is_a_flag_a_question_or_left_alone() {
+        // Named: not asked.
+        let mut ask = Script::new(true, &["", "", "", ""]);
+        let p = plan(&flags(|a| a.lan = true), &Settings::default(), true, false, false, &mut ask).unwrap();
+        assert_eq!(p.lan, Some(true));
+        assert!(ask.asked.iter().all(|q| !q.contains("local network")), "{:?}", ask.asked);
+        let p = plan(&flags(|a| a.no_lan = true), &Settings::default(), true, false, true, &mut Script::new(true, &["", "", "", ""])).unwrap();
+        assert_eq!(p.lan, Some(false));
+        // Asked: the answer, and the default is what the setting is now.
+        let mut ask = Script::new(true, &["", "", "", "y", ""]);
+        let p = plan(&SetupArgs::default(), &Settings::default(), true, false, false, &mut ask).unwrap();
+        assert_eq!(p.lan, Some(true));
+        let p = plan(&SetupArgs::default(), &Settings::default(), true, false, true, &mut Script::new(true, &["", "", "", "", ""])).unwrap();
+        assert_eq!(p.lan, Some(true), "Enter keeps it on");
+        // `--yes` and a script that names nothing leave the setting as it is.
+        let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, false, true, &mut Script::new(false, &[])).unwrap();
+        assert_eq!(p.lan, None);
+        assert!(SetupArgs::try_parse_from_flags(&["--lan", "--no-lan"]).is_err(), "the two flags exclude each other");
     }
 
     #[test]
     fn an_empty_answer_keeps_the_current_choice() {
         let current = Settings { port: 7555, ..Settings::default() };
-        let mut ask = Script::new(true, &["", "", "", ""]);
-        let p = plan(&SetupArgs::default(), &current, true, false, &mut ask).unwrap();
+        let mut ask = Script::new(true, &["", "", "", "", ""]);
+        let p = plan(&SetupArgs::default(), &current, true, false, false, &mut ask).unwrap();
         assert_eq!(p.settings.port, 7555);
         assert_eq!(p.settings.secret_store, SecretStore::File);
         assert!(p.service && p.start && p.open);
@@ -360,19 +402,19 @@ mod tests {
             let e = plan(&flags(|a| {
                 a.yes = true;
                 a.port = Some(bad);
-            }), &Settings::default(), true, false, &mut Script::new(false, &[])).unwrap_err();
+            }), &Settings::default(), true, false, false, &mut Script::new(false, &[])).unwrap_err();
             assert!(e.contains("1024 to 65534"), "{bad}: {e}");
         }
-        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["seven thousand", "7k", "-1"])).unwrap_err();
+        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, false, &mut Script::new(true, &["seven thousand", "7k", "-1"])).unwrap_err();
         assert!(e.contains("not a port number"), "{e}");
-        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut Script::new(true, &["", "vault", "vault", "vault"])).unwrap_err();
+        let e = plan(&SetupArgs::default(), &Settings::default(), true, false, false, &mut Script::new(true, &["", "vault", "vault", "vault"])).unwrap_err();
         assert!(e.contains("neither"), "{e}");
     }
 
     #[test]
     fn a_mistyped_answer_is_said_and_asked_again_and_the_next_one_is_taken() {
-        let mut ask = Script::new(true, &["seven thousand", "80", "7400", "Vault", "KeyChain", "", ""]);
-        let p = plan(&SetupArgs::default(), &Settings::default(), true, false, &mut ask).unwrap();
+        let mut ask = Script::new(true, &["seven thousand", "80", "7400", "Vault", "KeyChain", "", "", ""]);
+        let p = plan(&SetupArgs::default(), &Settings::default(), true, false, false, &mut ask).unwrap();
         assert_eq!((p.settings.port, p.settings.secret_store), (7400, SecretStore::Keychain));
         assert_eq!(ask.notes.len(), 3, "what was wrong with each: {:?}", ask.notes);
         assert!(ask.notes[0].contains("not a port number") && ask.notes[0].contains("1024 to 65534"), "{:?}", ask.notes);
@@ -387,24 +429,24 @@ mod tests {
                 a.yes = true;
                 a.public_origin = Some(ok.into());
             });
-            assert_eq!(plan(&a, &Settings::default(), true, false, &mut Script::new(false, &[])).unwrap().settings.public_origin.as_deref(), Some(ok));
+            assert_eq!(plan(&a, &Settings::default(), true, false, false, &mut Script::new(false, &[])).unwrap().settings.public_origin.as_deref(), Some(ok));
         }
         for bad in ["https://127.0.0.1:8080", "http://localhost:8080", "http://example.com", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:x"] {
             let a = flags(|a| {
                 a.yes = true;
                 a.public_origin = Some(bad.into());
             });
-            assert!(plan(&a, &Settings::default(), true, false, &mut Script::new(false, &[])).is_err(), "{bad}");
+            assert!(plan(&a, &Settings::default(), true, false, false, &mut Script::new(false, &[])).is_err(), "{bad}");
         }
     }
 
     #[test]
     fn where_there_is_no_service_none_is_installed_or_asked_about() {
-        let mut ask = Script::new(true, &["", "", ""]);
-        let p = plan(&SetupArgs::default(), &Settings::default(), false, false, &mut ask).unwrap();
+        let mut ask = Script::new(true, &["", "", "", ""]);
+        let p = plan(&SetupArgs::default(), &Settings::default(), false, false, false, &mut ask).unwrap();
         assert!(!p.service);
         assert!(ask.asked.iter().all(|q| !q.contains("every login")), "{:?}", ask.asked);
-        let p = plan(&flags(|a| a.service = true), &Settings::default(), false, false, &mut Script::new(true, &["", "", ""])).unwrap();
+        let p = plan(&flags(|a| a.service = true), &Settings::default(), false, false, false, &mut Script::new(true, &["", "", "", ""])).unwrap();
         assert!(!p.service, "--service where there is none installs none");
     }
 
@@ -413,12 +455,12 @@ mod tests {
         let p = plan(&flags(|a| {
             a.yes = true;
             a.no_start = true;
-        }), &Settings::default(), true, false, &mut Script::new(true, &[])).unwrap();
+        }), &Settings::default(), true, false, false, &mut Script::new(true, &[])).unwrap();
         assert!(!p.start && !p.open);
         let p = plan(&flags(|a| {
             a.yes = true;
             a.no_open = true;
-        }), &Settings::default(), true, false, &mut Script::new(true, &[])).unwrap();
+        }), &Settings::default(), true, false, false, &mut Script::new(true, &[])).unwrap();
         assert!(p.start && !p.open);
         let both = SetupArgs::try_parse_from_flags(&["--service", "--no-service"]);
         assert!(both.is_err(), "the two flags exclude each other");
