@@ -79,7 +79,7 @@ export async function readLog(paths) {
             const { text, at } = decode(raw);
             let m = SWAP.exec(text);
             if (m) {
-                swaps.push({ at, to: m[1], kind: m[2], swap: Number(m[3]), longest: orNull(m[4]), first: orNull(/first-frame=(\d+)ms/.exec(m[5])?.[1]), flags: m[5].trim() });
+                swaps.push({ at, to: m[1], kind: m[2], swap: Number(m[3]), longest: orNull(m[4]), first: orNull(/first-frame=(\d+)ms/.exec(m[5])?.[1]), shells: orNull(/shells=(\d+)ms/.exec(m[5])?.[1]), flags: m[5].trim() });
                 continue;
             }
             m = SWITCH.exec(text);
@@ -157,6 +157,10 @@ export function format({ attributed, switches, dirties }, { perSwitch = false, t
                 `(${firsts.length} switches with the field)`
         );
     }
+    const shown = real.filter((s) => s.shells != null);
+    if (shown.length) {
+        out.push(`click to pane shells handed to the frame (ms), ${shown.length} cold switches: median ${[...shown.map((s) => s.shells)].sort((a, b) => a - b)[Math.floor(shown.length / 2)]}, max ${Math.max(...shown.map((s) => s.shells))}`);
+    }
     const ft = sum(timed, (s) => sum(s.frames, (f) => f.ms));
     out.push(`slow frames in switch windows: ${sum(timed, (s) => s.frames.length)}, ${ft} ms in all`);
     const ranked = rank(timed);
@@ -182,7 +186,7 @@ export function format({ attributed, switches, dirties }, { perSwitch = false, t
     if (perSwitch) {
         for (const s of attributed) {
             const t = s.at == null ? "no time" : new Date(s.at).toISOString().slice(11, 23);
-            out.push(`  ${t} ${s.kind} swap=${s.swap}ms longest-task=${s.longest ?? "n/a"} first-frame=${s.first ?? "n/a"} ${s.flags.replace(/\s*first-frame=\d+ms/, "")} frames=${s.frames.length} (${sum(s.frames, (f) => f.ms)} ms)`);
+            out.push(`  ${t} ${s.kind} swap=${s.swap}ms longest-task=${s.longest ?? "n/a"} first-frame=${s.first ?? "n/a"} shells=${s.shells ?? "n/a"} ${s.flags.replace(/\s*(first-frame|shells)=\d+ms/g, "")} frames=${s.frames.length} (${sum(s.frames, (f) => f.ms)} ms)`);
         }
     }
     return out.join("\n");

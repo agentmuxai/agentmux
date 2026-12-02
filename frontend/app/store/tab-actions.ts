@@ -17,6 +17,7 @@ import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
+import { shellsHandedToFrameAt } from "@/app/block/mount-turns";
 import { holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
@@ -350,6 +351,12 @@ const SWAP_WAIT_CAP_MS = 3000;
  * task is told apart: time before the page could draw (`first-frame`) from the gap to the frame after it. The `[tab-switch]` line's `frames` runs to two frames after the backend's answer, which a tab
  * already shown does not wait for. A separate line, because a cold tab's swap comes after that one is written.
  */
+/** ` shells=<n>ms` when the tab's pane shells were handed to the frame by their turns (block/mount-turns.ts), else nothing. */
+function shellsPart(tabId: string, clickedAt: number): string {
+    const at = shellsHandedToFrameAt(tabId);
+    return at == null ? "" : ` shells=${Math.max(0, Math.round(at - clickedAt))}ms`;
+}
+
 function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq: number): void {
     const painted = () =>
         requestAnimationFrame(() => {
@@ -368,7 +375,7 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 if ((uncommitted || hidden) && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
                 const longest = longestTaskStartedBetween(clickedAt, end);
                 console.info(
-                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""} first-frame=${Math.round(firstFrameAt - clickedAt)}ms`
+                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""} first-frame=${Math.round(firstFrameAt - clickedAt)}ms${shellsPart(tabId, clickedAt)}`
                 );
             });
         });

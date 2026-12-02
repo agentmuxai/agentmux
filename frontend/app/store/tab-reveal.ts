@@ -54,7 +54,7 @@ import { scheduleOnSettle } from "@/app/util/settle-detector";
 // (a bug, not ordinary busy-ness) and forced the gate via its safety net.
 function logGateOutcome(
     scope: string,
-    source: "settle" | "orphaned-hold",
+    source: "settle" | "orphaned-hold" | "shells",
     hitCap: boolean,
     elapsedMs: number,
 ): void {
@@ -236,7 +236,7 @@ const tabHandle = newHandle();
  *  `fadeOutStartupSplash` is idempotent: a no-op once the splash is gone,
  *  so calling it on every gate lift (including ordinary tab switches) is
  *  safe. */
-function liftTabGate(source: "settle" | "orphaned-hold", hitCap: boolean, elapsedMs: number): void {
+function liftTabGate(source: "settle" | "orphaned-hold" | "shells", hitCap: boolean, elapsedMs: number): void {
     logGateOutcome(`whole-tab target=${gateTargetTabId() ?? "?"}`, source, hitCap, elapsedMs);
     setTabSwitching(false);
     setGateTargetTabId(null);
@@ -299,6 +299,19 @@ export function scheduleRevealLift(): void {
     // The detector starts first: a throwing dependent of the write must not leave the gate without its lift.
     startDetector(tabHandle, (hitCap, elapsedMs) => liftTabGate("settle", hitCap, elapsedMs));
     setTabSwitching(true);
+}
+
+/**
+ * Lift the whole-tab gate now, because the tab's pane shells (headers, frames and each pane's loading cover) are what
+ * shows first and its bodies mount after (block/mount-turns.ts): there is no half-mounted state left to hide, and
+ * waiting for the long-task-free window would hold the tab hidden for as long as the bodies take. Only when the gate
+ * is up for `tabId`; any other gate, or none, is left alone.
+ */
+export function liftRevealGateForShells(tabId: string): boolean {
+    if (!tabSwitching() || gateTargetTabId() !== tabId) return false;
+    cancelDetector(tabHandle);
+    liftTabGate("shells", false, 0);
+    return true;
 }
 
 // ─── Leaf-scoped gate (generalization — SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22) ──
