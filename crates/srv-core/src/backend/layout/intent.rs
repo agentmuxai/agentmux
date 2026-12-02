@@ -114,7 +114,7 @@ fn apply_unbalanced(
             let parent_id = parent_id.ok_or_else(|| LayoutError::Refused("move: no parentId".into()))?;
             move_node(tree_mut(root)?, &node_id, &parent_id, index, ids)?;
         }
-        LayoutIntent::MoveToEdge { node_id, edge } => move_to_edge(root, &node_id, edge, ids)?,
+        LayoutIntent::MoveToEdge { node_id, edge, size } => move_to_edge(root, &node_id, (edge, size), ids)?,
         LayoutIntent::Swap { node1_id, node2_id } => swap_nodes(tree_mut(root)?, &node1_id, &node2_id)?,
         LayoutIntent::Resize { resize_operations } => resize_nodes(tree_mut(root)?, &resize_operations)?,
         LayoutIntent::Replace { target_node_id, new_node, focused } => {
@@ -406,6 +406,25 @@ fn move_node(tree: &mut LayoutNode, node_id: &str, parent_id: &str, index: i64, 
     Ok(())
 }
 
+/// The flex size of a band that takes `size` (a fraction, between a tenth and a half) of the layout beside the children of
+/// `rest`; the default third without one. Rounded to hundredths: the page computes the same (`bandBeside`, layoutTree.ts).
+fn band_beside(rest: &LayoutNode, size: Option<f64>) -> f32 {
+    let Some(share) = size.map(|f| f.clamp(0.1, 0.5)) else { return BAND_SIZE };
+    let others: f64 = rest.children.iter().map(|c| f64::from(c.size)).sum();
+    round_hundredths(others * share / (1.0 - share))
+}
+
+/// The flex sizes of a band and of the rest wrapped beside it, the band taking `size` of the two.
+fn band_and_rest(size: Option<f64>) -> (f32, f32) {
+    let Some(share) = size.map(|f| f.clamp(0.1, 0.5)) else { return (BAND_SIZE, BESIDE_BAND_SIZE) };
+    let whole = 3.0 * f64::from(DEFAULT_NODE_SIZE);
+    (round_hundredths(whole * share), round_hundredths(whole * (1.0 - share)))
+}
+
+fn round_hundredths(x: f64) -> f32 {
+    ((x * 100.0).round() / 100.0) as f32
+}
+
 /// Flex size of a band, and of the rest of the layout beside a band that wraps it (a third of the layout).
 const BAND_SIZE: f32 = DEFAULT_NODE_SIZE;
 const BESIDE_BAND_SIZE: f32 = 2.0 * DEFAULT_NODE_SIZE;
@@ -421,7 +440,7 @@ const HALF_SIZE: f32 = 1.5 * DEFAULT_NODE_SIZE;
 /// rest (a column of rows, or one pane) is wrapped in a new row beside it.
 /// Nothing changes where the rest is one pane and the band is asked for the middle. The pane's own place closes.
 /// The middle of a column is after half of its rows, rounded up.
-fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, ids: &mut NodeIds) -> Result<(), LayoutError> {
+fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, (edge, size): (LayoutEdge, Option<f64>), ids: &mut NodeIds) -> Result<(), LayoutError> {
     let tree = tree_mut(root)?;
     if tree.id == node_id {
         return Err(LayoutError::RootCannotBeTarget);
@@ -445,6 +464,7 @@ fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, 
     let placed = match edge {
         LayoutEdge::Top | LayoutEdge::Bottom if in_column => {
             let at = if edge == LayoutEdge::Top { 0 } else { rest.children.len() as i64 };
+            node.size = band_beside(&rest, size);
             add_child_at(&mut rest, at, node, ids);
             rest
         }
@@ -455,16 +475,17 @@ fn move_to_edge(root: &mut Option<LayoutNode>, node_id: &str, edge: LayoutEdge, 
         }
         LayoutEdge::Left | LayoutEdge::Right if in_row => {
             let at = if edge == LayoutEdge::Left { 0 } else { rest.children.len() as i64 };
+            node.size = band_beside(&rest, size);
             add_child_at(&mut rest, at, node, ids);
             rest
         }
         LayoutEdge::Left | LayoutEdge::Right => {
-            rest.size = BESIDE_BAND_SIZE;
+            (node.size, rest.size) = band_and_rest(size);
             let children = if edge == LayoutEdge::Left { vec![node, rest] } else { vec![rest, node] };
             new_node(FlexDirection::Row, DEFAULT_NODE_SIZE, children, None, ids)
         }
         LayoutEdge::Top | LayoutEdge::Bottom => {
-            rest.size = BESIDE_BAND_SIZE;
+            (node.size, rest.size) = band_and_rest(size);
             let children = if edge == LayoutEdge::Top { vec![node, rest] } else { vec![rest, node] };
             new_node(FlexDirection::Column, DEFAULT_NODE_SIZE, children, None, ids)
         }

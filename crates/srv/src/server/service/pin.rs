@@ -235,7 +235,7 @@ pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: 
                 PinEdge::Top => LayoutEdge::Top,
                 PinEdge::Bottom => LayoutEdge::Bottom,
             };
-            super::layout_intents::move_block_to_edge(state, dst_tab_id, &stack[0], edge).await?;
+            super::layout_intents::move_block_to_edge(state, dst_tab_id, &stack[0], (edge, Some(pin.size))).await?;
         }
         Ok::<(), String>(())
     }

@@ -234,7 +234,7 @@ pub(crate) async fn minimize_block_in_layout(state: &AppState, tab_id: &str, blo
 /// Move `block_id`'s pane in `tab_id` to be a band down or across the layout's `edge`, in srv's tree and the window's
 /// mirror (the `movetoedge` action; the edge rides in the action's `position`). Not applied, and `Ok(false)`, when the
 /// block is in no pane there or the layout refuses (the root, a chip strip, no middle).
-pub(crate) async fn move_block_to_edge(state: &AppState, tab_id: &str, block_id: &str, edge: LayoutEdge) -> Result<bool, String> {
+pub(crate) async fn move_block_to_edge(state: &AppState, tab_id: &str, block_id: &str, (edge, size): (LayoutEdge, Option<f64>)) -> Result<bool, String> {
     let node_id = {
         let s = state.srv_state.lock().await;
         s.tabs
@@ -245,11 +245,11 @@ pub(crate) async fn move_block_to_edge(state: &AppState, tab_id: &str, block_id:
     };
     let Some(node_id) = node_id else { return Ok(false) };
     let action_id = uuid::Uuid::new_v4().to_string();
-    if !apply_layout_intent(state, tab_id, LayoutIntent::MoveToEdge { node_id, edge }, &action_id, None).await?.applied {
+    if !apply_layout_intent(state, tab_id, LayoutIntent::MoveToEdge { node_id, edge, size }, &action_id, None).await?.applied {
         return Ok(false);
     }
     let position = serde_json::to_value(edge).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
-    let action = LayoutActionData { actiontype: "movetoedge".to_string(), actionid: action_id, blockid: block_id.to_string(), position, ..Default::default() };
+    let action = LayoutActionData { actiontype: "movetoedge".to_string(), actionid: action_id, blockid: block_id.to_string(), position, nodesizefraction: size, ..Default::default() };
     super::reducer_helpers::queue_layout_actions_via_reducer(state, tab_id, vec![action]).await?;
     Ok(true)
 }

@@ -84,7 +84,7 @@ export function intentForAction(action: LayoutTreeAction): LayoutIntent | null {
         }
         case LayoutTreeActionType.MoveToEdge: {
             const a = action as LayoutTreeMoveToEdgeAction;
-            return { type: "movetoedge", nodeId: a.nodeId, edge: a.edge };
+            return a.size == null ? { type: "movetoedge", nodeId: a.nodeId, edge: a.edge } : { type: "movetoedge", nodeId: a.nodeId, edge: a.edge, size: a.size };
         }
         case LayoutTreeActionType.Swap: {
             const a = action as LayoutTreeSwapNodeAction;
