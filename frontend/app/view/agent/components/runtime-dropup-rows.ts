@@ -69,7 +69,7 @@ function runningModelRow(s: DropupState, a: DropupAgreement): Row {
         selectedEffort: s.shown().effort,
         effortApplies: effortApplies(s.props.providerId, s.shown().model),
         effective: { model: a.processRuntime()?.effectiveModel, effort: a.processRuntime()?.effectiveEffort },
-        lastReply: s.props.lastReplyModel,
+        lastReply: s.replyModel(),
         agreement: a.agreement(),
     });
     // Always there, so the panel doesn't grow when the first reply lands.

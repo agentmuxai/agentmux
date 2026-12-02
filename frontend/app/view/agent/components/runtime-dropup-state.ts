@@ -8,7 +8,7 @@
 
 import { createMemo, createSignal } from "solid-js";
 import { labelFromId } from "../../../agent-model/model-tag";
-import { replyMismatch } from "../resolved-model";
+import { createReplyFacts } from "./runtime-dropup-reply";
 import { getRuntimeConfig } from "../buildRuntimeArgs";
 import { getProvider, type ProviderModel } from "../providers";
 import type { RuntimeAgreement } from "../process-runtime";
@@ -32,6 +32,8 @@ function createDropupSignals() {
     // REQUESTED (`agent:runtime`); when applying it failed — the process may be
     // running something else — it says so instead of looking fine.
     const [applyError, setApplyError] = createSignal<string | null>(null);
+    // The model the last reply of the running process came from, as srv says (`useRuntimeAgreement` sets it).
+    const [observedModel, setObservedModel] = createSignal<string | null>(null);
     const [shownAgreement, setShownAgreement] = createSignal<RuntimeAgreement>({ kind: "unknown" });
     // The trigger's width while the panel is open: what it was when it opened.
     // Its label changes with every pick, and the composer strip lays its slots
@@ -47,6 +49,8 @@ function createDropupSignals() {
         setApplyError,
         shownAgreement,
         setShownAgreement,
+        observedModel,
+        setObservedModel,
         heldWidth,
         setHeldWidth,
     };
@@ -113,11 +117,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const routeModel = () => routeModelOf(props.blockAtom()?.meta);
     const routes = createRoutePanel(props);
 
-    // The model that answered, when the last reply came from another than the one the pane is set to run (an agent on a
-    // route runs the route's model, whatever its pane asks for).
-    const replyMismatchId = createMemo((): string | null =>
-        routeModel() ? null : replyMismatch({ selected: shown().model, lastReply: props.lastReplyModel, agreement: sig.shownAgreement().kind })
-    );
+    const { replyModel, replyMismatchId } = createReplyFacts(props, sig, shown, routeModel);
     const compactSummary = (): string => {
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says
@@ -146,6 +146,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         runningModel,
         runningEffort,
         compactSummary,
+        replyModel,
         replyMismatchId,
         /** The trigger button and the floating panel, set by the view. */
         referenceEl: undefined as HTMLButtonElement | undefined,

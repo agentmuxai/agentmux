@@ -4,4 +4,9 @@
  * The `agentruntime` event's payload (`mps_events::AgentRuntime`). An absent value is
  * omitted, not null; what the CLI reported is sent only while a process runs.
  */
-export type AgentRuntimeEvent = { blockid: string, running: boolean, restart_pending: boolean, model?: string, effort?: string, permission_mode?: string, effective_model?: string, effective_effort?: string, };
+export type AgentRuntimeEvent = { blockid: string, running: boolean, restart_pending: boolean, model?: string, effort?: string, permission_mode?: string, effective_model?: string, effective_effort?: string, 
+/**
+ * The model the last reply of this process came from (the API's own `model` field), when it has replied: srv drops
+ * what it saw from an earlier process that ran another model, so this is never the previous model's.
+ */
+observed_model?: string, };
