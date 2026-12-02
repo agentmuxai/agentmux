@@ -671,6 +671,41 @@ fn concurrent_line_appends_from_two_stores_get_distinct_lines_that_address_them(
     }
 }
 
+/// The case the property test below found. Bytes 227, 128 are U+3000 cut short: they read as U+FFFD, a counted
+/// line. The byte that completes the character makes the line whitespace, so it has no index any more, and under the
+/// same generation the next record would take index 0, which had named another line.
+#[test]
+fn a_raw_append_that_blanks_the_counted_open_line_starts_a_new_generation() {
+    let fs = mem();
+    fs.make_file(ZONE, NAME, FileMeta::new(), FileOpts::default()).unwrap();
+    let cut = fs.append_data_pos(ZONE, NAME, &[227, 128]).unwrap();
+    let (g0, lines) = counted(&fs.line_state(ZONE, NAME).unwrap());
+    assert_eq!((lines, reader_lines(&fs)), (1, vec!["\u{FFFD}".to_string()]));
+    assert_eq!(pos(&cut), (0, 1));
+
+    let completed = fs.append_data_pos(ZONE, NAME, &[128]).unwrap();
+    let (g1, lines) = counted(&fs.line_state(ZONE, NAME).unwrap());
+    assert_eq!(lines, 0);
+    assert!(reader_lines(&fs).is_empty(), "U+3000 alone is a blank line");
+    assert_ne!(g1, g0, "index 0 named a line under the old generation: no other line may take it there");
+    assert_eq!(completed.counted.as_ref().unwrap().gen, g1);
+    assert_eq!(pos(&completed), (0, 0));
+
+    // What follows is counted under the new generation, and extending a counted open line keeps it, as before.
+    fs.append_data_pos(ZONE, NAME, &[227]).unwrap();
+    assert_eq!(counted(&fs.line_state(ZONE, NAME).unwrap()), (g1.clone(), 1));
+    assert_eq!(reader_lines(&fs), vec!["\u{3000}\u{FFFD}".to_string()]);
+    fs.append_data_pos(ZONE, NAME, b"abc\nnext\n").unwrap();
+    assert_eq!(counted(&fs.line_state(ZONE, NAME).unwrap()), (g1.clone(), 2));
+
+    // The same bytes arriving in one append never had a counted line to lose: one generation.
+    let whole = mem();
+    whole.make_file(ZONE, NAME, FileMeta::new(), FileOpts::default()).unwrap();
+    let (g, _) = counted(&whole.line_state(ZONE, NAME).unwrap());
+    whole.append_data_pos(ZONE, NAME, &[227, 128, 128]).unwrap();
+    assert_eq!(counted(&whole.line_state(ZONE, NAME).unwrap()), (g, 0));
+}
+
 #[derive(Debug, Clone)]
 enum MixedOp {
     /// This build appends raw bytes.

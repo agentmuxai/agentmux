@@ -70,6 +70,22 @@ pub(crate) fn count_append(before: LineCount, open_tail: &[u8], at: u64, data: &
     LineCount { lines, tail_start: at + last_nl as u64 + 1 }
 }
 
+/// Whether appending `data` turns the counted open line `open_tail` blank. Bytes added to a line never make it blank,
+/// with one exception: the line ends in a UTF-8 sequence cut short, which reads as U+FFFD (not blank), and `data`
+/// completes it into whitespace (U+3000, U+00A0, ...). The line then has no index any more, and the next record would
+/// take the one it had.
+pub(crate) fn append_blanks_open_line(open_tail: &[u8], data: &[u8]) -> bool {
+    // A cut sequence is not ASCII, and a blank or empty open line has no index to lose.
+    if open_tail.is_ascii() || is_blank_line(open_tail) {
+        return false;
+    }
+    let upto = data.iter().position(|&b| b == b'\n').unwrap_or(data.len());
+    let mut line = Vec::with_capacity(open_tail.len() + upto);
+    line.extend_from_slice(open_tail);
+    line.extend_from_slice(&data[..upto]);
+    is_blank_line(&line)
+}
+
 /// The counter for a whole file's content.
 pub(crate) fn count_all(data: &[u8]) -> LineCount {
     count_append(LineCount { lines: 0, tail_start: 0 }, &[], 0, data)
@@ -116,6 +132,29 @@ mod tests {
         let c = count_append(c, b"  b", 5, b"c\n\n \nd\n");
         assert_eq!(c, LineCount { lines: 3, tail_start: 12 });
         assert_eq!(c.lines, reader_count(b"a\n  bc\n\n \nd\n"));
+    }
+
+    #[test]
+    fn only_a_cut_character_completed_into_whitespace_blanks_a_counted_open_line() {
+        // Bytes e3 80 are U+3000 cut short: U+FFFD, a counted line, until the third byte arrives.
+        assert!(append_blanks_open_line(b"\xe3\x80", b"\x80"));
+        assert!(append_blanks_open_line(b"\xe3\x80", b"\x80 \nabc\n"));
+        assert!(append_blanks_open_line(b" \xe3", b"\x80\x80"));
+        assert!(append_blanks_open_line("\u{3000}\u{3000}".as_bytes().split_last().unwrap().1, b"\x80"));
+        // Completed into a character that is not whitespace, or not completed, or with other text on the line.
+        assert!(!append_blanks_open_line(b"\xe3\x80", b"\x81"));
+        assert!(!append_blanks_open_line(b"\xe3\x80", b"a"));
+        assert!(!append_blanks_open_line(b"\xe3\x80", b""));
+        assert!(!append_blanks_open_line(b"\xe3\x80", b"\n\x80"));
+        assert!(!append_blanks_open_line(b"a\xe3\x80", b"\x80"));
+        // Nothing counted to lose: an empty, blank or plain open line.
+        assert!(!append_blanks_open_line(b"", b"\x80"));
+        assert!(!append_blanks_open_line(b"  ", b" "));
+        assert!(!append_blanks_open_line(b"abc", b" \n"));
+        // What the counter itself says of the first case: the line was counted, and is not after the append.
+        let before = count_all(b"\xe3\x80");
+        assert_eq!(before.lines, 1);
+        assert_eq!(count_append(before, b"\xe3\x80", 2, b"\x80").lines, 0);
     }
 
     fn arb_bytes() -> impl Strategy<Value = Vec<u8>> {
