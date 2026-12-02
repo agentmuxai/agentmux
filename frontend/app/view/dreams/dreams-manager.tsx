@@ -7,7 +7,7 @@
 // one reverted. The record is the person's, so srv hands it to the AgentMux window only.
 // reactive-coverage: one-shot nothing in srv announces a change of the record yet (the runner is not built); the list is read each time the section is opened, Load more continues it, and a decision made here updates its own row
 
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -29,9 +29,12 @@ import {
     filesTouched,
     find,
     HOLD_REASONS,
+    hasOpenDream,
     listOf,
+    mergeFresh,
     nextCursor,
     OPS,
+    REFRESH_MS,
     sizeChange,
     skippedWhy,
     STATES,
@@ -256,6 +259,18 @@ export function DreamsManager(): JSX.Element {
             .finally(() => setLoading(false));
     };
     onMount(() => load());
+
+    // A dream asked for runs on srv's own timer, a minute or so later: while one is queued or running, the first page
+    // is read again quietly, so its row reaches Ready (and Apply appears) without the pane being opened again.
+    const refreshOpen = () => {
+        if (!hasOpenDream(dreams())) return;
+        RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE }).then(
+            (r) => setDreams((list) => mergeFresh(list, r.dreams)),
+            () => {}
+        );
+    };
+    const timer = setInterval(refreshOpen, REFRESH_MS);
+    onCleanup(() => clearInterval(timer));
 
     const whose = (d: DreamView): string => {
         if (d.memory_kind === "global") return t("memory.dreams.memory.global");
