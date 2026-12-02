@@ -17,7 +17,7 @@ import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
-import { holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, shellsHandedToFrameAt, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
+import { exemptTabFromTurns, holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, shellsHandedToFrameAt, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
 import { activeTabId, workspace } from "./window-identity";
@@ -235,7 +235,7 @@ export function createTab() {
             // re-trigger the gate on an already-revealed tab — the
             // flash a user reported.
             const tabId = await WorkspaceService.CreateTab(ws.oid, "", false, false);
-            creation.tabId = tabId;
+            creation.tabId = tabId; exemptTabFromTurns(tabId);
             resolveCreation(creation);
             if (creatingTab() === creation) {
                 // Same object, new content: notify readers explicitly.
