@@ -32,6 +32,7 @@ use crate::backend::agent_move::seal::{self, ContentKey, MoveBinding, Sealer};
 use crate::backend::agent_move::signed::{OfferSummary, PreflightAnswer, SignedOffer};
 use crate::registry::Handover;
 use crate::server::caller::Caller;
+use crate::server::remote_ops::move_audit;
 use crate::server::remote_ops::op::{OpStatus, RemoteOpResult};
 use crate::server::remote_ops::send;
 use crate::server::state::AppState;
@@ -256,7 +257,7 @@ fn chunk_count(bytes: u64) -> u64 {
 
 /// The consent the person at the destination gives, or why not. Polled: the destination answers at once and the
 /// countdown runs there.
-async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &str) -> Result<(), Wait> {
+async fn await_consent(state: &AppState, operator: &str, host: &str, agent: &str, move_id: &str) -> Result<(), Wait> {
     let deadline = tokio::time::Instant::now() + CONSENT_WAIT;
     let mut failed_polls = 0;
     loop {
@@ -264,8 +265,15 @@ async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &s
             Ok(st) => {
                 failed_polls = 0;
                 match (st["consent"].as_str(), st["state"].as_str()) {
-                    (Some("granted"), _) => return Ok(()),
-                    (Some("refused"), _) | (_, Some("aborted")) => return Err(Wait::Declined(refuse(StatusCode::CONFLICT, format!("the person at {host} did not allow the move")))),
+                    (Some("granted"), _) => {
+                        move_audit::row(state, "accepted", operator, agent, move_id, None, &format!("the person at {host} allowed it"));
+                        return Ok(());
+                    }
+                    (Some("refused"), _) | (_, Some("aborted")) => {
+                        let why = format!("the person at {host} did not allow the move");
+                        move_audit::row(state, "refused", operator, agent, move_id, Some(&why), host);
+                        return Err(Wait::Declined(refuse(StatusCode::CONFLICT, why)));
+                    }
                     _ => {}
                 }
             }
@@ -280,7 +288,9 @@ async fn await_consent(state: &AppState, operator: &str, host: &str, move_id: &s
         }
         if tokio::time::Instant::now() >= deadline {
             let _ = send::call(state, operator, host, "agent.move.abort", json!({ "move_id": move_id }), "the move was not decided in time").await;
-            return Err(Wait::Declined(refuse(StatusCode::REQUEST_TIMEOUT, format!("nobody at {host} decided on the move in time; it was withdrawn"))));
+            let why = format!("nobody at {host} decided on the move in time; it was withdrawn");
+            move_audit::row(state, "refused", operator, agent, move_id, Some(&why), host);
+            return Err(Wait::Declined(refuse(StatusCode::REQUEST_TIMEOUT, why)));
         }
         tokio::time::sleep(POLL).await;
     }
@@ -294,7 +304,7 @@ enum Wait {
 }
 
 /// Sends every chunk the destination is missing, one at a time, each tried a few times.
-async fn transfer(state: &AppState, operator: &str, host: &str, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
+async fn transfer(state: &AppState, operator: &str, host: &str, agent: &str, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
     let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
     let total = chunk_count(file.metadata().map_err(internal)?.len());
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
@@ -315,6 +325,8 @@ async fn transfer(state: &AppState, operator: &str, host: &str, journal: &Journa
             }
         }
     }
+    // A count only: how many of the parts there were had to be sent this time (a resumed move sends what the destination lacks).
+    move_audit::row(state, "transferred", operator, agent, &journal.move_id, None, &format!("to {host}: {} of {total} parts sent", missing.len()));
     Ok(())
 }
 
@@ -460,19 +472,19 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     };
     let offer = SignedOffer::sign(&me.private_key, &summary).map_err(internal)?;
     // The destination refusing the offer (a name taken, busy) returns the agent; not reaching it keeps the move to resume.
-    let offered = send::call(state, &operator, &host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
+    let offered = offer_to(state, &operator, &host, &target.name, &summary, &offer).await;
     // A first offer the destination refuses (a name taken, busy) returns the agent. A resumed move is kept: the destination may
     // hold the agent from an earlier attempt, so nothing is cleared here on a refusal.
     let refused = offered.status == OpStatus::Refused && !resumed;
     done(&host, "the offer", offered).map_err(|e| if refused { declined(state, &target, &journal, e) } else { stopped(e) })?;
-    await_consent(state, &operator, &host, &journal.move_id).await.map_err(|w| match w {
+    await_consent(state, &operator, &host, &target.name, &journal.move_id).await.map_err(|w| match w {
         Wait::Declined(e) => declined(state, &target, &journal, e),
         Wait::Failed(e) => stopped(e),
     })?;
     let status = done(&host, "the question where the move stands", send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
     let missing: Vec<u64> = status["missing"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
     let mut sealer = Sealer::new(key, binding);
-    transfer(state, &operator, &host, &journal, &mut sealer, missing).await.map_err(stopped)?;
+    transfer(state, &operator, &host, &target.name, &journal, &mut sealer, missing).await.map_err(stopped)?;
     let committed = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": journal.move_id, "attempt": journal.attempt }), "move an agent here").await).map_err(stopped)?;
     if committed["status"].as_str() != Some("registered") {
         return Err(stopped(unreachable(&host, "the commit", "it did not answer that the agent is registered")));
@@ -481,6 +493,20 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     body["resumed"] = json!(resumed);
     body["warnings"] = committed["warnings"].clone();
     Ok(body)
+}
+
+/// Sends the offer, after the source's row for it: who asked, what is offered, to which computer. A row says sizes and counts, never content.
+async fn offer_to(state: &AppState, operator: &str, host: &str, agent: &str, summary: &OfferSummary, offer: &SignedOffer) -> RemoteOpResult {
+    let note = format!(
+        "to {host}: {} in {} parts, asked by {}, manifest {}, attempt {}",
+        move_audit::size_text(summary.total_bytes),
+        summary.total_chunks,
+        summary.requester,
+        move_audit::short(&summary.manifest_hash),
+        summary.attempt
+    );
+    move_audit::row(state, "offered", operator, agent, &summary.move_id, None, &note);
+    send::call(state, operator, host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await
 }
 
 /// The destination refused, or nobody decided: the agent that was handed over for it is returned.
@@ -501,6 +527,7 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
     super::agent_handover::mark_moved(state, target, host, &journal.manifest_hash).map_err(|e| internal(format!("the agent is registered at {host}, but the mark could not be written here: {e}")))?;
     let _ = std::fs::remove_file(&journal.file);
     let _ = std::fs::remove_file(journal_path(&target.id));
+    move_audit::row(state, "completed", tell.operator, &target.name, &journal.move_id, None, &format!("registered at {host}, marked moved here, manifest {}", move_audit::short(&journal.manifest_hash)));
     // Only now, after the destination answered `registered` and the mark is written, are the other computers told.
     let told = tell_peers(state, target, journal, registered, tell).await;
     Ok(json!({

@@ -45,7 +45,9 @@ export function acquireRegionLock(region: HTMLElement): void {
     region.style.overflow = "hidden";
     if (supportsInert) {
         for (const child of Array.from(region.children) as HTMLElement[]) {
-            if (!child.classList.contains("modal-root") && !child.hasAttribute("inert")) {
+            // A modal root, or the Portal's box around one (a modal built before this lock, as a kept one is), stays live.
+            const isModal = child.classList.contains("modal-root") || child.querySelector(":scope > .modal-root") !== null;
+            if (!isModal && !child.hasAttribute("inert")) {
                 child.setAttribute("inert", "");
                 state.inertSiblings.push(child);
             }

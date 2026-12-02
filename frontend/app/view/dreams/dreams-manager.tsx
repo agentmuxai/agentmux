@@ -7,7 +7,7 @@
 // one reverted. The record is the person's, so srv hands it to the AgentMux window only.
 // reactive-coverage: one-shot nothing in srv announces a change of the record yet (the runner is not built); the list is read each time the section is opened, Load more continues it, and a decision made here updates its own row
 
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -22,22 +22,29 @@ import {
     appendPage,
     costOf,
     decisionsFor,
+    dreamableAgents,
+    errorText,
     type Decision,
     DREAMS_PAGE,
     filesTouched,
     find,
     HOLD_REASONS,
+    hasOpenDream,
     listOf,
+    mergeFresh,
     nextCursor,
     OPS,
+    REFRESH_MS,
     sizeChange,
+    skippedWhy,
     STATES,
     TRIGGERS,
     usdText,
 } from "./dreams-model";
+import { DreamControls } from "./dreams-controls";
 import "./dreams-manager.scss";
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 
 function CostText(props: { dream: DreamView }): JSX.Element {
     const cost = () => costOf(props.dream);
@@ -181,6 +188,53 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
     );
 }
 
+/** One dream of the list: its head, why it is held, and the open detail. */
+function DreamRow(props: {
+    dream: DreamView;
+    whose: string;
+    when: string;
+    state: string;
+    open: boolean;
+    onToggle: () => void;
+    onState: (state: string) => void;
+}): JSX.Element {
+    const d = props.dream;
+    const state = () => find(STATES, props.state);
+    const trigger = () => find(TRIGGERS, d.trigger_kind);
+    const hold = () => find(HOLD_REASONS, d.hold_reason);
+    return (
+        <li class="dreams-row" classList={{ "is-open": props.open }}>
+            <Button
+                variant="row"
+                class="dreams-row-head"
+                pressed={props.open}
+                aria-expanded={props.open}
+                onClick={props.onToggle}
+            >
+                <span class="dreams-row-when">{props.when}</span>
+                <span class="dreams-row-whose">{props.whose}</span>
+                <span class="dreams-row-trigger">{trigger() ? t(trigger()!.labelKey) : d.trigger_kind}</span>
+                <Pill tone={state()?.tone ?? "neutral"}>{state() ? t(state()!.labelKey) : props.state}</Pill>
+                <span class="dreams-row-cost">
+                    <CostText dream={d} />
+                </span>
+            </Button>
+            <Show when={props.state === "held" && d.hold_reason}>
+                <div class="dreams-row-hold">
+                    {hold()
+                        ? t(hold()!.labelKey)
+                        : skippedWhy(d.hold_reason) !== null
+                          ? t("memory.dreams.hold.skipped", { why: skippedWhy(d.hold_reason) })
+                          : d.hold_reason}
+                </div>
+            </Show>
+            <Show when={props.open}>
+                <DreamDetail dream={d} state={props.state} onState={props.onState} />
+            </Show>
+        </li>
+    );
+}
+
 export function DreamsManager(): JSX.Element {
     const [dreams, setDreams] = createSignal<DreamView[]>([]);
     const [more, setMore] = createSignal<{ before_ms: number; before_id: string } | undefined>();
@@ -206,6 +260,18 @@ export function DreamsManager(): JSX.Element {
     };
     onMount(() => load());
 
+    // A dream asked for runs on srv's own timer, a minute or so later: while one is queued or running, the first page
+    // is read again quietly, so its row reaches Ready (and Apply appears) without the pane being opened again.
+    const refreshOpen = () => {
+        if (!hasOpenDream(dreams())) return;
+        RpcApi.DreamsListCommand(TabRpcClient, { limit: DREAMS_PAGE }).then(
+            (r) => setDreams((list) => mergeFresh(list, r.dreams)),
+            () => {}
+        );
+    };
+    const timer = setInterval(refreshOpen, REFRESH_MS);
+    onCleanup(() => clearInterval(timer));
+
     const whose = (d: DreamView): string => {
         if (d.memory_kind === "global") return t("memory.dreams.memory.global");
         const a = agents().find((x) => x.id === d.agent_id);
@@ -217,6 +283,7 @@ export function DreamsManager(): JSX.Element {
         <PaneBody class="dreams-manager">
             <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
             <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
+            <DreamControls agents={dreamableAgents(agents())} onQueued={() => load()} />
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
             </Show>
@@ -226,47 +293,17 @@ export function DreamsManager(): JSX.Element {
                 </Show>
                 <ul class="dreams-list">
                     <For each={dreams()}>
-                        {(d) => {
-                            const stateId = () => decided()[d.id] ?? d.state;
-                            const state = () => find(STATES, stateId());
-                            const trigger = () => find(TRIGGERS, d.trigger_kind);
-                            const hold = () => find(HOLD_REASONS, d.hold_reason);
-                            return (
-                                <li class="dreams-row" classList={{ "is-open": open() === d.id }}>
-                                    <Button
-                                        variant="row"
-                                        class="dreams-row-head"
-                                        pressed={open() === d.id}
-                                        aria-expanded={open() === d.id}
-                                        onClick={() => setOpen(open() === d.id ? null : d.id)}
-                                    >
-                                        <span class="dreams-row-when">{when(d.created_at_ms)}</span>
-                                        <span class="dreams-row-whose">{whose(d)}</span>
-                                        <span class="dreams-row-trigger">
-                                            {trigger() ? t(trigger()!.labelKey) : d.trigger_kind}
-                                        </span>
-                                        <Pill tone={state()?.tone ?? "neutral"}>
-                                            {state() ? t(state()!.labelKey) : stateId()}
-                                        </Pill>
-                                        <span class="dreams-row-cost">
-                                            <CostText dream={d} />
-                                        </span>
-                                    </Button>
-                                    <Show when={stateId() === "held" && d.hold_reason}>
-                                        <div class="dreams-row-hold">
-                                            {hold() ? t(hold()!.labelKey) : d.hold_reason}
-                                        </div>
-                                    </Show>
-                                    <Show when={open() === d.id}>
-                                        <DreamDetail
-                                            dream={d}
-                                            state={stateId()}
-                                            onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
-                                        />
-                                    </Show>
-                                </li>
-                            );
-                        }}
+                        {(d) => (
+                            <DreamRow
+                                dream={d}
+                                whose={whose(d)}
+                                when={when(d.created_at_ms)}
+                                state={decided()[d.id] ?? d.state}
+                                open={open() === d.id}
+                                onToggle={() => setOpen(open() === d.id ? null : d.id)}
+                                onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
+                            />
+                        )}
                     </For>
                 </ul>
                 <Show when={more()}>
