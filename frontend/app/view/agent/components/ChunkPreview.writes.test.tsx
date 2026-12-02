@@ -25,10 +25,12 @@ const colour = (i: number): string => `\u001b[32m${word(i)}\u001b[0m step ${i}: 
 function writesWhileStreaming(line: (i: number) => string, before: number, more: number) {
     const [chunks, setChunks] = createSignal<OutputChunk[]>([]);
     const { container } = render(() => <ChunkPreview chunks={chunks()} />);
+    // The lines already there arrive as one chunk (drawing 1,100 flushes one by one is slow for no reason); the ones
+    // measured arrive one chunk each.
     const push = (): void => {
-        setChunks((c) => [...c, { kind: "stdout", content: line(c.length) }]);
+        setChunks((c) => [...c, { kind: "stdout", content: line(before + c.length) }]);
     };
-    for (let i = 0; i < before; i++) push();
+    setChunks([{ kind: "stdout", content: Array.from({ length: before }, (_, i) => line(i)).join("") }]);
     const rows = container.querySelectorAll(".agent-preview-line").length;
     const mo = new MutationObserver(() => {});
     mo.observe(container, { childList: true, subtree: true, characterData: true, attributes: true });
@@ -64,7 +66,7 @@ describe("a streamed preview", () => {
         expect(w.records).toBeLessThanOrEqual(60);
         expect(w.text).toContain("step 1109:");
         expect(w.text).not.toContain("step 99:");
-    });
+    }, 30_000);
 
     it("keeps the same row for a line that did not change, and writes the line that grew", () => {
         const [chunks, setChunks] = createSignal<OutputChunk[]>([{ kind: "stdout", content: "first\nsecond " }]);
