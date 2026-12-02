@@ -13,11 +13,14 @@ use windows::Win32::NetworkManagement::WindowsFirewall::{
     INetFwPolicy2, INetFwRule, INetFwRule3, NetFwPolicy2, NetFwRule, NET_FW_ACTION_ALLOW, NET_FW_MODIFY_STATE_OK, NET_FW_RULE_DIR_IN,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, IDispatch, CLSCTX_INPROC_SERVER, COINIT, COINIT_APARTMENTTHREADED,
+    COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::Ole::IEnumVARIANT;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetExitCodeProcess, OpenProcessToken, WaitForSingleObject};
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
 use super::{ELEVATED_FLAG, EXIT_CANCELLED, EXIT_FAILED, EXIT_MANAGED, EXIT_OK, EXIT_UNVERIFIED};
@@ -42,7 +45,6 @@ pub fn run(mode: Mode, already_elevated_copy: bool) -> i32 {
 }
 
 fn run_inner(mode: Mode, already_elevated_copy: bool) -> Result<i32, String> {
-    let com = ComScope::enter()?;
     let state = State::read().map_err(|e| format!("reading the firewall: {e}"))?;
     if state.managed {
         return Ok(EXIT_MANAGED);
@@ -59,7 +61,8 @@ fn run_inner(mode: Mode, already_elevated_copy: bool) -> Result<i32, String> {
         if already_elevated_copy {
             return Err("started with administrator permission but does not have it".into());
         }
-        drop(com);
+        // Every firewall object is released and COM is torn down (in that order) before the elevated copy is started.
+        drop(state);
         return relaunch_elevated(mode);
     }
     state.apply(&ops).map_err(|e| format!("changing the firewall: {e}"))?;
@@ -83,21 +86,55 @@ fn finish(left: &[Op], unreadable: u32) -> Result<i32, String> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many COM scopes this thread holds, so a test can see whether COM is still up when something is released.
+    static COM_SCOPES: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+
 /// COM on this thread, torn down when it goes.
 struct ComScope;
 
 impl ComScope {
-    fn enter() -> Result<Self, String> {
+    fn enter(apartment: COINIT) -> Result<Self, String> {
         // SAFETY: balanced by `CoUninitialize` in `Drop`, on the same thread.
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.ok().map_err(|e| format!("COM init failed: {e}"))?;
+        unsafe { CoInitializeEx(None, apartment) }.ok().map_err(|e| format!("COM init failed: {e}"))?;
+        #[cfg(test)]
+        COM_SCOPES.with(|n| n.set(n.get() + 1));
         Ok(ComScope)
     }
 }
 
 impl Drop for ComScope {
     fn drop(&mut self) {
+        #[cfg(test)]
+        COM_SCOPES.with(|n| n.set(n.get() - 1));
         // SAFETY: matches the successful `CoInitializeEx` in `enter`.
         unsafe { CoUninitialize() };
+    }
+}
+
+/// A value made of COM objects, with the COM scope it needs. The value is the first field, so it is dropped (its
+/// interface pointers released) while COM is still up, and the scope after it: a release never follows the teardown.
+/// Releasing a COM object after `CoUninitialize` is undefined (the object's DLL may be gone).
+struct InCom<T> {
+    value: T,
+    _scope: ComScope,
+}
+
+impl<T> InCom<T> {
+    /// Enter COM with `apartment`, then make the value inside it.
+    fn enter(apartment: COINIT, make: impl FnOnce() -> Result<T, String>) -> Result<Self, String> {
+        let scope = ComScope::enter(apartment)?;
+        let value = make()?;
+        Ok(InCom { value, _scope: scope })
+    }
+}
+
+impl<T> std::ops::Deref for InCom<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
     }
 }
 
@@ -113,8 +150,13 @@ struct State {
 }
 
 impl State {
-    fn read() -> windows::core::Result<State> {
-        // SAFETY: COM is initialised on this thread by the caller.
+    /// The rules, read inside a COM scope of their own that outlives every object read.
+    fn read() -> Result<InCom<State>, String> {
+        InCom::enter(COINIT_MULTITHREADED, || State::read_now().map_err(|e| e.to_string()))
+    }
+
+    fn read_now() -> windows::core::Result<State> {
+        // SAFETY: COM is initialised on this thread by `read`.
         let policy: INetFwPolicy2 = unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
         let managed = unsafe { policy.LocalPolicyModifyState()? } != NET_FW_MODIFY_STATE_OK;
         let enumerator: IEnumVARIANT = unsafe { policy.Rules()?._NewEnum()? }.cast()?;
@@ -264,6 +306,9 @@ fn wide(s: &str) -> Vec<u16> {
 
 /// Start this program again with Windows' own administrator prompt, wait for it, and answer with its exit code.
 fn relaunch_elevated(mode: Mode) -> Result<i32, String> {
+    // The shell starts the program through COM objects of its own, some of which need a single-threaded apartment; this
+    // thread has none (the firewall's scope is gone), so it takes one for the call and the wait.
+    let _apartment = ComScope::enter(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)?;
     let exe = std::env::current_exe().map_err(|e| format!("finding this program: {e}"))?;
     let mode_flag = if mode == Mode::Configure { super::CONFIGURE_FLAG } else { super::REMOVE_FLAG };
     let file = wide(&exe.to_string_lossy());
@@ -271,7 +316,7 @@ fn relaunch_elevated(mode: Mode) -> Result<i32, String> {
     let verb = wide("runas");
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
-        fMask: SEE_MASK_NOCLOSEPROCESS,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
@@ -294,5 +339,53 @@ fn relaunch_elevated(mode: Mode) -> Result<i32, String> {
             return Err("the elevated copy did not finish".into());
         }
         Ok(code as i32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    /// Stands for a COM object: says whether COM was still up when it was released.
+    struct Probe(Rc<Cell<Option<i32>>>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.set(Some(COM_SCOPES.with(|n| n.get())));
+        }
+    }
+
+    #[test]
+    fn what_is_read_is_released_while_com_is_still_up() {
+        let seen = Rc::new(Cell::new(None));
+        let held = InCom::enter(COINIT_MULTITHREADED, || Ok(Probe(Rc::clone(&seen)))).unwrap();
+        assert_eq!(COM_SCOPES.with(|n| n.get()), 1);
+        drop(held);
+        assert_eq!(seen.get(), Some(1), "released after the teardown: a COM object freed with COM down is a crash");
+        assert_eq!(COM_SCOPES.with(|n| n.get()), 0, "and the scope ended with it");
+    }
+
+    #[test]
+    fn a_read_that_fails_leaves_no_scope_behind() {
+        let r: Result<InCom<Probe>, String> = InCom::enter(COINIT_MULTITHREADED, || Err("no rules".into()));
+        assert!(r.is_err());
+        assert_eq!(COM_SCOPES.with(|n| n.get()), 0);
+    }
+
+    #[test]
+    fn the_prompt_is_asked_from_an_apartment_the_shell_can_use_once_the_firewall_scope_is_gone() {
+        // After the firewall's scope has ended, the thread can take the single-threaded apartment the shell wants.
+        let held = InCom::enter(COINIT_MULTITHREADED, || Ok(())).unwrap();
+        drop(held);
+        let apartment = ComScope::enter(COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        assert!(apartment.is_ok(), "{:?}", apartment.err());
+        drop(apartment);
+        assert_eq!(COM_SCOPES.with(|n| n.get()), 0);
+        // While the multithreaded scope is still up the same thread cannot: this is why it is dropped first.
+        let held = InCom::enter(COINIT_MULTITHREADED, || Ok(())).unwrap();
+        assert!(ComScope::enter(COINIT_APARTMENTTHREADED).is_err());
+        drop(held);
     }
 }
