@@ -654,6 +654,33 @@ describe("createTileLayout: a tile", () => {
             slot.remove();
         });
 
+        it("keeps what the pane's scrolled lists show through the move (a browser puts a re-inserted list back at the top)", () => {
+            const { el } = mountWithTile(makePlatform());
+            const slot = document.createElement("div");
+            const leaf = el.querySelector(".tile-leaf")!;
+            const list = document.createElement("div");
+            leaf.append(list);
+            let top = 640;
+            Object.defineProperty(list, "scrollTop", { get: () => top, set: (v: number) => void (top = v), configurable: true });
+            // What the browser does when a subtree is taken out of the document and put back.
+            const resetOnInsert = (parent: HTMLElement) => {
+                const insert = parent.insertBefore.bind(parent);
+                parent.insertBefore = ((node: Node, before: Node | null) => {
+                    const added = insert(node, before);
+                    top = 0;
+                    return added;
+                }) as typeof parent.insertBefore;
+            };
+            resetOnInsert(slot);
+            resetOnInsert(el);
+            h.model.set.setPinMount({ nodeId: "n1", el: slot });
+            expect(leaf.parentElement).toBe(slot);
+            expect(list.scrollTop).toBe(640);
+            h.model.set.setPinMount(null);
+            expect(leaf.parentElement).toBe(el);
+            expect(list.scrollTop).toBe(640);
+        });
+
         it("takes its leaf out of the slot when the pane goes away while it is drawn there", () => {
             const { el, tile } = mountWithTile(makePlatform());
             const slot = document.createElement("div");
