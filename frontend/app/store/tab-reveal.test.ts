@@ -13,7 +13,14 @@ import {
     gateTargetTabId,
     gatingNodeIds,
     holdLeafRevealGate,
+    exemptTabFromTurns,
+    forgetTabShown,
+    noteShellsHandedToFrame,
+    shellsHandedToFrameAt,
     holdRevealGate,
+    liftRevealGateForShells,
+    onTabForgotten,
+    tabExemptFromTurns,
     scheduleLeafRevealLift,
     scheduleRevealLift,
     tabSwitching,
@@ -403,5 +410,44 @@ describe("shown-tab tracking", () => {
         markTabShown("tab-closed");
         forgetTabShown("tab-closed");
         expect(tabWasShown("tab-closed")).toBe(false);
+    });
+});
+
+describe("liftRevealGateForShells", () => {
+    test("lifts the gate held for that tab, and only that one", () => {
+        holdRevealGate("tab-a");
+        expect(liftRevealGateForShells("tab-b")).toBe(false);
+        expect(read(tabSwitching)).toBe(true);
+        expect(liftRevealGateForShells("tab-a")).toBe(true);
+        expect(read(tabSwitching)).toBe(false);
+        expect(read(gateTargetTabId)).toBeNull();
+    });
+
+    test("does nothing when no gate is up", () => {
+        expect(liftRevealGateForShells("tab-a")).toBe(false);
+    });
+});
+
+describe("exemptTabFromTurns", () => {
+    test("marks a tab whose panes mount with their bodies", () => {
+        expect(tabExemptFromTurns("new-tab")).toBe(false);
+        exemptTabFromTurns("new-tab");
+        expect(tabExemptFromTurns("new-tab")).toBe(true);
+    });
+});
+
+describe("forgetTabShown", () => {
+    test("also forgets when the tab's shells were handed to the frame", () => {
+        noteShellsHandedToFrame("tab-z", 5);
+        expect(shellsHandedToFrameAt("tab-z")).toBe(5);
+        forgetTabShown("tab-z");
+        expect(shellsHandedToFrameAt("tab-z")).toBeNull();
+    });
+
+    test("tells whoever asked to hear of a forgotten tab", () => {
+        const heard: string[] = [];
+        onTabForgotten((id) => heard.push(id));
+        forgetTabShown("tab-y");
+        expect(heard).toEqual(["tab-y"]);
     });
 });

@@ -49,6 +49,7 @@ import { agentNameOf, logBlockCover } from "./pane-cover-log";
 import { MissingWidget } from "./missing-widget";
 import { BlockFrame } from "./blockframe";
 import { bodyHoldVars, paneHeldByDrag, usePaneBodyHold } from "./pane-body-hold";
+import { useBlockBodyTurn } from "./block-body-turn";
 import { blockViewToIcon, blockViewToName } from "./blockutil";
 import { paneTabCapability } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
@@ -292,7 +293,7 @@ function BlockPreview({ nodeModel, viewModel }: FullBlockProps): JSX.Element {
     );
 }
 
-function BlockFull({ nodeModel, viewModel, covered }: FullBlockProps): JSX.Element {
+function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps & { bodyOpen?: () => boolean }): JSX.Element {
     counterInc("render-BlockFull");
     let blockRef: { current: HTMLDivElement | null } = { current: null };
     let contentRef: { current: HTMLDivElement | null } = { current: null };
@@ -409,7 +410,7 @@ function BlockFull({ nodeModel, viewModel, covered }: FullBlockProps): JSX.Eleme
                     />
                 </div>
                 <div
-                    class={clsx("block-content", { "block-no-padding": noPadding, "block-content--held": bodyHold() !== null })}
+                    class={clsx("block-content", { "block-no-padding": noPadding, "block-content--held": bodyHold() !== null, "block-content--waiting": bodyOpen?.() === false })}
                     ref={(el) => { contentRef.current = el; }}
                     style={blockContentStyle()}
                 >
@@ -640,7 +641,7 @@ function Block(props: BlockProps): JSX.Element {
     createEffect(() => {
         if (ready()) releaseMountGate();
     });
-
+    const bodyOpen = useBlockBodyTurn(props.nodeModel, readiness, windowTabDisplayed, props.preview);
     // `subagentBackfillSettled()` is deliberately NOT a gate, and that is the
     // whole point of this block of code.
     //
@@ -777,7 +778,7 @@ function Block(props: BlockProps): JSX.Element {
                         {(vm) =>
                             props.preview
                                 ? <BlockPreview nodeModel={props.nodeModel} viewModel={vm} preview={props.preview} />
-                                : <BlockFull nodeModel={props.nodeModel} viewModel={vm} preview={props.preview} covered={() => coverPhase() !== "live"} />
+                                : <BlockFull nodeModel={props.nodeModel} viewModel={vm} preview={props.preview} covered={() => coverPhase() !== "live"} bodyOpen={bodyOpen} />
                         }
                     </Show>
                 </BlockErrorBoundary>

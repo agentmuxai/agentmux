@@ -54,7 +54,7 @@ import { scheduleOnSettle } from "@/app/util/settle-detector";
 // (a bug, not ordinary busy-ness) and forced the gate via its safety net.
 function logGateOutcome(
     scope: string,
-    source: "settle" | "orphaned-hold",
+    source: "settle" | "orphaned-hold" | "shells",
     hitCap: boolean,
     elapsedMs: number,
 ): void {
@@ -84,6 +84,15 @@ export function tabWasShown(tabId: string): boolean {
  *  (ReAgent P2 on #3687; same reasoning as `clearLeafRevealGate`). */
 export function forgetTabShown(tabId: string): void {
     shownTabIds.delete(tabId);
+    forgetShellsHandedToFrame(tabId);
+    for (const cb of forgottenListeners) cb(tabId);
+}
+
+const forgottenListeners = new Set<(tabId: string) => void>();
+
+/** Called with the id of every tab `forgetTabShown` drops, for state that lives elsewhere (block/mount-turns.ts). */
+export function onTabForgotten(cb: (tabId: string) => void): void {
+    forgottenListeners.add(cb);
 }
 
 /** Forget every tab: called when `window:keepinactivetabslaidout` changes,
@@ -236,7 +245,7 @@ const tabHandle = newHandle();
  *  `fadeOutStartupSplash` is idempotent: a no-op once the splash is gone,
  *  so calling it on every gate lift (including ordinary tab switches) is
  *  safe. */
-function liftTabGate(source: "settle" | "orphaned-hold", hitCap: boolean, elapsedMs: number): void {
+function liftTabGate(source: "settle" | "orphaned-hold" | "shells", hitCap: boolean, elapsedMs: number): void {
     logGateOutcome(`whole-tab target=${gateTargetTabId() ?? "?"}`, source, hitCap, elapsedMs);
     setTabSwitching(false);
     setGateTargetTabId(null);
@@ -299,6 +308,51 @@ export function scheduleRevealLift(): void {
     // The detector starts first: a throwing dependent of the write must not leave the gate without its lift.
     startDetector(tabHandle, (hitCap, elapsedMs) => liftTabGate("settle", hitCap, elapsedMs));
     setTabSwitching(true);
+}
+
+const shellsAt = new Map<string, number>();
+const noTurnTabs = new Set<string>();
+
+/**
+ * The tab is being built hidden and shown in one frame once its content has settled (`createTab`): its panes mount
+ * with their bodies, not in turns, or the settle it waits for could not come until it is displayed.
+ */
+export function exemptTabFromTurns(tabId: string): void {
+    noTurnTabs.add(tabId);
+}
+
+/** Whether the tab's pane bodies mount at once (`exemptTabFromTurns`). */
+export function tabExemptFromTurns(tabId: string): boolean {
+    return noTurnTabs.has(tabId);
+}
+
+/** The tab's pane shells were handed to the frame at `at` (`performance.now()`): block/mount-turns.ts gave it turns. */
+export function noteShellsHandedToFrame(tabId: string, at: number): void {
+    shellsAt.set(tabId, at);
+}
+
+/** When the tab's pane shells were handed to the frame, or null: it had no turns to give. */
+export function shellsHandedToFrameAt(tabId: string): number | null {
+    return shellsAt.get(tabId) ?? null;
+}
+
+/** The tab is gone: forget when its shells were handed to the frame, and that it was exempt from turns. */
+export function forgetShellsHandedToFrame(tabId: string): void {
+    shellsAt.delete(tabId);
+    noTurnTabs.delete(tabId);
+}
+
+/**
+ * Lift the whole-tab gate now, because the tab's pane shells (headers, frames and each pane's loading cover) are what
+ * shows first and its bodies mount after (block/mount-turns.ts): there is no half-mounted state left to hide, and
+ * waiting for the long-task-free window would hold the tab hidden for as long as the bodies take. Only when the gate
+ * is up for `tabId`; any other gate, or none, is left alone.
+ */
+export function liftRevealGateForShells(tabId: string): boolean {
+    if (!tabSwitching() || gateTargetTabId() !== tabId) return false;
+    cancelDetector(tabHandle);
+    liftTabGate("shells", false, 0);
+    return true;
 }
 
 // ─── Leaf-scoped gate (generalization — SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER_2026_08_22) ──

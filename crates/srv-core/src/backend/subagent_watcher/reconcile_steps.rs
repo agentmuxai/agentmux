@@ -169,6 +169,7 @@ impl SubagentWatcher {
                     .cloned()
                     .unwrap_or(SubAgentStatus::Abandoned);
                 state.info.status = resolved.clone();
+                state.release_events_if_finished();
                 if resolved == SubAgentStatus::Completed {
                     tracing::info!(
                         agent_id = %state.info.agent_id,

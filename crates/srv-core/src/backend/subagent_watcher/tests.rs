@@ -473,10 +473,10 @@ fn process_jsonl_change_marks_completed_on_result_event() {
         let session = sessions.values().next().expect("session recorded");
         let state = session.subagents.get("sub-a").expect("subagent recorded");
         assert_eq!(state.info.status, SubAgentStatus::Completed);
-        assert!(matches!(
-            state.events.last().unwrap().event_type,
-            SubagentEventType::Result { .. }
-        ));
+        assert!(state.events.is_empty(), "a finished subagent's events are read back from its file");
+    }
+    {
+        assert!(matches!(watcher.get_history("sub-a", 10).last().unwrap().event_type, SubagentEventType::Result { .. }));
     }
 }
 

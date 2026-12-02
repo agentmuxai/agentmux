@@ -45,6 +45,8 @@ vi.mock("./tab-reveal", () => ({
     tabWasShown: () => reveal.shown,
     whenGateLifted: (fn: () => void) => fn(),
     tabSwitching: () => false,
+    shellsHandedToFrameAt: () => null,
+    exemptTabFromTurns: () => {},
 }));
 vi.mock("./focusManager", () => ({ focusManager: { refocusNode: () => {} } }));
 

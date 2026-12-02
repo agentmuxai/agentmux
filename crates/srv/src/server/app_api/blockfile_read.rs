@@ -191,8 +191,9 @@ fn read_from_index(
 /// The lines the broker's ring buffer holds for this file of the block.
 pub(super) fn ring_buffer_lines(broker: &Arc<crate::backend::mps::Broker>, cmd: &CommandBlockfileReadRangeData) -> Vec<String> {
     // Fallback: reconstruct from MPS event ring buffer.
-    // The ring buffer holds at most MAX_PERSIST = 4096 events;
-    // older events are evicted. Offset 0 = oldest retained line.
+    // The ring buffer holds at most MAX_PERSIST = 4096 events and the
+    // broker's byte cap per scope; older events are evicted. Offset 0 =
+    // oldest retained line.
     let scope = format!("block:{}", cmd.block_id);
     let events = broker.read_event_history(
         crate::backend::mps::EVENT_BLOCK_FILE,

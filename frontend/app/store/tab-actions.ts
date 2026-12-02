@@ -17,7 +17,7 @@ import { markEnd, markStart } from "@/perf";
 import { fireAndForget } from "@/util/util";
 import { focusManager } from "./focusManager";
 import { WorkspaceService } from "./services";
-import { holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
+import { exemptTabFromTurns, holdRevealGate, logUngatedReveal, markTabShown, scheduleRevealLift, shellsHandedToFrameAt, tabSwitching, tabWasShown, whenGateLifted } from "./tab-reveal";
 import { dirtyAtClick } from "./switch-activity";
 import { pendingMuxUpdateCount } from "./mos-update-queue";
 import { activeTabId, workspace } from "./window-identity";
@@ -235,7 +235,7 @@ export function createTab() {
             // re-trigger the gate on an already-revealed tab — the
             // flash a user reported.
             const tabId = await WorkspaceService.CreateTab(ws.oid, "", false, false);
-            creation.tabId = tabId;
+            creation.tabId = tabId; exemptTabFromTurns(tabId);
             resolveCreation(creation);
             if (creatingTab() === creation) {
                 // Same object, new content: notify readers explicitly.
@@ -344,6 +344,15 @@ function snapshotDirty(clickedAt: number): (tabId: string) => void {
 const SWAP_WAIT_CAP_MS = 3000;
 
 /**
+ * ` shells=<n>ms` when this switch's tab had its pane shells handed to the frame by their turns (block/mount-turns.ts),
+ * else nothing: a timestamp from before the click belongs to an earlier switch (the tab's first display).
+ */
+function shellsPart(tabId: string, clickedAt: number): string {
+    const at = shellsHandedToFrameAt(tabId);
+    return at == null || at < clickedAt ? "" : ` shells=${Math.round(at - clickedAt)}ms`;
+}
+
+/**
  * What a person waits for, one line per switch: from the click to the second frame after the incoming tab was first
  * painted (the swap itself for a tab shown already, the reveal's end for a cold one), and the longest long task that
  * started in that time. `first-frame` is the click to the first animation frame of the two, so a swap with no long
@@ -368,7 +377,7 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 if ((uncommitted || hidden) && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
                 const longest = longestTaskStartedBetween(clickedAt, end);
                 console.info(
-                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""} first-frame=${Math.round(firstFrameAt - clickedAt)}ms`
+                    `[perf] tab-switch-swap to=${tabId} kind=${cold ? "cold" : "warm"} swap=${Math.round(end - clickedAt)}ms longest-task=${longest == null ? "n/a" : `${longest}ms`}${current ? "" : " superseded=true"}${uncommitted ? " uncommitted=true" : ""} first-frame=${Math.round(firstFrameAt - clickedAt)}ms${shellsPart(tabId, clickedAt)}`
                 );
             });
         });

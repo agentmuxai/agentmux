@@ -27,6 +27,7 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}), muxEventSubscribe: vi.fn(() => () => {}) }));
 
 import { DreamsManager } from "./dreams-manager";
+import { REFRESH_MS } from "./dreams-model";
 
 function dream(over: Record<string, unknown> = {}) {
     return {
@@ -124,6 +125,39 @@ describe("Memory → Dreams", () => {
         await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "agent-1" }));
         expect(await screen.findByText("Queued. It waits until Dreams are turned on.")).toBeTruthy();
         await waitFor(() => expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2));
+    });
+
+    it("reads the list again while a dream waits, until it is ready, and then stops", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "queued" })] });
+            render(() => <DreamsManager />);
+            expect(await screen.findByText("Queued")).toBeTruthy();
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "ready" })] });
+            vi.advanceTimersByTime(REFRESH_MS);
+            expect(await screen.findByText("Ready for review")).toBeTruthy();
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+
+            vi.advanceTimersByTime(REFRESH_MS * 3);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not read the list again on a timer when nothing waits", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "applied" })] });
+            render(() => <DreamsManager />);
+            expect(await screen.findByText("Applied")).toBeTruthy();
+            vi.advanceTimersByTime(REFRESH_MS * 3);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("says a dream asked for with Dreams on starts within a minute, and why one is refused", async () => {

@@ -108,6 +108,7 @@ impl SubagentWatcher {
         }
 
         let completed = take_events(state, new_events);
+        state.release_events_if_finished();
         let info_snapshot = state.info.clone();
         Recorded::Changed { is_new, info_snapshot, completed, id_learned, name_learned }
     }

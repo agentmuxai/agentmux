@@ -5,9 +5,8 @@
 //! request: the HTTP status and the words, for every error their code writes itself, asked through
 //! the router as an agent asks.
 //!
-//! Only a private skill is refused with a status of its own (403). Every other refusal here is a
-//! caller's mistake answered as a fault of the service (500). They are pinned as they are: changing
-//! one is a decision of its own.
+//! A caller's mistake is answered as one: a request that cannot be served as written is a 400, a
+//! skill or a file of a skill that is not there a 404, a private skill a 403.
 
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -16,7 +15,8 @@ use super::http_skill_tests::{call, call_route, install_app_skill, skill, AGENT}
 use crate::server::tests::{test_state, token_for, M4_ACTOR_COUNTERS};
 
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
-const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
+const BAD_REQUEST: StatusCode = StatusCode::BAD_REQUEST;
 
 fn answer((status, body): (StatusCode, Value)) -> (StatusCode, String) {
     (status, body["error"].as_str().unwrap_or_else(|| panic!("no error in {body}")).to_string())
@@ -36,8 +36,8 @@ async fn what_the_skill_route_refuses_of_a_skill() {
         async move { answer(call(&state, Some(&token), body).await) }
     };
 
-    assert_eq!(ask(json!({ "action": "get", "agent_id": AGENT })).await, (INTERNAL, "skill: skill_id is required".to_string()));
-    assert_eq!(ask(json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-none" })).await, (INTERNAL, "skill: no skill sk-none".to_string()));
+    assert_eq!(ask(json!({ "action": "get", "agent_id": AGENT })).await, (BAD_REQUEST, "skill: skill_id is required".to_string()));
+    assert_eq!(ask(json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-none" })).await, (NOT_FOUND, "skill: no skill sk-none".to_string()));
     assert_eq!(
         ask(json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-private" })).await,
         (FORBIDDEN, "FORBIDDEN: only catalog skills can be managed here, not an agent's private skill".to_string())
@@ -46,18 +46,18 @@ async fn what_the_skill_route_refuses_of_a_skill() {
         ask(json!({ "action": "upsert", "agent_id": AGENT, "skill_id": "sk-private", "content": "x" })).await,
         (FORBIDDEN, "FORBIDDEN: cannot promote a private skill via the catalog".to_string())
     );
-    assert_eq!(ask(json!({ "action": "upsert", "agent_id": AGENT, "content": "x" })).await, (INTERNAL, "skill: name is required".to_string()));
+    assert_eq!(ask(json!({ "action": "upsert", "agent_id": AGENT, "content": "x" })).await, (BAD_REQUEST, "skill: name is required".to_string()));
     assert_eq!(
         ask(json!({ "action": "dance", "agent_id": AGENT })).await,
-        (INTERNAL, "skill: unknown action \"dance\" (list, get, upsert, delete, bind, unbind, reach, record)".to_string())
+        (BAD_REQUEST, "skill: unknown action \"dance\" (list, get, upsert, delete, bind, unbind, reach, record)".to_string())
     );
     assert_eq!(
         ask(json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-plain", "file": "controls.md" })).await,
-        (INTERNAL, "skill: plain has no files beside its text".to_string())
+        (NOT_FOUND, "skill: plain has no files beside its text".to_string())
     );
     assert_eq!(
         ask(json!({ "action": "get", "agent_id": AGENT, "skill_id": app, "file": "nope.md" })).await,
-        (INTERNAL, "skill: acme-word has no file \"nope.md\"; it has: controls.md, references/fader.png, scripts/run.py".to_string())
+        (NOT_FOUND, "skill: acme-word has no file \"nope.md\"; it has: controls.md, references/fader.png, scripts/run.py".to_string())
     );
 }
 
@@ -94,12 +94,12 @@ async fn what_the_skill_route_refuses_of_a_test_record() {
         (json!({ "date": "yesterday" }), "skill: date is YYYY-MM-DD"),
         (json!({ "app_version": "9".repeat(65) }), "skill: app_version, runner or notes is too long"),
     ] {
-        assert_eq!(record(extra.clone()).await, (INTERNAL, words.to_string()), "{extra}");
+        assert_eq!(record(extra.clone()).await, (BAD_REQUEST, words.to_string()), "{extra}");
     }
 }
 
 #[tokio::test]
-async fn a_sign_in_notice_for_a_link_that_is_not_the_providers_is_answered_as_a_fault() {
+async fn a_sign_in_notice_for_a_link_that_is_not_the_providers_is_a_bad_request() {
     let _counters = M4_ACTOR_COUNTERS.lock().await;
     let state = test_state();
     let token = token_for(&state, AGENT);
@@ -107,12 +107,12 @@ async fn a_sign_in_notice_for_a_link_that_is_not_the_providers_is_answered_as_a_
 
     assert_eq!(
         answer(call_route(&state, "/api/v1/agent/identity/signin/notice", Some(&token), body).await),
-        (INTERNAL, "not a claude sign-in link".to_string())
+        (BAD_REQUEST, "not a claude sign-in link".to_string())
     );
 }
 
 /// The status is the error's kind, whatever a name in its words says. (Read from the words, a
-/// skill named `invalid` turned this 500 into a 400.)
+/// skill named `invalid` would make this missing file a bad request.)
 #[tokio::test]
 async fn the_status_does_not_follow_a_word_in_a_skills_name() {
     let _counters = M4_ACTOR_COUNTERS.lock().await;
@@ -121,5 +121,5 @@ async fn the_status_does_not_follow_a_word_in_a_skills_name() {
     state.identity_store.skill_upsert_unique_global(&skill("sk-named", "invalid", true)).unwrap();
     let body = json!({ "action": "get", "agent_id": AGENT, "skill_id": "sk-named", "file": "notes.md" });
 
-    assert_eq!(answer(call(&state, Some(&token), body).await), (INTERNAL, "skill: invalid has no files beside its text".to_string()));
+    assert_eq!(answer(call(&state, Some(&token), body).await), (NOT_FOUND, "skill: invalid has no files beside its text".to_string()));
 }

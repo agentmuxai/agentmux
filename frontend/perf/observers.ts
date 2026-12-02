@@ -22,6 +22,7 @@ import { startCensus } from "./census";
 import { flightRecorder, startFlightRecorder } from "./flight-recorder";
 import { peekMuxObject, makeORef } from "@/store/mos";
 import { createSlowInteractionLogger, type SlowInteraction } from "./slow-interactions";
+import { stallWrites, startStallWrites } from "./stall-writes";
 import { startTypingProbe } from "./typing-probe";
 import { perfStore } from "./store";
 
@@ -52,6 +53,7 @@ function startLongTaskObserver(): (() => void) | null {
             );
             perfStore.recordLongTask(entry.duration);
             flightRecorder()?.task(entry.duration, entry.startTime, entry.name);
+            stallWrites()?.task(entry.startTime, entry.duration);
         }
     });
     try {
@@ -121,7 +123,7 @@ function startFrameSamplerObserver(): (() => void) | null {
  * tears these down.
  */
 export function startAllObservers(): () => void {
-    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus()].filter(
+    const stops = [startFlightRecorder(), subscribeLongFrames((f) => flightRecorder()?.frame(f)), subscribeLongFrames(createSlowJsonLogger()), startLongTaskObserver(), startLongFrameObserver(), startEventObserver(), startFrameSamplerObserver(), startTypingProbe(), startCensus(), startStallWrites()].filter(
         (f): f is () => void => f != null,
     );
     return () => {

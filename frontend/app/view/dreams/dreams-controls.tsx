@@ -65,8 +65,14 @@ export function DreamControls(props: { agents: DreamAgent[]; onQueued: () => voi
                     onChange={turn}
                 />
                 <span class="dreams-control-label">{t("memory.dreams.switch.label")}</span>
+                {/* Both notes sit in one cell, so the row is as tall as the longer one and does not move when it is turned. */}
                 <span class="dreams-control-note">
-                    {enabled() ? t("memory.dreams.switch.on") : t("memory.dreams.switch.off")}
+                    <span class={enabled() ? "" : "dreams-note-unused"} aria-hidden={enabled() ? undefined : "true"}>
+                        {t("memory.dreams.switch.on")}
+                    </span>
+                    <span class={enabled() ? "dreams-note-unused" : ""} aria-hidden={enabled() ? "true" : undefined}>
+                        {t("memory.dreams.switch.off")}
+                    </span>
                 </span>
             </div>
             <div class="dreams-control-row">

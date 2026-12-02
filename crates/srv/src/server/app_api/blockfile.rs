@@ -109,7 +109,7 @@ fn count_lines(state: &AppState, cmd: &CommandBlockfileLineCountData) -> Result<
     })
 }
 
-/// The non-empty lines of `filename` still in the block's event ring buffer (capped at MAX_PERSIST = 4096): the
+/// The non-empty lines of `filename` still in the block's event ring buffer (capped at MAX_PERSIST = 4096 events and the broker's byte cap per scope): the
 /// count of last resort, for a file with no counter and no `session:line_count` meta.
 fn count_from_event_history(broker: &crate::backend::mps::Broker, block_id: &str, filename: &str) -> u64 {
     let scope = format!("block:{}", block_id);
