@@ -22,6 +22,8 @@ import {
     appendPage,
     costOf,
     decisionsFor,
+    dreamableAgents,
+    errorText,
     type Decision,
     DREAMS_PAGE,
     filesTouched,
@@ -31,13 +33,15 @@ import {
     nextCursor,
     OPS,
     sizeChange,
+    skippedWhy,
     STATES,
     TRIGGERS,
     usdText,
 } from "./dreams-model";
+import { DreamControls } from "./dreams-controls";
 import "./dreams-manager.scss";
 
-const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 
 function CostText(props: { dream: DreamView }): JSX.Element {
     const cost = () => costOf(props.dream);
@@ -217,6 +221,7 @@ export function DreamsManager(): JSX.Element {
         <PaneBody class="dreams-manager">
             <SectionHeader title={t("memory.dreams.title")} count={dreams().length} />
             <p class="dreams-explainer">{t("memory.dreams.explainer")}</p>
+            <DreamControls agents={dreamableAgents(agents())} onQueued={() => load()} />
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
             </Show>
@@ -254,7 +259,11 @@ export function DreamsManager(): JSX.Element {
                                     </Button>
                                     <Show when={stateId() === "held" && d.hold_reason}>
                                         <div class="dreams-row-hold">
-                                            {hold() ? t(hold()!.labelKey) : d.hold_reason}
+                                            {hold()
+                                                ? t(hold()!.labelKey)
+                                                : skippedWhy(d.hold_reason) !== null
+                                                  ? t("memory.dreams.hold.skipped", { why: skippedWhy(d.hold_reason) })
+                                                  : d.hold_reason}
                                         </div>
                                     </Show>
                                     <Show when={open() === d.id}>

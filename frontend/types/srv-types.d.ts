@@ -1217,6 +1217,12 @@ declare global {
         /** Live reflow while a pane is dragged: the other panes glide to where the drop leaves them (SPEC_LIVE_REFLOW_PANE_DRAG_2026_11_06). Default off. */
         "debug:layoutreadprobe"?: boolean;
         "layout:livereflow"?: boolean;
+        /** Dreams (background memory organizing): on only when the person turns it on. Default off. */
+        "dreams:enabled"?: boolean;
+        /** The model a Dreams pass runs on. Default claude-sonnet-5-5. */
+        "dreams:model"?: string;
+        /** The most tokens one Dreams pass reads. Default 120000. */
+        "dreams:maxtokens"?: number;
         /** Animations: which choice Settings shows. Absent is "smooth". */
         "animation:preset"?: "system" | "off" | "quick" | "smooth" | "slow" | "custom";
         /** Animation duration, percent of the designed timing, with "custom": 0, or 25 to 300 in steps of 5. */

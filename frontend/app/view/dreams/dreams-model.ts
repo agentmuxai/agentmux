@@ -121,3 +121,16 @@ export function decisionsFor(d: Pick<DreamView, "state" | "memory_kind">): Decis
     if (d.state === "applied" && personal) return ["revert"];
     return [];
 }
+
+
+/** The agents a dream can be asked for: not the templates (`is_seeded`), which have no memory of their own. */
+export function dreamableAgents<T extends { is_seeded: number }>(defs: readonly T[]): T[] {
+    return defs.filter((a) => a.is_seeded === 0);
+}
+
+/** Why srv skipped a pass: it records the reason as `skipped: <why>`. `null` for any other reason. */
+export function skippedWhy(reason: string): string | null {
+    return reason.startsWith("skipped: ") ? reason.slice("skipped: ".length) : null;
+}
+
+export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
