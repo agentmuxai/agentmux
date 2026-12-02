@@ -471,38 +471,11 @@ pub enum Command {
         dst_tab_id: String,
         dst_index: u32,
     },
-    /// Pin a pane to its window: move `block_id` out of `src_tab_id` into the workspace's pin shelf tab (made
-    /// from `Ctx::new_id` when the workspace has none) and add its pin. The layout node goes separately. Refused
-    /// past the limits of `agentmux_common::pin`.
-    PinBlock {
-        workspace_id: String,
-        block_id: String,
-        src_tab_id: String,
-        edge: crate::pin::PinEdge,
-        /// A fraction of the content area; clamped.
-        size: f64,
-        /// The other tabs of the pane's stack, which move with it and have no pin of their own.
-        #[serde(default)]
-        members: Vec<String>,
-    },
-    /// Unpin a pane: move `block_id` from the shelf into `dst_tab_id` (at `dst_index`, clamped) and drop its pin.
-    /// The layout node goes separately.
-    UnpinBlock {
-        workspace_id: String,
-        block_id: String,
-        dst_tab_id: String,
-        dst_index: u32,
-        /// The other tabs of the pane's stack, which move with it.
-        #[serde(default)]
-        members: Vec<String>,
-    },
-    /// Move a pin to another edge and/or change its band's thickness.
-    SetPin {
-        workspace_id: String,
-        block_id: String,
-        edge: crate::pin::PinEdge,
-        size: f64,
-    },
+    /// Pin a pane to its window (`agentmux_common::pin`): `block_id`, a pane of one of the workspace's tabs, joins
+    /// the workspace's `pins`. Nothing moves: the block stays in its tab and in its layout. Refused past `MAX_PINS`.
+    PinBlock { workspace_id: String, block_id: String },
+    /// Unpin a pane: `block_id` leaves the workspace's `pins`. Nothing moves.
+    UnpinBlock { workspace_id: String, block_id: String },
     /// Phase E.3 — create a block inside an existing tab, append it to
     /// the tab's `block_ids`, and emit `Event::BlockCreated`. Its
     /// `block_id` is minted by the dispatcher (srv's

@@ -342,6 +342,15 @@ export class LayoutModel {
     magnifyMount: SignalAtom<HTMLElement | null>;
 
     /**
+     * The window's pin layer slot for one node of this layout, while that node's pane is pinned and drawn there (another
+     * window tab is showing): `DisplayNode` moves the node's single `.tile-leaf` into `el`, as it does for magnify, so
+     * the pane is never mounted twice. Published by `PinLayer` (app/workspace/pin-layer.tsx).
+     */
+    /** The node of this tab's layout that holds the window's pinned pane, or null (set by the pin layer). It is not maximized. */
+    pinnedNodeId: string | null = null;
+    pinMount: SignalAtom<{ nodeId: string; el: HTMLElement } | null> = createSignalAtom<{ nodeId: string; el: HTMLElement } | null>(null);
+
+    /**
      * Set of node IDs that are currently minimized (collapsed to header bar).
      * Kept in sync with the `node.minimized` display-mode flag on each leaf.
      */

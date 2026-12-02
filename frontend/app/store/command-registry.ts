@@ -5,7 +5,7 @@
 // Both the Ctrl+P UI and the `run_command` IPC endpoint use this registry.
 
 import { atoms, getApi } from "@/app/store/global";
-import { togglePin } from "@/app/store/pin-actions";
+import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
 import { focusedLayoutModel, focusedPaneBlockId } from "@/app/store/pin-focus";
 import { createBlock } from "@/app/store/block-layout-actions";
 import { handleSplitHorizontal, handleSplitVertical } from "@/app/store/keymodel-blockcreate";
@@ -451,7 +451,8 @@ function registerPaneCommands(): void {
         execute: () => {
             const layoutModel = focusedLayoutModel();
             const focusedNode = layoutModel.focusedNode?.();
-            if (focusedNode != null) {
+            // A pinned pane is drawn at its own place in every tab: it is not maximized.
+            if (focusedNode != null && !paneIsPinned(focusedNode.data?.blockId ?? "")) {
                 layoutModel.magnifyNodeToggle(focusedNode.id);
             }
         },
@@ -461,7 +462,8 @@ function registerPaneCommands(): void {
         label: "Pin or Unpin Pane",
         category: "Pane",
         icon: "thumbtack",
-        // Keeps the focused pane on screen in every tab of the window, or leaves it in the tab that is showing.
+        // Keeps the focused pane on screen, where it is, in every tab of the window; or makes it an ordinary pane of the
+        // tab that is showing.
         execute: () => {
             const blockId = focusedPaneBlockId();
             if (blockId) void togglePin(blockId);

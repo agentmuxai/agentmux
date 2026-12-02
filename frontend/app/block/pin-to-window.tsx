@@ -1,9 +1,9 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// "Pin to window" — the header thumbtack of a docked pane (docs/specs/SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md §8). It is
-// the same icon, and the same place in the header, as a floating pane's "Always on top" tack; one control, two
-// meanings by pane kind. Highlighted while the pane is pinned; on a pane that is not, it shows when the header is hovered.
+// "Pin to window" — the header thumbtack of a docked pane (docs/specs/SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md §9). It
+// is the same icon as a floating pane's "Always on top" tack; one control, two meanings by pane kind. Always shown where
+// a pane can be pinned, and highlighted while the pane is pinned.
 
 import { DeclIconButton } from "@/app/element/ui/DeclIconButton";
 import { paneIsPinned, togglePin } from "@/app/store/pin-actions";
@@ -11,8 +11,8 @@ import type { SignalAtom } from "@/util/util";
 import type { JSX } from "solid-js";
 import { createMemo } from "solid-js";
 
-export const PIN_TITLE = "Pin to window: keep this pane on screen in every tab";
-export const UNPIN_TITLE = "Unpin: leave this pane in the tab you are on";
+export const PIN_TITLE = "Pin to window: keep this pane on screen, where it is, in every tab";
+export const UNPIN_TITLE = "Unpin: make this an ordinary pane of the tab you are on";
 
 /** `blockId` is read live: it is the pane's visible block, which changes as the person picks another tab of a stack. */
 export function PinToWindowButton(props: { blockId: () => string }): JSX.Element {

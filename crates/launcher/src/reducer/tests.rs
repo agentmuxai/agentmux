@@ -213,8 +213,6 @@ fn extract_version(e: &Event) -> u64 {
         | Event::BlockMetaUpdated { version, .. }
         | Event::TabMoved { version, .. }
         | Event::BlockMoved { version, .. }
-        | Event::BlockPinned { version, .. }
-        | Event::BlockUnpinned { version, .. }
         | Event::PinsChanged { version, .. }
         | Event::BlockParked { version, .. }
         | Event::BlockAttached { version, .. }

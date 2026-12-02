@@ -83,7 +83,7 @@ fn heal_loaded_layouts(state: &mut State, mstore: &Store, blocks_loaded: bool) {
 /// load from being attempted (and vice versa), since pipe commands
 /// later in the session can populate either map.
 pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Store) {
-    let workspaces = mstore.get_all::<Workspace>().unwrap_or_else(|e| {
+    let mut workspaces = mstore.get_all::<Workspace>().unwrap_or_else(|e| {
         tracing::warn!(
             target: "srv-persist",
             "[srv-persist] bootstrap: failed to load workspaces from mstore: {} — workspaces start empty",
@@ -91,7 +91,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
         );
         Vec::new()
     });
-    let tabs = mstore.get_all::<Tab>().unwrap_or_else(|e| {
+    let mut tabs = mstore.get_all::<Tab>().unwrap_or_else(|e| {
         tracing::warn!(
             target: "srv-persist",
             "[srv-persist] bootstrap: failed to load tabs from mstore: {} — tabs start empty",
@@ -114,6 +114,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
             (Vec::new(), false)
         }
     };
+    pins::adopt_stored_shelves(&mut workspaces, &mut tabs, mstore);
     let mut state = state.lock().await;
     for ws in &workspaces {
         // The persistent `Workspace` carries two ordered lists:
@@ -139,10 +140,7 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
         };
         state.workspaces.insert(
             ws.oid.clone(),
-            {
-                let (pin_shelf_tab_id, pins) = pins::shelf_and_pins(ws, &tabs);
-                WorkspaceRecord { tab_ids, active_tab_id, pin_shelf_tab_id, pins, ..WorkspaceRecord::new(ws.oid.clone(), ws.name.clone()) }
-            },
+            WorkspaceRecord { tab_ids, active_tab_id, pins: ws.pins.clone(), ..WorkspaceRecord::new(ws.oid.clone(), ws.name.clone()) },
         );
     }
     for tab in &tabs {
@@ -158,7 +156,6 @@ pub async fn bootstrap_state_from_mstore(state: &Arc<Mutex<State>>, mstore: &Sto
                     .iter()
                     .chain(ws.pinnedtabids.iter())
                     .any(|tid| tid == &tab.oid)
-                    || ws.pinshelftabid == tab.oid
             })
             .map(|ws| ws.oid.clone())
         else {

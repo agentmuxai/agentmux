@@ -594,8 +594,6 @@ async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result
             split: arguments.get("split").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
             // The caller's own pane: `dock` goes into its tab, `float` is shown from its window.
             block_id: Some(block_id.to_string()).filter(|b| !b.is_empty()),
-            edge: arguments.get("edge").and_then(|v| v.as_str()).filter(|s| !s.is_empty()).map(str::to_string),
-            size: arguments.get("size").and_then(|v| v.as_f64()),
         })
         .send()
         .await
@@ -613,11 +611,10 @@ async fn run_place_pane(op: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result
         return Ok(format!("Docked pane {target_id} into tab {tab}; its window closes."));
     }
     if op == "pin" {
-        let edge = body.get("edge").and_then(Value::as_str).unwrap_or("left");
-        return Ok(format!("Pinned pane {target_id} to the {edge} of the window: it stays on screen in every tab."));
+        return Ok(format!("Pinned pane {target_id}: it stays on screen, where it is, in every tab of its window."));
     }
     if op == "unpin" {
-        return Ok(format!("Unpinned pane {target_id}: it is a pane of the tab that is showing."));
+        return Ok(format!("Unpinned pane {target_id}: it is an ordinary pane of the tab that is showing."));
     }
     let done = match op {
         "resize" => "Resized",

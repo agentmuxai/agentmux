@@ -208,17 +208,18 @@ describe("the header", () => {
         const range = q(header, ".block-frame-header-scroll") as HTMLElement;
         expect(range).not.toBeNull();
         expect(q(range, ".block-frame-header-content")).not.toBeNull();
-        // The window controls stay pinned after the range, and the grip is pinned with them, just left of minimize.
+        // The window controls stay after the range, and the grip with them: the grip, the pin tack, then minimize.
         expect(q(range, ".pane-grip")).toBeNull();
         const pinned = q(header, ".block-frame-end-icons") as HTMLElement;
         expect(pinned).not.toBeNull();
         expect(range.contains(pinned)).toBe(false);
         expect(q(pinned, ".block-frame-minimize")).not.toBeNull();
         expect(pinned.firstElementChild?.classList.contains("pane-grip")).toBe(true);
-        expect(pinned.children[1]?.classList.contains("block-frame-minimize")).toBe(true);
+        expect(pinned.children[1]?.classList.contains("block-frame-pin")).toBe(true);
+        expect(pinned.children[2]?.classList.contains("block-frame-minimize")).toBe(true);
     });
 
-    it("draws none of the view's own buttons in the header, which keeps the grip just left of minimize", () => {
+    it("draws none of the view's own buttons in the header: after the grip come the pin tack and minimize", () => {
         const t = setup({ noHeader: false, meta: { view: "term" }, endButtons: 2 });
         const header = q(t.view.container, ".block-frame-default-header") as HTMLElement;
         // They are rows of the pane's menu (pane-action-menu.ts): the header holds the pane's own controls only.
@@ -227,7 +228,9 @@ describe("the header", () => {
         expect(q(header, ".block-frame-end-kept")).toBeNull();
         const grip = q(header, ".pane-grip") as HTMLElement;
         const minimize = q(header, ".block-frame-minimize") as HTMLElement;
-        expect(grip.nextElementSibling).toBe(minimize);
+        const pin = q(header, ".block-frame-pin") as HTMLElement;
+        expect(grip.nextElementSibling).toBe(pin);
+        expect(pin.nextElementSibling).toBe(minimize);
     });
 
     it("puts the view's own buttons first in the header's right-click menu, above the shared pane items, each with its words", () => {

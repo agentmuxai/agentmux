@@ -49,7 +49,7 @@ impl PlaceArgs {
 pub struct PanePlaceRequest {
     /// `resize` (width and/or height), `move` (spot, or x and y), `place` (any of them, in one call), `dock`
     /// (a floating pane back into a tab), `float` (a docked pane into its own window; the placement as an open takes it),
-    /// `pin` (a docked pane into the window's pin band) or `unpin`.
+    /// `pin` (a docked pane stays on screen in every tab of its window) or `unpin`.
     pub op: String,
     /// The pane to act on: a block id from `Pane layout`, one the caller opened.
     pub target_id: String,
@@ -61,10 +61,4 @@ pub struct PanePlaceRequest {
     /// The caller's own pane: `dock` goes into its tab, `float` is shown from its window.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_id: Option<String>,
-    /// `pin`: the edge the window's pin band sits on (`left`, `right`, `top`, `bottom`), when this pin makes the band.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub edge: Option<String>,
-    /// `pin`: the band's thickness as a fraction of the window (0.1 to 0.5), when this pin makes the band.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<f64>,
 }

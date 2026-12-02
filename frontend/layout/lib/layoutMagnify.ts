@@ -30,6 +30,8 @@ import { controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
  * programmatic un-magnify that must leave the user's focus where it is.
  */
 export function magnifyNodeToggle(model: LayoutModel, nodeId: string, setState = true, focused = true) {
+    // The pinned pane is not maximized, from any control: it is drawn at its own place in every tab.
+    if (model.magnifiedNodeId !== nodeId && model.pinnedNodeId === nodeId) return;
     const action: LayoutTreeMagnifyNodeToggleAction = {
         type: LayoutTreeActionType.MagnifyNodeToggle,
         nodeId: nodeId,

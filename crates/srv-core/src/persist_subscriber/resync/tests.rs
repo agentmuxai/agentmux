@@ -233,32 +233,30 @@ async fn resync_writes_the_tree_layout_intents_computed() {
 }
 
 
-/// A pin whose events are all lost: the resync writes the pin list and the shelf row, and the shelf stays out of
-/// `tabids` (a shelf linked into the strip would show as a tab; one with no `pinshelftabid` is dropped at boot).
+/// A pin whose event is lost: the resync writes the pin list, and the pinned pane stays in its tab.
 #[tokio::test]
-async fn resync_writes_the_pins_and_keeps_the_shelf_out_of_tabids() {
+async fn resync_writes_the_pins_and_moves_no_block() {
     let mstore = store();
     let mut s = State::default();
     for e in build(&mut s) {
         apply_event_to_mstore(&e, &mstore).unwrap();
     }
-    dispatch(
-        &mut s,
-        Command::PinBlock {
-            workspace_id: "ws-a".into(),
-            block_id: "blk-1".into(),
-            src_tab_id: "t2".into(),
-            edge: agentmux_common::PinEdge::Left,
-            size: 0.3,
-            members: Vec::new(),
-        },
-        "shelf-1",
-    );
+    // The pane gets a neighbour first: the only pane of a tab is not pinned.
+    let row = agentmux_common::LayoutNode { id: "row".into(), children: vec![leaf("n1", "blk-1"), leaf("n2", "blk-2")], ..Default::default() };
+    let beside = [
+        Command::CreateBlock { tab_id: "t2".into(), meta: serde_json::Value::Null },
+        Command::LayoutSetTree { tab_id: "t2".into(), new_tree: Some(row), correlation_id: String::new(), slices: None },
+    ];
+    for cmd in beside {
+        for e in dispatch(&mut s, cmd, "blk-2") {
+            apply_event_to_mstore(&e, &mstore).unwrap();
+        }
+    }
+    dispatch(&mut s, Command::PinBlock { workspace_id: "ws-a".into(), block_id: "blk-1".into() }, "unused");
     resync_from_reducer(&Arc::new(Mutex::new(s)), &mstore).await.unwrap();
 
     let a = ws(&mstore, "ws-a");
-    assert_eq!((a.pinshelftabid.as_str(), a.pins.len()), ("shelf-1", 1));
-    assert_eq!(a.tabids, vec!["t1", "t2"], "the shelf is not a tab of the strip");
-    assert_eq!(tab(&mstore, "shelf-1").blockids, vec!["blk-1"]);
-    assert!(tab(&mstore, "t2").blockids.is_empty());
+    assert_eq!(a.pins.iter().map(|p| p.block_id.as_str()).collect::<Vec<_>>(), vec!["blk-1"]);
+    assert_eq!(a.tabids, vec!["t1", "t2"], "no tab is made for a pin");
+    assert_eq!(tab(&mstore, "t2").blockids, vec!["blk-1", "blk-2"]);
 }

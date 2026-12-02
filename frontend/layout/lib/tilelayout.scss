@@ -385,7 +385,10 @@
         // odd gap (3px, the default) halved to 1.5px put every split pane's
         // chrome on a half pixel, where its text and its painted boxes round
         // apart (docs/investigations/RCA_PANE_TAB_PLUS_OFF_CENTER_2026_10_14.md).
-        &:not(:only-child) .tile-leaf {
+        // A pinned pane drawn in the pin layer (app/workspace/pin-layer.tsx) is its slot's only child and keeps the gap it
+        // has in its own tab, where it is never the only pane: the box it is drawn in is the same in every tab.
+        &:not(:only-child) .tile-leaf,
+        &.pin-slot .tile-leaf {
             $half: calc(var(--gap-size-px) / 2);
             padding: round(down, $half, 1px) round(up, $half, 1px) round(up, $half, 1px) round(down, $half, 1px);
         }

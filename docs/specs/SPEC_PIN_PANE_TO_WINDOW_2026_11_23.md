@@ -3,7 +3,8 @@
 **Date:** 2026-11-23
 **Author:** Jory@narko
 **Type:** Spec (task #48543; the build is #48544 and starts after the operator approves this)
-**Status:** active - approved by the operator, decisions taken at the recommendations (section 14 records the one change). Part 1 (the server: pin shelf, pin and unpin commands) is PR #8630; the pin layer and its controls (part 2) and the MuxAPI actions, the left and right unpin edge, drag and focus rules (part 3) remain.
+**Status:** superseded - its design (a hidden pin shelf tab, and a band along one edge of the window; sections 4, 5.1 to 5.4 and D1) was built by PR #8630 and its follow-ups and is replaced: a pin is a flag on a pane that stays in its own tab. The requirements and the edge cases of section 6 are still what pin is for.
+**Superseded-by:** [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md`](./SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md)
 **Requested by:** the operator (2026-11-23). A person can pin a pane, and it stays on screen as they move from tab to tab, and the other panes make room. Unpinning leaves it where it is, in the tab that is showing. Pin, move to another tab, unpin is therefore also a quick way to move a pane to a different tab.
 **Read at:** `origin/main` `486666bc`
 **Related:** `SPEC_PANE_DRAG_TO_TAB_2026_07_10.md` (cross-tab pane drag, already built), `SPEC_FLOATING_PANE_REDOCK_2026-05-27.md` (the redock saga this reuses), `SPEC_AGENT_PANE_TAB_SWITCH_PERF_2026_05_27.md` and `docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md` (how window tabs hide and show today), `SPEC_STRONG_REDUCER_AUTHORITY_LAYOUT_2026_06_30.md` (srv owns layout writes).

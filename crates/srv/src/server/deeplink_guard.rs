@@ -304,8 +304,7 @@ fn facts_of(state: &AppState, uid: &str, container: bool) -> CallerFacts {
     let agent_id = state.mstore.agent_names_by_id(uid).ok().flatten().map(|r| r.slug).filter(|s| !s.is_empty()).unwrap_or_else(|| uid.to_string());
     let own = app_api::agent_block::find_agent_block_by_uid(&state.mstore, uid).ok().flatten();
     let block_id = own.as_ref().map(|o| o.block.oid.clone());
-    // A pinned pane is in the shelf tab: its tab, for where a link opens, is the one showing.
-    let tab_id = own.and_then(|o| o.tab_id).map(|t| super::service::pin_shelf::showing_tab(&state.mstore, &t));
+    let tab_id = own.and_then(|o| o.tab_id);
     let window_id = tab_id.as_deref().and_then(|t| window_of_tab(state, t));
     CallerFacts { agent_id, container, block_id, tab_id, window_id }
 }
@@ -323,8 +322,7 @@ fn window_of_tab(state: &AppState, tab_id: &str) -> Option<String> {
 
 fn tab_of_block(state: &AppState, block_id: &str) -> Option<String> {
     use crate::backend::obj::Tab;
-    let tab = state.mstore.get_all::<Tab>().ok()?.into_iter().find(|t| t.blockids.iter().any(|b| b == block_id)).map(|t| t.oid)?;
-    Some(super::service::pin_shelf::showing_tab(&state.mstore, &tab))
+    state.mstore.get_all::<Tab>().ok()?.into_iter().find(|t| t.blockids.iter().any(|b| b == block_id)).map(|t| t.oid)
 }
 
 /// `POST /api/v1/pane/open_link`: an agent opens a deep link. Answers the outcome of R3 (200) for every open the

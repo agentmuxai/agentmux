@@ -3,14 +3,22 @@
 // @vitest-environment jsdom
 
 import { beforeEach, describe, expect, it } from "vitest";
-import { inPinBand, resetPinRegion } from "./pin-region";
+import { resetPinRegion, workedPaneBlockId } from "./pin-region";
 
+/** Two panes, each with something to focus and a body that takes no focus, and a tab pill outside both. */
 function page(): void {
-    document.body.innerHTML = `<div data-pin-band><input id="band" /><p id="band-body">b</p></div><div data-pin-area><input id="tab" /><p id="tab-body">t</p></div>`;
+    document.body.innerHTML = `
+        <button id="pill">Tab 2</button>
+        <div data-blockid="pinned"><input id="pinned-input" /><p id="pinned-body">p</p></div>
+        <div data-blockid="other"><input id="other-input" /><p id="other-body">o</p></div>`;
 }
 
 function press(id: string): void {
     document.getElementById(id)!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+}
+
+function focus(id: string): void {
+    (document.getElementById(id) as HTMLElement).focus();
 }
 
 beforeEach(() => {
@@ -19,28 +27,35 @@ beforeEach(() => {
     resetPinRegion();
 });
 
-describe("inPinBand", () => {
-    it("follows the focused element when one holds focus", () => {
-        (document.getElementById("band") as HTMLInputElement).focus();
-        expect(inPinBand()).toBe(true);
-        (document.getElementById("tab") as HTMLInputElement).focus();
-        expect(inPinBand()).toBe(false);
+describe("workedPaneBlockId", () => {
+    it("is the pane that holds the focused element", () => {
+        focus("pinned-input");
+        expect(workedPaneBlockId()).toBe("pinned");
+        focus("other-input");
+        expect(workedPaneBlockId()).toBe("other");
     });
 
-    it("follows the last press when focus fell to the body: a click on a band pane's body", () => {
-        press("band-body");
-        expect(inPinBand()).toBe(true);
-        press("tab-body");
-        expect(inPinBand()).toBe(false);
+    it("is the pane last pressed when focus fell to the body: a click on a pane's body", () => {
+        press("pinned-body");
+        expect(workedPaneBlockId()).toBe("pinned");
+        press("other-body");
+        expect(workedPaneBlockId()).toBe("other");
     });
 
-    it("is false before any press with nothing focused", () => {
-        expect(inPinBand()).toBe(false);
+    it("is none before the person touched a pane", () => {
+        expect(workedPaneBlockId()).toBeNull();
     });
 
     it("lets the focused element win over an older press", () => {
-        press("band-body");
-        (document.getElementById("tab") as HTMLInputElement).focus();
-        expect(inPinBand()).toBe(false);
+        press("pinned-body");
+        focus("other-input");
+        expect(workedPaneBlockId()).toBe("other");
+    });
+
+    it("stays with the pane while the focus is on something outside every pane: a tab pill just clicked", () => {
+        focus("pinned-input");
+        press("pill");
+        focus("pill");
+        expect(workedPaneBlockId()).toBe("pinned");
     });
 });

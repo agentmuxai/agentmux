@@ -523,8 +523,16 @@ function useTileDrag(
     });
 }
 
-function useMagnifiedLeafMount(
+/** Move `leaf` into `into` (before `before`), keeping the focus it holds: a move takes the caret off a focused element. */
+function moveLeaf(leaf: HTMLElement, into: HTMLElement, before: Node | null): void {
+    const focused = document.activeElement instanceof HTMLElement && leaf.contains(document.activeElement) ? document.activeElement : null;
+    into.insertBefore(leaf, before);
+    if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+}
+
+function useLeafMount(
     layoutModel: LayoutModel,
+    nodeId: string,
     isMagnified: () => boolean,
     getLeaf: () => HTMLDivElement | undefined,
     getTileNode: () => HTMLDivElement | undefined
@@ -537,16 +545,27 @@ function useMagnifiedLeafMount(
     // registry entry, and any browser-pane native window all survive the
     // magnify/restore cycle intact. See
     // SPEC_MAGNIFY_ZOOM_IMPLEMENTATION_2026-05-21.md.
+    //
+    // A pinned pane is drawn the same way while another window tab shows: its leaf moves into the window's pin layer
+    // (`layoutModel.pinMount`), which wins over magnify, and comes back when its own tab shows again.
     createEffect(() => {
         const mount = layoutModel.magnifyMount();
+        const pin = layoutModel.pinMount();
         const leafRef = getLeaf();
         const tileNodeRef = getTileNode();
         if (!leafRef) return;
-        if (isMagnified() && mount) {
-            if (leafRef.parentElement !== mount) mount.appendChild(leafRef);
+        const target = pin?.nodeId === nodeId ? pin.el : isMagnified() && mount ? mount : null;
+        if (target) {
+            if (leafRef.parentElement !== target) moveLeaf(leafRef, target, null);
         } else if (tileNodeRef && leafRef.parentElement !== tileNodeRef) {
-            tileNodeRef.insertBefore(leafRef, tileNodeRef.firstChild);
+            moveLeaf(leafRef, tileNodeRef, tileNodeRef.firstChild);
         }
+    });
+    // A pane that closes, or leaves for another tab, while its leaf is out of its tile takes the leaf with it: the pin
+    // layer's slot outlives the pane, and would keep showing it.
+    onCleanup(() => {
+        const leafRef = getLeaf();
+        if (leafRef && leafRef.parentElement !== getTileNode()) leafRef.remove();
     });
 }
 
@@ -712,7 +731,7 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
         </div>
     );
 
-    useMagnifiedLeafMount(props.layoutModel, isMagnified, () => leafRef, () => tileNodeRef);
+    useLeafMount(props.layoutModel, props.node.id, isMagnified, () => leafRef, () => tileNodeRef);
 
     const previewElement = () => tilePreview(props.layoutModel, nodeModel, previewSize, (el) => (previewRef = el));
 

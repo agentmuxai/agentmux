@@ -90,8 +90,8 @@ pub enum LayoutIntent {
         #[serde(rename = "nodeId")]
         node_id: String,
         edge: LayoutEdge,
-        /// The share of the layout the band takes, a fraction (a pane unpinned back to its pin edge keeps the size it
-        /// had); without it the band takes the default third.
+        /// The share of the layout the band takes, a fraction (a pinned pane unpinned into another tab keeps the
+        /// thickness it had); without it the band takes the default third.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<f64>,
     },

@@ -4,61 +4,88 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+type Pane = { blockId: string; tabId: string; nodeId: string | null; members: string[] };
+
 const h = vi.hoisted(() => ({
-    workspace: { pinshelftabid: "shelf" } as { pinshelftabid: string } | null,
-    tabModel: { focusedNode: () => ({ data: { blockId: "in-tab" } }) },
-    shelfModel: { focusedNode: () => ({ data: { blockId: "in-band" } }) } as { focusedNode: () => unknown } | undefined,
+    pane: null as Pane | null,
+    activeTab: "t2",
+    showingModel: { focusedNode: () => ({ data: { blockId: "in-tab" } }) },
+    homeModel: { focusedNode: () => ({ data: { blockId: "pinned" } }) } as { focusedNode: () => unknown } | undefined,
 }));
-vi.mock("@/app/store/global", () => ({ atoms: { workspace: () => h.workspace } }));
+vi.mock("@/app/store/global", () => ({ atoms: { activeTabId: () => h.activeTab } }));
+vi.mock("@/app/store/pin-state", () => ({ pinnedPane: () => h.pane }));
 vi.mock("@/layout/lib/layoutModelHooks", () => ({
-    getLayoutModelForStaticTab: () => h.tabModel,
-    peekLayoutModelForTab: (id: string) => (id === "shelf" ? h.shelfModel : undefined),
+    getLayoutModelForStaticTab: () => h.showingModel,
+    peekLayoutModelForTab: (id: string) => (id === "t1" ? h.homeModel : undefined),
 }));
 
-import { bandLayoutModelInFocus, focusedLayoutModel, focusedPaneBlockId } from "./pin-focus";
+import { focusedLayoutModel, focusedPaneBlockId, inPinnedPaneOverAnotherTab, pinnedLayoutModelInFocus } from "./pin-focus";
+import { resetPinRegion } from "./pin-region";
 
-/** A page with a pin band and a tab area, each holding a focusable element; focus goes to `which`. */
-function focusIn(which: "band" | "tab"): void {
-    document.body.innerHTML = `<div data-pin-band><input id="band" /></div><div data-pin-area><input id="tab" /></div>`;
+/** The pinned pane (two tabs: `pinned` and `second`) and a pane of the showing tab; focus goes into `which`. */
+function focusIn(which: "pinned" | "second" | "in-tab"): void {
+    document.body.innerHTML = `
+        <div data-blockid="pinned"><input id="pinned" /></div>
+        <div data-blockid="second"><input id="second" /></div>
+        <div data-blockid="in-tab"><input id="in-tab" /></div>`;
     (document.getElementById(which) as HTMLInputElement).focus();
 }
 
 beforeEach(() => {
-    h.workspace = { pinshelftabid: "shelf" };
-    h.shelfModel = { focusedNode: () => ({ data: { blockId: "in-band" } }) };
-});
-
-describe("focusedPaneBlockId", () => {
-    it("is the band's focused pane when focus is in the band", () => {
-        focusIn("band");
-        expect(focusedPaneBlockId()).toBe("in-band");
-    });
-
-    it("is the showing tab's focused pane when focus is in the tab", () => {
-        focusIn("tab");
-        expect(focusedPaneBlockId()).toBe("in-tab");
-    });
-
-    it("falls back to the tab when the shelf has no layout model or the window has no shelf", () => {
-        focusIn("band");
-        h.shelfModel = undefined;
-        expect(focusedPaneBlockId()).toBe("in-tab");
-        h.shelfModel = { focusedNode: () => ({ data: { blockId: "in-band" } }) };
-        h.workspace = null;
-        expect(focusedPaneBlockId()).toBe("in-tab");
-    });
+    resetPinRegion();
+    h.pane = { blockId: "pinned", tabId: "t1", nodeId: "n1", members: ["pinned", "second"] };
+    h.activeTab = "t2";
+    h.homeModel = { focusedNode: () => ({ data: { blockId: "pinned" } }) };
 });
 
 describe("the layout a pane command acts on", () => {
-    it("is the shelf's when focus is in the band, so close and magnify reach the pinned pane", () => {
-        focusIn("band");
-        expect(bandLayoutModelInFocus()).toBe(h.shelfModel);
-        expect(focusedLayoutModel()).toBe(h.shelfModel);
+    it("is the pinned pane's own tab's while the person works in it, so close reaches the pinned pane", () => {
+        focusIn("pinned");
+        expect(pinnedLayoutModelInFocus()).toBe(h.homeModel);
+        expect(focusedLayoutModel()).toBe(h.homeModel);
     });
 
-    it("is the showing tab's when focus is in the tab", () => {
-        focusIn("tab");
-        expect(bandLayoutModelInFocus()).toBeUndefined();
-        expect(focusedLayoutModel()).toBe(h.tabModel);
+    it("is found through any tab of the pinned pane", () => {
+        focusIn("second");
+        expect(pinnedLayoutModelInFocus()).toBe(h.homeModel);
+    });
+
+    it("is the showing tab's while the person works in one of its panes, or nothing is pinned", () => {
+        focusIn("in-tab");
+        expect(pinnedLayoutModelInFocus()).toBeUndefined();
+        expect(focusedLayoutModel()).toBe(h.showingModel);
+        focusIn("pinned");
+        h.pane = null;
+        expect(focusedLayoutModel()).toBe(h.showingModel);
+    });
+
+    it("falls back to the showing tab's while the pinned pane's tab has no layout yet", () => {
+        focusIn("pinned");
+        h.homeModel = undefined;
+        expect(focusedLayoutModel()).toBe(h.showingModel);
+    });
+});
+
+describe("focusedPaneBlockId", () => {
+    it("is the pinned block while the person works in the pinned pane, whichever tab shows", () => {
+        focusIn("second");
+        expect(focusedPaneBlockId()).toBe("pinned");
+    });
+
+    it("is the showing tab's focused pane otherwise", () => {
+        focusIn("in-tab");
+        expect(focusedPaneBlockId()).toBe("in-tab");
+    });
+});
+
+describe("inPinnedPaneOverAnotherTab", () => {
+    it("is true only while the person works in the pinned pane and a tab that is not its own shows", () => {
+        focusIn("pinned");
+        expect(inPinnedPaneOverAnotherTab()).toBe(true);
+        h.activeTab = "t1";
+        expect(inPinnedPaneOverAnotherTab()).toBe(false);
+        h.activeTab = "t2";
+        focusIn("in-tab");
+        expect(inPinnedPaneOverAnotherTab()).toBe(false);
     });
 });

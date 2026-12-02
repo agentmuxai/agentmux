@@ -87,6 +87,12 @@ fn invalid_command(state: &mut State, message: impl Into<String>) -> Vec<Event> 
 }
 
 pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Vec<Event> {
+    let mut events = run(state, cmd, ctx);
+    events.extend(pin::settle(state));
+    events
+}
+
+fn run(state: &mut State, cmd: Command, ctx: &Ctx) -> Vec<Event> {
     match cmd {
         Command::Register { kind, pid, version } => lifecycle::handle_register(state, kind, pid, version),
         Command::Goodbye => lifecycle::handle_goodbye(state, ctx),
@@ -253,7 +259,7 @@ pub fn update(state: &mut State, cmd: Command, ctx: &Ctx) -> Vec<Event> {
             dst_tab_id,
             dst_index,
         } => block::handle_move_block(state, block_id, src_tab_id, dst_tab_id, dst_index),
-        pin_cmd @ (Command::PinBlock { .. } | Command::UnpinBlock { .. } | Command::SetPin { .. }) => pin::handle(state, ctx, pin_cmd),
+        pin_cmd @ (Command::PinBlock { .. } | Command::UnpinBlock { .. }) => pin::handle(state, pin_cmd),
         Command::ParkBlock { tab_id, block_id } => block::handle_park_block(state, tab_id, block_id),
         Command::AttachBlock { block_id, dst_tab_id, dst_index } => {
             block::handle_attach_block(state, block_id, dst_tab_id, dst_index)

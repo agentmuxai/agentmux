@@ -9,11 +9,19 @@
  */
 export const MOUNTED_PANE_SELECTOR = ".block-frame-default[data-blockid]:not(.block-preview), .block-error-fallback[data-blockid]";
 
+/** Where the window's pinned pane is mounted while it is drawn over the tabs (pin-layer.tsx): the showing tab's own
+ *  pinned pane is there, and not in the tab's container, while another of the tab's panes is maximized. */
+const PIN_SLOT_PANES = MOUNTED_PANE_SELECTOR.split(", ")
+    .map((s) => `[data-pin-slot] ${s}`)
+    .join(", ");
+
 export function mountedPaneIds(tabEl: Element | null | undefined): Set<string> {
     const ids = new Set<string>();
-    tabEl?.querySelectorAll(MOUNTED_PANE_SELECTOR).forEach((el) => {
+    const add = (el: Element) => {
         const id = el.getAttribute("data-blockid");
         if (id) ids.add(id);
-    });
+    };
+    tabEl?.querySelectorAll(MOUNTED_PANE_SELECTOR).forEach(add);
+    tabEl?.ownerDocument.querySelectorAll(PIN_SLOT_PANES).forEach(add);
     return ids;
 }

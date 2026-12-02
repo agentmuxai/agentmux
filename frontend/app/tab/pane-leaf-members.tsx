@@ -67,7 +67,7 @@ function renderKeepAliveSlot(id: string, input: PaneMembersInput): JSX.Element {
     // The member's content, in an element of its own inside the slot: while the tab is dragged out of the
     // pane and its landing place is shown, the element stands in the place (layout/lib/tabLanding.ts), laid
     // out for it, and comes back when the place goes. Moved, not mounted again, as a maximized pane's leaf is
-    // (TileLayout.core.tsx `useMagnifiedLeafMount`). The slot itself never moves: the list places its slots
+    // (TileLayout.core.tsx `useLeafMount`). The slot itself never moves: the list places its slots
     // by their neighbours.
     let slot: HTMLDivElement | undefined;
     let member: HTMLDivElement | undefined;

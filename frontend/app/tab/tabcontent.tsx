@@ -4,6 +4,7 @@
 
 import { Block, resolveEffectiveViewType } from "@/app/block/block";
 import { PaneLeafChrome } from "@/app/tab/pane-leaf-chrome";
+import { PinnedPaneDisplayed } from "@/app/workspace/pinned-pane-displayed";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { ModalLayer } from "@/element/ModalLayer";
 import { CenteredDiv } from "@/element/quickelems";
@@ -184,7 +185,11 @@ function buildTileLayoutContents(
     tileGapSize: () => number | undefined
 ): TileLayoutContents {
     const renderContent: ContentRenderer = (nodeModel: NodeModel) => {
-        return <PaneLeafChrome nodeModel={nodeModel} />;
+        return (
+            <PinnedPaneDisplayed blockId={nodeModel.blockId}>
+                <PaneLeafChrome nodeModel={nodeModel} />
+            </PinnedPaneDisplayed>
+        );
     };
 
     // Deliberately plain <Block>, not <PaneLeafChrome> — a drag-preview

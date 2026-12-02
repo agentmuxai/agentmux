@@ -10,13 +10,15 @@ import { describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
     magnifyNodeToggle: vi.fn(),
-    focused: { id: "node-1" } as { id: string } | null,
+    focused: { id: "node-1" } as { id: string; data?: { blockId: string } } | null,
+    pinned: [] as string[],
 }));
 vi.mock("@/layout/index", () => ({
     NavigateDirection: {},
     getLayoutModelForStaticTab: () => ({ focusedNode: () => h.focused, magnifyNodeToggle: h.magnifyNodeToggle }),
 }));
-// Focus is not in the pin band here, so the pane commands act on the showing tab.
+vi.mock("@/app/store/pin-actions", () => ({ togglePin: vi.fn(), paneIsPinned: (blockId: string) => h.pinned.includes(blockId) }));
+// The person is working in a pane of the showing tab here, so the pane commands act on that tab.
 vi.mock("@/app/store/pin-focus", () => ({
     focusedLayoutModel: () => ({ focusedNode: () => h.focused, magnifyNodeToggle: h.magnifyNodeToggle }),
     focusedPaneBlockId: () => undefined,
@@ -37,6 +39,13 @@ describe("Toggle Magnify", () => {
         commandRegistry.run("pane:magnify");
         await Promise.resolve();
         expect(h.magnifyNodeToggle).not.toHaveBeenCalled();
+        // A pinned pane is drawn at its own place in every tab: it is not maximized.
+        h.focused = { id: "node-1", data: { blockId: "pinned-block" } };
+        h.pinned = ["pinned-block"];
+        commandRegistry.run("pane:magnify");
+        await Promise.resolve();
+        expect(h.magnifyNodeToggle).not.toHaveBeenCalled();
+        h.pinned = [];
         h.focused = { id: "node-1" };
     });
 
