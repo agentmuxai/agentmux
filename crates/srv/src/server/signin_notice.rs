@@ -68,7 +68,7 @@ pub(crate) fn show_local(state: &AppState, provider: &str, machine: &str, link: 
 /// Returns the machine that got it.
 pub(crate) async fn route(state: &AppState, slug: &str, provider: &str, machine: &str, link: &str, code: Option<&str>) -> Result<String, ApiError> {
     if !link_allowed(provider, link) {
-        return Err(ApiError::internal(format!("not a {provider} sign-in link")));
+        return Err(ApiError::bad_request(format!("not a {provider} sign-in link")));
     }
     if !window_focused(state) {
         let mut peers: Vec<String> = state.lan_discovery.get_instances().iter().map(|p| p.hostname.trim().to_string()).filter(|h| !h.is_empty()).collect();
