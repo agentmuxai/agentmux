@@ -68,7 +68,7 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                                 />
                             }
                         >
-                            {(handover) => <AgentMovedPane agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
+                            {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}
                         </Show>
                     </Show>
                     <Show when={!agentId()}>

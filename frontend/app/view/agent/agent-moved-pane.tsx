@@ -8,20 +8,25 @@
  * this in while the row carries the hand-over mark and swaps the conversation back when the mark is cleared.
  */
 
-import type { JSX } from "solid-js";
+import { onMount, type JSX } from "solid-js";
 
 import { t } from "@/app/i18n/i18n";
+import { agentMountSettled } from "@/app/tab/agent-mount-watch";
 import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
 import { AgentMovePanel } from "./components/AgentMovePanel";
 import { bringBackKind } from "./components/my-agents-move";
 
 export interface AgentMovedPaneProps {
+    /** The pane's block: the conversation that would settle its mount watch is not here, so this pane does. */
+    blockId: string;
     agentId: string;
     name: string;
     handover: HandoverSummary;
 }
 
 export const AgentMovedPane = (props: AgentMovedPaneProps): JSX.Element => {
+    // The mount watch (agent-mount-watch.ts) waits for the conversation to mount and, past 20 s, covers the pane with a "history is loading" banner.
+    onMount(() => agentMountSettled(props.blockId));
     const title = () =>
         bringBackKind(props.handover.state) === "moved"
             ? t("agentMoved.title", { computer: props.handover.to.trim() || t("agentCard.anotherComputer") })

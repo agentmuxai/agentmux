@@ -7,6 +7,8 @@ import { cleanup, render, screen } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const settled = vi.hoisted(() => vi.fn());
+vi.mock("@/app/tab/agent-mount-watch", () => ({ agentMountSettled: (id: string) => settled(id) }));
 const [rowNow, setRow] = createSignal<AgentRuntime | undefined>(undefined);
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rowOfBlock: () => rowNow() }) }));
 vi.mock("./agent-view", () => ({ AgentPresentationView: () => <div data-testid="presentation" /> }));
@@ -33,6 +35,7 @@ const model = (agentId?: string) => ({ blockId: "blk", blockAtom: () => ({ oid: 
 describe("the agent pane of a moved agent", () => {
     afterEach(() => {
         cleanup();
+        settled.mockReset();
         setRow(undefined);
     });
 
@@ -42,6 +45,7 @@ describe("the agent pane of a moved agent", () => {
         expect(screen.getByTestId("agent-moved-pane").textContent).toContain("Moved to charlie");
         expect(screen.getByTestId("move-panel").textContent).toBe("Alpha:uid-a");
         expect(screen.queryByTestId("presentation")).toBeNull();
+        expect(settled).toHaveBeenCalledWith("blk");
         setRow(row());
         expect(screen.queryByTestId("agent-moved-pane")).toBeNull();
         expect(screen.getByTestId("presentation")).toBeTruthy();
