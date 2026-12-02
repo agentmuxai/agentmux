@@ -42,6 +42,7 @@ const scheduleRevealLift = vi.fn();
 const logUngatedReveal = vi.fn();
 const shown = new Set<string>();
 let gateUp = false;
+let shellsAt: number | null = null;
 const gateWaiters: Array<() => void> = [];
 vi.mock("./tab-reveal", () => ({
     holdRevealGate: (id: string) => holdRevealGate(id),
@@ -50,7 +51,7 @@ vi.mock("./tab-reveal", () => ({
     tabWasShown: (id: string) => shown.has(id),
     whenGateLifted: (fn: () => void) => (gateUp ? gateWaiters.push(fn) : fn()),
     tabSwitching: () => gateUp,
-    shellsHandedToFrameAt: () => null,
+    shellsHandedToFrameAt: () => shellsAt,
 }));
 
 import { setActiveTab } from "./tab-actions";
@@ -185,5 +186,25 @@ describe("setActiveTab reveal gate", () => {
         expect(lines[0]).toContain("kind=cold");
         info.mockRestore();
         vi.unstubAllGlobals();
+    });
+    it("adds the shells field only when the pane shells of this switch were handed to the frame", async () => {
+        const swapLine = async (at: number | null) => {
+            const frames: FrameRequestCallback[] = [];
+            vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+            const info = vi.spyOn(console, "info").mockImplementation(() => {});
+            shellsAt = at;
+            keepLaidOut = true;
+            shown.add("tab-b");
+            await setActiveTab("tab-b");
+            for (let i = 0; i < 6 && frames.length > 0; i++) frames.splice(0).forEach((cb) => cb(0));
+            const line = info.mock.calls.map((c) => String(c[0])).find((l) => l.startsWith("[perf] tab-switch-swap"));
+            info.mockRestore();
+            vi.unstubAllGlobals();
+            shellsAt = null;
+            return line ?? "";
+        };
+        expect(await swapLine(null)).not.toContain("shells=");
+        expect(await swapLine(-50)).not.toContain("shells=");
+        expect(await swapLine(1e9)).toMatch(/ shells=\d+ms$/);
     });
 });

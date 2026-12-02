@@ -350,10 +350,13 @@ const SWAP_WAIT_CAP_MS = 3000;
  * task is told apart: time before the page could draw (`first-frame`) from the gap to the frame after it. The `[tab-switch]` line's `frames` runs to two frames after the backend's answer, which a tab
  * already shown does not wait for. A separate line, because a cold tab's swap comes after that one is written.
  */
-/** ` shells=<n>ms` when the tab's pane shells were handed to the frame by their turns (block/mount-turns.ts), else nothing. */
+/**
+ * ` shells=<n>ms` when this switch's tab had its pane shells handed to the frame by their turns (block/mount-turns.ts),
+ * else nothing: a timestamp from before the click belongs to an earlier switch (the tab's first display).
+ */
 function shellsPart(tabId: string, clickedAt: number): string {
     const at = shellsHandedToFrameAt(tabId);
-    return at == null ? "" : ` shells=${Math.max(0, Math.round(at - clickedAt))}ms`;
+    return at == null || at < clickedAt ? "" : ` shells=${Math.round(at - clickedAt)}ms`;
 }
 
 function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq: number): void {
