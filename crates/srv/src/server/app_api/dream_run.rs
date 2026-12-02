@@ -129,7 +129,7 @@ where
     // What each candidate's memory holds. A memory that cannot be read is left out of this round and logged.
     let mut facts: Vec<(&Dream, std::path::PathBuf, Vec<MemoryFile>)> = Vec::new();
     for d in queued {
-        let read = SelfOwner::Uid(&d.agent_id).dir_for_write(&state.mstore).and_then(|dir| memory_files(&dir).map(|f| (dir, f)));
+        let read = SelfOwner::Uid(&d.agent_id).dir_for_write(&state.mstore).map_err(|e| e.to_string()).and_then(|dir| memory_files(&dir).map(|f| (dir, f)));
         match read {
             Ok((dir, files)) => facts.push((d, dir, files)),
             Err(e) => tracing::warn!(dream = %d.id, "{L}: the memory could not be read: {e}"),
