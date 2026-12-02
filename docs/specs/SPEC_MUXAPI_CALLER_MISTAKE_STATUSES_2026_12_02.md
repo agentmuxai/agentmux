@@ -119,4 +119,4 @@ Two things the build adds:
 
 ## 7. Build size
 
-One PR per family, in this order: memory (with the two that need a small code change: the filename checks and the missing file, and with the new kind), Global Memory, skills, accounts and sign-in with the account switch and the bundle line. Four small PRs; no route, tool schema or message changes.
+One PR per family, in this order: memory (with the two that need a small code change: the filename checks and the missing file, and with the new kind), Global Memory, skills with the sign-in notice (they share a test file), accounts with the account switch and the bundle line. Four small PRs; no route, tool schema or message changes.

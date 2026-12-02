@@ -1314,14 +1314,15 @@ async fn an_idle_agent_and_a_failover_are_never_asked() {
 mod key_account_tests;
 
 /// The status follows the reason the engine gives, never a word inside a value the caller typed:
-/// an agent named `not found` used to turn this 500 into a 404.
+/// an agent named `invalid` that nobody has is a missing thing, not the bad request its words
+/// would give.
 #[tokio::test]
 async fn the_status_does_not_follow_a_word_the_caller_typed() {
     let state = test_state();
-    let e = switch::switch(&state, "", &switch_req("not found", "a", switch::AccountSwitchWhen::AfterTurn)).unwrap_err();
+    let e = switch::switch(&state, "", &switch_req("invalid", "a", switch::AccountSwitchWhen::AfterTurn)).unwrap_err();
     let error: crate::server::api_error::ApiError = e.into();
-    assert_eq!(error.status(), axum::http::StatusCode::INTERNAL_SERVER_ERROR, "{error}");
-    assert!(error.to_string().contains("unknown agent 'not found'"), "{error}");
+    assert_eq!(error.status(), axum::http::StatusCode::NOT_FOUND, "{error}");
+    assert!(error.to_string().contains("unknown agent 'invalid'"), "{error}");
 }
 
 #[path = "switch_error_tests.rs"]

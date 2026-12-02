@@ -23,7 +23,7 @@ use crate::server::app_api::agent_spawn::{account_blocks, account_label_in};
 use crate::server::AppState;
 
 use super::moves::{can_receive, signed_in};
-use super::{canonical, scan};
+use super::{canonical, scan, SwitchError, SwitchRefusal};
 
 /// An agent that runs on an account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -165,14 +165,15 @@ pub(super) fn is_any_with_quota(wanted: &str) -> bool {
 /// Name one account among `accounts` (one provider's): by stable id, by local
 /// id or label, by email when exactly one account of that email has quota, or
 /// `"any with quota"`. `skip` holds the accounts an agent is already on, which
-/// `any with quota` does not pick. The refusal lists what the caller could use.
+/// `any with quota` does not pick. The refusal lists what the caller could use, and says which
+/// kind it is: no such account, a name several share, or none with quota now.
 pub(super) fn pick<'a>(
     state: &AppState,
     accounts: &'a [IdentityAccount],
     wanted: &str,
     skip: &[String],
     provider: &str,
-) -> Result<&'a IdentityAccount, String> {
+) -> Result<&'a IdentityAccount, SwitchError> {
     let wanted = wanted.trim();
     let blocked = account_blocks(state, accounts);
     let list = |only_quota: bool| -> String {
@@ -197,7 +198,7 @@ pub(super) fn pick<'a>(
             // Never a key: moving onto one is a person's choice of who pays, not what `any` stands for.
             .filter(|a| has_quota(a, &blocked) && !skip.contains(&a.id) && !super::key_account::is_key(a))
             .min_by_key(|a| (!signed_in(&a.status), a.created_at, a.id.clone()))
-            .ok_or_else(|| format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account has quota now; the accounts are: {}", list(false)));
+            .ok_or_else(|| SwitchError::new(SwitchRefusal::NoQuota, format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account has quota now; the accounts are: {}", list(false))));
     }
     // Sign-ins of one provider account share the id and its quota: the one that can run wins.
     if let Some(a) = accounts
@@ -217,12 +218,15 @@ pub(super) fn pick<'a>(
         }
         return match with_quota.as_slice() {
             [one] => Ok(one),
-            [] => Err(format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account of {wanted} has quota now; the accounts are: {}", list(false))),
-            _ => Err(format!("AMBIGUOUS_ACCOUNT: {} {provider} accounts of {wanted} have quota; name one: {}", with_quota.len(), list(true))),
+            [] => Err(SwitchError::new(SwitchRefusal::NoQuota, format!("NO_ACCOUNT_WITH_QUOTA: no {provider} account of {wanted} has quota now; the accounts are: {}", list(false)))),
+            _ => Err(SwitchError::new(
+                SwitchRefusal::AccountNameShared,
+                format!("AMBIGUOUS_ACCOUNT: {} {provider} accounts of {wanted} have quota; name one: {}", with_quota.len(), list(true)),
+            )),
         };
     }
     if let Some(a) = accounts.iter().find(|a| crate::identity::account_numbering::names(a, wanted, accounts)) {
         return Ok(a);
     }
-    Err(format!("UNKNOWN_ACCOUNT: no {provider} account {wanted:?}; the accounts are: {}", list(false)))
+    Err(SwitchError::new(SwitchRefusal::NoSuchAccount, format!("UNKNOWN_ACCOUNT: no {provider} account {wanted:?}; the accounts are: {}", list(false))))
 }

@@ -15,12 +15,21 @@ pub(crate) struct SwitchError {
 pub(crate) enum SwitchRefusal {
     /// The request names no agent.
     NoAgentNamed,
-    /// No agent has that id or name, or more than one has the name.
+    /// No agent has that id or name.
     UnknownAgent,
-    /// No account fits what was asked for (unknown name, several of one email, none with quota).
+    /// More than one agent has the name: the request must say which.
+    AgentNameShared,
+    /// No account has the name asked for.
     NoSuchAccount,
-    /// The account or the agent cannot take this switch as things are (not signed in, a key rejected, an agent on a model route, a key for a non-Claude agent).
+    /// The name asked for fits more than one account: the request must say which.
+    AccountNameShared,
+    /// The request is right, and no account it could mean has quota now.
+    NoQuota,
+    /// The request is right, and the account or the agent cannot take this switch as things are
+    /// (not signed in, a key rejected, an agent on a model route).
     CantRun,
+    /// An API key for an agent that is not Claude: no such agent takes one.
+    KeyNotForThisAgent,
     /// AgentMux failed: the store, a restart, anything passed up from below.
     Failed,
 }

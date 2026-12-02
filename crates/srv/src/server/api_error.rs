@@ -93,9 +93,7 @@ impl ApiError {
         ApiError { kind: ErrorKind::Conflict, message: message.into() }
     }
 
-    /// The service failed. Also what a caller's mistake gets where it was answered as a fault
-    /// before errors had kinds: such a message keeps its 500 until someone decides it
-    /// (`tests/api_error_status_tests.rs` lists them).
+    /// The service failed: the store, the file system, a state that should not exist.
     pub(crate) fn internal(message: impl Into<String>) -> Self {
         ApiError { kind: ErrorKind::Internal, message: message.into() }
     }
@@ -119,13 +117,17 @@ impl From<String> for ApiError {
 }
 
 impl From<crate::server::account_episodes::SwitchError> for ApiError {
-    /// These are the statuses the account switch answers today: every one a 500, a caller's
-    /// mistake included. This match is the one place to change one.
+    /// The status of each reason an account switch did not happen. This match is the one place
+    /// that decides it.
     fn from(e: crate::server::account_episodes::SwitchError) -> Self {
         use crate::server::account_episodes::SwitchRefusal;
-        match e.reason() {
-            SwitchRefusal::NoAgentNamed | SwitchRefusal::UnknownAgent | SwitchRefusal::NoSuchAccount | SwitchRefusal::CantRun | SwitchRefusal::Failed => ApiError::internal(e.to_string()),
-        }
+        let kind = match e.reason() {
+            SwitchRefusal::NoAgentNamed | SwitchRefusal::AgentNameShared | SwitchRefusal::AccountNameShared | SwitchRefusal::KeyNotForThisAgent => ErrorKind::BadRequest,
+            SwitchRefusal::UnknownAgent | SwitchRefusal::NoSuchAccount => ErrorKind::NotFound,
+            SwitchRefusal::NoQuota | SwitchRefusal::CantRun => ErrorKind::Conflict,
+            SwitchRefusal::Failed => ErrorKind::Internal,
+        };
+        ApiError { kind, message: e.to_string() }
     }
 }
 
