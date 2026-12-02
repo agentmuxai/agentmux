@@ -119,11 +119,14 @@ const OPENROUTER_MODELS: &[Model] = &[
     },
 ];
 
-/// The Claude models Bedrock serves on its Messages path (`bedrock-runtime`), by their base names: the gateway asks for each
-/// under the person's profile (`global.` or `us.`, [`super::bedrock`]). AWS's model cards list a 1M-token context, tool use and
-/// image input for each, and no prices; each is counted at its family's price on the key route, which is the dearest the
-/// family has charged, so the count errs early, never late. Read from the model cards on 2026-12-02.
+/// The models Bedrock serves, by their base names: the gateway asks for each under the person's profile (`global.` or `us.`,
+/// [`super::bedrock`]). The Claude models answer on Bedrock's own Messages path. AWS's model cards list a 1M-token context, tool
+/// use and image input for each, and no prices; each is counted at its family's price on the key route, which is the dearest the
+/// family has charged, so the count errs early, never late. Amazon Ergo does not speak Messages: the gateway translates for it
+/// ([`super::chat_adapter`]); its card lists a 1M-token context, text only, and the prices of its global profile. Read from the
+/// model cards on 2026-12-02.
 const BEDROCK_MODELS: &[Model] = &[
+    Model { id: "amazon.ergo-1.0", label: "Amazon Ergo", context: 1_000_000, tools: true, thinking: true, images: false, price_in: 1.0, price_out: 3.0, price_cache_read: 0.03 },
     Model { id: "anthropic.claude-fable-5-2", label: "Claude Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
     Model { id: "anthropic.claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "anthropic.claude-sonnet-5-5", label: "Claude Sonnet 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },

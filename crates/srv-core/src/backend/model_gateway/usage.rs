@@ -65,6 +65,8 @@ impl UsageTap {
                 self.usage(message.get("usage"));
             }
             Some("message_delta") => self.usage(event.get("usage")),
+            // An answer the gateway ended in an error was still generated and charged: its error carries what it used.
+            Some("error") => self.usage(event.get("usage")),
             _ => {}
         }
     }

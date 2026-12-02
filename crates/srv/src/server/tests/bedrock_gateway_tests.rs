@@ -28,19 +28,21 @@ struct Upstream {
     authorization: Option<String>,
     anthropic_version: Option<String>,
     calls: u32,
+    path: String,
     body: Value,
     /// The status and the body it answers with; empty is a stream.
     answer: Option<(u16, Vec<(&'static str, &'static str)>, &'static str)>,
 }
 
 async fn stand_in(seen: Arc<Mutex<Upstream>>) -> String {
-    async fn messages(State(seen): State<Arc<Mutex<Upstream>>>, headers: HeaderMap, body: String) -> impl IntoResponse {
+    async fn messages(State(seen): State<Arc<Mutex<Upstream>>>, headers: HeaderMap, uri: axum::http::Uri, body: String) -> impl IntoResponse {
         let text = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
         let mut seen = seen.lock().unwrap();
         seen.x_api_key = text("x-api-key");
         seen.authorization = text("authorization");
         seen.anthropic_version = text("anthropic-version");
         seen.calls += 1;
+        seen.path = uri.path().to_string();
         seen.body = serde_json::from_str(&body).unwrap_or_default();
         match seen.answer.clone() {
             Some((status, extra, text)) => {
@@ -53,7 +55,7 @@ async fn stand_in(seen: Arc<Mutex<Upstream>>) -> String {
             None => ([(header::CONTENT_TYPE, "text/event-stream")], SSE).into_response(),
         }
     }
-    let app = axum::Router::new().route("/v1/messages", post(messages)).with_state(seen);
+    let app = axum::Router::new().route("/v1/messages", post(messages)).route("/v1/chat/completions", post(messages)).with_state(seen);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -161,6 +163,39 @@ async fn the_model_that_goes_upstream_is_the_model_that_is_counted() {
     assert!((used.cost_usd - expected).abs() < 1e-9, "counted at Fable's price: {} against {expected}", used.cost_usd);
 }
 
+/// The wire follows the model that is asked for, whichever the agent is set to: a Claude agent that names Ergo is translated for,
+/// and an Ergo agent that names a Claude model is not.
+#[tokio::test]
+async fn the_wire_follows_the_model_the_request_names() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = bedrock_answering(None).await;
+
+    let claude_agent = agent_on_bedrock(&state, "bd-wire-claude", "anthropic.claude-sonnet-5-5", true);
+    let mut asks_ergo = hello();
+    asks_ergo["model"] = json!("amazon.ergo-1.0");
+    let (status, _) = call(&state, Some(&claude_agent), URI, asks_ergo).await;
+    assert_eq!(status, StatusCode::OK);
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.path, "/v1/chat/completions", "a request for Ergo is translated, whoever asks");
+        assert_eq!(seen.body["model"], "global.amazon.ergo-1.0");
+        assert!(seen.body["max_completion_tokens"].is_number(), "it is a Chat Completions body");
+    }
+
+    let ergo_agent = agent_on_bedrock(&state, "bd-wire-ergo", "amazon.ergo-1.0", true);
+    let mut asks_haiku = hello();
+    asks_haiku["model"] = json!("anthropic.claude-haiku-5-5");
+    let (status, _) = call(&state, Some(&ergo_agent), URI, asks_haiku).await;
+    assert_eq!(status, StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.path, "/v1/messages", "a request for a Claude model goes on as Messages");
+    assert_eq!(seen.body["model"], "global.anthropic.claude-haiku-5-5");
+    let used = spend::today("bd-wire-ergo", agentmux_common::time::now_ms());
+    let haiku = catalog::route("bedrock").unwrap().model("anthropic.claude-haiku-5-5").unwrap();
+    assert!((used.cost_usd - catalog::key_route_cost(haiku, &used.tokens, None)).abs() < 1e-9, "counted at Haiku's price");
+}
+
 #[tokio::test]
 async fn the_harness_is_answered_a_count_without_a_key_or_an_upstream() {
     let state = test_state();
@@ -263,8 +298,11 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     assert_eq!(ids, ["openrouter", "bedrock"], "the panel lists routes in catalog order: Bedrock is the second row");
     let route = catalog::route("bedrock").unwrap();
     assert_eq!((route.harness, route.key_label), ("claude", "Bedrock API key"));
-    assert_eq!(route.models.len(), 4);
-    assert!(route.models.iter().all(|m| m.id.starts_with("anthropic.") && m.context == 1_000_000 && m.tools && m.images));
+    assert_eq!(route.models.len(), 5);
+    assert_eq!(route.models[0].id, "amazon.ergo-1.0", "Ergo is first in the list");
+    assert!(route.models.iter().all(|m| m.context == 1_000_000 && m.tools));
+    assert!(route.models[1..].iter().all(|m| m.id.starts_with("anthropic.") && m.images));
+    assert!(!route.models[0].images, "Ergo reads text only");
     assert!(catalog::validate("claude", "bedrock", "").is_ok(), "the default model is one it serves");
     assert!(catalog::validate("codex", "bedrock", "").unwrap_err().contains("route bedrock serves claude, not codex"));
     let e = catalog::validate("claude", "bedrock", "gpt-5").unwrap_err();
@@ -293,7 +331,7 @@ fn spawn_create_update_and_the_routes_listing_serve_bedrock_as_they_serve_openro
     let routes = listing["routes"].as_array().unwrap();
     assert_eq!(routes.iter().map(|r| r["route"].as_str().unwrap()).collect::<Vec<_>>(), ["openrouter", "bedrock"]);
     assert_eq!((routes[1]["key_label"].as_str(), routes[1]["key_present"].as_bool(), routes[0]["key_present"].as_bool()), (Some("Bedrock API key"), Some(true), Some(false)));
-    assert_eq!(routes[1]["models"][0]["id"], "anthropic.claude-fable-5-2");
+    assert_eq!(routes[1]["models"][0]["id"], "amazon.ergo-1.0");
     assert_eq!(routes[1]["models"].as_array().unwrap().iter().filter(|m| m["default"] == true).count(), 1);
 
     let picked = ask::resolve("claude", Some("bedrock"), Some("anthropic.claude-haiku-5-5"), None, |_| true).unwrap().unwrap();
@@ -301,4 +339,183 @@ fn spawn_create_update_and_the_routes_listing_serve_bedrock_as_they_serve_openro
     assert!(ask::consent_line(&picked).contains("billed to the \"Bedrock API key\" key in the Vault"), "the person is asked first, as for any route");
     let missing = ask::resolve("claude", Some("bedrock"), None, None, |_| false).unwrap_err();
     assert!(missing.starts_with("KEY_MISSING: route bedrock needs a Vault api-key entry labelled \"Bedrock API key\""), "{missing}");
+}
+
+const CHAT_STREAM: &str = concat!(
+    "data: {\"id\":\"c1\",\"model\":\"global.amazon.ergo-1.0\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"reasoning_content\":\"Let me think. \"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n",
+    "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    "data: {\"id\":\"c1\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":2000,\"prompt_tokens_details\":{\"cached_tokens\":400}}}\n\n",
+    "data: [DONE]\n\n",
+);
+
+/// The Messages events a body holds, as (event name, data).
+fn events_of(body: &str) -> Vec<(String, Value)> {
+    body.split("\n\n")
+        .filter(|block| !block.trim().is_empty())
+        .map(|block| {
+            let name = block.lines().find_map(|l| l.strip_prefix("event: ")).unwrap_or("").to_string();
+            let data = block.lines().find_map(|l| l.strip_prefix("data: ")).map(|d| serde_json::from_str(d).unwrap()).unwrap_or(Value::Null);
+            (name, data)
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn ergo_is_asked_in_chat_completions_with_the_bearer_key_and_answers_in_messages_events_that_are_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let seen = bedrock_answering(Some((200, vec![("content-type", "text/event-stream")], CHAT_STREAM))).await;
+    let token = agent_on_bedrock(&state, "bd-ergo", "amazon.ergo-1.0", true);
+
+    let body = json!({
+        "model": "claude-haiku-4-5-20251001", "max_tokens": 64, "stream": true, "system": "Be brief.",
+        "messages": [{ "role": "user", "content": "hi" }],
+        "tools": [{ "name": "read", "description": "Read a file", "input_schema": { "type": "object", "properties": { "path": { "type": "string" } } } }],
+        "thinking": { "type": "enabled", "budget_tokens": 8000 }
+    });
+    let (status, answer) = call(&state, Some(&token), URI, body).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(!answer.contains(KEY) && !answer.contains(&token));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.path, "/v1/chat/completions", "Ergo is not asked on the Messages path");
+    assert_eq!(seen.authorization.as_deref(), Some(&format!("Bearer {KEY}")[..]), "the chat path takes the bearer key");
+    assert_eq!(seen.x_api_key, None);
+    assert_eq!(seen.anthropic_version, None, "no header of the harness's own protocol goes up");
+    assert_eq!(seen.body["model"], "global.amazon.ergo-1.0");
+    assert_eq!(seen.body["max_completion_tokens"], 8192, "a small limit is raised: Ergo reasons first");
+    assert_eq!(seen.body["reasoning_effort"], "medium");
+    assert_eq!(seen.body["stream"], true);
+    assert_eq!(seen.body["stream_options"], json!({ "include_usage": true }));
+    assert_eq!(seen.body["messages"][0], json!({ "role": "system", "content": "Be brief." }));
+    assert_eq!(seen.body["tools"][0]["function"]["name"], "read");
+
+    let events = events_of(&answer);
+    let names: Vec<&str> = events.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names.first(), Some(&"message_start"));
+    assert_eq!(names.last(), Some(&"message_stop"));
+    assert!(names.contains(&"content_block_delta"));
+    let delta = events.iter().find(|(n, _)| n == "message_delta").unwrap();
+    assert_eq!(delta.1["delta"]["stop_reason"], "end_turn");
+
+    let used = spend::today("bd-ergo", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output, used.tokens.cache_read), (1, 600, 2000, 400), "the cached part of the prompt is counted apart");
+    let ergo = catalog::route("bedrock").unwrap().model("amazon.ergo-1.0").unwrap();
+    let expected = 600.0 * ergo.price_in / 1e6 + 2000.0 * ergo.price_out / 1e6 + 400.0 * ergo.price_cache_read / 1e6;
+    assert!((used.cost_usd - expected).abs() < 1e-9, "{} against {expected}", used.cost_usd);
+}
+
+#[tokio::test]
+async fn a_caller_that_does_not_stream_gets_one_messages_body() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let chat = r#"{"id":"c9","choices":[{"index":0,"message":{"role":"assistant","reasoning_content":"hm","content":"Done.","tool_calls":[{"id":"t1","type":"function","function":{"name":"read","arguments":"{\"path\":\"a\"}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":50,"completion_tokens":7}}"#;
+    let seen = bedrock_answering(Some((200, vec![("content-type", "application/json")], chat))).await;
+    let token = agent_on_bedrock(&state, "bd-ergo-whole", "amazon.ergo-1.0", true);
+
+    let (status, answer) = call(&state, Some(&token), URI, json!({ "model": "x", "max_tokens": 20000, "messages": [{ "role": "user", "content": "hi" }] })).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let message: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(message["type"], "message");
+    assert_eq!(message["stop_reason"], "tool_use");
+    assert_eq!(message["content"][0]["type"], "thinking");
+    assert_eq!(message["content"][1], json!({ "type": "text", "text": "Done." }));
+    assert_eq!(message["content"][2], json!({ "type": "tool_use", "id": "t1", "name": "read", "input": { "path": "a" } }));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.body["stream"], false);
+    assert_eq!(seen.body["max_completion_tokens"], 20000);
+    assert_eq!(seen.body["reasoning_effort"], "low", "never none");
+    let used = spend::today("bd-ergo-whole", agentmux_common::time::now_ms());
+    assert_eq!((used.tokens.input, used.tokens.output), (50, 7));
+}
+
+#[tokio::test]
+async fn an_image_for_ergo_is_refused_in_words_before_anything_is_sent() {
+    let state = test_state();
+    let token = agent_on_bedrock(&state, "bd-ergo-image", "amazon.ergo-1.0", true);
+    let body = json!({ "model": "x", "messages": [{ "role": "user", "content": [{ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": "AAAA" } }] }] });
+
+    let (status, answer) = call(&state, Some(&token), URI, body).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let shown: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(shown["error"]["message"], "Amazon Ergo reads text only; this conversation has 1 image. Pick a model that reads images, or compact the conversation first");
+}
+
+#[tokio::test]
+async fn bedrocks_refusals_reach_the_harness_in_the_anthropic_shape_for_ergo_too() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let token = agent_on_bedrock(&state, "bd-ergo-errors", "amazon.ergo-1.0", true);
+    let cases: [(u16, &'static str, StatusCode, &str); 3] = [
+        (403, r#"{"message":"The security token included in the request is expired"}"#, StatusCode::UNAUTHORIZED, "Bedrock refused the key; it may have expired. Replace the \"Bedrock API key\" entry in the Vault."),
+        (429, r#"{"message":"Too many requests"}"#, StatusCode::TOO_MANY_REQUESTS, "Bedrock throttled this request (quota)."),
+        (400, r#"{"error":{"message":"reasoning_effort none is not supported","type":"invalid_request_error"}}"#, StatusCode::BAD_REQUEST, "reasoning_effort none is not supported"),
+    ];
+    for (upstream_status, said, status, sentence) in cases {
+        let _seen = bedrock_answering(Some((upstream_status, vec![], said))).await;
+        let (got, answer) = call(&state, Some(&token), URI, hello()).await;
+        assert_eq!(got, status, "{said}: {answer}");
+        let shown: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!((shown["type"].as_str(), shown["error"]["message"].as_str()), (Some("error"), Some(sentence)), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_stream_cut_in_the_middle_of_a_tool_call_ends_in_an_error_event_and_not_a_half_call() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let cut = concat!(
+        "data: {\"id\":\"c2\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"pa\"}}]}}]}\n\n",
+    );
+    let _seen = bedrock_answering(Some((200, vec![("content-type", "text/event-stream")], cut))).await;
+    let token = agent_on_bedrock(&state, "bd-ergo-cut", "amazon.ergo-1.0", true);
+
+    let (status, answer) = call(&state, Some(&token), URI, hello()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let events = events_of(&answer);
+    assert_eq!(events.last().map(|(n, _)| n.as_str()), Some("error"), "{answer}");
+    assert!(!events.iter().any(|(n, _)| n == "message_stop"), "no message is said to be complete");
+}
+
+/// An answer the gateway ends in an error was still generated and charged: the agent's day counts it.
+#[tokio::test]
+async fn an_answer_ended_in_an_error_is_still_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let cut = concat!(
+        "data: {\"id\":\"c3\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"pa\"}}]}}]}\n\n",
+        "data: {\"id\":\"c3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+        "data: {\"id\":\"c3\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":8192}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let _seen = bedrock_answering(Some((200, vec![("content-type", "text/event-stream")], cut))).await;
+    let token = agent_on_bedrock(&state, "bd-ergo-limit", "amazon.ergo-1.0", true);
+
+    let (status, answer) = call(&state, Some(&token), URI, hello()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events_of(&answer).last().map(|(n, _)| n.as_str()), Some("error"), "{answer}");
+    let used = spend::today("bd-ergo-limit", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 1000, 8192), "the generation is counted though its answer was refused");
+}
+
+#[tokio::test]
+async fn the_models_list_and_the_count_are_answered_by_the_gateway_for_every_model_of_the_route() {
+    let state = test_state();
+    for (name, model) in [("bd-list-ergo", "amazon.ergo-1.0"), ("bd-list-claude", "anthropic.claude-sonnet-5-5")] {
+        // No key and no upstream: neither call needs either.
+        let token = agent_on_bedrock(&state, name, model, false);
+        let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/models", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let list: Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(list["data"].as_array().unwrap().len(), 5, "{answer}");
+        let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/messages/count_tokens", json!({ "messages": [{ "role": "user", "content": "How long is this?" }] })).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(serde_json::from_str::<Value>(&answer).unwrap()["input_tokens"].as_u64().unwrap() >= 1);
+    }
 }
