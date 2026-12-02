@@ -121,9 +121,13 @@ async fn stack_into_tab(state: &AppState, tab_id: &str, stack: &[String], active
 
 /// What a failed `move_pane` puts back: where each block sat in its tab's list, and each tab's layout row.
 struct Undo {
-    /// The blocks moved so far, with the place each had in the source tab's block list.
+    /// The blocks a move was tried on, with the place each had in the source tab's block list. A block is listed before its
+    /// move runs: a move the reducer applied but the store refused is moved back too, and one the reducer refused is not
+    /// in the other tab, so its move back is a refusal that changes nothing.
     moved: Vec<(String, u32)>,
     layouts: Vec<(String, LayoutState)>,
+    /// Every block has moved, so the layouts may have changed too.
+    layouts_touched: bool,
 }
 
 /// A tab's layout row as it is now (none when the tab has none).
@@ -142,10 +146,10 @@ async fn move_pane(state: &AppState, (src, dst): (&str, &str), (stack, active): 
         let listed = s.tabs.get(src).map(|t| t.block_ids.clone()).unwrap_or_default();
         stack.iter().map(|m| listed.iter().position(|b| b == m).unwrap_or(listed.len()) as u32).collect()
     };
-    let mut undo = Undo { moved: Vec::new(), layouts: [src, dst].iter().filter_map(|t| layout_row(state, t)).collect() };
-    let result = move_pane_steps(state, (src, dst), (stack, active), band, (&places, &mut undo.moved)).await;
+    let mut undo = Undo { moved: Vec::new(), layouts: [src, dst].iter().filter_map(|t| layout_row(state, t)).collect(), layouts_touched: false };
+    let result = move_pane_steps(state, (src, dst), (stack, active), band, (&places, &mut undo)).await;
     if result.is_err() {
-        put_pane_back(state, (src, dst), stack.len(), undo).await;
+        put_pane_back(state, (src, dst), undo).await;
     }
     result
 }
@@ -155,12 +159,13 @@ async fn move_pane_steps(
     (src, dst): (&str, &str),
     (stack, active): (&[String], &str),
     band: Option<(agentmux_common::LayoutEdge, f64)>,
-    (places, moved): (&[u32], &mut Vec<(String, u32)>),
+    (places, undo): (&[u32], &mut Undo),
 ) -> Result<(), String> {
     for (member, place) in stack.iter().zip(places) {
+        undo.moved.push((member.clone(), *place));
         run_command(state, Command::MoveBlock { block_id: member.clone(), src_tab_id: src.into(), dst_tab_id: dst.into(), dst_index: u32::MAX }).await?;
-        moved.push((member.clone(), *place));
     }
+    undo.layouts_touched = true;
     for member in stack {
         queue_source_layout_delete(state, src, member).await?;
     }
@@ -174,17 +179,16 @@ async fn move_pane_steps(
 }
 
 /// Undo a `move_pane` that failed: each moved block goes back to its place in `src` (the earliest place first, so each
-/// lands where it was), then, when all had moved and the layouts were touched, both layouts are set back as they were.
-/// Best effort: the caller is already returning the error that started it.
-async fn put_pane_back(state: &AppState, (src, dst): (&str, &str), members: usize, undo: Undo) {
+/// lands where it was), then, when the layouts were reached, both layouts are set back as they were. Best effort: the
+/// caller is already returning the error that started it, and tells the windows what is left (`pin_updates`).
+async fn put_pane_back(state: &AppState, (src, dst): (&str, &str), undo: Undo) {
     let mut moved = undo.moved;
-    let all_moved = moved.len() == members;
     moved.sort_by_key(|(_, place)| *place);
     for (block_id, place) in moved {
         let back = Command::MoveBlock { block_id, src_tab_id: dst.into(), dst_tab_id: src.into(), dst_index: place };
         super::reducer_helpers::compensate_via_reducer(state, back, &state.mstore).await;
     }
-    if !all_moved {
+    if !undo.layouts_touched {
         return;
     }
     for (tab_id, old) in undo.layouts {
@@ -215,6 +219,8 @@ pub(crate) async fn unpin_block(state: &AppState, workspace_id: &str, block_id: 
         let (stack, active) = stack_in(state, &home, &pin.block_id).await;
         if let Err(e) = move_pane(state, (&home, dst_tab_id), (&stack, &active), band).await {
             tracing::error!(dst_tab = %dst_tab_id, "UnpinBlockFromWindow: moving the pane failed; it stays pinned: {e}");
+            // The windows saw the steps that did succeed: tell them the tabs and layouts as they are put back.
+            pin_updates(state, workspace_id, &[&home, dst_tab_id]);
             return Err(format!("unpin failed: {e}"));
         }
     }
