@@ -93,6 +93,13 @@
     }
 }
 
+// A kept modal while it is closed: built and laid out, not drawn, and out of reach of the pointer, the keyboard and a
+// screen reader (`inert` is set with it). Showing it is this attribute leaving: no building is left for the frame.
+.modal-root[data-closed] {
+    visibility: hidden;
+    pointer-events: none;
+}
+
 .modal-backdrop {
     // Sized to the lock region: `inset:0` covers the full `.modal-root`,
     // which is the window for `data-scope="window"` and the tab/pane

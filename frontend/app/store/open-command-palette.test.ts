@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({ dismissed: 0, failLoad: false }));
 
-vi.mock("@/app/modals/command-palette", () => ({ CommandPaletteModal: () => null }));
+vi.mock("@/app/modals/command-palette-host", () => ({ CommandPaletteReveal: () => null, commandPaletteHostBuilt: () => false, mountCommandPaletteHost: () => {} }));
 vi.mock("@/app/element/anchored-popover", () => ({
     // Read when the load finishes: a load that fails once (a chunk that could not be fetched) throws here, once.
     get dismissAnchoredPopovers() {

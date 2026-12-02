@@ -110,18 +110,26 @@ function runPicked(cmd: CommandEntry, forceNew: boolean): void {
     afterPaint(() => void Promise.resolve(cmd.execute({ forceNew })));
 }
 
-/** What the palette lists for `query`, and which row is selected (held to the list when it shrinks). */
-function usePaletteResults(query: () => string, selectedIdx: () => number) {
+/**
+ * What the palette lists for `query`, and which row is selected (held to the list when it shrinks). `live` is whether
+ * the palette is on screen: a kept palette, hidden, keeps the list it has and builds it again when it is shown, so the
+ * agents and commands that change meanwhile cost it nothing.
+ */
+function usePaletteResults(query: () => string, selectedIdx: () => number, live: () => boolean) {
     // The agents AgentMux knows, listed after the commands and found by name, seat or state.
     const agents = usePaletteAgents();
     // What can run now, in browsing order. It does not read the query: a keystroke only searches this list and never
     // sorts it again.
-    const available = createMemo(() =>
-        sortCommands([...commandRegistry.all(), ...agents()].filter((c) => !c.hidden && isCommandAvailable(c)))
+    const available = createMemo<CommandEntry[]>((prev) =>
+        !live() && prev
+            ? prev
+            : sortCommands([...commandRegistry.all(), ...agents()].filter((c) => !c.hidden && isCommandAvailable(c)))
     );
     // The search of this list: its fuzzy index is built once, the first time a typo needs it, not on every keystroke.
     const search = createMemo(() => createCommandSearch(available()));
-    const arranged = createMemo(() => {
+    const arranged = createMemo((prev?: ReturnType<typeof arrangeRecent>) => {
+        // Shown again: the commands run from here meanwhile lead the list (R30), so it is arranged again, hidden it is not.
+        if (!live() && prev) return prev;
         const q = query().trim();
         // Browsing, unfiltered: category+label order. Ranked while actively searching: the exact command first, then
         // commands containing what was typed (category+label order among equals); fuzzy only for a typo. See
@@ -249,27 +257,60 @@ function PaletteList(props: {
     );
 }
 
-const CommandPaletteModal = (props: ModalCloseProps): JSX.Element => {
-    const [query, setQuery] = createSignal("");
-    const [selectedIdx, setSelectedIdx] = createSignal(0);
-    let inputRef!: HTMLInputElement;
-    let listRef!: HTMLDivElement;
-    const { filtered, clampedIdx, rows, hasGroups } = usePaletteResults(query, selectedIdx);
-    const { segments, restart, buildThrough } = useBuiltRows(rows);
-    const listId = `command-palette-list-${createUniqueId()}`;
-    const optionId = (i: number) => `${listId}-option-${i}`;
+interface CommandPaletteProps extends ModalCloseProps {
+    /** Whether it is shown. Absent: it is, from the moment it is built to the moment it is taken away. */
+    open?: boolean;
+    /** Built once and kept, hidden, while it is not `open` (command-palette-host.tsx). */
+    keepMounted?: boolean;
+}
 
-    onMount(() => {
+/**
+ * The palette's own part in being shown and hidden: its keys, and the caret in its search line, and, for a kept one, a
+ * clean start at each showing (nothing typed, the first row selected, the list from its top).
+ */
+function useShownState(open: () => boolean, input: () => HTMLInputElement, onShown: () => void): void {
+    const shown = (): void => {
         disableGlobalKeybindings();
         // Modal-v2 will focus the first focusable after Portal mount
         // (the search input). Keep a defensive explicit focus() in case
         // the order of focusable elements ever changes.
-        queueMicrotask(() => inputRef?.focus());
-    });
+        queueMicrotask(() => input()?.focus());
+    };
+    onMount(() => open() && shown());
+    createEffect(on(open, (isOpen) => (isOpen ? (onShown(), shown()) : enableGlobalKeybindings()), { defer: true }));
+    onCleanup(() => open() && enableGlobalKeybindings());
+}
 
-    onCleanup(() => {
-        enableGlobalKeybindings();
+/**
+ * Shown again: nothing typed, the first row selected, the list from its top. The rows that were built stay (that is what
+ * keeping the palette is for); only the ones a typed query cut down are built again.
+ */
+function startClean(
+    query: () => string,
+    state: { setQuery: (q: string) => void; setSelectedIdx: (i: number) => void; restart: () => void },
+    list: HTMLElement | undefined
+): void {
+    const typed = query() !== "";
+    batch(() => {
+        state.setQuery("");
+        state.setSelectedIdx(0);
+        if (typed) state.restart();
     });
+    if (list) list.scrollTop = 0;
+}
+
+const CommandPaletteModal = (props: CommandPaletteProps): JSX.Element => {
+    const [query, setQuery] = createSignal("");
+    const [selectedIdx, setSelectedIdx] = createSignal(0);
+    let inputRef!: HTMLInputElement;
+    let listRef!: HTMLDivElement;
+    const open = () => props.open ?? true;
+    const { filtered, clampedIdx, rows, hasGroups } = usePaletteResults(query, selectedIdx, open);
+    const { segments, restart, buildThrough } = useBuiltRows(rows);
+    const listId = `command-palette-list-${createUniqueId()}`;
+    const optionId = (i: number) => `${listId}-option-${i}`;
+
+    useShownState(open, () => inputRef, () => startClean(query, { setQuery, setSelectedIdx, restart }, listRef));
 
     const close = () => props.close();
 
@@ -301,7 +342,8 @@ const CommandPaletteModal = (props: ModalCloseProps): JSX.Element => {
 
     return (
         <Modal
-            open={true}
+            open={open()}
+            keepMounted={props.keepMounted}
             onClose={close}
             placement="dropdown"
             backdrop="none"
