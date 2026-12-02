@@ -264,3 +264,85 @@ fn a_description_that_lands_later_names_the_subagent_once_without_a_second_spawn
     w.process_jsonl_change("parent-1", "block-1", &path, true);
     assert!(names(&mut rx).is_empty(), "named once");
 }
+
+/// What the reconcile pass does when it finds out what a running subagent became.
+fn finish(w: &SubagentWatcher, agent: &str, status: SubAgentStatus) {
+    let session_id = w.get_info(agent).unwrap().session_id;
+    let resolved = std::collections::HashMap::from([(agent.to_string(), status)]);
+    let _ = w.apply_resolved_statuses("block-1", &session_id, &resolved);
+}
+
+fn texts(events: &[SubagentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match &e.event_type {
+            SubagentEventType::Text { content } => Some(content.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_running_subagent_keeps_its_events_and_a_finished_one_is_read_back_from_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = solo_file(&dir, "done", &(text_line("one") + &text_line("two")));
+    let w = watcher();
+
+    w.process_jsonl_change("parent-1", "block-1", &path, true);
+    assert_eq!(w.events_census().count, 2, "kept while it runs");
+    assert_eq!(texts(&w.get_history("done", 10)), ["one", "two"]);
+
+    finish(&w, "done", SubAgentStatus::Completed);
+    let held = w.events_census();
+    assert_eq!((held.count, held.bytes), (0, 0), "nothing is kept for a finished subagent: {held:?}");
+    assert_eq!(texts(&w.get_history("done", 10)), ["one", "two"], "its history is still there to open");
+    assert_eq!(texts(&w.get_history("done", 1)), ["two"], "the newest, when fewer are asked for");
+    assert_eq!(w.get_info("done").unwrap().event_count, 2, "the count is still the true total");
+}
+
+#[test]
+fn a_finished_subagent_s_history_stops_where_the_watcher_has_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = solo_file(&dir, "tail", &text_line("seen"));
+    let w = watcher();
+    w.process_jsonl_change("parent-1", "block-1", &path, true);
+    finish(&w, "tail", SubAgentStatus::Abandoned);
+
+    // A line the watcher has not read will be announced as a live event when it is: read back as
+    // history too, it would be shown twice.
+    append(&path, &text_line("later"));
+    assert_eq!(texts(&w.get_history("tail", 10)), ["seen"]);
+
+    // Read by a replay, which leaves the subagent finished: now it is history, and still not kept.
+    w.process_jsonl_change("parent-1", "block-1", &path, false);
+    assert_eq!(texts(&w.get_history("tail", 10)), ["seen", "later"]);
+    assert_eq!(w.events_census().count, 0);
+}
+
+#[test]
+fn a_subagent_that_runs_again_has_its_whole_history_not_only_what_came_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = solo_file(&dir, "back", &text_line("before"));
+    let w = watcher();
+    w.process_jsonl_change("parent-1", "block-1", &path, true);
+    finish(&w, "back", SubAgentStatus::Abandoned);
+
+    append(&path, &text_line("after"));
+    w.process_jsonl_change("parent-1", "block-1", &path, true);
+
+    assert_eq!(w.get_info("back").unwrap().status, SubAgentStatus::Active, "a live change revives it");
+    assert_eq!(texts(&w.get_history("back", 10)), ["before", "after"]);
+}
+
+#[test]
+fn a_subagent_replayed_as_already_finished_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = solo_file(&dir, "old", &(text_line("one") + "{\"type\":\"result\",\"result\":\"final\"}\n"));
+    let w = watcher();
+
+    w.process_jsonl_change("parent-1", "block-1", &path, false);
+
+    assert_eq!(w.get_info("old").unwrap().status, SubAgentStatus::Completed);
+    assert_eq!(w.events_census().count, 0);
+    assert_eq!(w.get_history("old", 10).len(), 2, "both lines are read back");
+}

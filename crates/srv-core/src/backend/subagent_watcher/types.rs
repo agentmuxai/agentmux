@@ -242,8 +242,7 @@ pub(super) struct SessionWatch {
     pub(super) subagents: HashMap<String, SubagentState>,
 }
 
-/// Cap on `SubagentState.events` — without it, a long-running subagent (or a
-/// long-lived srv process accumulating many subagents) grows this Vec
+/// Cap on `SubagentState.events` — without it, a long-running subagent grows this Vec
 /// unboundedly; `info.event_count` still tracks the true total separately
 /// (mirrors `mps.rs`'s `arr_total_adds` vs. capped `PersistEventWrap.events`).
 /// `get_history`'s `limit` is a request ceiling, not a guarantee — this is
@@ -260,7 +259,27 @@ pub(super) const BACKFILL_MAX_FILES: usize = 200;
 pub(super) struct SubagentState {
     pub(super) info: SubAgent,
     pub(super) file_offset: u64,
+    /// The newest events of a subagent that is running. A finished one keeps none: its history is
+    /// read back from its transcript when someone opens it (`get_history`).
     pub(super) events: Vec<SubagentEvent>,
+}
+
+impl SubagentState {
+    /// Whether `events` is the subagent's newest events in full, so its history can be served from
+    /// memory. It is not once they were released, nor for a subagent that ran again after that until
+    /// it has refilled the cap: `info.event_count` is the true total, and fewer are kept than it
+    /// accounts for.
+    pub(super) fn events_in_memory(&self) -> bool {
+        self.events.len() >= self.info.event_count.min(MAX_SUBAGENT_EVENTS)
+    }
+
+    /// Stop keeping the events of a subagent that is no longer running. Called wherever its status
+    /// is decided; a running subagent is left as it is.
+    pub(super) fn release_events_if_finished(&mut self) {
+        if self.info.status != SubAgentStatus::Active {
+            self.events = Vec::new();
+        }
+    }
 }
 
 /// Tracked state for a Workflow-kind `AgentDispatch`. Solo-kind dispatches
