@@ -78,7 +78,7 @@ function NoPaneRow(props: { agent: AgentRuntime; runner: Runner; onOpen: Action;
                     void runner.run(agent(), props.onOpen);
                 }}
             >
-                <SwarmProviderIcon provider={agent().provider} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
+                <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={LOCAL_PROVIDER_UNKNOWN} />
                 <span class="swarm-stopped__name" {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
                     {agent().name}
                 </span>
