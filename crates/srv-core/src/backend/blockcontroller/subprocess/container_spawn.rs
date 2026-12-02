@@ -369,6 +369,13 @@ impl SubprocessController {
         let mut release_parked_notices = false;
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(trimmed) {
             crate::backend::context_reading::observe_claude_frame(block_id, &parsed);
+            // The model a reply came from is told to the pane's chip as the reply arrives: the exec may stay alive for a
+            // background command long after the answer, and the turn's end (`record_outcome`) would be that late.
+            if trimmed.contains("\"model\"") {
+                if let Some(b) = broker.as_deref() {
+                    crate::backend::agent_runtime_container::publish_container_reply(b, block_id);
+                }
+            }
             if parsed.get("subtype").and_then(|v| v.as_str()) == Some("compact_boundary") {
                 if let Some(uuid) = parsed.get("uuid").and_then(|v| v.as_str()) {
                     crate::backend::memory::delivery_state::record_compaction_boundary(block_id, uuid);

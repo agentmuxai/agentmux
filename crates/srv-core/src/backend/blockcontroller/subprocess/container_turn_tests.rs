@@ -1006,6 +1006,28 @@ async fn a_turn_whose_cli_has_answered_is_idle_while_a_background_command_keeps_
     assert!(!ctrl.get_status_snapshot().turn_active);
 }
 
+/// The model a reply came from reaches the pane's chip when the reply arrives, not when the exec exits: a CLI that has
+/// answered but keeps its exec for a background command would otherwise show no mismatch for as long as it runs.
+#[tokio::test]
+async fn the_model_of_a_reply_reaches_the_chip_while_a_background_command_keeps_the_exec_alive() {
+    const REPLY: &str = r#"{"type":"assistant","message":{"id":"m1","model":"claude-fable-5-2","role":"assistant","content":[{"type":"text","text":"pong"}],"usage":{"input_tokens":2,"cache_creation_input_tokens":1000,"cache_read_input_tokens":99000}}}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, REPLY, RESULT_OK], 0) }]);
+    let block = unique("blk");
+    let ctrl = controller(&block, Some(Arc::new(Broker::new())));
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("watch the PR in the background")).unwrap();
+    wait_for("the reply's model to be told", || {
+        crate::backend::agent_runtime_latest::get(&block).and_then(|e| e.observed_model).as_deref() == Some("claude-fable-5-2")
+    })
+    .await;
+    assert!(ctrl.turn_in_flight(), "and the exec is still alive: this is before the turn ends");
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    crate::backend::context_reading::forget(&block);
+    crate::backend::agent_runtime_latest::forget(&block);
+}
+
 /// While the CLI is answering, the turn is active; the `result` is what ends it.
 #[tokio::test]
 async fn a_turn_is_active_until_the_cli_answers() {
