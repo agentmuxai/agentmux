@@ -90,12 +90,12 @@ fn summary(skill: &Skill, bound_count: i64, all_agents: bool, new_agents: bool, 
 
 fn global_skill(state: &AppState, id: &str) -> Result<Skill, ApiError> {
     if id.is_empty() {
-        return Err(ApiError::internal("skill: skill_id is required"));
+        return Err(ApiError::bad_request("skill: skill_id is required"));
     }
     match state.identity_store.skill_get(id).map_err(|e| format!("skill: {e}"))? {
         Some(s) if s.is_global => Ok(s),
         Some(_) => Err(ApiError::refused("FORBIDDEN: only catalog skills can be managed here, not an agent's private skill")),
-        None => Err(ApiError::internal(format!("skill: no skill {id}"))),
+        None => Err(ApiError::not_found(format!("skill: no skill {id}"))),
     }
 }
 
@@ -129,7 +129,7 @@ fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Resul
             let name = match (&req.name, &existing) {
                 (Some(n), _) if !n.trim().is_empty() => n.trim().to_string(),
                 (_, Some(s)) => s.name.clone(),
-                _ => return Err(ApiError::internal("skill: name is required")),
+                _ => return Err(ApiError::bad_request("skill: name is required")),
             };
             let pick = |given: &Option<String>, old: Option<&String>, default: &str| {
                 given.clone().or_else(|| old.cloned()).unwrap_or_else(|| default.to_string())
@@ -186,7 +186,7 @@ fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Resul
             changed();
             Ok(json!({ "all_agents": all_agents, "new_agents": new_agents }))
         }
-        other => Err(ApiError::internal(format!("skill: unknown action {other:?} (list, get, upsert, delete, bind, unbind, reach, record)"))),
+        other => Err(ApiError::bad_request(format!("skill: unknown action {other:?} (list, get, upsert, delete, bind, unbind, reach, record)"))),
     }
 }
 
@@ -238,10 +238,10 @@ fn skill_file(catalog: &crate::backend::storage::store::Store, skill: &Skill, fi
     let app = catalog
         .skill_app_get(&skill.id)
         .map_err(|e| format!("skill: {e}"))?
-        .ok_or_else(|| ApiError::internal(format!("skill: {} has no files beside its text", skill.name)))?;
+        .ok_or_else(|| ApiError::not_found(format!("skill: {} has no files beside its text", skill.name)))?;
     let Some(f) = catalog.skill_file_get(&skill.id, file).map_err(|e| format!("skill: {e}"))? else {
         let names: Vec<&str> = app.files.iter().map(|f| f.path.as_str()).collect();
-        return Err(ApiError::internal(format!("skill: {} has no file {file:?}; it has: {}", skill.name, names.join(", "))));
+        return Err(ApiError::not_found(format!("skill: {} has no file {file:?}; it has: {}", skill.name, names.join(", "))));
     };
     if let Some(bytes) = f.image {
         use base64::Engine;
@@ -273,39 +273,39 @@ fn verified_record(
     slug: &str,
     req: &AgentSkillRequest,
 ) -> Result<crate::backend::storage::skill_app::VerifiedRecord, ApiError> {
-    let app = catalog.skill_app_get(&skill.id).map_err(|e| format!("skill: {e}"))?.ok_or_else(|| ApiError::internal(format!("skill: {} is not a computer-use skill", skill.name)))?;
+    let app = catalog.skill_app_get(&skill.id).map_err(|e| format!("skill: {e}"))?.ok_or_else(|| ApiError::bad_request(format!("skill: {} is not a computer-use skill", skill.name)))?;
     let text = |v: &Option<String>| v.as_deref().map(str::trim).unwrap_or("").to_string();
-    let need = |v: &Option<String>, what: &str| Some(text(v)).filter(|s| !s.is_empty()).ok_or_else(|| ApiError::internal(format!("skill: record needs {what}")));
+    let need = |v: &Option<String>, what: &str| Some(text(v)).filter(|s| !s.is_empty()).ok_or_else(|| ApiError::bad_request(format!("skill: record needs {what}")));
     let skill_version = need(&req.skill_version, "skill_version")?;
     if skill_version != app.info.version {
-        return Err(ApiError::internal(format!("skill: the installed version of {} is {}; a record is for that version", skill.name, app.info.version)));
+        return Err(ApiError::bad_request(format!("skill: the installed version of {} is {}; a record is for that version", skill.name, app.info.version)));
     }
     let app_version = need(&req.app_version, "app_version")?;
     let platform = need(&req.platform, "platform (windows, macos or linux)")?;
     if !["windows", "macos", "linux"].contains(&platform.as_str()) {
-        return Err(ApiError::internal("skill: platform is windows, macos or linux"));
+        return Err(ApiError::bad_request("skill: platform is windows, macos or linux"));
     }
     let result = need(&req.result, "result (pass or fail)")?;
     if result != "pass" && result != "fail" {
-        return Err(ApiError::internal("skill: result is pass or fail"));
+        return Err(ApiError::bad_request("skill: result is pass or fail"));
     }
     let route = text(&req.route);
     if !route.is_empty() && !["api", "mcp", "shortcuts", "desktop"].contains(&route.as_str()) {
-        return Err(ApiError::internal("skill: route is api, mcp, shortcuts or desktop"));
+        return Err(ApiError::bad_request("skill: route is api, mcp, shortcuts or desktop"));
     }
     let evidence = text(&req.evidence_sha256).to_ascii_lowercase();
     if !evidence.is_empty() && (evidence.len() != 64 || !evidence.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return Err(ApiError::internal("skill: evidence_sha256 is the SHA-256 of the output file or screenshot, 64 hex digits; the evidence itself is never kept"));
+        return Err(ApiError::bad_request("skill: evidence_sha256 is the SHA-256 of the output file or screenshot, 64 hex digits; the evidence itself is never kept"));
     }
     let date = Some(text(&req.date)).filter(|d| !d.is_empty()).unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
     let well_formed = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
     if !well_formed {
-        return Err(ApiError::internal("skill: date is YYYY-MM-DD"));
+        return Err(ApiError::bad_request("skill: date is YYYY-MM-DD"));
     }
     let runner = Some(text(&req.runner)).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("agent:{slug}"));
     let notes = text(&req.notes);
     if app_version.len() > 64 || runner.len() > 80 || notes.chars().count() > 1000 {
-        return Err(ApiError::internal("skill: app_version, runner or notes is too long"));
+        return Err(ApiError::bad_request("skill: app_version, runner or notes is too long"));
     }
     Ok(crate::backend::storage::skill_app::VerifiedRecord { skill_version, app_version, platform, date, runner, route, result, notes, evidence_sha256: evidence })
 }
