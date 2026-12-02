@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import clsx from "clsx";
-import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show, splitProps } from "solid-js";
+import { createEffect, createSignal, Index, type JSX, on, onCleanup, onMount, Show, splitProps } from "solid-js";
 import { focusOnOpen } from "@/util/focusutil";
 import { useField } from "./Field";
 import { densityClass, type UiDensity } from "./shared";
@@ -240,13 +240,15 @@ export function Select(props: SelectProps): JSX.Element {
         >
             <Show when={local.options} fallback={local.children}>
                 {(options) => (
-                    <For each={options()}>
+                    // By position: callers build the array again whenever what it is made of changes, and the
+                    // choices are written into the options that are there, not built again.
+                    <Index each={options()}>
                         {(option) => (
-                            <option value={option.value} disabled={option.disabled} selected={option.value === local.value}>
-                                {option.label}
+                            <option value={option().value} disabled={option().disabled} selected={option().value === local.value}>
+                                {option().label}
                             </option>
                         )}
-                    </For>
+                    </Index>
                 )}
             </Show>
         </select>

@@ -105,4 +105,32 @@ describe("Linkified", () => {
         fireEvent.click(a);
         expect(opened).toHaveBeenCalledWith({ kind: "agent", id: "u-1", name: "Tess" }, { floating: false });
     });
+    it("keeps its links and text when the roster or the tasks change and the words still read the same", () => {
+        const { container } = render(() => <Linkified text="I asked Opaz to send #48247 (https://example.com/a) today." surface={surface} />);
+        const links = [...container.querySelectorAll("a")];
+        expect(links).toHaveLength(3);
+        const text = [...container.childNodes];
+        // A task more in the board (the index is made again) and an agent more in the roster.
+        publishTasks(
+            [
+                { board: "main", number: 48247, title: "t", state: "open" },
+                { board: "main", number: 48999, title: "u", state: "open" },
+            ],
+            "main"
+        );
+        setRoster([
+            { id: "opaz-0909m", slug: "opaz", name: "Opaz" },
+            { id: "tess-1", slug: "tess", name: "Tess" },
+        ]);
+        const after = [...container.querySelectorAll("a")];
+        after.forEach((a, i) => expect(a).toBe(links[i]));
+        [...container.childNodes].forEach((n, i) => expect(n).toBe(text[i]));
+    });
+
+    it("does build a new link when what the words name changes", () => {
+        const { container } = render(() => <Linkified text="see #999999 now" surface={{}} />);
+        expect(container.querySelectorAll("a")).toHaveLength(0);
+        publishTasks([{ board: "main", number: 999999, title: "u", state: "open" }], "main");
+        expect(container.querySelectorAll("a")).toHaveLength(1);
+    });
 });

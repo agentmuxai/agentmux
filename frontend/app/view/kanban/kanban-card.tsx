@@ -5,7 +5,7 @@
 // working with no task (§6.6).
 
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
-import { type Accessor, createMemo, For, type JSX, onCleanup, onMount, Show } from "solid-js";
+import { type Accessor, createEffect, createMemo, For, type JSX, onCleanup, Show } from "solid-js";
 
 import { seatTooltipLine } from "@/app/agent-model/seat-format";
 import { useFitToPane } from "@/app/backdrop/pane-fit";
@@ -189,7 +189,8 @@ function createCardState(props: KanbanCardProps): CardState {
 
 function makeDraggable(s: CardState) {
     const { t, column } = s;
-    onMount(() => {
+    // An effect, not a mount step: a refresh that moves the task keeps this card, so it follows the column.
+    createEffect(() => {
         const el = s.el.current;
         // Only a waiting task moves by drag: to another agent, to Anyone, or onto an agent to start it.
         if (!el || (column() !== "backlog" && column() !== "specd")) return;
