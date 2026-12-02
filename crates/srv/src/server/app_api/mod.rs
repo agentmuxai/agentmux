@@ -270,6 +270,9 @@ mod global_memory_error_kind_tests;
 #[cfg(test)]
 #[path = "tests/owner_error_kind_tests.rs"]
 mod owner_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/accounts_error_kind_tests.rs"]
+mod accounts_error_kind_tests;
 
 // ---------------------------------------------------------------------------
 // Shared helpers used by submodules (via `use super::*`)
