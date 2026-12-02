@@ -347,6 +347,14 @@ fn error_body(message: &str) -> Value {
     json!({"type": "error", "error": {"type": "api_error", "message": message}})
 }
 
+/// An error that carries what the upstream says the generation used. The caller is told it failed, and the usage meter still
+/// counts the generation, which was charged for whatever became of its answer.
+fn error_with_usage(message: &str, usage: Usage) -> Value {
+    let mut body = error_body(message);
+    body["usage"] = usage.to_messages();
+    body
+}
+
 fn text_of(value: Option<&Value>) -> &str {
     value.and_then(Value::as_str).unwrap_or("")
 }
@@ -399,7 +407,11 @@ pub struct StreamTranslator {
     /// The tool calls so far, in the order they began.
     calls: Vec<Call>,
     stop_reason: Option<&'static str>,
+    /// The answer was cut off and is to end in an error, once the usage that follows its finish reason has arrived.
+    cut_off: bool,
     usage: Usage,
+    /// The upstream has reported usage.
+    usage_seen: bool,
 }
 
 impl StreamTranslator {
@@ -414,7 +426,9 @@ impl StreamTranslator {
             next_index: 0,
             calls: Vec::new(),
             stop_reason: None,
+            cut_off: false,
             usage: Usage::default(),
+            usage_seen: false,
         }
     }
 
@@ -463,15 +477,25 @@ impl StreamTranslator {
         if self.done {
             return;
         }
-        if !self.started || (!self.calls.is_empty() && self.stop_reason.is_none()) {
+        if !self.started || self.cut_off || (!self.calls.is_empty() && self.stop_reason.is_none()) {
             self.fail(out);
         } else {
             self.close_message(out);
         }
     }
 
+    /// The answer ends in an error, with the usage the upstream has reported so far.
     fn fail(&mut self, out: &mut Vec<u8>) {
-        write_event(out, "error", &error_body(CUT_OFF_MESSAGE));
+        let error = if self.usage_seen { error_with_usage(CUT_OFF_MESSAGE, self.usage) } else { error_body(CUT_OFF_MESSAGE) };
+        write_event(out, "error", &error);
+        self.done = true;
+    }
+
+    /// An error the upstream sent in the stream ends the answer as an error with its own words.
+    fn upstream_error(&mut self, error: &Value, out: &mut Vec<u8>) {
+        self.close_block(out);
+        let said = error.get("message").and_then(Value::as_str).or_else(|| error.as_str()).filter(|m| !m.is_empty());
+        write_event(out, "error", &error_body(said.unwrap_or(UNREADABLE_MESSAGE)));
         self.done = true;
     }
 
@@ -479,16 +503,25 @@ impl StreamTranslator {
         if self.done || !chunk.is_object() {
             return;
         }
+        if let Some(error) = chunk.get("error").filter(|e| e.is_object() || e.is_string()) {
+            self.upstream_error(error, out);
+            return;
+        }
         self.start(chunk, out);
         let usage = Usage::read(chunk.get("usage"));
         if let Some(usage) = usage {
             self.usage = usage;
+            self.usage_seen = true;
         }
         if let Some(choice) = chunk.get("choices").and_then(Value::as_array).and_then(|all| all.first()) {
             self.choice(choice, out);
         }
-        if !self.done && self.stop_reason.is_some() && usage.is_some() {
-            self.close_message(out);
+        if !self.done && usage.is_some() {
+            if self.cut_off {
+                self.fail(out);
+            } else if self.stop_reason.is_some() {
+                self.close_message(out);
+            }
         }
     }
 
@@ -578,7 +611,8 @@ impl StreamTranslator {
     fn finish_reason(&mut self, reason: &str, out: &mut Vec<u8>) {
         self.close_block(out);
         if !self.calls.iter().all(|c| c.arguments.is_empty() || tool_args_whole(&c.arguments)) {
-            self.fail(out);
+            // The usage of this generation follows its finish reason: the error waits for it.
+            self.cut_off = true;
             return;
         }
         for (n, call) in std::mem::take(&mut self.calls).into_iter().enumerate() {
@@ -660,7 +694,7 @@ fn message_from_chat(chat: &Value, model: &str) -> Value {
     let usage = Usage::read(chat.get("usage")).unwrap_or_default();
     let reason = stop_reason(text_of(choice.get("finish_reason")));
     // A tool call whose arguments are not whole JSON was cut off (the output limit, usually): it is reported, not made up.
-    let Some(blocks) = content_blocks(choice.get("message").unwrap_or(&Value::Null)) else { return error_body(CUT_OFF_MESSAGE) };
+    let Some(blocks) = content_blocks(choice.get("message").unwrap_or(&Value::Null)) else { return error_with_usage(CUT_OFF_MESSAGE, usage) };
     json!({
         "id": id,
         "type": "message",

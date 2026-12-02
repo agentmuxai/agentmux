@@ -600,6 +600,65 @@ fn a_tool_call_cut_by_the_length_limit_is_an_error() {
 }
 
 #[test]
+fn an_error_the_upstream_sends_in_the_stream_ends_the_answer_as_an_error_with_its_words() {
+    let midway = concat!(
+        "data: {\"id\":\"e\",\"choices\":[{\"delta\":{\"content\":\"Part\"}}]}\n",
+        "data: {\"error\":{\"message\":\"Internal server error\"}}\n",
+        "data: [DONE]\n",
+    );
+    for size in [1, 4096] {
+        let all = events(&run(midway, size));
+        let (name, data) = all.last().expect("events");
+        assert_eq!(name, "error");
+        assert_eq!(data["error"]["message"], "Internal server error");
+        assert!(!names(&all).contains(&"message_stop"), "{all:?}");
+        assert_eq!(names(&all).iter().filter(|n| **n == "content_block_stop").count(), 1, "the open text block is closed first");
+    }
+    let first = "data: {\"error\":\"overloaded\"}\ndata: [DONE]\n";
+    let all = events(&run(first, 4096));
+    assert_eq!(names(&all), ["error"], "{all:?}");
+    assert_eq!(all[0].1["error"]["message"], "overloaded");
+}
+
+#[test]
+fn a_call_cut_by_the_output_limit_is_an_error_that_still_carries_what_the_generation_used() {
+    let stream = concat!(
+        "data: {\"id\":\"c\",\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t\",\"function\":{\"name\":\"n\",\"arguments\":\"{\\\"pa\"}}]}}]}\n",
+        "data: {\"id\":\"c\",\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n",
+        "data: {\"id\":\"c\",\"choices\":[],\"usage\":{\"prompt_tokens\":900,\"completion_tokens\":8192,\"prompt_tokens_details\":{\"cached_tokens\":100}}}\n",
+        "data: [DONE]\n",
+    );
+    for size in [1, 4096] {
+        let output = run(stream, size);
+        let all = events(&output);
+        let (name, data) = all.last().expect("events");
+        assert_eq!(name, "error");
+        assert_eq!(data["usage"], json!({"input_tokens": 800, "output_tokens": 8192, "cache_read_input_tokens": 100}));
+        assert!(!names(&all).contains(&"message_stop") && !names(&all).contains(&"content_block_start"), "{all:?}");
+        let mut tap = UsageTap::new(true);
+        tap.push(output.as_bytes());
+        let (tokens, _, _) = tap.finish();
+        assert_eq!((tokens.input, tokens.output, tokens.cache_read), (800, 8192, 100), "the meter counts what was charged");
+    }
+}
+
+#[test]
+fn a_whole_answer_cut_off_in_a_tool_call_is_an_error_that_carries_its_usage() {
+    let chat = json!({
+        "choices": [{"finish_reason": "length", "message": {"tool_calls": [{"id": "t", "function": {"name": "write", "arguments": "{\"pa"}}]}}],
+        "usage": {"prompt_tokens": 50, "completion_tokens": 8192}
+    });
+    let body = chat_json_to_message(&serde_json::to_vec(&chat).expect("json"), "m");
+    let message: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(message["type"], "error");
+    assert_eq!(message["usage"], json!({"input_tokens": 50, "output_tokens": 8192, "cache_read_input_tokens": 0}));
+    let mut tap = UsageTap::new(false);
+    tap.push(&body);
+    let (tokens, _, _) = tap.finish();
+    assert_eq!((tokens.input, tokens.output), (50, 8192));
+}
+
+#[test]
 fn lines_after_done_in_the_same_push_are_ignored() {
     let stream = format!("{TEXT_STREAM}data: {{\"id\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"late\"}}}}]}}\n");
     assert_eq!(run(&stream, stream.len()), run(TEXT_STREAM, 1));

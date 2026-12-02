@@ -482,6 +482,28 @@ async fn a_stream_cut_in_the_middle_of_a_tool_call_ends_in_an_error_event_and_no
     assert!(!events.iter().any(|(n, _)| n == "message_stop"), "no message is said to be complete");
 }
 
+/// An answer the gateway ends in an error was still generated and charged: the agent's day counts it.
+#[tokio::test]
+async fn an_answer_ended_in_an_error_is_still_counted() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    let cut = concat!(
+        "data: {\"id\":\"c3\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"t1\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"pa\"}}]}}]}\n\n",
+        "data: {\"id\":\"c3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+        "data: {\"id\":\"c3\",\"choices\":[],\"usage\":{\"prompt_tokens\":1000,\"completion_tokens\":8192}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let _seen = bedrock_answering(Some((200, vec![("content-type", "text/event-stream")], cut))).await;
+    let token = agent_on_bedrock(&state, "bd-ergo-limit", "amazon.ergo-1.0", true);
+
+    let (status, answer) = call(&state, Some(&token), URI, hello()).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(events_of(&answer).last().map(|(n, _)| n.as_str()), Some("error"), "{answer}");
+    let used = spend::today("bd-ergo-limit", agentmux_common::time::now_ms());
+    assert_eq!((used.requests, used.tokens.input, used.tokens.output), (1, 1000, 8192), "the generation is counted though its answer was refused");
+}
+
 #[tokio::test]
 async fn the_models_list_and_the_count_are_answered_by_the_gateway_for_every_model_of_the_route() {
     let state = test_state();
