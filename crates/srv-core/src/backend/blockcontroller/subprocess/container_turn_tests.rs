@@ -984,3 +984,68 @@ fn only_a_claude_compaction_from_agentmux_goes_ahead() {
     let codex = SubprocessSpawnConfig { resume_strategy: "codex-exec".into(), ..compaction("/compact") };
     assert_eq!(ahead(&codex), (1, false), "a Codex compaction has its own path");
 }
+
+const TASK_DONE: &str = r#"{"type":"system","subtype":"task_notification","summary":"the watch finished"}"#;
+
+/// The CLI's `result` ends the pass, and the turn is idle from then on even while the exec lives on for a command the
+/// model sent to the background: an upgrade must not wait for it, and the pane must not read it as working.
+#[tokio::test]
+async fn a_turn_whose_cli_has_answered_is_idle_while_a_background_command_keeps_the_exec_alive() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, ANSWER, RESULT_OK], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("watch the PR in the background")).unwrap();
+    wait_for("the turn to read idle", || ctrl.session_id().as_deref() == Some("sid-one") && !ctrl.get_status_snapshot().turn_active).await;
+    let status = ctrl.get_status_snapshot();
+    assert_eq!(status.shellprocstatus, STATUS_RUNNING, "the process is still there");
+    assert!(!status.turn_active, "the turn is over, so a restart for an upgrade has nothing to wait for");
+    assert!(ctrl.turn_in_flight(), "the container is still held: a second exec on the session would fork its history");
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    assert!(!ctrl.get_status_snapshot().turn_active);
+}
+
+/// While the CLI is answering, the turn is active; the `result` is what ends it.
+#[tokio::test]
+async fn a_turn_is_active_until_the_cli_answers() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, ANSWER], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("think")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    assert!(ctrl.get_status_snapshot().turn_active, "no result yet: the CLI is mid-pass");
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+}
+
+/// A finished background command wakes the CLI for a pass of its own: the agent reads busy for it again, and idle
+/// again at its `result`.
+#[tokio::test]
+async fn a_pass_the_cli_starts_for_a_finished_background_command_is_a_turn_again() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK, TASK_DONE, INIT, ANSWER], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("start the build")).unwrap();
+    wait_for("the woken pass to read active", || ctrl.get_status_snapshot().turn_active).await;
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+    assert!(!ctrl.get_status_snapshot().turn_active, "a stopped turn is not active");
+}
+
+/// An `init` that nothing explains (no background task finished) never leaves the agent reported busy.
+#[tokio::test]
+async fn an_init_after_the_result_with_no_finished_task_does_not_start_a_pass() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn { hold_open: true, ..Turn::says(&[INIT, RESULT_OK, INIT], 0) }]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("go")).unwrap();
+    wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!ctrl.get_status_snapshot().turn_active);
+
+    Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+    wait_done(&ctrl).await;
+}
