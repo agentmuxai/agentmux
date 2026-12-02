@@ -252,6 +252,95 @@ else
     bad "packing the app into the DMG starts nothing in it" "$(tail -3 "$TMP/run.out")"
 fi
 
+# hdiutil fails now and then for a reason that is gone seconds later. A stand-in whose first N calls of one verb
+# fail ("convert failed - Resource temporarily unavailable"): the image step tries again, never starts anything in the
+# app, and still fails when the last try does.
+HD="$TMP/hd-stubs"; mkdir -p "$HD"; cp "$STUBS"/* "$HD"/
+cat > "$HD/hdiutil" <<'STUB'
+#!/usr/bin/env bash
+echo "hdiutil $*" >> "$RECORD"
+verb="$1"
+n=$(cat "$HDSTATE.$verb" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$HDSTATE.$verb"
+case "$verb" in
+    create) limit="${HD_FAIL_CREATE:-0}" ;;
+    convert) limit="${HD_FAIL_CONVERT:-0}" ;;
+    *) limit=0 ;;
+esac
+out=""
+case "$verb" in
+    create) for out; do :; done ;;
+    convert) while [ $# -gt 0 ]; do [ "$1" = "-o" ] && { out="$2"; break; }; shift; done ;;
+esac
+if [ "$n" -le "$limit" ]; then
+    # What a failed try can leave behind: a file at the output.
+    [ -n "$out" ] && : > "$out"
+    echo "hdiutil: $verb failed - Resource temporarily unavailable" >&2
+    exit 1
+fi
+case "$verb" in
+    create) : > "$out" ;;
+    attach) printf '/dev/disk9\tGUID_partition_scheme\t\n/dev/disk9s1\tApple_APFS\t/Volumes/AgentMux\n' ;;
+    convert)
+        # Like the real one, it does not overwrite.
+        [ -e "$out" ] && { echo "hdiutil: convert failed - File exists" >&2; exit 1; }
+        : > "$out" ;;
+    detach)
+        if [ "${HD_BUSY_UNTIL_FORCED:-0}" = 1 ] && [ "${2:-}" != "-force" ]; then
+            echo "hdiutil: couldn't unmount \"disk9\" - Resource busy" >&2
+            exit 16
+        fi ;;
+esac
+exit 0
+STUB
+chmod +x "$HD/hdiutil"
+dmg_run() { # <failures of create> <failures of convert> <busy until forced> -> exit status of the script
+    rm -f "$TMP"/hdstate.* "$TMP/out/Retry.dmg"; : > "$RECORD"
+    PATH="$HD:$PATH" RECORD="$RECORD" HDSTATE="$TMP/hdstate" DMG_RETRY_SLEEP=0 HD_FAIL_CREATE="$1" HD_FAIL_CONVERT="$2" HD_BUSY_UNTIL_FORCED="$3" \
+        bash "$HERE/make-macos-dmg.sh" "$app" "$TMP/out/Retry.dmg" > "$TMP/run.out" 2>&1
+}
+count() { grep -c "^hdiutil $1" "$RECORD" || true; }
+
+if dmg_run 0 1 0 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count convert)" = 2 ] && grep -q 'hdiutil convert failed (try 1 of 3)' "$TMP/run.out" && [ ! -e "$CANARY" ]; then
+    ok "a convert that fails once is tried again, and the image is made"
+else
+    bad "a convert that fails once is tried again, and the image is made" "converts=$(count convert) $(tail -4 "$TMP/run.out")"
+fi
+if dmg_run 1 0 0 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count create)" = 2 ]; then
+    ok "a create that fails once is tried again, and the image is made"
+else
+    bad "a create that fails once is tried again, and the image is made" "creates=$(count create) $(tail -4 "$TMP/run.out")"
+fi
+if dmg_run 0 2 0 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count convert)" = 3 ]; then
+    ok "a convert that fails twice is made on the third try, though each failed try left a file at the output"
+else
+    bad "a convert that fails twice is made on the third try, though each failed try left a file at the output" "converts=$(count convert) $(tail -4 "$TMP/run.out")"
+fi
+if dmg_run 0 99 0; then
+    bad "a convert that always fails fails the script" "exit 0"
+elif [ "$(count convert)" = 3 ] && [ ! -e "$TMP/out/Retry.dmg" ] && grep -q 'hdiutil convert failed 3 times' "$TMP/run.out"; then
+    ok "a convert that always fails fails the script after three tries, with no image left"
+else
+    bad "a convert that always fails fails the script after three tries, with no image left" "converts=$(count convert) $(tail -4 "$TMP/run.out")"
+fi
+if dmg_run 99 0 0; then
+    bad "a create that always fails fails the script" "exit 0"
+elif [ "$(count create)" = 3 ] && [ "$(count convert)" = 0 ]; then
+    ok "a create that always fails fails the script after three tries, and nothing is converted"
+else
+    bad "a create that always fails fails the script after three tries, and nothing is converted" "creates=$(count create) converts=$(count convert)"
+fi
+if dmg_run 0 0 1 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count 'detach /Volumes')" = 3 ] && [ "$(count 'detach -force')" = 1 ] \
+    && [ "$(grep -n '^hdiutil detach -force' "$RECORD" | cut -d: -f1)" -lt "$(grep -n '^hdiutil convert' "$RECORD" | cut -d: -f1)" ]; then
+    ok "a volume that stays busy is detached three times, then forced, before the convert"
+else
+    bad "a volume that stays busy is detached three times, then forced, before the convert" "$(grep '^hdiutil' "$RECORD")"
+fi
+if dmg_run 0 0 0 && [ "$(count 'detach /Volumes')" = 1 ] && [ "$(count 'detach -force')" = 0 ] && ! grep -q 'trying again' "$TMP/run.out"; then
+    ok "a detach that works the first time is not repeated or forced"
+else
+    bad "a detach that works the first time is not repeated or forced" "$(grep '^hdiutil' "$RECORD")"
+fi
+
 # A refused notarization is exit 2 and nothing is stapled.
 : > "$RECORD"
 cat > "$STUBS/xcrun" <<'STUB'
