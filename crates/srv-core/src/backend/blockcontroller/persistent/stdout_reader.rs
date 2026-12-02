@@ -531,6 +531,11 @@ impl StdoutReader {
             crate::backend::account_usage::observe_claude_frame(&self.block_id_read, store, parsed);
         }
         crate::backend::context_reading::observe_claude_frame(&self.block_id_read, parsed);
+        // A reply that names its model tells the pane's chip at once, not at the next turn's spawn.
+        let names_model = parsed.pointer("/message/model").is_some() || parsed.pointer("/event/message/model").is_some();
+        if let (true, Some(broker)) = (names_model, self.broker_read.as_ref()) {
+            crate::backend::agent_runtime_container::publish_running_reply(broker, &self.block_id_read);
+        }
         // This block's CLI compacted: only its pane may send the
         // hidden memory reinjection for that boundary.
         if parsed.get("subtype").and_then(|v| v.as_str()) == Some("compact_boundary") {
