@@ -10,7 +10,7 @@
 //! memory for one request and nowhere else.
 
 use super::*;
-use crate::backend::model_gateway::{cap, catalog, launch, request as gw, spend, token, usage::UsageTap};
+use crate::backend::model_gateway::{bedrock, cap, catalog, launch, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request};
 use axum::http::{header, HeaderMap, HeaderName, StatusCode};
@@ -120,6 +120,13 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     if !gw::path_allowed(route.harness, &tail) {
         return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the harness's own model paths");
     }
+    // Bedrock's Messages path has no count call: the harness's sizing question is answered here, with no key and no upstream.
+    if route.id == bedrock::ROUTE_ID && tail == "v1/messages/count_tokens" {
+        return match axum::body::to_bytes(body, MAX_REQUEST).await {
+            Ok(bytes) => Json(bedrock::count_tokens_answer(&bytes)).into_response(),
+            Err(_) => refuse(StatusCode::PAYLOAD_TOO_LARGE, "request_too_large", "the request is too large"),
+        };
+    }
     // The key route has no chosen model: the agent asks for the models it always does.
     let key_route = route.id == catalog::KEY_ROUTE_ID;
     let chosen = launch::model_on_route(&state.mstore, &grant.def_id, route);
@@ -148,22 +155,36 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     };
     // A model route maps the harness's model to the agent's; the key route sends the body as it is (prompt caching included)
     // and counts the answer at the price of the model the request names.
+    let region = bedrock::region(&settings);
+    let profile = bedrock::profile(&settings);
     let (bytes, model) = match chosen {
+        // The model that goes upstream is the one the request names when the route serves it, and it is the one that is counted:
+        // Bedrock reports no charge, so what an agent's cap sees is this model's price.
+        Some(m) if route.id == bedrock::ROUTE_ID => {
+            let served = gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some());
+            let forwarded = gw::named_model(&served).and_then(|named| route.model(&named)).unwrap_or(m);
+            (bedrock::with_profile_model(&served, profile), forwarded)
+        }
         Some(m) => (gw::with_served_model(&bytes, m.id, |named| route.model(named).is_some()), m),
         None => {
             let model = catalog::key_route_price(&super::model_gateway_key::requested_model(&bytes));
             (bytes.to_vec(), model)
         }
     };
-    let request = gateway_client().request(parts.method, gw::upstream_url(route, &tail, parts.uri.query())).headers(gw::forwarded_headers(&parts.headers));
-    let request = if key_route { request.header("x-api-key", sensitive(&key)) } else { request.bearer_auth(key.as_str()) };
+    let request = gateway_client().request(parts.method, gw::upstream_url(route, &region, &tail, parts.uri.query())).headers(gw::forwarded_headers(&parts.headers));
+    let request = if route.key_in_x_api_key() { request.header("x-api-key", sensitive(&key)) } else { request.bearer_auth(key.as_str()) };
     let upstream = request.body(bytes).send().await;
+    let price_factor = if route.id == bedrock::ROUTE_ID { profile.price_factor() } else { 1.0 };
     match upstream {
         Ok(response) if key_route => match super::model_gateway_key::named_error(response, &account_name).await {
-            Ok(response) => relay(response, &grant, model),
+            Ok(response) => relay(response, &grant, model, price_factor),
             Err(answer) => answer,
         },
-        Ok(response) => relay(response, &grant, model),
+        Ok(response) if route.id == bedrock::ROUTE_ID => match named_bedrock_error(response, model, profile, &region).await {
+            Ok(response) => relay(response, &grant, model, price_factor),
+            Err(answer) => answer,
+        },
+        Ok(response) => relay(response, &grant, model, price_factor),
         Err(e) => {
             tracing::warn!(agent = %grant.agent, route = route.id, error = %e.without_url(), "model gateway: upstream unreachable");
             refuse(StatusCode::BAD_GATEWAY, "api_error", &format!("{} could not be reached", route.label))
@@ -171,8 +192,34 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     }
 }
 
-/// The upstream's answer, streamed through a meter that reads its usage.
-fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model) -> Response {
+/// Bedrock's answer, or, when it refused the request for a reason [`bedrock::refusal`] names, that one sentence in the shape the
+/// harness shows. What it does not name goes on as Bedrock said it. A 429 keeps its retry hint, so the harness backs off.
+async fn named_bedrock_error(response: reqwest::Response, model: &'static catalog::Model, profile: bedrock::Profile, region: &str) -> Result<reqwest::Response, Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let error_type = response.headers().get("x-amzn-errortype").and_then(|v| v.to_str().ok()).map(str::to_string);
+    let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
+    let body = response.text().await.unwrap_or_default();
+    let profile_id = bedrock::profile_model(profile, model.id);
+    let Some(said) = bedrock::refusal(status.as_u16(), error_type.as_deref(), &body, model.label, &profile_id, region) else {
+        // Not named here: Bedrock's own words, in the status it gave.
+        let mut answer = (status, body).into_response();
+        answer.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
+        return Err(answer);
+    };
+    tracing::warn!(route = bedrock::ROUTE_ID, status = status.as_u16(), error_type = error_type.as_deref().unwrap_or(""), "model gateway: Bedrock refused: {}", said.message);
+    let mut answer = refuse(StatusCode::from_u16(said.status).unwrap_or(StatusCode::BAD_GATEWAY), said.kind, &said.message);
+    if let Some(after) = retry_after {
+        answer.headers_mut().insert(header::RETRY_AFTER, after);
+    }
+    Err(answer)
+}
+
+/// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
+/// multiplied by when the response has no charge of its own to count (Bedrock's `us` profile costs more).
+fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static catalog::Model, price_factor: f64) -> Response {
     let status = response.status();
     let mut headers = HeaderMap::new();
     for (name, value) in response.headers() {
@@ -181,7 +228,7 @@ fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static cata
         }
     }
     let streaming = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
-    let metered = Metered { inner: Box::pin(response.bytes_stream()), tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model };
+    let metered = Metered { inner: Box::pin(response.bytes_stream()), tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model, price_factor };
     let mut out = Response::new(Body::from_stream(metered));
     *out.status_mut() = status;
     *out.headers_mut() = headers;
@@ -196,15 +243,16 @@ struct Metered {
     tap: Option<UsageTap>,
     grant: token::Grant,
     model: &'static catalog::Model,
+    price_factor: f64,
 }
 
 impl Metered {
     fn settle(&mut self) {
         let Some(tap) = self.tap.take() else { return };
         let (tokens, answered, mut actual, split) = tap.finish_with_split();
-        if actual.is_none() && self.grant.route == catalog::KEY_ROUTE_ID {
+        if actual.is_none() && catalog::counts_like_key_route(&self.grant.route) {
             // No provider charge on this route: count it at the real cache-write rates, never under.
-            actual = Some(catalog::key_route_cost(self.model, &tokens, split));
+            actual = Some(catalog::key_route_cost(self.model, &tokens, split) * self.price_factor);
         }
         if tokens.input + tokens.output + tokens.cache_read + tokens.cache_creation == 0 {
             return;

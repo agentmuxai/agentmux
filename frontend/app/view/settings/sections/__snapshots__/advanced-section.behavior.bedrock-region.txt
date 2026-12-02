@@ -1,0 +1,5 @@
+set model:bedrock_region "ap-southeast-2"
+set model:bedrock_region null
+set model:bedrock_region null
+region box after a host name: eu-west-1
+region box after upper case: eu-west-1

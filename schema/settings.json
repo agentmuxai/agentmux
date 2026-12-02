@@ -1895,6 +1895,31 @@
           "default": 500,
           "description": "The most all agents together may spend through Anthropic API keys (the accounts under Connectors ▸ Accounts) in a UTC day. When it is reached every agent on a key account stops until the day ends or the cap is raised. Dollars a day. A value of 0, \"none\", \"unlimited\" or \"off\" is no cap; a negative or non-numeric value is ignored and the default applies.",
           "x-section": "Agents"
+        },
+        "model:spend_cap_usd:bedrock": {
+          "type": [
+            "number",
+            "string"
+          ],
+          "default": 500,
+          "description": "The most all agents together may spend through the Bedrock model route in a UTC day. When it is reached every agent on the route stops until the day ends or the cap is raised. Dollars a day. A value of 0, \"none\", \"unlimited\" or \"off\" is no cap; a negative or non-numeric value is ignored and the default applies.",
+          "x-section": "Agents"
+        },
+        "model:bedrock_region": {
+          "type": "string",
+          "default": "us-east-1",
+          "description": "The AWS region the Bedrock model route sends its requests to, such as us-east-1 or eu-west-1. A value that is not a region's name is ignored and the default applies. It must be a region that serves the models the route lists.",
+          "x-section": "Agents"
+        },
+        "model:bedrock_profile": {
+          "type": "string",
+          "enum": [
+            "global",
+            "us"
+          ],
+          "default": "global",
+          "description": "The cross-region inference profile the Bedrock model route asks for: global (any commercial region, no premium) or us (US regions only, about 10 percent more per token, for people who need their requests to stay in the US). Anything else is read as global.",
+          "x-section": "Agents"
         }
       },
       "additionalProperties": false,
