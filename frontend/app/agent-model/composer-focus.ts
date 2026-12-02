@@ -22,6 +22,8 @@
  * Spec: SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §3.
  */
 
+import { modalCovers } from "@/app/element/modal-stack";
+
 /** A request older than this is ignored: it was never consumed by a mount
  *  (e.g. relaunch into a block whose footer was already mounted), and
  *  honoring it on some unrelated later mount would steal focus. */
@@ -67,7 +69,7 @@ function isTextEntry(el: Element): boolean {
 
 /**
  * Focus the composer, unless doing so would clobber something:
- *   - it sits under an `inert` ancestor (a pane-scope modal is open) → false;
+ *   - it sits under an `inert` ancestor, or a modal covers it (a pane's, a tab's or the window's) → false;
  *   - the user has a non-collapsed text selection in this block (a click
  *     that ends a drag-select would otherwise wipe it) → false, so the
  *     caller's fallback runs exactly as it did before giveFocus existed;
@@ -76,7 +78,7 @@ function isTextEntry(el: Element): boolean {
  * Caret goes to the end so a restored draft is appended to, not prepended.
  */
 export function focusComposer(ta: HTMLTextAreaElement): boolean {
-    if (ta.closest("[inert]")) return false;
+    if (ta.closest("[inert]") || modalCovers(ta)) return false;
     const block = ta.closest("[data-blockid]");
     const sel = document.getSelection();
     if (sel && !sel.isCollapsed && sel.anchorNode && block?.contains(sel.anchorNode)) return false;
@@ -110,7 +112,7 @@ function launchFocusReadiness(ta: HTMLTextAreaElement, blockId: string): Readine
     }
     // Focus is on <body>, or on a non-text element of this pane (the
     // clicked My Agents button that is about to be removed).
-    return ta.closest("[inert]") ? "wait" : "focus";
+    return ta.closest("[inert]") || modalCovers(ta) ? "wait" : "focus";
 }
 
 /**
