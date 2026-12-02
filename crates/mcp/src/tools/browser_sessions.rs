@@ -48,17 +48,11 @@ pub(super) async fn run_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<Str
 }
 
 pub(super) async fn run_show(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let pane = pane_arg(arguments).ok_or_else(|| anyhow::anyhow!("Browser show needs pane: the id of a background session (Browser list names them)"))?;
-    let url = format!("{}/api/v1/ui/browser/show", local_url.trim_end_matches('/'));
-    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&UiBrowserShowRequest { auth, pane: pane.clone() }).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("Browser show failed: HTTP {status} — {text}");
-    }
+    cx.post("/api/v1/ui/browser/show", &UiBrowserShowRequest { auth, pane: pane.clone() }, "Browser show").await?;
     Ok(format!(
         "{pane:?} is a floating pane the person sees now, on the right of their screen. It counts as one of your floating panes: \
          Pane move, resize, place and dock work on it."
@@ -66,17 +60,11 @@ pub(super) async fn run_show(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
 }
 
 pub(super) async fn run_hide(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let pane = pane_arg(arguments).ok_or_else(|| anyhow::anyhow!("Browser hide needs pane: the id of a floating browser pane you opened (Browser list names them)"))?;
-    let url = format!("{}/api/v1/ui/browser/hide", local_url.trim_end_matches('/'));
-    let resp = client.post(&url).header(AUTH_KEY_HEADER, auth_key).json(&UiBrowserHideRequest { auth, pane: pane.clone() }).send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("Browser hide failed: HTTP {status} — {text}");
-    }
+    cx.post("/api/v1/ui/browser/hide", &UiBrowserHideRequest { auth, pane: pane.clone() }, "Browser hide").await?;
     Ok(format!("{pane:?} is a background session again: no screen shows it, and it counts against your two (and the machine's six). Browser show brings it back."))
 }
 
