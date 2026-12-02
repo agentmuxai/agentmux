@@ -117,6 +117,12 @@ fn steps(state: &AppState, move_id: &str) -> Vec<String> {
     state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == move_id).filter_map(|e| e.outcome).collect()
 }
 
+/// How many rows `step` left for `agent`: the tests of this file share one move id, and only this test names this agent.
+fn rows_for(state: &AppState, step: &str, agent: &str) -> usize {
+    let action = format!("agent.move.{step}");
+    state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.target_agent == agent && e.outcome.as_deref() == Some(action.as_str())).count()
+}
+
 #[tokio::test]
 async fn an_offer_is_verified_and_filed_awaiting_the_persons_decision() {
     let (state, _keep) = with_identity();
@@ -126,7 +132,8 @@ async fn an_offer_is_verified_and_filed_awaiting_the_persons_decision() {
     assert_eq!((out["status"].as_str(), out["move"]["consent"].as_str(), out["move"]["total_chunks"].as_u64()), (Some("pending"), Some("pending"), Some(2)), "{out}");
     // The same offer again is the same move.
     assert!(offer(&state, &caller, offer_params(&sent)).await.is_ok());
-    assert_eq!(steps(&state, &sent.move_id)[0], "agent.move.received", "this computer records that an offer came, naming no content");
+    // The audit is one process-wide log and tests may share a move id, so this looks for the row, not for its place.
+    assert!(steps(&state, &sent.move_id).iter().any(|s| s == "agent.move.received"), "this computer records that an offer came, naming no content");
 }
 
 #[tokio::test]
@@ -385,6 +392,7 @@ async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_on
     let caller = source_caller(&state, "rop-commit");
     let sent = staged_move(&state, &caller, ("uid-arrives", "Arriver"), archive_of("uid-arrives", "Arriver", SOURCE_SEED)).await;
 
+    assert_eq!(rows_for(&state, "registered", "Arriver"), 0);
     let answer = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
     assert_eq!(answer["status"], "registered", "{answer}");
     assert_eq!((answer["agent"]["uid"].as_str(), answer["agent"]["name"].as_str()), (Some("uid-arrives"), Some("Arriver")));
@@ -395,7 +403,7 @@ async fn a_staged_archive_that_is_what_was_offered_is_registered_here_stopped_on
     // Asked again (the answer was lost): the same answer, nothing made twice.
     let again = commit(&state, &caller, json!({ "move_id": sent.move_id, "attempt": 1 })).await.unwrap();
     assert_eq!((again["status"].as_str(), again["agent"]["uid"].as_str()), (Some("registered"), Some("uid-arrives")));
-    assert_eq!(steps(&state, &sent.move_id).iter().filter(|s| *s == "agent.move.registered").count(), 1, "the arrival is one row, however often the answer is asked for");
+    assert_eq!(rows_for(&state, "registered", "Arriver"), 1, "the arrival is one row, however often the answer is asked for");
 }
 
 #[tokio::test]
