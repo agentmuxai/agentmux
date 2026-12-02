@@ -44,7 +44,7 @@ use std::sync::Mutex;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::core::{FileStore, PART_DATA_SIZE};
-use super::lines::{count_append, is_blank_line, LineCount};
+use super::lines::{append_blanks_open_line, count_append, is_blank_line, LineCount};
 use crate::backend::storage::error::StoreError;
 
 /// A fresh generation nonce: 16 hex digits (64 random bits).
@@ -242,6 +242,19 @@ pub(super) struct Behind {
 /// (Codex on #3663). The count is still caught up — under a new generation.
 fn catch_up_keeps_gen(open: &[u8], appended: bool) -> bool {
     !appended || open.is_empty() || is_blank_line(open)
+}
+
+/// The generation an epoch goes on under after this build appends `data` to a file whose open last line is `open`.
+/// A raw append may extend the counted open line, and its position says which line that is. It must not make that
+/// line vanish: a cut UTF-8 sequence completed into whitespace turns it blank, and the next record would take the
+/// index it had. The count is still exact, so it goes on under a new generation, as a catch-up does over the same
+/// bytes ([`catch_up_keeps_gen`]).
+fn gen_after_append(gen: &str, open: &[u8], data: &[u8]) -> String {
+    if append_blanks_open_line(open, data) {
+        new_gen()
+    } else {
+        gen.to_string()
+    }
 }
 
 /// The epoch `behind` caught up to `row`'s size, counting only the bytes from
@@ -523,7 +536,7 @@ impl FileStore {
         let counted_before = match &counter {
             Some((gen, c)) => {
                 read_bytes_exact(tx, zone_id, name, c.tail_start as i64, size - c.tail_start as i64)?
-                    .map(|open| (gen.clone(), *c, open))
+                    .map(|open| (gen_after_append(gen, &open, data), *c, open))
             }
             None => None,
         };
@@ -604,11 +617,11 @@ impl FileStore {
                 let after = count_append(before, &open, size as u64, data);
                 let open_counted = !open.is_empty() && !is_blank_line(&open);
                 tx.execute(
-                    "UPDATE db_wave_file SET size = ?1, modts = ?2,
+                    "UPDATE db_wave_file SET size = ?1, modts = ?2, gen = ?7,
                          lines = ?3, lines_size = ?1, lines_tail = ?4, lines_modts = ?2,
                          lines_rev = COALESCE(rev, 0)
                      WHERE zoneid = ?5 AND name = ?6",
-                    params![new_size, now, after.lines as i64, after.tail_start as i64, zone_id, name],
+                    params![new_size, now, after.lines as i64, after.tail_start as i64, zone_id, name, gen],
                 )?;
                 // Raw: the first byte may continue the open line. Lines:
                 // any open line was closed first (it keeps its index, or
