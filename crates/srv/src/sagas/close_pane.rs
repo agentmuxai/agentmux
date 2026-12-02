@@ -462,13 +462,14 @@ pub(crate) fn save_final_state(state: &AppState, block_id: &str) {
     }
 }
 
-/// After the saga: purge the block's persisted broker history and lift the
-/// respawn guard. If the block somehow survived (dispatch failed), it keeps
-/// its stopped state and can be closed again.
+/// After the saga: purge the block's persisted broker history and its tool
+/// statuses, and lift the respawn guard. If the block somehow survived
+/// (dispatch failed), it keeps its stopped state and can be closed again.
 pub(crate) async fn finish_close(state: &AppState, block_id: &str) {
     let gone = !state.srv_state.lock().await.blocks.contains_key(block_id);
     if gone {
         state.broker.purge_scope(&format!("block:{}", block_id));
+        state.dock_snapshots.evict_block(block_id);
     }
     blockcontroller::unmark_closing(block_id);
 }
@@ -940,6 +941,33 @@ mod tests {
         }
         assert!(blockcontroller::get_controller(&a).is_none());
         finish_close(&state, &a).await;
+    }
+
+    /// The tool status cache had no eviction with the pane: a closed pane's tool calls stayed
+    /// until the process ended.
+    #[tokio::test]
+    async fn a_closed_pane_takes_its_tool_statuses_and_a_surviving_one_keeps_them() {
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let kept = seed_block(&state, &tab_id).await;
+        let gone = "a-block-that-was-deleted".to_string();
+        for id in [&kept, &gone] {
+            state.dock_snapshots.push_delta(
+                id,
+                crate::backend::dock_snapshot::DockNodeSnapshot {
+                    node_id: "n1".to_string(),
+                    tool_name: "Bash".to_string(),
+                    status: "running".to_string(),
+                    timestamp: None,
+                    observed_at: 1,
+                    run_in_background: None,
+                },
+            );
+        }
+        finish_close(&state, &gone).await;
+        finish_close(&state, &kept).await;
+        assert!(state.dock_snapshots.get(&gone, 2).is_empty(), "the deleted block's statuses went with it");
+        assert_eq!(state.dock_snapshots.get(&kept, 2).len(), 1, "a block that is still there keeps its own");
     }
 
     /// Agent teardown spec §6.6: a pane close takes its PtyShell drawers
