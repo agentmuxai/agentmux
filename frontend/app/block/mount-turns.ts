@@ -16,7 +16,7 @@
  * new tab) and any pane added to a tab already shown mount as before.
  */
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { forgetShellsHandedToFrame, liftRevealGateForShells, noteShellsHandedToFrame } from "@/app/store/tab-reveal";
+import { liftRevealGateForShells, noteShellsHandedToFrame, tabExemptFromTurns } from "@/app/store/tab-reveal";
 
 /** The longest the bodies of one tab wait for their turns: past it every body opens at once. */
 export const TURN_CAP_MS = 3000;
@@ -60,12 +60,6 @@ let deps: TurnDeps = realDeps;
 export function __setTurnDepsForTests(next: Partial<TurnDeps> | null): void {
     deps = next ? { ...realDeps, ...next } : realDeps;
     tabs.clear();
-}
-
-/** The tab is gone: forget what it was given. */
-export function forgetTabTurns(tabId: string): void {
-    tabs.delete(tabId);
-    forgetShellsHandedToFrame(tabId);
 }
 
 function tabOf(tabId: string): TabTurns {
@@ -119,7 +113,7 @@ function begin(tabId: string, t: TabTurns): void {
  * given its turns); false for one that mounts in a hidden tab, until the tab is displayed and its turn comes.
  */
 export function useBodyTurn(tabId: string | null, displayed: Accessor<boolean>, focused: () => boolean): Accessor<boolean> {
-    if (tabId == null) return () => true;
+    if (tabId == null || tabExemptFromTurns(tabId)) return () => true;
     const t = tabOf(tabId);
     if (t.phase === "idle" && displayed()) t.phase = "done";
     const [open, setOpen] = createSignal(t.phase !== "idle");

@@ -51,22 +51,38 @@ pub struct DockNodeSnapshot {
 /// same node overwrites rather than accumulates.
 type BlockNodes = HashMap<String, DockNodeSnapshot>;
 
-/// Defense-in-depth cap on how long an entry can survive without a fresh
-/// push before `get()` evicts it, regardless of status. The real fix for
-/// "an already-resolved node never gets reported" is pushing the
-/// resolution back (see `agent-document-store.ts`'s `pushResolvedDockNodes`,
-/// wired for every known resolution path — streaming AND the
-/// SessionEnd/HistoryLoaded/HistoryRestored/ScrubOrphanedInProgress scrub
-/// paths). This is the backstop for any path that isn't one of those
-/// (reagentx P1 on PR #2432 flagged the total absence of any bound at
-/// all — `evict_block` existed for whole-block removal but nothing
-/// time-based existed per-node). One hour comfortably exceeds any
-/// legitimate single tool-call duration.
+/// How long a node is kept without a fresh push, whatever its status. A node's resolution is pushed
+/// back by the renderer (`agent-document-store.ts`'s `pushResolvedDockNodes`, on every known
+/// resolution path); this is the bound for a path that is not one of those, and for a node nobody
+/// asks about again. One hour comfortably exceeds any legitimate single tool-call duration.
 const MAX_NODE_AGE_MS: i64 = 60 * 60 * 1000;
+
+/// The whole cache is swept for old nodes at most this often, when a node is pushed. A read
+/// (`get`) only ever cleaned the block it was asked about, and almost no block is ever asked about:
+/// without the sweep every tool call of every agent stayed for the life of the process.
+const SWEEP_EVERY_MS: i64 = 5 * 60 * 1000;
+
+#[derive(Default)]
+struct Inner {
+    blocks: HashMap<String, BlockNodes>,
+    /// When the cache was last swept, by the pushed nodes' own stamps.
+    swept_at: i64,
+}
+
+impl Inner {
+    /// Drop every node older than `MAX_NODE_AGE_MS` as of `now_ms`, and every block left with none.
+    fn sweep(&mut self, now_ms: i64) {
+        self.blocks.retain(|_, nodes| {
+            nodes.retain(|_, n| now_ms.saturating_sub(n.observed_at) < MAX_NODE_AGE_MS);
+            !nodes.is_empty()
+        });
+        self.swept_at = now_ms;
+    }
+}
 
 #[derive(Default)]
 pub struct DockSnapshotCache {
-    inner: Mutex<HashMap<String, BlockNodes>>,
+    inner: Mutex<Inner>,
 }
 
 impl DockSnapshotCache {
@@ -75,15 +91,15 @@ impl DockSnapshotCache {
     }
 
     /// How many nodes are kept, for how many blocks, and an estimate of their bytes. For the
-    /// `srv memory` log line (`mem_census`): a node nobody reads again is never dropped.
+    /// `srv memory` log line (`mem_census`).
     pub fn census(&self) -> crate::backend::mem_census::Held {
         let guard = self.inner.lock();
         let mut held = crate::backend::mem_census::Held {
             name: "tool status cache".to_string(),
-            groups: guard.len() as u64,
+            groups: guard.blocks.len() as u64,
             ..Default::default()
         };
-        for nodes in guard.values() {
+        for nodes in guard.blocks.values() {
             held.count += nodes.len() as u64;
             // The node id is held twice: in the node and as its key.
             held.bytes += nodes
@@ -94,21 +110,30 @@ impl DockSnapshotCache {
         held
     }
 
-    /// Record (or overwrite) one node's latest status for `block_id`.
+    /// Record (or overwrite) one node's latest status for `block_id`. Every `SWEEP_EVERY_MS` a push
+    /// also drops what has aged out anywhere in the cache, judged by this node's stamp: the cache
+    /// then holds at most the last hour's nodes, and a walk of it every five minutes is the cost.
     pub fn push_delta(&self, block_id: &str, node: DockNodeSnapshot) {
         let mut guard = self.inner.lock();
-        guard.entry(block_id.to_string()).or_default().insert(node.node_id.clone(), node);
+        let now_ms = node.observed_at;
+        if now_ms.saturating_sub(guard.swept_at) >= SWEEP_EVERY_MS {
+            guard.sweep(now_ms);
+        }
+        guard.blocks.entry(block_id.to_string()).or_default().insert(node.node_id.clone(), node);
     }
 
     /// All tracked nodes for `block_id` younger than `MAX_NODE_AGE_MS` as
-    /// of `now_ms`, or empty if none/unknown block. Lazily evicts anything
-    /// older as a side effect — no background sweep needed, and every read
-    /// self-heals the cache instead of accumulating stale entries forever.
+    /// of `now_ms`, or empty if none/unknown block. Evicts anything older
+    /// in that block as a side effect, and the block with its last node.
     pub fn get(&self, block_id: &str, now_ms: i64) -> Vec<DockNodeSnapshot> {
         let mut guard = self.inner.lock();
-        let Some(nodes) = guard.get_mut(block_id) else { return Vec::new() };
+        let Some(nodes) = guard.blocks.get_mut(block_id) else { return Vec::new() };
         nodes.retain(|_, n| now_ms.saturating_sub(n.observed_at) < MAX_NODE_AGE_MS);
-        nodes.values().cloned().collect()
+        let found: Vec<DockNodeSnapshot> = nodes.values().cloned().collect();
+        if found.is_empty() {
+            guard.blocks.remove(block_id);
+        }
+        found
     }
 
     /// Whether `node_id` is currently tracked for `block_id` — used to
@@ -116,7 +141,7 @@ impl DockSnapshotCache {
     /// so muxspect can distinguish "cleared" from "no such node."
     pub fn has_node(&self, block_id: &str, node_id: &str) -> bool {
         let guard = self.inner.lock();
-        guard.get(block_id).is_some_and(|m| m.contains_key(node_id))
+        guard.blocks.get(block_id).is_some_and(|m| m.contains_key(node_id))
     }
 
     /// Drop a node from the cache — called once a `dock clear` has been
@@ -128,23 +153,18 @@ impl DockSnapshotCache {
     /// keep appearing in diagnosis output).
     pub fn remove_node(&self, block_id: &str, node_id: &str) {
         let mut guard = self.inner.lock();
-        if let Some(nodes) = guard.get_mut(block_id) {
+        if let Some(nodes) = guard.blocks.get_mut(block_id) {
             nodes.remove(node_id);
+            if nodes.is_empty() {
+                guard.blocks.remove(block_id);
+            }
         }
     }
 
-    /// Drop every tracked node for `block_id` — for wiring into block
-    /// deletion, so the cache doesn't accumulate entries for blocks that
-    /// no longer exist (open question §6.3 of the spec). Not wired to a
-    /// call site yet — deleting a block is a small footprint (a handful
-    /// of node entries) relative to the cache's overall size, so this is
-    /// a nice-to-have bound, not a correctness requirement; wiring it up
-    /// is a follow-up once the block-deletion path is touched for other
-    /// reasons, same as `ScrubOrphanedInProgress`'s own standalone command
-    /// existing with zero live dispatch call sites today.
-    #[allow(dead_code)]
+    /// Drop every tracked node for `block_id`: its pane is gone (`sagas::close_pane::finish_close`).
+    /// A status pushed for it afterwards (a renderer still settling) ages out with the sweep.
     pub fn evict_block(&self, block_id: &str) {
-        self.inner.lock().remove(block_id);
+        self.inner.lock().blocks.remove(block_id);
     }
 }
 
@@ -240,6 +260,37 @@ mod tests {
         let got = cache.get("block-1", 2000 + MAX_NODE_AGE_MS);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].node_id, "fresh");
+    }
+
+    #[test]
+    fn a_push_sweeps_what_aged_out_in_every_block_but_not_more_often_than_every_five_minutes() {
+        let cache = DockSnapshotCache::new();
+        let at = |id: &str, observed_at: i64| DockNodeSnapshot { observed_at, ..node(id, "done") };
+        // The first push sweeps an empty cache, and the sweeps are counted from it.
+        let start = 10 * MAX_NODE_AGE_MS;
+        cache.push_delta("never-read", at("old", start));
+        cache.push_delta("busy", at("old", start + 1));
+        // Under five minutes later nothing is swept, however old a node is by then: none is yet.
+        cache.push_delta("busy", at("mid", start + SWEEP_EVERY_MS - 1));
+        assert_eq!((cache.census().groups, cache.census().count), (2, 3));
+        // An hour on, a push to one block drops the old nodes of both, and the block left empty.
+        cache.push_delta("busy", at("new", start + MAX_NODE_AGE_MS + 1));
+        let held = cache.census();
+        assert_eq!((held.groups, held.count), (1, 2), "{held:?}");
+        let mut left: Vec<String> = cache.get("busy", start + MAX_NODE_AGE_MS + 1).into_iter().map(|n| n.node_id).collect();
+        left.sort();
+        assert_eq!(left, ["mid", "new"]);
+        assert!(!cache.has_node("never-read", "old"));
+    }
+
+    #[test]
+    fn a_block_goes_with_its_last_node() {
+        let cache = DockSnapshotCache::new();
+        cache.push_delta("read-late", node("n1", "running")); // observed_at: 2000
+        cache.push_delta("cleared", node("n1", "running"));
+        assert!(cache.get("read-late", 2000 + MAX_NODE_AGE_MS).is_empty());
+        cache.remove_node("cleared", "n1");
+        assert_eq!(cache.census().groups, 0, "no empty block is left behind");
     }
 
     #[test]
