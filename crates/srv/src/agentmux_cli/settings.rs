@@ -59,17 +59,18 @@ pub fn default_secret_store(keychain: bool) -> SecretStore {
     if keychain { SecretStore::Keychain } else { SecretStore::File }
 }
 
-/// Does this machine have an operating-system keychain the server can use? Windows and macOS do; Linux only in a desktop session.
+/// Does this machine have an operating-system keychain the server can count on? Windows and macOS do. Linux does not: a session
+/// bus and a screen do not prove a Secret Service is running (a bare window-manager session has neither a keyring nor a way
+/// to store into one), so a first run there keeps secrets in owner-only files, and the keychain is the person's choice.
 fn has_keychain() -> bool {
-    if cfg!(any(windows, target_os = "macos")) {
-        return true;
-    }
-    cfg!(target_os = "linux") && linux_desktop_keyring(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+    cfg!(any(windows, target_os = "macos"))
 }
 
-/// A Linux desktop session (a session bus and a screen); `set` says whether a variable is set.
-fn linux_desktop_keyring(set: impl Fn(&str) -> bool) -> bool {
-    set("DBUS_SESSION_BUS_ADDRESS") && (set("DISPLAY") || set("WAYLAND_DISPLAY"))
+/// Do setup's first-run choices apply? Only to a channel whose server never ran, and never with a folder of its own
+/// (`--home`): the keychain is the machine's, one for every server on it, so an isolated server that took it would share its
+/// secrets with the normal install.
+pub fn first_run_applies(home_override: bool, never_ran: bool) -> bool {
+    never_ran && !home_override
 }
 
 pub fn settings_path(channel_dir: &Path) -> PathBuf {
@@ -178,12 +179,12 @@ mod tests {
     fn a_first_run_keeps_secrets_in_the_keychain_where_there_is_one_and_in_files_where_there_is_not() {
         assert_eq!(default_secret_store(true), SecretStore::Keychain);
         assert_eq!(default_secret_store(false), SecretStore::File);
-        let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
-        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"])));
-        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "DISPLAY"])));
-        assert!(!linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS"])), "a bus with no screen is a server");
-        assert!(!linux_desktop_keyring(has(&["DISPLAY"])), "a screen with no session bus has no keyring");
-        assert!(!linux_desktop_keyring(has(&[])));
+        assert_eq!(has_keychain(), cfg!(any(windows, target_os = "macos")), "Linux counts on no keychain: files, unless chosen");
+        // A folder of its own keeps files, whatever the machine has and whether or not the channel ever ran.
+        assert!(first_run_applies(false, true));
+        assert!(!first_run_applies(true, true), "an isolated home never takes the machine's keychain");
+        assert!(!first_run_applies(false, false), "a server that has run keeps what it used");
+        assert!(!first_run_applies(true, false));
         // Setup starts from the first run's choices only for a channel whose server never ran and that kept no file.
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(read_for_setup(dir.path(), true).unwrap(), Settings::first_run());
