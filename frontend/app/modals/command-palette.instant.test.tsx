@@ -287,6 +287,30 @@ describe("the page behind the palette", () => {
         page.remove();
     });
 
+    it("keeps the caret: a field behind that takes focus while it is open is sent back to the search line", () => {
+        const behind = document.createElement("textarea");
+        document.body.append(behind);
+        const { unmount } = open();
+        drawFrame();
+        input().focus();
+        behind.focus();
+        expect(document.activeElement).toBe(input());
+        unmount();
+        behind.remove();
+    });
+
+    it("lets the caret go once it is closed", () => {
+        const behind = document.createElement("textarea");
+        document.body.append(behind);
+        open();
+        drawFrame();
+        fireEvent.keyDown(document.querySelector(".modal-root")!, { key: "Escape" });
+        drawFrame();
+        behind.focus();
+        expect(document.activeElement).toBe(behind);
+        behind.remove();
+    });
+
     it("still takes a press outside the panel, which closes it and lands on nothing else", () => {
         const page = document.createElement("main");
         const behind = vi.fn();
