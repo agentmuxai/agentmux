@@ -82,6 +82,7 @@ import {
     type TranscriptSettleLatch,
 } from "./transcript-cursor";
 import { createStreamPipeline, createStreamState, parseRecords, pushReleasedJekts, resetStream } from "./stream-pipeline";
+import type { RemotePaneSource } from "./remote-pane-source";
 
 export { fillCompactionCard, pushContextCompactedNodes } from "./compaction-cards";
 
@@ -168,10 +169,23 @@ interface UseAgentStreamOpts {
      * history load to wait for; events are placed from the first one.
      */
     transcriptSettle?: TranscriptSettleLatch;
+    /** A remote pane's transcript (remote-pane-source.ts): its live lines come from there, not from this block. */
+    remote?: RemotePaneSource;
 }
 
-/** Reads transcript lines `[offset, offset + limit)` of one generation, for the cursor's gap fills. */
-function transcriptRangeReader(blockId: string): TranscriptCursorDeps["readRange"] {
+/** The pane's live transcript events: a remote pane's feed, or the block's output file. */
+function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined): RemotePaneSource["subject"] {
+    return remote ? remote.subject : getFileSubject(blockId, OutputFileName);
+}
+
+/** The shared-zone poll. A remote pane's lines all come through its feed: it has no shared zone here to poll. */
+function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor): () => void {
+    return remote ? () => {} : startSharedZonePoll(blockId, OutputFileName, cursor);
+}
+
+/** Reads transcript lines `[offset, offset + limit)` of one generation, for the cursor's gap fills: a remote pane's from its feed. */
+function transcriptRangeReader(blockId: string, remote: RemotePaneSource | undefined): TranscriptCursorDeps["readRange"] {
+    if (remote) return remote.readRange;
     return async (offset, limit, expectGen) => {
         const resp = await RpcApi.BlockfileReadRangeCommand(
             TabRpcClient,
@@ -222,6 +236,7 @@ export function useAgentStream({
     onTurnStartFromQueue,
     onPendingLeft,
     transcriptSettle,
+    remote,
 }: UseAgentStreamOpts): Accessor<BackgroundTaskView[]> {
     // Mutable state that doesn't trigger re-renders: the line buffer, translator and parser accumulate
     // per-byte parse state across fileSubject callbacks (stream-pipeline.ts), and the node id set is
@@ -361,7 +376,7 @@ export function useAgentStream({
         model.dispatchPane({ type: "StreamSubscribe", at: subscribedAt });
         model.dispatchDoc({ type: "SessionStart", at: subscribedAt });
 
-        const fileSubject = getFileSubject(blockId, OutputFileName);
+        const fileSubject = transcriptSubject(blockId, remote);
 
         console.debug(`[useAgentStream] subscribed blockId=${blockId} format=${outputFormat}`);
         const pipeline = createStreamPipeline(st, {
@@ -390,7 +405,7 @@ export function useAgentStream({
             echo: (text, from) => echoLedger.echoed(text, from),
             isOwnEcho: (line, at) => echoLedger.isOwnEcho(line, at),
             reset: (fileop) => resetStream(pipeline, fileop),
-            readRange: transcriptRangeReader(blockId),
+            readRange: transcriptRangeReader(blockId, remote),
             log: (message, level) =>
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),
         });
@@ -399,7 +414,7 @@ export function useAgentStream({
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 
-        const stopPoll = startSharedZonePoll(blockId, OutputFileName, cursor);
+        const stopPoll = sharedZonePoll(blockId, remote, cursor);
 
         onCleanup(() => {
             stopPoll();

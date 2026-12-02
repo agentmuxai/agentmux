@@ -1189,3 +1189,59 @@ describe("loadOlder", () => {
         });
     });
 });
+
+describe("a remote pane (SPEC_REMOTE_PANES phase 2)", () => {
+    /** A remote pane's source: its first screen, then the pages above it. */
+    const remote = (first: { gen: string; from_line: number; lines: string[] }, pages: unknown[] = []) => ({
+        stream: "r:c1:korp",
+        open: vi.fn(async () => first),
+        older: vi.fn(async () => pages.shift() ?? null),
+    });
+
+    it("opens on its feed's newest lines and reads nothing of this block", async () => {
+        const source = remote({ gen: "g7", from_line: 300, lines: [user("a"), user("b")] });
+        const m = mount({ remote: source, definitionId: "remote:c1:korp" });
+        await flush();
+        expect(source.open).toHaveBeenCalledOnce();
+        expect(RpcApi.BlockfileLineCountCommand).not.toHaveBeenCalled();
+        expect(RpcApi.BlockfileReadRangeCommand).not.toHaveBeenCalled();
+        expect(RpcApi.AgentSessionReadCommand).not.toHaveBeenCalled();
+        expect(hub.openTail).not.toHaveBeenCalled();
+        expect(m.docEvents[0]).toMatchObject({ type: "HistoryLoaded" });
+        expect(m.settled).toEqual([{ stream: "r:c1:korp", gen: "g7", next: 302 }]);
+        expect(m.hook.historyOffset()).toBe(300);
+        expect(m.paneEvents.at(-1)).toMatchObject({ type: "InitReady" });
+        expect(m.onHistoryReady).toHaveBeenCalledOnce();
+        // Line numbers, but no source: a tool's result can't be read back from this block later.
+        const opts = hub.parse.mock.calls[0][4];
+        expect(opts).toMatchObject({ idFirstLine: 300, idGen: "g7" });
+        expect(opts).not.toHaveProperty("source");
+    });
+
+    it("settles with nothing to say when the feed never connected, and fails open when it can't be opened", async () => {
+        const quiet = mount({ remote: remote({ gen: "", from_line: 0, lines: [] }) });
+        await flush();
+        expect(quiet.settled).toEqual([null]);
+        quiet.unmount();
+
+        const refused = remote({ gen: "", from_line: 0, lines: [] });
+        refused.open.mockRejectedValueOnce(new Error("That computer isn't paired here."));
+        const m = mount({ remote: refused });
+        await flush();
+        expect(m.settled).toEqual([null]);
+        expect(m.paneEvents.at(-1)).toMatchObject({ type: "InitFailed", reason: "That computer isn't paired here." });
+    });
+
+    it("scrolls up through its feed's older pages, and stops when there are none", async () => {
+        const source = remote({ gen: "g7", from_line: 300, lines: [user("a")] }, [{ gen: "g7", from_line: 100, lines: [user("o")] }]);
+        const m = mount({ remote: source });
+        await flush();
+        await m.hook.loadOlder();
+        expect(source.older).toHaveBeenLastCalledWith(300, 2000);
+        expect(m.hook.historyOffset()).toBe(100);
+        expect(m.docEvents.at(-1)).toMatchObject({ type: "HistoryLoaded" });
+        expect(RpcApi.BlockfileReadRangeCommand).not.toHaveBeenCalled();
+        await m.hook.loadOlder();
+        expect(m.hook.historyOffset()).toBe(0);
+    });
+});

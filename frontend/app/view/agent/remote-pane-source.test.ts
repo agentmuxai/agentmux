@@ -1,0 +1,197 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RemotePaneChange } from "@/types/rpc/RemotePaneChange";
+import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
+import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
+import { FIRST_SNAPSHOT_WAIT_MS, createRemotePaneSource, remotePaneEvent, type RemotePaneRpc } from "./remote-pane-source";
+import { TranscriptCursor, type TranscriptFileEvent } from "./transcript-cursor";
+
+const TARGET = { computer: "c1", agent: "korp" };
+
+/** srv as the pane sees it: a ring of the host's lines from `from` on, of generation `gen`. */
+function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connection?: string } = {}) {
+    const ring = { gen: opts.gen ?? "g1", from: opts.from ?? 0, lines: [...(opts.lines ?? [])] };
+    const onHost: string[] = []; // the host's lines before the ring's first, read back by `older`
+    let hear: ((c: RemotePaneChange) => void) | null = null;
+    const calls: string[] = [];
+    const held = (offset: number, limit: number): RemotePaneLines => {
+        const start = Math.max(offset, ring.from);
+        const lines = ring.lines.slice(start - ring.from, start - ring.from + limit);
+        return { gen: ring.gen, from_line: start, lines, next_line: ring.from + ring.lines.length, held_from: ring.from };
+    };
+    const rpc: RemotePaneRpc = {
+        open: async (blockId) => {
+            calls.push(`open ${blockId}`);
+            const next = ring.from + ring.lines.length;
+            return {
+                event: remotePaneEvent(TARGET),
+                lines: held(Math.max(0, next - 2000), 2000),
+                provider: "claude",
+                identity: null,
+                status: null,
+                pending: null,
+                connection: { state: opts.connection ?? "live" },
+            } satisfies RemotePaneOpenResult;
+        },
+        range: async (_t, offset, limit) => {
+            calls.push(`range ${offset}+${limit}`);
+            return held(offset, limit);
+        },
+        older: async () => {
+            calls.push("older");
+            const page = onHost.splice(Math.max(0, onHost.length - 2), 2);
+            ring.lines.unshift(...page);
+            ring.from -= page.length;
+            return held(ring.from, 0);
+        },
+        close: async (blockId) => {
+            calls.push(`close ${blockId}`);
+        },
+        onChange: (t, fn) => {
+            expect(remotePaneEvent(t)).toBe("remotepane:c1:korp");
+            hear = fn;
+            return () => {
+                hear = null;
+            };
+        },
+    };
+    return {
+        rpc,
+        ring,
+        onHost,
+        calls,
+        tell: (c: RemotePaneChange) => hear?.(c),
+        listening: () => hear !== null,
+        append(...lines: string[]) {
+            const line = ring.from + ring.lines.length;
+            ring.lines.push(...lines);
+            hear?.({ kind: "append", line, count: lines.length });
+        },
+    };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const decode = (ev: TranscriptFileEvent) => (ev.data64 ? new TextDecoder().decode(Uint8Array.from(atob(ev.data64), (c) => c.charCodeAt(0))) : "");
+
+afterEach(() => vi.useRealTimers());
+
+describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
+    it("opens on the newest lines held, by their line numbers on the host", async () => {
+        const srv = fakeSrv({ from: 40, lines: ["a", "b", "c"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(source.stream).toBe("r:c1:korp");
+        expect(await source.open()).toEqual({ gen: "g1", from_line: 40, lines: ["a", "b", "c"] });
+        expect(await source.open()).toEqual({ gen: "g1", from_line: 40, lines: ["a", "b", "c"] });
+        expect(srv.calls.filter((c) => c.startsWith("open"))).toEqual(["open block-1"]);
+    });
+
+    it("waits for a connecting feed's first snapshot, and opens empty when none comes", async () => {
+        const srv = fakeSrv({ gen: "", connection: "connecting" });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const opening = source.open();
+        await flush();
+        srv.ring.gen = "g2";
+        srv.ring.from = 5;
+        srv.ring.lines.push("x", "y");
+        srv.tell({ kind: "snapshot", from_line: 5, next_line: 7 });
+        expect(await opening).toEqual({ gen: "g2", from_line: 5, lines: ["x", "y"] });
+
+        vi.useFakeTimers();
+        const never = createRemotePaneSource("block-2", TARGET, fakeSrv({ gen: "", connection: "connecting" }).rpc).open();
+        await vi.advanceTimersByTimeAsync(FIRST_SNAPSHOT_WAIT_MS);
+        expect(await never).toEqual({ gen: "", from_line: 0, lines: [] });
+    });
+
+    it("turns the feed's appends into positioned events, in order", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const events: TranscriptFileEvent[] = [];
+        const sub = source.subject.subscribe((ev) => events.push(ev));
+        srv.append("b", "c");
+        srv.append("d");
+        await flush();
+        expect(events.map((e) => [e.fileop, e.pos, decode(e)])).toEqual([
+            ["append", [{ stream: "r:c1:korp", gen: "g1", line: 1, lines: 3 }], "b\nc\n"],
+            ["append", [{ stream: "r:c1:korp", gen: "g1", line: 3, lines: 4 }], "d\n"],
+        ]);
+        sub.unsubscribe();
+        srv.append("e");
+        await flush();
+        expect(events).toHaveLength(2);
+    });
+
+    it("starts over when a snapshot is of another transcript, and follows on when it is the same one", async () => {
+        const srv = fakeSrv({ lines: ["a", "b"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const events: TranscriptFileEvent[] = [];
+        source.subject.subscribe((ev) => events.push(ev));
+        srv.append("c");
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 3 });
+        await flush();
+        expect(events.map((e) => e.fileop)).toEqual(["append", "append"]);
+        srv.ring.gen = "g9";
+        srv.ring.lines.splice(0, 3, "new");
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 1 });
+        await flush();
+        expect(events.slice(2).map((e) => [e.fileop, e.pos?.[0]?.gen, decode(e)])).toEqual([
+            ["truncate", undefined, ""],
+            ["append", "g9", "new\n"],
+        ]);
+    });
+
+    it("reads a gap only from what srv holds", async () => {
+        const srv = fakeSrv({ from: 10, lines: ["k", "l", "m"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(await source.readRange(11, 2, "g1")).toEqual({ lines: ["l", "m"], stream: "r:c1:korp", gen: "g1", genMismatch: false });
+        expect((await source.readRange(4, 3, "g1")).genMismatch).toBe(true);
+        expect((await source.readRange(11, 2, "g0")).genMismatch).toBe(true);
+    });
+
+    it("reads older pages from what is held, then from the host, and stops at the start", async () => {
+        const srv = fakeSrv({ from: 4, lines: ["e", "f", "g", "h"] });
+        srv.onHost.push("a", "b", "c", "d");
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        expect(await source.older(6, 2000)).toEqual({ gen: "g1", from_line: 4, lines: ["e", "f"] });
+        expect(srv.calls).not.toContain("older");
+        expect(await source.older(4, 2000)).toEqual({ gen: "g1", from_line: 2, lines: ["c", "d"] });
+        expect(await source.older(2, 1)).toEqual({ gen: "g1", from_line: 1, lines: ["b"] });
+        expect(await source.older(0, 2000)).toBeNull();
+    });
+
+    it("feeds the transcript cursor, which places live lines after the history the pane opened on", async () => {
+        const srv = fakeSrv({ from: 0, lines: ["h0", "h1"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        const delivered: string[] = [];
+        const cursor = new TranscriptCursor({
+            deliver: (text) => delivered.push(text),
+            echo: () => {},
+            isOwnEcho: () => false,
+            reset: () => delivered.push("<reset>"),
+            readRange: source.readRange,
+            log: () => {},
+        });
+        source.subject.subscribe((ev) => cursor.push(ev));
+        const page = await source.open();
+        srv.append("l2");
+        cursor.settle({ stream: source.stream, gen: page.gen, next: page.from_line + page.lines.length });
+        // A snapshot after a reconnect repeats what the pane has: only the new line is placed.
+        srv.ring.lines.push("l3");
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 4 });
+        await flush();
+        await flush();
+        expect(delivered.join("")).toBe("l2\nl3\n");
+    });
+
+    it("lets the feed go when the pane closes", async () => {
+        const srv = fakeSrv();
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(srv.listening()).toBe(true);
+        source.dispose();
+        source.dispose();
+        expect(srv.listening()).toBe(false);
+        expect(srv.calls.filter((c) => c.startsWith("close"))).toEqual(["close block-1"]);
+    });
+});

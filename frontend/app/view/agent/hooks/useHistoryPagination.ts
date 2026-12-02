@@ -47,6 +47,7 @@ import { logAgentOpenRest, markAgentOpen } from "../open-trace";
 import { hiddenFill } from "./hidden-fill";
 import { linesBytes, planFill, runHistoryFill } from "./history-fill";
 import { HUGE_TRANSCRIPT_BYTES, OPEN_TAIL_BYTES, readOpenTail, startsAtTurn, type OpenTailResult } from "./open-tail";
+import type { RemotePage, RemotePaneSource } from "../remote-pane-source";
 
 export interface UseHistoryPaginationOptions {
     blockId: string;
@@ -133,6 +134,8 @@ export interface UseHistoryPaginationOptions {
     fillPaused?: () => boolean;
     /** The pane's tab is hidden now: its fill pages run one at a time with the other hidden panes' (hidden-fill.ts). */
     fillHidden?: () => boolean;
+    /** A remote pane's transcript (remote-pane-source.ts): its history is read from there, not from this block. */
+    remote?: RemotePaneSource;
 }
 
 export interface UseHistoryPagination {
@@ -334,6 +337,7 @@ async function fetchOlderPage(
 ): Promise<{ lines: number; bytes: number; nodes: number; trimmed: boolean } | null> {
     const currentOffset = s.historyOffset();
     if (currentOffset === 0) return null; // already at the beginning
+    if (opts.remote) return fetchOlderRemotePage(opts, s, opts.remote, maxLines);
     const newOffset = Math.max(0, currentOffset - maxLines);
     const readLines = (offset: number, limit: number, tailBytes?: number) =>
         RpcApi.BlockfileReadRangeCommand(TabRpcClient, {
@@ -446,7 +450,53 @@ function startInitialLoad(opts: UseHistoryPaginationOptions, s: HistoryState): v
     // replaceChild quick-win).
     opts.model.dispatchPane({ type: "InitStart" });
     markAgentOpen(opts.blockId, "history_start");
-    void openHistory(opts, s);
+    void (opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s));
+}
+
+/**
+ * A remote pane's parse options: the line numbers, and no stream, so no source. A tool's result is not unloaded to be
+ * read back later: this block has no file to read it from.
+ */
+const remoteParseOpts = (opts: UseHistoryPaginationOptions, page: RemotePage) => parseOptsAt(opts, { gen: page.gen }, page.from_line);
+
+/** A remote pane opens on the newest lines this computer holds of the other computer's agent. */
+async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistoryState, remote: RemotePaneSource): Promise<void> {
+    try {
+        const page = await remote.open();
+        if (!s.mounted) return;
+        markAgentOpen(opts.blockId, "history_read", { history_lines: page.lines.length });
+        const parsed = parseHistoryLines(page.lines, opts.outputFormat(), opts.agentName?.(), undefined, remoteParseOpts(opts, page));
+        if (parsed.nodes.length > 0) batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: parsed.nodes }));
+        const next = page.from_line + page.lines.length;
+        // Live lines follow on from the last one shown. A feed that never connected says nothing: they join at the first.
+        opts.transcriptSettle?.settle(page.gen ? { stream: remote.stream, gen: page.gen, next } : null);
+        seedContextFromHistory(opts.model, parsed);
+        s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
+        s.setHistoryOffset(page.from_line);
+        s.setHistoryTotal(next);
+        opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
+        opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
+        opts.onHistoryReady?.();
+    } catch (err: any) {
+        if (s.mounted) failHistoryLoad(opts, err?.message ?? String(err));
+    }
+}
+
+/** A remote pane's page above what it shows. None: it shows the start, as far as it can be read. */
+async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: HistoryState, remote: RemotePaneSource, maxLines: number) {
+    const page = await remote.older(s.historyOffset(), maxLines);
+    if (!page || page.lines.length === 0) {
+        s.setHistoryOffset(0);
+        return null;
+    }
+    const parsed = parseHistoryLines(page.lines, opts.outputFormat(), opts.agentName?.(), undefined, remoteParseOpts(opts, page));
+    if (parsed.nodes.length > 0) batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: parsed.nodes }));
+    if (!s.contextSeeded && (parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0)) {
+        s.contextSeeded = true;
+        seedContextFromHistory(opts.model, parsed);
+    }
+    s.setHistoryOffset(page.from_line);
+    return { lines: page.lines.length, bytes: linesBytes(page.lines), nodes: parsed.nodes.length, trimmed: false };
 }
 
 async function openHistory(opts: UseHistoryPaginationOptions, s: HistoryState): Promise<void> {

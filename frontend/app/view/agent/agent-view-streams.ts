@@ -97,6 +97,7 @@ export function useTurnStreams(p: { found: PaneFoundation; model: AgentViewModel
     const backgroundTasksAtom = useAgentStream({
         blockId: model.blockId,
         transcriptSettle: p.feed.transcriptSettle,
+        remote: p.feed.remote, // a remote pane's live lines come from its feed
         model: paneModel,
         outputFormat: outputFormat(),
         documentNodes: paneModel.document,
