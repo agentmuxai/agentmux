@@ -217,12 +217,12 @@ export interface ModalProps {
      *  first frame must not wait for its building (the command palette). Window scope only: it is built into the window's
      *  body when the component is created. */
     keepMounted?: boolean;
-    /** Whether opening it locks the page behind it: the region's scroll, and `inert` on what is in it (default). With
-     *  `false` the page is left as it was, and a press outside the panel still lands on the backdrop and closes it. Setting
-     *  `inert` makes the browser work out the style of everything it covers again, on the open and on the close, which on a
-     *  window of tens of thousands of elements is hundreds of milliseconds: for a surface that must show at once (the
-     *  command palette), which keeps its keys and its focus in the panel by other means (the keys are the window's off
-     *  while it is open, the backdrop takes the pointer, the sentinels hold the Tab key). */
+    /** Whether opening it locks the region behind it: its scroll, and `inert` on what is in it. Default: a pane modal locks
+     *  its pane, a tab or window modal locks nothing. `inert` makes the browser work out the style of everything it covers
+     *  again, on the open and on the close, which on a tab or window of tens of thousands of elements is hundreds of
+     *  milliseconds. Without it a press outside the panel still lands on the backdrop (which closes the modal), Tab is held
+     *  by the sentinels, the caret by modal-caret-guard.ts, and the panes' own focus code and the composer's stand back
+     *  while a modal covers them (focusManager, `modalCovers`). */
     lockPage?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
@@ -382,7 +382,7 @@ export const Modal: Component<ModalProps> = (props) => {
 
         const resolved = resolveScope();
         mountNode = resolved.mount;
-        lockRegion = props.lockPage === false ? null : resolved.region;
+        lockRegion = (props.lockPage ?? resolved.scope === "pane") ? resolved.region : null;
         setPortalMount(mountNode);
         if (props.keepMounted) bringToFront(rootRef, mountNode);
         setResolvedScope(resolved.scope);
