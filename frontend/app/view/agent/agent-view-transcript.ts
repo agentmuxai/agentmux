@@ -26,6 +26,8 @@ import { injectGapRows, injectHistoryLink } from "./inject-history-link";
 import { buildResumePreflightNode, injectResumePreflight } from "./inject-resume-preflight";
 import { useWindowHidden } from "./render-dormant";
 import { createTranscriptSettleLatch } from "./transcript-cursor";
+import { remoteTargetOf } from "@/app/store/remote-pane-guard";
+import { createRemotePaneSource } from "./remote-pane-source";
 import { withoutPanelJekts } from "./messages/messages-state";
 import { deriveDisplayNodes, isForcedRow } from "./virtualization/verbosity";
 
@@ -48,9 +50,14 @@ export function useHistoryAndFeed(found: PaneFoundation, model: AgentViewModel, 
     // Where the history load ended, handed to the live stream so it places
     // its records after that history (Phase 5a-4, transcript-cursor.ts).
     const transcriptSettle = createTranscriptSettleLatch();
+    // A pane over another computer's agent reads its transcript from that computer's feed (remote-pane-source.ts).
+    const remoteTarget = remoteTargetOf(block()?.meta);
+    const remote = remoteTarget ? createRemotePaneSource(model.blockId, remoteTarget) : undefined;
+    if (remote) onCleanup(() => remote.dispose());
     const history = useHistoryPagination({
         blockId: model.blockId,
         transcriptSettle,
+        remote,
         model: paneModel,
         outputFormat,
         agentName, // jekt direction on replay: FROM == this agent is an outgoing bubble
@@ -104,6 +111,7 @@ export function useHistoryAndFeed(found: PaneFoundation, model: AgentViewModel, 
         reveal,
         readiness,
         transcriptSettle,
+        remote,
         history,
         resumePreflight,
         liveFeed,
