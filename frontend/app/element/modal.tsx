@@ -85,6 +85,7 @@ import { nudgeDismissControl } from "./modal-dismiss-nudge";
 import { fadeOutBackdrop } from "./modal-exit-fade";
 import { createBackdropDismiss, createModalCaret, type ModalCaret } from "./modal-caret";
 import { firstFocusable, lastFocusable } from "./modal-focus-trap";
+import { holdCaret } from "./modal-caret-guard";
 import { ModalTitleIdContext } from "./modal-parts";
 import { acquireRegionLock, releaseRegionLock } from "./modal-region-lock";
 import { push, remove, isReachable, type StackEntry } from "./modal-stack";
@@ -320,11 +321,11 @@ export const Modal: Component<ModalProps> = (props) => {
         () => props.initialFocus
     );
 
-    // Cached on open so close targets exactly what open acquired, even
-    // if focus / context moved meanwhile.
+    // Cached on open so close targets what open acquired, even if focus or context moved.
     let lockRegion: HTMLElement | null = null;
     let mountNode: HTMLElement | null = null;
     let stackEntry: StackEntry | null = null;
+    let releaseCaretGuard: (() => null) | null = null; // while open with the page live (modal-caret-guard.ts)
 
     const [mounted, setMounted] = createSignal(false);
     // The node the Portal mounts into. Set by `openModal` once the scope
@@ -334,9 +335,8 @@ export const Modal: Component<ModalProps> = (props) => {
     // falls back to window (no provider). Drives `data-scope` so the CSS
     // positioning matches where the modal actually mounted.
     const [resolvedScope, setResolvedScope] = createSignal<ModalScope>("window");
-    // The scope asked for, when it fell back to window for want of a provider.
-    // Marked on the root (`data-scope-fallback`) so a pane modal that locks the
-    // whole window is easy to find in the DOM, and reported loudly in dev.
+    // The scope asked for, when it fell back to window for want of a provider: marked on the root
+    // (`data-scope-fallback`) so a pane modal that locks the whole window is easy to find, and reported in dev.
     const [fellBackFrom, setFellBackFrom] = createSignal<ModalScope | null>(null);
 
     // The scope this modal renders into: the Portal mount node and the lock region (inerted; the backdrop is sized to
@@ -398,6 +398,7 @@ export const Modal: Component<ModalProps> = (props) => {
         // to the reachable topmost.
         stackEntry = { id, scope: resolved.scope, lockEl: resolved.region, close: props.onClose };
         push(stackEntry);
+        releaseCaretGuard = lockRegion ? null : holdCaret({ root: () => rootRef, panel: () => panelRef, entry: () => stackEntry });
 
         setMounted(true);
         caret.opened(resolved.scope, resolved.region);
@@ -406,9 +407,9 @@ export const Modal: Component<ModalProps> = (props) => {
     const closeModal = (): void => {
         fadeOutBackdrop(rootRef, mountNode); remove(id); // the dim fades, not one frame: modal-exit-fade.ts
         stackEntry = null;
+        releaseCaretGuard = releaseCaretGuard?.() ?? null;
 
-        // Release the per-region lock. If this was the last modal in
-        // its region, the cleanup also restores scroll and clears inert.
+        // Release the region's lock; the last modal in it also restores scroll and clears inert.
         const region = lockRegion;
         lockRegion = null;
         mountNode = null;
