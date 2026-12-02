@@ -1,5 +1,115 @@
 # AgentMux Version History
 
+## 0.60.51 — 2026-12-02
+
+- Tower has a Tokens tab: the tokens the tasks of a board used, as a median per merged task, by kind and by stage, for 7 days, 30 days or all
+- Remote panes Audit: a device's sent message is matched to its stored line by agent pane, device and message id, and a message whose line was stored nowhere is recorded as not stored
+- Unpinning a pane puts it back on the edge it was pinned to, as a column down the left or right or a band across the top or bottom
+- A memory pass's prompt is assembled from trusted text only, within an input cap, with every block fenced by a marker no file can imitate (#48767 step 2b)
+- One place says which gestures are in progress in a window; the hidden-pane catch-up asks it once per splitter drag
+- The drop ghost has one source: the static half-pane fallback and its chip helpers are removed
+- Browser scroll turns the wheel over a pane's page by pixels, or brings an element of the last snapshot into view, and says where the page is
+- Internal: 22 MCP tool calls ask the server through one client, and one function reads a text argument
+- A tab strip's step measure, edge fades and reveal share one frame and run in a fixed order
+- Internal: a declared route is for every agent unless the audience exceptions name it; the per-route Everyone entries are removed
+- A landed window tab is marked for as long as its bounce lasts at the Animations setting, as a pane tab is
+- Remote panes audit: a message a paired device sends is stored with its sender and gets its Audit row (the person's mark and held notes no longer hide it)
+- The Linux package repository waits five minutes after its index invalidation before removing older versions
+- A window-tab drag reads each tab's rect once until the strip's layout changes, not on every pointer move
+- A person can move an agent to another computer, bring it back and ask where a move stands: a request with no agent token that names the agent acts through its leader
+- At a pane border drag's release only the resized panes hold their body; the others no longer take a hold and drop it
+- A memory pass runs from a queued dream to a proposal waiting for review, with the model call supplied by the caller (#48767 step 2c)
+- A person's own window can move an agent to another computer, bring it back and ask where a move stands
+- A memory pass cannot propose a change to a file the input cap left out of its prompt (#48978)
+- Remote panes: this computer can pair with another one as a computer, with a signing key of its own kept in the keychain, and read and send to its agents over the pinned, signed connection (phase 2 groundwork, no visible change yet)
+- My Agents rows can move an agent to another computer and bring it back from a panel
+- Remote panes: the viewing computer keeps one feed per remote agent, with its lines in a capped in-memory ring, reconnecting by itself and ending when the host refuses (phase 2, no visible change yet)
+- A window tab dropped in its strip lands at the gap shown; on a new install it landed one place after
+- Which queued memory pass runs next, and why one waits, is decided in one tested place (#48767 step 2d)
+- UI screenshot reads a canvas of a browser page by its snapshot ref at the size it was drawn at, with a scale for full_page, region and canvas
+- Remote panes: the window can list, pair with and forget computers it watches, open a remote agent in a pane, read its lines and older history, and is told each change (phase 2 groundwork, no visible change yet)
+- A move offer names the agent's harness; the destination refuses one it cannot run and says when its CLI is installed at first start
+- Dreams: the plan for applying and reverting a memory pass, and the record of what a merge removes (no behaviour change yet)
+- The agent pane's right-click menu can move the agent to another computer
+- A moved agent whose model route needs a Vault key this computer lacks asks the person for it in the Vault
+- fix(history): a cited block's fragments are dropped only when its complete block carries the same citations
+- A message whose sender check failed is labelled TRUST=unverified on the LAN, channel and WAN tiers, not as an unchecked sender
+- Dreams: applying, rejecting and reverting a personal-memory dream, as versioned writes labelled dream (not reachable yet)
+- fix(lan): the firewall check counts the viewer port a paired phone or computer connects to
+- feat(lan): agentmux.exe --configure-lan-firewall adds the two LAN port rules on Windows with one administrator prompt, and the installer offers it
+- Bump the dev dependency cross-spawn to 7.1.2 (command injection advisory on Windows batch files)
+- A moved agent whose model route needs a missing Vault key shows Needs a key and takes the route once the key is added
+- The memory routes' own errors say what kind they are where they are made; no message or status in use changes
+- feat(headless): a headless server joins the LAN and the cloud relay as the desktop app does, on the same settings and checks
+- A cached name handover is checked again when it is used: the pin must still be the key it was about, and its source must still be trusted
+- The Global Memory routes' own errors say what kind they are where they are made; no message or status in use changes
+- Browser click and drag on a canvas ref, at a point of the canvas, always asks the person first in a card that shows the canvas with the point marked
+- The move preflight measures the free disk of the folder the staging directory really resolves to, through links
+- The owner of a self-scoped call and the bundle reads say what kind their errors are, and an error passed up keeps its kind; no message or status changes
+- The identity account calls and the limit check say what kind their errors are; no message or status in use changes
+- The skill route and the sign-in notice say what kind their errors are; no message or status in use changes
+- The Swarm and Atlas fleet toolbar can move the selected agents to another computer, one after another, each asked of the person there
+- Bump ws to 8.23.1 (a published memory exhaustion advisory, fixed in 8.23.0)
+- The two shell tools' ten calls to srv go through the one client; what is sent and every failure's words are the same
+- Dreams: the Memory pane applies or rejects a ready dream and reverts an applied one (#48767)
+- The UI tool's screenshot, record, click and query calls go through the one client; what is sent and every failure's words are the same
+- A multi-move run in the Swarm and Atlas keeps its progress and results when the selection is cleared
+- agentmux status and setup say plainly whether this computer is on the local network and the relay and whether it is listed among your devices; an isolated headless home stays out of the devices list
+- A moved agent that takes its model route once its key is added has its running panes restarted onto the route at the end of their turn
+- On macOS and Linux the app says plainly when AgentMux is already running without a window and how to open it, instead of ending on an interrupted splash
+- Dreams: one decision at a time per dream, and a failed re-read after a decision is shown (#48767)
+- The Vault request for a moved agent's missing route key names the agent by its uid, so its My Agents row and the Vault pane find it
+- The last tab in a narrow tab strip scrolls to its start, not its end, when it and what follows are wider than the strip
+- Dreams: the model call of a pass, on the dreamed agent's own account with Dreams' own prompt (#48767)
+- The settling of a moved agent's waiting route is tested for which agents have their panes restarted: only one that took its route
+- Files find: in a narrow Name column a found row's folder stays inside the cell, so its ellipsis shows (#48658)
+- The LAN firewall helper replaces a rule of its name narrowed to an address, adapter or service, and never reports success when a firewall rule could not be read
+- The buttons of a panel's actions row wrap onto a second line in a narrow pane or at a high zoom, so Close is no longer cut off
+- Dreams: a queued dream of an agent's memory runs one pass on the agent's own account when the person turns Dreams on (#48767)
+- agentmux status and setup say the devices list needs a connected AgentMux account
+- Nine of the pane tool's calls to srv go through the one client; what is sent and every failure's words are the same
+- A move tells the other computers by the install when one runs two installs of one channel, so both get the news that the name moved
+- agentmux setup asks whether to let other AgentMux computers on the local network find this one (--lan or --no-lan for scripts) and writes the setting in place
+- Nine of the browser tool's calls to srv go through the one client; what is sent and every failure's words are the same
+- srv logs its own memory every five minutes (the line 'srv memory'): what the system has given it, what it has allocated and not freed, and the size of the structures that grow with use; 'muxspect memory' gives the same reading on demand
+- agentmux setup keeps secrets in files on a first run on Linux unless the keychain is chosen, and agentmux open no longer blocks its thread while it waits for the browser
+- The browser session file tests make their temp folders private, so they pass on a machine whose profile lists an account Windows cannot name
+- Menus in the Editor tree, Files and Remotes act when the button is let go, so what a row opens keeps its focus (#48975)
+- A moved or handed-over agent's pane says where it went and offers the way back, in place of the conversation
+- A flaky history-store scrub test no longer asserts the log truncate on its first try
+- The last three plain calls of the MCP tools go through the one client; what is sent and every failure's words are the same
+- The history migration, the provider session sweep and the report-only pass run within a minute of their setting being turned on, not at the next hour
+- agentmux setup on Linux takes the keychain for a first run when a keyring really answers, and owner-only files with one line of why when none does
+- A split of a pane that is not in the showing tab (a pinned pane) no longer leaves a block behind
+- Floating a pinned pane no longer closes the tab it was unpinned into
+- Memory > Dreams has a switch that turns Dreams on and a Dream now button for one agent
+- An agent pane's header says which computer the agent runs on once another computer is on the network, and opens Move to computer
+- A pane torn into a window of its own is recognised as floating, so it can no longer be pinned
+- An unpinned pane comes back at the size it was pinned at, not one default share of the edge
+- Stopping an agent's leftover processes no longer takes an unrelated process for one of them: on Windows a process whose own parent has exited could look like a child of whichever process now has that parent's PID
+- A container agent is idle at its turn's result while a background command keeps its exec alive, so an upgrade no longer waits on it (#49026)
+- A move of an agent to another computer leaves audit rows on both computers: offered, accepted or refused, transferred, completed on the source; received, refused, registered, aborted on the destination
+- The account switch says what went wrong in an error type of its own; no message or status in use changes
+- The typing and long-frame log lines say where a slow frame's time went (script, rendering, or a long task that was not the page's script) and name a stall by the largest part
+- The command palette is built once after the window's first idle moment and kept hidden, so opening it only shows it
+- The typing probe names a slow frame a long task only when one of its tasks really ran 50 ms or more
+- Remote panes: a pane showing another computer's agent writes nothing for it, here or on its host: every call of the window that names such a pane is refused but its own feed and view state (phase 2, no visible change yet)
+- A window tab shown for the first time now shows its pane shells in the next frame and mounts the pane bodies after it, the focused pane first, instead of waiting for all of them (#48725)
+- Memory > Dreams reads the list again while a dream waits for its pass, so it reaches Ready for review in the pane, and the switch's note keeps its height (#49023)
+- srv's tool status cache drops entries older than an hour as new ones arrive, and a closed pane's entries go with it
+- MuxAPI memory calls answer a caller's mistake as one: a bad filename or two versions of different files is a 400, a missing file a 404, another agent's version a 403, and a write that cannot be verified yet a 409 (they were 500)
+- srv keeps a subagent's events in memory only while it runs; a finished one's history is read back from its transcript when it is opened
+- srv's event broker stores each kept event once, reserves no room up front and caps a scope's kept events by bytes
+- A new tab is shown with its panes' bodies as before, not held for turns, and the review's small fixes to the first-display turns (#49038)
+- MuxAPI Global Memory calls answer a caller's mistake as one: a missing name, a bad reach or a version of another entry is a 400, a system entry or the blank bundle a 403, an id that is not a Global Memory entry a 404 (they were 500)
+- On Windows, Settings > Paired devices and the host popover now say when Windows Firewall keeps other computers out, with a Set up button that asks Windows for permission once and says how it went (it is never asked again by itself)
+- The MuxAPI skill route and the sign-in notice answer a caller's mistake as one: a missing argument, an unknown action or a bad test record is a 400, a skill or skill file that is not there a 404 (they were 500)
+- Tabs the workspace forgets give their next panes first-display turns again
+- The account switch and the limit check answer a caller's mistake as one: an unknown agent or account is a 404, a request that does not say which is a 400, no quota or an account that cannot run a 409 (they were 500)
+- The page's log says what was written to the page just before a long task, and how many transcript rows are mounted
+- A transcript line index is not reused when a character split across two raw appends turns the open line blank
+- The Windows firewall helper no longer crashes at its end when a change needed administrator permission: it released its firewall objects after COM was shut down, so a remove (or first set-up) died with an access violation after changing the rules
+
 ## 0.60.50 — 2026-12-01
 
 - Screen mode: the virtual screen follows the pane's size, and the browser's window follows the screen
