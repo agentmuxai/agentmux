@@ -176,7 +176,9 @@ pub(crate) trait Terminal {
     fn say(&mut self, line: &str);
     /// One line the person types, or `None` at the time limit, at the end of input or on Ctrl-C.
     async fn ask(&mut self, prompt: &str, limit: Duration) -> Option<String>;
-    fn open_browser(&mut self, url: &str) -> bool;
+    /// Open the browser at `url`; `false` when none could be opened. It waits a moment to see whether the program stayed, so it
+    /// is async: it must not hold up the runtime's thread while the terminal's other work (the timer, Ctrl-C) waits.
+    async fn open_browser(&mut self, url: &str) -> bool;
 }
 
 pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print: bool, terminal: &mut T) -> i32 {
@@ -196,7 +198,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
         terminal.say("Open this line in your own browser within a minute (it works once):");
         terminal.say(&url);
         say_short_form(terminal, origin, &code);
-    } else if terminal.open_browser(&url) {
+    } else if terminal.open_browser(&url).await {
         terminal.say("Opened your browser. Its page shows a short phrase of words. If no window appears, run `agentmux open --print` and open the line it prints in your own browser.");
     } else {
         terminal.say("Could not open a browser. Open this line in your own browser within a minute (it works once):");
@@ -401,7 +403,7 @@ impl Terminal for Stdio {
         }
     }
 
-    fn open_browser(&mut self, url: &str) -> bool {
+    async fn open_browser(&mut self, url: &str) -> bool {
         use agentmux_common::win32::NoWindow;
         use std::process::{Command, Stdio};
         let mut cmd = if cfg!(target_os = "macos") {
@@ -429,7 +431,7 @@ impl Terminal for Stdio {
         for _ in 0..8 {
             match child.try_wait() {
                 Ok(Some(status)) => return status.success(),
-                Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+                Ok(None) => tokio::time::sleep(Duration::from_millis(250)).await,
                 Err(_) => return false,
             }
         }

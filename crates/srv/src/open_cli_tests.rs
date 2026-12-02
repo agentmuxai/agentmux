@@ -81,7 +81,7 @@ impl Terminal for Script<'_> {
         self.asked.push(prompt.to_string());
         self.answer.map(str::to_string)
     }
-    fn open_browser(&mut self, url: &str) -> bool {
+    async fn open_browser(&mut self, url: &str) -> bool {
         self.browser_gets(url);
         self.opened.push(url.to_string());
         true
