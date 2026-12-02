@@ -10,6 +10,7 @@
 //! function can call any other without an import.
 
 use super::*;
+use crate::server::api_error::ApiError;
 
 /// Raw `[{path, content}]` entry shape, shared by `bundle.import`'s `files`
 /// input and the Phase 3 `bundle.import.preview`/`.commit` handlers. Now one
@@ -145,7 +146,7 @@ fn register_bundle_list(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_BUNDLE_LIST, move |_req: Option<NoArgsReq>, _ctx| {
         let state = state.clone();
-        async move { bundle_list_impl(&state).await }
+        async move { bundle_list_impl(&state).await.map_err(|e| e.to_string()) }
     });
 }
 
@@ -164,7 +165,7 @@ fn register_bundle_get(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_BUNDLE_GET, move |req: BundleGetReq, _ctx| {
         let state = state.clone();
-        async move { bundle_get_impl(&state, &req.id, &req.name).await }
+        async move { bundle_get_impl(&state, &req.id, &req.name).await.map_err(|e| e.to_string()) }
     });
 }
 
@@ -290,7 +291,7 @@ fn register_bundle_self_get(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = state.clone();
         async move {
             check_s1(&state.mstore, &ctx, &req.agent_id)?;
-            bundle_self_get_impl(&state, &req.agent_id).await
+            bundle_self_get_impl(&state, &req.agent_id).await.map_err(|e| e.to_string())
         }
     });
 }
@@ -538,7 +539,7 @@ fn bounded_display(s: &str) -> String {
     crate::backend::bundle_import::truncate_display(s, crate::backend::bundle_import::MAX_DISPLAY_FIELD_CHARS)
 }
 
-pub(crate) async fn bundle_list_impl(state: &AppState) -> Result<BundleListResponse, String> {
+pub(crate) async fn bundle_list_impl(state: &AppState) -> Result<BundleListResponse, ApiError> {
     let memories = state.id_store.bundle_list().map_err(|e| format!("bundle.list: {e}"))?;
     let bundles: Vec<BundleListItem> = memories.into_iter().map(|m| BundleListItem {
         id: m.id, name: m.name, description: m.description,
@@ -556,16 +557,16 @@ pub(crate) async fn bundle_get_impl(
     state: &AppState,
     id: &str,
     name: &str,
-) -> Result<Bundle, String> {
+) -> Result<Bundle, ApiError> {
     let memory = if !id.is_empty() {
         state.id_store.bundle_get(id).map_err(|e| format!("bundle.get: {e}"))?
-            .ok_or_else(|| format!("bundle.get: not found id={id}"))?
+            .ok_or_else(|| ApiError::not_found(format!("bundle.get: not found id={id}")))?
     } else if !name.is_empty() {
         let all = state.id_store.bundle_list().map_err(|e| format!("bundle.get: {e}"))?;
         all.into_iter().filter(|m| m.name == name).max_by_key(|m| m.updated_at)
-            .ok_or_else(|| format!("bundle.get: not found name={name}"))?
+            .ok_or_else(|| ApiError::not_found(format!("bundle.get: not found name={name}")))?
     } else {
-        return Err("bundle.get: provide id or name".to_string());
+        return Err(ApiError::bad_request("bundle.get: provide id or name"));
     };
     Ok(memory)
 }
@@ -591,15 +592,14 @@ pub(crate) fn bundle_validate_impl(
 pub(crate) async fn bundle_self_get_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
-) -> Result<Bundle, String> {
+) -> Result<Bundle, ApiError> {
     let agent_id = match owner.into() {
         SelfOwner::Slug(slug) => slug,
         // Identity M4c-2c: an attributed caller's own row, and its registry
         // record only by that row's slug AND id — never a same-named
         // agent's.
         SelfOwner::Uid(uid) => {
-            let row = SelfOwner::caller_row(uid, &state.mstore)
-                .map_err(|e| format!("bundle.self.get: {e}"))?;
+            let row = SelfOwner::caller_row(uid, &state.mstore).map_err(|e| e.under("bundle.self.get"))?;
             // The launch's bundle (`AgentInstance.memory_id`), as on the slug
             // path — not `AgentDefinition.memory_id`, the default a launch
             // inherits (`db_agents.default_memory_id`).
@@ -641,18 +641,18 @@ pub(crate) async fn bundle_self_get_impl<'o>(
 fn bundle_self_get_by_memory_id(
     state: &AppState,
     memory_id: Option<String>,
-) -> Result<Bundle, String> {
+) -> Result<Bundle, ApiError> {
     let memory = if let Some(mid) = memory_id {
         state.id_store.bundle_get(&mid).map_err(|e| format!("bundle.self.get: {e}"))?
-            .ok_or_else(|| format!("bundle.self.get: memory_id {mid} not found"))?
+            .ok_or_else(|| ApiError::not_found(format!("bundle.self.get: memory_id {mid} not found")))?
     } else {
         // No bundle bound: return the blank singleton (two-step — list to find
         // the blank id, then fetch the full object).
         let all = state.id_store.bundle_list().map_err(|e| format!("bundle.self.get: {e}"))?;
         let blank_id = all.into_iter().find(|m| m.is_blank).map(|m| m.id)
-            .ok_or_else(|| "bundle.self.get: blank singleton not found".to_string())?;
+            .ok_or_else(|| ApiError::not_found("bundle.self.get: blank singleton not found"))?;
         state.id_store.bundle_get(&blank_id).map_err(|e| format!("bundle.self.get: {e}"))?
-            .ok_or_else(|| "bundle.self.get: blank singleton row missing".to_string())?
+            .ok_or_else(|| ApiError::internal("bundle.self.get: blank singleton row missing"))?
     };
     Ok(memory)
 }
@@ -722,50 +722,50 @@ impl<'a> SelfOwner<'a> {
     pub(crate) fn caller_row(
         uid: &str,
         mstore: &crate::backend::storage::store::Store,
-    ) -> Result<crate::backend::storage::AgentDefinition, String> {
+    ) -> Result<crate::backend::storage::AgentDefinition, ApiError> {
         mstore
             .agent_def_get(uid)
             .map_err(|e| format!("store: {e}"))?
-            .ok_or_else(|| format!("calling agent {uid} not found"))
+            .ok_or_else(|| ApiError::not_found(format!("calling agent {uid} not found")))
     }
 
     /// The owner's live memory directory.
-    pub(super) fn dir(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, String> {
+    pub(super) fn dir(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, ApiError> {
         match self {
             Self::Uid(uid) => {
-                let agent = Self::caller_row(uid, mstore).map_err(|e| format!("memory: {e}"))?;
+                let agent = Self::caller_row(uid, mstore).map_err(|e| e.under("memory"))?;
                 crate::server::native_memory_handlers::memory_dir_for_agent_by_id(mstore, &agent)
-                    .ok_or_else(|| format!("memory: memory directory for agent {uid} not found"))
+                    .ok_or_else(|| ApiError::not_found(format!("memory: memory directory for agent {uid} not found")))
             }
-            Self::Slug(slug) => crate::server::native_memory_handlers::memory_dir_for_agent(mstore, slug),
+            Self::Slug(slug) => Ok(crate::server::native_memory_handlers::memory_dir_for_agent(mstore, slug)?),
         }
     }
 
     /// The owner's memory directory for a write: never an unverified guess
     /// (SPEC_MEMORY_FOLLOWS_THE_AGENT_2026_09_24.md §2.1.2).
-    pub(super) fn dir_for_write(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, String> {
-        let id = self.owner_id(mstore).map_err(|e| format!("memory: {e}"))?;
+    pub(super) fn dir_for_write(self, mstore: &crate::backend::storage::store::Store) -> Result<std::path::PathBuf, ApiError> {
+        let id = self.owner_id(mstore).map_err(|e| e.under("memory"))?;
         match mstore.agent_def_get(&id).map_err(|e| format!("memory: store: {e}"))? {
-            Some(agent) => crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
-                .map_err(|e| format!("memory: {e}")),
+            Some(agent) => Ok(crate::server::native_memory_handlers::memory_dir_for_write_by_id(mstore, &agent)
+                .map_err(|e| format!("memory: {e}"))?),
             // No local row (a slug caller naming a registry-only agent): its
             // own spawn record still proves its directory.
             None => crate::server::native_memory_handlers::memory_dir_from_spawn(&id).ok_or_else(|| {
-                format!(
+                ApiError::internal(format!(
                     "memory: agent {} has no local row and no spawn on record, so its memory directory \
                      can't be verified for a write",
                     self.label()
-                )
+                ))
             }),
         }
     }
 
     /// The owner's definition id (`db_agents.id`) — what its memory versions,
     /// mirror rows and identity links are keyed by.
-    pub(super) fn owner_id(self, mstore: &crate::backend::storage::store::Store) -> Result<String, String> {
+    pub(super) fn owner_id(self, mstore: &crate::backend::storage::store::Store) -> Result<String, ApiError> {
         match self {
             Self::Uid(uid) => Self::caller_row(uid, mstore).map(|row| row.id),
-            Self::Slug(slug) => crate::server::native_memory_handlers::resolve_agent_uuid(mstore, slug),
+            Self::Slug(slug) => Ok(crate::server::native_memory_handlers::resolve_agent_uuid(mstore, slug)?),
         }
     }
 }
