@@ -23,6 +23,7 @@ import {
     renderInstances,
     renderLayout,
     splitSampleFlag,
+    renderMemory,
     renderMigrations,
     renderWork,
     splitChannelFlag,
@@ -106,6 +107,71 @@ describe("muxspect renderMigrations", () => {
     it("parses as a bare command", () => {
         expect(parseArgs(["migrations"])).toEqual({ cmd: "migrations", blockId: undefined, json: false, help: false });
         expect(parseArgs(["migrations", "--json"]).json).toBe(true);
+    });
+});
+
+describe("muxspect renderMemory", () => {
+    let logSpy;
+    beforeEach(() => {
+        logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+    afterEach(() => {
+        logSpy.mockRestore();
+    });
+
+    const printed = () => logSpy.mock.calls.map((c) => c.join(" ")).join("\n");
+    const MB = 1024 * 1024;
+
+    const report = (overrides = {}) => ({
+        uptime_secs: 7200,
+        process: { resident_bytes: 630 * MB, private_bytes: 800 * MB, threads: 187, handles: 3084 },
+        heap: {
+            live_bytes: 350 * MB,
+            live_blocks: 1200000,
+            allocated_total_bytes: 90000 * MB,
+            large_count: 412,
+            large_total_bytes: 5000 * MB,
+            largest_bytes: 96 * MB,
+        },
+        structures: [
+            { name: "subagent events", count: 204800, bytes: 180 * MB, groups: 100 },
+            { name: "kept events: bash:output", count: 51200, bytes: 90.5 * MB, groups: 51 },
+            { name: "decoded frame cache", count: 12, bytes: 24 * MB, groups: 0 },
+        ],
+        counted_bytes: 294.5 * MB,
+        census_ms: 41,
+        ...overrides,
+    });
+
+    it("shows the system's figures, the allocated bytes, and each structure with its count and size", () => {
+        renderMemory(report());
+        const out = printed();
+        expect(out).toContain("srv memory, 2h 0m after start");
+        expect(out).toContain("private:   800.0 MB");
+        expect(out).toContain("resident:  630.0 MB");
+        expect(out).toContain("threads:   187");
+        expect(out).toContain("handles:   3084");
+        expect(out).toContain("allocated and not freed: 350.0 MB in 1200000 allocations");
+        expect(out).toContain("allocations of 1 MB or more: 412, 5000.0 MB together, the largest 96.0 MB");
+        expect(out).toContain("counted structures: 294.5 MB (counting took 41 ms)");
+        expect(out).toContain("  180.0 MB  subagent events: 204800 in 100 lists");
+        expect(out).toContain("   90.5 MB  kept events: bash:output: 51200 in 51 lists");
+        // One list: no list count.
+        expect(out).toMatch(/24\.0 MB {2}decoded frame cache: 12$/m);
+    });
+
+    it("says what the platform or the build does not give", () => {
+        renderMemory(report({ process: { resident_bytes: 100 * MB, private_bytes: null, threads: null, handles: null }, heap: null, structures: [] }));
+        const out = printed();
+        expect(out).toContain("private:   unknown");
+        expect(out).toContain("threads:   unknown");
+        expect(out).toContain("handles:   unknown");
+        expect(out).toContain("allocated and not freed: not counted by this server");
+    });
+
+    it("parses as a bare command", () => {
+        expect(parseArgs(["memory"])).toEqual({ cmd: "memory", blockId: undefined, json: false, help: false });
+        expect(parseArgs(["memory", "--json"]).json).toBe(true);
     });
 });
 
@@ -604,7 +670,7 @@ describe("muxspect --channel (Phase 2a)", () => {
         expect(channelProblem("list", undefined, undefined)).toBeNull();
         expect(channelProblem("list", undefined, "")).toMatch(/needs a name/);
         expect(channelProblem("dock", "clear", "dev")).toMatch(/never takes --channel/);
-        for (const cmd of ["find", "conversations", "conversation", "work", "migrations", "instances"]) {
+        for (const cmd of ["find", "conversations", "conversation", "work", "migrations", "memory", "instances"]) {
             expect(channelProblem(cmd, undefined, "dev"), cmd).toMatch(/does not take --channel/);
         }
     });

@@ -97,6 +97,22 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
     }
 }
 
+/// The host name that [`resolve_peer`] takes to find `peer` among `all` and no other: `name/channel` (just `name` for a peer that does
+/// not advertise a channel), with `/install` added when another instance of the same name runs the same channel, which is all that
+/// tells two installs of one channel apart.
+pub(crate) fn host_for(peer: &LanInstance, all: &[LanInstance]) -> String {
+    let name = peer.hostname.trim();
+    if peer.channel.is_empty() {
+        return name.to_string();
+    }
+    let twin = all.iter().any(|q| (q.address != peer.address || q.port != peer.port) && q.hostname.trim().eq_ignore_ascii_case(name) && q.channel.eq_ignore_ascii_case(&peer.channel));
+    if twin && !peer.install.is_empty() {
+        format!("{name}/{}/{}", peer.channel, peer.install)
+    } else {
+        format!("{name}/{}", peer.channel)
+    }
+}
+
 fn fresh_nonce() -> String {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

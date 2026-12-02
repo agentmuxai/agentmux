@@ -15,12 +15,17 @@ use crate::server::routes::build_router;
 use crate::server::tests::{test_state, token_for, M4_ACTOR_COUNTERS};
 use crate::server::AppState;
 
-const AGENT: &str = "sk-alpha";
+pub(super) const AGENT: &str = "sk-alpha";
 
-async fn call(state: &AppState, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+pub(super) async fn call(state: &AppState, token: Option<&str>, body: Value) -> (StatusCode, Value) {
+    call_route(state, "/api/v1/agent/skill", token, body).await
+}
+
+/// A POST to a MuxAPI route, with the agent's token when given: the status and the JSON body.
+pub(super) async fn call_route(state: &AppState, uri: &str, token: Option<&str>, body: Value) -> (StatusCode, Value) {
     let mut req = Request::builder()
         .method(Method::POST)
-        .uri("/api/v1/agent/skill")
+        .uri(uri)
         .header("X-AuthKey", "test-secret-key")
         .header("Content-Type", "application/json");
     if let Some(t) = token {
@@ -36,7 +41,7 @@ fn error_of(v: &Value) -> &str {
     v["error"].as_str().unwrap_or("")
 }
 
-fn skill(id: &str, name: &str, is_global: bool) -> Skill {
+pub(super) fn skill(id: &str, name: &str, is_global: bool) -> Skill {
     Skill {
         id: id.to_string(),
         name: name.to_string(),
@@ -135,7 +140,7 @@ const APP_MANIFEST: &str = r#"{"schema":"computer-use-skill/v1","publisher":"acm
 "references":[{"path":"references/fader.png","label":"fader","shows":"cap","appVersion":"16.0","platform":"windows","theme":"dark","scale":100,"capturedBy":"AgentMux test machine","date":"2026-11-06","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}]}"#;
 
 /// A computer-use skill in the catalog: a reference file, an unapproved script, an approved script and a crop.
-fn install_app_skill(state: &AppState) -> String {
+pub(super) fn install_app_skill(state: &AppState) -> String {
     use crate::backend::storage::skill_app::SkillFileInput;
     let s = skill("sk-app", "acme-word", true);
     state.identity_store.skill_upsert_unique_global(&s).unwrap();

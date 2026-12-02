@@ -152,3 +152,49 @@ pub struct DreamGetResult {
     pub dream: DreamView,
     pub ops: Vec<DreamOpView>,
 }
+
+/// `agent:memory:dream_apply`, `agent:memory:dream_reject` and `agent:memory:dream_revert`: what the person decides
+/// about a dream in the Memory pane (SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9, build step 3).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamApplyData {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamRejectData {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamRevertData {
+    pub id: String,
+}
+
+/// How a decision ended. `stale` names the files that are not as the plan needs them (changed since the pass read
+/// them, or since the dream wrote them): when it is not empty nothing was changed and `state` is the dream's state as
+/// it was. Otherwise the dream is now in `state` after `steps` file writes or removals (0 for a reject).
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamDecisionResult {
+    pub state: String,
+    #[ts(type = "number")]
+    pub steps: u32,
+    pub stale: Vec<String>,
+}
+
+/// `agent:memory:dream_now`: queue a dream of one agent's personal memory, which the loop runs at its next round when
+/// Dreams are on and nothing holds it back. The answer is the new dream's id.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct CommandDreamNowData {
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct DreamNowResult {
+    pub id: String,
+}

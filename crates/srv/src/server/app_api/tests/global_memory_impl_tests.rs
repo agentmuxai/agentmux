@@ -63,12 +63,18 @@ async fn memory_write_for_a_registry_only_agent_without_a_spawn_is_refused() {
         .unwrap();
 
     let state = crate::server::tests::test_state();
-    let err = memory_write_impl(&state, "regonly", "MEMORY.md", "x", None).unwrap_err();
+    let (status, err) = super::memory_error_kind_tests::answer(memory_write_impl(&state, "regonly", "MEMORY.md", "x", None));
     match prev {
         Some(v) => std::env::set_var("AGENTMUX_SHARED_DIR", v),
         None => std::env::remove_var("AGENTMUX_SHARED_DIR"),
     }
-    assert!(err.contains("no local row and no spawn on record"), "{err}");
+    assert_eq!(
+        (status, err.as_str()),
+        (
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "memory.write: memory: agent regonly has no local row and no spawn on record, so its memory directory can't be verified for a write"
+        )
+    );
     assert!(!tmp.path().join("identities").join("stale-account").exists(), "nothing written under the stale account");
 }
 
@@ -94,7 +100,7 @@ async fn write_refuses_to_hijack_the_blank_singleton() {
     state.id_store.bundle_upsert(&ordinary_bundle("blank", false)).unwrap();
 
     let err = global_memory_write_impl(&state, "agent-1", "", Some("blank"), "evil", "evil content", None)
-        .unwrap_err();
+        .unwrap_err().to_string();
     assert!(err.contains("blank"), "error should mention the blank singleton: {err}");
 
     let unchanged = state.id_store.bundle_get("blank").unwrap().unwrap();
@@ -121,7 +127,7 @@ async fn write_refuses_to_hijack_an_existing_non_global_bundle() {
         "hijacked content",
         None,
     )
-    .unwrap_err();
+    .unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "unexpected error: {err}");
 
     let unchanged = state.id_store.bundle_get("someone-elses-preset").unwrap().unwrap();
@@ -151,7 +157,7 @@ async fn write_refuses_to_touch_a_system_entry() {
     sys.is_system = true;
     state.id_store.bundle_upsert_system(&sys).unwrap();
 
-    let err = global_memory_write_impl(&state, "agent-1", "", Some("sys-1"), "hijacked", "x", None).unwrap_err();
+    let err = global_memory_write_impl(&state, "agent-1", "", Some("sys-1"), "hijacked", "x", None).unwrap_err().to_string();
     assert!(err.contains("system"), "unexpected error: {err}");
 }
 
@@ -235,7 +241,7 @@ async fn read_refuses_a_system_entry() {
     sys.is_system = true;
     state.id_store.bundle_upsert_system(&sys).unwrap();
 
-    let err = global_memory_read_impl(&state, "sys-3").unwrap_err();
+    let err = global_memory_read_impl(&state, "sys-3").unwrap_err().to_string();
     assert!(err.contains("system"), "unexpected error: {err}");
 }
 
@@ -317,9 +323,9 @@ async fn a_bundle_that_was_never_global_memory_stays_unreachable() {
     state.id_store.bundle_upsert(&ordinary_bundle("private-preset", false)).unwrap();
 
     assert_eq!(global_memory_list_impl(&state).unwrap()["removed"], serde_json::json!([]));
-    let err = global_memory_history_impl(&state, "private-preset").unwrap_err();
+    let err = global_memory_history_impl(&state, "private-preset").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "{err}");
-    let err = global_memory_revert_impl(&state, "agent-1", "", "private-preset", "any").unwrap_err();
+    let err = global_memory_revert_impl(&state, "agent-1", "", "private-preset", "any").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "{err}");
     assert!(!state.id_store.bundle_get("private-preset").unwrap().unwrap().is_global);
 
@@ -356,7 +362,7 @@ async fn remove_refuses_to_hijack_the_blank_singleton() {
     let state = crate::server::tests::test_state();
     state.id_store.bundle_upsert(&ordinary_bundle("blank", false)).unwrap();
 
-    let err = global_memory_remove_impl(&state, "agent-1", "", "blank").unwrap_err();
+    let err = global_memory_remove_impl(&state, "agent-1", "", "blank").unwrap_err().to_string();
     assert!(err.contains("blank"), "error should mention the blank singleton: {err}");
 
     let unchanged = state.id_store.bundle_get("blank").unwrap().unwrap();
@@ -373,7 +379,7 @@ async fn remove_refuses_to_touch_a_non_global_bundle() {
     let state = crate::server::tests::test_state();
     state.id_store.bundle_upsert(&ordinary_bundle("someone-elses-preset", false)).unwrap();
 
-    let err = global_memory_remove_impl(&state, "agent-1", "", "someone-elses-preset").unwrap_err();
+    let err = global_memory_remove_impl(&state, "agent-1", "", "someone-elses-preset").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "unexpected error: {err}");
 
     let unchanged = state.id_store.bundle_get("someone-elses-preset").unwrap().unwrap();
@@ -433,7 +439,7 @@ async fn a_machine_entry_is_machine_before_it_is_saved_and_a_failed_reach_saves_
 
     // A reach that cannot be set saves nothing.
     let fail = |_: &str| Err::<(), String>("disk full".to_string());
-    let err = global_memory_write_inner(&state, "agent-1", "", None, "Never saved", "x", None, Some(&fail)).unwrap_err();
+    let err = global_memory_write_inner(&state, "agent-1", "", None, "Never saved", "x", None, Some(&fail)).unwrap_err().to_string();
     assert_eq!(err, "disk full");
     assert_eq!(state.id_store.bundle_list_global().unwrap().len(), 1, "only the first entry exists");
 }
@@ -448,7 +454,7 @@ async fn a_save_that_fails_leaves_the_entrys_reach_as_it_was() {
     assert_eq!(entry_reach(&state, &b_id), "fleet");
 
     // Names are unique, so renaming b to a's name fails at the save, after the reach was set.
-    let err = global_memory_write_with_reach_impl(&state, "agent-1", "", Some(&b_id), "Taken name", "b2", None, Some("machine")).unwrap_err();
+    let err = global_memory_write_with_reach_impl(&state, "agent-1", "", Some(&b_id), "Taken name", "b2", None, Some("machine")).unwrap_err().to_string();
     assert!(!err.is_empty());
     assert_eq!(entry_reach(&state, &b_id), "fleet", "the failed write did not leave a changed reach behind");
     assert_eq!(entry_reach(&state, &a_id), "fleet");
@@ -458,10 +464,10 @@ async fn a_save_that_fails_leaves_the_entrys_reach_as_it_was() {
 async fn a_bad_reach_writes_nothing() {
     let state = crate::server::tests::test_state();
     state.id_store.bundle_scope_ensure().unwrap();
-    let err = global_memory_write_with_reach_impl(&state, "agent-1", "", None, "Bad", "x", None, Some("everywhere")).unwrap_err();
+    let err = global_memory_write_with_reach_impl(&state, "agent-1", "", None, "Bad", "x", None, Some("everywhere")).unwrap_err().to_string();
     assert!(err.contains("reach must be"), "{err}");
     assert!(state.id_store.bundle_list_global().unwrap().is_empty(), "nothing was written");
-    assert!(global_memory_reach_impl(&state, "agent-1", "anything", "sideways").unwrap_err().contains("reach must be"));
+    assert!(global_memory_reach_impl(&state, "agent-1", "anything", "sideways").unwrap_err().to_string().contains("reach must be"));
 }
 
 #[tokio::test]
@@ -490,9 +496,9 @@ async fn reach_refuses_what_write_and_remove_refuse() {
     state.id_store.bundle_upsert(&ordinary_bundle("preset-9", false)).unwrap();
     state.id_store.bundle_scope_ensure().unwrap();
 
-    assert!(global_memory_reach_impl(&state, "agent-1", "sys-9", "fleet").unwrap_err().contains("system"));
-    assert!(global_memory_reach_impl(&state, "agent-1", "blank", "fleet").unwrap_err().contains("blank"));
-    assert!(global_memory_reach_impl(&state, "agent-1", "preset-9", "fleet").unwrap_err().contains("not a Global Memory entry"));
-    assert!(global_memory_reach_impl(&state, "agent-1", "missing", "fleet").unwrap_err().contains("not found"));
+    assert!(global_memory_reach_impl(&state, "agent-1", "sys-9", "fleet").unwrap_err().to_string().contains("system"));
+    assert!(global_memory_reach_impl(&state, "agent-1", "blank", "fleet").unwrap_err().to_string().contains("blank"));
+    assert!(global_memory_reach_impl(&state, "agent-1", "preset-9", "fleet").unwrap_err().to_string().contains("not a Global Memory entry"));
+    assert!(global_memory_reach_impl(&state, "agent-1", "missing", "fleet").unwrap_err().to_string().contains("not found"));
     assert_eq!(entry_reach(&state, "sys-9"), "machine", "an AgentMux entry never leaves the machine");
 }

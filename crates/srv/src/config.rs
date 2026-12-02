@@ -146,6 +146,10 @@ pub enum SrvCommand {
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
     },
+    /// Try the operating system's keychain the way the server would use it: store, read back and delete one test entry, waiting
+    /// a few seconds at most and showing no prompt. Prints one word (`works`, `absent`, `no-answer` or `failed`), then
+    /// optionally `: why`. Run by `agentmux setup` on Linux to choose between the keychain and owner-only files.
+    ProbeKeychain,
     /// Ask a headless srv that serves its own UI to shut down, as a termination signal does (`agentmux stop` on
     /// Windows, which has no such signal). Proves the key to the server the way `open` does. Run by the same user.
     Shutdown {

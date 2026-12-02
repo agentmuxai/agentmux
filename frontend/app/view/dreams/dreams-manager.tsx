@@ -2,16 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // DreamsManager: Memory → Dreams, the record of the passes that tidy what agents remember
-// (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). Read-only: it lists the dreams, newest
-// first, and opens one to show what it read and what it proposes per file. The record is the person's, so srv hands
-// it to the AgentMux window only.
-// reactive-coverage: one-shot nothing in srv changes the record until the runner exists (build step 2); the list is read each time the section is opened, and Load more continues it
+// (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9). It lists the dreams, newest first, and opens
+// one to show what it read and what it proposes per file; a ready dream is applied or rejected there, and an applied
+// one reverted. The record is the person's, so srv hands it to the AgentMux window only.
+// reactive-coverage: one-shot nothing in srv announces a change of the record yet (the runner is not built); the list is read each time the section is opened, Load more continues it, and a decision made here updates its own row
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { Button, EmptyState, Notice, PaneBody, PaneScroll, Pill, SectionHeader } from "@/app/element/ui";
 import { formatLocale, t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import type { DreamDecisionResult } from "@/types/rpc/DreamDecisionResult";
 import type { DreamGetResult } from "@/types/rpc/DreamGetResult";
 import type { DreamOpView } from "@/types/rpc/DreamOpView";
 import type { DreamView } from "@/types/rpc/DreamView";
@@ -20,6 +21,8 @@ import { diffLineClass, diffLines, lineDiff } from "@/app/view/memory-editor/lin
 import {
     appendPage,
     costOf,
+    decisionsFor,
+    type Decision,
     DREAMS_PAGE,
     filesTouched,
     find,
@@ -86,16 +89,73 @@ function OpView(props: { op: DreamOpView }): JSX.Element {
     );
 }
 
-function DreamDetail(props: { id: string }): JSX.Element {
+const DECISION_LABELS: Record<Decision, string> = {
+    apply: "memory.dreams.decision.apply",
+    reject: "memory.dreams.decision.reject",
+    revert: "memory.dreams.decision.revert",
+};
+
+/** Asks srv to carry out what the person decided; the answer says the dream's new state, or the files that stopped it. */
+function decide(kind: Decision, id: string): Promise<DreamDecisionResult> {
+    const cmd = { id };
+    if (kind === "apply") return RpcApi.DreamApplyCommand(TabRpcClient, cmd);
+    if (kind === "reject") return RpcApi.DreamRejectCommand(TabRpcClient, cmd);
+    return RpcApi.DreamRevertCommand(TabRpcClient, cmd);
+}
+
+function DreamDetail(props: { dream: DreamView; state: string; onState: (state: string) => void }): JSX.Element {
     const [got, setGot] = createSignal<DreamGetResult | null>(null);
     const [error, setError] = createSignal<string | null>(null);
+    const [deciding, setDeciding] = createSignal<Decision | null>(null);
+    const [stale, setStale] = createSignal<string[]>([]);
+    const [failed, setFailed] = createSignal<string | null>(null);
     onMount(() => {
-        RpcApi.DreamGetCommand(TabRpcClient, { id: props.id }).then(setGot, (e) => setError(errorText(e)));
+        RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot, (e) => setError(errorText(e)));
     });
+    const choose = (kind: Decision) => {
+        setDeciding(kind);
+        setFailed(null);
+        setStale([]);
+        decide(kind, props.dream.id)
+            .then(
+                (r) => {
+                    setStale(r.stale);
+                    props.onState(r.state);
+                    // The operations carry what each one wrote once it is applied: read the dream again.
+                    // A re-read that fails is shown too: the row says the new state, and the operations are the old ones.
+                    return RpcApi.DreamGetCommand(TabRpcClient, { id: props.dream.id }).then(setGot, (e) => setError(errorText(e)));
+                },
+                (e) => setFailed(t("memory.dreams.decision.failed", { what: t(DECISION_LABELS[kind]).toLowerCase(), error: errorText(e) }))
+            )
+            .finally(() => setDeciding(null));
+    };
     return (
         <div class="dreams-detail">
             <Show when={error()}>
                 <Notice tone="danger">{t("memory.dreams.loadError", { error: error() })}</Notice>
+            </Show>
+            <Show when={failed()}>
+                <Notice tone="danger">{failed()}</Notice>
+            </Show>
+            <Show when={stale().length > 0}>
+                <Notice tone="warning">{t("memory.dreams.decision.stale", { files: stale().join(", ") })}</Notice>
+            </Show>
+            <Show when={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind }).length > 0}>
+                <div class="dreams-decisions">
+                    <For each={decisionsFor({ state: props.state, memory_kind: props.dream.memory_kind })}>
+                        {(kind) => (
+                            <Button
+                                density="compact"
+                                tone={kind === "apply" ? "accent" : undefined}
+                                busy={deciding() === kind}
+                                disabled={deciding() !== null}
+                                onClick={() => choose(kind)}
+                            >
+                                {t(DECISION_LABELS[kind])}
+                            </Button>
+                        )}
+                    </For>
+                </div>
             </Show>
             <Show when={got()}>
                 {(g) => (
@@ -127,6 +187,8 @@ export function DreamsManager(): JSX.Element {
     const [loading, setLoading] = createSignal(true);
     const [error, setError] = createSignal<string | null>(null);
     const [open, setOpen] = createSignal<string | null>(null);
+    // The state a decision made here left a dream in. The row keeps its object, so an open dream stays open.
+    const [decided, setDecided] = createSignal<Record<string, string>>({});
     const [agents] = useAgentDefinitions();
 
     const load = (cursor?: { before_ms: number; before_id: string }) => {
@@ -165,7 +227,8 @@ export function DreamsManager(): JSX.Element {
                 <ul class="dreams-list">
                     <For each={dreams()}>
                         {(d) => {
-                            const state = () => find(STATES, d.state);
+                            const stateId = () => decided()[d.id] ?? d.state;
+                            const state = () => find(STATES, stateId());
                             const trigger = () => find(TRIGGERS, d.trigger_kind);
                             const hold = () => find(HOLD_REASONS, d.hold_reason);
                             return (
@@ -183,19 +246,23 @@ export function DreamsManager(): JSX.Element {
                                             {trigger() ? t(trigger()!.labelKey) : d.trigger_kind}
                                         </span>
                                         <Pill tone={state()?.tone ?? "neutral"}>
-                                            {state() ? t(state()!.labelKey) : d.state}
+                                            {state() ? t(state()!.labelKey) : stateId()}
                                         </Pill>
                                         <span class="dreams-row-cost">
                                             <CostText dream={d} />
                                         </span>
                                     </Button>
-                                    <Show when={d.state === "held" && d.hold_reason}>
+                                    <Show when={stateId() === "held" && d.hold_reason}>
                                         <div class="dreams-row-hold">
                                             {hold() ? t(hold()!.labelKey) : d.hold_reason}
                                         </div>
                                     </Show>
                                     <Show when={open() === d.id}>
-                                        <DreamDetail id={d.id} />
+                                        <DreamDetail
+                                            dream={d}
+                                            state={stateId()}
+                                            onState={(state) => setDecided((m) => ({ ...m, [d.id]: state }))}
+                                        />
                                     </Show>
                                 </li>
                             );

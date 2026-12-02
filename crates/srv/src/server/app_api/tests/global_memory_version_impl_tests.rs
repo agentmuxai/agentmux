@@ -57,7 +57,7 @@ async fn history_refuses_a_system_entry() {
     state.id_store.bundle_upsert_system(&system_bundle("sys-history")).unwrap();
     state.id_store.bundle_version_insert("sys-history", "System (sys-history)", "system content", "human", "{}", "armory-ui").unwrap();
 
-    let err = global_memory_history_impl(&state, "sys-history").unwrap_err();
+    let err = global_memory_history_impl(&state, "sys-history").unwrap_err().to_string();
     assert!(err.contains("system"), "unexpected error: {err}");
 }
 
@@ -69,7 +69,7 @@ async fn history_refuses_a_non_global_bundle() {
     private.is_global = false;
     state.id_store.bundle_upsert(&private).unwrap();
 
-    let err = global_memory_history_impl(&state, "private-preset").unwrap_err();
+    let err = global_memory_history_impl(&state, "private-preset").unwrap_err().to_string();
     assert!(err.contains("not a Global Memory entry"), "unexpected error: {err}");
 }
 
@@ -129,7 +129,7 @@ async fn diff_refuses_versions_from_different_bundles() {
     let b_version = global_memory_history_impl(&state, &b_id).unwrap();
     let b_version_id = b_version["versions"][0]["id"].as_str().unwrap().to_string();
 
-    let err = global_memory_diff_impl(&state, &a_id, &a_version_id, &b_version_id).unwrap_err();
+    let err = global_memory_diff_impl(&state, &a_id, &a_version_id, &b_version_id).unwrap_err().to_string();
     assert!(err.contains("do not belong to"), "unexpected error: {err}");
 }
 
@@ -139,7 +139,7 @@ async fn diff_refuses_a_system_entry() {
     state.id_store.bundle_upsert_system(&system_bundle("sys-diff")).unwrap();
     let v = state.id_store.bundle_version_insert("sys-diff", "System (sys-diff)", "system content", "human", "{}", "armory-ui").unwrap();
 
-    let err = global_memory_diff_impl(&state, "sys-diff", &v.id, &v.id).unwrap_err();
+    let err = global_memory_diff_impl(&state, "sys-diff", &v.id, &v.id).unwrap_err().to_string();
     assert!(err.contains("system"), "unexpected error: {err}");
 }
 
@@ -174,7 +174,7 @@ async fn revert_refuses_to_touch_a_system_entry() {
     state.id_store.bundle_upsert_system(&system_bundle("sys-revert")).unwrap();
     let v = state.id_store.bundle_version_insert("sys-revert", "System (sys-revert)", "system content", "human", "{}", "armory-ui").unwrap();
 
-    let err = global_memory_revert_impl(&state, "agent-1", "", "sys-revert", &v.id).unwrap_err();
+    let err = global_memory_revert_impl(&state, "agent-1", "", "sys-revert", &v.id).unwrap_err().to_string();
     assert!(err.contains("system"), "unexpected error: {err}");
 
     let unchanged = state.id_store.bundle_get("sys-revert").unwrap().unwrap();
@@ -190,7 +190,7 @@ async fn revert_refuses_a_version_from_a_different_bundle() {
     let b_id = b.get("id").and_then(|v| v.as_str()).unwrap().to_string();
     let b_version_id = global_memory_history_impl(&state, &b_id).unwrap()["versions"][0]["id"].as_str().unwrap().to_string();
 
-    let err = global_memory_revert_impl(&state, "agent-1", "", &a_id, &b_version_id).unwrap_err();
+    let err = global_memory_revert_impl(&state, "agent-1", "", &a_id, &b_version_id).unwrap_err().to_string();
     assert!(err.contains("does not belong to"), "unexpected error: {err}");
 
     let unchanged = state.id_store.bundle_get(&a_id).unwrap().unwrap();

@@ -18,7 +18,9 @@ mod browsers;
 mod doctor;
 mod logs;
 mod uninstall;
+mod keyring_probe;
 mod process;
+mod reach;
 mod service;
 mod settings;
 mod setup;
@@ -767,6 +769,7 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
     let blocked = state::read_blocked(&paths.instance_dir).filter(|_| record.is_none());
     let service = service_here(paths).is_some();
     let browsers = if healthy { browsers::asked(paths) } else { None };
+    let reach = reach::read(&paths.channel, &paths.settings_file(), |k| std::env::var(k).ok());
     if json {
         println!(
             "{}",
@@ -781,6 +784,7 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
                 "uptime_secs": uptime,
                 "data_dir": record.as_ref().map(|s| s.data_dir.clone()),
                 "service": service,
+                "reach": reach::json(&reach),
                 "browser_sessions": browsers.as_ref().map(|b| b.count),
                 "browser_confirms": browsers.as_ref().map(|b| b.confirms.clone()),
                 "blocked": blocked.as_ref().map(|b| serde_json::json!({ "owner": b.owner, "reason": b.reason, "since_unix": b.since_unix, "what_to_do": b.sentence() })),
@@ -791,6 +795,9 @@ fn cmd_status(paths: &DataPaths, json: bool) -> i32 {
         println!("  open:  {}", s.url());
         println!("  data:  {}", s.data_dir.display());
         println!("  service: {}", service_line(service));
+        for line in reach::lines(&reach, &paths.settings_file()) {
+            println!("  {line}");
+        }
         if let Some(b) = &browsers {
             browsers::print(b);
         }

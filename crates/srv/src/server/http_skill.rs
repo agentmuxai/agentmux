@@ -66,7 +66,7 @@ pub(super) async fn handle_agent_skill(
     };
     let result = tokio::task::spawn_blocking(move || run(&state, &slug, &uid, req))
         .await
-        .unwrap_or_else(|e| Err(format!("skill: {e}")));
+        .unwrap_or_else(|e| Err(format!("skill: {e}").into()));
     app_api_response(result)
 }
 
@@ -88,18 +88,18 @@ fn summary(skill: &Skill, bound_count: i64, all_agents: bool, new_agents: bool, 
     v
 }
 
-fn global_skill(state: &AppState, id: &str) -> Result<Skill, String> {
+fn global_skill(state: &AppState, id: &str) -> Result<Skill, ApiError> {
     if id.is_empty() {
-        return Err("skill: skill_id is required".to_string());
+        return Err(ApiError::internal("skill: skill_id is required"));
     }
     match state.identity_store.skill_get(id).map_err(|e| format!("skill: {e}"))? {
         Some(s) if s.is_global => Ok(s),
-        Some(_) => Err("FORBIDDEN: only catalog skills can be managed here, not an agent's private skill".to_string()),
-        None => Err(format!("skill: no skill {id}")),
+        Some(_) => Err(ApiError::refused("FORBIDDEN: only catalog skills can be managed here, not an agent's private skill")),
+        None => Err(ApiError::internal(format!("skill: no skill {id}"))),
     }
 }
 
-fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Result<serde_json::Value, String> {
+fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Result<serde_json::Value, ApiError> {
     let (mstore, catalog) = (&state.mstore, &state.identity_store);
     let changed = || state.broker.publish_event::<crate::backend::mps_events::SkillsChanged>(&(), vec![], 0);
     let target = || req.target.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| uid.to_string());
@@ -129,7 +129,7 @@ fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Resul
             let name = match (&req.name, &existing) {
                 (Some(n), _) if !n.trim().is_empty() => n.trim().to_string(),
                 (_, Some(s)) => s.name.clone(),
-                _ => return Err("skill: name is required".to_string()),
+                _ => return Err(ApiError::internal("skill: name is required")),
             };
             let pick = |given: &Option<String>, old: Option<&String>, default: &str| {
                 given.clone().or_else(|| old.cloned()).unwrap_or_else(|| default.to_string())
@@ -186,12 +186,12 @@ fn run(state: &AppState, slug: &str, uid: &str, req: AgentSkillRequest) -> Resul
             changed();
             Ok(json!({ "all_agents": all_agents, "new_agents": new_agents }))
         }
-        other => Err(format!("skill: unknown action {other:?} (list, get, upsert, delete, bind, unbind, reach, record)")),
+        other => Err(ApiError::internal(format!("skill: unknown action {other:?} (list, get, upsert, delete, bind, unbind, reach, record)"))),
     }
 }
 
 /// Every catalog skill in short; a computer-use skill says so, with the app and version, so an agent can pick one for the window it is driving.
-fn list_skills(state: &AppState) -> Result<serde_json::Value, String> {
+fn list_skills(state: &AppState) -> Result<serde_json::Value, ApiError> {
     let items = state.mstore.skill_list_global(&state.identity_store).map_err(|e| format!("skill: {e}"))?;
     Ok(json!(items
         .iter()
@@ -206,7 +206,7 @@ fn list_skills(state: &AppState) -> Result<serde_json::Value, String> {
 }
 
 /// One skill in full; with `file`, one file beside its text. A computer-use skill lists those files, its reference crops and its tests.
-fn get_skill(state: &AppState, req: &AgentSkillRequest) -> Result<serde_json::Value, String> {
+fn get_skill(state: &AppState, req: &AgentSkillRequest) -> Result<serde_json::Value, ApiError> {
     let (mstore, catalog) = (&state.mstore, &state.identity_store);
     let skill = global_skill(state, &req.skill_id)?;
     if let Some(file) = req.file.as_deref().filter(|f| !f.is_empty()) {
@@ -224,24 +224,24 @@ fn get_skill(state: &AppState, req: &AgentSkillRequest) -> Result<serde_json::Va
 
 /// `Some(skill)` for an existing catalog skill, `None` for an id nothing has used yet (a caller may
 /// choose its own id); an agent's private skill is refused.
-fn global_skill_or_new(state: &AppState, id: &str) -> Result<Option<Skill>, String> {
+fn global_skill_or_new(state: &AppState, id: &str) -> Result<Option<Skill>, ApiError> {
     match state.identity_store.skill_get(id).map_err(|e| format!("skill: {e}"))? {
         Some(s) if s.is_global => Ok(Some(s)),
-        Some(_) => Err("FORBIDDEN: cannot promote a private skill via the catalog".to_string()),
+        Some(_) => Err(ApiError::refused("FORBIDDEN: cannot promote a private skill via the catalog")),
         None => Ok(None),
     }
 }
 
 /// `get` with `file`: one file beside a computer-use skill's `SKILL.md`. Text comes back as text. A reference crop comes
 /// back as base64 with its tags, for the tool to write out and point the agent at (SPEC_PACKS §3.1).
-fn skill_file(catalog: &crate::backend::storage::store::Store, skill: &Skill, file: &str) -> Result<serde_json::Value, String> {
+fn skill_file(catalog: &crate::backend::storage::store::Store, skill: &Skill, file: &str) -> Result<serde_json::Value, ApiError> {
     let app = catalog
         .skill_app_get(&skill.id)
         .map_err(|e| format!("skill: {e}"))?
-        .ok_or_else(|| format!("skill: {} has no files beside its text", skill.name))?;
+        .ok_or_else(|| ApiError::internal(format!("skill: {} has no files beside its text", skill.name)))?;
     let Some(f) = catalog.skill_file_get(&skill.id, file).map_err(|e| format!("skill: {e}"))? else {
         let names: Vec<&str> = app.files.iter().map(|f| f.path.as_str()).collect();
-        return Err(format!("skill: {} has no file {file:?}; it has: {}", skill.name, names.join(", ")));
+        return Err(ApiError::internal(format!("skill: {} has no file {file:?}; it has: {}", skill.name, names.join(", "))));
     };
     if let Some(bytes) = f.image {
         use base64::Engine;
@@ -272,40 +272,40 @@ fn verified_record(
     skill: &Skill,
     slug: &str,
     req: &AgentSkillRequest,
-) -> Result<crate::backend::storage::skill_app::VerifiedRecord, String> {
-    let app = catalog.skill_app_get(&skill.id).map_err(|e| format!("skill: {e}"))?.ok_or_else(|| format!("skill: {} is not a computer-use skill", skill.name))?;
+) -> Result<crate::backend::storage::skill_app::VerifiedRecord, ApiError> {
+    let app = catalog.skill_app_get(&skill.id).map_err(|e| format!("skill: {e}"))?.ok_or_else(|| ApiError::internal(format!("skill: {} is not a computer-use skill", skill.name)))?;
     let text = |v: &Option<String>| v.as_deref().map(str::trim).unwrap_or("").to_string();
-    let need = |v: &Option<String>, what: &str| Some(text(v)).filter(|s| !s.is_empty()).ok_or_else(|| format!("skill: record needs {what}"));
+    let need = |v: &Option<String>, what: &str| Some(text(v)).filter(|s| !s.is_empty()).ok_or_else(|| ApiError::internal(format!("skill: record needs {what}")));
     let skill_version = need(&req.skill_version, "skill_version")?;
     if skill_version != app.info.version {
-        return Err(format!("skill: the installed version of {} is {}; a record is for that version", skill.name, app.info.version));
+        return Err(ApiError::internal(format!("skill: the installed version of {} is {}; a record is for that version", skill.name, app.info.version)));
     }
     let app_version = need(&req.app_version, "app_version")?;
     let platform = need(&req.platform, "platform (windows, macos or linux)")?;
     if !["windows", "macos", "linux"].contains(&platform.as_str()) {
-        return Err("skill: platform is windows, macos or linux".to_string());
+        return Err(ApiError::internal("skill: platform is windows, macos or linux"));
     }
     let result = need(&req.result, "result (pass or fail)")?;
     if result != "pass" && result != "fail" {
-        return Err("skill: result is pass or fail".to_string());
+        return Err(ApiError::internal("skill: result is pass or fail"));
     }
     let route = text(&req.route);
     if !route.is_empty() && !["api", "mcp", "shortcuts", "desktop"].contains(&route.as_str()) {
-        return Err("skill: route is api, mcp, shortcuts or desktop".to_string());
+        return Err(ApiError::internal("skill: route is api, mcp, shortcuts or desktop"));
     }
     let evidence = text(&req.evidence_sha256).to_ascii_lowercase();
     if !evidence.is_empty() && (evidence.len() != 64 || !evidence.bytes().all(|b| b.is_ascii_hexdigit())) {
-        return Err("skill: evidence_sha256 is the SHA-256 of the output file or screenshot, 64 hex digits; the evidence itself is never kept".to_string());
+        return Err(ApiError::internal("skill: evidence_sha256 is the SHA-256 of the output file or screenshot, 64 hex digits; the evidence itself is never kept"));
     }
     let date = Some(text(&req.date)).filter(|d| !d.is_empty()).unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
     let well_formed = date.len() == 10 && date.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
     if !well_formed {
-        return Err("skill: date is YYYY-MM-DD".to_string());
+        return Err(ApiError::internal("skill: date is YYYY-MM-DD"));
     }
     let runner = Some(text(&req.runner)).filter(|r| !r.is_empty()).unwrap_or_else(|| format!("agent:{slug}"));
     let notes = text(&req.notes);
     if app_version.len() > 64 || runner.len() > 80 || notes.chars().count() > 1000 {
-        return Err("skill: app_version, runner or notes is too long".to_string());
+        return Err(ApiError::internal("skill: app_version, runner or notes is too long"));
     }
     Ok(crate::backend::storage::skill_app::VerifiedRecord { skill_version, app_version, platform, date, runner, route, result, notes, evidence_sha256: evidence })
 }

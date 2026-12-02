@@ -50,6 +50,14 @@ impl RouteCall {
     }
 }
 
+/// The Vault key a route the offer names needs and this computer does not have: its label, when the catalog has the route and
+/// only the key is missing (a route the catalog does not know has nothing to ask for).
+pub(crate) fn missing_key(state: &AppState, named: Option<&crate::backend::agent_move::signed::RouteRef>) -> Option<&'static str> {
+    let r = named?;
+    let (route, _) = crate::backend::model_gateway::catalog::validate(&r.harness, &r.route, &r.model).ok()?;
+    (!crate::backend::vault::route_key::present(&state.identity_store, route.key_label)).then_some(route.key_label)
+}
+
 /// Judges the route a signed offer names, for the person's decision and for the registration: the same answer in both.
 pub(crate) fn route_call(state: &AppState, named: Option<&crate::backend::agent_move::signed::RouteRef>) -> RouteCall {
     use crate::backend::model_gateway::{ask, catalog};
@@ -81,6 +89,9 @@ pub(crate) enum Why {
 pub(crate) struct Verified {
     loaded: super::Loaded,
     plan: super::Plan,
+    /// The route the offer named whose key this computer does not have: kept so the agent takes it when the key lands, and the person
+    /// gets the Vault request for the key once the agent is here.
+    needs_key: Option<crate::backend::model_gateway::pending_route::Pending>,
 }
 
 /// What was made.
@@ -89,6 +100,8 @@ pub(crate) struct Placed {
     pub name: String,
     pub slug: String,
     pub warnings: Vec<String>,
+    /// The Vault key its route needs that is not here (see [`Verified`]): the label.
+    pub needs_key: Option<String>,
 }
 
 /// Reads the archive at `path` (every part against its manifest) and checks it against the signed offer.
@@ -116,6 +129,7 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
     // the archive names exactly that route, and this computer has it and its key. Any other route is not installed: the agent
     // arrives on its harness's own sign-in and a route is chosen here.
     let mut plan = plan;
+    let mut needs_key = None;
     if let Some(r) = plan.definition.route.take() {
         let named_by_offer = expect.route.is_some_and(|n| n.harness == plan.definition.harness && n.route == r.route && n.model == r.model);
         match (named_by_offer, route_call(state, expect.route)) {
@@ -125,6 +139,12 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
                 plan.route_line.clear();
             }
             (true, RouteCall::Drop(why)) => {
+                needs_key = missing_key(state, expect.route).zip(expect.route).map(|(key_label, n)| crate::backend::model_gateway::pending_route::Pending {
+                    harness: n.harness.clone(),
+                    route: n.route.clone(),
+                    model: n.model.clone(),
+                    key_label: key_label.to_string(),
+                });
                 plan.warnings.push(why);
                 plan.route_line.clear();
             }
@@ -134,17 +154,26 @@ pub(crate) fn verify(state: &AppState, path: &Path, expect: &Expect<'_>) -> Resu
             }
         }
     }
-    Ok(Verified { loaded, plan })
+    Ok(Verified { loaded, plan, needs_key })
 }
 
 /// Makes the agent from the verified archive: its conversation, its memory, then the definition, last.
 pub(crate) fn place(state: &AppState, path: &Path, verified: Verified) -> Result<Placed, String> {
+    let waiting = verified.needs_key;
     let (_, plan, mut extra) = apply(state, path, &verified.loaded, verified.plan).map_err(|e| e.message)?;
+    // The route it came with waits for its key, and is taken when the key lands (`pending_route::settle`).
+    let mut needs_key = None;
+    if let Some(pending) = waiting {
+        match crate::backend::model_gateway::pending_route::set_pending(&state.mstore, &plan.uid, &pending) {
+            Ok(()) => needs_key = Some(pending.key_label),
+            Err(e) => extra.warnings.push(format!("its route could not be kept to take once its key is added: {e}")),
+        }
+    }
     // What was left out is said, never reported as an unqualified success.
     let mut warnings = plan.warnings.clone();
     warnings.extend(extra.memory_skipped.drain(..).map(|m| format!("memory not placed: {m}")));
     warnings.append(&mut extra.warnings);
-    Ok(Placed { uid: plan.uid, name: plan.name, slug: extra.slug, warnings })
+    Ok(Placed { uid: plan.uid, name: plan.name, slug: extra.slug, warnings, needs_key })
 }
 
 /// A commit that was interrupted after it placed a conversation and before the agent was made leaves conversations of this

@@ -121,6 +121,8 @@ pub(crate) mod session;
 mod identity;
 pub(crate) mod bundle;
 mod memory;
+pub(crate) mod dream_exec;
+pub(crate) mod dream_run;
 mod global_memory;
 // MuxAPI bodies live with the submodule that registers them; these
 // re-exports keep every `app_api::…` path unchanged.
@@ -260,6 +262,18 @@ mod global_memory_version_impl_tests;
 #[cfg(test)]
 #[path = "tests/memory_version_impl_tests.rs"]
 mod memory_version_impl_tests;
+#[cfg(test)]
+#[path = "tests/memory_error_kind_tests.rs"]
+mod memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/global_memory_error_kind_tests.rs"]
+mod global_memory_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/owner_error_kind_tests.rs"]
+mod owner_error_kind_tests;
+#[cfg(test)]
+#[path = "tests/accounts_error_kind_tests.rs"]
+mod accounts_error_kind_tests;
 
 // ---------------------------------------------------------------------------
 // Shared helpers used by submodules (via `use super::*`)

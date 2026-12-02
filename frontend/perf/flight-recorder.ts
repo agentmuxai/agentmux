@@ -14,7 +14,7 @@
  * `SETTLE_MS` after the stall so the frames that report late (a long frame's entry reaches the page after the frame) are in it.
  */
 
-import { describeScript, classifyFrame, type FrameCause, type LongFrame } from "./long-frames";
+import { describeScript, classifyFrame, splitFrame, type FrameCause, type LongFrame } from "./long-frames";
 
 const PERF_LOG_PREFIX = "[perf]";
 /** How far back a record reaches. */
@@ -35,8 +35,8 @@ const MAX_LINE_CHARS = 7000;
 const TOP_SCRIPTS = 3;
 
 export type FlightEntry =
-    | { t: number; k: "frame"; ms: number; cause: FrameCause; scripts: string[]; render?: number; style?: number }
-    | { t: number; k: "task"; ms: number }
+    | { t: number; k: "frame"; ms: number; cause: FrameCause; scripts: string[]; render?: number; style?: number; other?: number }
+    | { t: number; k: "task"; ms: number; who?: string }
     | { t: number; k: "key"; ms: number; surface: string }
     | { t: number; k: "ipc"; ms: number; command: string; to?: number; host?: number; back?: number };
 
@@ -63,8 +63,9 @@ export const IPC_WAIT_MS = 100;
 export interface FlightRecorder {
     /** A long animation frame was seen. */
     frame(frame: LongFrame): void;
-    /** A long task (50 ms or more) ended; `startTime` is when it began. */
-    task(ms: number, startTime: number): void;
+    /** A long task (50 ms or more) ended; `startTime` is when it began. `who` is the browser's word for whose task it
+     *  was (the Long Tasks API's entry name: `self`, `same-origin-descendant`, `multiple-contexts`, `unknown`, ...). */
+    task(ms: number, startTime: number, who?: string): void;
     /** A typed key reached its painted frame `ms` after it was pressed, on `surface`. */
     key(surface: string, ms: number): void;
     /** An IPC call to the host took `ms`. */
@@ -224,11 +225,13 @@ export function createFlightRecorder(opts: FlightRecorderOptions): FlightRecorde
             const end = frame.startTime + frame.duration;
             if (frame.renderStart) e.render = round(end - frame.renderStart);
             if (frame.styleAndLayoutStart) e.style = round(end - frame.styleAndLayoutStart);
+            const other = round(splitFrame(frame).other);
+            if (other > 0) e.other = other;
             add(e);
             if (frame.duration >= STALL_MS) arm("long-frame");
         },
-        task(ms, startTime) {
-            add({ t: startTime, k: "task", ms: round(ms) });
+        task(ms, startTime, who) {
+            add(who ? { t: startTime, k: "task", ms: round(ms), who } : { t: startTime, k: "task", ms: round(ms) });
             if (ms >= STALL_MS) arm("long-task");
         },
         key(surface, ms) {

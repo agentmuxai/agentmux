@@ -593,6 +593,37 @@ impl Broker {
         }
     }
 
+    /// The kept events, by event name: how many are stored (an event kept for a scope is stored
+    /// again under the "" scope, and counted for both), in how many scopes, and an estimate of
+    /// their bytes with the room each scope's list reserves. For the `srv memory` log line
+    /// (`mem_census`).
+    pub fn kept_events_census(&self) -> Vec<crate::backend::mem_census::Held> {
+        use crate::backend::mem_census::{json_bytes, Held};
+        let inner = self.inner.lock().unwrap();
+        let mut by_event: HashMap<String, Held> = HashMap::new();
+        for (key, kept) in &inner.persist_map {
+            let held = by_event
+                .entry(key.event.clone())
+                .or_insert_with(|| Held { name: format!("kept events: {}", key.event), ..Held::default() });
+            let content: usize = kept
+                .events
+                .iter()
+                .map(|e| {
+                    e.event.capacity()
+                        + e.sender.capacity()
+                        + e.scopes.iter().map(|s| s.capacity() + std::mem::size_of::<String>()).sum::<usize>()
+                        + e.data.as_ref().map_or(0, json_bytes)
+                })
+                .sum();
+            let list = kept.events.capacity() * std::mem::size_of::<MuxEvent>();
+            held.groups += 1;
+            held.count += kept.events.len() as u64;
+            held.bytes += (list + content + key.event.capacity() + key.scope.capacity()) as u64;
+        }
+        drop(inner);
+        by_event.into_values().collect()
+    }
+
     /// Read persisted event history.
     pub fn read_event_history(
         &self,
@@ -768,6 +799,39 @@ pub fn publish_block_activity(broker: &Broker, block_id: &str, activity: &str) {
 
 #[cfg(test)]
 mod tests {
+    /// A kept event is stored for its scope and again for the "" scope; the census counts both
+    /// copies, the room each list reserves, and the event's content.
+    #[test]
+    fn the_census_counts_a_kept_event_once_per_list_it_is_stored_in() {
+        let broker = Broker::new();
+        assert!(broker.kept_events_census().is_empty());
+        let text = "x".repeat(1000);
+        for scope in ["block:a", "block:b"] {
+            for _ in 0..3 {
+                broker.publish(MuxEvent {
+                    event: "bash:output".into(),
+                    scopes: vec![scope.into()],
+                    sender: String::new(),
+                    persist: 8,
+                    data: Some(serde_json::json!({ "text": text })),
+                });
+            }
+        }
+        // Not kept: no entry at all.
+        broker.publish(MuxEvent { event: "passing".into(), scopes: vec![], sender: String::new(), persist: 0, data: None });
+
+        let census = broker.kept_events_census();
+        assert_eq!(census.len(), 1, "{census:?}");
+        let held = &census[0];
+        assert_eq!(held.name, "kept events: bash:output");
+        assert_eq!(held.groups, 3, "two block scopes and the shared one");
+        assert_eq!(held.count, 12, "6 events, each stored twice");
+        let content = 12 * 1000;
+        let lists = 3 * 8 * std::mem::size_of::<MuxEvent>() as u64;
+        assert!(held.bytes >= content + lists, "{} bytes for {content} of text and {lists} of lists", held.bytes);
+        assert!(held.bytes < 2 * (content + lists), "{} bytes is more than twice the content and the lists", held.bytes);
+    }
+
     #[test]
     fn observers_see_every_publish_even_without_a_client() {
         let b = Broker::new();

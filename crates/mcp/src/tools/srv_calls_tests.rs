@@ -6,7 +6,7 @@
 //! on them, so they are pinned to the letter here before the calls move to one client, and the
 //! client has to say the same.
 
-use super::test_stub::{no_srv, stub_srv, stub_srv_saying, Fixture, StubSrv};
+use super::test_stub::{no_srv, stub_srv, stub_srv_after, stub_srv_saying, Fixture, StubSrv};
 use super::*;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +16,13 @@ enum Family {
     Accounts,
     Presets,
     History,
+    PtyShell,
+    Shell,
+    Ui,
+    Panes,
+    Browser,
+    Fleet,
+    AgentsTool,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -56,6 +63,44 @@ fn calls() -> Vec<Call> {
         c(Presets, "PresetGet", json!({ "name": "p" }), "preset/get", true),
         c(History, "GetAgentTranscript", json!({ "agent": "a" }), "transcript fetch", true),
         c(History, "ListConversations", json!({}), "conversations fetch", true),
+        c(PtyShell, "PtyShell", json!({}), "ptyshell/create", true),
+        c(PtyShell, "PtyShellInput", json!({ "shell_id": "s", "text": "ls" }), "ptyshell/input", true),
+        c(PtyShell, "PtyShellResize", json!({ "shell_id": "s", "rows": 24, "cols": 80 }), "ptyshell/resize", true),
+        c(PtyShell, "PtyShellRead", json!({ "shell_id": "s" }), "ptyshell/read", true),
+        c(PtyShell, "PtyShellStatus", json!({ "shell_id": "s" }), "ptyshell/status", true),
+        c(PtyShell, "PtyShellStop", json!({ "shell_id": "s" }), "ptyshell/stop", true),
+        c(Shell, "Shell", json!({ "cmd": "ls" }), "shell/create", true),
+        c(Shell, "ShellStop", json!({ "shell_id": "s" }), "shell/stop", true),
+        c(Shell, "ShellInput", json!({ "shell_id": "s", "text": "y" }), "shell/input", true),
+        c(Shell, "ShellStatus", json!({ "shell_id": "s" }), "shell/status", true),
+        c(Ui, "UIScreenshot", json!({}), "screenshot", true),
+        c(Ui, "UIRecord", json!({ "op": "start" }), "record", true),
+        c(Ui, "UIClick", json!({ "selector": "#go" }), "click", false),
+        c(Ui, "UIQuery", json!({ "selector": "#go" }), "query", true),
+        c(Panes, "OpenEditor", json!({ "file": "/tmp/a.txt" }), "pane.open", true),
+        c(Panes, "OpenMedia", json!({ "file": "/tmp/a.png" }), "pane.open", true),
+        c(Panes, "OpenFiles", json!({ "path": "/tmp" }), "pane.open", true),
+        c(Panes, "OpenAgent", json!({ "agent_id": "a" }), "agent open", true),
+        c(Panes, "WhoAmI", json!({}), "self lookup", true),
+        c(Panes, "Layout", json!({}), "Layout layout", true),
+        c(Panes, "Layout", json!({ "query": "tabs" }), "Layout tabs", true),
+        c(Panes, "SetActiveTab", json!({ "tab_id": "t" }), "set active tab", false),
+        c(Panes, "NewTab", json!({ "name": "n" }), "new tab", false),
+        c(Panes, "FocusWindow", json!({ "window_id": "w" }), "focus window", false),
+        c(Panes, "RegisterDevServer", json!({ "project": "p", "port": 3000 }), "RegisterDevServer", true),
+        c(Browser, "BrowserNavigate", json!({ "url": "https://example.com" }), "navigate", false),
+        c(Browser, "BrowserBack", json!({}), "back", false),
+        c(Browser, "BrowserForward", json!({}), "forward", false),
+        c(Browser, "BrowserReload", json!({}), "reload", false),
+        c(Browser, "BrowserEval", json!({ "script": "1" }), "eval", true),
+        c(Browser, "BrowserFocusElement", json!({ "selector": "#a" }), "focus_element", false),
+        c(Browser, "BrowserFocusInfo", json!({}), "focus_info", true),
+        c(Browser, "BrowserShow", json!({ "pane": "b1" }), "Browser show", false),
+        c(Browser, "BrowserHide", json!({ "pane": "b1" }), "Browser hide", false),
+        c(Fleet, "FleetList", json!({}), "discovery", true),
+        c(Fleet, "FleetBulkStop", json!({ "targets": ["b1"] }), "fleet bulk-stop", true),
+        // This one has always had a hyphen where the others have a dash.
+        Call { mark: "-", ..c(AgentsTool, "Agents", json!({ "action": "message_stats", "days": 3 }), "message stats", true) },
     ]
 }
 
@@ -68,6 +113,13 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::Accounts => accounts::call(call.tool, &call.args, &cx).await,
         Family::Presets => presets::call(call.tool, &call.args, &cx).await,
         Family::History => history::call(call.tool, &call.args, &cx).await,
+        Family::PtyShell => pty_shell::call(call.tool, &call.args, &cx).await,
+        Family::Shell => shell::call(call.tool, &call.args, &cx).await,
+        Family::Ui => ui::call(call.tool, &call.args, &cx).await,
+        Family::Panes => panes::call(call.tool, &call.args, &cx).await,
+        Family::Browser => browser::call(call.tool, &call.args, &cx).await,
+        Family::Fleet => fleet::call(call.tool, &call.args, &cx).await,
+        Family::AgentsTool => agents_tool::call(call.tool, &call.args, &cx).await,
     }
 }
 
@@ -133,5 +185,40 @@ async fn the_preset_calls_ask_what_they_did_and_say_what_srv_said() {
         let said = presets::call(tool, &args, &fx.cx()).await.unwrap();
         assert_eq!(said, "{\n  \"presets\": [\n    \"a\"\n  ]\n}", "{tool}");
         assert_eq!(srv.seen.lock().unwrap().clone(), vec![(path.to_string(), Value::Null)], "{tool}");
+    }
+}
+
+/// A call srv may hold while it asks the person waits as long as the call says, not as long as
+/// the client does for every other call.
+#[tokio::test]
+async fn a_call_with_its_own_limit_waits_longer_than_the_client_does() {
+    use std::time::Duration;
+    let srv = stub_srv_after(Duration::from_millis(400), "200 OK", json!({ "shell_id": "s-1" }).to_string());
+    let fx = Fixture::new(&srv);
+    let hasty = reqwest::Client::builder().timeout(Duration::from_millis(100)).build().unwrap();
+    let cx = ToolCtx { client: &hasty, ..fx.cx() };
+
+    let err = cx.post_as::<Value>("/api/v1/shell/create", &json!({}), "shell/create").await.unwrap_err().to_string();
+    assert!(err.starts_with("request failed: "), "{err}");
+    let said: Value = cx.post_as_within("/api/v1/shell/create", &json!({}), "shell/create", Duration::from_secs(10)).await.unwrap();
+    assert_eq!(said, json!({ "shell_id": "s-1" }));
+}
+
+/// The two GETs whose query depends on the arguments ask the address they always did.
+#[tokio::test]
+async fn a_get_with_a_query_asks_the_address_it_always_did() {
+    for (tool, args, address) in [
+        ("Agents", json!({ "action": "message_stats" }), "/api/v1/message-stats"),
+        ("Agents", json!({ "action": "message_stats", "days": 3 }), "/api/v1/message-stats?days=3"),
+        ("FleetList", json!({}), "/agentmux/discovery"),
+        ("FleetList", json!({ "state": "working now", "limit": 5 }), "/agentmux/discovery?state=working+now&limit=5"),
+    ] {
+        let srv = stub_srv("200 OK", json!({}));
+        let fx = Fixture::new(&srv);
+        let cx = fx.cx();
+        // Only the address matters here: what each tool makes of an empty answer is its own test's.
+        let _ = if tool == "Agents" { agents_tool::call(tool, &args, &cx).await } else { fleet::call(tool, &args, &cx).await };
+        let asked = srv.seen.lock().unwrap().first().map(|(path, _)| path.clone());
+        assert_eq!(asked.as_deref(), Some(address), "{tool} {args}");
     }
 }

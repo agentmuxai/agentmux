@@ -18,6 +18,11 @@ mod open_cli;
 #[cfg(windows)]
 mod crash_monitor;
 
+/// The system allocator with counters in front of it, so the `srv memory` log line can say how much
+/// of what the process has committed is in use (`backend::mem_census::alloc`).
+#[global_allocator]
+static ALLOCATOR: agentmux_srv_core::backend::mem_census::alloc::CountingAlloc = agentmux_srv_core::backend::mem_census::alloc::CountingAlloc;
+
 use agentmux_srv_core::{adoption, agents, ambient, backend, boot_timing, broker, connectivity, event_log, http_client, identity, migrations, muxbus, persist, persist_subscriber, reducer, registry, srv_info, state, util};
 use server::build_routers;
 
@@ -26,6 +31,13 @@ use agentmux_srv_core::test_support;
 
 #[cfg(test)]
 mod data_env_tests;
+// `agentmux status`'s copy of the presence rule, compiled here to be held to the server's.
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "agentmux_cli/reach.rs"]
+mod reach_cli;
+#[cfg(test)]
+mod reach_rule_tests;
 #[cfg(test)]
 mod tls_test_init;
 
@@ -203,7 +215,7 @@ async fn app_main() {
     // `agentmux stop` has no signal to send on Windows: it asks over the signed channel, which ends the server by this token.
     server::local_session_routes::set_shutdown(stdin_token.clone());
 
-    bootstrap::spawn_serving_loops(&state, headless, &stdin_token);
+    bootstrap::spawn_serving_loops(&state, &stdin_token);
 
     bootstrap::serve_until_shutdown(net.web_listener, net.ws_listener, router, &stdin_token).await;
 

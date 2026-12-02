@@ -14,9 +14,10 @@
  *
  * Once a minute it writes one `[perf] typing key-to-paint` line per surface that had keys: how many, the median, the
  * 95th and 99th percentile and the worst, the stalls of 100 ms and 250 ms or more, and what the stalls were (the class
- * of the long frame they overlapped: forced layout, a websocket message, a frame callback, other script, no script, or
- * unknown when no long frame matched, which is a defect to chase). Never which key, never what was typed. The line also
- * says what the probe itself cost per key.
+ * of the long frame they overlapped, by where most of that frame's time went: forced layout, a websocket message, a
+ * frame callback or other script; rendering; a long task that was not the page's script (`other-task`) or a frame that
+ * came late with no such task (`late-frame`); or unknown when no long frame matched, which is a defect to chase). Never
+ * which key, never what was typed. The line also says what the probe itself cost per key.
  */
 
 import { census } from "./census";

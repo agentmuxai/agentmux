@@ -48,28 +48,44 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The choices of a first run on this machine: the defaults, with the store that suits it.
-    pub fn first_run() -> Settings {
-        Settings { secret_store: default_secret_store(has_keychain()), ..Settings::default() }
+    /// The choices of a first run on this machine: the defaults, with `secret_store`.
+    pub fn first_run(secret_store: SecretStore) -> Settings {
+        Settings { secret_store, ..Settings::default() }
     }
 }
 
-/// The store a first run takes when nobody chose: the operating system's own where there is one, else files.
-pub fn default_secret_store(keychain: bool) -> SecretStore {
-    if keychain { SecretStore::Keychain } else { SecretStore::File }
+/// The store a first run starts from: the one `--secret-store` named, without trying the keychain (a person who chose files must
+/// not wait on a keyring that may be locked), else what `find` finds.
+pub fn first_run_store_unless_named(named: Option<SecretStore>, find: impl FnOnce() -> (SecretStore, Option<String>)) -> (SecretStore, Option<String>) {
+    match named {
+        Some(store) => (store, None),
+        None => find(),
+    }
 }
 
-/// Does this machine have an operating-system keychain the server can use? Windows and macOS do; Linux only in a desktop session.
-fn has_keychain() -> bool {
+/// The store a first run takes when nobody chose, and when it is files the one line that says why: the operating system's own
+/// keychain wherever one works, owner-only files only where none does. Windows and macOS have one. Linux is tried (a session bus
+/// and a screen prove nothing: a bare window-manager session has both and no Secret Service): the server's own probe stores,
+/// reads back and deletes a test entry, and the keychain is taken only if that worked. `srv_flag` is `--srv-bin`.
+pub fn first_run_store(srv_flag: Option<&Path>) -> (SecretStore, Option<String>) {
     if cfg!(any(windows, target_os = "macos")) {
-        return true;
+        return (SecretStore::Keychain, None);
     }
-    cfg!(target_os = "linux") && linux_desktop_keyring(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+    if cfg!(target_os = "linux") {
+        let probe = match super::exe_dir().and_then(|dir| super::find_srv_in(&dir, srv_flag)) {
+            Ok(srv) => super::keyring_probe::run(&srv),
+            Err(_) => super::keyring_probe::Probe::Unknown("no server program".into()),
+        };
+        return super::keyring_probe::store_for(&probe);
+    }
+    (SecretStore::File, Some("this system has no keychain AgentMux can use".to_string()))
 }
 
-/// A Linux desktop session (a session bus and a screen); `set` says whether a variable is set.
-fn linux_desktop_keyring(set: impl Fn(&str) -> bool) -> bool {
-    set("DBUS_SESSION_BUS_ADDRESS") && (set("DISPLAY") || set("WAYLAND_DISPLAY"))
+/// Do setup's first-run choices apply? Only to a channel whose server never ran, and never with a folder of its own
+/// (`--home`): the keychain is the machine's, one for every server on it, so an isolated server that took it would share its
+/// secrets with the normal install.
+pub fn first_run_applies(home_override: bool, never_ran: bool) -> bool {
+    never_ran && !home_override
 }
 
 pub fn settings_path(channel_dir: &Path) -> PathBuf {
@@ -91,12 +107,14 @@ pub fn read(channel_dir: &Path) -> Result<Settings, String> {
 }
 
 /// The settings `setup` starts from: as [`read`], except that a channel whose server has never run (`never_ran`) and that has no
-/// file starts from [`Settings::first_run`]. A server that has run with no file has been using the defaults, so its choice stays.
-pub fn read_for_setup(channel_dir: &Path, never_ran: bool) -> Result<Settings, String> {
+/// file starts from [`Settings::first_run`] with the store `first_run_store` finds (asked only then), and the line that says why
+/// when that is files. A server that has run with no file has been using the defaults, so its choice stays.
+pub fn read_for_setup(channel_dir: &Path, never_ran: bool, first_run_store: impl FnOnce() -> (SecretStore, Option<String>)) -> Result<(Settings, Option<String>), String> {
     if never_ran && !settings_path(channel_dir).exists() {
-        return Ok(Settings::first_run());
+        let (store, why) = first_run_store();
+        return Ok((Settings::first_run(store), why));
     }
-    read(channel_dir)
+    read(channel_dir).map(|s| (s, None))
 }
 
 /// Has no server ever run on this channel? Judged by what outlives an upgrade: no data folder of any version (this one's, or one
@@ -176,21 +194,28 @@ mod tests {
 
     #[test]
     fn a_first_run_keeps_secrets_in_the_keychain_where_there_is_one_and_in_files_where_there_is_not() {
-        assert_eq!(default_secret_store(true), SecretStore::Keychain);
-        assert_eq!(default_secret_store(false), SecretStore::File);
-        let has = |names: &'static [&'static str]| move |n: &str| names.contains(&n);
-        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"])));
-        assert!(linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS", "DISPLAY"])));
-        assert!(!linux_desktop_keyring(has(&["DBUS_SESSION_BUS_ADDRESS"])), "a bus with no screen is a server");
-        assert!(!linux_desktop_keyring(has(&["DISPLAY"])), "a screen with no session bus has no keyring");
-        assert!(!linux_desktop_keyring(has(&[])));
+        assert_eq!(Settings::first_run(SecretStore::Keychain).secret_store, SecretStore::Keychain);
+        assert_eq!(Settings::first_run(SecretStore::File), Settings::default());
+        assert_eq!(first_run_store_unless_named(Some(SecretStore::File), || panic!("a named store is not probed for")), (SecretStore::File, None));
+        assert_eq!(first_run_store_unless_named(None, || (SecretStore::Keychain, None)), (SecretStore::Keychain, None));
+        #[cfg(any(windows, target_os = "macos"))]
+        assert_eq!(first_run_store(None), (SecretStore::Keychain, None), "the OS has one");
+        // A folder of its own keeps files, whatever the machine has and whether or not the channel ever ran.
+        assert!(first_run_applies(false, true));
+        assert!(!first_run_applies(true, true), "an isolated home never takes the machine's keychain");
+        assert!(!first_run_applies(false, false), "a server that has run keeps what it used");
+        assert!(!first_run_applies(true, false));
         // Setup starts from the first run's choices only for a channel whose server never ran and that kept no file.
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(read_for_setup(dir.path(), true).unwrap(), Settings::first_run());
-        assert_eq!(read_for_setup(dir.path(), false).unwrap(), Settings::default(), "a server that has run keeps what it used");
+        let (first, why) = read_for_setup(dir.path(), true, || (SecretStore::File, Some("no keychain".to_string()))).unwrap();
+        assert_eq!((first, why), (Settings::first_run(SecretStore::File), Some("no keychain".to_string())));
+        let (keychain, why) = read_for_setup(dir.path(), true, || (SecretStore::Keychain, None)).unwrap();
+        assert_eq!((keychain.secret_store, why), (SecretStore::Keychain, None));
+        let (kept, why) = read_for_setup(dir.path(), false, || panic!("a server that has run is not asked again")).unwrap();
+        assert_eq!((kept, why), (Settings::default(), None), "a server that has run keeps what it used");
         // A choice an earlier run kept is read back as it is, whatever the machine has.
         std::fs::write(settings_path(dir.path()), r#"{ "secret_store": "file" }"#).unwrap();
-        assert_eq!(read_for_setup(dir.path(), true).unwrap().secret_store, SecretStore::File);
+        assert_eq!(read_for_setup(dir.path(), true, || panic!("a kept choice is not asked again")).unwrap().0.secret_store, SecretStore::File);
         assert_eq!(read(dir.path()).unwrap().secret_store, SecretStore::File);
     }
 

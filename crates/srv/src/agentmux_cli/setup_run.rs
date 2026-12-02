@@ -11,8 +11,11 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
     // (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own (`--home`) keeps
     // its secrets in files there, whatever the machine has: the keychain is the person's, one for every server on the machine.
-    let never_ran = data_home_override().is_none() && settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME);
-    let current = match settings::read_for_setup(&paths.instance_dir, never_ran) {
+    let never_ran = settings::first_run_applies(
+        data_home_override().is_some(),
+        settings::channel_never_ran(&paths.instance_dir, &paths.data_dir, &paths.shared_dir.join("secrets"), KEY_FILE_NAME),
+    );
+    let (current, files_because) = match settings::read_for_setup(&paths.instance_dir, never_ran, || settings::first_run_store_unless_named(args.secret_store, || settings::first_run_store(args.srv_bin.as_deref()))) {
         Ok(s) => s,
         Err(e) => return fail(&e),
     };
@@ -34,7 +37,9 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if asking {
         println!("\nA few questions. Press Enter to take the answer in brackets.");
     }
-    let plan = match setup::plan(args, &current, service::manager().is_some(), service_installed, &mut setup::Terminal) {
+    let settings_file = paths.settings_file();
+    let current_lan = reach::read(&paths.channel, &settings_file, |k| std::env::var(k).ok()).lan;
+    let plan = match setup::plan(args, &current, service::manager().is_some(), service_installed, current_lan, &mut setup::Terminal) {
         Ok(p) => p,
         Err(e) => {
             println!();
@@ -56,6 +61,12 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&format!("cannot write the settings: {e}"));
     }
     println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
+    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
+        if let Err(e) = set_lan(&settings_file, on) {
+            return fail(&format!("cannot change the local network setting: {e}"));
+        }
+        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
+    }
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
@@ -77,7 +88,7 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
             open_code = cmd_client(paths, "open", &[]);
         }
     }
-    say_what_happens_next(paths, &plan, open_code);
+    say_what_happens_next(paths, &plan, open_code, files_because.as_deref());
     if open_code != 0 {
         open_code
     } else if left_undone {
@@ -85,6 +96,15 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     } else {
         0
     }
+}
+
+/// `network:lan_discovery` in the settings file this server reads, set in place: the file's comments and layout stay, and
+/// the desktop app, which reads the same setting, sees the change.
+fn set_lan(file: &Path, on: bool) -> Result<(), agentmux_common::settings_file::UpdateError> {
+    const TEMPLATE: &str = include_str!("../../../../settings-template.jsonc");
+    agentmux_common::settings_file::update(file, TEMPLATE, |values| {
+        values.insert("network:lan_discovery".to_string(), serde_json::Value::Bool(on));
+    })
 }
 
 /// The service step: install it, or remove it. `Ok(true)` when something asked for was left undone (the person has been told, and
@@ -123,8 +143,12 @@ fn apply_service(paths: &DataPaths, home: &Path, args: &setup::SetupArgs, plan: 
 }
 
 /// The closing block: how to open AgentMux, and where things are.
-fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32) {
+fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32, files_because: Option<&str>) {
     println!("\nWhat happens next");
+    // The keychain is what a first run takes wherever one works: files are said, with why, so no one finds out later.
+    if let Some(why) = files_because.filter(|_| plan.settings.secret_store == settings::SecretStore::File) {
+        tell!("  Secrets are kept in owner-only files, because {why}. `agentmux setup --secret-store keychain` chooses the keychain.");
+    }
     if plan.open && open_code != 0 {
         tell!("  The browser step did not finish. Run `agentmux open` to try again, or `agentmux open --print` to get a line to open in your own browser (a server you reached over ssh has no screen to open one on).");
     } else if !plan.start {
@@ -133,6 +157,11 @@ fn say_what_happens_next(paths: &DataPaths, plan: &setup::Plan, open_code: i32) 
         tell!("  Open it in your browser any time with `agentmux open`.");
     } else {
         tell!("  To open it in your browser again, run `agentmux open`.");
+    }
+    // The choices that decide who can reach this computer are the desktop app's, and are said plainly, so no one finds out later.
+    println!("  Who can reach this computer:");
+    for line in reach::lines(&reach::read(&paths.channel, &paths.settings_file(), |k| std::env::var(k).ok()), &paths.settings_file()) {
+        println!("    {line}");
     }
     tell!("  Models sign in where their command-line tools do: run the tool (for example `claude`) in a terminal pane once.");
     println!("  This server's settings, log, workspaces and windows are in:\n    {}", paths.instance_dir.display());
@@ -195,4 +224,38 @@ fn set_up_service(paths: &DataPaths, home: &Path, asking: bool) -> Result<Option
 /// The flags of `setup` that name where the server's parts are.
 fn setup_server_args(args: &setup::SetupArgs) -> ServerArgs {
     ServerArgs { srv_bin: args.srv_bin.clone(), web_dir: args.web_dir.clone(), ..ServerArgs::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setting(file: &Path) -> Option<bool> {
+        Some(reach::read("stable", file, |_| None).lan)
+    }
+
+    #[test]
+    fn the_local_network_is_set_in_place_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, "// my settings\n{\n    \"term:fontsize\": 17\n}\n").unwrap();
+        set_lan(&file, true).unwrap();
+        assert_eq!(setting(&file), Some(true));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("// my settings") && text.contains("\"term:fontsize\": 17"), "the file's own lines stay: {text}");
+        set_lan(&file, false).unwrap();
+        assert_eq!(setting(&file), Some(false));
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_made_and_a_broken_one_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config").join("settings.json");
+        set_lan(&file, true).unwrap();
+        assert_eq!(setting(&file), Some(true));
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "{ not json").unwrap();
+        assert!(set_lan(&broken, true).is_err());
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json", "a file with a mistake in it is not replaced");
+    }
 }

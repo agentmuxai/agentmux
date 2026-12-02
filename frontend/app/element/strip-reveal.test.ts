@@ -57,8 +57,16 @@ afterEach(() => vi.unstubAllGlobals());
 describe("revealInStrip", () => {
     it("scrolls to the very end for the last tab, so it shows whole", () => {
         const s = strip(0);
-        revealInStrip(s, tab(100, 160), true);
+        // The last tab sits at the end of the 1000 px of content (860..960, 40 of tail): its start is in view at the end.
+        revealInStrip(s, tab(860, 960), true);
         expect(s.scrollLeft).toBe(700);
+    });
+
+    it("scrolls to the last tab's start when it and what follows are wider than the strip", () => {
+        const s = strip(0);
+        // 360 wide at 600..960 with 40 of tail: at the end its start would be cut by 100.
+        revealInStrip(s, tab(600, 960), true);
+        expect(s.scrollLeft).toBe(600);
     });
 
     it("scrolls right just enough for a tab past the right edge", () => {
@@ -85,6 +93,21 @@ describe("revealInStrip", () => {
         const s = strip(200);
         revealInStrip(s, tab(50, 110), false);
         expect(s.scrollLeft).toBe(200);
+    });
+
+    it("shows the start of the last item when it and what follows it are wider than the strip", () => {
+        // 1000 wide strip content, 300 shown, 700 to scroll. The last item spans 600..960 (360 wide), 40 of tail after it:
+        // at the end its start (600 - 700 = -100) would be cut.
+        expect(revealTargetScrollLeft(geo(0, 600, 960), true, FADE)).toBe(0 + 600 - 28);
+        // Already at the end: back to its start beside the fade.
+        expect(revealTargetScrollLeft(geo(700, -100, 260), true, FADE)).toBe(700 - 100 - 28);
+        // There, it is settled: nothing more to do.
+        expect(revealTargetScrollLeft(geo(572, 28, 388), true, FADE)).toBeNull();
+    });
+
+    it("still scrolls to the end for a last item that fits with what follows it", () => {
+        // 200 wide with 40 of tail: 240 of the 300 shown, its start is in view at the end.
+        expect(revealTargetScrollLeft(geo(300, 760, 960), true, FADE)).toBe(700);
     });
 
     it("does nothing when the strip does not scroll", () => {

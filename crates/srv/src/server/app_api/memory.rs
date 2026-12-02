@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::api_error::ApiError;
 
 /// `memory.list`: the agent whose memory files to list.
 #[derive(Debug, serde::Deserialize, ts_rs::TS)]
@@ -36,7 +37,7 @@ fn register_memory_list(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = state.clone();
         async move {
             check_s1(&state.mstore, &ctx, &req.agent_id)?;
-            memory_list_impl(&state, &req.agent_id)
+            memory_list_impl(&state, &req.agent_id).map_err(|e| e.to_string())
         }
     });
 }
@@ -47,7 +48,7 @@ fn register_memory_read(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = state.clone();
         async move {
             check_s1(&state.mstore, &ctx, &req.agent_id)?;
-            memory_read_impl(&state, &req.agent_id, &req.filename)
+            memory_read_impl(&state, &req.agent_id, &req.filename).map_err(|e| e.to_string())
         }
     });
 }
@@ -58,7 +59,7 @@ fn register_memory_write(engine: &Arc<WshRpcEngine>, state: &AppState) {
         let state = state.clone();
         async move {
             check_s1(&state.mstore, &ctx, &req.agent_id)?;
-            memory_write_impl(&state, &req.agent_id, &req.filename, &req.content, None)
+            memory_write_impl(&state, &req.agent_id, &req.filename, &req.content, None).map_err(|e| e.to_string())
         }
     });
 }
@@ -66,9 +67,9 @@ fn register_memory_write(engine: &Arc<WshRpcEngine>, state: &AppState) {
 pub(crate) fn memory_list_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
-) -> Result<NativeMemoryListResult, String> {
+) -> Result<NativeMemoryListResult, ApiError> {
     let owner = owner.into();
-    let memory_dir = owner.dir(&state.mstore).map_err(|e| format!("memory.list: {e}"))?;
+    let memory_dir = owner.dir(&state.mstore).map_err(|e| e.under("memory.list"))?;
 
     let mut files: Vec<NativeMemoryFileMeta> = Vec::new();
     let entries = match std::fs::read_dir(&memory_dir) {
@@ -76,7 +77,7 @@ pub(crate) fn memory_list_impl<'o>(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(NativeMemoryListResult { files: Vec::new(), unverified: false });
         }
-        Err(e) => return Err(format!("memory.list: read_dir: {e}")),
+        Err(e) => return Err(format!("memory.list: read_dir: {e}").into()),
     };
     for entry in entries {
         let entry = entry.map_err(|e| format!("memory.list: {e}"))?;
@@ -88,7 +89,7 @@ pub(crate) fn memory_list_impl<'o>(
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("memory.list: metadata {name}: {e}")),
+            Err(e) => return Err(format!("memory.list: metadata {name}: {e}").into()),
         };
         let preview_content = {
             use std::io::Read;
@@ -136,16 +137,16 @@ pub(crate) fn memory_read_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
     filename: &str,
-) -> Result<NativeMemoryReadFileResult, String> {
+) -> Result<NativeMemoryReadFileResult, ApiError> {
     let owner = owner.into();
     crate::server::native_memory_handlers::validate_memory_filename(filename)
         .map_err(|e| format!("memory.read: {e}"))?;
-    let path = owner.dir(&state.mstore).map_err(|e| format!("memory.read: {e}"))?.join(filename);
+    let path = owner.dir(&state.mstore).map_err(|e| e.under("memory.read"))?.join(filename);
 
     let file_type = std::fs::symlink_metadata(&path)
         .map_err(|e| format!("memory.read: {filename}: {e}"))?.file_type();
     if !file_type.is_file() {
-        return Err(format!("memory.read: {filename} is not a regular file"));
+        return Err(ApiError::bad_request(format!("memory.read: {filename} is not a regular file")));
     }
     const MAX: u64 = 10 * 1024 * 1024;
     let mut buf = Vec::new();
@@ -173,16 +174,16 @@ pub(crate) fn memory_write_impl<'o>(
     filename: &str,
     content: &str,
     provenance: Option<MemoryWriteProvenance<'_>>,
-) -> Result<(), String> {
+) -> Result<(), ApiError> {
     let owner = owner.into();
     let agent_id = owner.label();
     crate::server::native_memory_handlers::validate_memory_filename(filename)
         .map_err(|e| format!("memory.write: {e}"))?;
     const MAX: usize = 10 * 1024 * 1024;
     if content.len() > MAX {
-        return Err(format!("memory.write: content too large ({} bytes, max {MAX})", content.len()));
+        return Err(ApiError::bad_request(format!("memory.write: content too large ({} bytes, max {MAX})", content.len())));
     }
-    let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("memory.write: {e}"))?;
+    let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.write"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.write: mkdir: {e}"))?;
 
     // Version history recorded BEFORE the live-file write below — reagent
@@ -213,7 +214,7 @@ pub(crate) fn memory_write_impl<'o>(
     // PR exists to fix. A visible, retriable write failure is strictly
     // safer than a silent data-integrity split.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.write: {e}"))?;
+        .map_err(|e| e.under("memory.write"))?;
     let (source, detail) = match &provenance {
         Some(p) => (crate::backend::storage::agent_native_memory_versions::source_for_caller(p.source), p.detail),
         None => ("agent_inferred", "{}"),
@@ -229,11 +230,11 @@ pub(crate) fn memory_write_impl<'o>(
     let tmp = dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
     if let Err(e) = std::fs::write(&tmp, content) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("memory.write: write tmp: {e}"));
+        return Err(format!("memory.write: write tmp: {e}").into());
     }
     if let Err(e) = std::fs::rename(&tmp, &dest) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("memory.write: rename: {e}"));
+        return Err(format!("memory.write: rename: {e}").into());
     }
 
     // reagent P1 on PR #2674 (found on memory_revert_impl, same gap exists
@@ -303,14 +304,14 @@ pub(crate) fn memory_history_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
     filename: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let owner = owner.into();
     crate::server::native_memory_handlers::validate_memory_filename(filename)
         .map_err(|e| format!("memory.history: {e}"))?;
     // See memory_write_impl's own comment — must key by the same resolved
     // canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.history: {e}"))?;
+        .map_err(|e| e.under("memory.history"))?;
     let versions: Vec<crate::backend::rpc_types::NativeMemoryVersionMeta> = state
         .id_store
         .agent_native_memory_version_list(&version_agent_id, filename)
@@ -318,8 +319,7 @@ pub(crate) fn memory_history_impl<'o>(
         .into_iter()
         .map(crate::server::native_memory_versions::version_summary_to_meta)
         .collect();
-    serde_json::to_value(crate::backend::rpc_types::NativeMemoryHistoryResult { versions })
-        .map_err(|e| e.to_string())
+    Ok(serde_json::to_value(crate::backend::rpc_types::NativeMemoryHistoryResult { versions }).map_err(|e| e.to_string())?)
 }
 
 pub(crate) fn memory_diff_impl<'o>(
@@ -327,38 +327,38 @@ pub(crate) fn memory_diff_impl<'o>(
     owner: impl Into<SelfOwner<'o>>,
     from_version_id: &str,
     to_version_id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let owner = owner.into();
     let agent_id = owner.label();
     // See memory_write_impl's own comment — must compare against the same
     // resolved canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.diff: {e}"))?;
+        .map_err(|e| e.under("memory.diff"))?;
     let from = state
         .id_store
         .agent_native_memory_version_get(from_version_id)
         .map_err(|e| format!("memory.diff: store: {e}"))?
-        .ok_or_else(|| format!("memory.diff: version {from_version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("memory.diff: version {from_version_id} not found")))?;
     let to = state
         .id_store
         .agent_native_memory_version_get(to_version_id)
         .map_err(|e| format!("memory.diff: store: {e}"))?
-        .ok_or_else(|| format!("memory.diff: version {to_version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("memory.diff: version {to_version_id} not found")))?;
     // reagent P1 — see the identical check in native_memory_handlers.rs's
     // WS RPC handler for the full rationale.
     if from.agent_id != version_agent_id || to.agent_id != version_agent_id {
-        return Err(format!("memory.diff: one or both versions do not belong to {agent_id}"));
+        return Err(ApiError::internal(format!("memory.diff: one or both versions do not belong to {agent_id}")));
     }
     // reagent P2 — see the identical check in native_memory_handlers.rs's
     // WS RPC handler for the full rationale.
     if from.filename != to.filename {
-        return Err(format!(
+        return Err(ApiError::internal(format!(
             "memory.diff: from_version_id and to_version_id are versions of different files ({} vs {})",
             from.filename, to.filename
-        ));
+        )));
     }
     let diff = crate::server::native_memory_handlers::line_diff(&from.content, &to.content);
-    serde_json::to_value(crate::backend::rpc_types::NativeMemoryDiffResult { diff }).map_err(|e| e.to_string())
+    Ok(serde_json::to_value(crate::backend::rpc_types::NativeMemoryDiffResult { diff }).map_err(|e| e.to_string())?)
 }
 
 pub(crate) fn memory_revert_impl<'o>(
@@ -366,7 +366,7 @@ pub(crate) fn memory_revert_impl<'o>(
     owner: impl Into<SelfOwner<'o>>,
     filename: &str,
     target_version_id: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, ApiError> {
     let owner = owner.into();
     let agent_id = owner.label();
     crate::server::native_memory_handlers::validate_memory_filename(filename)
@@ -375,20 +375,20 @@ pub(crate) fn memory_revert_impl<'o>(
     // See memory_write_impl's own comment — must key/compare against the
     // same resolved canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
-        .map_err(|e| format!("memory.revert: {e}"))?;
+        .map_err(|e| e.under("memory.revert"))?;
 
     let target = state
         .id_store
         .agent_native_memory_version_get(target_version_id)
         .map_err(|e| format!("memory.revert: store: {e}"))?
-        .ok_or_else(|| format!("memory.revert: version {target_version_id} not found"))?;
+        .ok_or_else(|| ApiError::not_found(format!("memory.revert: version {target_version_id} not found")))?;
     if target.agent_id != version_agent_id || target.filename != filename {
-        return Err(format!(
+        return Err(ApiError::internal(format!(
             "memory.revert: version {target_version_id} does not belong to {agent_id}/{filename}"
-        ));
+        )));
     }
 
-    let dir = owner.dir_for_write(&state.mstore).map_err(|e| format!("memory.revert: {e}"))?;
+    let dir = owner.dir_for_write(&state.mstore).map_err(|e| e.under("memory.revert"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("memory.revert: mkdir: {e}"))?;
 
     // Version recorded BEFORE the live-file write below — same fs-watch-race
@@ -406,11 +406,11 @@ pub(crate) fn memory_revert_impl<'o>(
     let tmp = dir.join(format!(".{}.{}.tmp", filename, uuid::Uuid::new_v4()));
     if let Err(e) = std::fs::write(&tmp, &target.content) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("memory.revert: write tmp: {e}"));
+        return Err(format!("memory.revert: write tmp: {e}").into());
     }
     if let Err(e) = std::fs::rename(&tmp, &dest) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("memory.revert: rename: {e}"));
+        return Err(format!("memory.revert: rename: {e}").into());
     }
 
     // reagent P1 on PR #2674: this App-API path backing the `MemoryRevert`
@@ -447,8 +447,8 @@ pub(crate) fn memory_revert_impl<'o>(
     // (canonical UUID), not the raw agent_id slug parameter.
     state.broker.publish_event_for::<crate::backend::mps_events::AgentMemoryChanged>(&version_agent_id, &(), vec![], 0);
 
-    serde_json::to_value(crate::backend::rpc_types::NativeMemoryRevertResult {
+    Ok(serde_json::to_value(crate::backend::rpc_types::NativeMemoryRevertResult {
         version: crate::server::native_memory_versions::version_to_meta(&new_version),
     })
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string())?)
 }

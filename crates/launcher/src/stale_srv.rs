@@ -12,7 +12,8 @@
 //!
 //! Only a process that is an `agentmux-srv` binary is stopped, and never one
 //! started headless (`--headless` / `AGENTMUX_HEADLESS=1`), which runs on its
-//! own by design, and never one whose parent is still an AgentMux launcher:
+//! own by design (the caller is told, [`Reclaim::HeadlessRunning`], so it can say so
+//! and not try to start a second srv on the same folder), and never one whose parent is still an AgentMux launcher:
 //! winning the single-instance socket isn't proof enough on its own, since two
 //! local builds of one checkout can share a data dir with different sockets.
 
@@ -28,13 +29,82 @@ const SRV_LOCK_FILE: &str = "srv.lock";
 /// first) before its whole process group is killed.
 const TERM_GRACE: Duration = Duration::from_secs(10);
 
+/// What [`reclaim_stale_srv_lock`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reclaim {
+    /// Nobody holds the lock, or a stale srv was stopped: the srv spawn that follows can take it.
+    Free,
+    /// An srv started headless holds it (process `pid`). It runs on its own by design and is not stopped; a second srv
+    /// on this folder would fail on the lock.
+    HeadlessRunning { pid: i32 },
+    /// Something holds the lock that is not stopped (another instance's srv, another program, one that would not stop):
+    /// the srv spawn that follows fails on the lock and says so.
+    Left,
+}
+
+/// The title and the words for a person who opens AgentMux while an srv started headless holds its folder: it is running,
+/// without a window; here is how to use it, and how to get the app window instead. Not the splash's bare "interrupted".
+pub fn headless_running_words(pid: i32) -> (&'static str, String) {
+    (
+        "AgentMux is already running",
+        format!(
+            "AgentMux is already running without a window on this computer (process {pid}).\n\nOpen it in your browser with `agentmux open` in a terminal.\n\nTo use the app window instead, stop it with `agentmux stop`, then open AgentMux again."
+        ),
+    )
+}
+
+/// [`reclaim_stale_srv_lock`], and when a server started headless runs this folder: say what is running and how to use it
+/// or replace it, and stop. A second srv would fail on the folder's lock, and the splash would end on a bare "interrupted".
+pub fn reclaim_or_say_headless_running(data_dir: &Path) {
+    if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
+        let (title, body) = headless_running_words(pid);
+        crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
+        tell_the_person(title, &body);
+        std::process::exit(0);
+    }
+}
+
+/// Print the words, and on macOS show them in a native alert too: a launcher started from the Finder has no terminal to print
+/// to. The text goes to `osascript` as arguments, never into the script, so nothing in it is parsed. Not
+/// `show_fatal_dialog`, whose other callers (out of memory, an expired upgrade) do not wait on a button.
+fn tell_the_person(title: &str, body: &str) {
+    eprintln!("{body}");
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button \"OK\" with icon caution",
+                "-e",
+                "end run",
+            ])
+            .arg(title)
+            .arg(body)
+            .stdin(std::process::Stdio::null())
+            .output();
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
+}
+
+/// Whether an `agentmux-srv` was started headless, from its arguments and its arguments with its environment
+/// (`ps` without and with `e`); either one that could not be read counts as not.
+fn started_headless(args: Option<&str>, with_env: Option<&str>) -> bool {
+    let env = with_env.is_some_and(|c| c.split_whitespace().any(|w| w == "AGENTMUX_HEADLESS=1" || w == "AGENTMUX_HEADLESS=true"));
+    let arg = args.is_some_and(|c| c.split_whitespace().any(|a| a == "--headless"));
+    env || arg
+}
+
 /// If `<data_dir>/srv.lock` is held, stop the stale srv holding it. Returns
 /// once the lock is free, or the holder can't be stopped (the srv spawn that
-/// follows then fails and reports it as before).
-pub fn reclaim_stale_srv_lock(data_dir: &Path) {
+/// follows then fails and reports it as before), or says that a headless srv
+/// holds it.
+pub fn reclaim_stale_srv_lock(data_dir: &Path) -> Reclaim {
     let lock_path = data_dir.join(SRV_LOCK_FILE);
     if lock_is_free(&lock_path) {
-        return;
+        return Reclaim::Free;
     }
     // srv records its PID in the lock file; one from a release before that
     // left it empty, so fall back to asking lsof who has the file open.
@@ -47,7 +117,7 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
             "stale-srv: {} is held but its holder can't be identified; leaving it",
             lock_path.display()
         ));
-        return;
+        return Reclaim::Left;
     };
     // `comm` is the executable as one field (a full path on macOS, which can
     // hold spaces: `/Volumes/AgentMux 3/...`; the first 15 characters of the
@@ -55,7 +125,7 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
     // process' arguments and environment can hold secrets.
     let Some(comm) = ps_field(pid, "comm=", false) else {
         crate::log(&format!("stale-srv: lock names pid {pid}, which isn't running; leaving it"));
-        return;
+        return Reclaim::Left;
     };
     let exe_name = Path::new(&comm)
         .file_name()
@@ -63,15 +133,11 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
         .unwrap_or_default();
     if !exe_name.starts_with("agentmux-srv") {
         crate::log(&format!("stale-srv: lock names pid {pid} ({exe_name}), which isn't agentmux-srv; leaving it"));
-        return;
+        return Reclaim::Left;
     }
-    let headless_env = ps_field(pid, "command=", true)
-        .is_some_and(|with_env| with_env.split_whitespace().any(|w| w == "AGENTMUX_HEADLESS=1" || w == "AGENTMUX_HEADLESS=true"));
-    let headless_arg = ps_field(pid, "command=", false)
-        .is_some_and(|args| args.split_whitespace().any(|a| a == "--headless"));
-    if headless_arg || headless_env {
+    if started_headless(ps_field(pid, "command=", false).as_deref(), ps_field(pid, "command=", true).as_deref()) {
         crate::log(&format!("stale-srv: pid {pid} is a headless srv using this data dir; leaving it"));
-        return;
+        return Reclaim::HeadlessRunning { pid };
     }
 
     // Only an srv whose launcher is really gone: winning this launcher's
@@ -88,7 +154,7 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
             crate::log(&format!(
                 "stale-srv: srv pid {pid} still has its launcher (pid {ppid}, {parent}); another instance owns this data dir, leaving it"
             ));
-            return;
+            return Reclaim::Left;
         }
     }
 
@@ -100,7 +166,7 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
     if wait_for_free(&lock_path, TERM_GRACE) {
         crate::log(&format!("stale-srv: pid {pid} exited after SIGTERM; lock is free"));
         kill_orphaned_agents(data_dir, pid);
-        return;
+        return Reclaim::Free;
     }
     // srv leads its own process group (srv_spawner's process_group(0)); take
     // what else is in it down with it.
@@ -109,8 +175,10 @@ pub fn reclaim_stale_srv_lock(data_dir: &Path) {
     if wait_for_free(&lock_path, Duration::from_secs(3)) {
         crate::log(&format!("stale-srv: pid {pid} killed; lock is free"));
         kill_orphaned_agents(data_dir, pid);
+        Reclaim::Free
     } else {
         crate::log(&format!("stale-srv: lock still held after killing pid {pid}"));
+        Reclaim::Left
     }
 }
 
@@ -251,7 +319,31 @@ mod tests {
         // The lock names this test process, which isn't agentmux-srv: nothing
         // may be signalled, and the lock stays held.
         std::fs::write(&lock, std::process::id().to_string()).unwrap();
-        reclaim_stale_srv_lock(dir.path());
+        assert_eq!(reclaim_stale_srv_lock(dir.path()), Reclaim::Left);
         assert!(!lock_is_free(&lock));
+    }
+
+    #[test]
+    fn a_free_lock_is_free() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(reclaim_stale_srv_lock(dir.path()), Reclaim::Free);
+    }
+
+    #[test]
+    fn an_srv_started_headless_is_told_from_either_its_arguments_or_its_environment() {
+        assert!(started_headless(Some("/x/agentmux-srv --headless --web-port 7380"), None));
+        assert!(started_headless(None, Some("/x/agentmux-srv HOME=/h AGENTMUX_HEADLESS=1 PATH=/bin")));
+        assert!(started_headless(None, Some("/x/agentmux-srv AGENTMUX_HEADLESS=true")));
+        assert!(!started_headless(Some("/x/agentmux-srv --wavedata /d"), Some("/x/agentmux-srv HOME=/h AGENTMUX_HEADLESS=0")));
+        assert!(!started_headless(None, None), "nothing read is not headless");
+    }
+
+    #[test]
+    fn the_words_for_a_running_headless_srv_say_what_it_is_and_what_to_do() {
+        let (title, body) = headless_running_words(4242);
+        assert_eq!(title, "AgentMux is already running");
+        assert!(body.contains("without a window") && body.contains("4242"), "{body}");
+        assert!(body.contains("`agentmux open`") && body.contains("`agentmux stop`"), "{body}");
+        assert!(!body.to_lowercase().contains("interrupted"));
     }
 }

@@ -43,7 +43,7 @@ fn calling_agent(state: &AppState, caller: Option<&Caller>) -> Result<AgentDefin
     let Some(uid) = caller.and_then(Caller::uid) else {
         return Err("the Google tools work only for an agent AgentMux started: this request carried no agent token".to_string());
     };
-    SelfOwner::caller_row(uid, &state.mstore)
+    SelfOwner::caller_row(uid, &state.mstore).map_err(|e| e.to_string())
 }
 
 /// `GET /api/v1/google/self/services`: `{ account, accounts, services: [{ service,

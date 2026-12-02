@@ -485,6 +485,44 @@ fn a_reply_cut_off_after_citations_is_kept_and_an_interrupted_line_cannot_stand_
 }
 
 #[test]
+fn a_cited_block_is_dropped_only_for_a_complete_block_with_the_same_citations() {
+    let streamed = |complete: Value| {
+        vec![
+            user("go"),
+            start("m1"),
+            block_start(0, json!({ "type": "text", "text": "" })),
+            text_delta(0, "see"),
+            delta(0, json!({ "type": "citations_delta", "citation": { "url": "a" } })),
+            delta(0, json!({ "type": "citations_delta", "citation": { "url": "b" } })),
+            stop(0),
+            assistant("m1", vec![complete]),
+            result(),
+        ]
+    };
+    let same = json!({ "type": "text", "text": "see", "citations": [{ "url": "a" }, { "url": "b" }] });
+    let old = streamed(same);
+    let (new, plan) = check(&old, WindowEnd::Final);
+    assert_eq!(no_fragments(&new), Ok(()), "the same citations, in order, prove the block: {new:?}");
+    assert_eq!(plan.stats.unproven_fragments, 0);
+    // The text alone is not the proof: missing, other, fewer, reordered and extra citations keep the fragments.
+    let wrong = [
+        json!({ "type": "text", "text": "see" }),
+        json!({ "type": "text", "text": "see", "citations": [{ "url": "a" }, { "url": "c" }] }),
+        json!({ "type": "text", "text": "see", "citations": [{ "url": "a" }] }),
+        json!({ "type": "text", "text": "see", "citations": [{ "url": "b" }, { "url": "a" }] }),
+        json!({ "type": "text", "text": "see", "citations": [{ "url": "a" }, { "url": "b" }, { "url": "c" }] }),
+    ];
+    for complete in wrong {
+        let old = streamed(complete.clone());
+        let (new, _) = check(&old, WindowEnd::Final);
+        assert_eq!(new, old, "the fragments stay for {complete}");
+        // The checker, apart from the planner: a window that dropped them anyway is refused.
+        let dropped: Vec<String> = old.iter().filter(|l| !is_fragment(l)).cloned().collect();
+        assert!(verify(&old, &dropped).is_err(), "the checker must refuse a drop for {complete}");
+    }
+}
+
+#[test]
 fn the_fragments_kept_as_unproven_are_counted_by_why() {
     // A message of another role, and a reply with a delta of a kind this module cannot reassemble.
     let other_role = ev(Value::Null, json!({ "type": "message_start", "message": { "id": "u", "role": "user", "content": [] } }));

@@ -44,7 +44,13 @@ function ContextMenuRow(props: {
                 "ctx-menu-item--danger": !!item.danger,
                 "ctx-menu-item--focused": props.focused,
             }}
-            onPointerDown={(e) => {
+            // A row acts when the button is let go (a click), as the other menus here and the system's do. Acting on the
+            // press made whatever the item opened (a name box, a popover) appear while the button was still down, and
+            // that same press's mousedown then reached the page and moved the focus off it (#48975).
+            onPointerDown={(e) => e.stopPropagation()}
+            // A press on a row must not move the focus: it stays where the menu put it until the pick closes the menu.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
                 e.stopPropagation();
                 if (!item.disabled) props.onPick();
             }}

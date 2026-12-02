@@ -13,6 +13,9 @@
 //! through `srv_get_json` and `srv_post_json`; the tools that write their request by hand move
 //! here family by family.
 
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
 use super::*;
 
 /// The name a call's failure carries, and the mark between the status and what srv said: a dash,
@@ -48,12 +51,30 @@ impl ToolCtx<'_> {
 
     /// POST `body` to `path`: srv's answer, as JSON.
     pub(super) async fn post_json<'n>(&self, path: &str, body: &Value, name: impl Into<Named<'n>>) -> Result<Value> {
+        self.post_as(path, body, name).await
+    }
+
+    /// POST `body` to `path`: srv's answer, read as `T`.
+    pub(super) async fn post_as<'n, T: DeserializeOwned>(&self, path: &str, body: &(impl Serialize + ?Sized), name: impl Into<Named<'n>>) -> Result<T> {
         let sent = self.client.post(self.srv_url(path)).header(AUTH_KEY_HEADER, self.auth_key).json(body).send().await;
         read_json(accepted(sent, name.into()).await?).await
     }
 
+    /// [`Self::post_as`] for a call srv may hold while it asks the person: `limit` is how long this
+    /// request waits, in place of the client's own limit.
+    pub(super) async fn post_as_within<'n, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &(impl Serialize + ?Sized),
+        name: impl Into<Named<'n>>,
+        limit: std::time::Duration,
+    ) -> Result<T> {
+        let sent = self.client.post(self.srv_url(path)).header(AUTH_KEY_HEADER, self.auth_key).timeout(limit).json(body).send().await;
+        read_json(accepted(sent, name.into()).await?).await
+    }
+
     /// POST `body` to `path` where only srv's yes matters: the answer is not read.
-    pub(super) async fn post<'n>(&self, path: &str, body: &Value, name: impl Into<Named<'n>>) -> Result<()> {
+    pub(super) async fn post<'n>(&self, path: &str, body: &(impl Serialize + ?Sized), name: impl Into<Named<'n>>) -> Result<()> {
         let sent = self.client.post(self.srv_url(path)).header(AUTH_KEY_HEADER, self.auth_key).json(body).send().await;
         accepted(sent, name.into()).await.map(|_| ())
     }
@@ -70,6 +91,6 @@ async fn accepted(sent: reqwest::Result<reqwest::Response>, name: Named<'_>) -> 
     Ok(resp)
 }
 
-async fn read_json(resp: reqwest::Response) -> Result<Value> {
+async fn read_json<T: DeserializeOwned>(resp: reqwest::Response) -> Result<T> {
     resp.json().await.map_err(|e| anyhow::anyhow!("response parse failed: {e}"))
 }

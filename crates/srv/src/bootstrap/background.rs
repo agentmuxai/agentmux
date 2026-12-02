@@ -501,7 +501,7 @@ fn start_cloud_services(
     crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
-    crate::backend::update::init(event_bus.clone(), config_watcher.clone());
+    crate::backend::update::init(event_bus.clone(), config_watcher.clone(), crate::headless::active());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
     // What the last quit stopped of the agents' background work, to tell them.
@@ -567,7 +567,8 @@ fn warm_agent_clis(mstore: &Arc<Store>) {
 /// switch is off (`history:sessionfilesweep`, off until the history migration turns it on).
 fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::ConfigState>) {
     let (mstore, config) = (Arc::clone(mstore), Arc::clone(config));
-    tokio::spawn(run_archive_sweeps(move || {
+    let flag = Arc::clone(&config);
+    tokio::spawn(run_flagged_sweeps(move || backend::provider_sessions::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
         let (mstore, config) = (Arc::clone(&mstore), Arc::clone(&config));
         async move {
             let policy = backend::provider_sessions::Policy::from_extra(&config.get_settings().extra);
@@ -593,7 +594,8 @@ fn start_provider_session_sweep(mstore: &Arc<Store>, config: &Arc<wconfig::Confi
 /// log. It removes, imports and locks nothing, and does nothing while the setting is off.
 fn start_provider_session_report(config: &Arc<wconfig::ConfigState>) {
     let config = Arc::clone(config);
-    tokio::spawn(run_archive_sweeps(move || {
+    let flag = Arc::clone(&config);
+    tokio::spawn(run_flagged_sweeps(move || backend::provider_sessions::report_enabled(&flag.get_settings().extra), move || {
         let config = Arc::clone(&config);
         async move {
             let extra = config.get_settings().extra.clone();
@@ -621,13 +623,14 @@ fn start_provider_session_report(config: &Arc<wconfig::ConfigState>) {
     }));
 }
 
-/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly,
-/// when `history:compactmigrate` or its dry run is set. Each zone is rewritten beside its old file and
+/// The reduce pass of the compact-form upgrade (spec section 9): a minute after start, then hourly, and at once
+/// (within a minute) when `history:compactmigrate` or its dry run is turned on. Each zone is rewritten beside its old file and
 /// swapped in one transaction; a zone that fails a check is left as it was.
 fn start_history_compact_migration(config: &Arc<wconfig::ConfigState>, mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
     let config = Arc::clone(config);
     let (mstore, filestore) = (Arc::clone(mstore), Arc::clone(filestore));
-    tokio::spawn(run_archive_sweeps(move || {
+    let flag = Arc::clone(&config);
+    tokio::spawn(run_flagged_sweeps(move || backend::transcript::migrate_run::Policy::from_extra(&flag.get_settings().extra).enabled, move || {
         let config = Arc::clone(&config);
         let (mstore, filestore) = (Arc::clone(&mstore), Arc::clone(&filestore));
         async move {
@@ -736,6 +739,37 @@ fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason,
 const ARCHIVE_FIRST_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
 const ARCHIVE_SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(3600);
 
+/// How often a flagged pass looks at its flag.
+const FLAG_LOOK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Run `sweep` on the archiver's schedule (a minute after start, then hourly) while `flag_on` says it is on, and also as soon
+/// as the flag is turned on: it is looked at every minute (the settings are in memory), and a flag that has gone from off to
+/// on since the last look runs the pass then, and the hourly wait starts again from it. A pass whose flag is off is not run;
+/// one whose flag stays on is not run twice inside the hour. A pass that is running is not interrupted by a look. Never returns.
+async fn run_flagged_sweeps<F, Fut>(flag_on: impl Fn() -> bool, mut sweep: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let mut looks = tokio::time::interval_at(tokio::time::Instant::now() + ARCHIVE_FIRST_SWEEP, FLAG_LOOK_EVERY);
+    looks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut was_on = flag_on();
+    let mut next_sweep = tokio::time::Instant::now() + ARCHIVE_FIRST_SWEEP;
+    loop {
+        looks.tick().await;
+        let on = flag_on();
+        let turned_on = on && !was_on;
+        was_on = on;
+        if on && (turned_on || tokio::time::Instant::now() >= next_sweep) {
+            sweep().await;
+            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+        } else if tokio::time::Instant::now() >= next_sweep {
+            // Due while the flag is off: nothing to run, and the next try is an hour on (or the moment the flag is turned on).
+            next_sweep = tokio::time::Instant::now() + ARCHIVE_SWEEP_EVERY;
+        }
+    }
+}
+
 /// Run `sweep` on the session archiver's schedule. Never returns.
 async fn run_archive_sweeps<F, Fut>(mut sweep: F)
 where
@@ -771,6 +805,87 @@ mod archive_schedule_tests {
         assert_eq!(sweeps.load(Ordering::SeqCst), 1, "the first sweep comes after a minute, not an hour");
         tokio::time::sleep(Duration::from_secs(3600)).await;
         assert_eq!(sweeps.load(Ordering::SeqCst), 2, "then hourly");
+        task.abort();
+    }
+}
+
+#[cfg(test)]
+mod flagged_sweep_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::Duration;
+
+    fn spawn(on: &Arc<AtomicBool>) -> (Arc<AtomicU32>, tokio::task::JoinHandle<()>) {
+        let sweeps = Arc::new(AtomicU32::new(0));
+        let (counter, flag) = (Arc::clone(&sweeps), Arc::clone(on));
+        let task = tokio::spawn(run_flagged_sweeps(
+            move || flag.load(Ordering::SeqCst),
+            move || {
+                let counter = Arc::clone(&counter);
+                async move {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+            },
+        ));
+        (sweeps, task)
+    }
+
+    async fn pass(secs: u64) {
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flag_that_stays_off_never_runs_the_pass() {
+        let on = Arc::new(AtomicBool::new(false));
+        let (sweeps, task) = spawn(&on);
+        pass(3 * 3600 + 5).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 0);
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flag_that_is_turned_on_runs_one_pass_within_a_minute() {
+        let on = Arc::new(AtomicBool::new(false));
+        let (sweeps, task) = spawn(&on);
+        pass(10 * 60).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 0, "off: nothing ran, at the first sweep's minute or after");
+        on.store(true, Ordering::SeqCst);
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "turned on: it ran without waiting for the hour");
+        pass(30 * 60).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "and not again while the flag stays on");
+        pass(31 * 60).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 2, "then hourly from the run it was turned on for");
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flag_that_stays_on_runs_a_minute_after_start_then_hourly_and_never_twice_in_a_minute() {
+        let on = Arc::new(AtomicBool::new(true));
+        let (sweeps, task) = spawn(&on);
+        pass(59).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 0);
+        pass(2).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "the first pass comes after a minute");
+        pass(59 * 60 - 5).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "looking every minute does not run it again");
+        pass(66).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 2, "the hourly pass");
+        task.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_flag_turned_off_and_on_again_runs_again_and_one_turned_off_stops_the_hourly_pass() {
+        let on = Arc::new(AtomicBool::new(true));
+        let (sweeps, task) = spawn(&on);
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1);
+        on.store(false, Ordering::SeqCst);
+        pass(2 * 3600).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 1, "off: the hourly pass does not run");
+        on.store(true, Ordering::SeqCst);
+        pass(61).await;
+        assert_eq!(sweeps.load(Ordering::SeqCst), 2, "on again: it runs at once");
         task.abort();
     }
 }

@@ -14,7 +14,7 @@
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
 149 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
-157 crates/cef/src/browser_api/act.rs::act
+155 crates/cef/src/browser_api/act.rs::act
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
 126 crates/cef/src/browser_api/routes.rs::screenshot
@@ -241,7 +241,7 @@
 103 crates/srv/src/server/app_api/bundle/export_for_agent.rs::build_export_for_agent
 105 crates/srv/src/server/app_api/bundle/export_for_agent.rs::bundle_export_for_agent_with_history_impl
 142 crates/srv/src/server/app_api/dev_server.rs::handle_register_dev_server
-120 crates/srv/src/server/app_api/global_memory.rs::global_memory_write_inner
+117 crates/srv/src/server/app_api/global_memory.rs::global_memory_write_inner
 110 crates/srv/src/server/app_api/layout.rs::layout_open_impl
 109 crates/srv/src/server/app_api/memory.rs::memory_write_impl
 116 crates/srv/src/server/browser_bypass_routes.rs::handle_ui_browser_request_bypass
@@ -258,7 +258,7 @@
 132 crates/srv/src/server/service/tab_lifecycle.rs::handle_create_tab
 118 crates/srv/src/server/service/tab_move.rs::handle_move_block_to_tab
 122 crates/srv/src/server/service/tab_move.rs::handle_promote_block_to_tab
-111 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
+114 crates/srv/src/server/service/tear_off.rs::handle_tear_off_block
 124 crates/srv/src/server/service/window_close.rs::handle_close_window
 129 crates/srv/src/server/shell_secrets.rs::inject
 135 crates/srv/src/server/system_install_handlers.rs::spawn_system_install_task

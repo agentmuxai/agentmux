@@ -4,20 +4,27 @@
 //! `agent:memory:dreams_list` and `agent:memory:dream_get`: the Dreams record, read by the Memory pane
 //! (docs/specs/SPEC_DREAMS_BACKGROUND_MEMORY_ORGANIZING_2026_11_27.md §9).
 //!
-//! Both are **window-only**, like adopting memory: an opened dream holds quotes from the agent's sessions and the text of
+//! `agent:memory:dream_apply`, `dream_reject` and `dream_revert` are what the person decides about a dream there.
+//!
+//! All are **window-only**, like adopting memory: an opened dream holds quotes from the agent's sessions and the text of
 //! memory files, which is the person's to read and not another agent's.
 
 use std::sync::Arc;
 
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    CommandDreamGetData, CommandDreamsListData, DreamGetResult, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
-    COMMAND_DREAM_GET,
+    CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
+    DreamDecisionResult, DreamGetResult, DreamNowResult, DreamsListResult, RpcContext, COMMAND_DREAMS_LIST,
+    COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
 };
+use crate::backend::storage::dreams::trigger;
+use crate::server::app_api::dream_run;
+use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
 
 use super::AppState;
 
 const WHY: &str = "only the person reads the record of Dreams, in the Memory pane";
+const WHY_DECIDE: &str = "only the person decides about a dream, in the Memory pane";
 /// The most dreams a page holds, and what a list with no limit returns.
 const PAGE: u32 = 50;
 
@@ -46,7 +53,53 @@ fn dream_get(state: &AppState, ctx: &RpcContext, cmd: CommandDreamGetData) -> Re
     Ok(DreamGetResult { dream: dream.into(), ops: ops.into_iter().map(Into::into).collect() })
 }
 
+/// What the person decided, from the dream's state after it: the files a plan could not run on, or the new state.
+fn decision(state: &AppState, id: &str, ran: Result<Ran, String>) -> Result<DreamDecisionResult, String> {
+    let now = |state: &AppState| -> Result<String, String> {
+        Ok(state.id_store.dream_get(id).map_err(|e| format!("store: {e}"))?.map(|d| d.state).unwrap_or_default())
+    };
+    match ran? {
+        Ran::Done { steps } => Ok(DreamDecisionResult { state: now(state)?, steps: steps as u32, stale: Vec::new() }),
+        Ran::Stale(files) => Ok(DreamDecisionResult { state: now(state)?, steps: 0, stale: files }),
+    }
+}
+
+/// The three decisions run on a blocking thread: they read and write files and the record.
+async fn decide(
+    state: &AppState,
+    ctx: &RpcContext,
+    id: String,
+    run: fn(&AppState, &str, &str, i64) -> Result<Ran, String>,
+) -> Result<DreamDecisionResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let s = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let ran = run(&s, &id, trigger::PERSON, agentmux_common::time::now_ms());
+        decision(&s, &id, ran)
+    })
+    .await
+    .map_err(|e| format!("agent:memory:dream: {e}"))?
+}
+
+async fn dream_reject(state: &AppState, ctx: &RpcContext, cmd: CommandDreamRejectData) -> Result<DreamDecisionResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let s = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let ran = dream_reject_impl(&s, &cmd.id, trigger::PERSON, agentmux_common::time::now_ms()).map(|()| Ran::Done { steps: 0 });
+        decision(&s, &cmd.id, ran)
+    })
+    .await
+    .map_err(|e| format!("agent:memory:dream_reject: {e}"))?
+}
+
+/// Queue a dream of one agent's memory (the pass itself runs in the loop).
+fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Result<DreamNowResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    dream_run::dream_now(state, &cmd.agent_id, agentmux_common::time::now_ms()).map(|id| DreamNowResult { id })
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    dream_run::start_loop(state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();
@@ -56,6 +109,26 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_DREAM_GET, move |cmd: CommandDreamGetData, ctx| {
         let s = s.clone();
         async move { dream_get(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_NOW, move |cmd: CommandDreamNowData, ctx| {
+        let s = s.clone();
+        async move { dream_now(&s, &ctx, cmd) }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_APPLY, move |cmd: CommandDreamApplyData, ctx| {
+        let s = s.clone();
+        async move { decide(&s, &ctx, cmd.id, dream_apply_impl).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_REJECT, move |cmd: CommandDreamRejectData, ctx| {
+        let s = s.clone();
+        async move { dream_reject(&s, &ctx, cmd).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_REVERT, move |cmd: CommandDreamRevertData, ctx| {
+        let s = s.clone();
+        async move { decide(&s, &ctx, cmd.id, dream_revert_impl).await }
     });
 }
 
@@ -130,6 +203,7 @@ mod tests {
             evidence: "[]".into(),
             flags: "[]".into(),
             applied_version_id: String::new(),
+            merged_bases: "[]".into(),
         };
         state.id_store.dream_ops_insert("d1", &[mk("o1", "b.md"), mk("o2", "a.md")]).unwrap();
         let got = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "d1".into() }).unwrap();
@@ -138,5 +212,58 @@ mod tests {
         assert_eq!((got.ops[0].base_text.as_str(), got.ops[0].new_text.as_str()), ("old", "new"));
         let e = dream_get(&state, &RpcContext::operator_for_tests(), CommandDreamGetData { id: "nope".into() }).unwrap_err();
         assert!(e.starts_with("not-found"), "{e}");
+    }
+
+    /// An agent holds the instance auth key like everything else in its environment: it cannot decide about a dream.
+    #[tokio::test]
+    async fn an_agent_or_an_unproven_connection_cannot_decide() {
+        let state = test_state();
+        put(&state, "d1", "a", 1);
+        let agent = RpcContext { agent_id: "worker".to_string(), operator_proven: true, ..Default::default() };
+        for ctx in [agent, RpcContext::default()] {
+            let e = decide(&state, &ctx, "d1".into(), dream_apply_impl).await.unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+            let e = decide(&state, &ctx, "d1".into(), dream_revert_impl).await.unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+            let e = dream_reject(&state, &ctx, CommandDreamRejectData { id: "d1".into() }).await.unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_person_can_ask_for_a_dream_now() {
+        let state = test_state();
+        let agent = RpcContext { agent_id: "worker".to_string(), operator_proven: true, ..Default::default() };
+        for ctx in [agent, RpcContext::default()] {
+            let e = dream_now(&state, &ctx, CommandDreamNowData { agent_id: "a".into() }).unwrap_err();
+            assert!(e.starts_with("FORBIDDEN"), "{e}");
+        }
+        let e = dream_now(&state, &RpcContext::operator_for_tests(), CommandDreamNowData { agent_id: "nobody".into() }).unwrap_err();
+        assert!(e.contains("no agent"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn the_person_rejects_a_ready_dream_and_the_record_says_who() {
+        use crate::backend::storage::dreams::state as dstate;
+        let state = test_state();
+        put(&state, "d1", "a", 1);
+        for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::READY)] {
+            assert!(state.id_store.dream_move("d1", from, to, "", "", 2).unwrap());
+        }
+        let got = dream_reject(&state, &RpcContext::operator_for_tests(), CommandDreamRejectData { id: "d1".into() }).await.unwrap();
+        assert_eq!(got, DreamDecisionResult { state: dstate::REJECTED.into(), steps: 0, stale: vec![] });
+        let d = state.id_store.dream_get("d1").unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::REJECTED, trigger::PERSON));
+    }
+
+    #[tokio::test]
+    async fn a_dream_that_is_not_ready_is_not_applied_and_an_unknown_one_is_not_found() {
+        let state = test_state();
+        put(&state, "d1", "a", 1);
+        let ctx = RpcContext::operator_for_tests();
+        let e = decide(&state, &ctx, "d1".into(), dream_apply_impl).await.unwrap_err();
+        assert!(e.contains("not ready"), "{e}");
+        let e = decide(&state, &ctx, "nope".into(), dream_revert_impl).await.unwrap_err();
+        assert!(e.contains("not found"), "{e}");
     }
 }

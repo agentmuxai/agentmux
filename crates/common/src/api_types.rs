@@ -975,6 +975,9 @@ pub struct UiBrowserActRequest {
     pub option: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<bool>,
+    /// A click or a drag in a canvas (`ref` is the canvas): where, in the canvas's own pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<crate::browser_control_types::ActPoint>,
 }
 
 /// `POST /api/v1/ui/browser/set_files` — backs `BrowserSetFiles`

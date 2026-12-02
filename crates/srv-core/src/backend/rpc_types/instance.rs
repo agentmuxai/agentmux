@@ -247,6 +247,11 @@ pub struct RecentSessionRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub handover: Option<HandoverSummary>,
+    /// The Vault key (its label) the agent's model route waits for after a move, when it has one: the My Agents tile reads `Needs a key`.
+    /// The route is taken when the key lands. Absent for an agent that waits for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub needs_key: Option<String>,
 }
 
 /// An agent's hand-over mark as the My Agents list shows it (the mark itself is `registry::Handover`).

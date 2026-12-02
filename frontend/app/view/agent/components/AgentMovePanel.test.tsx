@@ -126,4 +126,10 @@ describe("AgentMovePanel", () => {
         fireEvent.click(screen.getByTestId("agent-move-close"));
         expect(onClose).toHaveBeenCalled();
     });
+
+    it("has no Close where the panel is the pane's own content", () => {
+        render(() => <AgentMovePanel agentId="uid-x" agentName="Alpha" handover={{ to: "charlie", state: "moved", at_ms: 1 }} />);
+        expect(screen.queryByTestId("agent-move-close")).toBeNull();
+        expect(screen.getByTestId("agent-move-bring-back-force")).toBeTruthy();
+    });
 });

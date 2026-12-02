@@ -28,6 +28,7 @@ fn op_on(id: &str, file: &str) -> DreamOp {
         evidence: "[]".into(),
         flags: "[]".into(),
         applied_version_id: String::new(),
+        merged_bases: "[]".into(),
     }
 }
 
@@ -368,4 +369,36 @@ fn dreams_made_in_one_millisecond_are_all_reachable_across_pages() {
         seen.extend(page.into_iter().map(|d| d.id));
     }
     assert_eq!(seen, ["d5", "d4", "d3", "d2", "d1"], "every dream once, newest id first");
+}
+
+#[test]
+fn a_table_an_earlier_build_made_gains_the_merged_bases_column_and_keeps_its_rows() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE db_dream_ops (
+            id TEXT PRIMARY KEY, dream_id TEXT NOT NULL, seq INTEGER NOT NULL, op TEXT NOT NULL, filename TEXT NOT NULL,
+            merged_from TEXT NOT NULL DEFAULT '[]', base_hash TEXT NOT NULL DEFAULT '', base_text TEXT NOT NULL DEFAULT '',
+            new_text TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL DEFAULT '', evidence TEXT NOT NULL DEFAULT '[]',
+            flags TEXT NOT NULL DEFAULT '[]', applied_version_id TEXT NOT NULL DEFAULT '');
+         INSERT INTO db_dream_ops (id, dream_id, seq, op, filename) VALUES ('o1', 'd1', 0, 'rewrite', 'a.md');",
+    )
+    .unwrap();
+    apply_schema(&conn).unwrap();
+    apply_schema(&conn).unwrap();
+    let bases: String = conn.query_row("SELECT merged_bases FROM db_dream_ops WHERE id = 'o1'", [], |r| r.get(0)).unwrap();
+    assert_eq!(bases, "[]");
+}
+
+#[test]
+fn what_a_merge_read_of_the_files_it_removes_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.dream_insert(&dream("d1", "agent-a", NOW)).unwrap();
+    let mut o = op_on("o1", "a.md");
+    o.op = op::MERGE.into();
+    o.merged_from = r#"["b.md"]"#.into();
+    o.merged_bases = r#"[{"file":"b.md","hash":"hb","text":"B"}]"#.into();
+    s.dream_ops_insert("d1", &[o.clone()]).unwrap();
+    let back = s.dream_ops("d1").unwrap();
+    assert_eq!(back[0].merged_bases, o.merged_bases);
 }

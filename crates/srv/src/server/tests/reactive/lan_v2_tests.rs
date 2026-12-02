@@ -155,6 +155,7 @@ async fn a_bad_v2_fails_the_jekt_and_a_failed_v1_claims_nothing() {
     let mut bad_v1 = signed(&wrong_private, Some(("uid-k", &uid_private)));
     verify_lan_signature(&state, &mut bad_v1).await;
     assert_eq!(bad_v1.lan_verified, Some(false));
+    assert_eq!(crate::backend::reactive::sanitize::delivery_how(&bad_v1).1, "unverified", "a signature that does not verify is shown as a failed check");
     assert_eq!(bad_v1.lan_claimed_uid, "", "v2 is checked only after v1 verified");
 }
 

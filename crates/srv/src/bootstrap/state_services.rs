@@ -284,6 +284,8 @@ pub fn spawn_state_services(state: &AppState) {
     crate::server::browser_host_sync::spawn(state.clone());
     // Every agent's runtime state is looked at and each change published (`agentruntime:changed:<id>`).
     crate::server::agent_runtime::spawn(state.clone());
+    // srv's own memory and what holds it, logged every five minutes (`backend::mem_census`).
+    crate::server::muxspect_memory::spawn_reporter(state.clone());
     spawn_spend_services(state);
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());
@@ -516,7 +518,6 @@ pub fn attach_listeners(
 /// Starts the loops that run for as long as the servers do and stop with `stdin_token`.
 pub fn spawn_serving_loops(
     state: &AppState,
-    headless: bool,
     stdin_token: &tokio_util::sync::CancellationToken,
 ) {
     let fleet_source = backend::fleet_source::FleetSource::live(
@@ -546,13 +547,12 @@ pub fn spawn_serving_loops(
     // The cloud presence record, published from the fleet feed's snapshot
     // while signed in (`muxbus::wan_presence`). Here rather than beside
     // `wan_publish::spawn` because the feed exists only once AppState does.
-    // A headless srv doesn't publish unless forced (`wan_presence::policy`).
+    // Whether this install publishes by default is `wan_presence::policy`'s: a headless srv follows the desktop's rule.
     crate::muxbus::cloud_installs::install(Arc::clone(&state.id_store), state.http_client.clone());
     crate::muxbus::wan_presence::spawn(
         Arc::clone(&state.fleet_feed),
         Arc::clone(&state.id_store),
         Arc::clone(&state.config_watcher),
-        headless,
         stdin_token.clone(),
     );
 }

@@ -263,7 +263,7 @@ pub(crate) async fn handle_ui_screenshot(
         Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
     };
 
-    let host_resp = match proxy_to_host(&state, &host, "screenshot", json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region })).await {
+    let host_resp = match proxy_to_host(&state, &host, "screenshot", json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region, "canvas": req.canvas, "scale": req.scale })).await {
         Ok(v) => v,
         Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
     };
@@ -1465,6 +1465,7 @@ pub(crate) async fn handle_ui_browser_act(
             "checked": req.checked,
             "approved": approved.is_some(),
             "approved_as": approved,
+            "point": req.point,
         })
     };
     let first = match proxy_value(&state, "act", body(None), std::time::Duration::from_secs(20)).await {
@@ -1477,6 +1478,11 @@ pub(crate) async fn handle_ui_browser_act(
     let Some(ask) = first.pointer("/after/needs_approval").cloned() else {
         // A fill into a secret field says which kind in the Log (never the value).
         return log().secret_fill(&first).outcome(&state, Ok(first));
+    };
+    // A canvas's question carries its picture, marked with the point (spec §4.4).
+    let ask = match crate::server::browser_canvas_card::with_card(&first, ask) {
+        Ok(ask) => ask,
+        Err(e) => return log().outcome(&state, Err(e)),
     };
     // Bypass (bypass spec §4.1): the person let this agent click without
     // asking on this page's site.

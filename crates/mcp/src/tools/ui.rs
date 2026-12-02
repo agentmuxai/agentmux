@@ -23,28 +23,28 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 }
 
 async fn run_ui_screenshot(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let region = region_arg(arguments)?;
-    let url = format!("{}/api/v1/ui/screenshot", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiScreenshotRequest { auth, pane: pane_arg(arguments), full_page: arguments.get("full_page").and_then(Value::as_bool), region })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("screenshot failed: HTTP {status} — {text}");
-    }
-    let result: UiScreenshotResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let request = UiScreenshotRequest {
+        auth,
+        pane: pane_arg(arguments),
+        full_page: arguments.get("full_page").and_then(Value::as_bool),
+        region,
+        canvas: arguments.get("canvas").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty()).map(str::to_string),
+        scale: scale_arg(arguments)?,
+    };
+    let result: UiScreenshotResponse = cx.post_as("/api/v1/ui/screenshot", &request, "screenshot").await?;
     screenshot_text(&result, crate::self_keys::in_container(), &container_media_dir())
+}
+
+/// The `scale` argument of a screenshot: device pixels per CSS pixel, or none. Not a number is a mistake, not a default.
+fn scale_arg(arguments: &Value) -> Result<Option<f64>> {
+    match arguments.get("scale") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().map(Some).ok_or_else(|| anyhow::anyhow!("scale is a number: device pixels per CSS pixel")),
+    }
 }
 
 /// The `region` argument of a screenshot: x, y, width and height in CSS pixels, or none.
@@ -111,7 +111,7 @@ fn prune_old_media(dir: &std::path::Path) {
 }
 
 async fn run_ui_record(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let op = arguments.get("op").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -119,30 +119,15 @@ async fn run_ui_record(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         anyhow::bail!("record needs op: \"start\" to begin a recording, \"stop\" to end it and get the file");
     }
     let number = |key: &str| arguments.get(key).and_then(|v| v.as_u64()).map(|v| v.min(u64::from(u32::MAX)) as u32);
-    let url = format!("{}/api/v1/ui/record", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiRecordRequest {
-            auth,
-            op,
-            pane: pane_arg(arguments),
-            fps: number("fps"),
-            seconds: number("seconds"),
-            inline: crate::self_keys::in_container(),
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("record failed: HTTP {status} — {text}");
-    }
-    let result: UiRecordResponse = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let request = UiRecordRequest {
+        auth,
+        op,
+        pane: pane_arg(arguments),
+        fps: number("fps"),
+        seconds: number("seconds"),
+        inline: crate::self_keys::in_container(),
+    };
+    let result: UiRecordResponse = cx.post_as("/api/v1/ui/record", &request, "record").await?;
     record_text(&result, crate::self_keys::in_container(), &container_media_dir())
 }
 
@@ -296,35 +281,20 @@ async fn run_discover_windows(arguments: &Value, _cx: &ToolCtx<'_>) -> Result<St
 }
 
 async fn run_ui_click(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let selector = arguments
         .get("selector")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: selector"))?;
-    let url = format!("{}/api/v1/ui/click", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiClickRequest {
-            auth,
-            pane: pane_arg(arguments),
-            selector: selector.to_string(),
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("click failed: HTTP {status} — {text}");
-    }
+    let request = UiClickRequest { auth, pane: pane_arg(arguments), selector: selector.to_string() };
+    cx.post("/api/v1/ui/click", &request, "click").await?;
     Ok(format!("Clicked {selector:?}"))
 }
 
 async fn run_ui_query(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let selector = arguments
@@ -332,28 +302,8 @@ async fn run_ui_query(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: selector"))?;
     let limit = arguments.get("limit").and_then(|v| v.as_u64()).map(|n| n as u32);
-    let url = format!("{}/api/v1/ui/query", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiQueryRequest {
-            auth,
-            pane: pane_arg(arguments),
-            selector: selector.to_string(),
-            limit,
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("query failed: HTTP {status} — {text}");
-    }
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let request = UiQueryRequest { auth, pane: pane_arg(arguments), selector: selector.to_string(), limit };
+    let body: Value = cx.post_as("/api/v1/ui/query", &request, "query").await?;
     let matches = body
         .get("data")
         .and_then(|d| d.get("matches"))

@@ -29,6 +29,7 @@ import { SwarmGroupByControl, SwarmSeatList, useSwarmSeats } from "./swarm-seats
 import { SwarmSelectToggle } from "./swarm-select-toggle";
 import { BroadcastDock } from "./swarm-broadcast";
 import { FleetResultPanel, SuperviseActions } from "./swarm-fleet-toolbar";
+import { MoveRunPanel } from "./swarm-move-panel";
 import { SwarmFilterBar, SwarmFilterEmpty, type SwarmFilterFocus } from "./swarm-filter-bar";
 import { useSwarmFilter, type SwarmFilterState } from "./swarm-filter-state";
 import { chipStatus } from "./swarm-status-chip";
@@ -205,6 +206,7 @@ function SwarmListHead(props: { model: SwarmViewModel; agents: SwarmAgents; seat
         <>
             <BroadcastDock model={model} agents={props.agents} />
             <FleetResultPanel model={model} quietWhenClean />
+            <MoveRunPanel />
             {/* Select all / none, what acts on the selection (once there is one), and Group by. Each pads itself, so a row with none takes no room. */}
             <div class="swarm-list-tools">
                 <SwarmSelectToggle model={model} ids={props.agents.shownSelectableKeys} />

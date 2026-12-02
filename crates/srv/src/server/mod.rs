@@ -144,6 +144,7 @@ mod muxbus_handlers;
 mod muxspect_browsers;
 mod muxspect_handlers;
 mod muxspect_instances;
+pub(crate) mod muxspect_memory;
 pub(crate) mod transcript_tail;
 mod coord_channel_handlers;
 mod bulletin_handlers;
@@ -173,6 +174,7 @@ pub(crate) mod browser_agent_downloads;
 pub(crate) mod browser_attention;
 pub(crate) mod browser_bypass;
 pub(crate) mod browser_bypass_routes;
+pub(crate) mod browser_canvas_card;
 pub(crate) mod browser_close_route;
 pub(crate) mod browser_click_approval;
 pub(crate) mod browser_dialog;
@@ -225,6 +227,7 @@ pub(crate) mod widget_access_handlers;
 pub(crate) mod widget_agent_handlers;
 pub(crate) mod vault_ask;
 pub(crate) mod drone_vault;
+pub(crate) mod needs_key;
 pub(crate) mod vault_handlers;
 pub(crate) mod vault_import;
 pub(crate) mod vault_import_batch;
@@ -276,6 +279,9 @@ mod gateway_bound_peer_tests;
 #[cfg(test)]
 #[path = "tests/http_skill_tests.rs"]
 mod http_skill_tests;
+#[cfg(test)]
+#[path = "tests/http_skill_error_tests.rs"]
+mod http_skill_error_tests;
 #[cfg(test)]
 #[path = "tests/peer_veto_tests.rs"]
 mod peer_veto_tests;

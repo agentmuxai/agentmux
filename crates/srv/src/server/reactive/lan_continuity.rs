@@ -157,6 +157,10 @@ pub(crate) fn check_cert(cert: &WanKeyRecord, agent: &str, observed_key: &[u8], 
     Ok(())
 }
 
+/// The refusal [`instance_trust`] gives for an install known to be revoked: the only one that says the install itself is no longer
+/// trusted, as against a directory that could not be asked.
+pub(crate) const REVOKED: &str = "the install is revoked";
+
 /// Whether this machine trusts the install `instance_id`: pinned here for some
 /// agent already, else live in the account's directory. An install this machine
 /// knows to be revoked is trusted by neither way, and a pin does not outlive a
@@ -166,7 +170,7 @@ pub(crate) async fn instance_trust(state: &AppState, instance_id: &str) -> Resul
     if let Some(wan) = &wan {
         let known = wan.known_instance_get(instance_id).map_err(|e| format!("the known installs could not be read: {e}"))?;
         if known.is_some_and(|k| k.revoked_at.is_some()) {
-            return Err("the install is revoked".to_string());
+            return Err(REVOKED.to_string());
         }
     }
     let pinned = match &wan {
@@ -219,7 +223,7 @@ async fn ask_directory(state: &AppState, wan: Option<&crate::backend::storage::w
                 if let Some(wan) = wan {
                     remember_revoked(wan, instance_id, agentmux_common::time::now_secs());
                 }
-                return Err("the install is revoked".to_string());
+                return Err(REVOKED.to_string());
             }
         }
         return Ok(Path::PinnedInstance);
@@ -451,7 +455,7 @@ async fn bound_install_allows(state: &AppState, agent: &str, certifying: &str, o
     };
     // Or the bound install said, in a statement of its own about this name, that the name moved to exactly this install and key.
     if bound.instance_id == certifying
-        || super::lan_handover::allows(agent, &bound.instance_id, certifying, observed_b64, agentmux_common::time::now_secs())
+        || super::lan_handover::allows(state, agent, &bound.instance_id, certifying, observed_b64, agentmux_common::time::now_secs()).await
         || handed_over(state, &bound.instance_id, certifying).await
     {
         return Ok(());

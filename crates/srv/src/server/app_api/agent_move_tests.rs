@@ -197,6 +197,36 @@ async fn a_person_brings_back_an_agent_it_does_not_lead_and_an_agent_that_is_not
     assert_eq!(back["brought_back"], true);
 }
 
+fn lan_peer(instance_id: &str, host: &str, channel: &str, install: &str) -> crate::backend::lan::discovery::LanInstance {
+    static NEXT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+    let address = format!("192.0.2.{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    let mut p: crate::backend::lan::discovery::LanInstance = serde_json::from_value(json!({
+        "instance_id": instance_id, "hostname": host, "version": "0.60.7", "channel": channel, "os": "windows",
+        "address": address, "port": 29700, "auth_key": instance_id, "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500
+    }))
+    .unwrap();
+    p.install = install.to_string();
+    // Each install has its own key, which is what keeps two of one channel apart when the list is cut to one per instance.
+    p.install_id = instance_id.to_string();
+    p
+}
+
+#[test]
+fn two_installs_of_one_channel_are_told_by_the_install_and_each_name_finds_exactly_one() {
+    let peers = vec![
+        lan_peer("a", "alpha", "stable", ""),
+        lan_peer("b1", "beta", "stable", "windows-store"),
+        lan_peer("b2", "beta", "stable", "windows-setup"),
+        lan_peer("b3", "beta", "dev", ""),
+        lan_peer("c", "gamma", "", ""),
+    ];
+    let hosts: Vec<String> = peers.iter().map(|p| send::host_for(p, &peers)).collect();
+    assert_eq!(hosts, ["alpha/stable", "beta/stable/windows-store", "beta/stable/windows-setup", "beta/dev", "gamma"]);
+    for (peer, host) in peers.iter().zip(&hosts) {
+        assert_eq!(send::resolve_peer(&peers, host).unwrap().instance_id, peer.instance_id, "{host} names its own install, not a twin");
+    }
+}
+
 #[test]
 fn the_archive_is_written_under_the_folder_of_the_agent_the_guard_checked() {
     // For a person the leader only signs: the runtime guard and the folder the file is written to are the moved agent's.

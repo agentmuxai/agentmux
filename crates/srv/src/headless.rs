@@ -17,13 +17,16 @@
 //! - keeps secrets in owner-only files under the shared dir instead of the OS
 //!   keychain, which a container usually doesn't have (`--secret-store
 //!   keychain` to use the keychain anyway);
-//! - turns the cloud subscriber off: a server doesn't connect to the AgentMux
-//!   cloud relay on its own;
+//! - joins the LAN and the cloud relay as the desktop app does, on the same settings and the same checks:
+//!   `network:lan_discovery` (off until the person turns it on) adds the LAN listeners and the mDNS advertisement,
+//!   and the relay connects once the channel has its own sign-in;
 //! - is not tied to stdin or a parent process (`main` skips those watchers);
 //!   SIGINT/SIGTERM still shut it down.
 //!
-//! It still binds loopback only (`--web-port` / `--ws-port` fix the ports).
-//! Reaching it from another machine is a reverse proxy's job, not srv's. For a
+//! Its startup listeners are loopback (`--web-port` / `--ws-port` fix the ports), and the web UI is
+//! served there only. Another AgentMux reaches it over the LAN or the relay the way it reaches a desktop
+//! one: through the LAN listeners the supervisor adds on those ports when `network:lan_discovery` is on,
+//! behind the LAN key and the pins. A browser on another machine is a reverse proxy's job, not srv's. For a
 //! client behind such a proxy, `--frontend-dir` serves the built frontend and
 //! `--allowed-origin` names the proxy's origin for CORS and the /ws check.
 
@@ -142,6 +145,8 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     // root override so srv resolves its stores the launcher's way — from the
     // exported data dir — rather than at the override root, which would put
     // every version's databases in one place (Codex P1 on #3893).
+    // Presence reads the variable too, to keep an isolated home off the account's list of computers: tell it first.
+    crate::muxbus::wan_presence::policy::note_isolated_home(std::env::var_os("AGENTMUX_HOME_OVERRIDE").as_deref());
     std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
     // Lock the directory the databases actually live in — `--wavedata` when
@@ -188,10 +193,6 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     let _ = SESSION_BINDING.set(binding);
     let _ = PORTS.set((cli.web_port, cli.ws_port));
     let _ = WEB.set(web);
-
-    if std::env::var_os("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER").is_none() {
-        std::env::set_var("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER", "1");
-    }
 
     ACTIVE.store(true, std::sync::atomic::Ordering::SeqCst);
     Ok(generated)

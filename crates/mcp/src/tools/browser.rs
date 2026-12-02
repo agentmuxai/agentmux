@@ -15,7 +15,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "BrowserSignin" => run_signin(arguments, cx).await,
         "BrowserGeneratePassword" => super::browser_account::run(arguments, cx).await,
         "BrowserCapture" => run_capture(arguments, cx).await,
-        "BrowserClick" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
+        "BrowserClick" | "BrowserDrag" | "BrowserFill" | "BrowserSelect" | "BrowserCheck" => run_act(name, arguments, cx).await,
         "BrowserSetFiles" => run_set_files(arguments, cx).await,
         "BrowserWaitFor" => run_wait_for(arguments, cx).await,
         "BrowserHandoff" => run_handoff(arguments, cx).await,
@@ -151,6 +151,7 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
         .to_string();
     let action = match name {
         "BrowserClick" => "click",
+        "BrowserDrag" => "drag",
         "BrowserFill" => "fill",
         "BrowserSelect" => "select",
         _ => "check",
@@ -183,10 +184,11 @@ pub(super) async fn run_act(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> 
             text,
             option,
             checked,
+            point: super::browser_canvas::point(arguments, action)?,
         })
         // A committing click waits up to 10 minutes for the user to
         // approve it in the pane; srv's own steps take up to 20 s each.
-        .timeout(std::time::Duration::from_secs(if action == "click" { 11 * 60 } else { 60 }))
+        .timeout(std::time::Duration::from_secs(if matches!(action, "click" | "drag") { 11 * 60 } else { 60 }))
         .send()
         .await
         .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
@@ -419,31 +421,20 @@ async fn run_log(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 }
 
 async fn run_navigate(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let url = arguments
         .get("url")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: url"))?;
-    let req_url = format!("{}/api/v1/ui/browser/navigate", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiBrowserNavigateRequest { auth, pane: pane_arg(arguments), url: url.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("navigate failed: HTTP {status} — {text}");
-    }
+    let request = UiBrowserNavigateRequest { auth, pane: pane_arg(arguments), url: url.to_string() };
+    cx.post("/api/v1/ui/browser/navigate", &request, "navigate").await?;
     Ok(format!("Navigated to {:?}", shown_url(url)))
 }
 
 async fn run_history(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let ignore_cache = arguments.get("ignore_cache").and_then(|v| v.as_bool());
@@ -452,24 +443,13 @@ async fn run_history(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<
         "BrowserForward" => "forward",
         _ => "reload",
     };
-    let req_url = format!("{}/api/v1/ui/browser/{route}", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiBrowserHistoryRequest { auth, pane: pane_arg(arguments), ignore_cache })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("{route} failed: HTTP {status} — {text}");
-    }
+    let request = UiBrowserHistoryRequest { auth, pane: pane_arg(arguments), ignore_cache };
+    cx.post(&format!("/api/v1/ui/browser/{route}"), &request, route).await?;
     Ok(format!("Browser {route} ok"))
 }
 
 async fn run_eval(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let script = arguments
@@ -477,28 +457,13 @@ async fn run_eval(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: script"))?;
     let await_promise = arguments.get("await_promise").and_then(|v| v.as_bool());
-    let req_url = format!("{}/api/v1/ui/browser/eval", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiBrowserEvalRequest {
-            auth,
-            pane: pane_arg(arguments),
-            script: script.to_string(),
-            await_promise,
-        })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("eval failed: HTTP {status} — {text}");
-    }
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let request = UiBrowserEvalRequest {
+        auth,
+        pane: pane_arg(arguments),
+        script: script.to_string(),
+        await_promise,
+    };
+    let body: Value = cx.post_as("/api/v1/ui/browser/eval", &request, "eval").await?;
     let data = body.get("data").cloned().unwrap_or(json!({}));
     Ok(serde_json::to_string_pretty(&data).unwrap_or_else(|_| data.to_string()))
 }
@@ -576,50 +541,23 @@ async fn run_terminal(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 }
 
 async fn run_focus_element(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
     let selector = arguments
         .get("selector")
         .and_then(|v| v.as_str())
         .ok_or_else(|| anyhow::anyhow!("missing required parameter: selector"))?;
-    let req_url = format!("{}/api/v1/ui/browser/focus_element", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiBrowserFocusElementRequest { auth, pane: pane_arg(arguments), selector: selector.to_string() })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("focus_element failed: HTTP {status} — {text}");
-    }
+    let request = UiBrowserFocusElementRequest { auth, pane: pane_arg(arguments), selector: selector.to_string() };
+    cx.post("/api/v1/ui/browser/focus_element", &request, "focus_element").await?;
     Ok(format!("Focused {selector:?}"))
 }
 
 async fn run_focus_info(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
-    let ToolCtx { local_url, auth_key, block_id, client, .. } = *cx;
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
     require_agent_env(local_url, auth_key, block_id)?;
     let auth = sign_ui_automation_auth()?;
-    let req_url = format!("{}/api/v1/ui/browser/focus_info", local_url.trim_end_matches('/'));
-    let resp = client
-        .post(&req_url)
-        .header(AUTH_KEY_HEADER, auth_key)
-        .json(&UiBrowserFocusInfoRequest { auth, pane: pane_arg(arguments) })
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        anyhow::bail!("focus_info failed: HTTP {status} — {text}");
-    }
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| anyhow::anyhow!("response parse failed: {e}"))?;
+    let body: Value = cx.post_as("/api/v1/ui/browser/focus_info", &UiBrowserFocusInfoRequest { auth, pane: pane_arg(arguments) }, "focus_info").await?;
     let focused = body
         .get("data")
         .and_then(|d| d.get("focused"))

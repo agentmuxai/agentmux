@@ -145,3 +145,15 @@ pub struct UiBrowserScrollRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dy: Option<f64>,
 }
+
+/// Where a click or a drag in a canvas is: pixels of the canvas as `UI` `screenshot` with `canvas` shows it at the size it was
+/// drawn (from its top left). A click has `x` and `y`; a drag also has `to_x` and `to_y`, where the button is let go.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActPoint {
+    pub x: f64,
+    pub y: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_y: Option<f64>,
+}

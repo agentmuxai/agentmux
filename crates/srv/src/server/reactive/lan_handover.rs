@@ -10,6 +10,10 @@
 //! pin, unexpired, and from an install this computer still trusts. It moves nothing by itself: the new key is pinned only
 //! when it is shown with the destination's own certificate, through the same checks as any move of a pin. It is kept in
 //! memory: a computer that restarts before the new key appears falls back to accepting the key by hand.
+//!
+//! What was true when it was taken is checked again when it is used ([`allows`]): the pin must still hold the key the statement was
+//! about and still be older than it (the person may have accepted another key since), and the source install must still be
+//! trusted (it may have been revoked since). A statement that fails either is of no use and is dropped.
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -28,6 +32,10 @@ struct Accepted {
     source_install: String,
     dest_install: String,
     expires_at: i64,
+    /// The fingerprint of the key the name's pin held when the statement was taken, and when the statement was issued: the pin
+    /// must still be that key, and still older than the statement, for the statement to move it.
+    old_fp: String,
+    issued_at: i64,
 }
 
 fn kept() -> MutexGuard<'static, Vec<Accepted>> {
@@ -67,14 +75,48 @@ pub(crate) async fn accept(state: &AppState, from_install: &str, cert: &Handover
     if all.len() >= MAX_KEPT {
         return Err("too many statements are waiting".to_string());
     }
-    all.push(Accepted { name: cert.name.clone(), new_key: cert.new_key.clone(), source_install: cert.source_install.clone(), dest_install: cert.dest_install.clone(), expires_at: cert.expires_at });
+    all.push(Accepted {
+        name: cert.name.clone(),
+        new_key: cert.new_key.clone(),
+        source_install: cert.source_install.clone(),
+        dest_install: cert.dest_install.clone(),
+        expires_at: cert.expires_at,
+        old_fp: cert.old_fp.clone(),
+        issued_at: cert.issued_at,
+    });
     Ok(())
 }
 
+/// Whether a statement kept here still holds for the pin as it is now: it is about the key the pin holds and was issued after the pin.
+fn about_the_pin(a: &Accepted, pinned: &(String, i64)) -> bool {
+    fingerprint(&pinned.0) == a.old_fp && a.issued_at > pinned.1
+}
+
 /// Whether the install `certifying` may vouch for `observed_key` as `agent`'s key: the install the pin is bound to (`bound`)
-/// said, in a statement taken here, that the name went to exactly that install and exactly that key.
-pub(crate) fn allows(agent: &str, bound: &str, certifying: &str, observed_key: &str, now: i64) -> bool {
-    kept().iter().any(|a| a.name == agent.to_lowercase() && a.source_install == bound && a.dest_install == certifying && a.new_key == observed_key && a.expires_at > now)
+/// said, in a statement taken here, that the name went to exactly that install and exactly that key, and that still holds: the
+/// pin is the key it was about and older than it, and `bound` is still an install this computer trusts.
+pub(crate) async fn allows(state: &AppState, agent: &str, bound: &str, certifying: &str, observed_key: &str, now: i64) -> bool {
+    let Ok(Some(pinned)) = state.mstore.lan_peer_pubkey_pin_since(agent) else { return false };
+    let found = {
+        let all = kept();
+        all.iter()
+            .any(|a| a.name == agent.to_lowercase() && a.source_install == bound && a.dest_install == certifying && a.new_key == observed_key && a.expires_at > now && about_the_pin(a, &pinned))
+    };
+    if !found {
+        return false;
+    }
+    match instance_trust(state, bound).await {
+        Ok(_) => {}
+        Err(why) if why == super::lan_continuity::REVOKED => {
+            // A source that is revoked says nothing any more: what it said is dropped, not kept for the rest of its days.
+            kept().retain(|a| a.source_install != bound);
+            return false;
+        }
+        // The directory could not be asked, or this machine is signed out: nothing is known against the source, so what it said
+        // is kept for when the answer comes, and is not used meanwhile.
+        Err(_) => return false,
+    }
+    true
 }
 
 #[cfg(test)]

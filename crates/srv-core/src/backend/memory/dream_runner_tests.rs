@@ -35,9 +35,6 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         protected,
         caps: Caps::default(),
         max_file_bytes: 10_000,
-        spend_cap_micro_usd: 250_000,
-        in_price_per_m: 1_000_000,
-        out_price_per_m: 5_000_000,
     }
 }
 
@@ -143,28 +140,6 @@ async fn a_dream_that_is_no_longer_queued_runs_nothing() {
 }
 
 #[tokio::test]
-async fn a_pass_over_the_spend_cap_is_held_before_any_call() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = store(&dir);
-    queue(&s, "d1");
-    let fs = files();
-    let mut p = pass("d1", &fs, &[], &[]);
-    p.spend_cap_micro_usd = 100;
-    let calls = AtomicUsize::new(0);
-    let end = run(&s, &p, NOW, |_| {
-        calls.fetch_add(1, Ordering::SeqCst);
-        async { Ok(answer(json!([]))) }
-    })
-    .await
-    .unwrap();
-    assert!(matches!(&end, End::Held(w) if w.contains("spend cap")), "{end:?}");
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let d = s.dream_get("d1").unwrap().unwrap();
-    assert_eq!(d.state, state::HELD);
-    assert!(d.hold_reason.contains("spend cap"));
-}
-
-#[tokio::test]
 async fn nothing_to_read_is_a_hold_not_a_failure() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
@@ -228,7 +203,7 @@ async fn a_call_that_failed_after_it_was_billed_keeps_its_spend() {
     let fs = files();
     let mut spent = answer(json!([]));
     spent.text = String::new();
-    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent) }) })
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Err(CallFailed { reason: "cut off".into(), spent: Some(spent), skip: false }) })
         .await
         .unwrap();
     assert!(matches!(&end, End::Failed(w) if w.contains("cut off")), "{end:?}");
@@ -256,6 +231,7 @@ async fn a_store_error_after_the_call_does_not_leave_the_dream_running() {
         evidence: "[]".into(),
         flags: "[]".into(),
         applied_version_id: String::new(),
+        merged_bases: "[]".into(),
     };
     already.id = "d1-prior".into();
     s.dream_ops_insert("d1", &[already]).unwrap();
@@ -307,4 +283,23 @@ async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
         "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
     let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
     assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+}
+
+#[tokio::test]
+async fn a_skipped_pass_is_held_with_its_reason_and_borrows_no_other_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    let calls = AtomicUsize::new(0);
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| {
+        calls.fetch_add(1, Ordering::SeqCst);
+        async { Err(CallFailed { reason: "the account is signed out".into(), spent: None, skip: true }) }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(&end, End::Held(w) if w == "skipped: the account is signed out"), "{end:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "one call, on the one account");
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.hold_reason.as_str()), (state::HELD, "skipped: the account is signed out"));
 }

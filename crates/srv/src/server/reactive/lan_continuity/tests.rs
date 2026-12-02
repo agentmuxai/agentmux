@@ -317,6 +317,7 @@ async fn a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_no
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test("maop-e", fake_public.to_vec(), Some(forged));
     let req = verified(&state, "maop-e", &fake_private).await;
     assert_eq!(req.lan_verified, Some(false));
+    assert_eq!(crate::backend::reactive::sanitize::delivery_how(&req).1, "unverified", "a refused key is shown as a failed check");
     assert_eq!(pinned(&state, "maop-e"), BASE64.encode(old_public));
     let refusal = lan_refusals::get("maop-e").unwrap();
     assert!(refusal.why.unwrap().contains("not pinned here"), "the screen can say why it stayed refused");
@@ -815,6 +816,84 @@ async fn a_name_that_its_install_said_moved_takes_the_destinations_key_without_a
     let path = move_if_vouched(&state, "moved-worker", &new, Some(&dest_cert), "automatic", true).await;
     assert!(path.is_ok(), "{path:?}");
     assert_eq!(pinned(&state, "moved-worker"), BASE64.encode(new));
+}
+
+#[tokio::test]
+async fn a_statement_taken_earlier_does_not_move_a_pin_the_person_changed_since() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    trust_as(&state, &receiver, &src, "someone");
+    trust_as(&state, &receiver, &dst, "someone-else");
+    let (old, _) = generate_lan_keypair([11u8; 32]);
+    let (chosen, _) = generate_lan_keypair([12u8; 32]);
+    let (new, new_private) = generate_lan_keypair([13u8; 32]);
+    pin(&state, "changed-worker", &old);
+    bind(&state, "changed-worker", &old, &src);
+    let t = now() + 5;
+    let said = statement(&src, &dst, "changed-worker", &old, &new, t);
+    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+    crate::server::reactive::lan_handover::accept(&state, &src_id, &said, t).await.unwrap();
+    // The person accepts another key for the name after the statement was taken.
+    state.mstore.lan_peer_pubkey_pin_replace("changed-worker", &BASE64.encode(chosen)).unwrap();
+    let dest_cert = cert(&dst, "changed-worker", &new, t);
+    show(&state, "changed-worker", &new, &new_private, &dest_cert);
+    assert!(move_if_vouched(&state, "changed-worker", &new, Some(&dest_cert), "automatic", true).await.is_err(), "their newer choice stands");
+    assert_eq!(pinned(&state, "changed-worker"), BASE64.encode(chosen));
+}
+
+#[tokio::test]
+async fn a_statement_from_a_source_revoked_since_is_not_used_and_is_dropped() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    trust_as(&state, &receiver, &src, "someone");
+    trust_as(&state, &receiver, &dst, "someone-else");
+    let (old, _) = generate_lan_keypair([14u8; 32]);
+    let (new, new_private) = generate_lan_keypair([15u8; 32]);
+    pin(&state, "revoked-worker", &old);
+    bind(&state, "revoked-worker", &old, &src);
+    let t = now() + 5;
+    let said = statement(&src, &dst, "revoked-worker", &old, &new, t);
+    let installed = src.instance_ensure("starpower").unwrap();
+    crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
+    // The source is recorded as revoked after its statement was taken.
+    receiver.known_instance_observe(&installed.instance_id, &installed.host_hint, now()).unwrap();
+    receiver.known_instance_record_revocation_check(&installed.instance_id, true, now()).unwrap();
+    let dest_cert = cert(&dst, "revoked-worker", &new, t);
+    show(&state, "revoked-worker", &new, &new_private, &dest_cert);
+    assert!(move_if_vouched(&state, "revoked-worker", &new, Some(&dest_cert), "automatic", true).await.is_err());
+    assert_eq!(pinned(&state, "revoked-worker"), BASE64.encode(old));
+    let key = BASE64.encode(new);
+    assert!(!crate::server::reactive::lan_handover::allows(&state, "revoked-worker", &installed.instance_id, &dest_cert.instance_id, &key, t).await, "and it stays dropped");
+}
+
+#[tokio::test]
+async fn a_source_that_cannot_be_checked_for_now_keeps_its_statement_for_when_it_can() {
+    let state = test_state();
+    let (_a, receiver) = host("receiver");
+    let (_b, src) = host("source");
+    let (_c, dst) = host("destination");
+    trust_as(&state, &receiver, &src, "someone");
+    let (old, _) = generate_lan_keypair([16u8; 32]);
+    let (new, _) = generate_lan_keypair([17u8; 32]);
+    pin(&state, "unreachable-worker", &old);
+    bind(&state, "unreachable-worker", &old, &src);
+    let t = now() + 5;
+    let said = statement(&src, &dst, "unreachable-worker", &old, &new, t);
+    let installed = src.instance_ensure("starpower").unwrap();
+    crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
+    let dest = dst.instance_ensure("starpower").unwrap();
+    let key = BASE64.encode(new);
+    // The source is no longer pinned here and this computer is not signed in to ask the directory: it cannot be checked, which is
+    // not the same as revoked.
+    assert!(receiver.agent_instance_pin_forget("someone", "stable").unwrap());
+    assert!(!crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
+    // So the statement is still there once the source can be checked again.
+    receiver.agent_instance_pin_get_or_set("someone", "stable", &installed.instance_id, &installed.host_hint, now()).unwrap();
+    assert!(crate::server::reactive::lan_handover::allows(&state, "unreachable-worker", &installed.instance_id, &dest.instance_id, &key, t).await);
 }
 
 #[tokio::test]

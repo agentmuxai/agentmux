@@ -158,6 +158,14 @@ function RowBadges({ s }: { s: RowState }) {
                     </Tag>
                 )}
             </Show>
+            {/* An agent that moved here with a model route whose key this computer's Vault lacks: it takes the route when the key lands. */}
+            <Show when={row.needs_key}>
+                {(key) => (
+                    <Tag class="agent-needs-key-tag" tone="warn" detail={t("agentCard.needsKeyDetail", { key: key() })}>
+                        {t("agentCard.needsKey")}
+                    </Tag>
+                )}
+            </Show>
             <Show when={s.noPane()}>
                 <Tag class="agent-no-pane-tag">no pane</Tag>
             </Show>

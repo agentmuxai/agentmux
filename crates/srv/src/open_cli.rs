@@ -27,6 +27,17 @@ const POLL: Duration = Duration::from_millis(500);
 /// Runs `open` or `logout` and exits when that is what srv was started as; returns for any other start.
 pub(crate) async fn exit_if_requested() {
     let Ok(cli) = <CliArgs as clap::Parser>::try_parse_from(std::env::args_os()) else { return };
+    if matches!(cli.command, Some(SrvCommand::ProbeKeychain)) {
+        use crate::identity::secret_store::KeychainProbe;
+        let line = match crate::identity::secret_store::probe_keychain(Duration::from_secs(8)) {
+            KeychainProbe::Works => "works".to_string(),
+            KeychainProbe::Absent(why) => format!("absent: {why}"),
+            KeychainProbe::NoAnswer => "no-answer".to_string(),
+            KeychainProbe::RoundTripFailed(why) => format!("failed: {why}"),
+        };
+        println!("{line}");
+        std::process::exit(if line == "works" { 0 } else { 1 });
+    }
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
@@ -176,7 +187,9 @@ pub(crate) trait Terminal {
     fn say(&mut self, line: &str);
     /// One line the person types, or `None` at the time limit, at the end of input or on Ctrl-C.
     async fn ask(&mut self, prompt: &str, limit: Duration) -> Option<String>;
-    fn open_browser(&mut self, url: &str) -> bool;
+    /// Open the browser at `url`; `false` when none could be opened. It waits a moment to see whether the program stayed, so it
+    /// is async: it must not hold up the runtime's thread while the terminal's other work (the timer, Ctrl-C) waits.
+    async fn open_browser(&mut self, url: &str) -> bool;
 }
 
 pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print: bool, terminal: &mut T) -> i32 {
@@ -196,7 +209,7 @@ pub(crate) async fn run<S: Server, T: Terminal>(server: &S, origin: &str, print:
         terminal.say("Open this line in your own browser within a minute (it works once):");
         terminal.say(&url);
         say_short_form(terminal, origin, &code);
-    } else if terminal.open_browser(&url) {
+    } else if terminal.open_browser(&url).await {
         terminal.say("Opened your browser. Its page shows a short phrase of words. If no window appears, run `agentmux open --print` and open the line it prints in your own browser.");
     } else {
         terminal.say("Could not open a browser. Open this line in your own browser within a minute (it works once):");
@@ -401,7 +414,7 @@ impl Terminal for Stdio {
         }
     }
 
-    fn open_browser(&mut self, url: &str) -> bool {
+    async fn open_browser(&mut self, url: &str) -> bool {
         use agentmux_common::win32::NoWindow;
         use std::process::{Command, Stdio};
         let mut cmd = if cfg!(target_os = "macos") {
@@ -429,7 +442,7 @@ impl Terminal for Stdio {
         for _ in 0..8 {
             match child.try_wait() {
                 Ok(Some(status)) => return status.success(),
-                Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+                Ok(None) => tokio::time::sleep(Duration::from_millis(250)).await,
                 Err(_) => return false,
             }
         }

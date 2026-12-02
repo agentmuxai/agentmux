@@ -1,8 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Memory → Dreams: the record, newest first; one dream opens to what it proposes per file. Read-only: the section
-// calls the two read commands and nothing else.
+// Memory → Dreams: the record, newest first; one dream opens to what it proposes per file, and a ready dream is applied
+// or rejected there, an applied one reverted. Opening a dream only reads.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const rpc = vi.hoisted(() => ({
     DreamsListCommand: vi.fn(),
     DreamGetCommand: vi.fn(),
+    DreamApplyCommand: vi.fn(),
+    DreamRejectCommand: vi.fn(),
+    DreamRevertCommand: vi.fn(),
     ListAgentDefinitionsCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
@@ -100,7 +103,7 @@ describe("Memory → Dreams", () => {
         expect(await screen.findByText("waiting for the moon")).toBeTruthy();
     });
 
-    it("opens a dream to its proposals with the change drawn, and asks for no write", async () => {
+    it("opens a dream to its proposals with the change drawn, and decides nothing by itself", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream()] });
         rpc.DreamGetCommand.mockResolvedValue({ dream: dream(), ops: [op({ flags: '["unsupported"]' })] });
         render(() => <DreamsManager />);
@@ -131,5 +134,74 @@ describe("Memory → Dreams", () => {
         rpc.DreamsListCommand.mockRejectedValue(new Error("FORBIDDEN: only the person reads the record"));
         render(() => <DreamsManager />);
         expect(await screen.findByText(/FORBIDDEN: only the person reads the record/)).toBeTruthy();
+    });
+
+    async function open(d: Record<string, unknown>, ops = [op()]) {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [d] });
+        rpc.DreamGetCommand.mockResolvedValue({ dream: d, ops });
+        render(() => <DreamsManager />);
+        fireEvent.click(await screen.findByRole("button", { name: /Wren|Global/ }));
+        await screen.findByText("notes.md");
+    }
+
+    it("applies a ready dream, moves its row to Applied and reads the dream again", async () => {
+        await open(dream());
+        rpc.DreamApplyCommand.mockResolvedValue({ state: "applied", steps: 1, stale: [] });
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        await waitFor(() => expect(rpc.DreamApplyCommand).toHaveBeenCalledWith({}, { id: "d1" }));
+        expect(await screen.findByText("Applied")).toBeTruthy();
+        await waitFor(() => expect(rpc.DreamGetCommand).toHaveBeenCalledTimes(2));
+        expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Revert" })).toBeTruthy();
+    });
+
+    it("rejects a ready dream, and reverts an applied one", async () => {
+        await open(dream());
+        rpc.DreamRejectCommand.mockResolvedValue({ state: "rejected", steps: 0, stale: [] });
+        fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+        await waitFor(() => expect(rpc.DreamRejectCommand).toHaveBeenCalledWith({}, { id: "d1" }));
+        expect(await screen.findByText("Rejected")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+        cleanup();
+        await open(dream({ state: "applied" }));
+        rpc.DreamRevertCommand.mockResolvedValue({ state: "reverted", steps: 1, stale: [] });
+        fireEvent.click(screen.getByRole("button", { name: "Revert" }));
+        await waitFor(() => expect(rpc.DreamRevertCommand).toHaveBeenCalledWith({}, { id: "d1" }));
+        expect(await screen.findByText("Reverted")).toBeTruthy();
+    });
+
+    it("names the files that stopped an apply and leaves the dream as it was", async () => {
+        await open(dream());
+        rpc.DreamApplyCommand.mockResolvedValue({ state: "ready", steps: 0, stale: ["notes.md", "b.md"] });
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        expect(await screen.findByText(/Nothing was changed.*notes.md, b.md/)).toBeTruthy();
+        expect(screen.getByText("Ready for review")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+    });
+
+    it("says why a decision failed", async () => {
+        await open(dream());
+        rpc.DreamApplyCommand.mockRejectedValue(new Error("dream.apply: the dream is held, not ready for review"));
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        expect(await screen.findByText(/Couldn't apply this dream: dream.apply: the dream is held/)).toBeTruthy();
+    });
+
+    it("offers a Global Memory dream only Reject, and a held or failed dream nothing", async () => {
+        await open(dream({ memory_kind: "global", agent_id: "" }));
+        expect(screen.getByRole("button", { name: "Reject" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+        cleanup();
+        await open(dream({ state: "held", hold_reason: "typing" }));
+        expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+    });
+
+    it("says so when the dream cannot be read again after a decision", async () => {
+        await open(dream());
+        rpc.DreamApplyCommand.mockResolvedValue({ state: "applied", steps: 1, stale: [] });
+        rpc.DreamGetCommand.mockRejectedValueOnce(new Error("store: busy"));
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        expect(await screen.findByText(/Couldn't load the Dreams record: store: busy/)).toBeTruthy();
+        expect(screen.getByText("Applied")).toBeTruthy();
     });
 });

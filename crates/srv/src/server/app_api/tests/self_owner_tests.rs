@@ -57,7 +57,7 @@ async fn an_attributed_self_call_is_about_the_callers_row() {
     let accounts = |v: identity::IdentitySelfAccountsResult| v.accounts.len();
     assert_eq!(accounts(identity_self_accounts_impl(&state, y2).await.unwrap()), 0);
     assert_eq!(accounts(identity_self_accounts_impl(&state, "agenty").await.unwrap()), 1);
-    let err = identity_account_validate_stored_impl(&state, y2, "acct-so-y").await.unwrap_err();
+    let err = identity_account_validate_stored_impl(&state, y2, "acct-so-y").await.unwrap_err().to_string();
     assert!(err.starts_with("FORBIDDEN"), "{err}");
 
     assert_eq!(bundle_self_get_impl(&state, y2).await.unwrap().id, "bundle-so-y2");
@@ -65,9 +65,9 @@ async fn an_attributed_self_call_is_about_the_callers_row() {
 
     let gone = SelfOwner::Uid("uid-so-gone");
     for err in [
-        identity_self_accounts_impl(&state, gone).await.unwrap_err(),
-        identity_account_validate_stored_impl(&state, gone, "acct-so-y").await.unwrap_err(),
-        bundle_self_get_impl(&state, gone).await.unwrap_err(),
+        identity_self_accounts_impl(&state, gone).await.unwrap_err().to_string(),
+        identity_account_validate_stored_impl(&state, gone, "acct-so-y").await.unwrap_err().to_string(),
+        bundle_self_get_impl(&state, gone).await.unwrap_err().to_string(),
     ] {
         assert!(err.contains("calling agent uid-so-gone not found"), "{err}");
     }

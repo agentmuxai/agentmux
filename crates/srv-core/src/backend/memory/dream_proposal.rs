@@ -342,6 +342,7 @@ fn build(w: &Wanted, ctx: &Context, base: Option<&MemoryFile>) -> DreamOp {
         evidence: json!(evidence).to_string(),
         flags: json!(flags).to_string(),
         applied_version_id: String::new(),
+        merged_bases: json!(w.merged_from.iter().filter_map(|m| existing(ctx, m)).map(|f| json!({"file": f.name, "hash": f.hash, "text": f.text})).collect::<Vec<_>>()).to_string(),
     }
 }
 

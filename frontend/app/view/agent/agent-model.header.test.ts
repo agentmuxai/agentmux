@@ -51,6 +51,16 @@ describe("agent pane header", () => {
         });
     });
 
+    it("hands the header the model's text, which the host only takes from the manifest's headerText", () => {
+        createRoot((dispose) => {
+            const instance = agentPaneTabManifest.create(makeCtx({ agentId: "uid-x", agentName: "AgentX" }));
+            expect(instance.headerText).toBeTypeOf("function");
+            // No other computer is on the LAN here: the chip says nothing.
+            expect(instance.headerText?.()).toEqual([]);
+            dispose();
+        });
+    });
+
     it("has none before an agent is loaded or on a history tab", () => {
         createRoot((dispose) => {
             expect(agentPaneTabManifest.create(makeCtx({})).headerActions?.()).toEqual([]);

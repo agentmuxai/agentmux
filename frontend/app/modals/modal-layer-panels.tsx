@@ -9,6 +9,7 @@
 import { registerModalKind } from "@/app/element/modal-dispatch";
 import { AgentContainerLimitsPanel } from "@/app/view/agent/components/AgentContainerLimitsPanel";
 import { AgentEnvPanel } from "@/app/view/agent/components/AgentEnvPanel";
+import { AgentMovePanel } from "@/app/view/agent/components/AgentMovePanel";
 import { AgentSeatPanel } from "@/app/view/agent/components/AgentSeatPanel";
 import { BrowserAuthModalPanel } from "@/app/view/browser/components/BrowserAuthModal";
 import { BundleImportConfirmModalPanel } from "@/app/view/bundle/components/BundleImportConfirmModal";
@@ -44,6 +45,11 @@ registerModalKind("agent-seat", {
 registerModalKind("agent-env", {
     label: (req) => `Environment — ${req.agentName}`,
     panel: (req, api) => <AgentEnvPanel agentId={req.agentId} agentName={req.agentName} onClose={api.close} />,
+});
+
+registerModalKind("agent-move", {
+    label: (req) => `Move to computer — ${req.agentName}`,
+    panel: (req, api) => <AgentMovePanel agentId={req.agentId} agentName={req.agentName} onClose={api.close} />,
 });
 
 registerModalKind("agent-container-limits", {

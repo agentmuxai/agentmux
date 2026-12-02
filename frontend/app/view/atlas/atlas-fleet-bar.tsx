@@ -13,6 +13,8 @@ import type { SwarmAgents } from "../swarm/swarm-agent-list";
 import { BroadcastDock } from "../swarm/swarm-broadcast";
 import { FleetResultPanel, SuperviseActions } from "../swarm/swarm-fleet-toolbar";
 import type { SwarmViewModel } from "../swarm/swarm-model";
+import { MoveRunPanel } from "../swarm/swarm-move-panel";
+import { moveRun } from "../swarm/swarm-move-run";
 import { SwarmSelectToggle } from "../swarm/swarm-select-toggle";
 
 export function AtlasFleetBar(props: {
@@ -26,7 +28,7 @@ export function AtlasFleetBar(props: {
     const model = props.model;
     const open = () => props.selecting || model.selectedBlockIdsAtom().size > 0;
     return (
-        <Show when={open() || model.lastFleetResultAtom()}>
+        <Show when={open() || model.lastFleetResultAtom() || moveRun()}>
             <div class="atlas-fleet" data-testid="atlas-fleet">
                 <Show when={open()}>
                     <div class="atlas-fleet__row">
@@ -40,6 +42,7 @@ export function AtlasFleetBar(props: {
                 </Show>
                 {/* A clean broadcast is in the composer's recent list while that shows; anything else says what it did. */}
                 <FleetResultPanel model={model} quietWhenClean={open()} />
+                <MoveRunPanel />
             </div>
         </Show>
     );

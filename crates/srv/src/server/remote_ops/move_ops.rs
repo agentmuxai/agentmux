@@ -347,6 +347,10 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         Ok(placed) => {
             staging.mark_committed(&req.move_id, who).map_err(refuse)?;
             tracing::info!(uid = %placed.uid, "agent move: registered here");
+            // A route whose key is not in this computer's Vault: the person gets the request for it, never a value from the source.
+            if let Some(key) = &placed.needs_key {
+                super::move_key_request::ask(&state.broker, &placed.uid, &placed.name, key);
+            }
             Ok(json!({ "status": "registered", "agent": { "uid": placed.uid, "name": placed.name, "slug": placed.slug }, "lan_key": lan_key_of(state, &placed.slug), "warnings": placed.warnings }))
         }
         Err(why) => {

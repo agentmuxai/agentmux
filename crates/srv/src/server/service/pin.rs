@@ -50,6 +50,29 @@ async fn stack_in(state: &AppState, tab_id: &str, block_id: &str) -> (Vec<String
     }
 }
 
+/// The workspace meta key the tear-off saga sets on the workspace of a pane torn into a window of its own: a floating
+/// window has no pin band, so a pane of it is not pinnable.
+pub(crate) const FLOATING_WORKSPACE_META: &str = "pane:floating";
+
+/// Mark `workspace_id`, the workspace of a window a pane was just torn into, as a floating window's. Not a step of the
+/// tear-off saga: the saga's recovery has no inverse for a meta patch, and deleting the workspace removes the mark anyway.
+pub(crate) async fn mark_floating_window(state: &AppState, workspace_id: &str) {
+    let cmd = Command::UpdateWorkspaceMeta { workspace_id: workspace_id.into(), meta_patch: serde_json::json!({ FLOATING_WORKSPACE_META: true }) };
+    if let Err(e) = run_command(state, cmd).await {
+        tracing::warn!(workspace_id, "TearOffBlock: marking the floating window failed: {e}");
+    }
+}
+
+/// Whether `block_id` is a pane of a floating window: the workspace of its tab carries the tear-off's mark.
+pub(crate) async fn in_floating_window(state: &AppState, block_id: &str) -> bool {
+    let ws = {
+        let s = state.srv_state.lock().await;
+        s.blocks.get(block_id).and_then(|b| s.tabs.get(&b.tab_id)).map(|t| t.workspace_id.clone())
+    };
+    ws.and_then(|ws| state.mstore.get::<Workspace>(&ws).ok().flatten())
+        .is_some_and(|w| w.meta.get(FLOATING_WORKSPACE_META).and_then(|v| v.as_bool()) == Some(true))
+}
+
 /// The pin of the pane that holds `block_id` in workspace `workspace_id`'s shelf: the pin of `block_id` itself, or of
 /// the tab of its stack that has one (only one tab of a pinned pane does).
 pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id: &str) -> Option<agentmux_common::PinRecord> {
@@ -64,14 +87,15 @@ pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id:
 
 /// A pane that is about to float is never pinned (spec 6 h): when `block_id` is in its workspace's pin shelf, unpin it
 /// into the tab that is showing, whole, and answer that tab: the float is torn off from there, as of any docked pane.
-/// Any other block answers `source_tab_id`, the tab it was asked to float from.
-pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, block_id: &str, source_tab_id: String) -> Result<String, String> {
+/// Any other block answers `source_tab_id`, the tab it was asked to float from. The flag says the pane was unpinned: the tab
+/// it came into is not one the person closed, so the float must not close it when it empties.
+pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, block_id: &str, source_tab_id: String) -> Result<(String, bool), String> {
     let showing = {
         let s = state.srv_state.lock().await;
-        let Some(ws) = s.workspaces.get(workspace_id) else { return Ok(source_tab_id) };
+        let Some(ws) = s.workspaces.get(workspace_id) else { return Ok((source_tab_id, false)) };
         let on_shelf = ws.pin_shelf_tab_id.as_deref().is_some_and(|shelf| s.blocks.get(block_id).is_some_and(|b| b.tab_id == shelf));
         if !on_shelf || pin_holding(&s, workspace_id, block_id).is_none() {
-            return Ok(source_tab_id);
+            return Ok((source_tab_id, false));
         }
         ws.active_tab_id.clone().unwrap_or_default()
     };
@@ -79,7 +103,7 @@ pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, blo
         return Err("Open a tab before floating a pinned pane.".into());
     }
     unpin_block(state, workspace_id, block_id, &showing).await?;
-    Ok(showing)
+    Ok((showing, true))
 }
 
 /// The rest of a stack, in order, as tabs of the pane `stack[0]` that is already in `tab_id`'s layout; `active` shows.
@@ -104,6 +128,9 @@ pub(crate) async fn pin_block(
     edge: PinEdge,
     size: f64,
 ) -> Result<(), String> {
+    if in_floating_window(state, block_id).await {
+        return Err("A floating pane is its own window and cannot be pinned: dock it into a tab first.".into());
+    }
     let (stack, active) = stack_in(state, src_tab_id, block_id).await;
     let cmd = Command::PinBlock {
         workspace_id: workspace_id.into(),
@@ -477,16 +504,29 @@ mod tests {
     async fn a_pinned_pane_is_unpinned_into_the_showing_tab_before_it_floats() {
         let state = test_state();
         let (ws, tabs, blocks) = seeded(&state).await;
-        assert_eq!(unpin_before_float(&state, &ws, &blocks[1], tabs[1].clone()).await.unwrap(), tabs[1], "a docked pane is not touched");
+        assert_eq!(unpin_before_float(&state, &ws, &blocks[1], tabs[1].clone()).await.unwrap(), (tabs[1].clone(), false), "a docked pane is not touched");
 
         pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap();
         let showing = state.srv_state.lock().await.workspaces[&ws].active_tab_id.clone().expect("a tab is showing");
         let came_to = unpin_before_float(&state, &ws, &blocks[0], "the shelf".into()).await.unwrap();
-        assert_eq!(came_to, showing);
+        assert_eq!(came_to, (showing.clone(), true), "it came into the showing tab, unpinned only to float");
         assert!(leaf_blocks(&state, &showing).await.contains(&blocks[0]), "it is a pane of the showing tab");
         let s = state.srv_state.lock().await;
         assert!(s.workspaces[&ws].pins.is_empty(), "the pin is gone");
         assert_eq!(s.blocks[&blocks[0]].tab_id, showing);
+    }
+
+    /// A pane torn into a window of its own is not pinnable, whoever opened it.
+    #[tokio::test]
+    async fn a_pane_in_a_floating_window_is_not_pinned() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        assert!(!in_floating_window(&state, &blocks[0]).await);
+        mark_floating_window(&state, &ws).await;
+        assert!(in_floating_window(&state, &blocks[0]).await, "the tab's workspace is marked");
+        let err = pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap_err();
+        assert!(err.contains("floating"), "{err}");
+        assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty());
     }
 
     #[tokio::test]

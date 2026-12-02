@@ -615,6 +615,9 @@ declared_routes! {
     // instance (SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md Phase 1c).
     // Read-only; see the handler's own doc comment.
     GET "/api/v1/muxspect/migrations" => muxspect_handlers::handle_muxspect_migrations;
+    // srv's own memory and what holds it (`backend::mem_census`). Read-only, and about this
+    // process, so it is not behind the `?channel=` forward.
+    GET "/api/v1/muxspect/memory" => super::muxspect_memory::handle_muxspect_memory;
     // All-tier conversation glance (host/cross-channel previews, LAN/WAN
     // liveness) — see the handler's own doc comment
     // (SPEC_MUXSPECT_CROSS_TIER_CONVERSATION_VISIBILITY_2026_08_21.md Phase A).

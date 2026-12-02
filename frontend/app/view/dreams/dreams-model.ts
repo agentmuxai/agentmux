@@ -107,3 +107,17 @@ export function appendPage(list: readonly DreamView[], page: readonly DreamView[
     const have = new Set(list.map((d) => d.id));
     return [...list, ...page.filter((d) => !have.has(d.id))];
 }
+
+export type Decision = "apply" | "reject" | "revert";
+
+/**
+ * What the person can decide about a dream: a ready one is applied or rejected, an applied one reverted. Applying and
+ * reverting write an agent's memory files, which only a personal memory's dream does so far; a Global Memory dream can
+ * still be rejected.
+ */
+export function decisionsFor(d: Pick<DreamView, "state" | "memory_kind">): Decision[] {
+    const personal = d.memory_kind === "personal";
+    if (d.state === "ready") return personal ? ["apply", "reject"] : ["reject"];
+    if (d.state === "applied" && personal) return ["revert"];
+    return [];
+}

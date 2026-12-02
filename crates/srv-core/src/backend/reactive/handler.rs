@@ -892,6 +892,7 @@ impl Handler {
             req.lan_verified,
             req.channel_verified,
             req.wan_instance.as_ref().filter(|_| req.wan_verified == Some(true)),
+            req.wan_verified == Some(false),
             requires_stop,
             &request_id,
             priority,

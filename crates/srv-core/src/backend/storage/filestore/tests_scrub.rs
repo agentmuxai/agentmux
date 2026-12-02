@@ -48,6 +48,14 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Copy the log back into the database file and empty it, the way these tests need it before they look at the file. A store
+/// opened a moment ago is still running its structural check at start on the checkpointer's thread, which holds a read
+/// transaction while it reads every page; the truncate then reports busy, and the test's premise (the log is empty and the
+/// bytes are in the database file) does not hold. The check ends on its own, so ask again until the truncate is done.
+fn checkpoint_apart(store: &FileStore) {
+    wait_for("the log to be emptied", || store.checkpoint_truncate_apart().unwrap());
+}
+
 #[test]
 fn every_file_backed_store_deletes_for_real_and_only_the_transcript_store_waits_for_its_fsync() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,7 +79,7 @@ fn a_deleted_conversation_is_in_neither_the_database_nor_its_log_once_the_log_is
     store.make_file("agent:gone:current", N, FileMeta::new(), FileOpts::default()).unwrap();
     store.append_lines("agent:gone:current", N, &marker_text()).unwrap();
     // The marker is in the database file now, not only in the log.
-    assert!(store.checkpoint_truncate_apart().unwrap());
+    checkpoint_apart(&store);
     assert!(holds_marker(&db), "the test needs the marker in the database file to begin with");
 
     store.delete_zone("agent:gone:current").unwrap();
@@ -208,7 +216,7 @@ fn a_store_with_a_damaged_page_is_reported_at_start_and_not_silently_trusted() {
             store.make_file(&zone, N, FileMeta::new(), FileOpts::default()).unwrap();
             store.append_lines(&zone, N, &marker_text()).unwrap();
         }
-        assert!(store.checkpoint_truncate_apart().unwrap());
+        checkpoint_apart(&store);
     }
     // Damage a page in the middle of the file: stored data, so the structure no longer matches.
     let mut bytes = std::fs::read(&db).unwrap();

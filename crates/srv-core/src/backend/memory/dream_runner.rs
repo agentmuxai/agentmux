@@ -13,7 +13,7 @@
 //!
 //! How a pass ends, so a dream never stays `running`:
 //! - `ready`: the answer was the schema; its operations (possibly none) are recorded;
-//! - `held`: nothing was sent because a rule said wait (the spend cap would be crossed, or there is nothing to read),
+//! - `held`: nothing was sent because a rule said wait (there is nothing to read),
 //!   so the dream can be queued again;
 //! - `failed`: the prompt could not be built, the call failed, or the answer was not the schema. What the call cost is
 //!   recorded either way, because the spend happened.
@@ -43,11 +43,14 @@ pub struct ModelAnswer {
 pub struct CallFailed {
     pub reason: String,
     pub spent: Option<ModelAnswer>,
+    /// The pass cannot run on the account it was given (signed out, at its usage limit) and must not borrow another:
+    /// it is held with this reason, not failed, and a later trigger tries again.
+    pub skip: bool,
 }
 
 impl From<String> for CallFailed {
     fn from(reason: String) -> Self {
-        Self { reason, spent: None }
+        Self { reason, spent: None, skip: false }
     }
 }
 
@@ -63,11 +66,6 @@ pub struct Pass<'a> {
     pub caps: Caps,
     /// The most a written file may hold, in bytes.
     pub max_file_bytes: usize,
-    /// The most one pass may cost, in millionths of a dollar, checked before the call from the token counts.
-    pub spend_cap_micro_usd: u64,
-    /// The small model's prices per million tokens, in millionths of a dollar.
-    pub in_price_per_m: u64,
-    pub out_price_per_m: u64,
 }
 
 /// Where the dream is when `run` returns.
@@ -157,20 +155,18 @@ where
             return Ok(End::Failed(why));
         }
     };
-    let worst = dream_prompt::worst_case_micro_usd(built.input_tokens, &pass.caps, pass.in_price_per_m, pass.out_price_per_m);
-    if worst > pass.spend_cap_micro_usd {
-        let why = format!("over the spend cap: at most {worst} millionths of a dollar against {}", pass.spend_cap_micro_usd);
-        finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
-        return Ok(End::Held(why));
-    }
-
     let answer = match call(built.prompt.clone()).await {
         Ok(a) => a,
         Err(e) => {
-            let why = format!("the model call failed: {}", e.reason);
             if let Some(spent) = &e.spent {
                 record_result(store, pass.dream_id, &built, &built.caps_hit, spent)?;
             }
+            if e.skip {
+                let why = format!("skipped: {}", e.reason);
+                finish(store, pass.dream_id, state::HELD, &why, now_ms)?;
+                return Ok(End::Held(why));
+            }
+            let why = format!("the model call failed: {}", e.reason);
             finish(store, pass.dream_id, state::FAILED, &why, now_ms)?;
             return Ok(End::Failed(why));
         }

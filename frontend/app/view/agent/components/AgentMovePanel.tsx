@@ -18,11 +18,9 @@ import { getHostName } from "@/app/store/misc-utils";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { HandoverSummary } from "@/types/rpc/HandoverSummary";
-import { bringBackKind, broughtBackLine, computerChoices, movedLine, type ComputerChoice } from "./my-agents-move";
+import { bringBackKind, broughtBackLine, computerChoices, MOVE_TIMEOUT_MS, movedLine, type ComputerChoice } from "./my-agents-move";
 import "./AgentPrimitiveModal.scss";
 
-/** The person at the other computer has five minutes to decide, then the agent is carried: wait for the whole of it. */
-const MOVE_TIMEOUT_MS = 15 * 60 * 1000;
 const BRING_BACK_TIMEOUT_MS = 2 * 60 * 1000;
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -153,7 +151,8 @@ export interface AgentMovePanelProps {
     agentName: string;
     /** The agent's hand-over mark, when it has one: the panel then brings it back instead of moving it. */
     handover?: HandoverSummary | null;
-    onClose: () => void;
+    /** Closes the panel. Absent where the panel is the pane's own content (a moved agent's pane), which has nothing to close. */
+    onClose?: () => void;
 }
 
 export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
@@ -185,9 +184,13 @@ export const AgentMovePanel = (props: AgentMovePanelProps): JSX.Element => {
                     </p>
                 </Show>
                 <div class="agent-primitive-modal-actions">
-                    <Button disabled={m.busy()} onClick={props.onClose} data-testid="agent-move-close">
-                        {t("agentMove.close")}
-                    </Button>
+                    <Show when={props.onClose}>
+                        {(close) => (
+                            <Button disabled={m.busy()} onClick={close()} data-testid="agent-move-close">
+                                {t("agentMove.close")}
+                            </Button>
+                        )}
+                    </Show>
                     <Show when={!m.done()}>
                         <Switch>
                             <Match when={props.handover?.state === "moved"}>
