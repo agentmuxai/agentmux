@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
+use crate::backend::memory::native_files::dream_account_from;
 use crate::server::app_api::memory_write_impl;
 use serde_json::json;
 
@@ -39,6 +40,11 @@ fn seeded() -> (tempfile::TempDir, AppState) {
     memory_write_impl(&state, AGENT, "tests.md", "Run cargo tests one at a time.", None).unwrap();
     memory_write_impl(&state, AGENT, "tests__conflict_ab12.md", "Run cargo tests one at a time.", None).unwrap();
     (tmp, state)
+}
+
+/// The account of an agent as the service finds it: its own config override (no account is recorded in a test).
+fn own(state: &AppState) -> impl FnOnce(&str) -> DreamAccount + '_ {
+    move |id| agent_dream_account(&state.mstore, id)
 }
 
 fn answer(text: String) -> ModelAnswer {
@@ -86,7 +92,7 @@ async fn nothing_is_sent_while_dreams_are_off() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
     let calls = AtomicUsize::new(0);
-    let got = run_next(&state, &Settings::default(), NOW, |c, p| {
+    let got = run_next(&state, &Settings::default(), NOW, own(&state), |c, p| {
         calls.fetch_add(1, Ordering::SeqCst);
         must_not_be_called(c, p)
     })
@@ -102,7 +108,7 @@ async fn a_queued_dream_reads_the_memory_and_ends_ready_for_review() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
     let seen = std::sync::Mutex::new(None);
-    let got = run_next(&state, &on(), NOW, |c, prompt| {
+    let got = run_next(&state, &on(), NOW, own(&state), |c, prompt| {
         *seen.lock().unwrap() = Some((c.model, c.config_dir, prompt.contains("tests__conflict_ab12.md")));
         async { Ok(answer(remove_conflict_copy())) }
     })
@@ -128,7 +134,7 @@ async fn one_pass_runs_at_a_time() {
     // Another agent's queued dream waits for the running one.
     add_agent(&state, "agent-other", &tmp.path().join("other"));
     queue_dream(&state, "agent-other", trigger::PERSON, NOW).unwrap();
-    let got = run_next(&state, &on(), NOW, must_not_be_called).await.unwrap();
+    let got = run_next(&state, &on(), NOW, own(&state), must_not_be_called).await.unwrap();
     assert!(got.is_none());
 }
 
@@ -152,11 +158,32 @@ async fn a_pass_left_running_by_a_srv_that_quit_does_not_block_later_dreams() {
     assert_eq!(sweep_interrupted(&state, NOW, 0), 1, "at startup every running dream is ended");
 }
 
+#[test]
+fn an_agent_whose_recorded_account_does_not_resolve_is_never_given_the_default_sign_in() {
+    let dir = Some(Some("/accounts/work".to_string()));
+    assert_eq!(dream_account_from(dir, String::new()), DreamAccount::Dir("/accounts/work".into()), "the recorded account wins over an override");
+    assert!(matches!(dream_account_from(Some(None), String::new()), DreamAccount::Unresolved(_)), "recorded but gone: held");
+    assert!(matches!(dream_account_from(Some(None), "/own".into()), DreamAccount::Unresolved(_)), "an override does not stand in for a lost account");
+    assert_eq!(dream_account_from(None, "  ".into()), DreamAccount::Default, "nothing recorded: the machine's sign-in");
+    assert_eq!(dream_account_from(None, "/own".into()), DreamAccount::Dir("/own".into()));
+}
+
+#[tokio::test]
+async fn a_pass_whose_account_cannot_be_resolved_is_held_and_nothing_is_sent() {
+    let (_tmp, state) = seeded();
+    let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
+    let lost = |_: &str| DreamAccount::Unresolved("the agent's account could not be resolved".into());
+    let got = run_next(&state, &on(), NOW, lost, must_not_be_called).await.unwrap();
+    assert!(matches!(got, Some((_, End::Held(ref w))) if w == "skipped: the agent's account could not be resolved"), "{got:?}");
+    let d = state.id_store.dream_get(&id).unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.input_tokens), ("held", 0), "held with its reason, nothing sent");
+}
+
 #[tokio::test]
 async fn a_signed_out_account_holds_the_dream_for_a_later_trigger() {
     let (_tmp, state) = seeded();
     let id = queue_dream(&state, AGENT, trigger::PERSON, NOW).unwrap();
-    let got = run_next(&state, &on(), NOW, |_, _| async {
+    let got = run_next(&state, &on(), NOW, own(&state), |_, _| async {
         Err(CallFailed { reason: "the account is signed out".into(), spent: None, skip: true })
     })
     .await

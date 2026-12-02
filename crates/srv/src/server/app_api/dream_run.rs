@@ -20,6 +20,7 @@ use super::{AppState, SelfOwner};
 use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::MemoryFile;
+use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
 use crate::backend::memory::dream_runner::{run, CallFailed, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{pick, Candidate, Signals};
 use crate::backend::storage::agent_native_memory_versions::content_hash;
@@ -112,10 +113,12 @@ pub(crate) struct Call {
     pub config_dir: Option<String>,
 }
 
-/// Run the one queued dream the schedule allows now, if any: returns its id and how it ended. `call` makes the model
-/// call for the pass; it is not called when a rule holds the pass back.
-pub(crate) async fn run_next<C, Fut>(state: &AppState, settings: &Settings, now_ms: i64, call: C) -> Result<Option<(String, End)>, String>
+/// Run the one queued dream the schedule allows now, if any: returns its id and how it ended. `account` says which account
+/// an agent's pass runs on; `call` makes the model call for the pass. `call` is not called when a rule holds the pass back,
+/// nor when the agent's account cannot be resolved: that pass is held with the reason, and no other account is tried.
+pub(crate) async fn run_next<A, C, Fut>(state: &AppState, settings: &Settings, now_ms: i64, account: A, call: C) -> Result<Option<(String, End)>, String>
 where
+    A: FnOnce(&str) -> DreamAccount,
     C: FnOnce(Call, String) -> Fut,
     Fut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
@@ -149,7 +152,11 @@ where
         .collect();
     let Some(i) = pick(&candidates, &signals) else { return Ok(None) };
     let (dream, _dir, files) = &facts[i];
-    let config_dir = Some(crate::backend::memory::native_files::agent_claude_config_dir(&state.mstore, &dream.agent_id)).filter(|d| !d.is_empty());
+    let (config_dir, unusable) = match account(&dream.agent_id) {
+        DreamAccount::Dir(dir) => (Some(dir), None),
+        DreamAccount::Default => (None, None),
+        DreamAccount::Unresolved(why) => (None, Some(why)),
+    };
     let pass = Pass {
         dream_id: &dream.id,
         memory_kind: &dream.memory_kind,
@@ -160,7 +167,13 @@ where
         max_file_bytes: crate::server::native_memory_handlers::MAX_MEMORY_FILE_BYTES as usize,
     };
     let route = Call { model: settings.model.clone(), config_dir };
-    let end = run(&state.id_store, &pass, now_ms, move |prompt| call(route, prompt)).await?;
+    let end = run(&state.id_store, &pass, now_ms, move |prompt| async move {
+        if let Some(reason) = unusable {
+            return Err(CallFailed { reason, spent: None, skip: true });
+        }
+        call(route, prompt).await
+    })
+    .await?;
     Ok(Some((dream.id.clone(), end)))
 }
 
@@ -207,7 +220,7 @@ pub(crate) async fn tick(state: &AppState) {
     if ended > 0 {
         tracing::warn!(ended, "dream pass: ended passes that ran past the limit");
     }
-    match run_next(state, &settings, agentmux_common::time::now_ms(), call_cli).await {
+    match run_next(state, &settings, now, |id| agent_dream_account(&state.mstore, id), call_cli).await {
         Ok(Some((id, end))) => tracing::info!(dream = %id, ?end, "dream pass ended"),
         Ok(None) => {}
         Err(e) => tracing::warn!("dream pass: {e}"),
