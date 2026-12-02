@@ -43,7 +43,9 @@ const MAKER_LOGO: Record<string, string> = { moonshotai: "moonshot", "z-ai": "zh
  */
 export function modelMakerLogo(model: RouteModel): string {
     const slash = model.model.indexOf("/");
-    const maker = slash > 0 ? model.model.slice(0, slash).toLowerCase() : model.route;
+    // A Bedrock model's id is `<maker>.<model>` (`anthropic.claude-sonnet-5-5`): the maker before the dot.
+    const dot = model.model.indexOf(".");
+    const maker = slash > 0 ? model.model.slice(0, slash).toLowerCase() : model.route === "bedrock" && dot > 0 ? model.model.slice(0, dot).toLowerCase() : model.route;
     return MAKER_LOGO[maker] ?? maker;
 }
 

@@ -5,7 +5,7 @@
 // Sysinfo widget, Drag & drop, Environment and Developer. Each group is its header and its rows.
 
 import { t } from "@/app/i18n/i18n";
-import { Button, TextInput } from "@/app/element/ui";
+import { Button, SegmentedControl, TextInput } from "@/app/element/ui";
 import { For, type JSX } from "solid-js";
 
 import { DEV_MODE_KEY, devModeOn, setDevMode } from "@/app/store/dev-mode";
@@ -23,14 +23,25 @@ const routeCapSetting = (route: string) => `model:spend_cap_usd:${route}`;
 const DEFAULT_ROUTE_CAP_USD = 500;
 
 /**
- * The gateway's routes, each with its own cap: OpenRouter, and the Anthropic key route that agents bound to an API-key
+ * The gateway's routes, each with its own cap: OpenRouter, Bedrock, and the Anthropic key route that agents bound to an API-key
  * account use (catalog::ROUTES and KEY_ROUTE_ID in model_gateway/catalog.rs). One cap field for the first was why a raised
  * cap left a key account's agents stopped at the default.
  */
 const ROUTE_CAPS = [
     { route: "openrouter", entry: ADVANCED_SETTINGS.routeSpendCapOpenrouter },
+    { route: "bedrock", entry: ADVANCED_SETTINGS.routeSpendCapBedrock },
     { route: "anthropic", entry: ADVANCED_SETTINGS.routeSpendCapAnthropic },
 ] as const;
+
+/** The settings that say where Bedrock requests go (`model_gateway/bedrock.rs` reads them at each request). */
+const BEDROCK_REGION = "model:bedrock_region";
+const BEDROCK_PROFILE = "model:bedrock_profile";
+const DEFAULT_BEDROCK_REGION = "us-east-1";
+/** A region as AWS names it: lower-case words and a number (`us-east-1`, `ap-southeast-2`). srv reads anything else as the default. */
+const REGION_NAME = /^[a-z]{2,}(-[a-z]{2,})+-\d{1,2}$/;
+
+/** The profile the setting holds: `us`, or `global` for anything else, as srv reads it. */
+const bedrockProfileShown = (stored: unknown): "global" | "us" => (typeof stored === "string" && stored.trim().toLowerCase() === "us" ? "us" : "global");
 
 /** The cap in dollars as the field shows it: unset is the default, `none` or 0 is shown as 0 (no cap). */
 function routeCapShown(stored: unknown): number {
@@ -97,6 +108,50 @@ export function TerminalGroup(): JSX.Element {
     );
 }
 
+/** The Bedrock route's two settings that say where its requests go: the AWS region and the cross-region profile. */
+function BedrockRouteSettings(): JSX.Element {
+    return (
+        <>
+            <SettingRow
+                id={ADVANCED_SETTINGS.bedrockRegion.id}
+                settingKey={BEDROCK_REGION}
+                label={ADVANCED_SETTINGS.bedrockRegion.label}
+                description={ADVANCED_SETTINGS.bedrockRegion.description}
+                control={
+                    <TextInput
+                        class="setting-number setting-number--wide"
+                        placeholder={DEFAULT_BEDROCK_REGION}
+                        value={(s()[BEDROCK_REGION] as string) ?? DEFAULT_BEDROCK_REGION}
+                        onBlur={(e) => {
+                            const raw = e.currentTarget.value.trim();
+                            if (raw === "" || raw === DEFAULT_BEDROCK_REGION) set(BEDROCK_REGION, null);
+                            else if (REGION_NAME.test(raw)) set(BEDROCK_REGION, raw);
+                            else e.currentTarget.value = (s()[BEDROCK_REGION] as string) ?? DEFAULT_BEDROCK_REGION;
+                        }}
+                    />
+                }
+            />
+            <SettingRow
+                id={ADVANCED_SETTINGS.bedrockProfile.id}
+                settingKey={BEDROCK_PROFILE}
+                label={ADVANCED_SETTINGS.bedrockProfile.label}
+                description={ADVANCED_SETTINGS.bedrockProfile.description}
+                control={
+                    <SegmentedControl
+                        ariaLabel={ADVANCED_SETTINGS.bedrockProfile.label}
+                        value={bedrockProfileShown(s()[BEDROCK_PROFILE])}
+                        options={[
+                            { value: "global", label: t("settings.advanced.bedrockProfile.global") },
+                            { value: "us", label: t("settings.advanced.bedrockProfile.us") },
+                        ]}
+                        onChange={(v) => set(BEDROCK_PROFILE, v === "us" ? "us" : null)}
+                    />
+                }
+            />
+        </>
+    );
+}
+
 /** Agent panes: how long a question waits, when to compact, the scroll skid, and the container limits. */
 export function AgentPaneLimits(): JSX.Element {
     return (
@@ -148,6 +203,7 @@ export function AgentPaneLimits(): JSX.Element {
                     />
                 )}
             </For>
+            <BedrockRouteSettings />
             <SettingRow
                 id={ADVANCED_SETTINGS.previewSkidNotches.id}
                 settingKey={SKID_NOTCHES_SETTING}

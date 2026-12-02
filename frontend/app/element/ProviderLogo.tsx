@@ -30,6 +30,7 @@ import zhipuColorSvg from "@lobehub/icons-static-svg/icons/zhipu-color.svg?raw";
 import qwenSvg from "@lobehub/icons-static-svg/icons/qwen.svg?raw";
 import zhipuSvg from "@lobehub/icons-static-svg/icons/zhipu.svg?raw";
 import openrouterColorSvg from "@lobehub/icons-static-svg/icons/openrouter-color.svg?raw";
+import bedrockColorSvg from "@lobehub/icons-static-svg/icons/bedrock-color.svg?raw";
 import xaiSvg from "@lobehub/icons-static-svg/icons/xai.svg?raw";
 import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg?raw";
 import metaColorSvg from "@lobehub/icons-static-svg/icons/meta-color.svg?raw";
@@ -61,6 +62,7 @@ const MAKER_MARKS = new Map<string, string>([
     ["qwen", qwenColorSvg],
     ["zhipu", zhipuColorSvg],
     ["openrouter", openrouterColorSvg],
+    ["bedrock", bedrockColorSvg],
     ["xai", xaiSvg],
     ["ollama", ollamaSvg],
     ["meta", metaColorSvg],

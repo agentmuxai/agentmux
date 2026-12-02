@@ -119,15 +119,39 @@ const OPENROUTER_MODELS: &[Model] = &[
     },
 ];
 
-pub const ROUTES: &[Route] = &[Route {
-    id: "openrouter",
-    label: "OpenRouter",
-    harness: "claude",
-    base_url: "https://openrouter.ai/api",
-    key_label: "OpenRouter API key",
-    models: OPENROUTER_MODELS,
-    default_model: "deepseek/deepseek-v4.1-flash-1017",
-}];
+/// The Claude models Bedrock serves on its Messages path (`bedrock-runtime`), by their base names: the gateway asks for each
+/// under the person's profile (`global.` or `us.`, [`super::bedrock`]). AWS's model cards list a 1M-token context, tool use and
+/// image input for each, and no prices; each is counted at its family's price on the key route, which is the dearest the
+/// family has charged, so the count errs early, never late. Read from the model cards on 2026-12-02.
+const BEDROCK_MODELS: &[Model] = &[
+    Model { id: "anthropic.claude-fable-5-2", label: "Claude Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
+    Model { id: "anthropic.claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
+    Model { id: "anthropic.claude-sonnet-5-5", label: "Claude Sonnet 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
+    Model { id: "anthropic.claude-haiku-5-5", label: "Claude Haiku 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
+];
+
+/// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.
+pub const ROUTES: &[Route] = &[
+    Route {
+        id: "openrouter",
+        label: "OpenRouter",
+        harness: "claude",
+        base_url: "https://openrouter.ai/api",
+        key_label: "OpenRouter API key",
+        models: OPENROUTER_MODELS,
+        default_model: "deepseek/deepseek-v4.1-flash-1017",
+    },
+    Route {
+        id: super::bedrock::ROUTE_ID,
+        label: "Bedrock",
+        harness: "claude",
+        // The region is the person's setting (`model:bedrock_region`): `{region}` is filled at each request.
+        base_url: "https://bedrock-runtime.{region}.amazonaws.com/anthropic",
+        key_label: "Bedrock API key",
+        models: BEDROCK_MODELS,
+        default_model: "anthropic.claude-sonnet-5-5",
+    },
+];
 
 /// The route with this id.
 pub fn route(id: &str) -> Option<&'static Route> {
@@ -169,10 +193,22 @@ pub fn gateway_route(id: &str) -> Option<&'static Route> {
 const CACHE_WRITE_5M: f64 = 1.25;
 const CACHE_WRITE_1H: f64 = 2.0;
 
+/// Whether `model` is an Anthropic model counted by Anthropic's rules: one of the key route's, or a Claude model on Bedrock
+/// (its base name starts with `anthropic.`).
+fn is_anthropic_priced(model: &Model) -> bool {
+    KEY_ROUTE_PRICES.iter().any(|m| m.id == model.id) || model.id.starts_with("anthropic.")
+}
+
+/// Whether a response on `route` that carries no provider charge is counted at Anthropic's cache-write rates
+/// ([`key_route_cost`]): the key route, and Bedrock, which reports no charge either.
+pub fn counts_like_key_route(route: &str) -> bool {
+    route == KEY_ROUTE_ID || route == super::bedrock::ROUTE_ID
+}
+
 /// What a million tokens written to the prompt cache cost on `model` when it is not known which kind they were: the
-/// input price, except on the key route, where it is the dearest rate.
+/// input price, except on the key route and Bedrock's Claude models, where it is the dearest rate.
 pub fn cache_write_price(model: &Model) -> f64 {
-    if KEY_ROUTE_PRICES.iter().any(|m| m.id == model.id) { model.price_in * CACHE_WRITE_1H } else { model.price_in }
+    if is_anthropic_priced(model) { model.price_in * CACHE_WRITE_1H } else { model.price_in }
 }
 
 /// The cost of one response on the key route. A cache write counts at its real rate when the usage report separates the
@@ -198,13 +234,19 @@ pub fn key_route_price(model: &str) -> &'static Model {
 pub static TEST_BASE_URL: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 impl Route {
-    /// Where the gateway forwards to: the route's own address, fixed in this file.
-    pub fn base(&self) -> String {
+    /// Where the gateway forwards to: the route's own address, fixed in this file, with the person's region where the address
+    /// has one (`region` is a validated name, [`super::bedrock::region`]).
+    pub fn base_in(&self, region: &str) -> String {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(url) = TEST_BASE_URL.lock().unwrap().clone() {
             return url;
         }
-        self.base_url.to_string()
+        self.base_url.replace("{region}", region)
+    }
+
+    /// Whether the route's key goes upstream as `x-api-key` (the key route, and Bedrock's Messages path), and not as a bearer.
+    pub fn key_in_x_api_key(&self) -> bool {
+        self.id == KEY_ROUTE_ID || self.id == super::bedrock::ROUTE_ID
     }
 
     pub fn model(&self, id: &str) -> Option<&'static Model> {

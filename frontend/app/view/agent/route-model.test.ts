@@ -56,6 +56,12 @@ describe("modelMakerLogo", () => {
     it("falls back to the route when the id names no maker", () => {
         expect(logo("some-model")).toBe("openrouter");
     });
+
+    it("is the maker before the dot in a Bedrock model's id", () => {
+        expect(logo("anthropic.claude-sonnet-5-5", "bedrock")).toBe("anthropic");
+        expect(logo("amazon.ergo-1.0", "bedrock")).toBe("amazon");
+        expect(logo("some-model", "bedrock")).toBe("bedrock");
+    });
 });
 
 describe("routeModelText", () => {

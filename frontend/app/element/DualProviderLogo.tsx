@@ -63,6 +63,7 @@ const VENDOR_NAMES: Record<string, string> = {
     google: "Google",
     openai: "OpenAI",
     openrouter: "OpenRouter",
+    bedrock: "Amazon Bedrock",
     moonshot: "Moonshot AI",
     github: "GitHub",
     ollama: "Ollama (local)",
