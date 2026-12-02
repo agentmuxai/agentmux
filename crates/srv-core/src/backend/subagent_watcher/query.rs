@@ -102,17 +102,30 @@ impl SubagentWatcher {
         })
     }
 
-    /// Get recent events for a specific subagent (sync — safe to call from RPC dispatch).
+    /// The newest `limit` events of a subagent (sync — safe to call from RPC dispatch). A running
+    /// subagent's come from memory. A finished one's are read from its transcript, as far as the
+    /// watcher has read it: one file read when someone opens it, in place of holding every finished
+    /// subagent's events for the life of the process.
     pub fn get_history(&self, agent_id: &str, limit: usize) -> Vec<SubagentEvent> {
-        let sessions = self.sessions.lock().unwrap();
-        for session in sessions.values() {
-            if let Some(state) = session.subagents.get(agent_id) {
-                let events = &state.events;
-                let start = events.len().saturating_sub(limit);
-                return events[start..].to_vec();
+        let (path, read_to) = {
+            let sessions = self.sessions.lock().unwrap();
+            let Some(state) = sessions.values().find_map(|session| session.subagents.get(agent_id)) else {
+                return Vec::new();
+            };
+            if state.events_in_memory() {
+                let start = state.events.len().saturating_sub(limit);
+                return state.events[start..].to_vec();
+            }
+            (std::path::PathBuf::from(&state.info.jsonl_path), state.file_offset)
+        };
+        // The file is read with the lock released.
+        match super::parse::read_events_before(&path, read_to, limit.min(MAX_SUBAGENT_EVENTS)) {
+            Ok(events) => events,
+            Err(e) => {
+                tracing::debug!(agent_id = %agent_id, error = %e, "failed to read a finished subagent's events back from its transcript");
+                Vec::new()
             }
         }
-        Vec::new()
     }
 
     /// Get info for a single subagent (sync — safe to call from RPC dispatch).
