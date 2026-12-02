@@ -52,6 +52,7 @@ vi.mock("./tab-reveal", () => ({
     whenGateLifted: (fn: () => void) => (gateUp ? gateWaiters.push(fn) : fn()),
     tabSwitching: () => gateUp,
     shellsHandedToFrameAt: () => shellsAt,
+    exemptTabFromTurns: () => {},
 }));
 
 import { setActiveTab } from "./tab-actions";
