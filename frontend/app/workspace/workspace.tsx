@@ -10,7 +10,6 @@ import { StatusBar } from "@/app/statusbar/StatusBar";
 import { statusBarVisible } from "@/app/statusbar/status-bar-visibility";
 import { startViewingNotices } from "@/app/statusbar/viewing-notices";
 import { WindowHeader } from "@/app/window/window-header";
-import { forgetTabTurns } from "@/app/block/mount-turns";
 import { TabContent } from "@/app/tab/tabcontent";
 import { runInViewTransition } from "@/app/util/view-transition";
 import { shouldReduceMotion } from "@/app/motion/motion";
@@ -362,7 +361,7 @@ function WorkspaceElem(): JSX.Element {
                             {(tid) => {
                                 onCleanup(() => {
                                     tabEls.delete(tid);
-                                    forgetTabShown(tid), forgetTabTurns(tid);
+                                    forgetTabShown(tid);
                                 });
                                 const shown = createMemo(() =>
                                     tabContainerVisibility(

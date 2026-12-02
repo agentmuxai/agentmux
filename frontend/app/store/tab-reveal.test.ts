@@ -14,6 +14,9 @@ import {
     gatingNodeIds,
     holdLeafRevealGate,
     exemptTabFromTurns,
+    forgetTabShown,
+    noteShellsHandedToFrame,
+    shellsHandedToFrameAt,
     holdRevealGate,
     liftRevealGateForShells,
     tabExemptFromTurns,
@@ -429,5 +432,14 @@ describe("exemptTabFromTurns", () => {
         expect(tabExemptFromTurns("new-tab")).toBe(false);
         exemptTabFromTurns("new-tab");
         expect(tabExemptFromTurns("new-tab")).toBe(true);
+    });
+});
+
+describe("forgetTabShown", () => {
+    test("also forgets when the tab's shells were handed to the frame", () => {
+        noteShellsHandedToFrame("tab-z", 5);
+        expect(shellsHandedToFrameAt("tab-z")).toBe(5);
+        forgetTabShown("tab-z");
+        expect(shellsHandedToFrameAt("tab-z")).toBeNull();
     });
 });
