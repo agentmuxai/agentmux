@@ -1049,3 +1049,24 @@ async fn an_init_after_the_result_with_no_finished_task_does_not_start_a_pass() 
     Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
     wait_done(&ctrl).await;
 }
+
+const RESULT_ERROR: &str = r#"{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}"#;
+const AUTH_ERROR: &str = r#"{"type":"assistant","isApiErrorMessage":true,"message":{"role":"assistant","content":[{"type":"text","text":"Invalid API key"}]}}"#;
+
+/// A result that carries a failure does not end the pass on its own: the exit classifies it, so the turn's ledger
+/// records the failure, not a completed turn.
+#[tokio::test]
+async fn a_result_that_carries_a_failure_is_left_to_the_exit_to_classify() {
+    for lines in [&[INIT, RESULT_ERROR][..], &[INIT, AUTH_ERROR, RESULT_OK][..]] {
+        let fake = FakeDocker::start().await;
+        fake.script(vec![Turn { hold_open: true, ..Turn::says(lines, 1) }]);
+        let ctrl = controller(&unique("blk"), None);
+        ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("go")).unwrap();
+        wait_for("the CLI to be started", || ctrl.session_id().as_deref() == Some("sid-one")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(ctrl.get_status_snapshot().turn_active, "the failure is not yet classified, so the turn is not ended as completed");
+
+        Controller::stop(ctrl.as_ref(), true, STATUS_DONE).expect("the stop is accepted");
+        wait_done(&ctrl).await;
+    }
+}

@@ -563,6 +563,9 @@ impl Turn {
         let kind = frame.get("type").and_then(|v| v.as_str());
         let subtype = frame.get("subtype").and_then(|v| v.as_str());
         let flipped = match (kind, subtype) {
+            // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
+            // `finish`, which classifies it: ending the pass here would record the turn as completed first.
+            (Some("result"), _) if frame.get("is_error").and_then(|v| v.as_bool()) == Some(true) || read.last_inband_error.is_some() => false,
             (Some("result"), _) => {
                 read.pass_over = true;
                 self.health_monitor.end_pass(None);
