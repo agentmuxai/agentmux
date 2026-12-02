@@ -46,6 +46,22 @@ describe("flight recorder", () => {
         expect(lines).toEqual([]);
     });
 
+    it("a record says how much of a frame was neither script nor rendering, and whose a long task was", () => {
+        const { r, lines, advance, now } = harness();
+        // 6 ms of timer script, then the thread held until rendering begins at 65 of 70 ms.
+        r.frame(frame(now() - 300, 70, { blockingDuration: 16, renderStart: now() - 300 + 65, scripts: [{ startTime: now() - 300, duration: 6, invoker: "TimerHandler:setInterval" }] }));
+        r.task(64, now() - 294, "self");
+        r.task(60, now() - 200);
+        r.key("composer", STALL_MS + 10);
+        advance(SETTLE_MS + 1);
+        expect(lines).toHaveLength(1);
+        const rec = json(lines[0]);
+        const held = rec.entries.find((e: FlightEntry) => e.k === "frame");
+        expect(held).toMatchObject({ ms: 70, cause: "other-task", render: 5, other: 59 });
+        const tasks = rec.entries.filter((e: FlightEntry) => e.k === "task");
+        expect(tasks).toEqual([expect.objectContaining({ ms: 64, who: "self" }), expect.not.objectContaining({ who: expect.anything() })]);
+    });
+
     it("a key at the stall mark writes one record, after the settle wait, with the frames around it", () => {
         const { r, lines, advance, now } = harness();
         r.frame(frame(now() - 400, 240, { scripts: [{ duration: 290, invokerType: "event-listener", invoker: "message", sourceURL: "https://x/assets/app.js", sourceFunctionName: "flush" }] }));
