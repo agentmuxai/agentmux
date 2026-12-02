@@ -559,6 +559,29 @@ fn is_claude_model(m: &str) -> bool {
     matches!(m, "opus" | "sonnet" | "haiku") || m.starts_with("claude-")
 }
 
+/// A one-shot pane's (a container agent's) `cmd:args` with the `--model` and `--effort` the pane's runtime picker has
+/// since moved past taken out, so that `with_runtime_flags` lays the runtime's own over them. The picker records a
+/// container agent's choice in `agent:runtime` only (each turn reads `cmd:args` again, and no process restarts), but
+/// `with_runtime_flags` never overrides a flag already there, so a `--model` stored at launch kept the turns on the
+/// old model while the pane said the new one. The definition's own flags are the operator's choice and stay
+/// (`provider_flags_pin`), and a pane with no runtime choice keeps the flags it has.
+pub fn runtime_over_stale_flags(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
+    let raw_provider = crate::backend::obj::meta_get_string(meta, "agentProvider", "");
+    if crate::backend::providers::resolve_provider_alias(&raw_provider) != "claude" {
+        return args;
+    }
+    let (pins_model, pins_effort) = provider_flags_pin(meta);
+    let chose = |key: &str| meta.get("agent:runtime").and_then(|r| r.get(key)).and_then(Value::as_str).is_some_and(|v| !v.is_empty());
+    let mut args = args;
+    if chose("model") && !pins_model {
+        args = without_model_flags(args);
+    }
+    if chose("effort") && !pins_effort {
+        args = without_flags(args, &["--effort"]);
+    }
+    args
+}
+
 /// `args` as stored in `cmd:args`, plus any runtime flag it lacks, taken from
 /// the pane's `agent:runtime` (or the defaults when it has none).
 ///
@@ -1176,6 +1199,33 @@ mod tests {
             m.insert("agent:runtime".to_string(), r);
         }
         m
+    }
+
+    /// #49047: a container agent's picker writes `agent:runtime` only, and the `--model` stored at launch outranked it, so
+    /// the turns ran on the old model while the chip said the new one.
+    #[test]
+    fn a_one_shot_panes_runtime_choice_outranks_the_flags_stored_at_launch() {
+        let meta = meta_with("claude", Some(json!({"model": "sonnet", "effort": "high"})));
+        let stored = s(&["-p", "--model", "claude-fable-5-2", "--effort", "max", "--verbose"]);
+        let args = with_runtime_flags(&meta, runtime_over_stale_flags(&meta, stored.clone()));
+        assert_eq!(after(&args, "--model").as_deref(), Some("sonnet"));
+        assert_eq!(after(&args, "--effort").as_deref(), Some("high"));
+        assert!(args.contains(&"--verbose".to_string()), "the other flags stay");
+        // Without the fix the stored flag won.
+        assert_eq!(after(&with_runtime_flags(&meta, stored), "--model").as_deref(), Some("claude-fable-5-2"));
+    }
+
+    #[test]
+    fn the_definitions_own_model_and_a_pane_with_no_choice_keep_their_flags() {
+        let mut pinned = meta_with("claude", Some(json!({"model": "sonnet", "effort": "high"})));
+        pinned.insert("agent:provider_flags".to_string(), json!("--model claude-fable-5-2"));
+        let args = runtime_over_stale_flags(&pinned, s(&["-p", "--model", "claude-fable-5-2", "--effort", "max"]));
+        assert_eq!(after(&args, "--model").as_deref(), Some("claude-fable-5-2"), "the operator's pin stays");
+        assert_eq!(after(&args, "--effort"), None, "an effort the definition does not pin is left to the runtime's own");
+        let none = meta_with("claude", None);
+        assert_eq!(runtime_over_stale_flags(&none, s(&["-p", "--model", "opus"])), s(&["-p", "--model", "opus"]));
+        let codex = meta_with("codex", Some(json!({"model": "gpt-5.4"})));
+        assert_eq!(runtime_over_stale_flags(&codex, s(&["exec", "--model", "x"])), s(&["exec", "--model", "x"]));
     }
 
     /// #3680: a Claude agent working in the user's own project gets the config AgentMux wrote

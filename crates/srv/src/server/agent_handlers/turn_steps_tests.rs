@@ -35,6 +35,23 @@ fn a_pane_runs_the_command_args_and_directory_its_meta_names() {
     assert_eq!(base.working_dir, "/work/x");
 }
 
+/// #49047: a container agent's turns read `cmd:args` each time and its picker writes `agent:runtime` only, so the model
+/// stored at launch must not outrank the one the picker chose; a host agent's args are not touched here.
+#[test]
+fn a_container_agents_picked_model_outranks_the_one_stored_at_launch() {
+    let meta = |mode: &str| {
+        vec![
+            ("agentProvider", json!("claude")),
+            ("agentMode", json!(mode)),
+            ("agent:runtime", json!({"model": "sonnet", "effort": "high"})),
+            ("cmd:args", json!(["-p", "--model", "claude-fable-5-2", "--effort", "max"])),
+        ]
+    };
+    let model_of = |base: &SpawnBase| base.cli_args.iter().position(|a| a == "--model").map(|i| base.cli_args[i + 1].clone());
+    assert_eq!(model_of(&spawn_base(&block_with(&meta("container")))).as_deref(), Some("sonnet"));
+    assert_eq!(model_of(&spawn_base(&block_with(&meta("host")))).as_deref(), Some("claude-fable-5-2"));
+}
+
 #[tokio::test]
 async fn a_refusal_before_any_process_is_recorded_as_the_blocks_last_failure() {
     let state = test_state();
