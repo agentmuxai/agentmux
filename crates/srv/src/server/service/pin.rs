@@ -50,6 +50,20 @@ async fn stack_in(state: &AppState, tab_id: &str, block_id: &str) -> (Vec<String
     }
 }
 
+/// The workspace meta key the tear-off saga sets on the workspace of a pane torn into a window of its own: a floating
+/// window has no pin band, so a pane of it is not pinnable.
+pub(crate) const FLOATING_WORKSPACE_META: &str = "pane:floating";
+
+/// Whether `block_id` is a pane of a floating window: the workspace of its tab carries the tear-off's mark.
+pub(crate) async fn in_floating_window(state: &AppState, block_id: &str) -> bool {
+    let ws = {
+        let s = state.srv_state.lock().await;
+        s.blocks.get(block_id).and_then(|b| s.tabs.get(&b.tab_id)).map(|t| t.workspace_id.clone())
+    };
+    ws.and_then(|ws| state.mstore.get::<Workspace>(&ws).ok().flatten())
+        .is_some_and(|w| w.meta.get(FLOATING_WORKSPACE_META).and_then(|v| v.as_bool()) == Some(true))
+}
+
 /// The pin of the pane that holds `block_id` in workspace `workspace_id`'s shelf: the pin of `block_id` itself, or of
 /// the tab of its stack that has one (only one tab of a pinned pane does).
 pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id: &str) -> Option<agentmux_common::PinRecord> {
@@ -105,6 +119,9 @@ pub(crate) async fn pin_block(
     edge: PinEdge,
     size: f64,
 ) -> Result<(), String> {
+    if in_floating_window(state, block_id).await {
+        return Err("A floating pane is its own window and cannot be pinned: dock it into a tab first.".into());
+    }
     let (stack, active) = stack_in(state, src_tab_id, block_id).await;
     let cmd = Command::PinBlock {
         workspace_id: workspace_id.into(),
@@ -488,6 +505,19 @@ mod tests {
         let s = state.srv_state.lock().await;
         assert!(s.workspaces[&ws].pins.is_empty(), "the pin is gone");
         assert_eq!(s.blocks[&blocks[0]].tab_id, showing);
+    }
+
+    /// A pane torn into a window of its own is not pinnable, whoever opened it.
+    #[tokio::test]
+    async fn a_pane_in_a_floating_window_is_not_pinned() {
+        let state = test_state();
+        let (ws, tabs, blocks) = seeded(&state).await;
+        assert!(!in_floating_window(&state, &blocks[0]).await);
+        dispatch_apply(&state, Command::UpdateWorkspaceMeta { workspace_id: ws.clone(), meta_patch: serde_json::json!({ FLOATING_WORKSPACE_META: true }) }).await;
+        assert!(in_floating_window(&state, &blocks[0]).await, "the tab's workspace is marked");
+        let err = pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap_err();
+        assert!(err.contains("floating"), "{err}");
+        assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty());
     }
 
     #[tokio::test]

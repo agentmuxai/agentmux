@@ -165,6 +165,17 @@ pub async fn run_stack(
     result
 }
 
+/// Mark `workspace_id` as a floating window's: a floating window has no pin band, so a pane of it is not pinnable, and
+/// the opener registry only knows the windows an agent opened. A failure deletes the workspace again.
+async fn mark_floating(ctx: &SagaCtx<'_>, workspace_id: &str) -> Result<(), String> {
+    let patch = serde_json::json!({ crate::server::service::pin::FLOATING_WORKSPACE_META: true });
+    if let Err(reason) = ctx.dispatch(Command::UpdateWorkspaceMeta { workspace_id: workspace_id.to_string(), meta_patch: patch }).await {
+        ctx.compensate(Command::DeleteWorkspace { workspace_id: workspace_id.to_string(), force: false }).await;
+        return Err(reason);
+    }
+    Ok(())
+}
+
 async fn run_inner(
     ctx: SagaCtx<'_>,
     order: Vec<String>,
@@ -186,6 +197,10 @@ async fn run_inner(
         .ok_or_else(|| {
             "TearOffBlock: CreateWorkspace did not emit WorkspaceCreated".to_string()
         })?;
+    // Step 1b: say the workspace is a floating window's (a pane in it is not pinnable).
+    if let Err(reason) = mark_floating(&ctx, &new_workspace_id).await {
+        return Err(format!("TearOffBlock step 1b (floating mark): {}", reason));
+    }
 
     // Step 2: new tab in the new workspace.
     let create_tab_events = match ctx
@@ -332,6 +347,9 @@ mod tests {
         assert_eq!(new_tab.blockids, vec![block_id.clone()]);
         let block = state.mstore.get::<Block>(&block_id).unwrap().unwrap();
         assert_eq!(block.parentoref, format!("tab:{}", new_tab_id));
+        // The new workspace is marked as a floating window's.
+        let new_ws = state.mstore.get::<crate::backend::obj::Workspace>(new_ws_id).unwrap().unwrap();
+        assert_eq!(new_ws.meta.get(crate::server::service::pin::FLOATING_WORKSPACE_META), Some(&serde_json::json!(true)));
     }
 
     #[tokio::test]
