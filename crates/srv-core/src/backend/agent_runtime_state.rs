@@ -6,7 +6,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::rpc_types::HandoverSummary;
 use super::runtime_adapter::RuntimeKind;
+use super::storage::store::Store;
 
 /// The state of one agent as a viewer sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -111,4 +113,16 @@ pub struct AgentRuntime {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub quiet_since_ms: Option<u64>,
+    /// Where the agent went, when it was handed over or moved to another computer: its pane in the window shows that
+    /// it moved, with the way back. Absent for an agent that is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handover: Option<HandoverSummary>,
+}
+
+/// Where the agent went, when it carries a hand-over mark. A mark that cannot be read is no mark here: the row still lists, and the
+/// launch gate is what keeps the agent stopped.
+pub fn handover_summary(mstore: &Store, definition_id: &str) -> Option<HandoverSummary> {
+    let mark = mstore.agent_handover_get(definition_id).ok().flatten()?;
+    Some(HandoverSummary { state: mark.state, to: mark.to, at_ms: mark.at_ms })
 }
