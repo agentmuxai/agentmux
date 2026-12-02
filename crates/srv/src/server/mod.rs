@@ -144,6 +144,7 @@ mod muxbus_handlers;
 mod muxspect_browsers;
 mod muxspect_handlers;
 mod muxspect_instances;
+pub(crate) mod muxspect_memory;
 pub(crate) mod transcript_tail;
 mod coord_channel_handlers;
 mod bulletin_handlers;
