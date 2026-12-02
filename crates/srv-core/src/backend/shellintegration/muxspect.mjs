@@ -133,6 +133,14 @@ Usage:
                                   Exits 3 on any MISMATCH or error, matching
                                   the CLI (docs/incident/RUNBOOK_MIGRATION_
                                   RECOVERY_2026_09_07.md §4).
+  muxspect memory [--json]        the server's own memory: what the operating
+                                  system has given it, how much of that it has
+                                  allocated and not freed, and the count and
+                                  estimated size of each structure that grows
+                                  with use (kept events, subagent events,
+                                  caches), largest first. The same reading the
+                                  'srv memory' log line carries every five
+                                  minutes. Read-only.
   muxspect instances [--json]     every live AgentMux instance on this
                                   machine: channel, version, pid, agents,
                                   uptime (yours is marked '*'). Includes a
@@ -671,6 +679,43 @@ export function renderWork(data, stateFilter, limit) {
     }
 }
 
+/** Bytes as megabytes with one decimal; a figure the platform does not give is "unknown". */
+function megabytes(bytes) {
+    return bytes === null || bytes === undefined ? "unknown" : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Render `muxspect memory` (`GET /api/v1/muxspect/memory`): what the operating system has given
+ * srv, what srv has allocated and not freed, and each counted structure, largest first. Memory the
+ * system has committed far above what is allocated is kept by the heap, not held by a structure.
+ *
+ * Exported for muxspect.test.mjs. Pure apart from console output.
+ */
+export function renderMemory(data) {
+    const proc = data.process ?? {};
+    const heap = data.heap;
+    console.log(`srv memory, ${uptimeString((data.uptime_secs ?? 0) * 1000)} after start`);
+    console.log(`  private:   ${megabytes(proc.private_bytes)}`);
+    console.log(`  resident:  ${megabytes(proc.resident_bytes)}`);
+    console.log(`  threads:   ${proc.threads ?? "unknown"}`);
+    console.log(`  handles:   ${proc.handles ?? "unknown"}`);
+    if (heap) {
+        console.log(`  allocated and not freed: ${megabytes(heap.live_bytes)} in ${heap.live_blocks} allocations`);
+        console.log(`  allocated since start:   ${megabytes(heap.allocated_total_bytes)}`);
+        console.log(
+            `  allocations of 1 MB or more: ${heap.large_count}, ${megabytes(heap.large_total_bytes)} together, the largest ${megabytes(heap.largest_bytes)}`,
+        );
+    } else {
+        console.log("  allocated and not freed: not counted by this server");
+    }
+    const structures = data.structures ?? [];
+    console.log(`  counted structures: ${megabytes(data.counted_bytes ?? 0)} (counting took ${data.census_ms ?? 0} ms)`);
+    for (const s of structures) {
+        const lists = s.groups ? ` in ${s.groups} lists` : "";
+        console.log(`    ${megabytes(s.bytes).padStart(10)}  ${s.name}: ${s.count}${lists}`);
+    }
+}
+
 /**
  * Render `muxspect migrations` — the migration doctor report
  * (`GET /api/v1/muxspect/migrations`, the same producer as
@@ -1053,6 +1098,13 @@ async function main() {
         );
         if (json) console.log(JSON.stringify(data, null, 2));
         else renderWork(data, stateFilter, WORK_LIST_LIMIT);
+        return;
+    }
+
+    if (cmd === "memory") {
+        const data = await apiGet(url, authKey, "/api/v1/muxspect/memory");
+        if (json) console.log(JSON.stringify(data, null, 2));
+        else renderMemory(data);
         return;
     }
 
