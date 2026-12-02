@@ -61,7 +61,7 @@ pub(super) fn spawn_base(block: &Block) -> SpawnBase {
     // its `agent:runtime` says. Never overrides a flag already there.
     // A container agent's turns are one-shot and read `cmd:args` again each time; its runtime picker records the
     // choice in `agent:runtime` alone, so the model and effort stored at launch must not outrank it.
-    let cli_args = if crate::backend::obj::meta_get_string(&block.meta, "agentMode", "") == "container" {
+    let cli_args = if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).is_container() {
         crate::backend::agent_runtime::runtime_over_stale_flags(&block.meta, cli_args)
     } else {
         cli_args
