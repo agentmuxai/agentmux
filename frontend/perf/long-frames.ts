@@ -88,21 +88,36 @@ export function splitFrame(frame: LongFrame): FrameSplit {
     };
 }
 
+/**
+ * Whether one of the frame's tasks ran 50 ms or more. A positive `blockingDuration` alone does not say so: the browser
+ * adds the frame's rendering time to its longest task before taking the 50 ms off, so four tasks of 20 ms and 40 ms of
+ * rendering give 10 with no long task among them. With a task of 50 ms or more the figure is at least the rendering
+ * time (that task's excess is not negative, and the rendering time is added on top); with none it is below it.
+ */
+export function hadLongTask(frame: LongFrame): boolean {
+    const blocking = frame.blockingDuration ?? 0;
+    if (blocking <= 0) return false;
+    const end = frame.startTime + frame.duration;
+    const renderStart = frame.renderStart ? Math.min(end, Math.max(frame.startTime, frame.renderStart)) : end;
+    return blocking >= end - renderStart;
+}
+
 /** Why a frame was long, in a word: the classes the typing probe counts its stalls by. */
 export type FrameCause = "forced-layout" | "ws-message" | "frame-callback" | "script" | "render" | "other-task" | "late-frame";
 
 /**
  * The class of a long frame, by where most of its time went (`splitFrame`), so that a small script in a frame that was
  * mostly something else does not name it:
- * - `other-task`: mostly time that is neither a listed script nor rendering, with a long task in it: the thread was busy
- *   with something the page's script did not do. `late-frame`: the same with no long task: the frame came late.
+ * - `other-task`: mostly time that is neither a listed script nor rendering, with a long task in it (`hadLongTask`): the
+ *   thread was busy with something the page's script did not do. `late-frame`: the same with no long task: the frame
+ *   came late, the thread free or in tasks too short to be listed.
  * - `render`: rendering took longer than the scripts, or there were none.
  * - otherwise the scripts. Forced layout: at least half of their time was the browser laying the page out for a read.
  *   Else by what invoked the slowest one: a websocket message, a frame callback, or any other script.
  */
 export function classifyFrame(frame: LongFrame): FrameCause {
     const split = splitFrame(frame);
-    if (split.other > split.script && split.other > split.render) return (frame.blockingDuration ?? 0) > 0 ? "other-task" : "late-frame";
+    if (split.other > split.script && split.other > split.render) return hadLongTask(frame) ? "other-task" : "late-frame";
     const scripts = frame.scripts ?? [];
     if (scripts.length === 0 || split.render > split.script) return "render";
     const total = scripts.reduce((sum, s) => sum + s.duration, 0);
