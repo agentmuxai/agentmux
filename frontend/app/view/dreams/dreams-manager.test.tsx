@@ -14,6 +14,13 @@ const rpc = vi.hoisted(() => ({
     DreamRejectCommand: vi.fn(),
     DreamRevertCommand: vi.fn(),
     ListAgentDefinitionsCommand: vi.fn(),
+    SetConfigCommand: vi.fn(),
+    DreamNowCommand: vi.fn(),
+}));
+const setting = vi.hoisted(() => ({ on: false }));
+vi.mock("@/app/store/global", async (orig) => ({
+    ...(await orig<object>()),
+    getSettingsKeyAtom: (key: string) => () => (key === "dreams:enabled" ? setting.on : undefined),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -68,11 +75,71 @@ function op(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
     Object.values(rpc).forEach((f) => f.mockReset().mockResolvedValue(undefined));
-    rpc.ListAgentDefinitionsCommand.mockResolvedValue([{ id: "agent-1", name: "Wren", slug: "wren" }]);
+    setting.on = false;
+    rpc.ListAgentDefinitionsCommand.mockResolvedValue([
+        { id: "agent-1", name: "Wren", slug: "wren", is_seeded: 0 },
+        { id: "template-1", name: "Template", slug: "template", is_seeded: 1 },
+    ]);
 });
 afterEach(() => cleanup());
 
 describe("Memory → Dreams", () => {
+    it("starts with Dreams off, and turning them on writes the setting and nothing else", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        render(() => <DreamsManager />);
+        expect(await screen.findByText(/Nothing is sent to a model/)).toBeTruthy();
+        const sw = screen.getByRole("switch", { name: "Dreams" });
+        expect(sw.getAttribute("aria-checked")).toBe("false");
+        fireEvent.click(sw);
+        await waitFor(() => expect(rpc.SetConfigCommand).toHaveBeenCalledWith({}, { "dreams:enabled": true }));
+        expect(rpc.DreamNowCommand).not.toHaveBeenCalled();
+    });
+
+    it("shows Dreams on from the setting", async () => {
+        setting.on = true;
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        render(() => <DreamsManager />);
+        expect(await screen.findByText(/reads the agent's notes once/)).toBeTruthy();
+        expect(screen.getByRole("switch", { name: "Dreams" }).getAttribute("aria-checked")).toBe("true");
+    });
+
+    it("says why the switch could not be changed", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        rpc.SetConfigCommand.mockRejectedValue(new Error("the settings file is read-only"));
+        render(() => <DreamsManager />);
+        fireEvent.click(await screen.findByRole("switch", { name: "Dreams" }));
+        expect(await screen.findByText(/Couldn't change Dreams: the settings file is read-only/)).toBeTruthy();
+    });
+
+    it("asks for a dream of the chosen agent only, offers no template, and reads the list again", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        rpc.DreamNowCommand.mockResolvedValue({ id: "d9" });
+        render(() => <DreamsManager />);
+        const button = (await screen.findByRole("button", { name: "Dream now" })) as HTMLButtonElement;
+        expect(button.disabled).toBe(true);
+        const choose = screen.getByRole("combobox", { name: "Agent to dream" }) as HTMLSelectElement;
+        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "Wren"]);
+        fireEvent.change(choose, { target: { value: "agent-1" } });
+        fireEvent.click(button);
+        await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "agent-1" }));
+        expect(await screen.findByText("Queued. It waits until Dreams are turned on.")).toBeTruthy();
+        await waitFor(() => expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2));
+    });
+
+    it("says a dream asked for with Dreams on starts within a minute, and why one is refused", async () => {
+        setting.on = true;
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+        rpc.DreamNowCommand.mockResolvedValueOnce({ id: "d9" }).mockRejectedValueOnce(new Error("a dream of this memory is already queued"));
+        render(() => <DreamsManager />);
+        const choose = (await screen.findByRole("combobox", { name: "Agent to dream" })) as HTMLSelectElement;
+        fireEvent.change(choose, { target: { value: "agent-1" } });
+        fireEvent.click(screen.getByRole("button", { name: "Dream now" }));
+        expect(await screen.findByText("Queued. It starts within a minute.")).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Dream now" }));
+        expect(await screen.findByText(/Couldn't start a dream: a dream of this memory is already queued/)).toBeTruthy();
+        expect(screen.queryByText("Queued. It starts within a minute.")).toBeNull();
+    });
+
     it("says so when there are no dreams", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
         render(() => <DreamsManager />);
@@ -88,13 +155,20 @@ describe("Memory → Dreams", () => {
             ],
         });
         render(() => <DreamsManager />);
-        expect((await screen.findAllByText("Wren")).length).toBe(2);
+        expect((await screen.findAllByText("Wren", { selector: ".dreams-row-whose" })).length).toBe(2);
         expect(screen.getByText("Global Memory")).toBeTruthy();
         expect(screen.getByText("Ready for review")).toBeTruthy();
         expect(screen.getByText("Memory built up")).toBeTruthy();
         expect(screen.getByText("Held: you were typing")).toBeTruthy();
         expect(screen.getByText("$0.0043")).toBeTruthy();
         expect(rpc.DreamsListCommand).toHaveBeenCalledWith({}, { limit: 50 });
+    });
+
+    it("shows why srv skipped a pass, and a hold reason it does not know as it was recorded", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "held", hold_reason: "skipped: the account is signed out" })] });
+        render(() => <DreamsManager />);
+        expect(await screen.findByText("Held: the account is signed out")).toBeTruthy();
+        cleanup();
     });
 
     it("shows a hold reason it does not know as it was recorded", async () => {

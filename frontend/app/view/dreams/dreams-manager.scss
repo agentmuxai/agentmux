@@ -146,3 +146,27 @@
     gap: var(--space-2);
     margin: 0 0 var(--space-2);
 }
+
+.dreams-controls {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-block: var(--space-1-5);
+    border-bottom: 1px solid var(--border-color);
+}
+
+.dreams-control-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.dreams-control-label {
+    font-weight: 600;
+}
+
+.dreams-control-note {
+    color: var(--secondary-text-color);
+    font-size: var(--text-sm);
+}

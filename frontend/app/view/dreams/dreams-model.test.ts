@@ -8,6 +8,7 @@ import {
     costOf,
     decisionsFor,
     DREAMS_PAGE,
+    dreamableAgents,
     filesTouched,
     find,
     HOLD_REASONS,
@@ -15,6 +16,7 @@ import {
     nextCursor,
     OPS,
     sizeChange,
+    skippedWhy,
     STATES,
     TRIGGERS,
     usdText,
@@ -103,5 +105,16 @@ describe("what the person can decide about a dream", () => {
 
     it("has a dictionary string for each decision", () => {
         for (const key of ["apply", "reject", "revert"]) expect(Object.keys(english)).toContain("memory.dreams.decision." + key);
+    });
+});
+
+describe("which agents a dream can be asked for, and why a pass was skipped", () => {
+    it("leaves out the templates", () => {
+        expect(dreamableAgents([{ is_seeded: 0, id: "a" }, { is_seeded: 1, id: "t" }, { is_seeded: 0, id: "b" }]).map((a) => a.id)).toEqual(["a", "b"]);
+    });
+    it("reads the why of a skipped pass and nothing else", () => {
+        expect(skippedWhy("skipped: the account is at its usage limit")).toBe("the account is at its usage limit");
+        expect(skippedWhy("typing")).toBeNull();
+        expect(skippedWhy("")).toBeNull();
     });
 });
