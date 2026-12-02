@@ -54,6 +54,15 @@ async fn stack_in(state: &AppState, tab_id: &str, block_id: &str) -> (Vec<String
 /// window has no pin band, so a pane of it is not pinnable.
 pub(crate) const FLOATING_WORKSPACE_META: &str = "pane:floating";
 
+/// Mark `workspace_id`, the workspace of a window a pane was just torn into, as a floating window's. Not a step of the
+/// tear-off saga: the saga's recovery has no inverse for a meta patch, and deleting the workspace removes the mark anyway.
+pub(crate) async fn mark_floating_window(state: &AppState, workspace_id: &str) {
+    let cmd = Command::UpdateWorkspaceMeta { workspace_id: workspace_id.into(), meta_patch: serde_json::json!({ FLOATING_WORKSPACE_META: true }) };
+    if let Err(e) = run_command(state, cmd).await {
+        tracing::warn!(workspace_id, "TearOffBlock: marking the floating window failed: {e}");
+    }
+}
+
 /// Whether `block_id` is a pane of a floating window: the workspace of its tab carries the tear-off's mark.
 pub(crate) async fn in_floating_window(state: &AppState, block_id: &str) -> bool {
     let ws = {
@@ -513,7 +522,7 @@ mod tests {
         let state = test_state();
         let (ws, tabs, blocks) = seeded(&state).await;
         assert!(!in_floating_window(&state, &blocks[0]).await);
-        dispatch_apply(&state, Command::UpdateWorkspaceMeta { workspace_id: ws.clone(), meta_patch: serde_json::json!({ FLOATING_WORKSPACE_META: true }) }).await;
+        mark_floating_window(&state, &ws).await;
         assert!(in_floating_window(&state, &blocks[0]).await, "the tab's workspace is marked");
         let err = pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap_err();
         assert!(err.contains("floating"), "{err}");
