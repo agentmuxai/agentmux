@@ -34,7 +34,9 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     if asking {
         println!("\nA few questions. Press Enter to take the answer in brackets.");
     }
-    let plan = match setup::plan(args, &current, service::manager().is_some(), service_installed, &mut setup::Terminal) {
+    let settings_file = paths.settings_file();
+    let current_lan = reach::read(&paths.channel, &settings_file, |k| std::env::var(k).ok()).lan;
+    let plan = match setup::plan(args, &current, service::manager().is_some(), service_installed, current_lan, &mut setup::Terminal) {
         Ok(p) => p,
         Err(e) => {
             println!();
@@ -56,6 +58,12 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
         return fail(&format!("cannot write the settings: {e}"));
     }
     println!("  Port {}. Secrets are kept in {}.", plan.settings.port, if plan.settings.secret_store == settings::SecretStore::Keychain { "the keychain" } else { "owner-only files" });
+    if let Some(on) = plan.lan.filter(|on| *on != current_lan) {
+        if let Err(e) = set_lan(&settings_file, on) {
+            return fail(&format!("cannot change the local network setting: {e}"));
+        }
+        println!("  Local network: {}.", if on { "on, other AgentMux computers here can find this one" } else { "off" });
+    }
     let home = match user_home() {
         Ok(h) => h,
         Err(e) => return fail(&e),
@@ -85,6 +93,15 @@ pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
     } else {
         0
     }
+}
+
+/// `network:lan_discovery` in the settings file this server reads, set in place: the file's comments and layout stay, and
+/// the desktop app, which reads the same setting, sees the change.
+fn set_lan(file: &Path, on: bool) -> Result<(), agentmux_common::settings_file::UpdateError> {
+    const TEMPLATE: &str = include_str!("../../../../settings-template.jsonc");
+    agentmux_common::settings_file::update(file, TEMPLATE, |values| {
+        values.insert("network:lan_discovery".to_string(), serde_json::Value::Bool(on));
+    })
 }
 
 /// The service step: install it, or remove it. `Ok(true)` when something asked for was left undone (the person has been told, and
@@ -200,4 +217,38 @@ fn set_up_service(paths: &DataPaths, home: &Path, asking: bool) -> Result<Option
 /// The flags of `setup` that name where the server's parts are.
 fn setup_server_args(args: &setup::SetupArgs) -> ServerArgs {
     ServerArgs { srv_bin: args.srv_bin.clone(), web_dir: args.web_dir.clone(), ..ServerArgs::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setting(file: &Path) -> Option<bool> {
+        Some(reach::read("stable", file, |_| None).lan)
+    }
+
+    #[test]
+    fn the_local_network_is_set_in_place_and_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        std::fs::write(&file, "// my settings\n{\n    \"term:fontsize\": 17\n}\n").unwrap();
+        set_lan(&file, true).unwrap();
+        assert_eq!(setting(&file), Some(true));
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("// my settings") && text.contains("\"term:fontsize\": 17"), "the file's own lines stay: {text}");
+        set_lan(&file, false).unwrap();
+        assert_eq!(setting(&file), Some(false));
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_made_and_a_broken_one_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config").join("settings.json");
+        set_lan(&file, true).unwrap();
+        assert_eq!(setting(&file), Some(true));
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "{ not json").unwrap();
+        assert!(set_lan(&broken, true).is_err());
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{ not json", "a file with a mistake in it is not replaced");
+    }
 }
