@@ -211,6 +211,11 @@ export interface ModalProps {
     /** The modal answers a press before anything else: its clip rectangle is read after the frame's layout, and on close
      *  the page's lock and the caret's return follow the frame that removed it, not the key's task. For a surface the person opens and closes by keystroke (the command palette). */
     paintFirst?: boolean;
+    /** The modal is built once and kept in the page, hidden and inert, while it is closed: opening only shows it (the
+     *  lock, the stack, the caret and the airspace clip start then) and closing hides it again. For a surface whose
+     *  first frame must not wait for its building (the command palette). Window scope only: it is built into the window's
+     *  body when the component is created. */
+    keepMounted?: boolean;
     /** Optional extra class on the panel — lets a caller apply
      *  component-specific layout without sidestepping the primitive. */
     panelClass?: string;
@@ -265,6 +270,27 @@ function closeWith(paintFirst: boolean | undefined, region: HTMLElement | null, 
         release();
         caret.closed({ onlyIfFree: true });
     });
+}
+
+/**
+ * A kept modal was built before the dialogs that open after it, so it sits before them in the body and, at the same
+ * z-index, would show under them: it goes last, as a modal that mounts on open does. Moving a node keeps what is in it.
+ */
+function bringToFront(root: HTMLElement | undefined, mount: HTMLElement): void {
+    let node: HTMLElement | null = root ?? null;
+    while (node && node.parentElement !== mount) node = node.parentElement;
+    if (node && mount.lastElementChild !== node) mount.append(node);
+}
+
+/**
+ * ARIA labelling precedence: only one of aria-label / aria-labelledby should be set. `aria-labelledby` wins over
+ * `aria-label` per the ARIA spec, so sending both would ignore the caller's explicit `ariaLabel`. Fall through: explicit
+ * labelledby → explicit label → auto-wired via the ModalHeader's context-shared id. (Ported.)
+ */
+function labelledBy(props: Pick<ModalProps, "ariaLabelledBy" | "ariaLabel">, defaultTitleId: string): string | undefined {
+    if (props.ariaLabelledBy) return props.ariaLabelledBy;
+    if (props.ariaLabel) return undefined; // label wins when no labelledby
+    return defaultTitleId;
 }
 
 export const Modal: Component<ModalProps> = (props) => {
@@ -329,6 +355,8 @@ export const Modal: Component<ModalProps> = (props) => {
         return { scope: "window", mount: body, region: body, fellBackFrom: requested === "window" ? undefined : requested };
     };
 
+    if (props.keepMounted) setPortalMount(resolveMountDocument().body);
+
     // Track `open` changes to run the open/close lifecycle.
     createEffect(() => {
         if (props.open && !mounted()) {
@@ -349,6 +377,7 @@ export const Modal: Component<ModalProps> = (props) => {
         mountNode = resolved.mount;
         lockRegion = resolved.region;
         setPortalMount(mountNode);
+        if (props.keepMounted) bringToFront(rootRef, mountNode);
         setResolvedScope(resolved.scope);
         setFellBackFrom(resolved.fellBackFrom ?? null);
 
@@ -378,7 +407,7 @@ export const Modal: Component<ModalProps> = (props) => {
         mountNode = null;
         closeWith(props.paintFirst, region, caret, () => {
             setMounted(false);
-            setPortalMount(null);
+            if (!props.keepMounted) setPortalMount(null);
         });
     };
 
@@ -422,19 +451,10 @@ export const Modal: Component<ModalProps> = (props) => {
         (firstFocusable(panelRef) ?? panelRef).focus();
     };
 
-    // ARIA labelling precedence: only one of aria-label / aria-labelledby
-    // should be set. `aria-labelledby` wins over `aria-label` per the
-    // ARIA spec, so sending both would ignore the caller's explicit
-    // `ariaLabel`. Fall through: explicit labelledby → explicit label →
-    // auto-wired via the ModalHeader's context-shared id. (Ported.)
-    const labelledById = (): string | undefined => {
-        if (props.ariaLabelledBy) return props.ariaLabelledBy;
-        if (props.ariaLabel) return undefined; // label wins when no labelledby
-        return defaultTitleId;
-    };
+    const labelledById = (): string | undefined => labelledBy(props, defaultTitleId);
 
     return (
-        <Show when={mounted() && portalMount()}>
+        <Show when={(mounted() || props.keepMounted) && portalMount()}>
             {(mount) => (
                 <Portal mount={mount()}>
                     <ModalTitleIdContext.Provider value={defaultTitleId}>
@@ -450,6 +470,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             data-placement={props.placement ?? "center"}
                             data-backdrop={props.backdrop === "none" ? "none" : undefined}
                             data-operator-only={props.operatorOnly || forcedOperatorOnly ? "" : undefined}
+                            {...(props.keepMounted && !mounted() ? { "data-closed": "", inert: true } : {})}
                             role="dialog"
                             aria-modal="true"
                             aria-label={props.ariaLabelledBy ? undefined : props.ariaLabel}
@@ -458,7 +479,7 @@ export const Modal: Component<ModalProps> = (props) => {
                             tabIndex={-1}
                             onKeyDown={handleKeyDown}
                         >
-                            <ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} />
+                            <Show when={mounted()}><ModalRootBindings getEl={() => rootRef} getClipEl={clipEl} mount={mount()} paintFirst={props.paintFirst} scope={resolvedScope()} /></Show>
                             <div class="modal-backdrop" onPointerDown={backdrop.press} onClick={backdrop.click} />
                             <span
                                 class="modal-focus-sentinel"
