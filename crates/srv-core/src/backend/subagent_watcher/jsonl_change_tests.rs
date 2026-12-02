@@ -346,3 +346,18 @@ fn a_subagent_replayed_as_already_finished_keeps_nothing() {
     assert_eq!(w.events_census().count, 0);
     assert_eq!(w.get_history("old", 10).len(), 2, "both lines are read back");
 }
+
+#[test]
+fn reading_a_long_transcript_back_returns_its_newest_events_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let content: String = (0..25).map(|i| text_line(&i.to_string())).collect();
+    let path = solo_file(&dir, "long", &content);
+    let w = watcher();
+    w.process_jsonl_change("parent-1", "block-1", &path, true);
+    finish(&w, "long", SubAgentStatus::Completed);
+
+    // Read with a small limit, the events are dropped several times on the way: the last ones are what is left.
+    assert_eq!(texts(&w.get_history("long", 4)), ["21", "22", "23", "24"]);
+    assert_eq!(texts(&w.get_history("long", 100)).len(), 25);
+    assert!(w.get_history("long", 0).is_empty());
+}

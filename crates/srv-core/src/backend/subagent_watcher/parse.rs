@@ -145,24 +145,27 @@ pub(super) fn read_jsonl_from_offset(
     path: &Path,
     offset: u64,
 ) -> Result<(Vec<SubagentEvent>, u64, Option<JsonlMeta>), String> {
-    read_jsonl_range(path, offset, u64::MAX)
+    read_jsonl_range(path, offset, u64::MAX, usize::MAX)
 }
 
 /// The newest `limit` events in the transcript's first `end` bytes: the history of a subagent whose
 /// events are no longer kept in memory, up to where the watcher has read. A line past `end` is one
 /// the watcher has not announced yet; it is left for the watcher, so nobody is shown it twice.
 pub(super) fn read_events_before(path: &Path, end: u64, limit: usize) -> Result<Vec<SubagentEvent>, String> {
-    let (mut events, _, _) = read_jsonl_range(path, 0, end)?;
+    let (mut events, _, _) = read_jsonl_range(path, 0, end, limit)?;
     let excess = events.len().saturating_sub(limit);
     events.drain(..excess);
     Ok(events)
 }
 
-/// `read_jsonl_from_offset`, stopping at byte `end` of the file.
+/// `read_jsonl_from_offset`, stopping at byte `end` of the file and holding no more than twice
+/// `keep_newest` events while it reads: a long transcript read for its last events does not sit in
+/// memory whole. The events returned are the newest; there can be more than `keep_newest` of them.
 fn read_jsonl_range(
     path: &Path,
     offset: u64,
     end: u64,
+    keep_newest: usize,
 ) -> Result<(Vec<SubagentEvent>, u64, Option<JsonlMeta>), String> {
     let file = std::fs::File::open(path).map_err(|e| format!("open: {e}"))?;
     let file_len = file.metadata().map_err(|e| format!("metadata: {e}"))?.len();
@@ -248,6 +251,9 @@ fn read_jsonl_range(
                 event_type: et,
                 timestamp,
             });
+            if events.len() >= keep_newest.saturating_mul(2) {
+                events.drain(..events.len() - keep_newest);
+            }
         }
     }
 
