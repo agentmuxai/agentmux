@@ -79,6 +79,15 @@ describe("the renderer state line", () => {
         off.forEach((f) => f());
     });
 
+    it("counts the transcript rows in the document: every pane's tail, the largest tail, and the virtualized rows", () => {
+        const row = `<div class="agent-document-row"></div>`;
+        document.body.innerHTML =
+            `<div class="agent-document-virtualizer">${row.repeat(4)}<div class="agent-row-skeleton"></div></div><div class="agent-document-streaming-buffer">${row.repeat(7)}</div>` +
+            `<div class="agent-document-virtualizer">${row.repeat(2)}</div><div class="agent-document-streaming-buffer">${row.repeat(120)}</div>`;
+        expect(collectRendererState(Date.now()).mounted).toEqual({ tail: 127, maxTail: 120, head: 6 });
+        document.body.innerHTML = "";
+    });
+
     it("notes when the heap last fell by a collection's worth, and ignores small dips", () => {
         const t0 = Date.now();
         heapIs(1000);
