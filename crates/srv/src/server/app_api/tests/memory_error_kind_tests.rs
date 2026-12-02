@@ -5,8 +5,9 @@
 //! every error these functions write themselves. Each is made by the code that makes it in
 //! use, so a change to how an error gets its status shows here as a changed line.
 //!
-//! Three of these are a caller's mistake answered as a fault of the service (500). They are pinned
-//! as they are: changing one is a decision of its own.
+//! A caller's mistake is answered as one (docs/specs/SPEC_MUXAPI_CALLER_MISTAKE_STATUSES_2026_12_02.md):
+//! a request that cannot be served as written is a 400, a thing that is not there a 404, a thing
+//! the caller may not touch through this call a 403.
 
 use axum::http::StatusCode;
 
@@ -92,53 +93,104 @@ async fn a_version_nobody_has_is_not_found() {
     );
 }
 
+/// A version that is not the caller's to use here: another agent's, or the agent's own version of
+/// another file where the call names the file.
 #[tokio::test]
-async fn a_version_of_another_agent_or_another_file_is_answered_as_a_fault() {
+async fn a_version_that_is_not_the_agents_or_not_the_files_is_refused() {
     let (tmp_a, tmp_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let state = state_with_agents(&[("agent-mek-4a", tmp_a.path()), ("agent-mek-4b", tmp_b.path())]);
     memory_write_impl(&state, "agent-mek-4a", "MEMORY.md", "a's", None).unwrap();
-    memory_write_impl(&state, "agent-mek-4a", "notes.md", "a's notes", None).unwrap();
     let memory = newest_version(&state, "agent-mek-4a", "MEMORY.md");
-    let notes = newest_version(&state, "agent-mek-4a", "notes.md");
 
     assert_eq!(
         answer(memory_diff_impl(&state, "agent-mek-4b", &memory, &memory)),
-        (StatusCode::INTERNAL_SERVER_ERROR, "memory.diff: one or both versions do not belong to agent-mek-4b".to_string())
-    );
-    assert_eq!(
-        answer(memory_diff_impl(&state, "agent-mek-4a", &memory, &notes)),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs notes.md)".to_string()
-        )
+        (StatusCode::FORBIDDEN, "memory.diff: one or both versions do not belong to agent-mek-4b".to_string())
     );
     assert_eq!(
         answer(memory_revert_impl(&state, "agent-mek-4b", "MEMORY.md", &memory)),
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("memory.revert: version {memory} does not belong to agent-mek-4b/MEMORY.md"))
+        (StatusCode::FORBIDDEN, format!("memory.revert: version {memory} does not belong to agent-mek-4b/MEMORY.md"))
     );
     assert_eq!(
         answer(memory_revert_impl(&state, "agent-mek-4a", "notes.md", &memory)),
-        (StatusCode::INTERNAL_SERVER_ERROR, format!("memory.revert: version {memory} does not belong to agent-mek-4a/notes.md"))
+        (StatusCode::FORBIDDEN, format!("memory.revert: version {memory} does not belong to agent-mek-4a/notes.md"))
     );
 }
 
+#[tokio::test]
+async fn a_diff_of_versions_of_two_files_is_a_bad_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agents(&[("agent-mek-7", tmp.path())]);
+    memory_write_impl(&state, "agent-mek-7", "MEMORY.md", "hello", None).unwrap();
+    memory_write_impl(&state, "agent-mek-7", "notes.md", "notes", None).unwrap();
+    let memory = newest_version(&state, "agent-mek-7", "MEMORY.md");
+    let notes = newest_version(&state, "agent-mek-7", "notes.md");
+
+    assert_eq!(
+        answer(memory_diff_impl(&state, "agent-mek-7", &memory, &notes)),
+        (
+            StatusCode::BAD_REQUEST,
+            "memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs notes.md)".to_string()
+        )
+    );
+}
+
+/// What the file system calls a missing file, in this platform's words.
+fn no_such_file() -> String {
+    std::io::Error::from_raw_os_error(2).to_string()
+}
+
+#[tokio::test]
+async fn a_read_of_a_file_the_agent_does_not_have_is_not_found() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agents(&[("agent-mek-8", tmp.path())]);
+    memory_write_impl(&state, "agent-mek-8", "MEMORY.md", "hello", None).unwrap();
+
+    assert_eq!(
+        answer(memory_read_impl(&state, "agent-mek-8", "notes.md")),
+        (StatusCode::NOT_FOUND, format!("memory.read: notes.md: {}", no_such_file()))
+    );
+}
+
+/// Every rule for a memory file's name, on every call that takes one.
+#[tokio::test]
+async fn a_filename_that_breaks_a_rule_is_a_bad_request() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = state_with_agents(&[("agent-mek-9", tmp.path())]);
+    let long = format!("{}.md", "x".repeat(201));
+    let names = [
+        ("", "filename must not be empty".to_string()),
+        ("notes.txt", "filename must end with .md, got: notes.txt".to_string()),
+        ("a/b.md", "filename must not contain path separators: a/b.md".to_string()),
+        ("..md", "filename must not contain path separators: ..md".to_string()),
+        (".md", "filename stem must not be empty (.md is not a valid name)".to_string()),
+        (long.as_str(), "filename stem too long (201 chars, max 200)".to_string()),
+        ("my notes.md", "filename stem must be alphanumeric + '-_', got: my notes".to_string()),
+    ];
+
+    for (name, words) in &names {
+        assert_eq!(answer(memory_read_impl(&state, "agent-mek-9", name)), (StatusCode::BAD_REQUEST, format!("memory.read: {words}")));
+        assert_eq!(answer(memory_write_impl(&state, "agent-mek-9", name, "x", None)), (StatusCode::BAD_REQUEST, format!("memory.write: {words}")));
+        assert_eq!(answer(memory_history_impl(&state, "agent-mek-9", name)), (StatusCode::BAD_REQUEST, format!("memory.history: {words}")));
+        assert_eq!(answer(memory_revert_impl(&state, "agent-mek-9", name, "v1")), (StatusCode::BAD_REQUEST, format!("memory.revert: {words}")));
+    }
+}
+
 /// The status is the error's kind, whatever a name in its words says. (Read from the words, a
-/// file named `invalid-notes.md` turned this 500 into a 400.)
+/// missing file named `invalid-notes.md` would be a bad request, and a file name `not found` a
+/// missing thing.)
 #[tokio::test]
 async fn the_status_does_not_follow_a_word_in_a_files_name() {
     let tmp = tempfile::tempdir().unwrap();
     let state = state_with_agents(&[("agent-mek-6", tmp.path())]);
     memory_write_impl(&state, "agent-mek-6", "MEMORY.md", "hello", None).unwrap();
-    memory_write_impl(&state, "agent-mek-6", "invalid-notes.md", "notes", None).unwrap();
-    let memory = newest_version(&state, "agent-mek-6", "MEMORY.md");
-    let notes = newest_version(&state, "agent-mek-6", "invalid-notes.md");
 
     assert_eq!(
-        answer(memory_diff_impl(&state, "agent-mek-6", &memory, &notes)),
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "memory.diff: from_version_id and to_version_id are versions of different files (MEMORY.md vs invalid-notes.md)".to_string()
-        )
+        answer(memory_read_impl(&state, "agent-mek-6", "invalid-notes.md")),
+        (StatusCode::NOT_FOUND, format!("memory.read: invalid-notes.md: {}", no_such_file()))
+    );
+    assert_eq!(
+        answer(memory_read_impl(&state, "agent-mek-6", "not found")),
+        (StatusCode::BAD_REQUEST, "memory.read: filename must end with .md, got: not found".to_string())
     );
 }
 
@@ -148,10 +200,6 @@ async fn an_error_passed_on_from_below_keeps_the_status_its_words_give() {
     let tmp = tempfile::tempdir().unwrap();
     let state = state_with_agents(&[("agent-mek-5", tmp.path())]);
 
-    assert_eq!(
-        answer(memory_read_impl(&state, "agent-mek-5", "notes.txt")),
-        (StatusCode::INTERNAL_SERVER_ERROR, "memory.read: filename must end with .md, got: notes.txt".to_string())
-    );
     let (status, words) = answer(memory_list_impl(&state, "agent-nobody"));
     assert_eq!(status, StatusCode::NOT_FOUND, "{words}");
     assert!(words.starts_with("memory.list: ") && words.contains("not found"), "{words}");

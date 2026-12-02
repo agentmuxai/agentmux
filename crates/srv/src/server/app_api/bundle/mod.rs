@@ -751,7 +751,7 @@ impl<'a> SelfOwner<'a> {
             // No local row (a slug caller naming a registry-only agent): its
             // own spawn record still proves its directory.
             None => crate::server::native_memory_handlers::memory_dir_from_spawn(&id).ok_or_else(|| {
-                ApiError::internal(format!(
+                ApiError::conflict(format!(
                     "memory: agent {} has no local row and no spawn on record, so its memory directory \
                      can't be verified for a write",
                     self.label()

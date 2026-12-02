@@ -133,18 +133,32 @@ pub(crate) fn memory_list_impl<'o>(
     Ok(NativeMemoryListResult { files, unverified: false })
 }
 
+/// A filename that breaks the rules for a memory file is the caller's to correct.
+fn check_filename(call: &str, filename: &str) -> Result<(), ApiError> {
+    crate::server::native_memory_handlers::validate_memory_filename(filename)
+        .map_err(|e| ApiError::bad_request(format!("{call}: {e}")))
+}
+
+/// A read the file system refused: the agent has no such file, or the file system failed.
+fn read_failure(filename: &str, e: std::io::Error) -> ApiError {
+    let words = format!("memory.read: {filename}: {e}");
+    if e.kind() == std::io::ErrorKind::NotFound {
+        ApiError::not_found(words)
+    } else {
+        ApiError::internal(words)
+    }
+}
+
 pub(crate) fn memory_read_impl<'o>(
     state: &AppState,
     owner: impl Into<SelfOwner<'o>>,
     filename: &str,
 ) -> Result<NativeMemoryReadFileResult, ApiError> {
     let owner = owner.into();
-    crate::server::native_memory_handlers::validate_memory_filename(filename)
-        .map_err(|e| format!("memory.read: {e}"))?;
+    check_filename("memory.read", filename)?;
     let path = owner.dir(&state.mstore).map_err(|e| e.under("memory.read"))?.join(filename);
 
-    let file_type = std::fs::symlink_metadata(&path)
-        .map_err(|e| format!("memory.read: {filename}: {e}"))?.file_type();
+    let file_type = std::fs::symlink_metadata(&path).map_err(|e| read_failure(filename, e))?.file_type();
     if !file_type.is_file() {
         return Err(ApiError::bad_request(format!("memory.read: {filename} is not a regular file")));
     }
@@ -152,7 +166,7 @@ pub(crate) fn memory_read_impl<'o>(
     let mut buf = Vec::new();
     std::fs::File::open(&path)
         .and_then(|f| { use std::io::Read; f.take(MAX).read_to_end(&mut buf) })
-        .map_err(|e| format!("memory.read: {filename}: {e}"))?;
+        .map_err(|e| read_failure(filename, e))?;
     let content = String::from_utf8_lossy(&buf).into_owned();
     Ok(NativeMemoryReadFileResult { content })
 }
@@ -177,8 +191,7 @@ pub(crate) fn memory_write_impl<'o>(
 ) -> Result<(), ApiError> {
     let owner = owner.into();
     let agent_id = owner.label();
-    crate::server::native_memory_handlers::validate_memory_filename(filename)
-        .map_err(|e| format!("memory.write: {e}"))?;
+    check_filename("memory.write", filename)?;
     const MAX: usize = 10 * 1024 * 1024;
     if content.len() > MAX {
         return Err(ApiError::bad_request(format!("memory.write: content too large ({} bytes, max {MAX})", content.len())));
@@ -306,8 +319,7 @@ pub(crate) fn memory_history_impl<'o>(
     filename: &str,
 ) -> Result<serde_json::Value, ApiError> {
     let owner = owner.into();
-    crate::server::native_memory_handlers::validate_memory_filename(filename)
-        .map_err(|e| format!("memory.history: {e}"))?;
+    check_filename("memory.history", filename)?;
     // See memory_write_impl's own comment — must key by the same resolved
     // canonical id that write used, not the raw slug.
     let version_agent_id = owner.owner_id(&state.mstore)
@@ -347,12 +359,12 @@ pub(crate) fn memory_diff_impl<'o>(
     // reagent P1 — see the identical check in native_memory_handlers.rs's
     // WS RPC handler for the full rationale.
     if from.agent_id != version_agent_id || to.agent_id != version_agent_id {
-        return Err(ApiError::internal(format!("memory.diff: one or both versions do not belong to {agent_id}")));
+        return Err(ApiError::refused(format!("memory.diff: one or both versions do not belong to {agent_id}")));
     }
     // reagent P2 — see the identical check in native_memory_handlers.rs's
     // WS RPC handler for the full rationale.
     if from.filename != to.filename {
-        return Err(ApiError::internal(format!(
+        return Err(ApiError::bad_request(format!(
             "memory.diff: from_version_id and to_version_id are versions of different files ({} vs {})",
             from.filename, to.filename
         )));
@@ -369,8 +381,7 @@ pub(crate) fn memory_revert_impl<'o>(
 ) -> Result<serde_json::Value, ApiError> {
     let owner = owner.into();
     let agent_id = owner.label();
-    crate::server::native_memory_handlers::validate_memory_filename(filename)
-        .map_err(|e| format!("memory.revert: {e}"))?;
+    check_filename("memory.revert", filename)?;
 
     // See memory_write_impl's own comment — must key/compare against the
     // same resolved canonical id that write used, not the raw slug.
@@ -383,7 +394,7 @@ pub(crate) fn memory_revert_impl<'o>(
         .map_err(|e| format!("memory.revert: store: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("memory.revert: version {target_version_id} not found")))?;
     if target.agent_id != version_agent_id || target.filename != filename {
-        return Err(ApiError::internal(format!(
+        return Err(ApiError::refused(format!(
             "memory.revert: version {target_version_id} does not belong to {agent_id}/{filename}"
         )));
     }
