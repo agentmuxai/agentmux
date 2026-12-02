@@ -19,6 +19,7 @@ enum Family {
     PtyShell,
     Shell,
     Ui,
+    Panes,
 }
 
 /// One call: its tool and arguments, the name its failure carries, the mark between the status
@@ -73,6 +74,17 @@ fn calls() -> Vec<Call> {
         c(Ui, "UIRecord", json!({ "op": "start" }), "record", true),
         c(Ui, "UIClick", json!({ "selector": "#go" }), "click", false),
         c(Ui, "UIQuery", json!({ "selector": "#go" }), "query", true),
+        c(Panes, "OpenEditor", json!({ "file": "/tmp/a.txt" }), "pane.open", true),
+        c(Panes, "OpenMedia", json!({ "file": "/tmp/a.png" }), "pane.open", true),
+        c(Panes, "OpenFiles", json!({ "path": "/tmp" }), "pane.open", true),
+        c(Panes, "OpenAgent", json!({ "agent_id": "a" }), "agent open", true),
+        c(Panes, "WhoAmI", json!({}), "self lookup", true),
+        c(Panes, "Layout", json!({}), "Layout layout", true),
+        c(Panes, "Layout", json!({ "query": "tabs" }), "Layout tabs", true),
+        c(Panes, "SetActiveTab", json!({ "tab_id": "t" }), "set active tab", false),
+        c(Panes, "NewTab", json!({ "name": "n" }), "new tab", false),
+        c(Panes, "FocusWindow", json!({ "window_id": "w" }), "focus window", false),
+        c(Panes, "RegisterDevServer", json!({ "project": "p", "port": 3000 }), "RegisterDevServer", true),
     ]
 }
 
@@ -88,6 +100,7 @@ async fn run(call: &Call, srv: &StubSrv) -> Result<String> {
         Family::PtyShell => pty_shell::call(call.tool, &call.args, &cx).await,
         Family::Shell => shell::call(call.tool, &call.args, &cx).await,
         Family::Ui => ui::call(call.tool, &call.args, &cx).await,
+        Family::Panes => panes::call(call.tool, &call.args, &cx).await,
     }
 }
 
