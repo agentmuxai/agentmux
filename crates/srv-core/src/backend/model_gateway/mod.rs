@@ -10,6 +10,7 @@
 
 pub mod ask;
 pub mod bedrock;
+pub mod chat_adapter;
 pub mod cap;
 pub mod catalog;
 pub mod launch;

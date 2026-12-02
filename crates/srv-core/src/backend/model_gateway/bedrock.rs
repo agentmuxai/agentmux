@@ -8,6 +8,7 @@
 //! Claude models answer on Bedrock's own Messages path, so the harness's request goes on as it is: only the model name
 //! (a profile id: `global.` or `us.` before the base name) and the key's header change.
 
+use super::catalog::{Model, Route};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -49,6 +50,44 @@ impl Profile {
             Profile::Us => US_PREMIUM,
         }
     }
+}
+
+/// How the gateway speaks to Bedrock for a model: the Claude models on Bedrock's Messages path, as the harness does; every
+/// other model through Chat Completions, with the adapter in between ([`super::chat_adapter`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wire {
+    Messages,
+    Chat,
+}
+
+/// The wire a model needs: a Claude model's base name starts `anthropic.`.
+pub fn wire_of(model: &Model) -> Wire {
+    if model.id.starts_with("anthropic.") {
+        Wire::Messages
+    } else {
+        Wire::Chat
+    }
+}
+
+/// Where a Chat Completions request goes: Bedrock's OpenAI-style path on the same host as the Messages one.
+pub fn chat_url(route: &Route, region: &str) -> String {
+    format!("{}/v1/chat/completions", route.base_in(region).replace("/anthropic", "/openai"))
+}
+
+/// The answer to `v1/models`: the route's own models, in the shape a Messages harness reads. Bedrock has no such list on the
+/// Messages path, and a harness that asks must not be answered with an error.
+pub fn models_answer(route: &Route) -> Value {
+    let data: Vec<Value> = route
+        .models
+        .iter()
+        .map(|m| serde_json::json!({ "type": "model", "id": m.id, "display_name": m.label, "created_at": "2026-01-01T00:00:00Z" }))
+        .collect();
+    serde_json::json!({
+        "first_id": data.first().and_then(|m| m.get("id")).cloned(),
+        "last_id": data.last().and_then(|m| m.get("id")).cloned(),
+        "has_more": false,
+        "data": data,
+    })
 }
 
 /// The profile the settings choose; `global` for anything else.
@@ -159,6 +198,7 @@ pub fn refusal(status: u16, error_type: Option<&str>, body: &str, model: &str, p
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::model_gateway::catalog;
 
     fn settings(pairs: &[(&str, &str)]) -> HashMap<String, Value> {
         pairs.iter().map(|(k, v)| (k.to_string(), Value::String(v.to_string()))).collect()
@@ -216,6 +256,24 @@ mod tests {
         let tool_input = format!(r#"{{"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"write","input":{{"data":"{big}"}}}}]}}]}}"#);
         let n = count_tokens_answer(tool_input.as_bytes())["input_tokens"].as_u64().unwrap();
         assert!(n > 100_000, "a tool input's `data` is counted: {n}");
+    }
+
+    #[test]
+    fn a_claude_model_speaks_messages_and_any_other_speaks_chat() {
+        let route = catalog::route("bedrock").unwrap();
+        let wires: Vec<(&str, Wire)> = route.models.iter().map(|m| (m.id, wire_of(m))).collect();
+        assert_eq!(wires[0], ("amazon.ergo-1.0", Wire::Chat));
+        assert!(wires[1..].iter().all(|(id, wire)| id.starts_with("anthropic.") && *wire == Wire::Messages), "{wires:?}");
+        assert_eq!(chat_url(route, "eu-west-1"), "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1/chat/completions");
+    }
+
+    #[test]
+    fn the_models_list_is_the_routes_in_the_shape_a_harness_reads() {
+        let list = models_answer(catalog::route("bedrock").unwrap());
+        assert_eq!(list["has_more"], false);
+        assert_eq!(list["first_id"], "amazon.ergo-1.0");
+        assert_eq!(list["data"][0], serde_json::json!({ "type": "model", "id": "amazon.ergo-1.0", "display_name": "Amazon Ergo", "created_at": "2026-01-01T00:00:00Z" }));
+        assert_eq!(list["data"].as_array().unwrap().len(), 5);
     }
 
     const MODEL: &str = "Claude Sonnet 5.5";

@@ -58,6 +58,7 @@ pub(crate) mod container_pane_snapshot;
 pub(crate) mod streamed_browser;
 pub(crate) mod files_root;
 mod container_workspace;
+mod model_gateway_bedrock;
 mod model_gateway_handlers;
 mod model_gateway_key;
 pub(crate) mod compact_backstop;

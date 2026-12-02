@@ -9,6 +9,7 @@
 //! streams the answer back unbuffered, counting the usage that passes. The key is in this function's
 //! memory for one request and nowhere else.
 
+use super::model_gateway_bedrock as bedrock_chat;
 use super::*;
 use crate::backend::model_gateway::{bedrock, cap, catalog, launch, request as gw, spend, token, usage::UsageTap};
 use axum::body::{Body, Bytes};
@@ -22,14 +23,14 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 /// The largest request body forwarded; a conversation is far below it.
-const MAX_REQUEST: usize = 64 * 1024 * 1024;
+pub(super) const MAX_REQUEST: usize = 64 * 1024 * 1024;
 /// Response headers that describe the upstream's framing, which this hop replaces.
 const FRAMING: &[&str] = &["content-length", "transfer-encoding", "connection", "keep-alive", "content-encoding"];
 
 /// The client for model traffic. `AppState::http_client` ends every request 10 seconds after it starts,
 /// reading the body included, which would cut off a streamed answer; this one bounds connecting and each
 /// wait for the next chunk, and puts no limit on the whole answer.
-fn gateway_client() -> &'static reqwest::Client {
+pub(super) fn gateway_client() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
         crate::http_client::client_with(|b| b.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(300)))
@@ -64,7 +65,7 @@ async fn route_key(state: &AppState, route: &'static catalog::Route, grant: &tok
 }
 
 /// A header value marked sensitive, so no log of the request prints it.
-fn sensitive(key: &str) -> header::HeaderValue {
+pub(super) fn sensitive(key: &str) -> header::HeaderValue {
     let mut value = header::HeaderValue::from_str(key).unwrap_or_else(|_| header::HeaderValue::from_static(""));
     value.set_sensitive(true);
     value
@@ -120,12 +121,9 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     if !gw::path_allowed(route.harness, &tail) {
         return denied(Some(&grant), &route.id, StatusCode::NOT_FOUND, "not_found_error", "the gateway forwards only the harness's own model paths");
     }
-    // Bedrock's Messages path has no count call: the harness's sizing question is answered here, with no key and no upstream.
-    if route.id == bedrock::ROUTE_ID && tail == "v1/messages/count_tokens" {
-        return match axum::body::to_bytes(body, MAX_REQUEST).await {
-            Ok(bytes) => Json(bedrock::count_tokens_answer(&bytes)).into_response(),
-            Err(_) => refuse(StatusCode::PAYLOAD_TOO_LARGE, "request_too_large", "the request is too large"),
-        };
+    // Bedrock's Messages path has no count call and no models list: a harness's question about either is answered here.
+    if route.id == bedrock::ROUTE_ID && bedrock_chat::answered_here(&tail) {
+        return bedrock_chat::answer_here(route, &tail, body).await;
     }
     // The key route has no chosen model: the agent asks for the models it always does.
     let key_route = route.id == catalog::KEY_ROUTE_ID;
@@ -157,6 +155,10 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
     // and counts the answer at the price of the model the request names.
     let region = bedrock::region(&settings);
     let profile = bedrock::profile(&settings);
+    // A model that does not speak Messages is reached through Chat Completions, with the adapter in between.
+    if let Some(m) = chosen.filter(|m| route.id == bedrock::ROUTE_ID && bedrock::wire_of(m) == bedrock::Wire::Chat) {
+        return bedrock_chat::forward(&grant, route, m, profile, &region, &key, &bytes).await;
+    }
     let (bytes, model) = match chosen {
         // The model that goes upstream is the one the request names when the route serves it, and it is the one that is counted:
         // Bedrock reports no charge, so what an agent's cap sees is this model's price.
@@ -180,7 +182,7 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             Ok(response) => relay(response, &grant, model, price_factor),
             Err(answer) => answer,
         },
-        Ok(response) if route.id == bedrock::ROUTE_ID => match named_bedrock_error(response, model, profile, &region).await {
+        Ok(response) if route.id == bedrock::ROUTE_ID => match bedrock_chat::named_error(response, model, profile, &region).await {
             Ok(response) => relay(response, &grant, model, price_factor),
             Err(answer) => answer,
         },
@@ -190,31 +192,6 @@ pub(crate) async fn handle_model_gateway(State(state): State<AppState>, Path((ro
             refuse(StatusCode::BAD_GATEWAY, "api_error", &format!("{} could not be reached", route.label))
         }
     }
-}
-
-/// Bedrock's answer, or, when it refused the request for a reason [`bedrock::refusal`] names, that one sentence in the shape the
-/// harness shows. What it does not name goes on as Bedrock said it. A 429 keeps its retry hint, so the harness backs off.
-async fn named_bedrock_error(response: reqwest::Response, model: &'static catalog::Model, profile: bedrock::Profile, region: &str) -> Result<reqwest::Response, Response> {
-    let status = response.status();
-    if status.is_success() {
-        return Ok(response);
-    }
-    let error_type = response.headers().get("x-amzn-errortype").and_then(|v| v.to_str().ok()).map(str::to_string);
-    let retry_after = response.headers().get(header::RETRY_AFTER).cloned();
-    let body = response.text().await.unwrap_or_default();
-    let profile_id = bedrock::profile_model(profile, model.id);
-    let Some(said) = bedrock::refusal(status.as_u16(), error_type.as_deref(), &body, model.label, &profile_id, region) else {
-        // Not named here: Bedrock's own words, in the status it gave.
-        let mut answer = (status, body).into_response();
-        answer.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
-        return Err(answer);
-    };
-    tracing::warn!(route = bedrock::ROUTE_ID, status = status.as_u16(), error_type = error_type.as_deref().unwrap_or(""), "model gateway: Bedrock refused: {}", said.message);
-    let mut answer = refuse(StatusCode::from_u16(said.status).unwrap_or(StatusCode::BAD_GATEWAY), said.kind, &said.message);
-    if let Some(after) = retry_after {
-        answer.headers_mut().insert(header::RETRY_AFTER, after);
-    }
-    Err(answer)
 }
 
 /// The upstream's answer, streamed through a meter that reads its usage. `price_factor` is what the route's listed prices are
@@ -228,7 +205,20 @@ fn relay(response: reqwest::Response, grant: &token::Grant, model: &'static cata
         }
     }
     let streaming = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/event-stream"));
-    let metered = Metered { inner: Box::pin(response.bytes_stream()), tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model, price_factor };
+    relay_body(status, headers, Box::pin(response.bytes_stream()), streaming, grant, model, price_factor)
+}
+
+/// A body (the upstream's, or one made here from it) sent on through the meter. `streaming`: it is `text/event-stream`.
+pub(super) fn relay_body(
+    status: StatusCode,
+    headers: HeaderMap,
+    inner: Pin<Box<dyn Stream<Item = Result<Bytes, reqwest::Error>> + Send>>,
+    streaming: bool,
+    grant: &token::Grant,
+    model: &'static catalog::Model,
+    price_factor: f64,
+) -> Response {
+    let metered = Metered { inner, tap: Some(UsageTap::new(streaming)), grant: grant.clone(), model, price_factor };
     let mut out = Response::new(Body::from_stream(metered));
     *out.status_mut() = status;
     *out.headers_mut() = headers;
