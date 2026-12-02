@@ -20,6 +20,8 @@ const MAX_LINES = 5;
 const WINDOW_MS = 1000;
 /** The scripts named in a line, the slowest first. */
 const TOP_SCRIPTS = 3;
+/** A frame's time outside its scripts and its rendering is put on its line from this many ms. */
+const OTHER_WORTH_NAMING_MS = 5;
 
 /** The parts of a `PerformanceLongAnimationFrameTiming` entry the line uses. */
 export interface LongFrame {
@@ -57,17 +59,52 @@ export function describeScript(s: LongFrameScript): string {
     return `${ms(s.duration)} ${who}${fn}${where}${forced}`.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * Where a long frame's time went, in ms. `script` is every script the frame lists. `render` is the rendering steps
+ * without the scripts that ran inside them (frame callbacks, observers). `other` is what is left before rendering began:
+ * the page's thread was held by work that is not this page's script (the engine collecting garbage, the browser's own
+ * work, another frame's script), or it was free and the frame was simply produced late. A script that does not say when
+ * it began is taken to have run before rendering.
+ */
+export interface FrameSplit {
+    script: number;
+    render: number;
+    other: number;
+}
+export function splitFrame(frame: LongFrame): FrameSplit {
+    const end = frame.startTime + frame.duration;
+    const renderStart = frame.renderStart ? Math.min(end, Math.max(frame.startTime, frame.renderStart)) : end;
+    let script = 0;
+    let inRender = 0;
+    for (const s of frame.scripts ?? []) {
+        script += s.duration;
+        if (s.startTime != null && s.startTime >= renderStart) inRender += s.duration;
+    }
+    const renderSpan = end - renderStart;
+    return {
+        script,
+        render: Math.max(0, renderSpan - inRender),
+        other: Math.max(0, frame.duration - renderSpan - (script - inRender)),
+    };
+}
+
 /** Why a frame was long, in a word: the classes the typing probe counts its stalls by. */
-export type FrameCause = "forced-layout" | "ws-message" | "frame-callback" | "script" | "no-script";
+export type FrameCause = "forced-layout" | "ws-message" | "frame-callback" | "script" | "render" | "other-task" | "late-frame";
 
 /**
- * The class of a long frame. No script at all: the page was not running code (a stalled or throttled frame). Forced
- * layout: at least half of the scripts' time was the browser laying the page out for a read. Otherwise by what invoked
- * the slowest script: a websocket message, a frame callback, or any other script.
+ * The class of a long frame, by where most of its time went (`splitFrame`), so that a small script in a frame that was
+ * mostly something else does not name it:
+ * - `other-task`: mostly time that is neither a listed script nor rendering, with a long task in it: the thread was busy
+ *   with something the page's script did not do. `late-frame`: the same with no long task: the frame came late.
+ * - `render`: rendering took longer than the scripts, or there were none.
+ * - otherwise the scripts. Forced layout: at least half of their time was the browser laying the page out for a read.
+ *   Else by what invoked the slowest one: a websocket message, a frame callback, or any other script.
  */
 export function classifyFrame(frame: LongFrame): FrameCause {
+    const split = splitFrame(frame);
+    if (split.other > split.script && split.other > split.render) return (frame.blockingDuration ?? 0) > 0 ? "other-task" : "late-frame";
     const scripts = frame.scripts ?? [];
-    if (scripts.length === 0) return "no-script";
+    if (scripts.length === 0 || split.render > split.script) return "render";
     const total = scripts.reduce((sum, s) => sum + s.duration, 0);
     const forced = scripts.reduce((sum, s) => sum + (s.forcedStyleAndLayoutDuration ?? 0), 0);
     if (total > 0 && forced * 2 >= total) return "forced-layout";
@@ -102,6 +139,9 @@ export function describeLongFrame(frame: LongFrame): string {
     const parts = [`scripts ${ms(scripts.reduce((sum, s) => sum + s.duration, 0))}`];
     if (frame.renderStart) parts.push(`render ${ms(end - frame.renderStart)}`);
     if (frame.styleAndLayoutStart) parts.push(`style+layout ${ms(end - frame.styleAndLayoutStart)}`);
+    // What is neither a listed script nor rendering, when it is worth a word (splitFrame).
+    const other = splitFrame(frame).other;
+    if (other >= OTHER_WORTH_NAMING_MS) parts.push(`other ${ms(other)}`);
     const blocking = frame.blockingDuration ? ` (blocking ${ms(frame.blockingDuration)})` : "";
     const top = scripts.slice(0, TOP_SCRIPTS).map(describeScript);
     const more = scripts.length > TOP_SCRIPTS ? `; +${scripts.length - TOP_SCRIPTS} more` : "";

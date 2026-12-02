@@ -51,7 +51,7 @@ function startLongTaskObserver(): (() => void) | null {
                     `name=${entry.name} startTime=${entry.startTime.toFixed(1)}`,
             );
             perfStore.recordLongTask(entry.duration);
-            flightRecorder()?.task(entry.duration, entry.startTime);
+            flightRecorder()?.task(entry.duration, entry.startTime, entry.name);
         }
     });
     try {
