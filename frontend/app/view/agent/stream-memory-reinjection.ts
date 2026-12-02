@@ -15,6 +15,7 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { createMemoryReinjectionController, type MemoryReinjectionController } from "./memory-reinjection-controller";
 import { fetchMemoryReinjectionEntries } from "./memory-reinjection-fetch";
+import { isRemotePane } from "@/app/store/remote-pane-guard";
 import { buildMemoryInjectedNode } from "./memory-injected";
 
 export function createStreamMemoryReinjection(opts: {
@@ -25,6 +26,7 @@ export function createStreamMemoryReinjection(opts: {
     contextWindow: () => number;
 }): MemoryReinjectionController {
     const { blockId, agentName, model, contextWindow } = opts;
+    if (isRemotePane(blockId)) return remoteMemoryReinjection(contextWindow);
     return createMemoryReinjectionController({
         contextWindow,
         now: () => Date.now(),
@@ -114,5 +116,24 @@ export function createStreamMemoryReinjection(opts: {
         dispatchTurnStartFailed: () => {
             model.dispatchPane({ type: "TurnStartFailed" }, "system");
         },
+    });
+}
+
+/**
+ * A remote pane's: it re-injects nothing and starts no hidden turn, since the host's own pane does that for its
+ * agent (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §7.1).
+ */
+function remoteMemoryReinjection(contextWindow: () => number): MemoryReinjectionController {
+    return createMemoryReinjectionController({
+        contextWindow,
+        now: () => Date.now(),
+        isPaneWorking: () => false,
+        fetchEntries: async () => [],
+        sendRpc: async () => {},
+        compose: async () => null,
+        composeCatchUp: async () => null,
+        claimFallback: async () => ({ deliver: false }),
+        dispatchTurnStart: () => {},
+        dispatchTurnStartFailed: () => {},
     });
 }
