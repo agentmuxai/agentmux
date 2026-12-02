@@ -650,7 +650,7 @@ fn bundle_self_get_by_memory_id(
         // the blank id, then fetch the full object).
         let all = state.id_store.bundle_list().map_err(|e| format!("bundle.self.get: {e}"))?;
         let blank_id = all.into_iter().find(|m| m.is_blank).map(|m| m.id)
-            .ok_or_else(|| ApiError::not_found("bundle.self.get: blank singleton not found"))?;
+            .ok_or_else(|| ApiError::internal("bundle.self.get: blank singleton not found"))?;
         state.id_store.bundle_get(&blank_id).map_err(|e| format!("bundle.self.get: {e}"))?
             .ok_or_else(|| ApiError::internal("bundle.self.get: blank singleton row missing"))?
     };

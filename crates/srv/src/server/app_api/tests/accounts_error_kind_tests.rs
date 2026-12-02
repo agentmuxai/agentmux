@@ -4,8 +4,8 @@
 //! What the identity account calls and the limit check answer when they do not serve a request:
 //! the HTTP status and the words, each error made by the code that makes it in use.
 //!
-//! An account name that matches nothing, or more than one account, is a caller's mistake answered
-//! as a fault of the service (500). It is pinned as it is: changing it is a decision of its own.
+//! A caller's mistake is answered as one: an account name nobody has is a 404, a name several
+//! accounts share a 400.
 
 use axum::http::StatusCode;
 
@@ -15,7 +15,7 @@ use crate::server::limit_check_api::check_account_limits;
 
 const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
-const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+const BAD_REQUEST: StatusCode = StatusCode::BAD_REQUEST;
 
 fn account(id: &str, name: &str) -> crate::backend::storage::identities::IdentityAccount {
     crate::backend::storage::identities::IdentityAccount {
@@ -85,28 +85,28 @@ async fn a_caller_whose_row_is_gone_is_not_found() {
 }
 
 #[tokio::test]
-async fn a_limit_check_for_an_account_name_that_fits_none_or_several_is_answered_as_a_fault() {
+async fn a_limit_check_for_an_account_name_nobody_has_is_not_found_and_a_shared_one_is_a_bad_request() {
     let state = state_with_a_linked_agent();
     state.mstore.identity_upsert(&account("acct-aek-2", "claude-oauth")).unwrap();
 
     assert_eq!(
         answer(check_account_limits(state.clone(), Some("work".to_string())).await),
-        (INTERNAL, "no account named \"work\"; Identity with action \"accounts\" lists them".to_string())
+        (NOT_FOUND, "no account named \"work\"; Identity with action \"accounts\" lists them".to_string())
     );
     assert_eq!(
         answer(check_account_limits(state.clone(), Some("claude-oauth".to_string())).await),
-        (INTERNAL, "\"claude-oauth\" names more than one account; use its id".to_string())
+        (BAD_REQUEST, "\"claude-oauth\" names more than one account; use its id".to_string())
     );
 }
 
 /// The status is the error's kind, whatever a value in its words says. (Read from the words, an
-/// account name of `not found` turned this 500 into a 404.)
+/// account name of `invalid` that nobody has would be a bad request.)
 #[tokio::test]
 async fn the_status_does_not_follow_a_word_the_caller_typed() {
     let state = state_with_a_linked_agent();
 
     assert_eq!(
-        answer(check_account_limits(state, Some("not found".to_string())).await),
-        (INTERNAL, "no account named \"not found\"; Identity with action \"accounts\" lists them".to_string())
+        answer(check_account_limits(state, Some("invalid".to_string())).await),
+        (NOT_FOUND, "no account named \"invalid\"; Identity with action \"accounts\" lists them".to_string())
     );
 }

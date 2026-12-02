@@ -63,8 +63,8 @@ fn check_blocking(state: &AppState, account: Option<&str>) -> Result<CheckLimits
             let found: Vec<&_> = accounts.iter().filter(|a| crate::identity::account_numbering::names(a, wanted, &accounts)).collect();
             match found.as_slice() {
                 [one] => Some(one.id.clone()),
-                [] => return Err(ApiError::internal(format!("no account named \"{wanted}\"; Identity with action \"accounts\" lists them"))),
-                _ => return Err(ApiError::internal(format!("\"{wanted}\" names more than one account; use its id"))),
+                [] => return Err(ApiError::not_found(format!("no account named \"{wanted}\"; Identity with action \"accounts\" lists them"))),
+                _ => return Err(ApiError::bad_request(format!("\"{wanted}\" names more than one account; use its id"))),
             }
         }
     };

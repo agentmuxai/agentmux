@@ -1,6 +1,6 @@
 # Spec: the HTTP status of a caller's mistake in MuxAPI
 
-**Status:** active — approved as a fix (statuses only), with a fifth kind added (409). Built in four PRs, one per family: memory and the 409 kind ship with this file; Global Memory (#8870) and skills with the sign-in notice (#8873) are merged; accounts with the account switch remain.
+**Status:** implemented — in four PRs, one per family: #8869 (memory, and the 409 kind), #8870 (Global Memory), #8873 (skills and the sign-in notice), and the PR that sets this line (accounts, the account switch, the bundle line).
 **Author:** Mirin@narko, 2026-12-02.
 
 ## 1. The problem
@@ -119,4 +119,4 @@ Two things the build adds:
 
 ## 7. Build size
 
-One PR per family, in this order: memory (with the two that need a small code change: the filename checks and the missing file, and with the new kind), Global Memory, skills, accounts and sign-in with the account switch and the bundle line. Four small PRs; no route, tool schema or message changes.
+One PR per family, in this order: memory (with the two that need a small code change: the filename checks and the missing file, and with the new kind), Global Memory, skills with the sign-in notice (they share a test file), accounts with the account switch and the bundle line. Four small PRs; no route, tool schema or message changes.

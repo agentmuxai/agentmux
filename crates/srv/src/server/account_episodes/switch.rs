@@ -258,7 +258,7 @@ fn resolve_named(store: &crate::backend::storage::store::Store, named: &str) -> 
     let mut by_name = defs.iter().filter(|d| d.name.trim().eq_ignore_ascii_case(named));
     match (by_name.next(), by_name.next()) {
         (Some(d), None) => Ok(d.id.clone()),
-        (Some(_), Some(_)) => Err(SwitchError::new(SwitchRefusal::UnknownAgent, format!("more than one agent is named '{named}'; use its agent_id"))),
+        (Some(_), Some(_)) => Err(SwitchError::new(SwitchRefusal::AgentNameShared, format!("more than one agent is named '{named}'; use its agent_id"))),
         // The resolver's store failure is AgentMux failing, not a name nobody has.
         _ if err.starts_with("resolve_agent_id: store:") => Err(SwitchError::from(err)),
         _ => Err(SwitchError::new(SwitchRefusal::UnknownAgent, err)),
@@ -295,7 +295,7 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
         .filter(|l| is_link_of(&provider, &l.provider))
         .map(|l| l.account_id)
         .collect();
-    let to = pick(state, &accounts, req.account.trim(), &on, &provider).map_err(|e| SwitchError::new(SwitchRefusal::NoSuchAccount, e))?;
+    let to = pick(state, &accounts, req.account.trim(), &on, &provider)?;
     if is_key(to) {
         can_take_a_key(state, &def_id).map_err(|e| SwitchError::new(SwitchRefusal::CantRun, e))?;
     }
@@ -316,7 +316,7 @@ pub(super) fn switch(state: &AppState, caller: &str, req: &AgentAccountSwitchReq
 /// for the account strip's move of a whole episode (`moves::move_agents`).
 pub(super) fn switch_to(state: &AppState, actor: &str, def_id: &str, to: &IdentityAccount, provider: &str, accounts: &[IdentityAccount], when: AccountSwitchWhen) -> Result<AgentAccountSwitchResult, SwitchError> {
     if is_key(to) && provider != "claude" {
-        return Err(SwitchError::new(SwitchRefusal::CantRun, "agent.account.switch: an API key is chosen from a Claude agent's own account menu"));
+        return Err(SwitchError::new(SwitchRefusal::KeyNotForThisAgent, "agent.account.switch: an API key is chosen from a Claude agent's own account menu"));
     }
     let blocks = open_panes(state, def_id);
     // Every link stored for the provider, an alias row (`claude-code`) included. Only when all of
