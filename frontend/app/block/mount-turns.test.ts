@@ -10,11 +10,10 @@ const exempt = new Set<string>();
 vi.mock("@/app/store/tab-reveal", () => ({
     liftRevealGateForShells: (id: string) => liftRevealGateForShells(id),
     noteShellsHandedToFrame: (id: string, at: number) => shells.set(id, at),
-    forgetShellsHandedToFrame: (id: string) => shells.delete(id),
     tabExemptFromTurns: (id: string) => exempt.has(id),
 }));
 
-import { __setTurnDepsForTests, forgetTabTurns, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
+import { __setTurnDepsForTests, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
 const shellsHandedToFrameAt = (id: string) => shells.get(id) ?? null;
 
 let frames: Array<() => void> = [];
@@ -131,15 +130,5 @@ describe("useBodyTurn", () => {
         expect(b.open()).toBe(true);
         expect(a.open()).toBe(false);
         expect(lines).toHaveLength(1);
-    });
-
-    it("forgets a closed tab", () => {
-        const [displayed, setDisplayed] = createSignal(false);
-        pane("t5", displayed);
-        createRoot(() => setDisplayed(true));
-        nextFrame();
-        expect(shellsHandedToFrameAt("t5")).not.toBeNull();
-        forgetTabTurns("t5");
-        expect(shellsHandedToFrameAt("t5")).toBeNull();
     });
 });

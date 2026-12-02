@@ -25,7 +25,7 @@ import { getApi } from "@/util/app-api";
 import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
 import { createPaneReadiness, PANE_REVEAL_BOUND_MS, type PaneReadinessPhase } from "@/app/store/pane-readiness";
-import { useWindowTabDisplayed, useWindowTabId } from "@/app/workspace/window-tab-visibility";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";

@@ -84,6 +84,7 @@ export function tabWasShown(tabId: string): boolean {
  *  (ReAgent P2 on #3687; same reasoning as `clearLeafRevealGate`). */
 export function forgetTabShown(tabId: string): void {
     shownTabIds.delete(tabId);
+    forgetShellsHandedToFrame(tabId);
 }
 
 /** Forget every tab: called when `window:keepinactivetabslaidout` changes,
@@ -327,7 +328,7 @@ export function shellsHandedToFrameAt(tabId: string): number | null {
     return shellsAt.get(tabId) ?? null;
 }
 
-/** The tab is gone: forget when its shells were handed to the frame. */
+/** The tab is gone: forget when its shells were handed to the frame, and that it was exempt from turns. */
 export function forgetShellsHandedToFrame(tabId: string): void {
     shellsAt.delete(tabId);
     noTurnTabs.delete(tabId);
