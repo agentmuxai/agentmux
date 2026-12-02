@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContextMenu, type ContextMenuItem } from "./context-menu";
 
@@ -40,5 +40,48 @@ describe("ContextMenu icons", () => {
         const r = row("Delete");
         expect(r.classList.contains("ctx-menu-item--danger")).toBe(true);
         expect(r.querySelector(".fa-trash")).not.toBeNull();
+    });
+});
+
+
+describe("ContextMenu picking", () => {
+    const mountWith = (items: ContextMenuItem[]) => {
+        const onClose = vi.fn();
+        render(() => <ContextMenu items={items} x={0} y={0} onClose={onClose} />);
+        return onClose;
+    };
+
+    it("acts when the button is let go, not when it goes down", () => {
+        const onSelect = vi.fn();
+        const onClose = mountWith([action("Rename", { onSelect })]);
+        fireEvent.pointerDown(row("Rename"));
+        fireEvent.mouseDown(row("Rename"));
+        expect(onSelect).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        fireEvent.click(row("Rename"));
+        expect(onSelect).toHaveBeenCalledTimes(1);
+        expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not move the focus on a press of a row", () => {
+        mountWith([action("Rename")]);
+        // fireEvent returns false when a handler cancelled the event.
+        expect(fireEvent.mouseDown(row("Rename"))).toBe(false);
+    });
+
+    it("does nothing on a disabled row", () => {
+        const onSelect = vi.fn();
+        const onClose = mountWith([action("Paste", { disabled: true, onSelect })]);
+        fireEvent.click(row("Paste"));
+        expect(onSelect).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("still picks the focused row with Enter", () => {
+        const onSelect = vi.fn();
+        mountWith([action("Open", { onSelect })]);
+        fireEvent.keyDown(document, { key: "ArrowDown" });
+        fireEvent.keyDown(document, { key: "Enter" });
+        expect(onSelect).toHaveBeenCalledTimes(1);
     });
 });

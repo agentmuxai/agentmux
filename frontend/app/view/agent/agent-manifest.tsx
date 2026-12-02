@@ -42,6 +42,7 @@ export const agentPaneTabManifest: PaneTabManifest = {
             liveTitle: () => ({ text: model.viewName() }),
             rename: (name) => model.setViewName(name),
             headerIcon: () => model.viewIcon(),
+            headerText: () => model.viewText(),
             headerActions: () => model.endIconButtons(),
             contextMenu: () => model.getBodyContextMenuItems(),
             // Voice lands beside the composer (AgentFooter), not in the
