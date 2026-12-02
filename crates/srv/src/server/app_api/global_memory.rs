@@ -72,7 +72,7 @@ pub(crate) fn global_memory_write_inner(
 ) -> Result<serde_json::Value, ApiError> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(ApiError::internal("globalmemory.write: name is required"));
+        return Err(ApiError::bad_request("globalmemory.write: name is required"));
     }
     // Generous but bounded — Global Memory entries are meant to be readable
     // instructions text, not arbitrary file storage (memory.write's own
@@ -95,7 +95,7 @@ pub(crate) fn global_memory_write_inner(
             // even attempting the write, so the error message is specific
             // to this API rather than bundle_upsert's generic one.
             if existing.is_system {
-                return Err(ApiError::internal("globalmemory.write: cannot modify a system Global Memory entry through this API"));
+                return Err(ApiError::refused("globalmemory.write: cannot modify a system Global Memory entry through this API"));
             }
             // reagent P0, PR #3237: `id` is caller-supplied and bundle ids
             // for EVERY bundle in the system (not just global ones) are
@@ -112,10 +112,10 @@ pub(crate) fn global_memory_write_inner(
             // entry BEFORE this call, never silently promote/adopt an
             // unrelated bundle into one.
             if existing.is_blank || existing.id == "blank" {
-                return Err(ApiError::internal("globalmemory.write: cannot mutate the blank Bundle singleton"));
+                return Err(ApiError::refused("globalmemory.write: cannot mutate the blank Bundle singleton"));
             }
             if !existing.is_global {
-                return Err(ApiError::internal(format!(
+                return Err(ApiError::not_found(format!(
                     "globalmemory.write: id={existing_id} is not a Global Memory entry — this API cannot adopt an unrelated bundle, only create a new entry (omit id) or edit an existing Global Memory one"
                 )));
             }
@@ -284,10 +284,10 @@ pub(crate) fn global_memory_read_impl(state: &AppState, id: &str) -> Result<serd
         .map_err(|e| format!("globalmemory.read: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.read: not found id={id}")))?;
     if bundle.is_system {
-        return Err(ApiError::internal("globalmemory.read: cannot read a system Global Memory entry through this API"));
+        return Err(ApiError::refused("globalmemory.read: cannot read a system Global Memory entry through this API"));
     }
     if !bundle.is_global {
-        return Err(ApiError::internal(format!("globalmemory.read: {id} is not a Global Memory entry")));
+        return Err(ApiError::not_found(format!("globalmemory.read: {id} is not a Global Memory entry")));
     }
     let machine_only = state.id_store.bundle_scope_machine_ids().map_err(|e| format!("globalmemory.read: {e}"))?;
     Ok(json!({ "id": bundle.id, "name": bundle.name, "content": bundle.instructions, "reach": reach_of(&bundle, &machine_only) }))
@@ -298,7 +298,7 @@ pub(crate) fn check_reach(reach: &str) -> Result<&'static str, ApiError> {
     match reach {
         SCOPE_FLEET => Ok(SCOPE_FLEET),
         SCOPE_MACHINE => Ok(SCOPE_MACHINE),
-        other => Err(ApiError::internal(format!("globalmemory: reach must be \"fleet\" or \"machine\", not {other:?}"))),
+        other => Err(ApiError::bad_request(format!("globalmemory: reach must be \"fleet\" or \"machine\", not {other:?}"))),
     }
 }
 
@@ -354,13 +354,13 @@ pub(crate) fn global_memory_reach_impl(state: &AppState, agent_id: &str, id: &st
         .map_err(|e| format!("globalmemory.reach: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.reach: not found id={id}")))?;
     if bundle.is_system {
-        return Err(ApiError::internal("globalmemory.reach: a system Global Memory entry stays on this machine and cannot be changed through this API"));
+        return Err(ApiError::refused("globalmemory.reach: a system Global Memory entry stays on this machine and cannot be changed through this API"));
     }
     if bundle.is_blank || bundle.id == "blank" {
-        return Err(ApiError::internal("globalmemory.reach: cannot mutate the blank Bundle singleton"));
+        return Err(ApiError::refused("globalmemory.reach: cannot mutate the blank Bundle singleton"));
     }
     if !bundle.is_global {
-        return Err(ApiError::internal(format!("globalmemory.reach: id={id} is not a Global Memory entry")));
+        return Err(ApiError::not_found(format!("globalmemory.reach: id={id} is not a Global Memory entry")));
     }
     state.id_store.bundle_scope_set(id, reach).map_err(|e| format!("globalmemory.reach: {e}"))?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
@@ -391,7 +391,7 @@ pub(crate) fn global_memory_remove_impl(
         .map_err(|e| format!("globalmemory.remove: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.remove: not found id={id}")))?;
     if bundle.is_system {
-        return Err(ApiError::internal("globalmemory.remove: cannot remove a system Global Memory entry through this API"));
+        return Err(ApiError::refused("globalmemory.remove: cannot remove a system Global Memory entry through this API"));
     }
     // reagent P1, PR #3237 (re-review): same missing-ownership-check bug
     // already fixed for write above, left unfixed here. Bundle ids for
@@ -403,10 +403,10 @@ pub(crate) fn global_memory_remove_impl(
     // all. This API may only ever act on an entry that was already Global
     // Memory before the call.
     if bundle.is_blank || bundle.id == "blank" {
-        return Err(ApiError::internal("globalmemory.remove: cannot mutate the blank Bundle singleton"));
+        return Err(ApiError::refused("globalmemory.remove: cannot mutate the blank Bundle singleton"));
     }
     if !bundle.is_global {
-        return Err(ApiError::internal(format!("globalmemory.remove: id={id} is not a Global Memory entry")));
+        return Err(ApiError::not_found(format!("globalmemory.remove: id={id} is not a Global Memory entry")));
     }
     bundle.is_global = false;
     bundle.updated_at = agentmux_common::time::now_ms();
@@ -415,7 +415,7 @@ pub(crate) fn global_memory_remove_impl(
         .map_err(|e| format!("globalmemory.remove: {e}"))?
         // Only `None` when the entry stopped being Global Memory between the
         // read above and the write (another remove got there first).
-        .ok_or_else(|| ApiError::internal(format!("globalmemory.remove: id={id} is not a Global Memory entry")))?;
+        .ok_or_else(|| ApiError::not_found(format!("globalmemory.remove: id={id} is not a Global Memory entry")))?;
     state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     tracing::info!(agent_id, bundle_id = %id, "globalmemory.remove");
     Ok(json!({
@@ -446,15 +446,15 @@ fn load_ordinary_global_bundle(state: &AppState, id: &str, verb: &str) -> Result
         .map_err(|e| format!("globalmemory.{verb}: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.{verb}: not found id={id}")))?;
     if bundle.is_system {
-        return Err(ApiError::internal(format!("globalmemory.{verb}: cannot {verb} a system Global Memory entry through this API")));
+        return Err(ApiError::refused(format!("globalmemory.{verb}: cannot {verb} a system Global Memory entry through this API")));
     }
     if bundle.is_blank || bundle.id == "blank" {
-        return Err(ApiError::internal(format!("globalmemory.{verb}: cannot {verb} the blank Bundle singleton")));
+        return Err(ApiError::refused(format!("globalmemory.{verb}: cannot {verb} the blank Bundle singleton")));
     }
     if !bundle.is_global
         && !state.id_store.bundle_is_removed_global(id).map_err(|e| format!("globalmemory.{verb}: store: {e}"))?
     {
-        return Err(ApiError::internal(format!("globalmemory.{verb}: id={id} is not a Global Memory entry")));
+        return Err(ApiError::not_found(format!("globalmemory.{verb}: id={id} is not a Global Memory entry")));
     }
     Ok(bundle)
 }
@@ -502,7 +502,7 @@ pub(crate) fn global_memory_diff_impl(
         .map_err(|e| format!("globalmemory.diff: store: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.diff: version {to_version_id} not found")))?;
     if from.bundle_id != id || to.bundle_id != id {
-        return Err(ApiError::internal(format!("globalmemory.diff: one or both versions do not belong to {id}")));
+        return Err(ApiError::bad_request(format!("globalmemory.diff: one or both versions do not belong to {id}")));
     }
     Ok(json!({ "diff": bundle_version_diff(&from, &to) }))
 }
@@ -550,7 +550,7 @@ pub(crate) fn global_memory_revert_impl(
         .map_err(|e| format!("globalmemory.revert: store: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("globalmemory.revert: version {version_id} not found")))?;
     if target.bundle_id != id {
-        return Err(ApiError::internal(format!("globalmemory.revert: version {version_id} does not belong to {id}")));
+        return Err(ApiError::bad_request(format!("globalmemory.revert: version {version_id} does not belong to {id}")));
     }
 
     // A removed entry comes back as Global Memory, last in the order.

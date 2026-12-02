@@ -4,15 +4,16 @@
 //! What `globalmemory.*` answers when it does not serve a request: the HTTP status and the words,
 //! for every error these functions write themselves, each made by the code that makes it in use.
 //!
-//! Only a missing entry or version (404) and a too-large write (400) have a status of their own.
-//! Every other refusal here is a caller's mistake answered as a fault of the service (500). They
-//! are pinned as they are: changing one is a decision of its own.
+//! A caller's mistake is answered as one: a request that cannot be served as written is a 400, an
+//! id that names no Global Memory entry a 404, an entry this API may not touch (a system entry,
+//! the blank bundle) a 403.
 
 use axum::http::StatusCode;
 
 use super::memory_error_kind_tests::answer;
 use super::*;
 
+const FORBIDDEN: StatusCode = StatusCode::FORBIDDEN;
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
 const BAD_REQUEST: StatusCode = StatusCode::BAD_REQUEST;
 const INTERNAL: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
@@ -66,7 +67,7 @@ async fn what_a_write_refuses() {
     let state = state_with_entries();
     let too_large = "x".repeat(1024 * 1024 + 1);
 
-    assert_eq!(write(&state, None, "  ", "x"), (INTERNAL, "globalmemory.write: name is required".to_string()));
+    assert_eq!(write(&state, None, "  ", "x"), (BAD_REQUEST, "globalmemory.write: name is required".to_string()));
     assert_eq!(
         write(&state, None, "Big", &too_large),
         (BAD_REQUEST, "globalmemory.write: content too large (1048577 bytes, max 1048576)".to_string())
@@ -74,13 +75,13 @@ async fn what_a_write_refuses() {
     assert_eq!(write(&state, Some("missing"), "N", "x"), (NOT_FOUND, "globalmemory.write: not found id=missing".to_string()));
     assert_eq!(
         write(&state, Some("sys-1"), "N", "x"),
-        (INTERNAL, "globalmemory.write: cannot modify a system Global Memory entry through this API".to_string())
+        (FORBIDDEN, "globalmemory.write: cannot modify a system Global Memory entry through this API".to_string())
     );
-    assert_eq!(write(&state, Some("blank"), "N", "x"), (INTERNAL, "globalmemory.write: cannot mutate the blank Bundle singleton".to_string()));
+    assert_eq!(write(&state, Some("blank"), "N", "x"), (FORBIDDEN, "globalmemory.write: cannot mutate the blank Bundle singleton".to_string()));
     assert_eq!(
         write(&state, Some("preset-1"), "N", "x"),
         (
-            INTERNAL,
+            NOT_FOUND,
             "globalmemory.write: id=preset-1 is not a Global Memory entry — this API cannot adopt an unrelated bundle, \
              only create a new entry (omit id) or edit an existing Global Memory one"
                 .to_string()
@@ -88,7 +89,7 @@ async fn what_a_write_refuses() {
     );
     assert_eq!(
         answer(global_memory_write_with_reach_impl(&state, "agent-1", "", None, "N", "x", None, Some("everywhere"))),
-        (INTERNAL, "globalmemory: reach must be \"fleet\" or \"machine\", not \"everywhere\"".to_string())
+        (BAD_REQUEST, "globalmemory: reach must be \"fleet\" or \"machine\", not \"everywhere\"".to_string())
     );
 }
 
@@ -99,11 +100,11 @@ async fn what_a_read_refuses() {
     assert_eq!(answer(global_memory_read_impl(&state, "missing")), (NOT_FOUND, "globalmemory.read: not found id=missing".to_string()));
     assert_eq!(
         answer(global_memory_read_impl(&state, "sys-1")),
-        (INTERNAL, "globalmemory.read: cannot read a system Global Memory entry through this API".to_string())
+        (FORBIDDEN, "globalmemory.read: cannot read a system Global Memory entry through this API".to_string())
     );
     assert_eq!(
         answer(global_memory_read_impl(&state, "preset-1")),
-        (INTERNAL, "globalmemory.read: preset-1 is not a Global Memory entry".to_string())
+        (NOT_FOUND, "globalmemory.read: preset-1 is not a Global Memory entry".to_string())
     );
 }
 
@@ -112,17 +113,17 @@ async fn what_a_change_of_reach_refuses() {
     let state = state_with_entries();
     let reach = |id: &str, reach: &str| answer(global_memory_reach_impl(&state, "agent-1", id, reach));
 
-    assert_eq!(reach("missing", "sideways"), (INTERNAL, "globalmemory: reach must be \"fleet\" or \"machine\", not \"sideways\"".to_string()));
+    assert_eq!(reach("missing", "sideways"), (BAD_REQUEST, "globalmemory: reach must be \"fleet\" or \"machine\", not \"sideways\"".to_string()));
     assert_eq!(reach("missing", "fleet"), (NOT_FOUND, "globalmemory.reach: not found id=missing".to_string()));
     assert_eq!(
         reach("sys-1", "fleet"),
         (
-            INTERNAL,
+            FORBIDDEN,
             "globalmemory.reach: a system Global Memory entry stays on this machine and cannot be changed through this API".to_string()
         )
     );
-    assert_eq!(reach("blank", "fleet"), (INTERNAL, "globalmemory.reach: cannot mutate the blank Bundle singleton".to_string()));
-    assert_eq!(reach("preset-1", "fleet"), (INTERNAL, "globalmemory.reach: id=preset-1 is not a Global Memory entry".to_string()));
+    assert_eq!(reach("blank", "fleet"), (FORBIDDEN, "globalmemory.reach: cannot mutate the blank Bundle singleton".to_string()));
+    assert_eq!(reach("preset-1", "fleet"), (NOT_FOUND, "globalmemory.reach: id=preset-1 is not a Global Memory entry".to_string()));
 }
 
 #[tokio::test]
@@ -131,9 +132,9 @@ async fn what_a_removal_refuses() {
     let remove = |id: &str| answer(global_memory_remove_impl(&state, "agent-1", "", id));
 
     assert_eq!(remove("missing"), (NOT_FOUND, "globalmemory.remove: not found id=missing".to_string()));
-    assert_eq!(remove("sys-1"), (INTERNAL, "globalmemory.remove: cannot remove a system Global Memory entry through this API".to_string()));
-    assert_eq!(remove("blank"), (INTERNAL, "globalmemory.remove: cannot mutate the blank Bundle singleton".to_string()));
-    assert_eq!(remove("preset-1"), (INTERNAL, "globalmemory.remove: id=preset-1 is not a Global Memory entry".to_string()));
+    assert_eq!(remove("sys-1"), (FORBIDDEN, "globalmemory.remove: cannot remove a system Global Memory entry through this API".to_string()));
+    assert_eq!(remove("blank"), (FORBIDDEN, "globalmemory.remove: cannot mutate the blank Bundle singleton".to_string()));
+    assert_eq!(remove("preset-1"), (NOT_FOUND, "globalmemory.remove: id=preset-1 is not a Global Memory entry".to_string()));
 }
 
 /// History, diff and revert find their entry the same way and refuse the same four things.
@@ -144,15 +145,15 @@ async fn what_history_diff_and_revert_refuse_of_an_entry() {
     assert_eq!(answer(global_memory_history_impl(&state, "missing")), (NOT_FOUND, "globalmemory.history: not found id=missing".to_string()));
     assert_eq!(
         answer(global_memory_history_impl(&state, "sys-1")),
-        (INTERNAL, "globalmemory.history: cannot history a system Global Memory entry through this API".to_string())
+        (FORBIDDEN, "globalmemory.history: cannot history a system Global Memory entry through this API".to_string())
     );
     assert_eq!(
         answer(global_memory_diff_impl(&state, "blank", "v1", "v2")),
-        (INTERNAL, "globalmemory.diff: cannot diff the blank Bundle singleton".to_string())
+        (FORBIDDEN, "globalmemory.diff: cannot diff the blank Bundle singleton".to_string())
     );
     assert_eq!(
         answer(global_memory_revert_impl(&state, "agent-1", "", "preset-1", "v1")),
-        (INTERNAL, "globalmemory.revert: id=preset-1 is not a Global Memory entry".to_string())
+        (NOT_FOUND, "globalmemory.revert: id=preset-1 is not a Global Memory entry".to_string())
     );
 }
 
@@ -172,7 +173,7 @@ async fn what_diff_and_revert_refuse_of_a_version() {
     );
     assert_eq!(
         answer(global_memory_diff_impl(&state, &a, &a_version, &b_version)),
-        (INTERNAL, format!("globalmemory.diff: one or both versions do not belong to {a}"))
+        (BAD_REQUEST, format!("globalmemory.diff: one or both versions do not belong to {a}"))
     );
     assert_eq!(
         answer(global_memory_revert_impl(&state, "agent-1", "", &a, "no-such-version")),
@@ -180,7 +181,7 @@ async fn what_diff_and_revert_refuse_of_a_version() {
     );
     assert_eq!(
         answer(global_memory_revert_impl(&state, "agent-1", "", &a, &b_version)),
-        (INTERNAL, format!("globalmemory.revert: version {b_version} does not belong to {a}"))
+        (BAD_REQUEST, format!("globalmemory.revert: version {b_version} does not belong to {a}"))
     );
 }
 
@@ -197,13 +198,13 @@ async fn an_error_passed_on_from_below_keeps_the_status_its_words_give() {
 }
 
 /// The status is the error's kind, whatever a value in its words says. (Read from the words, a
-/// reach of `"invalid"` turned this 500 into a 400.)
+/// reach of `"not found"` would be a missing thing.)
 #[tokio::test]
 async fn the_status_does_not_follow_a_word_the_caller_typed() {
     let state = state_with_entries();
 
     assert_eq!(
-        answer(global_memory_reach_impl(&state, "agent-1", "missing", "invalid")),
-        (INTERNAL, "globalmemory: reach must be \"fleet\" or \"machine\", not \"invalid\"".to_string())
+        answer(global_memory_reach_impl(&state, "agent-1", "missing", "not found")),
+        (BAD_REQUEST, "globalmemory: reach must be \"fleet\" or \"machine\", not \"not found\"".to_string())
     );
 }
