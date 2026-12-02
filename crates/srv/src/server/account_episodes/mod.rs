@@ -42,6 +42,7 @@ mod machine;
 mod moves;
 mod resume;
 mod switch;
+mod switch_error;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -146,6 +147,7 @@ pub struct IdentityAccountSignedInResult {
 use failover::IdentityAccountSetFailoverReq;
 use moves::IdentityAccountMoveAgentsReq;
 pub(crate) use accounts::IdentityAccountsResult;
+pub(crate) use switch_error::{SwitchError, SwitchRefusal};
 pub(crate) use switch::{is_all_limited, AccountSwitchAllResult, AccountSwitchWhen, AgentAccountSwitchReq, AgentAccountSwitchResult};
 
 struct Runtime {
@@ -191,8 +193,8 @@ pub fn install(state: AppState) {
 
 /// `agent.account.switch` for a caller that is not on the RPC engine (the `Identity` tool's HTTP
 /// route). `caller` is the agent's slug. Runs off the async workers.
-pub(crate) async fn switch_account(state: AppState, caller: String, req: AgentAccountSwitchReq) -> Result<AgentAccountSwitchResult, String> {
-    tokio::task::spawn_blocking(move || switch::switch(&state, &caller, &req)).await.map_err(|e| e.to_string())?
+pub(crate) async fn switch_account(state: AppState, caller: String, req: AgentAccountSwitchReq) -> Result<AgentAccountSwitchResult, SwitchError> {
+    tokio::task::spawn_blocking(move || switch::switch(&state, &caller, &req)).await.map_err(|e| SwitchError::new(SwitchRefusal::Failed, e.to_string()))?
 }
 
 /// `Identity` `switch` with the agent `all limited`. `caller` is the agent's slug. Runs off the async workers.
@@ -737,7 +739,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             if caller.is_empty() {
                 ctx.operator_only("changing an agent's account is for the AgentMux window or an agent")?;
             }
-            tokio::task::spawn_blocking(move || switch::switch(&s, &caller, &req)).await.map_err(|e| e.to_string())?
+            tokio::task::spawn_blocking(move || switch::switch(&s, &caller, &req)).await.map_err(|e| e.to_string())?.map_err(String::from)
         }
     });
 }
