@@ -1,0 +1,102 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The firewall verdict where pairing is turned on, and its one button (docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md
+// 4.2, 4.3): a fixable verdict offers the setup, asks nothing by itself, and says how it ended.
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const rpc = vi.hoisted(() => ({ LanFirewallSetupCommand: vi.fn() }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/global", async () => {
+    const { createSignal } = await import("solid-js");
+    const [lanFirewallAtom, setLanFirewallAtom] = createSignal<{ status: string } | null>(null);
+    return { lanFirewallAtom, setLanFirewallAtom };
+});
+
+import { setLanFirewallAtom } from "@/app/store/global";
+import { LanFirewallNotice } from "./LanFirewallNotice";
+
+const verdict = (status: string) => (setLanFirewallAtom as unknown as (v: { status: string } | null) => void)({ status });
+
+describe("LanFirewallNotice", () => {
+    beforeEach(() => {
+        rpc.LanFirewallSetupCommand.mockReset();
+        (setLanFirewallAtom as unknown as (v: null) => void)(null);
+    });
+    afterEach(cleanup);
+
+    it("shows nothing when Windows lets other computers in, or when there is no verdict", () => {
+        const { container } = render(() => <LanFirewallNotice />);
+        expect(container.textContent).toBe("");
+        for (const status of ["ok", "unknown", "off"]) {
+            verdict(status);
+            expect(container.textContent).toBe("");
+        }
+    });
+
+    it("offers the setup for a missing rule and a Block rule, and says it will ask Windows first", () => {
+        render(() => <LanFirewallNotice />);
+        for (const status of ["needs-setup", "blocked"]) {
+            verdict(status);
+            expect(screen.getByTestId("lan-firewall-notice").textContent).toMatch(/Windows Firewall/);
+            expect(screen.getByTestId("lan-firewall-setup")).toBeTruthy();
+            expect(screen.getByText(/will ask Windows for permission/)).toBeTruthy();
+        }
+        expect(rpc.LanFirewallSetupCommand).not.toHaveBeenCalled();
+    });
+
+    it("a Public network and an administrator's policy are told, with no button: the setup cannot change them", () => {
+        render(() => <LanFirewallNotice />);
+        for (const status of ["public-network", "managed"]) {
+            verdict(status);
+            expect(screen.getByTestId("lan-firewall-notice")).toBeTruthy();
+            expect(screen.queryByTestId("lan-firewall-setup")).toBeNull();
+        }
+    });
+
+    it("the click asks once, and what the helper answered is shown", async () => {
+        let finish: (v: { outcome: string; message: string }) => void = () => {};
+        rpc.LanFirewallSetupCommand.mockReturnValue(new Promise((r) => (finish = r)));
+        render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        expect(rpc.LanFirewallSetupCommand).toHaveBeenCalledTimes(1);
+        expect(rpc.LanFirewallSetupCommand).toHaveBeenCalledWith({}, {});
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        expect(rpc.LanFirewallSetupCommand, "a second click while Windows' prompt is open asks nothing more").toHaveBeenCalledTimes(1);
+        finish({ outcome: "cancelled", message: "Windows asked for permission and it was not given, so nothing was changed." });
+        await waitFor(() => expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/not given/));
+        expect(screen.queryByText(/will ask Windows for permission/)).toBeNull();
+        expect(rpc.LanFirewallSetupCommand, "a cancel is not asked again by itself").toHaveBeenCalledTimes(1);
+    });
+
+    it("the call waits longer than the helper does, so Windows' prompt is never cut off by the default five seconds", async () => {
+        const manifest = (await import("@/app/store/rpc-api/generated-manifest.json")).default as {
+            stubs: { command: string; opts?: string }[];
+        };
+        const entry = manifest.stubs.find((c) => c.command === "lan:firewall:setup");
+        expect(entry?.opts).toMatch(/timeout: (\d+)/);
+        expect(Number(/timeout: (\d+)/.exec(entry!.opts!)![1])).toBeGreaterThan(300_000);
+    });
+
+    it("a call that could not be made says so", async () => {
+        rpc.LanFirewallSetupCommand.mockRejectedValue(new Error("not allowed here"));
+        render(() => <LanFirewallNotice />);
+        verdict("blocked");
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        await waitFor(() => expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/could not be started: not allowed here/));
+    });
+
+    it("when the verdict turns ok the notice goes", async () => {
+        rpc.LanFirewallSetupCommand.mockResolvedValue({ outcome: "done", message: "Windows now lets other computers on your private networks reach AgentMux." });
+        const { container } = render(() => <LanFirewallNotice />);
+        verdict("needs-setup");
+        fireEvent.click(screen.getByTestId("lan-firewall-setup"));
+        await waitFor(() => expect(screen.getByTestId("lan-firewall-answer").textContent).toMatch(/now lets other computers/));
+        verdict("ok");
+        expect(container.textContent).toBe("");
+    });
+});

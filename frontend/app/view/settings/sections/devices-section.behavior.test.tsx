@@ -42,7 +42,7 @@ vi.mock("@/app/store/domain-store", () => ({
         };
     },
 }));
-vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings() }));
+vi.mock("@/app/store/global", () => ({ settingsAtom: () => settings(), lanFirewallAtom: () => null }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ViewerDevicesCommand: () => (

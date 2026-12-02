@@ -7,6 +7,7 @@
 
 pub mod discovery;
 pub mod firewall;
+pub mod firewall_setup;
 #[cfg(windows)]
 pub mod firewall_windows;
 pub mod listeners;

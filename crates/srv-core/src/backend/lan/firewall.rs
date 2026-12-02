@@ -702,6 +702,14 @@ pub struct LanFirewallAdapter {
 /// show promptly.
 const WATCH_TICK: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Woken when the person has just run the setup, so the verdict follows at once and not at the next tick.
+static READ_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Ask the watcher to read the firewall again now.
+pub fn read_again_now() {
+    READ_NOW.notify_one();
+}
+
 /// Watch the OS firewall while LAN discovery is wanted and tell the windows what
 /// it found, via `laninstances:firewall`. Only Windows can read its firewall
 /// today (macOS and Linux are later PRs): elsewhere this does nothing, so the
@@ -723,7 +731,10 @@ pub fn spawn_watcher(
         let mut tick = tokio::time::interval(WATCH_TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            tick.tick().await;
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = READ_NOW.notified() => {}
+            }
             if !lan.is_wanted() {
                 // LAN went off: clear whatever the indicator was showing.
                 if last.as_deref().is_some_and(|s| s != "off") {

@@ -1188,6 +1188,11 @@
             "method": "DreamNowCommand"
         },
         {
+            "command": "lan:firewall:setup",
+            "method": "LanFirewallSetupCommand",
+            "opts": "{ timeout: 330000, ...opts }"
+        },
+        {
             "command": "agent:memory:dream_apply",
             "method": "DreamApplyCommand"
         },

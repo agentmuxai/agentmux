@@ -23,6 +23,21 @@ pub const REMOTE_LOCAL_SUBNET: &str = "LocalSubnet";
 pub const PROTO_TCP: i32 = 6;
 pub const PROTO_UDP: i32 = 17;
 
+/// The flag that starts the helper (`agentmux.exe --configure-lan-firewall`): the launcher answers it, and the server runs
+/// it when the person asks for the setup.
+pub const CONFIGURE_FLAG: &str = "--configure-lan-firewall";
+/// The helper's exit codes, which is how it says how it went. The rules are as asked, or were already.
+pub const EXIT_OK: i32 = 0;
+/// The administrator answered no to Windows' prompt (`ERROR_CANCELLED`).
+pub const EXIT_CANCELLED: i32 = 1223;
+/// A policy decides the firewall's rules: local rules are ignored, so nothing the helper does can help.
+pub const EXIT_MANAGED: i32 = 2;
+/// Anything else; the reason is on stderr.
+pub const EXIT_FAILED: i32 = 3;
+/// The rules are as asked, but some of the firewall's rules could not be read, so it cannot be said that none of them
+/// blocks AgentMux (or, when removing, is one of ours). Not a success: the count is on stderr.
+pub const EXIT_UNVERIFIED: i32 = 4;
+
 /// One rule to create.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
