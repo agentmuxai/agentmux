@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot, createSignal } from "solid-js";
 
 const liftRevealGateForShells = vi.fn((_tabId: string) => true);
-vi.mock("@/app/store/tab-reveal", () => ({ liftRevealGateForShells: (id: string) => liftRevealGateForShells(id) }));
+const shells = new Map<string, number>();
+vi.mock("@/app/store/tab-reveal", () => ({
+    liftRevealGateForShells: (id: string) => liftRevealGateForShells(id),
+    noteShellsHandedToFrame: (id: string, at: number) => shells.set(id, at),
+    forgetShellsHandedToFrame: (id: string) => shells.delete(id),
+}));
 
-import { __setTurnDepsForTests, forgetTabTurns, shellsHandedToFrameAt, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
+import { __setTurnDepsForTests, forgetTabTurns, TURN_CAP_MS, useBodyTurn } from "./mount-turns";
+const shellsHandedToFrameAt = (id: string) => shells.get(id) ?? null;
 
 let frames: Array<() => void> = [];
 let caps: Array<{ cb: () => void; ms: number; cancelled: boolean }> = [];
@@ -27,6 +33,7 @@ beforeEach(() => {
     clock = 0;
     lines = [];
     liftRevealGateForShells.mockClear();
+    shells.clear();
     __setTurnDepsForTests({
         frame: (cb) => void frames.push(cb),
         now: () => clock,

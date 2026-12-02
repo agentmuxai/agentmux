@@ -16,7 +16,7 @@
  * new tab) and any pane added to a tab already shown mount as before.
  */
 import { createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
-import { liftRevealGateForShells } from "@/app/store/tab-reveal";
+import { forgetShellsHandedToFrame, liftRevealGateForShells, noteShellsHandedToFrame } from "@/app/store/tab-reveal";
 
 /** The longest the bodies of one tab wait for their turns: past it every body opens at once. */
 export const TURN_CAP_MS = 3000;
@@ -33,7 +33,6 @@ interface TabTurns {
 }
 
 const tabs = new Map<string, TabTurns>();
-const shellsAt = new Map<string, number>();
 
 /** Timing primitives, injectable for the tests. */
 export interface TurnDeps {
@@ -61,18 +60,12 @@ let deps: TurnDeps = realDeps;
 export function __setTurnDepsForTests(next: Partial<TurnDeps> | null): void {
     deps = next ? { ...realDeps, ...next } : realDeps;
     tabs.clear();
-    shellsAt.clear();
-}
-
-/** When (`performance.now()`) the shells of `tabId` were handed to the frame, or null: it had no turns to give. */
-export function shellsHandedToFrameAt(tabId: string): number | null {
-    return shellsAt.get(tabId) ?? null;
 }
 
 /** The tab is gone: forget what it was given. */
 export function forgetTabTurns(tabId: string): void {
     tabs.delete(tabId);
-    shellsAt.delete(tabId);
+    forgetShellsHandedToFrame(tabId);
 }
 
 function tabOf(tabId: string): TabTurns {
@@ -106,7 +99,7 @@ function begin(tabId: string, t: TabTurns): void {
     // The frame after the display flip renders the shells (bodies skip rendering): the gate lifts in it, and the first
     // body waits for the frame after, so the shells are on screen before any body costs a frame.
     deps.frame(() => {
-        shellsAt.set(tabId, deps.now());
+        noteShellsHandedToFrame(tabId, deps.now());
         liftRevealGateForShells(tabId);
         const queue = waiting.sort((a, b) => Number(b.focused()) - Number(a.focused()));
         const next = () => {

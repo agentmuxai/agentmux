@@ -301,6 +301,23 @@ export function scheduleRevealLift(): void {
     setTabSwitching(true);
 }
 
+const shellsAt = new Map<string, number>();
+
+/** The tab's pane shells were handed to the frame at `at` (`performance.now()`): block/mount-turns.ts gave it turns. */
+export function noteShellsHandedToFrame(tabId: string, at: number): void {
+    shellsAt.set(tabId, at);
+}
+
+/** When the tab's pane shells were handed to the frame, or null: it had no turns to give. */
+export function shellsHandedToFrameAt(tabId: string): number | null {
+    return shellsAt.get(tabId) ?? null;
+}
+
+/** The tab is gone: forget when its shells were handed to the frame. */
+export function forgetShellsHandedToFrame(tabId: string): void {
+    shellsAt.delete(tabId);
+}
+
 /**
  * Lift the whole-tab gate now, because the tab's pane shells (headers, frames and each pane's loading cover) are what
  * shows first and its bodies mount after (block/mount-turns.ts): there is no half-mounted state left to hide, and
