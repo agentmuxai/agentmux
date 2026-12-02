@@ -284,6 +284,8 @@ pub fn spawn_state_services(state: &AppState) {
     crate::server::browser_host_sync::spawn(state.clone());
     // Every agent's runtime state is looked at and each change published (`agentruntime:changed:<id>`).
     crate::server::agent_runtime::spawn(state.clone());
+    // srv's own memory and what holds it, logged every five minutes (`backend::mem_census`).
+    crate::server::muxspect_memory::spawn_reporter(state.clone());
     spawn_spend_services(state);
     // A running agent's startup file follows Global Memory (SPEC_MEMORY_DELIVERY_INDEX_NOT_FULL_TEXT_2026_11_17.md §3.1).
     crate::server::startup_refresh::start(state.clone());

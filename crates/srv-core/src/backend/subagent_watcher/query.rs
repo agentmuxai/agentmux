@@ -10,6 +10,21 @@ use super::types::*;
 use super::SubagentWatcher;
 
 impl SubagentWatcher {
+    /// The events kept for every subagent of every watched session: how many, for how many
+    /// subagents, and an estimate of their bytes. For the `srv memory` log line (`mem_census`).
+    pub fn events_census(&self) -> crate::backend::mem_census::Held {
+        use crate::backend::mem_census::{subagent_event_bytes, Held};
+        let sessions = self.sessions.lock().unwrap();
+        let mut held = Held { name: "subagent events".to_string(), ..Held::default() };
+        for state in sessions.values().flat_map(|session| session.subagents.values()) {
+            let content: usize = state.events.iter().map(subagent_event_bytes).sum();
+            held.groups += 1;
+            held.count += state.events.len() as u64;
+            held.bytes += (state.events.capacity() * std::mem::size_of::<SubagentEvent>() + content) as u64;
+        }
+        held
+    }
+
     /// List all subagents across all sessions (sync — safe to call from RPC dispatch).
     pub fn list_active(&self) -> Vec<SubAgent> {
         let sessions = self.sessions.lock().unwrap();
