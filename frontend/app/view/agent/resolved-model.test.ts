@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { lastReplyModel, modelFamily, runningModelNote } from "./resolved-model";
+import { lastReplyModel, modelFamily, replyMismatch, runningModelNote, sameModel } from "./resolved-model";
 import type { RuntimeAgreement } from "./process-runtime";
 
 const agrees: RuntimeAgreement = { kind: "agrees" };
@@ -104,5 +104,42 @@ describe("runningModelNote — what the CLI itself reports", () => {
     it("does not compare efforts for a model that takes none", () => {
         const r = runningModelNote({ ...base, selectedModel: "haiku", effortApplies: false, effective: { model: "claude-haiku-4-5-20251001", effort: "medium" } })!;
         expect(r.differs).toBe(false);
+    });
+});
+
+describe("sameModel", () => {
+    it("is an alias or the id itself, ignoring case and the [1m] suffix, and never an empty name", () => {
+        expect(sameModel("sonnet", "claude-sonnet-5-5")).toBe(true);
+        expect(sameModel("claude-opus-5-5[1m]", "Claude-Opus-5-5")).toBe(true);
+        expect(sameModel("sonnet", "claude-fable-5-2")).toBe(false);
+        expect(sameModel("", "sonnet")).toBe(false);
+        expect(sameModel(undefined, null)).toBe(false);
+    });
+});
+
+describe("replyMismatch", () => {
+    it("names the model a reply came from when it is not the selected one", () => {
+        expect(replyMismatch({ selected: "sonnet", lastReply: "claude-fable-5-2", agreement: "agrees" })).toBe("claude-fable-5-2");
+        expect(replyMismatch({ selected: "sonnet", lastReply: "claude-sonnet-5-5", agreement: "agrees" })).toBeNull();
+        expect(replyMismatch({ selected: "sonnet", lastReply: "claude-fable-5-2", agreement: "unknown" })).toBe("claude-fable-5-2");
+    });
+    it("says nothing before a reply, without a selection, or while the process is changing", () => {
+        expect(replyMismatch({ selected: "sonnet", lastReply: null, agreement: "agrees" })).toBeNull();
+        expect(replyMismatch({ selected: "", lastReply: "claude-fable-5-2", agreement: "agrees" })).toBeNull();
+        expect(replyMismatch({ selected: "sonnet", lastReply: "claude-fable-5-2", agreement: "pending" })).toBeNull();
+        expect(replyMismatch({ selected: "sonnet", lastReply: "claude-fable-5-2", agreement: "differs" })).toBeNull();
+    });
+});
+
+describe("runningModelNote: the reply against the CLI's report", () => {
+    const base = { selectedModel: "sonnet", selectedEffort: "high", effortApplies: false, agreement: agrees };
+    it("believes the reply when it came from another model than the CLI reports", () => {
+        const note = runningModelNote({ ...base, effective: { model: "claude-sonnet-5-5" }, lastReply: "claude-fable-5-2" });
+        expect(note?.differs).toBe(true);
+        expect(note?.text).toBe("Last reply used claude-fable-5-2, not sonnet (the CLI reports claude-sonnet-5-5)");
+    });
+    it("keeps the CLI's report when the reply agrees with it, or when there is no reply", () => {
+        expect(runningModelNote({ ...base, effective: { model: "claude-sonnet-5-5" }, lastReply: "claude-sonnet-5-5" })?.text).toBe("Running claude-sonnet-5-5");
+        expect(runningModelNote({ ...base, effective: { model: "claude-sonnet-5-5" }, lastReply: null })?.text).toBe("Running claude-sonnet-5-5");
     });
 });

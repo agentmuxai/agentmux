@@ -81,7 +81,7 @@ export interface AgentRuntimeDropupProps {
     blockId: string;
     blockAtom: () => Block | undefined;
     providerId: string;
-    /** The resolved model id on the last main-agent reply, if there has been one. */
+    /** The resolved model id on the last main-agent reply, if there has been one and the setting has not changed since. */
     lastReplyModel?: string | null;
     /** How much the conversation holds now (the harness's last usage report), for the cost of re-reading it on another model. */
     contextTokens?: number | null;

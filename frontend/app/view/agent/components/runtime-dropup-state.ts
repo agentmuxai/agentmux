@@ -6,7 +6,9 @@
  * the change that follow from it. Nothing here makes an effect; the hook groups that do take this object.
  */
 
-import { createSignal } from "solid-js";
+import { createMemo, createSignal } from "solid-js";
+import { labelFromId } from "../../../agent-model/model-tag";
+import { replyMismatch } from "../resolved-model";
 import { getRuntimeConfig } from "../buildRuntimeArgs";
 import { getProvider, type ProviderModel } from "../providers";
 import type { RuntimeAgreement } from "../process-runtime";
@@ -111,11 +113,18 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
     const routeModel = () => routeModelOf(props.blockAtom()?.meta);
     const routes = createRoutePanel(props);
 
+    // The model that answered, when the last reply came from another than the one the pane is set to run (an agent on a
+    // route runs the route's model, whatever its pane asks for).
+    const replyMismatchId = createMemo((): string | null =>
+        routeModel() ? null : replyMismatch({ selected: shown().model, lastReply: props.lastReplyModel, agreement: sig.shownAgreement().kind })
+    );
     const compactSummary = (): string => {
         const r = shown();
         // Effort is left out when it does nothing for this pane: the label says
         // what the agent runs, and "Haiku · high" would claim an effort it never gets.
-        const parts = [modeLabel(r.permissionMode), routeModel()?.label ?? modelLabel(r.model)];
+        const asked = routeModel()?.label ?? modelLabel(r.model);
+        const answered = replyMismatchId();
+        const parts = [modeLabel(r.permissionMode), answered ? `${labelFromId(answered)} (asked ${asked})` : asked];
         if (effortApplies(props.providerId, runningModel())) parts.push(effortLabel(runningEffort()));
         return parts.join(" · ");
     };
@@ -137,6 +146,7 @@ export function createDropupState(props: AgentRuntimeDropupProps) {
         runningModel,
         runningEffort,
         compactSummary,
+        replyMismatchId,
         /** The trigger button and the floating panel, set by the view. */
         referenceEl: undefined as HTMLButtonElement | undefined,
         floatingEl: undefined as HTMLDivElement | undefined,

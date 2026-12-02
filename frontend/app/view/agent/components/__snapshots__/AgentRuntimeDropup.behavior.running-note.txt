@@ -1,7 +1,7 @@
 -- a reply from another family under a process that was spawned with the selection
-trigger "Default · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
-  title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Default · Sonnet 5.5 · high
+trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
+  title: The last reply came from claude-opus-5-5, not the model selected here.
+  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.5) · high — the last reply came from another model than the one selected
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {}
@@ -22,9 +22,9 @@ trigger "Default · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-dens
   - xhigh {}
   - max {}
 -- the CLI's own report wins over the last reply
-trigger "Default · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
-  title: Mode / Model / Effort — applies on the next turn
-  aria: Runtime settings: Default · Sonnet 5.5 · high
+trigger "Default · Opus 5.5 (asked Sonnet 5.5) · high ⚠" class=[ui-button ui-tone-neutral ui-density-compact agent-runtime-dropup-trigger] expanded=true width=- border=3px solid var(--main-text-color)
+  title: The last reply came from claude-opus-5-5, not the model selected here.
+  aria: Runtime settings: Default · Opus 5.5 (asked Sonnet 5.5) · high — the last reply came from another model than the one selected
   status kind=agrees ["Changes apply on the next turn.",""] restart[hidden=true disabled=true tab=-1]
   [mode]
   - Bypass (no prompts) {}
@@ -37,7 +37,7 @@ trigger "Default · Sonnet 5.5 · high" class=[ui-button ui-tone-neutral ui-dens
   - Sonnet 5.5 / Balanced speed and quality {current}
   - Haiku 5.5 / Fastest {}
   - Fable 5.2 / Long-horizon work {}
-  note: ⚠ Running claude-haiku-4-5 · effort low (not sonnet, not effort high)
+  note: ⚠ Last reply used claude-opus-5-5, not sonnet (the CLI reports claude-haiku-4-5) · effort low (not effort high)
   [effort]
   - low {}
   - medium {}
