@@ -74,3 +74,38 @@ fn only_an_account_problem_is_one() {
     assert_eq!(account_unusable("the CLI ran past 180 seconds"), None);
     assert_eq!(account_unusable("the answer is not JSON"), None);
 }
+
+/// A program of its own on each platform, not through a shell: a shell is a parent whose child would outlive a kill of
+/// it on Windows, where a process group is not signalled.
+fn child(unix: (&str, &[&str]), windows: (&str, &[&str])) -> tokio::process::Command {
+    let (program, args) = if cfg!(windows) { windows } else { unix };
+    let mut c = tokio::process::Command::new(program);
+    c.args(args);
+    c
+}
+
+fn sleeps() -> tokio::process::Command {
+    child(("sleep", &["30"]), ("ping", &["-n", "30", "127.0.0.1"]))
+}
+
+#[tokio::test]
+async fn a_child_is_given_its_prompt_and_its_output_is_read() {
+    let echo = child(("cat", &[]), ("findstr", &["^"]));
+    let (status, out, _) = run_child(echo, b"{\"hello\":1}
+", Duration::from_secs(20)).await.unwrap();
+    assert!(status.success());
+    assert!(String::from_utf8_lossy(&out).contains("hello"));
+}
+
+/// The bound is on the whole call: a child that never reads a prompt larger than the pipe, and one that never ends,
+/// both come back at the limit instead of leaving the pass `running`.
+#[tokio::test]
+async fn a_child_that_never_reads_its_prompt_or_never_ends_is_stopped_at_the_limit() {
+    let big = vec![b'x'; 4 * 1024 * 1024];
+    let started = std::time::Instant::now();
+    let e = run_child(sleeps(), &big, Duration::from_millis(700)).await.unwrap_err();
+    assert!(e.reason.contains("ran past") && !e.skip, "{e:?}");
+    let e = run_child(sleeps(), b"x", Duration::from_millis(700)).await.unwrap_err();
+    assert!(e.reason.contains("ran past"), "{e:?}");
+    assert!(started.elapsed() < Duration::from_secs(15), "both were stopped at the limit: {:?}", started.elapsed());
+}

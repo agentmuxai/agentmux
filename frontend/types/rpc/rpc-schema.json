@@ -950,6 +950,25 @@
     }
   },
   {
+    "command": "agent:memory:dream_now",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamNowData",
+    "requestName": "CommandDreamNowData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamNowData"
+      ],
+      "name": "CommandDreamNowData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamNowResult",
+    "responseName": "DreamNowResult",
+    "responseTs": {
+      "imports": [
+        "DreamNowResult"
+      ],
+      "name": "DreamNowResult"
+    }
+  },
+  {
     "command": "agent:memory:dream_reject",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamRejectData",
     "requestName": "CommandDreamRejectData",

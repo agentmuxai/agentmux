@@ -35,9 +35,6 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         protected,
         caps: Caps::default(),
         max_file_bytes: 10_000,
-        spend_cap_micro_usd: 250_000,
-        in_price_per_m: 1_000_000,
-        out_price_per_m: 5_000_000,
     }
 }
 
@@ -140,28 +137,6 @@ async fn a_dream_that_is_no_longer_queued_runs_nothing() {
     .unwrap();
     assert_eq!(second, End::NotQueued);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-}
-
-#[tokio::test]
-async fn a_pass_over_the_spend_cap_is_held_before_any_call() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = store(&dir);
-    queue(&s, "d1");
-    let fs = files();
-    let mut p = pass("d1", &fs, &[], &[]);
-    p.spend_cap_micro_usd = 100;
-    let calls = AtomicUsize::new(0);
-    let end = run(&s, &p, NOW, |_| {
-        calls.fetch_add(1, Ordering::SeqCst);
-        async { Ok(answer(json!([]))) }
-    })
-    .await
-    .unwrap();
-    assert!(matches!(&end, End::Held(w) if w.contains("spend cap")), "{end:?}");
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let d = s.dream_get("d1").unwrap().unwrap();
-    assert_eq!(d.state, state::HELD);
-    assert!(d.hold_reason.contains("spend cap"));
 }
 
 #[tokio::test]
