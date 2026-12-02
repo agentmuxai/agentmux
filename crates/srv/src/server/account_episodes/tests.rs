@@ -1312,3 +1312,6 @@ async fn an_idle_agent_and_a_failover_are_never_asked() {
 
 #[path = "key_account_tests.rs"]
 mod key_account_tests;
+
+#[path = "switch_error_tests.rs"]
+mod switch_error_tests;
