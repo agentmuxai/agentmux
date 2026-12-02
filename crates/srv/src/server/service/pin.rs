@@ -64,14 +64,15 @@ pub(crate) fn pin_holding(s: &crate::state::State, workspace_id: &str, block_id:
 
 /// A pane that is about to float is never pinned (spec 6 h): when `block_id` is in its workspace's pin shelf, unpin it
 /// into the tab that is showing, whole, and answer that tab: the float is torn off from there, as of any docked pane.
-/// Any other block answers `source_tab_id`, the tab it was asked to float from.
-pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, block_id: &str, source_tab_id: String) -> Result<String, String> {
+/// Any other block answers `source_tab_id`, the tab it was asked to float from. The flag says the pane was unpinned: the tab
+/// it came into is not one the person closed, so the float must not close it when it empties.
+pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, block_id: &str, source_tab_id: String) -> Result<(String, bool), String> {
     let showing = {
         let s = state.srv_state.lock().await;
-        let Some(ws) = s.workspaces.get(workspace_id) else { return Ok(source_tab_id) };
+        let Some(ws) = s.workspaces.get(workspace_id) else { return Ok((source_tab_id, false)) };
         let on_shelf = ws.pin_shelf_tab_id.as_deref().is_some_and(|shelf| s.blocks.get(block_id).is_some_and(|b| b.tab_id == shelf));
         if !on_shelf || pin_holding(&s, workspace_id, block_id).is_none() {
-            return Ok(source_tab_id);
+            return Ok((source_tab_id, false));
         }
         ws.active_tab_id.clone().unwrap_or_default()
     };
@@ -79,7 +80,7 @@ pub(crate) async fn unpin_before_float(state: &AppState, workspace_id: &str, blo
         return Err("Open a tab before floating a pinned pane.".into());
     }
     unpin_block(state, workspace_id, block_id, &showing).await?;
-    Ok(showing)
+    Ok((showing, true))
 }
 
 /// The rest of a stack, in order, as tabs of the pane `stack[0]` that is already in `tab_id`'s layout; `active` shows.
@@ -477,12 +478,12 @@ mod tests {
     async fn a_pinned_pane_is_unpinned_into_the_showing_tab_before_it_floats() {
         let state = test_state();
         let (ws, tabs, blocks) = seeded(&state).await;
-        assert_eq!(unpin_before_float(&state, &ws, &blocks[1], tabs[1].clone()).await.unwrap(), tabs[1], "a docked pane is not touched");
+        assert_eq!(unpin_before_float(&state, &ws, &blocks[1], tabs[1].clone()).await.unwrap(), (tabs[1].clone(), false), "a docked pane is not touched");
 
         pin_block(&state, &ws, &blocks[0], &tabs[0], PinEdge::Left, 0.3).await.unwrap();
         let showing = state.srv_state.lock().await.workspaces[&ws].active_tab_id.clone().expect("a tab is showing");
         let came_to = unpin_before_float(&state, &ws, &blocks[0], "the shelf".into()).await.unwrap();
-        assert_eq!(came_to, showing);
+        assert_eq!(came_to, (showing.clone(), true), "it came into the showing tab, unpinned only to float");
         assert!(leaf_blocks(&state, &showing).await.contains(&blocks[0]), "it is a pane of the showing tab");
         let s = state.srv_state.lock().await;
         assert!(s.workspaces[&ws].pins.is_empty(), "the pin is gone");
