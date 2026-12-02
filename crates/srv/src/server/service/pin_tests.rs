@@ -98,6 +98,34 @@ async fn pinning_and_unpinning_in_its_own_tab_change_nothing() {
     assert_eq!(everything(&state, &tabs).await, before);
 }
 
+/// A move that fails after the first block has moved leaves nothing changed: no block, tab or layout.
+#[tokio::test]
+async fn a_pane_move_that_fails_halfway_puts_everything_back() {
+    let state = test_state();
+    let (_ws, tabs, blocks) = seeded(&state).await;
+    let before = everything(&state, &tabs).await;
+    // `a` moves, then the second member (a block that exists nowhere) cannot.
+    let stack = vec![blocks[0].clone(), "no-such-block".to_string()];
+    let failed = move_pane(&state, (&tabs[0], &tabs[3]), (&stack, &blocks[0]), None).await;
+    assert!(failed.is_err(), "the second block cannot move");
+    assert_eq!(everything(&state, &tabs).await, before, "the first is back where it was, in the list and in the layout");
+    assert_eq!(state.mstore.get::<Block>(&blocks[0]).unwrap().unwrap().parentoref, format!("tab:{}", tabs[0]), "and in the store");
+}
+
+/// The same when it is a later step that fails, after the blocks are out of one layout: both layouts come back.
+#[tokio::test]
+async fn a_pane_move_that_fails_after_the_layouts_changed_puts_them_back() {
+    let state = test_state();
+    let (_ws, tabs, blocks) = seeded(&state).await;
+    let before = everything(&state, &tabs).await;
+    // The edge step is the last: a thickness that is no number is refused after the pane has left one layout and
+    // been placed in the other.
+    let stack = vec![blocks[0].clone()];
+    let failed = move_pane(&state, (&tabs[0], &tabs[3]), (&stack, &blocks[0]), Some((agentmux_common::LayoutEdge::Left, f64::NAN))).await;
+    assert!(failed.is_err(), "an edge band with no thickness is refused");
+    assert_eq!(everything(&state, &tabs).await, before, "both layouts and every block are as they were");
+}
+
 /// The example: pin on Tab 1, unpin on Tab 4. The pane is in Tab 4's tree and in no other tab, and Tab 1 keeps its
 /// other pane.
 #[tokio::test]

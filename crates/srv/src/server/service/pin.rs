@@ -119,11 +119,47 @@ async fn stack_into_tab(state: &AppState, tab_id: &str, stack: &[String], active
     Ok(())
 }
 
+/// What a failed `move_pane` puts back: where each block sat in its tab's list, and each tab's layout row.
+struct Undo {
+    /// The blocks moved so far, with the place each had in the source tab's block list.
+    moved: Vec<(String, u32)>,
+    layouts: Vec<(String, LayoutState)>,
+}
+
+/// A tab's layout row as it is now (none when the tab has none).
+fn layout_row(state: &AppState, tab_id: &str) -> Option<(String, LayoutState)> {
+    let tab = state.mstore.get::<Tab>(tab_id).ok().flatten()?;
+    let row = state.mstore.get::<LayoutState>(&tab.layoutstate).ok().flatten()?;
+    Some((tab_id.to_string(), row))
+}
+
 /// Move the pane `stack` (its tabs, in order; `active` shows) from tab `src` into tab `dst`, as a band on `band`'s
-/// edge at its thickness: the blocks first, then out of the one layout and into the other.
+/// edge at its thickness: the blocks first, then out of the one layout and into the other. All or nothing: a step
+/// that fails puts back the blocks already moved, at their places in the source tab, and both tabs' layouts.
 async fn move_pane(state: &AppState, (src, dst): (&str, &str), (stack, active): (&[String], &str), band: Option<(agentmux_common::LayoutEdge, f64)>) -> Result<(), String> {
-    for member in stack {
+    let places: Vec<u32> = {
+        let s = state.srv_state.lock().await;
+        let listed = s.tabs.get(src).map(|t| t.block_ids.clone()).unwrap_or_default();
+        stack.iter().map(|m| listed.iter().position(|b| b == m).unwrap_or(listed.len()) as u32).collect()
+    };
+    let mut undo = Undo { moved: Vec::new(), layouts: [src, dst].iter().filter_map(|t| layout_row(state, t)).collect() };
+    let result = move_pane_steps(state, (src, dst), (stack, active), band, (&places, &mut undo.moved)).await;
+    if result.is_err() {
+        put_pane_back(state, (src, dst), stack.len(), undo).await;
+    }
+    result
+}
+
+async fn move_pane_steps(
+    state: &AppState,
+    (src, dst): (&str, &str),
+    (stack, active): (&[String], &str),
+    band: Option<(agentmux_common::LayoutEdge, f64)>,
+    (places, moved): (&[u32], &mut Vec<(String, u32)>),
+) -> Result<(), String> {
+    for (member, place) in stack.iter().zip(places) {
         run_command(state, Command::MoveBlock { block_id: member.clone(), src_tab_id: src.into(), dst_tab_id: dst.into(), dst_index: u32::MAX }).await?;
+        moved.push((member.clone(), *place));
     }
     for member in stack {
         queue_source_layout_delete(state, src, member).await?;
@@ -135,6 +171,31 @@ async fn move_pane(state: &AppState, (src, dst): (&str, &str), (stack, active): 
         super::layout_intents::move_block_to_edge(state, dst, &stack[0], (edge, Some(size))).await?;
     }
     Ok(())
+}
+
+/// Undo a `move_pane` that failed: each moved block goes back to its place in `src` (the earliest place first, so each
+/// lands where it was), then, when all had moved and the layouts were touched, both layouts are set back as they were.
+/// Best effort: the caller is already returning the error that started it.
+async fn put_pane_back(state: &AppState, (src, dst): (&str, &str), members: usize, undo: Undo) {
+    let mut moved = undo.moved;
+    let all_moved = moved.len() == members;
+    moved.sort_by_key(|(_, place)| *place);
+    for (block_id, place) in moved {
+        let back = Command::MoveBlock { block_id, src_tab_id: dst.into(), dst_tab_id: src.into(), dst_index: place };
+        super::reducer_helpers::compensate_via_reducer(state, back, &state.mstore).await;
+    }
+    if !all_moved {
+        return;
+    }
+    for (tab_id, old) in undo.layouts {
+        let slices = agentmux_common::LayoutClientSlices {
+            focused_node_id: old.focusednodeid.clone(),
+            magnified_node_id: old.magnifiednodeid.clone(),
+            pending_backend_actions: old.pendingbackendactions.as_ref().and_then(|v| serde_json::to_value(v).ok()),
+        };
+        let set = Command::LayoutSetTree { tab_id, new_tree: old.rootnode.clone(), correlation_id: String::new(), slices: Some(slices) };
+        super::reducer_helpers::compensate_via_reducer(state, set, &state.mstore).await;
+    }
 }
 
 /// Unpin the pane that holds `block_id`. In its own tab (or with no `dst_tab_id`) only the pin goes. In another tab,
