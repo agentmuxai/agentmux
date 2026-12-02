@@ -24,12 +24,13 @@ impl FracRect {
 /// How near 1 a share must be to count as the whole of an axis: flex sizes are stored to two decimals.
 const SPANS: f64 = 0.999;
 
-/// The rectangle of node `node_id` in `root`'s tab; none when the tree does not hold it.
-pub fn frac_rect_of(root: &LayoutNode, node_id: &str) -> Option<FracRect> {
-    fn walk(node: &LayoutNode, rect: FracRect, node_id: &str) -> Option<FracRect> {
-        if node.id == node_id {
-            return Some(rect);
-        }
+/// The rectangle of every node of `root`'s tab, parents before children (the root is the whole area). A node's share of
+/// its parent's axis is its stored flex size over the sum of its siblings'; the stored tree is the only input, so a
+/// maximized pane and a minimized chip (display modes drawn over a tile) leave every rectangle as it is. The page's twin
+/// is `frontend/layout/lib/rectsOf.ts`; both are checked against `layout-rects-vectors.json`.
+pub fn rects_of(root: &LayoutNode) -> Vec<(String, FracRect)> {
+    fn walk(node: &LayoutNode, rect: FracRect, out: &mut Vec<(String, FracRect)>) {
+        out.push((node.id.clone(), rect));
         let total: f64 = node.children.iter().map(|c| f64::from(c.size.max(0.0))).sum();
         let row = node.flex_direction == FlexDirection::Row;
         let mut before = 0.0;
@@ -40,14 +41,18 @@ pub fn frac_rect_of(root: &LayoutNode, node_id: &str) -> Option<FracRect> {
             } else {
                 FracRect { top: rect.top + before * rect.height, height: share * rect.height, ..rect }
             };
-            if let Some(found) = walk(child, child_rect, node_id) {
-                return Some(found);
-            }
+            walk(child, child_rect, out);
             before += share;
         }
-        None
     }
-    walk(root, FracRect::WHOLE, node_id)
+    let mut out = Vec::new();
+    walk(root, FracRect::WHOLE, &mut out);
+    out
+}
+
+/// The rectangle of node `node_id` in `root`'s tab; none when the tree does not hold it.
+pub fn frac_rect_of(root: &LayoutNode, node_id: &str) -> Option<FracRect> {
+    rects_of(root).into_iter().find(|(id, _)| id == node_id).map(|(_, rect)| rect)
 }
 
 /// The edge of the tab's area a pane at `rect` belongs to, and how thick a band across that edge it makes (a fraction
@@ -143,5 +148,95 @@ mod tests {
         // A middle column: it touches the top and the bottom, and runs the left and right edges' length.
         let column = FracRect { left: 0.5, top: 0.0, width: 0.2, height: 1.0 };
         assert_eq!(edge_band_of(column).0, LayoutEdge::Right);
+    }
+
+    // ── Vectors shared with the frontend (`layoutRectsVectors.test.ts`) ──────────
+
+    const RECTS_VECTORS: &str = "../../frontend/layout/tests/fixtures/layout-rects-vectors.json";
+
+    fn sized(mut node: LayoutNode, size: f32) -> LayoutNode {
+        node.size = size;
+        node
+    }
+
+    fn minimized(mut node: LayoutNode) -> LayoutNode {
+        node.minimized = true;
+        node
+    }
+
+    fn rects_cases() -> Vec<(&'static str, LayoutNode)> {
+        let row = |id: &str, size: f32, kids: Vec<LayoutNode>| branch(id, FlexDirection::Row, size, kids);
+        let col = |id: &str, size: f32, kids: Vec<LayoutNode>| branch(id, FlexDirection::Column, size, kids);
+        vec![
+            ("a lone pane", leaf("a", 10.0)),
+            ("two side by side, even", row("r", 10.0, vec![leaf("a", 10.0), leaf("b", 10.0)])),
+            ("three in a row, uneven", row("r", 10.0, vec![leaf("a", 5.0), leaf("b", 10.0), leaf("c", 20.0)])),
+            ("a column of three", col("r", 10.0, vec![leaf("a", 10.0), leaf("b", 10.0), leaf("c", 10.0)])),
+            ("a, then b over c", three()),
+            (
+                "three levels deep",
+                row("r", 10.0, vec![leaf("a", 10.0), col("s", 10.0, vec![leaf("b", 10.0), row("t", 20.0, vec![leaf("c", 3.0), leaf("d", 7.0)])]), leaf("e", 10.0)]),
+            ),
+            (
+                "a minimized pane keeps its stored tile",
+                row("r", 10.0, vec![leaf("a", 10.0), col("s", 10.0, vec![minimized(leaf("b", 4.0)), leaf("c", 6.0)])]),
+            ),
+            // Sizes exact in f32, so the JSON the page reads is the number srv used.
+            ("sizes that are not whole", row("r", 10.0, vec![leaf("a", 0.75), leaf("b", 2.25), leaf("c", 1.0)])),
+            ("a zero size counts as no share", row("r", 10.0, vec![leaf("a", 0.0), leaf("b", 10.0)])),
+            ("all sizes zero share evenly", row("r", 10.0, vec![leaf("a", 0.0), leaf("b", 0.0), leaf("c", 0.0), leaf("d", 0.0)])),
+        ]
+    }
+
+    fn rects_vectors_json() -> serde_json::Value {
+        let cases: Vec<serde_json::Value> = rects_cases()
+            .into_iter()
+            .map(|(name, tree)| {
+                let rects: Vec<serde_json::Value> = rects_of(&tree)
+                    .into_iter()
+                    .map(|(id, r)| serde_json::json!({"id": id, "left": r.left, "top": r.top, "width": r.width, "height": r.height}))
+                    .collect();
+                serde_json::json!({"name": name, "tree": tree, "rects": rects})
+            })
+            .collect();
+        serde_json::json!({
+            "about": "Generated by crates/srv-core/src/backend/layout/place.rs (srv's rectangles for each tree). Regenerate with UPDATE_LAYOUT_RECTS_VECTORS=1 cargo test -p agentmux-srv-core rects_vectors.",
+            "cases": cases,
+        })
+    }
+
+    #[test]
+    fn rects_vectors_match_the_committed_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(RECTS_VECTORS);
+        let generated = rects_vectors_json();
+        // One case per line: a reviewable diff. Compared as text: serde_json's parser, without its float_roundtrip
+        // feature, can read a printed f64 one step off, so a parsed comparison would call the file stale.
+        let lines: Vec<String> = generated["cases"].as_array().unwrap().iter().map(|v| v.to_string()).collect();
+        let text = format!("{{\"about\":{},
+\"cases\":[
+{}
+]}}
+", generated["about"], lines.join(",
+"));
+        if std::env::var_os("UPDATE_LAYOUT_RECTS_VECTORS").is_some() {
+            std::fs::write(&path, &text).unwrap();
+        }
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}; generate it with UPDATE_LAYOUT_RECTS_VECTORS=1", path.display()))
+            .replace("
+", "
+");
+        assert!(
+            committed == text,
+            "{} is stale: regenerate it with UPDATE_LAYOUT_RECTS_VECTORS=1 cargo test -p agentmux-srv-core rects_vectors",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn every_node_has_a_rectangle_parents_first_and_the_root_is_the_whole_area() {
+        let all = rects_of(&three());
+        assert_eq!(all.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["root", "a", "right", "b", "c"]);
+        assert_eq!(all[0].1, FracRect::WHOLE);
     }
 }
