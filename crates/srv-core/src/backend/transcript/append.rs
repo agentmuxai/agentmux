@@ -550,7 +550,12 @@ pub fn resolve_global_output_zone(
     mstore: &Option<Arc<crate::backend::storage::store::Store>>,
     block_id: &str,
 ) -> Option<String> {
-    resolve_global_output_zone_with(mstore, block_id, crate::backend::agent_session::global_transcript_store().is_some())
+    resolve_global_output_zone_with(
+        mstore,
+        block_id,
+        crate::backend::agent_session::global_transcript_store().is_some(),
+        RESYNC_BROKER.get().map(|b| b.as_ref()),
+    )
 }
 
 /// [`resolve_global_output_zone`] with whether the global transcript store opened. Without it nothing is written to the
@@ -559,6 +564,7 @@ pub(crate) fn resolve_global_output_zone_with(
     mstore: &Option<Arc<crate::backend::storage::store::Store>>,
     block_id: &str,
     store_available: bool,
+    broker: Option<&mps::Broker>,
 ) -> Option<String> {
     let store = mstore.as_ref()?;
     let block = store
@@ -583,12 +589,23 @@ pub(crate) fn resolve_global_output_zone_with(
         match crate::backend::session_archive::clear_archive_marker(store, block_id) {
             Ok(()) => {
                 tracing::info!(block_id = %block_id, "session:archived_at cleared: the session is writing output again");
-                publish_resync(block_id);
+                if let Some(broker) = broker {
+                    publish_resync(broker, block_id);
+                    publish_block_changed(broker, store, block_id);
+                }
             }
             Err(e) => tracing::warn!(block_id = %block_id, error = %e, "could not clear the archive marker of a session that is writing output"),
         }
     }
     zone
+}
+
+/// Tells every window the block's meta changed: a pane reads its ARCHIVED strip from `session:archived_at`, and a change of
+/// it made by srv itself (a session writing again, an archive, a Restore) reaches an open pane only through this.
+pub fn publish_block_changed(broker: &mps::Broker, store: &crate::backend::storage::store::Store, block_id: &str) {
+    if let Ok(oref) = crate::backend::oref::ORef::parse(&format!("block:{block_id}")) {
+        crate::backend::wcore::event::send_mux_obj_update(broker, store, &oref);
+    }
 }
 
 static RESYNC_BROKER: std::sync::OnceLock<Arc<mps::Broker>> = std::sync::OnceLock::new();
@@ -602,8 +619,7 @@ pub fn install_resync_broker(broker: Arc<mps::Broker>) {
 /// Tells the block's open panes to read the transcript again, from where it is now (a `replace` event with no position:
 /// the pane resets and joins the stream afresh). Without it a pane that was reading the block's empty copy would keep
 /// showing it until it reloaded.
-fn publish_resync(block_id: &str) {
-    let Some(broker) = RESYNC_BROKER.get() else { return };
+fn publish_resync(broker: &mps::Broker, block_id: &str) {
     let event_data = mps::WSFileEventData {
         zoneid: block_id.to_string(),
         filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),

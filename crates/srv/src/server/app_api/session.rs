@@ -223,6 +223,8 @@ pub(crate) async fn archive_session(state: &AppState, ctx: &RpcContext, cmd: Com
                 &filestore,
                 &mstore,
             );
+            // The marker now on the block: open panes show the ARCHIVED strip without a reload.
+            crate::backend::transcript::append::publish_block_changed(&broker, &mstore, &cmd.block_id);
             Ok::<_, String>(archived)
         })?;
 
@@ -279,6 +281,8 @@ pub(crate) async fn restore_session(state: &AppState, ctx: &RpcContext, cmd: Com
                 &filestore,
                 &mstore,
             );
+            // The marker is gone (a Restore that kept the live transcript clears it too).
+            crate::backend::transcript::append::publish_block_changed(&broker, &mstore, &cmd.block_id);
             Ok::<_, String>(restored)
         })?;
 
