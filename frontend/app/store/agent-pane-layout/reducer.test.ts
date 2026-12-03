@@ -427,6 +427,16 @@ describe("agent-pane-layout reducer", () => {
             expect(before.startIndex).toBeLessThanOrEqual(firstVisible);
         });
 
+        it("mounts 3 rows or 300 px past the view, no more: what a frame costs follows how much the page carries", () => {
+            // Measured on twenty streaming panes (100 keys a second): at 600 px and 5 rows the layer pass took 12.7 and
+            // 12.8 ms a frame and the main frame 22 ms; at 300 px and 3 rows, 8.4 and 7.6 ms and 15 ms, with 23% to 29%
+            // fewer elements on the page and no blank stretch in a fast scroll. A larger window is a cost in every
+            // pane's every frame; change these only with a measurement (docs/specs/REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03.md).
+            const s = initialState();
+            expect(s.overscan).toBe(3);
+            expect(s.overscanPx).toBe(300);
+        });
+
         it("empty region → empty range", () => {
             const s = initialState();
             expect(windowRange(s)).toEqual({ startIndex: 0, endIndex: -1 });
