@@ -84,6 +84,11 @@ const RETIRED_CANONICAL: Record<string, string> = {
     "qwen3-coder": "qwen",
 };
 
+/** A refusal as a person reads it: srv puts a code in front (`INVALID_PROVIDER: ...`) for the programs that ask. */
+export function withoutErrorCode(message: string): string {
+    return message.replace(/^[A-Z][A-Z_]+: /, "");
+}
+
 /** Why `provider` is no longer offered, or undefined for a harness that is. */
 export function retiredProviderReason(provider: string | undefined): string | undefined {
     return RETIRED[(provider ?? "").trim().toLowerCase()];

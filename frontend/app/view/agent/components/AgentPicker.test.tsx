@@ -744,12 +744,12 @@ describe("AgentPicker — the Preview agent CLIs section", () => {
 
     beforeEach(() => {
         localStorage.removeItem("agentPicker:previewOpen");
-        providerMock.previewIds = ["kimi", "qwen"];
+        providerMock.previewIds = ["opencode", "pi"];
         vi.mocked(RpcApi.ListAgentDefinitionsCommand).mockResolvedValue([
             template("tpl-claude", "claude"),
-            template("tpl-kimi", "kimi"),
+            template("tpl-opencode", "opencode"),
             template("tpl-codex", "codex"),
-            template("tpl-qwen", "qwen"),
+            template("tpl-pi", "pi"),
         ]);
     });
 
@@ -766,17 +766,17 @@ describe("AgentPicker — the Preview agent CLIs section", () => {
         expect(cardIn("agent-templates-list")()).toEqual(["tpl-claude", "tpl-codex"]);
         // Closed: its cards are not drawn at all.
         expect(screen.queryByTestId("agent-preview-list")).toBeNull();
-        expect(screen.queryByTestId("agent-card-tpl-kimi")).toBeNull();
+        expect(screen.queryByTestId("agent-card-tpl-opencode")).toBeNull();
     });
 
     it("opens on a click, lists them after the first-class cards, and is never the default choice", async () => {
         render(() => <AgentPicker model={makeMockModel() as any} />);
         fireEvent.click(await screen.findByTestId("agent-preview-toggle"));
-        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-kimi", "tpl-qwen"]));
+        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-opencode", "tpl-pi"]));
         expect(screen.getByTestId("agent-preview-toggle")).toHaveAttribute("aria-expanded", "true");
         expect(screen.getByTestId("agent-card-tpl-claude")).toHaveAttribute("data-default-focus", "true");
-        expect(screen.getByTestId("agent-card-tpl-kimi")).toHaveAttribute("data-default-focus", "false");
-        expect(screen.getByTestId("agent-card-tpl-qwen")).toHaveAttribute("data-default-focus", "false");
+        expect(screen.getByTestId("agent-card-tpl-opencode")).toHaveAttribute("data-default-focus", "false");
+        expect(screen.getByTestId("agent-card-tpl-pi")).toHaveAttribute("data-default-focus", "false");
     });
 
     it("remembers whether it was left open", async () => {
@@ -800,21 +800,21 @@ describe("AgentPicker — the Preview agent CLIs section", () => {
 
     it("opens when a chip filter matches a Preview harness, so a match is never hidden", async () => {
         vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(
-            async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "kimi", version: null }) as any
+            async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "opencode", version: null }) as any
         );
         render(() => <AgentPicker model={makeMockModel() as any} />);
         await screen.findByTestId("agent-preview-toggle");
         const installed = await screen.findByRole("button", { name: /Installed/ });
         await waitFor(() => expect(installed).not.toBeDisabled());
         fireEvent.click(installed);
-        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-kimi"]));
+        await waitFor(() => expect(cardIn("agent-preview-list")()).toEqual(["tpl-opencode"]));
         expect(screen.getByTestId("agent-preview-toggle")).toHaveTextContent("Preview agent CLIs (1)");
         expect(localStorage.getItem("agentPicker:previewOpen")).not.toBe("1");
     });
 
     it("stays closed after the person closes it with a chip filter on, once things have settled", async () => {
         vi.mocked(RpcApi.InstallCheckCommand).mockImplementation(
-            async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "kimi", version: null }) as any
+            async (_client: unknown, req: { providerId: string }) => ({ installed: req.providerId === "opencode", version: null }) as any
         );
         render(() => <AgentPicker model={makeMockModel() as any} />);
         const installed = await screen.findByRole("button", { name: /Installed/ });

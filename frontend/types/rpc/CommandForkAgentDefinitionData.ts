@@ -5,4 +5,9 @@ export type CommandForkAgentDefinitionData = { source_id: string,
  * When non-empty this becomes the fork's display name directly.
  * When empty, the handler auto-generates "Name #N".
  */
-branch_label: string, };
+branch_label: string, 
+/**
+ * Set only for an agent on a removed harness: the copy is made on this harness, which AgentMux offers, and is
+ * named `Name (harness)`. Omitted for every other fork, which keeps its source's provider.
+ */
+provider?: string, };

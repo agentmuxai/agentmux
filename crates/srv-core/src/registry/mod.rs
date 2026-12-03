@@ -39,6 +39,9 @@ pub mod work_store;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) mod upgrade_shapes_tests;
+
 pub use unreadable::UnreadableRecord;
 pub use migrate::{
     backfill_source_bases_once, enumerate_objects_dbs, migrate_from_sqlite_once, MigrateStats,

@@ -19,6 +19,7 @@ import { seatReportsLine, seatTooltipLine } from "../../../agent-model/seat-form
 import { SeatTag } from "../../../agent-model/seat-tag";
 import { resolveEffectiveVendor } from "../providers/catalog";
 import { retiredProviderReason } from "../providers/retired-providers";
+import { RemovedHarnessActions } from "./RemovedHarnessActions";
 import { AgentRuntimeChip } from "./AgentRuntimeChip";
 import { handoverDetail, handoverLabel } from "./my-agents-computer";
 import { noPreviewText } from "./my-agents-list-text";
@@ -227,6 +228,9 @@ function RowDetails({ s }: { s: RowState }) {
                         {why()}
                     </span>
                 )}
+            </Show>
+            <Show when={retiredProviderReason(row.provider)}>
+                <RemovedHarnessActions agentId={row.definition_id} name={row.instance_name || row.definition_name} />
             </Show>
             <Show
                 when={row.preview}
