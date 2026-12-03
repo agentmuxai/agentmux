@@ -924,27 +924,28 @@ impl FileStore {
     /// uncounted, without reading the file.
     #[track_caller]
     pub(super) fn init_scan_from(&self, zone_id: &str, name: &str, from: ScanFrom) -> Result<InitScan, StoreError> {
-        let (row, base, open) = {
-            let conn = self.lock_conn();
-            let Some(row) = read_row(&conn, zone_id, name)? else { return Ok(InitScan::Done(None)) };
-            if row.counter().is_some() {
-                return Ok(InitScan::Done(Some(row.state())));
+        // Read-only, on a pooled reader: the pane line count calls this on every poll while an
+        // epoch is behind, and it must not queue behind the history pass's long write (#49143).
+        // Each read is its own snapshot, as it was under the connection mutex; the final
+        // `init_finish` transaction validates `rev`/`incarnation` before it counts anything.
+        let Some(row) = self.read_conn(|conn| read_row(conn, zone_id, name))? else { return Ok(InitScan::Done(None)) };
+        if row.counter().is_some() {
+            return Ok(InitScan::Done(Some(row.state())));
+        }
+        let behind = row.behind();
+        if behind.is_none() && from == ScanFrom::CatchUpOnly {
+            return Ok(InitScan::Done(Some(row.state())));
+        }
+        // The open line's bytes, which the appended ones continue.
+        let open = match &behind {
+            Some(b) => {
+                let tail = b.count.tail_start as i64;
+                self.read_conn(|conn| read_bytes_exact(conn, zone_id, name, tail, b.lines_size - tail))?
             }
-            let behind = row.behind();
-            if behind.is_none() && from == ScanFrom::CatchUpOnly {
-                return Ok(InitScan::Done(Some(row.state())));
-            }
-            // The open line's bytes, which the appended ones continue.
-            let open = match &behind {
-                Some(b) => {
-                    let tail = b.count.tail_start as i64;
-                    read_bytes_exact(&conn, zone_id, name, tail, b.lines_size - tail)?
-                }
-                None => Some(Vec::new()),
-            };
-            let Some(open) = open else { return Ok(InitScan::Done(None)) };
-            (row, behind, open)
+            None => Some(Vec::new()),
         };
+        let Some(open) = open else { return Ok(InitScan::Done(None)) };
+        let base = behind;
         // Kept to decide, once the final size is known, whether the epoch may
         // keep its generation (`catch_up_keeps_gen`).
         let base_open = open.clone();
@@ -955,10 +956,7 @@ impl FileStore {
         };
         while pos < scan_to {
             let len = INIT_SCAN_WINDOW.min(scan_to - pos);
-            let chunk = {
-                let conn = self.lock_conn();
-                read_bytes_exact(&conn, zone_id, name, pos, len)?
-            };
+            let chunk = self.read_conn(|conn| read_bytes_exact(conn, zone_id, name, pos, len))?;
             // Bytes the file claims but doesn't store yet: not countable.
             let Some(chunk) = chunk else { return Ok(InitScan::Done(None)) };
             count = count_append(count, &open, pos as u64, &chunk);
@@ -969,10 +967,7 @@ impl FileStore {
             pos += len;
         }
         let fp_len = INIT_FINGERPRINT_BYTES.min(scan_to);
-        let fingerprint = {
-            let conn = self.lock_conn();
-            read_bytes_exact(&conn, zone_id, name, scan_to - fp_len, fp_len)?
-        };
+        let fingerprint = self.read_conn(|conn| read_bytes_exact(conn, zone_id, name, scan_to - fp_len, fp_len))?;
         let Some(fingerprint) = fingerprint else { return Ok(InitScan::Done(None)) };
         Ok(InitScan::Scanned(ScanResult {
             scan_to,

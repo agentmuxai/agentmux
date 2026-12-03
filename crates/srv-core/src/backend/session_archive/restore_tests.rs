@@ -132,9 +132,23 @@ fn a_block_that_keeps_its_history_in_its_own_copy_stays_archived_when_it_writes_
     for agent_id in [None, Some("claude")] {
         let r = rig_for(agent_id);
         r.archived(now_ms() - 30 * DAY_MS, b"old\n");
-        let _ = crate::backend::transcript::append::resolve_global_output_zone(&Some(r.mstore.clone()), &r.block_id);
+        let _ = resolve_zone(&r, true);
         assert!(r.marked(), "agentId {agent_id:?}: the marker stays, Restore stays reachable");
     }
+}
+
+fn resolve_zone(r: &Rig, store_available: bool) -> Option<String> {
+    crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, store_available)
+}
+
+#[test]
+fn an_agent_block_stays_archived_when_the_global_transcript_store_did_not_open() {
+    // The pane then reads its own copy, which the archive deleted: clearing the marker would remove Restore and leave it empty.
+    let r = rig();
+    r.archived(now_ms() - 30 * DAY_MS, b"old
+");
+    assert_eq!(resolve_zone(&r, false), Some(r.zone()));
+    assert!(r.marked(), "the marker stays while there is no store to read the live transcript from");
 }
 
 #[test]
@@ -142,7 +156,7 @@ fn a_session_that_asks_for_its_transcript_zone_to_write_is_not_archived_any_more
     let r = rig();
     r.archived(now_ms() - 30 * DAY_MS, b"old\n");
     assert!(r.marked());
-    let zone = crate::backend::transcript::append::resolve_global_output_zone(&Some(r.mstore.clone()), &r.block_id);
+    let zone = resolve_zone(&r, true);
     assert_eq!(zone, Some(r.zone()));
     assert!(!r.marked(), "the marker an old archive left is gone once the session writes again");
 }

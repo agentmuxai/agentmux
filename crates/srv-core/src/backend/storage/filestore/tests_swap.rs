@@ -62,7 +62,10 @@ fn the_built_file_takes_the_old_one_s_name_and_everything_derived_is_replaced() 
     let g_old = gen(&fs, "output");
     let g_next = gen(&fs, "output.next");
     let out = fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
-    assert_eq!(out, SwapOutcome::Swapped { old_size: 9, tail: 0, new_gen: g_next.clone() });
+    let SwapOutcome::Swapped { old_size, tail, new_gen, hold_ms } = out else { panic!("{out:?}") };
+    assert_eq!((old_size, tail), (9, 0));
+    assert_eq!(new_gen, g_next);
+    assert!(hold_ms < 1_000, "the swap of a few bytes held the writer {hold_ms} ms");
     assert_eq!(text(&fs, "output"), "a\nb\n");
     assert_eq!(gen(&fs, "output"), g_next);
     assert_ne!(gen(&fs, "output"), g_old, "a reader holding the old generation must reopen");
@@ -272,6 +275,57 @@ fn a_tail_with_no_record_of_its_own_keeps_the_time_of_the_record_before_it() {
     fs.append_lines(ZONE, "output", b"c\n").unwrap();
     fs.swap_in_next(ZONE, &base, &plan(1 << 20)).unwrap();
     assert_eq!(text(&fs, "output.tsidx"), "{\"off\":0,\"ms\":1}\n", "no made-up time for the tail");
+}
+
+/// Measurement, not a CI test (#49143): where the swap's hold goes, by size.
+///
+/// A big old file and a tiny built one isolates the **delete** of the old file's
+/// rows; a tiny old file and a big built one isolates the **rename** of the built
+/// rows; both big is what the hourly pass does. Run with
+/// `cargo test -p srv-core --lib filestore::tests_swap::swap_hold_by_size -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn swap_hold_by_size() {
+    use std::time::Instant;
+    const MIB: usize = 1 << 20;
+    // Line-shaped, ending on a content line: a trailing blank line would be dropped by the store and
+    // the base would then be past the file's size (`Stale`).
+    fn body(n: usize, tag: u8) -> Vec<u8> {
+        let line = [tag; 16];
+        let mut v = Vec::with_capacity(n + 17);
+        while v.len() < n {
+            v.extend_from_slice(&line);
+            v.push(b'\n');
+        }
+        v
+    }
+    // (label, old bytes, built bytes)
+    let cases = [
+        ("delete 64 MiB old, tiny built", 64 * MIB, 0usize),
+        ("tiny old, rename 64 MiB built", 0, 64 * MIB),
+        ("both 64 MiB (the pass's shape)", 64 * MIB, 64 * MIB),
+        ("both 8 MiB", 8 * MIB, 8 * MIB),
+        ("both 128 MiB", 128 * MIB, 128 * MIB),
+        ("tiny both (fixed cost)", 0, 0),
+    ];
+    for (label, old_n, next_n) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let fs = FileStore::open(&dir.path().join("filestore.db")).unwrap();
+        let old = if old_n == 0 { b"a\n".to_vec() } else { body(old_n, b'o') };
+        let new = if next_n == 0 { b"a\n".to_vec() } else { body(next_n, b'n') };
+        let base = setup(&fs, &old, &new);
+        let started = Instant::now();
+        let out = fs.swap_in_next(ZONE, &base, &plan(0)).unwrap();
+        let took = started.elapsed();
+        println!(
+            "{label}: {:?} (old {} KiB, built {} KiB, {out:?})",
+            took,
+            old.len() / 1024,
+            new.len() / 1024
+        );
+        drop(fs);
+        drop(dir);
+    }
 }
 
 #[test]

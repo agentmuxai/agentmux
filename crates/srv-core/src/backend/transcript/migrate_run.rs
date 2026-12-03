@@ -63,14 +63,35 @@ pub struct Summary {
     pub unsettled_zones: Vec<String>,
     /// The zones this pass swapped (at most 10). A zone swapped in every pass has an end the next pass does not count as compact.
     pub swapped_zones: Vec<String>,
+    /// The bytes one swap moved this pass (the old file and the compact file it built): old + new
+    /// for every swapped zone. With `swap_hold_max_ms` this is the pass's hold in bytes-per-hold
+    /// (#49143): the hold is linear in these.
+    pub swap_bytes: i64,
+    /// The longest a single swap held (or waited for) the store's writer this pass, in ms.
+    pub swap_hold_max_ms: u64,
+    /// The swaps that went over `hold_budget_ms`; `over_budget_zones` names the first of them.
+    pub swap_holds_over_budget: usize,
+    pub over_budget_zones: Vec<String>,
+    /// The budget the count above is against (the pass's `Options::hold_budget_ms`).
+    pub hold_budget_ms: u64,
 }
 
 /// The counts of a pass, from its reports.
-pub fn summarize(reports: &[Report], dry_run: bool) -> Summary {
-    let mut s = Summary { dry_run, zones: reports.len(), ..Summary::default() };
+pub fn summarize(reports: &[Report], dry_run: bool, hold_budget_ms: u64) -> Summary {
+    let mut s = Summary { dry_run, zones: reports.len(), hold_budget_ms, ..Summary::default() };
     for r in reports {
         match r.outcome {
-            Outcome::Swapped { .. } => s.swapped += 1,
+            Outcome::Swapped { .. } => {
+                s.swapped += 1;
+                s.swap_bytes += r.bytes_before + r.bytes_after;
+                s.swap_hold_max_ms = s.swap_hold_max_ms.max(r.swap_hold_ms);
+                if hold_budget_ms > 0 && r.swap_hold_ms > hold_budget_ms {
+                    s.swap_holds_over_budget += 1;
+                    if s.over_budget_zones.len() < 10 {
+                        s.over_budget_zones.push(r.zone.clone());
+                    }
+                }
+            }
             Outcome::AlreadyCompact => s.already_compact += 1,
             Outcome::DryRun => s.dry_ran += 1,
             Outcome::Empty => s.empty += 1,
@@ -116,7 +137,18 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
             tracing::warn!(zone = %r.zone, why = %why, "history migration: a zone was left as it was");
         }
     }
-    Some(summarize(&reports, policy.dry_run))
+    let summary = summarize(&reports, policy.dry_run, opts.hold_budget_ms);
+    if summary.swap_holds_over_budget > 0 {
+        // The pass is supposed to hold the writer for a bounded time per swap; this is the line a
+        // lab would otherwise be needed to find (#49143).
+        tracing::warn!(
+            zones = ?summary.over_budget_zones,
+            max_ms = summary.swap_hold_max_ms,
+            budget_ms = summary.hold_budget_ms,
+            "history compact: a swap held the transcript store over its budget"
+        );
+    }
+    Some(summary)
 }
 
 /// One pass over this channel's per-channel copies of defined agents' conversations (check L5): each
@@ -162,5 +194,39 @@ mod tests {
         let (fs, store) = (FileStore::open_in_memory().unwrap(), Store::open_in_memory().unwrap());
         let off = Policy { enabled: false, dry_run: false };
         assert_eq!(pass_copies(&off, &AtomicBool::new(false), &fs, &store), None);
+    }
+
+    /// A swap's report, as the pass sees it.
+    fn swapped(zone: &str, hold_ms: u64) -> Report {
+        Report {
+            zone: zone.to_string(),
+            outcome: Outcome::Swapped { new_gen: "g".to_string() },
+            bytes_before: 1_000,
+            bytes_after: 400,
+            lines_before: 10,
+            lines_after: 8,
+            windows: 1,
+            stats: Default::default(),
+            created_next: true,
+            swap_hold_ms: hold_ms,
+        }
+    }
+
+    #[test]
+    fn a_swap_over_the_hold_budget_is_counted_and_named() {
+        let s = summarize(&[swapped("agent:a:current", 10), swapped("agent:b:current", 400)], false, 250);
+        assert_eq!(s.swapped, 2);
+        assert_eq!(s.swap_hold_max_ms, 400);
+        assert_eq!(s.swap_bytes, 2 * 1_400);
+        assert_eq!(s.hold_budget_ms, 250);
+        assert_eq!(s.swap_holds_over_budget, 1);
+        assert_eq!(s.over_budget_zones, ["agent:b:current"]);
+    }
+
+    #[test]
+    fn a_swap_at_the_hold_budget_is_not_over_it() {
+        let s = summarize(&[swapped("agent:a:current", 250)], false, 250);
+        assert_eq!(s.swap_holds_over_budget, 0, "the budget is inclusive");
+        assert!(s.over_budget_zones.is_empty());
     }
 }
