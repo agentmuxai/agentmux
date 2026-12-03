@@ -92,6 +92,7 @@ pub mod work_waste;
 pub mod work_pr_match;
 pub mod work_prs;
 pub mod work_queue;
+pub mod work_schema;
 
 pub use agent_bundles::{agent_picked_bundles, format_agent_bundle_block, join_startup_blocks};
 pub use agent_native_memory_versions::{NativeMemoryVersion, NativeMemoryVersionSummary};
