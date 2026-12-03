@@ -23,6 +23,7 @@ use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 use crate::backend::container::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, StartObserver};
 use crate::backend::container::cli::CliInstall;
 use crate::backend::container::image::resolve_container_image;
+use crate::backend::container::keychain_credentials::StageRefusal;
 use crate::backend::runtime_adapter::{ContainerAdapter, ContainerLaunch, RuntimeAdapter, RuntimeKind};
 
 /// Everything needed to get a container agent's container ready, owned, so it
@@ -352,15 +353,16 @@ fn before_the_container_has_the_folder(dir: &str) {
 }
 
 /// What staging the agent's Claude login means for its start: the folder to mount; nothing, for an agent on a gateway route
-/// that has no login to copy (it is billed to its route's key and carries the gateway's token); or the refusal.
-fn login_outcome(staged: Result<String, String>, optional: bool) -> Result<Option<String>, ContainerError> {
+/// that has no login to copy (it is billed to its route's key and carries the gateway's token); or the refusal. A mount that
+/// would expose the containers' copies of other logins is refused for every agent.
+fn login_outcome(staged: Result<String, StageRefusal>, optional: bool) -> Result<Option<String>, ContainerError> {
     match staged {
         Ok(dir) => Ok(Some(dir)),
-        Err(reason) if optional => {
+        Err(StageRefusal::NoLogin(reason)) if optional => {
             tracing::info!(reason = %reason, "container agent: no login to copy; it runs on its route's key");
             Ok(None)
         }
-        Err(reason) => Err(ContainerError::NoLogin(reason)),
+        Err(refusal) => Err(ContainerError::NoLogin(refusal.reason().to_string())),
     }
 }
 
@@ -569,9 +571,12 @@ mod tests {
     /// refused, with the sign-in message; a login that was staged is mounted either way.
     #[test]
     fn a_missing_login_stops_a_plan_agent_but_not_an_agent_on_a_gateway_route() {
-        let no_login = || Err("this account has no login in the Keychain; sign in with it first".to_string());
+        let no_login = || Err(StageRefusal::NoLogin("this account has no login in the Keychain; sign in with it first".to_string()));
         assert!(matches!(login_outcome(no_login(), true), Ok(None)));
         assert!(matches!(login_outcome(no_login(), false), Err(ContainerError::NoLogin(_))));
+        // The safety refusal is never skipped, whatever the agent is on.
+        let exposed = || Err(StageRefusal::Exposed("the folder that holds the container's copy of the login would be visible".to_string()));
+        assert!(matches!(login_outcome(exposed(), true), Err(ContainerError::NoLogin(_))));
         assert!(matches!(login_outcome(Ok("/staged".to_string()), true), Ok(Some(dir)) if dir == "/staged"));
         assert!(matches!(login_outcome(Ok("/staged".to_string()), false), Ok(Some(_))));
     }

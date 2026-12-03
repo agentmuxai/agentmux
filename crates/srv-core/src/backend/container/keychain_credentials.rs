@@ -755,16 +755,35 @@ impl Keychain for SecurityCli {
     }
 }
 
+/// Why a login could not be staged for a container, in plain words.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StageRefusal {
+    /// The folder that holds the containers' copies would be visible inside this one (or AgentMux's data folder is not
+    /// there to check): a safety refusal that nothing may skip.
+    Exposed(String),
+    /// There is no login to copy, or it can't be read.
+    NoLogin(String),
+}
+
+impl StageRefusal {
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Exposed(reason) | Self::NoLogin(reason) => reason,
+        }
+    }
+}
+
 impl ContainerManager {
     /// Stages the login of the account whose config dir is `config_dir` for the container about to be created, and
-    /// returns the folder to mount as the account's credentials; `Err` with the reason in plain words when there is
-    /// no login to give. The container never gets the account's own file: it holds a copy of its own.
-    pub async fn stage_login(&self, container_name: &str, config_dir: &str, spec: &ContainerMountSpec) -> Result<String, String> {
-        let root = agentmux_common::data_paths::agentmux_root().map_err(|e| format!("AgentMux's data folder isn't available: {e}"))?;
+    /// returns the folder to mount as the account's credentials; `Err` says why in plain words when there is no login to
+    /// give or the mount would expose the copies. The container never gets the account's own file: it holds a copy of
+    /// its own.
+    pub async fn stage_login(&self, container_name: &str, config_dir: &str, spec: &ContainerMountSpec) -> Result<String, StageRefusal> {
+        let root = agentmux_common::data_paths::agentmux_root().map_err(|e| StageRefusal::Exposed(format!("AgentMux's data folder isn't available: {e}")))?;
         if staging_is_exposed(&root, &spec.bound_host_dirs()) {
-            return Err("the folder that holds the container's copy of the login would be visible inside a container".to_string());
+            return Err(StageRefusal::Exposed("the folder that holds the container's copy of the login would be visible inside a container".to_string()));
         }
-        let dir = self.sync_login(container_name, config_dir, true).await.map(|dir| dir.to_string_lossy().into_owned())?;
+        let dir = self.sync_login(container_name, config_dir, true).await.map(|dir| dir.to_string_lossy().into_owned()).map_err(StageRefusal::NoLogin)?;
         self.watch_staged_login(container_name);
         Ok(dir)
     }
