@@ -72,8 +72,9 @@ impl Policy {
         Self::from_extra_for(extra, false)
     }
 
-    /// [`from_extra`](Self::from_extra), where a hosted workspace removes by default: its volume is the person's and
-    /// every pin move adds a folder to it. An explicit `oldversions:clean` still wins.
+    /// [`from_extra`](Self::from_extra). Removal is on by default for every packaged install;
+    /// `hosted` is kept for callers and no longer changes that default. An explicit
+    /// `oldversions:clean` still wins.
     pub fn from_extra_for(extra: &HashMap<String, serde_json::Value>, _hosted: bool) -> Self {
         let d = Self::default();
         let num = |key: &str| extra.get(key).and_then(|v| v.as_f64()).filter(|n| n.is_finite() && *n >= 0.0);
@@ -501,7 +502,8 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
     fn copy(src: &Path, dst: &Path) -> Result<u64, String> {
         std::fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
         let mut bytes = 0;
-        for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))?.flatten() {
+        for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
+            let entry = entry.map_err(|e| format!("entry of {}: {e}", src.display()))?;
             let file_type = entry.file_type().map_err(|e| format!("type of {}: {e}", entry.path().display()))?;
             if file_type.is_symlink() {
                 // Its target may be outside the version folder; keep the whole folder rather than
@@ -513,19 +515,18 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
                 bytes += copy(&entry.path(), &to)?;
                 continue;
             }
-            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            if to.exists() && std::fs::metadata(&to).map(|m| m.len()).ok() == Some(size) {
+            // A file already in the running version's store is the newer one (derived metadata and
+            // session files are mutable): leave it untouched.
+            if to.exists() {
                 continue;
             }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
             // Copy under a temporary name and rename on success: a copy cut short never leaves a
             // partial file that the next pass would take for the finished one.
             let tmp = dst.join(format!(".{}.copying-{}", entry.file_name().to_string_lossy(), std::process::id()));
             if let Err(e) = std::fs::copy(entry.path(), &tmp) {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(format!("copy to {}: {e}", to.display()));
-            }
-            if to.exists() {
-                let _ = std::fs::remove_file(&to);
             }
             std::fs::rename(&tmp, &to).map_err(|e| {
                 let _ = std::fs::remove_file(&tmp);
