@@ -127,9 +127,9 @@ export function formatGlobalBundleBlock(sections: Bundle[]): string {
 }
 
 /** Groups every provider in the catalog by its resolved
- *  `startupInstructionsFilename`, e.g. `claude`+`muxcode` → `"CLAUDE.md"`,
- *  `gemini`+`qwen` → `"GEMINI.md"`. Providers with no confirmed
- *  native file (currently only `kimi`) are excluded here — see
+ *  `startupInstructionsFilename`, e.g. `codex`+`pi` → `"AGENTS.md"`,
+ *  `gemini` → `"GEMINI.md"`. Providers with no confirmed
+ *  native file (none now) are excluded here — see
  *  `GlobalBundleViewModel.noFileProvidersAtom` for those. Order matches
  *  `PROVIDERS`' own declaration order (insertion order), not alphabetical —
  *  stable and deterministic without needing an extra sort.
@@ -270,7 +270,7 @@ export class GlobalBundleViewModel {
      *  docs/specs/SPEC_PROVIDER_AWARE_STARTUP_INSTRUCTIONS_2026_08_24.md §3.4. */
     filenameGroupsAtom: Accessor<{ filename: string; providerNames: string[] }[]>;
     /** Display names of providers with no confirmed startup-instructions
-     *  file (currently just Kimi). Not currently rendered by
+     *  file (none now). Not currently rendered by
      *  GlobalBundleManager (SPEC_ARMORY_GLOBAL_MEMORY_DECLUTTER_2026_09_15.md
      *  §3) — kept as tested domain logic, same as filenameGroupsAtom above. */
     noFileProvidersAtom: Accessor<string[]>;

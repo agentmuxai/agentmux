@@ -5,13 +5,7 @@ use super::*;
 use crate::backend::container::cli::CliInstall;
 use crate::backend::providers;
 
-const NON_NPM: [(&str, Source); 5] = [
-    ("goose", Source::Download),
-    ("grok", Source::Download),
-    ("muse", Source::Download),
-    ("aider", Source::Uv),
-    ("kimi", Source::Uv),
-];
+const NON_NPM: [(&str, Source); 2] = [("grok", Source::Download), ("muse", Source::Download)];
 
 fn install(id: &str) -> CliInstall {
     let provider = providers::get_provider(id).unwrap_or_else(|| panic!("{id} is a provider"));
@@ -19,7 +13,7 @@ fn install(id: &str) -> CliInstall {
 }
 
 #[test]
-fn the_six_that_are_not_on_npm_each_have_a_container_route_at_the_pin_the_host_installs() {
+fn the_two_that_are_not_on_npm_each_have_a_container_route_at_the_pin_the_host_installs() {
     for (id, source) in NON_NPM {
         let i = install(id);
         assert_eq!(i.source, source, "{id}");
@@ -34,7 +28,7 @@ fn the_six_that_are_not_on_npm_each_have_a_container_route_at_the_pin_the_host_i
 
 #[test]
 fn a_custom_command_or_an_unknown_provider_has_no_route() {
-    assert_eq!(CliInstall::for_provider("goose", "my-goose"), None);
+    assert_eq!(CliInstall::for_provider("grok", "my-grok"), None);
     assert_eq!(CliInstall::for_provider("no-such-provider", "x"), None);
 }
 
@@ -50,7 +44,6 @@ fn every_registry_asset_set_has_a_linux_build_for_both_machines() {
     for spec in cli_download::SPECS {
         assert!(has_linux(spec.assets), "{} has no x86_64 and aarch64 Linux build", spec.provider_id);
     }
-    assert!(has_linux(cli_uv::UV.assets), "uv has no x86_64 and aarch64 Linux build");
 }
 
 #[test]
@@ -71,14 +64,14 @@ fn the_asset_groups_carry_the_registry_values_six_at_a_time() {
 
 #[test]
 fn the_download_argv_hands_the_registry_values_over_as_parameters_never_in_the_script() {
-    let i = install("goose");
+    let i = install("grok");
     let argv = i.install_argv(i.limits());
     assert_eq!(&argv[0..2], ["sh", "-c"]);
     assert_eq!(argv[3], "agentmux-cli-install");
     assert_eq!(argv[4], "/home/agent/.agentmux/cli");
     assert_eq!(argv[5], i.marker());
-    assert_eq!(argv[6], "goose");
-    let spec = cli_download::download_spec("goose").unwrap();
+    assert_eq!(argv[6], "grok");
+    let spec = cli_download::download_spec("grok").unwrap();
     for a in spec.assets.iter().filter(|a| a.os == "linux") {
         assert!(argv.contains(&a.url.to_string()) && argv.contains(&a.sha256.to_string()), "{}", a.url);
         assert!(!argv[2].contains(a.sha256) && !argv[2].contains(a.url), "the script text carries none of the registry's values");
@@ -88,35 +81,8 @@ fn the_download_argv_hands_the_registry_values_over_as_parameters_never_in_the_s
 }
 
 #[test]
-fn the_uv_argv_names_the_python_the_lock_files_and_the_pinned_uv() {
-    for id in ["aider", "kimi"] {
-        let i = install(id);
-        assert_eq!(i.source, Source::Uv);
-        let argv = i.install_argv(i.limits());
-        let spec = cli_uv::uv_spec(id).unwrap();
-        assert_eq!(argv[8], spec.python);
-        assert_eq!(argv[9], format!("/tmp/agentmux-lock-{id}.txt"));
-        assert_eq!(argv[10], format!("/tmp/agentmux-tools-{id}.txt"));
-        assert_eq!(argv[11], spec.build_from_sdist.join(" "));
-        for a in cli_uv::UV.assets.iter().filter(|a| a.os == "linux") {
-            assert!(argv.contains(&a.url.to_string()), "{}", a.url);
-        }
-        // The lock is a file, not an argument: it is larger than one argument may be.
-        assert!(spec.lock.len() > 128 * 1024, "{id}: the lock does not fit an argument, which is why it is uploaded");
-        assert!(argv.iter().all(|p| p.len() < 64 * 1024));
-        let up = i.uploads();
-        assert_eq!(up.len(), 2);
-        assert_eq!(up[0].name, format!("agentmux-lock-{id}.txt"));
-        assert_eq!(up[0].bytes, spec.lock.as_bytes());
-        assert_eq!(up[1].bytes, cli_uv::build_tools_lock(spec).into_bytes());
-    }
-}
-
-#[test]
-fn a_python_install_gets_more_time_than_a_download() {
-    assert!(install("aider").limits().run > install("goose").limits().run);
-    assert!(install("aider").limits().script > install("goose").limits().script);
-    // The host-side backstop is longer than the script's own limit, or it would cut the script off first.
+fn the_host_side_backstop_is_longer_than_the_scripts_own_limit() {
+    // Or it would cut the script off first.
     for (id, _) in NON_NPM {
         let l = install(id).limits();
         assert!(l.run > l.script, "{id}");
@@ -132,9 +98,8 @@ fn the_scripts_fetch_over_https_only_and_check_the_hash_before_anything_is_insta
     let mv = script.find("mv \"$STAGE/bin\"").expect("swaps in");
     let marker = script.rfind(": > \"$DIR/$MARKER\"").expect("writes the marker");
     assert!(fetch < mv && mv < marker, "fetch, then swap, then the marker last");
-    assert!(UV_SCRIPT.contains("--require-hashes") && UV_SCRIPT.contains("--only-binary :all:"));
     // Never a vendor script.
-    assert!(!script.contains("| sh") && !script.contains("| bash") && !UV_SCRIPT.contains("| sh"));
+    assert!(!script.contains("| sh") && !script.contains("| bash"));
 }
 
 /// Runs the real download script in a shell with a fake `curl` that serves a local file.

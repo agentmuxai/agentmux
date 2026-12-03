@@ -6,7 +6,7 @@
  * overlaid Model Vendor badge, realizing the harness-vs-vendor decoupling
  * (`docs/specs/` — the `model_vendor_base_url`/`supportedVendors` work)
  * everywhere an agent is shown: primary icon = the execution harness
- * (e.g. Claude Code, Gemini CLI, Codex, OpenClaw); overlay badge = the
+ * (e.g. Claude Code, Gemini CLI, Codex, Pi); overlay badge = the
  * upstream intelligence vendor actually serving responses (e.g. Anthropic,
  * Google, OpenAI, or "custom" when the agent has a
  * `model_vendor_base_url` override — see
@@ -23,7 +23,7 @@ import { Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 
 export interface DualProviderLogoProps {
-    /** Harness/provider id (e.g. "claude", "gemini", "codex", "openclaw"). */
+    /** Harness/provider id (e.g. "claude", "gemini", "codex", "pi"). */
     harness: string;
     /** Model vendor id (e.g. "anthropic", "google", "openai", "custom"). */
     vendor?: string;
@@ -41,20 +41,11 @@ const HARNESS_NAMES: Record<string, string> = {
     claude: "Claude Code",
     codex: "Codex CLI",
     gemini: "Gemini CLI",
-    qwen: "Qwen Code",
-    kimi: "Kimi Code CLI",
-    openclaw: "OpenClaw",
     pi: "Pi",
-    muxcode: "Mux Code",
     copilot: "GitHub Copilot CLI",
-    kilo: "Kilo Code CLI",
-    cline: "Cline CLI",
     opencode: "OpenCode",
-    goose: "goose",
     grok: "Grok Build",
     dsh: "DeepSeek Harness",
-    aider: "Aider",
-    crush: "Crush",
     muse: "Muse Code",
 };
 

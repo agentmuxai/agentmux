@@ -42,8 +42,8 @@ pub(crate) fn install(state: &AppState) {
 fn left_alone(block: &obj::Block) -> Option<&'static str> {
     if super::app_api::agent_attach::desired_of(block).as_deref() == Some(super::app_api::agent_attach::DESIRED_STOPPED) {
         Some("it is recorded as stopped (agent:desired)")
-    } else if runs_in_a_terminal_view(block) {
-        Some("a terminal view starts it")
+    } else if let Some(why) = starts_no_controller(block) {
+        Some(why)
     } else if failed_on_its_account(block) {
         Some("its account is signed out or out of quota")
     } else {
@@ -84,10 +84,17 @@ pub(super) fn failed_on_its_account(block: &obj::Block) -> bool {
     }
 }
 
-/// A terminal-tier CLI (aider, crush) is started by its term view once attached.
-pub(super) fn runs_in_a_terminal_view(block: &obj::Block) -> bool {
-    crate::backend::providers::get_provider(&obj::meta_get_string(&block.meta, "agentProvider", ""))
-        .is_some_and(|p| p.controller_type == crate::backend::providers::ControllerType::Terminal)
+/// Why a pane never gets a controller from the backstop or a restart: its harness was removed (its saved command would
+/// launch a CLI AgentMux no longer offers, and the pane says so when opened), or its term view starts it once attached.
+pub(super) fn starts_no_controller(block: &obj::Block) -> Option<&'static str> {
+    let provider = obj::meta_get_string(&block.meta, "agentProvider", "");
+    if crate::backend::providers::retired_reason(&provider).is_some() {
+        Some("its harness was removed")
+    } else if crate::backend::providers::get_provider(&provider).is_some_and(|p| p.controller_type == crate::backend::providers::ControllerType::Terminal) {
+        Some("a terminal view starts it")
+    } else {
+        None
+    }
 }
 
 /// Register the controllers [`candidates`] names. Returns how many.

@@ -80,6 +80,15 @@ async fn a_pane_opened_with_a_retired_harness_runs_no_turn_and_the_pane_says_why
     // A pane on a harness that is offered is not touched.
     let ok = block_with(&[("agentOutputFormat", json!("claude-stream-json"))]);
     assert!(refuse_retired_harness(&deps, &ok.oid, &ok.meta).is_ok());
+    // A removed harness whose pane recorded a format that offered harnesses share is recognised by its provider.
+    for (provider, format) in [("aider", "raw"), ("cline", "acp"), ("goose", "acp"), ("openclaw", "acp"), ("kilo", "acp"), ("crush", "raw"), ("muxcode", "claude-stream-json")] {
+        let mut saved = block_with(&[("agentProvider", json!(provider)), ("agentOutputFormat", json!(format))]);
+        state.mstore.insert(&mut saved).unwrap();
+        let err = refuse_retired_harness(&deps, &saved.oid, &saved.meta).err().unwrap_or_else(|| panic!("{provider} ran"));
+        assert!(err.contains("no longer available"), "{provider}: {err}");
+    }
+    let offered = block_with(&[("agentProvider", json!("pi")), ("agentOutputFormat", json!("acp"))]);
+    assert!(refuse_retired_harness(&deps, &offered.oid, &offered.meta).is_ok());
 }
 
 #[tokio::test]

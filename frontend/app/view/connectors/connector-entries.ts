@@ -80,8 +80,6 @@ export function connectorLine(id: string): string {
             return t("connectors.line.anthropic");
         case "xai":
             return t("connectors.line.xai");
-        case "kimi":
-            return t("connectors.line.kimi");
         case "slack":
             return t("connectors.line.slack");
         case "custom":

@@ -73,8 +73,8 @@ describe("DualProviderLogo", () => {
     });
 
     it("keeps the model in the title when no badge is drawn, a harness on a model of its own maker", () => {
-        expect(dualLogoTitle("qwen", "qwen", "Qwen3.8 Max via OpenRouter")).toBe(
-            "Qwen Code harness running on Qwen3.8 Max via OpenRouter"
+        expect(dualLogoTitle("gemini", "gemini", "Gemini 3 Pro via OpenRouter")).toBe(
+            "Gemini CLI harness running on Gemini 3 Pro via OpenRouter"
         );
     });
 
@@ -105,13 +105,13 @@ describe("DualProviderLogo", () => {
 
 describe("DualProviderLogo's small badge", () => {
     it("rings a small badge in the app's border color, not the pane's background", () => {
-        const { container } = render(() => <DualProviderLogo harness="qwen" vendor="zhipu" size={14} />);
+        const { container } = render(() => <DualProviderLogo harness="claude" vendor="zhipu" size={14} />);
         const badge = container.querySelector(".dual-provider-logo-badge") as HTMLElement;
         expect(badge.style.boxShadow).toBe("0 0 0 1px var(--border-color)");
     });
 
     it("keeps the softer shadow on a list row's larger badge", () => {
-        const { container } = render(() => <DualProviderLogo harness="qwen" vendor="zhipu" size={40} />);
+        const { container } = render(() => <DualProviderLogo harness="claude" vendor="zhipu" size={40} />);
         const badge = container.querySelector(".dual-provider-logo-badge") as HTMLElement;
         expect(badge.style.boxShadow).not.toContain("--border-color");
     });

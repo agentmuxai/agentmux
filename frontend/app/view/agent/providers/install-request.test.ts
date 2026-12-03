@@ -11,10 +11,10 @@ describe("installPackageField", () => {
     });
 
     it("asks for an install by id for a CLI AgentMux downloads", () => {
-        expect(installPackageField(PROVIDERS.goose)).toBe("goose");
+        expect(installPackageField(PROVIDERS.grok)).toBe("grok");
     });
 
     it("stays empty for a CLI AgentMux does not install", () => {
-        expect(installPackageField({ id: "kimi", npmPackage: "" })).toBe("");
+        expect(installPackageField({ id: "dsh", npmPackage: "" })).toBe("");
     });
 });

@@ -141,7 +141,7 @@ async fn a_start_runs_a_parked_agent_when_no_workspace_is_left() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_start_of_a_terminal_tier_cli_is_refused_and_leaves_no_block() {
+async fn a_start_of_an_agent_on_a_removed_harness_is_refused_and_leaves_no_block() {
     let state = crate::server::tests::test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
@@ -153,6 +153,6 @@ async fn a_start_of_a_terminal_tier_cli_is_refused_and_leaves_no_block() {
 
     let err = agent_attach::start_agent(&state, "ag-term").await.unwrap_err();
 
-    assert!(err.contains("no headless mode"), "{err}");
+    assert!(err.contains("no longer available"), "{err}");
     assert!(blocks_of(&state, "ag-term").is_empty(), "no block was made");
 }

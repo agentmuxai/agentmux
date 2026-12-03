@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_provider_srv_does_not_track_has_no_service() {
-        let (store, block_id) = pane_of("aider", serde_json::json!({}));
+        let (store, block_id) = pane_of("opencode", serde_json::json!({}));
         assert!(attach_model_api(&block_id, &env(&[("ANTHROPIC_BASE_URL", "https://proxy.example.com")]), &Some(store), &None).is_none());
     }
 

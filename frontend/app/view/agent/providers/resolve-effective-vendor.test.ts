@@ -13,9 +13,9 @@ describe("resolveEffectiveVendor", () => {
         expect(resolveEffectiveVendor("gemini", undefined)).toBe("google");
     });
 
-    it("returns the FIRST supportedVendors entry for a multi-vendor harness", () => {
-        expect(resolveEffectiveVendor("openclaw", undefined)).toBe("openai");
-        expect(resolveEffectiveVendor("muxcode", undefined)).toBe("ollama");
+    it("returns the FIRST supportedVendors entry for a harness with its own vendor", () => {
+        expect(resolveEffectiveVendor("opencode", undefined)).toBe("opencode");
+        expect(resolveEffectiveVendor("dsh", undefined)).toBe("deepseek");
     });
 
     it("returns \"custom\" whenever a base URL override is set, regardless of provider", () => {
