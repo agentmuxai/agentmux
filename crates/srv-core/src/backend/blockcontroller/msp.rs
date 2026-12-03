@@ -203,6 +203,12 @@ impl MspController {
         Controller::start(self, block_meta, None, false)
     }
 
+    /// The session id saved in the pane's meta: what the next launch would resume.
+    fn saved_session_id(&self) -> Option<String> {
+        let block = self.mstore.as_ref()?.get::<super::super::obj::Block>(&self.block_id).ok()??;
+        Some(super::super::obj::meta_get_string(&block.meta, core::META_SESSION_ID, "")).filter(|s| !s.is_empty())
+    }
+
     /// Ends the agent's session so the next message opens a new one (`Agents fresh`): the process is stopped and the pane's
     /// saved session id forgotten, so the launch that follows sends `session/start` and not `session/resume`. Only between
     /// turns; the check, the end of the session and the closing of stdin are one lock hold, so a message either started its
@@ -214,7 +220,7 @@ impl MspController {
             if inner.session.turn_active() || self.health_monitor.is_active_turn() {
                 return Err("a turn is running");
             }
-            let old = inner.session.forget_session();
+            let old = inner.session.forget_session().or_else(|| self.saved_session_id());
             inner.retired_sessions.extend(old.clone());
             inner.stdin_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);

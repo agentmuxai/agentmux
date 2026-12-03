@@ -108,10 +108,11 @@ impl MspSession {
         self.session_id.as_deref()
     }
 
-    /// The session is over for good (`Agents fresh`): the id that was open comes back, and nothing is left to resume.
+    /// The session is over for good (`Agents fresh`): the id that was open, or the one still waiting to be resumed (after an
+    /// idle `session/closed`, or while a `session/resume` is in flight), comes back, and nothing is left to resume.
     pub(super) fn forget_session(&mut self) -> Option<String> {
-        self.resume = None;
-        self.session_id.take()
+        let resume = self.resume.take();
+        self.session_id.take().or(resume)
     }
 
     /// A turn is running, or a message waits to start one.

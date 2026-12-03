@@ -394,6 +394,21 @@ async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
 
+/// A session the host unloaded while idle, or one still being resumed, is the one a fresh start must end: its id comes
+/// back and is retired though no session is open.
+#[test]
+fn a_fresh_start_ends_the_session_waiting_to_be_resumed() {
+    let c = controller();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+        inner.session.on_message(&json!({"jsonrpc": "2.0", "method": "session/closed", "params": {"sessionId": "s1"}}));
+        assert_eq!(inner.session.session_id(), None, "unloaded");
+    }
+    assert_eq!(c.start_fresh_session(), Ok(Some("s1".to_string())));
+    assert_eq!(c.inner.lock().unwrap().retired_sessions, vec!["s1".to_string()]);
+}
+
 /// A launch built from a pane meta that still holds the id `Agents fresh` ended starts a new session, not that one.
 #[test]
 fn a_launch_from_a_stale_pane_meta_does_not_resume_a_session_that_was_ended() {
