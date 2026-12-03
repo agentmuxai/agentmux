@@ -267,6 +267,7 @@ impl EventBus {
     /// A typed event as the frame srv writes to one WebSocket itself (`srvinfo` and `config` on
     /// connect): the same `rpc`/`eventrecv` frame a broadcast sends.
     pub fn typed_frame<E: super::mps_events::Event>(payload: &E::Payload) -> serde_json::Value {
+        let _site = crate::backend::mem_census::sites::enter();
         serde_json::json!({
             "eventtype": WS_EVENT_RPC,
             // typed-helper: builds the frame from a declared event and its payload type.
@@ -331,6 +332,9 @@ impl EventBus {
 
     /// [`Self::broadcast_event_lane`] for an already-built wire `Value`.
     pub fn broadcast_value_lane(&self, data: serde_json::Value, lane: Lane) {
+        // One clone of the whole event per connection happens here, so a big payload is copied once
+        // per open connection; the site names that cost in the `srv memory` line.
+        let _site = crate::backend::mem_census::sites::enter();
         let watches = self.watches.lock().unwrap();
         for (conn_id, watch) in watches.iter() {
             Self::try_send_lane(conn_id, watch, lane, data.clone());
