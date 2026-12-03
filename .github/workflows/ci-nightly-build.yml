@@ -281,8 +281,16 @@ jobs:
       # is what took the runner down (see the swap step above). Built one after the other they never
       # overlap, and the workspace run reuses the result. A [resources] line every 5 seconds (memory,
       # swap, free disk, biggest process) goes to the log, so if a runner still goes the log says why.
+      #
+      # The macOS leg's steps are cut before the job is, so the cache is saved. A job that reaches its own timeout is cancelled
+      # in the middle of its cache upload (12-03: the macOS test leg compiled for the whole 240 minutes, the post step sent the
+      # 1 GB cache to 100% and the runner was taken away before it was committed: no cache, and the next night builds from
+      # nothing again). A step that times out ends alone and the job goes on to its post steps with the minutes left. 170 and
+      # 25 leave 45 minutes of the 240 for the upload (about 10) and the rest of the job. A cold leg gets further each night.
+      # scripts/workflow-nightly-cache-save.test.mjs keeps the sum under the job's limit.
       - name: cargo test --workspace
         if: matrix.mode == 'test'
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 170 || 85 }}
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -315,6 +323,7 @@ jobs:
       # A separate suite, so it runs even when the workspace step above failed.
       - name: cargo test -p agentmux-cef --features test-authfile
         if: ${{ !cancelled() && matrix.mode == 'test' }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 85 }}
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
       # Superset invariant (protocol §3). Needs a Rust toolchain and a built
