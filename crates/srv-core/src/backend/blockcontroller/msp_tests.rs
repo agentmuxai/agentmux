@@ -395,6 +395,17 @@ fn only_a_completed_last_turn_is_clean() {
     assert!(!fx.turn_clean, "a failed turn gives no hint");
 }
 
+/// A turn can complete before the ack of its `turn/start` arrives: it is clean when the ack ends the last wait (Codex P2 on #8964).
+#[test]
+fn a_turn_completed_before_its_ack_is_still_clean_when_the_ack_ends_the_wait() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "work");
+    let early = completed(&mut s, "t1");
+    assert_eq!((early.turn_active, early.turn_clean), (None, false), "the start is not acknowledged yet: the turn is not over");
+    let fx = ack(&mut s, id, "t1", "started");
+    assert_eq!((fx.turn_active, fx.turn_clean), (Some(false), true));
+}
+
 /// `session/compact` goes out between turns only, and each answer is told apart: admitted, nothing to compact, refused.
 #[test]
 fn a_compaction_is_sent_between_turns_and_each_answer_is_told_apart() {

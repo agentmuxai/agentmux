@@ -73,6 +73,9 @@ pub(super) struct MspSession {
     /// Turns that completed while a `turn/start` was unanswered: its late ack
     /// may name one, which must not count as running again.
     ended_turns: HashSet<String>,
+    /// The last turn to complete did so cleanly, and no turn has started since: said when every turn is over, which can be
+    /// after its `turn/completed` when the `turn/start` ack comes late.
+    last_turn_clean: bool,
     /// `session/compact` requests sent and not answered yet.
     compact_requests: HashSet<u64>,
     /// Commands srv sent on its own (decisions, cancels, interrupts): an
@@ -97,6 +100,7 @@ impl MspSession {
             turn_requests: HashSet::new(),
             open_turns: HashSet::new(),
             ended_turns: HashSet::new(),
+            last_turn_clean: false,
             compact_requests: HashSet::new(),
             quiet: HashSet::new(),
             decided: HashSet::new(),
@@ -270,6 +274,7 @@ impl MspSession {
         };
         match method {
             "turn/started" => {
+                self.last_turn_clean = false;
                 if let Some(t) = turn_id {
                     if !self.ended_turns.contains(t) && self.open_turns.insert(t.to_string()) {
                         fx.turn_active = Some(true);
@@ -283,8 +288,8 @@ impl MspSession {
                         self.ended_turns.insert(t.to_string());
                     }
                 }
+                self.last_turn_clean = params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
                 self.settle(fx);
-                fx.turn_clean = fx.turn_active == Some(false) && params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
             }
             "session/contextUsage" if ours(params, &self.session_id) => {
                 let used = params.and_then(|p| p.get("usedTokens")).and_then(Value::as_u64);
@@ -401,6 +406,7 @@ impl MspSession {
         if !self.turn_active() {
             self.ended_turns.clear();
             fx.turn_active = Some(false);
+            fx.turn_clean = std::mem::take(&mut self.last_turn_clean);
         }
     }
 }
