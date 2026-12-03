@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>AgentMux icon for a dark taskbar: the dark icon with a white outline</title>
+  <!-- The same four blocks as agentmux-dark.svg, with a white outline instead of the dark one: for a dark Windows taskbar and title bar, where a dark outline vanishes. -->
+  <rect x="0" y="0" width="512" height="96" fill="#ffffff"/>
+  <rect x="12" y="12" width="488" height="72" fill="#6b82de"/>
+  <rect x="0" y="160" width="224" height="352" fill="#ffffff"/>
+  <rect x="12" y="172" width="200" height="328" fill="#6b82de"/>
+  <rect x="288" y="160" width="224" height="128" fill="#ffffff"/>
+  <rect x="300" y="172" width="200" height="104" fill="#6b82de"/>
+  <rect x="288" y="384" width="224" height="128" fill="#ffffff"/>
+  <rect x="300" y="396" width="200" height="104" fill="#6b82de"/>
+</svg>

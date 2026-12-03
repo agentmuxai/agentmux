@@ -4,6 +4,7 @@
 //
 // Every raster of the AgentMux app icon, drawn from the SVG sources in assets/icon/:
 //
+//   agentmux-dark-taskbar.svg  the dark icon with a white outline, for a dark Windows taskbar and title bar
 //   agentmux-dark.svg    the default: four blocks edge to edge on a transparent background, a solid dark outline, one blue-violet
 //   agentmux-light.svg   the same shape in a deeper blue-violet, for a light taskbar
 //   agentmux-tile.svg    the tiled icon (a dark square tile, the blocks inset): kept where a platform needs an opaque icon
@@ -210,12 +211,14 @@ export function outputs(root = ROOT) {
     const tile = readRects(readFileSync(join(root, "assets/icon/agentmux-tile.svg"), "utf8"));
     const dark = readRects(readFileSync(join(root, "assets/icon/agentmux-dark.svg"), "utf8"));
     const light = readRects(readFileSync(join(root, "assets/icon/agentmux-light.svg"), "utf8"));
+    // The dark icon with a white outline, for a dark taskbar and title bar (the Windows exe and window icon, the unplated set).
+    const darkBar = readRects(readFileSync(join(root, "assets/icon/agentmux-dark-taskbar.svg"), "utf8"));
     const out = [];
     const png = (path, c) => out.push({ path, bytes: encodePng(c) });
 
     for (const s of [16, 32, 48, 64, 128, 256, 512]) png(`assets/linux/icons/hicolor/${s}x${s}/apps/agentmux.png`, drawIcon(dark, s));
     png("frontend/app/asset/agentmux-icon.png", drawIcon(dark, 256));
-    out.push({ path: "crates/cef/resources/win/agentmux.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(dark, s))) });
+    out.push({ path: "crates/cef/resources/win/agentmux.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(darkBar, s))) });
     // The light one, embedded as resource 2 beside the dark one: the host swaps the window icon to it while Windows is in light mode.
     out.push({ path: "crates/cef/resources/win/agentmux-light.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(light, s))) });
     for (const s of [71, 150, 300]) png(`assets/favicon-${s}x${s}.png`, drawIcon(dark, s));
@@ -227,7 +230,7 @@ export function outputs(root = ROOT) {
     for (const s of [44, 71, 150, 310]) png(`${msix}/Square${s}x${s}Logo.png`, drawIcon(tile, s));
     png(`${msix}/Wide310x150Logo.png`, drawCentred(tile, 310, 150));
     for (const s of [16, 24, 32, 48, 256]) {
-        png(`${msix}/Square44x44Logo.targetsize-${s}_altform-unplated.png`, drawIcon(dark, s));
+        png(`${msix}/Square44x44Logo.targetsize-${s}_altform-unplated.png`, drawIcon(darkBar, s));
         png(`${msix}/Square44x44Logo.targetsize-${s}_altform-lightunplated.png`, drawIcon(light, s));
     }
 

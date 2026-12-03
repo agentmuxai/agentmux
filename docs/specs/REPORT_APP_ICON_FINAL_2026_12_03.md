@@ -8,8 +8,8 @@ Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The req
 
 | Surface | Final form | Source |
 |---|---|---|
-| Windows exe, window and title-bar icon (`agentmux.ico`, `agentmux-light.ico`) | outlined bare blocks (dark mark; light mark in the light ico) | `agentmux-dark.svg`, `agentmux-light.svg` |
-| Windows taskbar and Start list (`Square44x44Logo.targetsize-N_altform-unplated` / `-lightunplated`) | outlined bare blocks: dark mark for a dark taskbar, light mark for a light one | same |
+| Windows exe, window and title-bar icon (`agentmux.ico`, `agentmux-light.ico`) | outlined bare blocks (dark mark with a white outline; light mark with the dark outline in the light ico) | `agentmux-dark-taskbar.svg`, `agentmux-light.svg` |
+| Windows taskbar and Start list (`Square44x44Logo.targetsize-N_altform-unplated` / `-lightunplated`) | outlined bare blocks: dark mark with a white outline for a dark taskbar, light mark with the dark outline for a light one | `agentmux-dark-taskbar.svg`, `agentmux-light.svg` |
 | Tray and notification (`assets/favicon-{71,150,300}x*.png`) | outlined bare blocks, dark mark | `agentmux-dark.svg` |
 | Linux hicolor 16 to 512, and the frontend's 256 px icon | outlined bare blocks, dark mark | `agentmux-dark.svg` |
 | Web favicons (`favicon.svg`, `favicon-32.png`, `favicon-32-dark-mode.png`, `favicon.ico`) | outlined bare blocks, one icon (the dark-mode PNG is the same file, kept for sites that link it); no colour-scheme switch in the SVG | `agentmux-dark.svg` |
@@ -29,7 +29,7 @@ Drawn from the files the generator wrote (the mobile cells from the style-8 spec
 
 ## 3. Exact specifications
 
-- Colours: dark mark `#6b82de`, light mark `#4b5fcf`, outline `#111016`, all flat, no gradient. Mobile style 8: lavender `#c9d2f5`, navy `#2b3a8a` (contrast 6.76:1); dark variant tile `#111016`; tinted variant a grey-scale image.
+- Colours: dark mark `#6b82de`, light mark `#4b5fcf`, outline `#111016` (white `#ffffff` on the dark-taskbar icon: the dark outline vanished on a dark Windows taskbar in the look check), all flat, no gradient. Mobile style 8: lavender `#c9d2f5`, navy `#2b3a8a` (contrast 6.76:1); dark variant tile `#111016`; tinted variant a grey-scale image.
 - Canvas: transparent, 512 units square. Each block is an outer rectangle in the outline colour with the mark colour inside it, inset 12 units on every side (2.34 percent of the canvas). The outline is inside the block, so the blocks keep their full-bleed outer edges and the gaps stay transparent.
 - Blocks (outer rectangles, x y width height): bar `0 0 512 96`; tall `0 160 224 352`; right top `288 160 224 128`; right bottom `288 384 224 128`.
 - Whole pixels: every outer edge is a multiple of 32 units, so it lands on a whole pixel at 16, 32 and 48 px (1 unit of 32 = 1 px at 16 px). At 24 px (the Windows taskbar at 100 percent) some edges fall on half pixels, as in the old icon.

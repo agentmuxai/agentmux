@@ -36,12 +36,18 @@ describe("the icon sources", () => {
             for (const r of rects) expect(r.fill).toHaveLength(3);
             for (let i = 0; i < 8; i += 2) expect(rects[i].fill).toEqual([17, 16, 22]); // the outline, then the block's colour
         }
+        // The dark-taskbar icon is the dark icon with a white outline: same rectangles, same block colour.
+        const bar = readRects(read("assets/icon/agentmux-dark-taskbar.svg"));
+        const dark = readRects(read("assets/icon/agentmux-dark.svg"));
+        expect(bar.map((r, i) => (i % 2 === 0 ? { ...r, fill: [255, 255, 255] } : r))).toEqual(bar);
+        expect(bar.map((r) => ({ ...r, fill: 0 }))).toEqual(dark.map((r) => ({ ...r, fill: 0 })));
+        for (let i = 1; i < 8; i += 2) expect(bar[i].fill).toEqual(dark[i].fill);
         expect(readRects(read("assets/icon/agentmux-tile.svg"))).toHaveLength(5);
         expect(() => readRects('<svg><rect width="4" height="4" fill="url(#g)"/></svg>')).toThrow(/fill/);
     });
 
     it("sit on the 16 px grid: the outer edge of every block is a whole pixel at 16 px, and the colour is the outline's ring inside it", () => {
-        for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg"]) {
+        for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg", "assets/icon/agentmux-dark-taskbar.svg"]) {
             const rects = readRects(read(f));
             for (let i = 0; i < rects.length; i += 2) {
                 const [outer, inner] = [rects[i], rects[i + 1]];
@@ -76,7 +82,7 @@ describe("drawing", () => {
     it("keeps the same layout at 48 px (3 px per 32 units)", () => {
         const img = decode(out("packaging/msix/assets/Square44x44Logo.targetsize-48_altform-unplated.png"));
         expect(img.at(24, 4)).toEqual([107, 130, 222, 255]); // the bar
-        expect(img.at(0, 0)).toEqual([17, 16, 22, 255]); // the outline, a little more than a pixel
+        expect(img.at(0, 0)).toEqual([255, 255, 255, 255]); // the white outline of the dark-taskbar icon, a little more than a pixel
         expect(img.at(24, 12)[3]).toBe(0); // the gap under the bar (rows 9 to 14)
         expect(img.at(23, 30)[3]).toBe(0); // the gap between the columns
     });
