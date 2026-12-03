@@ -1,6 +1,6 @@
 # SPEC: Instant feedback on a window tab switch, cold or warm: show the destination in the click frame, finish the work after
 
-**Status:** active. Built in section 4.1 and the first half of 4.2 (PR #PRNUM); 4.4 was measured and not built (see its last paragraph). Task #48838 (continues #48725).
+**Status:** active. Built in section 4.1 and the first half of 4.2 (PR #8982); 4.4 was measured and not built (see its last paragraph). Task #48838 (continues #48725).
 **Author:** Jory. **Builds on:** `SPEC_WINDOW_TAB_SWITCH_DRAW_ON_INTENT_2026_11_12.md` (agent panes drawn ahead on pointer intent), `ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md` §5.2 (warm tab shown from the switch intent), and the pane shells-first turns (`frontend/app/block/mount-turns.ts`, PR 8864).
 **Lane:** panes and tabs (Camper), perf (Hollis owns the drawing-side stall, #48811: message Hollis before touching paint code).
 
