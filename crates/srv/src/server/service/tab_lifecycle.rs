@@ -184,6 +184,29 @@ fn log_slow_set_active_tab(
     );
 }
 
+/// One line for every SetActiveTab (the slow line above only appears past 200 ms): where the backend's time went, so a
+/// tab switch's share can be read against the page's (docs/specs/SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md §4.4).
+/// `total` is up to the end of the publish; the reply's build comes after it.
+fn log_set_active_tab_parts(
+    ws_id: &str,
+    tab_id: &str,
+    total: std::time::Duration,
+    timing: &ReducerTiming,
+    persist: std::time::Duration,
+    publish: std::time::Duration,
+) {
+    tracing::info!(
+        ws_id = %ws_id,
+        tab_id = %tab_id,
+        total_us = total.as_micros() as u64,
+        queue_wait_us = timing.lock_wait.as_micros() as u64,
+        reducer_us = timing.reducer.as_micros() as u64,
+        persist_us = persist.as_micros() as u64,
+        publish_us = publish.as_micros() as u64,
+        "[tab-switch:srv] SetActiveTab parts"
+    );
+}
+
 // Phase E.2c.3 — SetActiveTab routes through the reducer.
 // Read-through reads (e.g., GetWorkspace) still hit mstore
 // during the migration window, so the synchronous
@@ -239,8 +262,11 @@ pub(crate) async fn handle_set_active_tab(state: &AppState, call: &WebCallType) 
     if let Some(err) = apply_err {
         return WebReturnType::error(format!("SetActiveTab: SQLite write failed: {}", err));
     }
+    let publish_start = std::time::Instant::now();
     publish_events(state, &events);
+    let publish = publish_start.elapsed();
     log_slow_set_active_tab(&ws_id, &tab_id, call_start.elapsed(), &timing, persist);
+    log_set_active_tab_parts(&ws_id, &tab_id, call_start.elapsed(), &timing, persist, publish);
     if let Ok(ws) = store.must_get::<Workspace>(&ws_id) {
         let update = MuxObjUpdate {
             updatetype: "update".into(),

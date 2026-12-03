@@ -28,7 +28,6 @@ import {
     markTabShown,
     scheduleRevealLift,
     tabSwitching,
-    tabWasShown,
 } from "@/store/tab-reveal";
 import { creatingTabId, switchIntentTabId } from "@/store/tab-actions";
 import { focusManager } from "@/store/focusManager";
@@ -105,7 +104,6 @@ function WorkspaceElem(): JSX.Element {
             intent: switchIntentTabId(),
             tabIds: [...(ws()?.pinnedtabids ?? []), ...(ws()?.tabids ?? [])],
             keepLaidOut: keepInactiveTabsLaidOut(),
-            wasShown: tabWasShown,
         });
     // The tab displayed until a moment ago, while it skips rendering instead
     // of restyling everything in it (window-tab-visibility.ts `leaving`).
@@ -121,9 +119,11 @@ function WorkspaceElem(): JSX.Element {
         const next = targetTabId();
         const prev = displayTabId();
         if (next === prev) return;
-        // A tab already shown and kept laid out swaps in one frame, as a
-        // pane tab does: a cross-fade would only delay it (§6.4).
-        const instant = keepInactiveTabsLaidOut() && tabWasShown(next);
+        // A tab kept laid out swaps in one frame, as a pane tab does, shown
+        // before or after its first time: a cross-fade would only delay it
+        // (§6.4), and its view transition callback was the largest single
+        // cost of a cold switch (SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md).
+        const instant = keepInactiveTabsLaidOut();
         const apply = () => {
             if (instant) {
                 const seq = ++leavingSeq;
@@ -182,10 +182,14 @@ function WorkspaceElem(): JSX.Element {
     createEffect(() => {
         const id = displayTabId();
         const el = tabEls.get(id);
-        if (el) void el.getBoundingClientRect();
+        // Only while a reveal gate is waiting on this tab's layout: a forced layout in the switch's own
+        // task is time before the first frame.
+        if (el && untrack(tabSwitching)) void el.getBoundingClientRect();
         if (focusWhenShown === id) {
             focusWhenShown = null;
-            focusManager.focusShownTab(id);
+            // After the frame that shows the tab has been drawn, not before it: the caret is not what the
+            // person waits for, and a focus() on a tab just shown reads layout.
+            requestAnimationFrame(() => setTimeout(() => focusManager.focusShownTab(id), 0));
         }
     });
 
