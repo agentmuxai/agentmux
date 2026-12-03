@@ -67,6 +67,13 @@ pub struct Options {
     /// for) the writer longer than this is counted and named in the pass summary, so a pass that
     /// stops being bounded is visible in the log without a lab.
     pub hold_budget_ms: u64,
+    /// The most bytes one swap may move: the old file plus the compact file it builds. A zone whose
+    /// worst case (two old files) is over this is left raw for this pass and reported as
+    /// `TooBig` — the hold is linear in the bytes moved (measured ~7 ms/MiB), so this is what keeps
+    /// one swap inside `hold_budget_ms` until the swap itself can be made cheap (the metadata-flip
+    /// spec). Never silent: the pass logs every skipped zone with its bytes and counts them.
+    /// 0: no limit.
+    pub max_swap_bytes: i64,
 }
 
 impl Default for Options {
@@ -82,6 +89,8 @@ impl Default for Options {
             busy_ms: 10 * 60 * 1000,
             settle_ms: 60 * 60 * 1000,
             hold_budget_ms: 250,
+            // ~7 ms/MiB measured on this store: 32 MiB worst case is ~224 ms, inside the budget.
+            max_swap_bytes: 32 << 20,
         }
     }
 }
@@ -106,6 +115,9 @@ pub enum Outcome {
     Stopped,
     /// Another pass (another srv on the same store) is building this zone's file now.
     Busy,
+    /// Over `Options::max_swap_bytes`: left raw this pass so no single swap outruns the hold
+    /// budget. Counted and named every pass (the metadata-flip follow-up clears the backlog).
+    TooBig { bytes: i64 },
 }
 
 
@@ -574,6 +586,12 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
     report.bytes_before = size0;
     if already_compact(fs, zone, &gen, size0) {
         return Ok(Outcome::AlreadyCompact);
+    }
+    // The self-check on the swap: a swap moves the old file and the compact file it builds, so no
+    // more than 2 x this file. Over the byte budget the hold would outrun `hold_budget_ms`, and the
+    // zone is left raw and reported rather than silently skipped (#49143).
+    if opts.max_swap_bytes > 0 && size0.saturating_mul(2) > opts.max_swap_bytes {
+        return Ok(Outcome::TooBig { bytes: size0 });
     }
     if !opts.dry_run {
         // Another pass that got here first made it: it is theirs, and not this pass's to delete.

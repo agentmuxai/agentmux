@@ -311,6 +311,19 @@ fn a_pass_records_its_swap_hold_and_stays_under_the_hold_budget() {
 }
 
 #[test]
+fn a_zone_over_the_swap_byte_budget_is_left_raw_and_reported() {
+    let fs = store(&old_transcript(2));
+    let before = gen(&fs);
+    // One byte of budget: every zone is over it. It must be left exactly as it was, and say so.
+    let report = migrate_zone(&fs, ZONE, &Options { max_swap_bytes: 1, ..quick() }, &never());
+    assert!(matches!(report.outcome, Outcome::TooBig { bytes } if bytes > 0), "{:?}", report.outcome);
+    assert!(report.bytes_before > 0, "the report carries the zone's bytes for the backlog count");
+    assert_eq!(gen(&fs), before, "nothing was written");
+    assert!(text(&fs, "output").contains("\"stream_event\""), "left raw, not half compacted");
+    assert!(!exists(&fs, CONSOL), "no record claims it was compacted");
+}
+
+#[test]
 fn a_zone_without_a_transcript_and_one_with_nothing_to_drop_are_left_alone() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());
     assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Empty);
