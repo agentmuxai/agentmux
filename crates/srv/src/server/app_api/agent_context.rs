@@ -151,7 +151,7 @@ pub(crate) async fn handle_compact_self(
         Err(why) => return refused(why),
     };
     if let Err(why) = context_reading::schedule_compact(&block_id, agentmux_common::time::now_ms_u64()) {
-        return refused(why);
+        return refused(&why);
     }
     let focus_note = (message == "/compact" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
         .then_some("this harness takes no focus: it compacts with its own prompt");
@@ -191,7 +191,7 @@ pub(crate) async fn handle_fresh_self(
         return refused(why);
     }
     if let Err(why) = context_reading::schedule_compact(&block_id, agentmux_common::time::now_ms_u64()) {
-        return refused(why);
+        return refused(&why);
     }
     tracing::info!(block_id = %block_id, provider = %provider, handoff_chars = handoff.len(), "fresh session scheduled");
     tokio::spawn(fresh_when_turn_ends(state, block_id, handoff_message(&handoff)));
@@ -356,7 +356,7 @@ pub(crate) fn compact_message(focus: Option<&str>) -> String {
 
 /// srv's own compaction of a route agent whose context is far over its budget: the compaction `Agents compact` schedules,
 /// without a focus (the harness's summarizer decides what to keep). `Err(why)` when it can't be sent now.
-pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(), &'static str> {
+pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(), String> {
     let (provider, container) = provider_of(state, block_id).ok_or("the pane can't be read")?;
     let message = compact_request(&provider, container, None)?;
     context_reading::schedule_compact(block_id, agentmux_common::time::now_ms_u64())?;

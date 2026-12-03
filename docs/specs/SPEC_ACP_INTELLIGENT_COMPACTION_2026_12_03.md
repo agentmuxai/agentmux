@@ -73,6 +73,7 @@ Works for every ACP harness, and the build checks it per harness. After `start_f
 - `Agents context` works its hint out with the same rules as the turn-end note (the window's sizes, compaction offered only when announced) for an ACP agent, so the two agree.
 - A harness's command announcement counts while it replays a session it loads, so a restored agent keeps `Agents compact`.
 - A compaction is tied to the id of the `/compact` prompt: the end of any earlier prompt neither finishes it nor drops it.
+- The rule that refuses `Agents compact` and `Agents fresh` fewer than 50 calls after the last one does not hold an ACP agent whose context is past its fresh-start point (15% of the window, at most the setting): a harness's updates are not one per model call, and one without compaction has no other way to shed context. The ten minutes between two always hold, and a refusal says when it will be allowed (the minutes left, or the calls and the size).
 
 ### 4.5 The leader's note and the listings
 

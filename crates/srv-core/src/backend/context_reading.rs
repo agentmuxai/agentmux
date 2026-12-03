@@ -57,6 +57,9 @@ pub struct ContextReading {
     pub compacting: bool,
     /// Main-agent API calls since the last compaction (or since srv started).
     pub calls_since_compaction: u64,
+    /// The reading comes from an ACP harness's `usage_update`, which is not one per model call.
+    #[serde(skip)]
+    pub from_acp: bool,
     /// When the last compaction finished (unix ms).
     pub last_compaction_ms: Option<u64>,
     /// Compactions finished since this pane's reading began (kept in memory, as the rest is).
@@ -330,27 +333,39 @@ pub fn hint_for(block_id: &str, kind: HintFor) -> &'static str {
     })
 }
 
-/// Why a self-compaction can't be scheduled now, or `None`.
-pub fn refusal_reason(r: &ContextReading, now_ms: u64) -> Option<&'static str> {
+/// Why a self-compaction (or a fresh session) can't be scheduled now, or `None`, saying when it will be allowed. The count
+/// of calls does not stop an ACP agent whose context is already past its fresh-start point: a harness's updates are not one
+/// per model call and its context may grow far in few of them, and it may have no compaction to shed it with. The ten
+/// minutes between two always hold: they are what stops a compact, catch-up, compact loop.
+pub fn refusal_reason(r: &ContextReading, now_ms: u64) -> Option<String> {
     if r.compact_scheduled {
-        return Some("already scheduled");
+        return Some("already scheduled".to_string());
     }
     if r.compacting {
-        return Some("already compacting");
+        return Some("already compacting".to_string());
     }
-    let recent = |t: Option<u64>| t.is_some_and(|t| now_ms.saturating_sub(t) < MIN_MS_BETWEEN);
-    if recent(r.last_self_compact_ms) || recent(r.last_compaction_ms) {
-        return Some("too soon: the last compaction was under 10 minutes ago");
+    let left = |t: Option<u64>| t.map_or(0, |t| MIN_MS_BETWEEN.saturating_sub(now_ms.saturating_sub(t)));
+    let wait_ms = left(r.last_self_compact_ms).max(left(r.last_compaction_ms));
+    if wait_ms > 0 {
+        return Some(format!("too soon: the last compaction was under 10 minutes ago; allowed again in {} min", wait_ms.div_ceil(60_000)));
     }
-    if r.last_compaction_ms.is_some() && r.calls_since_compaction < MIN_CALLS_BETWEEN {
-        return Some("too soon: fewer than 50 calls since the last compaction");
+    if r.last_compaction_ms.is_none() || r.calls_since_compaction >= MIN_CALLS_BETWEEN {
+        return None;
     }
-    None
+    let open_at = r.from_acp.then(|| window_scaled(r.window, hint_at(), fresh_hint_at()).1);
+    if open_at.is_some_and(|at| r.tokens.unwrap_or(0) >= at) {
+        return None;
+    }
+    let calls = format!("allowed after {} more calls", MIN_CALLS_BETWEEN - r.calls_since_compaction);
+    Some(match open_at {
+        Some(at) => format!("too soon: fewer than {MIN_CALLS_BETWEEN} calls since the last compaction; {calls}, or once your context reaches {}K tokens", at / 1000),
+        None => format!("too soon: fewer than {MIN_CALLS_BETWEEN} calls since the last compaction; {calls}"),
+    })
 }
 
 /// Mark a self-compaction scheduled for `block_id`, unless it can't be:
 /// `Err(reason)`.
-pub fn schedule_compact(block_id: &str, now_ms: u64) -> Result<(), &'static str> {
+pub fn schedule_compact(block_id: &str, now_ms: u64) -> Result<(), String> {
     with(block_id, |r| {
         if let Some(why) = refusal_reason(r, now_ms) {
             return Err(why);
@@ -421,16 +436,16 @@ fn log_withheld(block_id: &str, r: &ContextReading, verdict: &str) {
     if tokens < hint_at() {
         return;
     }
-    let why = if verdict == "compact" && r.hinted {
-        "the hint was already given for this climb"
+    let why: String = if verdict == "compact" && r.hinted {
+        "the hint was already given for this climb".into()
     } else if r.compacting {
-        "a compaction is marked as running"
+        "a compaction is marked as running".into()
     } else if r.compact_scheduled {
-        "a compaction is waiting to be sent"
+        "a compaction is waiting to be sent".into()
     } else {
-        refusal_reason(r, agentmux_common::time::now_ms_u64()).unwrap_or("below the re-arm size")
+        refusal_reason(r, agentmux_common::time::now_ms_u64()).unwrap_or_else(|| "below the re-arm size".into())
     };
-    tracing::info!(block_id, tokens, why, "compaction hint withheld");
+    tracing::info!(block_id, tokens, why = %why, "compaction hint withheld");
 }
 
 /// At the end of a turn: the hint's note text when it's due. A compact hint
@@ -516,6 +531,7 @@ pub const COMPACTION_NOTE_KEY: &str = "compaction-result";
 pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
     let note = with(block_id, |r| {
         r.calls_since_compaction += 1;
+        r.from_acp = true;
         r.tokens = Some(used);
         r.window = window.filter(|w| *w > 0).or(r.window);
         r.observed_ms = Some(agentmux_common::time::now_ms_u64());
@@ -705,12 +721,32 @@ mod tests {
         assert_eq!(refusal_reason(&ok, now), None);
     }
 
+    /// An ACP agent past its fresh-start point is not held by the count of calls: its updates are not one per model call and it
+    /// may have no compaction to shed the context with. The refusal says when the way opens.
+    #[test]
+    fn an_acp_agent_past_its_fresh_point_is_not_held_by_the_call_count() {
+        let now = 100 * MIN_MS_BETWEEN;
+        let after = |tokens, from_acp, calls| ContextReading {
+            last_compaction_ms: Some(now - 2 * MIN_MS_BETWEEN),
+            calls_since_compaction: calls,
+            from_acp,
+            ..reading(tokens)
+        };
+        assert_eq!(refusal_reason(&after(300_000, true, 10), now), None, "300K on a 1M window is past 150K");
+        let below = refusal_reason(&after(100_000, true, 10), now).unwrap();
+        assert!(below.contains("40 more calls") && below.contains("150K tokens"), "{below}");
+        let native = refusal_reason(&after(300_000, false, 10), now).unwrap();
+        assert!(native.contains("40 more calls") && !native.contains("reaches"), "a Claude agent keeps the count: {native}");
+        let recent = ContextReading { last_compaction_ms: Some(now - 4 * 60_000), ..after(300_000, true, 10) };
+        assert!(refusal_reason(&recent, now).unwrap().contains("allowed again in 6 min"), "the ten minutes always hold");
+    }
+
     #[test]
     fn scheduling_holds_one_request_until_it_is_sent() {
         let b = block();
         observe_claude_frame(&b, &call("m1", 500_000));
         assert_eq!(schedule_compact(&b, 1), Ok(()));
-        assert_eq!(schedule_compact(&b, 2), Err("already scheduled"));
+        assert_eq!(schedule_compact(&b, 2), Err("already scheduled".to_string()));
         compact_sent(&b, false);
         assert_eq!(schedule_compact(&b, 3), Ok(()), "one that never went doesn't count");
         compact_sent(&b, true);
