@@ -10,11 +10,11 @@ import { AgentCardFilters } from "./AgentCardFilters";
 afterEach(() => cleanup());
 
 const NOW = () => new Date("2026-10-29T12:00:00Z");
-// gemini is free, goose is local, and a provider the data doesn't know has neither tag.
+// gemini is free, pi is local, and a provider the data doesn't know has neither tag.
 const CARDS: FilterableCard[] = [
     { provider: "gemini", installed: true },
     { provider: "unlisted", installed: true },
-    { provider: "goose", installed: false },
+    { provider: "pi", installed: false },
 ];
 
 function Harness(props: { installedKnown?: boolean; cards?: FilterableCard[]; disabled?: boolean }) {

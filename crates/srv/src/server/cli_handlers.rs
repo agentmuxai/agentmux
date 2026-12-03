@@ -920,7 +920,7 @@ pub(crate) struct LocatedCli {
     pub source: CliSource,
 }
 
-/// `resolvecli` for a provider that is a release download (goose), not an npm
+/// `resolvecli` for a provider that is a release download (Grok, Muse), not an npm
 /// package: the pinned file, its hash checked, unpacked under the install lock
 /// and marked complete (`backend::cli_download`).
 async fn resolve_by_download(

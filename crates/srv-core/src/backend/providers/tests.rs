@@ -6,16 +6,16 @@ use super::*;
 #[test]
 fn only_a_provider_listed_in_cli_usepath_uses_the_copy_on_path() {
     let setting = |value: serde_json::Value| std::collections::HashMap::from([(SETTING_USE_PATH.to_string(), value)]);
-    let listed = setting(serde_json::json!(["goose", "claude"]));
-    assert!(path_listed(&listed, "goose") && path_listed(&listed, "claude"));
+    let listed = setting(serde_json::json!(["grok", "claude"]));
+    assert!(path_listed(&listed, "grok") && path_listed(&listed, "claude"));
     assert!(!path_listed(&listed, "codex"));
     // Absent, empty or not a list of ids: AgentMux's copy for everyone.
-    assert!(!path_listed(&std::collections::HashMap::new(), "goose"));
-    assert!(!path_listed(&setting(serde_json::json!([])), "goose"));
-    assert!(!path_listed(&setting(serde_json::json!("goose")), "goose"));
-    assert!(!path_listed(&setting(serde_json::json!([1, null])), "goose"));
+    assert!(!path_listed(&std::collections::HashMap::new(), "grok"));
+    assert!(!path_listed(&setting(serde_json::json!([])), "grok"));
+    assert!(!path_listed(&setting(serde_json::json!("grok")), "grok"));
+    assert!(!path_listed(&setting(serde_json::json!([1, null])), "grok"));
     // No settings attached (a unit test, early boot): nobody uses PATH.
-    assert!(!uses_path_cli("goose"));
+    assert!(!uses_path_cli("grok"));
 }
 
 #[test]
@@ -23,21 +23,17 @@ fn canonical_ids_resolve() {
     assert!(get_provider("claude").is_some());
     assert!(get_provider("codex").is_some());
     assert!(get_provider("gemini").is_some());
-    assert!(get_provider("kimi").is_some());
-    assert!(get_provider("openclaw").is_some());
-    assert!(get_provider("qwen").is_some());
-    assert!(get_provider("muxcode").is_some());
 }
 
 /// The first-class harnesses are the lab doors the curation names, and never more than ten; every other provider is
 /// preview. A provider added later must be one or the other on purpose, and the eleventh first-class one fails here.
 #[test]
-fn the_first_class_harnesses_are_the_eight_lab_doors_and_at_most_ten() {
+fn the_first_class_harnesses_are_the_six_lab_doors_and_at_most_ten() {
     let mut first_class: Vec<&str> = all_providers().filter(|p| p.tier == Tier::FirstClass).map(|p| p.id).collect();
     first_class.sort_unstable();
     assert!(first_class.len() <= 10, "more than ten first-class harnesses: {first_class:?}");
-    assert_eq!(first_class, ["claude", "codex", "copilot", "gemini", "grok", "kimi", "muse", "qwen"]);
-    for id in ["aider", "cline", "crush", "opencode", "kilo", "openclaw", "dsh", "muxcode", "goose", "pi"] {
+    assert_eq!(first_class, ["claude", "codex", "copilot", "gemini", "grok", "muse"]);
+    for id in ["opencode", "dsh", "pi"] {
         assert_eq!(get_provider(id).map(|p| p.tier), Some(Tier::Preview), "{id} is preview");
     }
     assert_eq!((Tier::FirstClass.as_str(), Tier::Preview.as_str()), ("first_class", "preview"));
@@ -69,6 +65,8 @@ fn antigravity_is_not_a_provider_and_is_refused_with_why() {
         assert_ne!(p.styled_output_format, "agy-stream-json");
     }
     assert!(retired_reason_for_output_format("agy-stream-json").is_some());
+    assert!(retired_reason_for_output_format("kimi-stream-json").is_some());
+    assert!(retired_reason_for_output_format("qwen-stream-json").is_some());
     assert!(retired_reason_for_output_format("claude-stream-json").is_none());
     // Gemini keeps its own per-agent credential store; it never reads one that belonged to the retired harness.
     let g = get_provider("gemini").unwrap();
@@ -82,55 +80,15 @@ fn antigravity_is_not_a_provider_and_is_refused_with_why() {
     assert!(!seed.contains("antigravity") && !seed.contains("\"agy\""), "agent-seed.json still names it");
 }
 
-#[test]
-fn qwen_streams_claude_shaped_frames_under_its_own_format() {
-    // Qwen Code is a Gemini-CLI fork, but its stream-json is Claude Code's
-    // frame shape (verified on 0.24.0), and its reply text arrives only as
-    // partial-message deltas.
-    let p = get_provider("qwen").unwrap();
-    assert_eq!(p.styled_output_format, "qwen-stream-json");
-    assert!(p.launch_args.contains(&"--include-partial-messages"));
-    assert!(crate::backend::blockcontroller::subprocess::persists_user_record(p.styled_output_format));
-}
-
-#[test]
-fn kimi_takes_its_prompt_from_stdin_with_no_empty_prompt_flag() {
-    // kimi 1.37 exits "Invalid value for --prompt: Prompt cannot be empty"
-    // on `-p ""`, before reading stdin; `--print` alone reads stdin.
-    let p = get_provider("kimi").unwrap();
-    assert!(p.launch_args.contains(&"--print"));
-    assert!(!p.launch_args.contains(&"-p"), "{:?}", p.launch_args);
-    assert!(!p.launch_args.contains(&""), "{:?}", p.launch_args);
-}
-
-#[test]
-fn mux_code_is_subprocess_with_claude_stream_json() {
-    let p = get_provider("muxcode").unwrap();
-    assert_eq!(p.controller_type, ControllerType::Subprocess);
-    assert_eq!(p.controller_type_str(), "subprocess");
-    assert_eq!(p.styled_output_format, "claude-stream-json");
-    assert_eq!(p.cli_command, "muxcode");
-    assert_eq!(p.session_id_field, "session_id");
-    assert_eq!(p.resume_flag, Some("--resume"));
-    assert_eq!(p.npm_package, "@agentmuxai/muxcode");
-    assert_eq!(p.launch_args, &["run", "-p"]);
-    assert!(p.persistent_launch_args.is_none());
-}
-
 /// A provider's own installer folder is found before AgentMux restarts and picks up the new PATH.
 #[test]
 fn installer_folders_are_found_before_a_restart() {
-    // Every other provider either installs through npm or relies on PATH.
-    assert!(known_install_paths("kimi").is_empty());
     let home = std::path::PathBuf::from("/h");
-    let (goose, grok) = (super::goose_install_paths(Some(home.clone())), super::grok_install_paths(Some(home.clone())));
-    assert!(goose.contains(&home.join(".local").join("bin").join(if cfg!(windows) { "goose.exe" } else { "goose" })));
+    let grok = super::grok_install_paths(Some(home.clone()));
     assert_eq!(grok, vec![home.join(".grok").join("bin").join(if cfg!(windows) { "grok.exe" } else { "grok" })]);
-    assert!(super::goose_install_paths(None).is_empty() && super::grok_install_paths(None).is_empty());
-    assert_eq!(
-        super::aider_install_paths(Some(home.clone())),
-        vec![home.join(".local").join("bin").join(if cfg!(windows) { "aider.exe" } else { "aider" })]
-    );
+    assert!(super::grok_install_paths(None).is_empty());
+    // A harness that was removed has no install folder to look in.
+    assert!(known_install_paths("goose").is_empty() && known_install_paths("aider").is_empty());
     assert!(known_install_paths("claude").is_empty());
 }
 
@@ -150,7 +108,7 @@ fn pi_acp_is_pointed_at_the_pi_installed_beside_it() {
 
 #[test]
 fn every_provider_declares_at_least_one_supported_vendor() {
-    for id in ["claude", "codex", "gemini", "qwen", "kimi", "openclaw", "pi", "muxcode", "copilot"] {
+    for id in ["claude", "codex", "gemini", "pi", "copilot"] {
         let p = get_provider(id).unwrap_or_else(|| panic!("provider '{id}' not registered"));
         assert!(
             !p.supported_vendors.is_empty(),
@@ -170,10 +128,11 @@ fn aliases_resolve() {
     assert_eq!(get_provider("claude_code").unwrap().id, "claude");
     assert_eq!(get_provider("codex-cli").unwrap().id, "codex");
     assert_eq!(get_provider("gemini-cli").unwrap().id, "gemini");
-    assert_eq!(get_provider("qwen-code").unwrap().id, "qwen");
-    assert_eq!(get_provider("qwen3-coder").unwrap().id, "qwen");
-    assert_eq!(get_provider("kimi-cli").unwrap().id, "kimi");
-    assert_eq!(get_provider("openclaw-cli").unwrap().id, "openclaw");
+    // The names of a removed harness resolve to nothing: its agents are told why instead.
+    for gone in ["qwen-code", "qwen3-coder", "kimi-cli", "openclaw-cli", "mux-code", "kilocode", "cline-cli", "goose-cli", "aider-chat", "crush-cli"] {
+        assert!(get_provider(gone).is_none(), "{gone}");
+        assert!(retired_reason(gone).is_some(), "{gone}");
+    }
 }
 
 #[test]
@@ -188,20 +147,11 @@ fn all_providers_covers_every_registered_id_exactly_once() {
         "claude",
         "codex",
         "gemini",
-        "qwen",
-        "kimi",
-        "openclaw",
         "pi",
         "copilot",
-        "muxcode",
-        "kilo",
-        "cline",
         "opencode",
-        "goose",
         "grok",
         "dsh",
-        "aider",
-        "crush",
         "muse",
     ] {
         assert_eq!(
@@ -210,7 +160,7 @@ fn all_providers_covers_every_registered_id_exactly_once() {
             "expected exactly one entry for {expected}, got {ids:?}"
         );
     }
-    assert_eq!(ids.len(), 18, "must not silently gain/lose a provider: {ids:?}");
+    assert_eq!(ids.len(), 9, "must not silently gain/lose a provider: {ids:?}");
 }
 
 #[test]
@@ -276,25 +226,6 @@ fn gemini_auth_extra_env() {
 }
 
 #[test]
-fn kimi_is_subprocess_controller() {
-    let p = get_provider("kimi").unwrap();
-    assert_eq!(p.controller_type, ControllerType::Subprocess);
-    assert_eq!(p.controller_type_str(), "subprocess");
-    assert_eq!(p.styled_output_format, "kimi-stream-json");
-    assert_eq!(p.cli_command, "kimi");
-    assert!(p.npm_package.is_empty());
-}
-
-#[test]
-fn openclaw_is_acp_controller() {
-    let p = get_provider("openclaw").unwrap();
-    assert_eq!(p.controller_type, ControllerType::Acp);
-    assert_eq!(p.controller_type_str(), "acp");
-    assert_eq!(p.styled_output_format, "acp");
-    assert!(p.resume_flag.is_none());
-}
-
-#[test]
 fn pi_is_acp_controller() {
     let p = get_provider("pi").unwrap();
     assert_eq!(p.controller_type, ControllerType::Acp);
@@ -326,7 +257,7 @@ fn claude_declares_base_url_env_var() {
 
 #[test]
 fn non_claude_providers_have_no_base_url_env_var() {
-    for id in ["codex", "gemini", "qwen", "kimi", "openclaw", "pi", "copilot", "muxcode"] {
+    for id in ["codex", "gemini", "pi", "copilot"] {
         let p = get_provider(id).unwrap();
         assert!(
             p.base_url_env_var.is_none(),
@@ -344,12 +275,8 @@ fn startup_instructions_filename_matches_researched_table() {
         ("claude", Some("CLAUDE.md")),
         ("codex", Some("AGENTS.md")),
         ("gemini", Some("GEMINI.md")),
-        ("qwen", Some("QWEN.md")),
         ("copilot", Some("AGENTS.md")),
-        ("openclaw", Some("AGENTS.md")),
         ("pi", Some("AGENTS.md")),
-        ("muxcode", Some("CLAUDE.md")),
-        ("kimi", None),
     ];
     for (id, filename) in expected {
         let p = get_provider(id).unwrap_or_else(|| panic!("provider '{id}' not registered"));
@@ -358,15 +285,6 @@ fn startup_instructions_filename_matches_researched_table() {
             "provider '{id}' startup_instructions_filename mismatch"
         );
     }
-}
-
-#[test]
-fn kimi_has_no_startup_instructions_filename() {
-    let p = get_provider("kimi").unwrap();
-    assert!(
-        p.startup_instructions_filename.is_none(),
-        "kimi has no confirmed native startup-instructions file — see SPEC_PROVIDER_AWARE_STARTUP_INSTRUCTIONS_2026_08_24.md §2"
-    );
 }
 
 // docs/specs/SPEC_BLOCK_AMBIENT_HOME_DIR_IDENTITY_BINDING_2026_08_25.md.
@@ -778,15 +696,6 @@ mod prepare_provider_auth_dir_tests {
 }
 
 #[test]
-fn terminal_tier_harnesses_run_on_the_cmd_controller() {
-    for id in ["aider", "crush"] {
-        let p = get_provider(id).unwrap();
-        assert_eq!(p.controller_type, ControllerType::Terminal, "{id}");
-        assert_eq!(p.controller_type_str(), "cmd", "{id}");
-    }
-}
-
-#[test]
 fn muse_runs_its_msp_host_on_the_msp_controller() {
     let p = get_provider("muse").unwrap();
     assert_eq!(p.controller_type, ControllerType::Msp);
@@ -816,15 +725,13 @@ fn muse_resolves_to_the_binary_its_launcher_installed() {
 }
 
 #[test]
-fn a_terminal_tier_pane_is_a_terminal_started_at_once() {
-    let mut meta = crate::backend::obj::MetaMapType::new();
-    apply_terminal_pane_meta(get_provider("aider").unwrap(), &mut meta);
-    assert_eq!(meta["view"], "term");
-    assert_eq!(meta["cmd:interactive"], true);
-    assert_eq!(meta["cmd:runonstart"], true);
-    let mut other = crate::backend::obj::MetaMapType::new();
-    apply_terminal_pane_meta(get_provider("kilo").unwrap(), &mut other);
-    assert!(other.is_empty());
+fn no_harness_is_a_terminal_tier_pane_now() {
+    // Aider and Crush, the last two terminal-tier harnesses, were removed: every pane keeps its own view.
+    for p in all_providers() {
+        let mut meta = crate::backend::obj::MetaMapType::new();
+        apply_terminal_pane_meta(p, &mut meta);
+        assert!(meta.is_empty(), "{}", p.id);
+    }
 }
 
 mod auto_compact_window_tests {
@@ -926,5 +833,34 @@ mod auto_compact_window_tests {
         let dir = tempfile::tempdir().unwrap();
         assert!(!seed_auto_compact_window(get_provider("codex").unwrap(), &dir.path().to_string_lossy(), 600_000).unwrap());
         assert!(!dir.path().join("settings.json").exists());
+    }
+}
+
+/// The nine harnesses removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi, MuxCode, OpenClaw, Qwen Code) are
+/// not providers under any name, their agents are told one sentence, and nothing of them installs or is seeded.
+#[test]
+fn the_nine_removed_harnesses_are_not_providers_and_say_why() {
+    let gone = ["aider", "cline", "crush", "goose", "kilo", "kimi", "muxcode", "openclaw", "qwen"];
+    for id in gone {
+        assert!(get_provider(id).is_none(), "{id}");
+        let why = retired_reason(id).unwrap_or_else(|| panic!("{id} has no reason"));
+        assert!(why.contains("no longer available") && why.contains("another harness") && why.contains("delete"), "{why}");
+        assert!(known_install_paths(id).is_empty(), "{id}");
+        assert!(crate::backend::cli_download::download_spec(id).is_none(), "{id}");
+        assert!(!crate::backend::cli_download::is_managed_install(id), "{id}");
+    }
+    let seed = include_str!("../../../agent-seed.json");
+    let ids: Vec<String> = serde_json::from_str::<serde_json::Value>(seed).unwrap()["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["provider"].as_str().unwrap_or_default().to_string())
+        .collect();
+    for id in gone {
+        assert!(!ids.iter().any(|p| p == id), "agent-seed.json still seeds {id}");
+    }
+    // Every harness that stays is offered, and none of them has a reason.
+    for id in ["claude", "codex", "gemini", "grok", "muse", "copilot", "opencode", "dsh", "pi"] {
+        assert!(get_provider(id).is_some() && retired_reason(id).is_none(), "{id}");
     }
 }

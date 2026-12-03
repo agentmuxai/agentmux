@@ -207,7 +207,7 @@
 154 crates/srv-core/src/broker/state.rs::update
 106 crates/srv-core/src/identity/auth_dirs.rs::compute_and_ensure_account_dir
 134 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
-125 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
+122 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
 148 crates/srv-core/src/migrations/m0022_identity_store_links_backfill.rs::M0022IdentityStoreLinksBackfill::up
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
 146 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_mcp_servers
@@ -281,7 +281,7 @@
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
-122 frontend/app/element/ProviderLogo.tsx::ProviderLogo
+110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
 111 frontend/app/element/anchored-popover.tsx::AnchoredPopover
 126 frontend/app/element/flyoutmenu.tsx::FlyoutMenu
 160 frontend/app/element/install/install-session.ts::createInstallSession

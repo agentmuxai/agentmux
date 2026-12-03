@@ -90,7 +90,7 @@ pub fn skills_index_text(skills: &[AgentSkill], provider_id: &str) -> String {
 /// `.claude/hooks.json` if a `hooks` content entry is present, auto-injects
 /// the AgentMux MCP server entry, and applies `{{VARIABLE}}` template
 /// substitution throughout. An unrecognized `provider_id`, or one with no
-/// confirmed native file (currently only `kimi`), gets no instructions
+/// confirmed native file, gets no instructions
 /// file written at all — never a silent `CLAUDE.md` fallback.
 ///
 /// The one builder of an agent launch's config files; both launch entry points call it through `render_agent_config_files`.
@@ -137,7 +137,7 @@ pub fn build_config_files(
     instructions_parts.push(skills_index_text(skills, provider_id));
 
     // Resolved per-provider — `None` for an unrecognized provider_id or one
-    // with no confirmed native file (kimi) skips writing this file
+    // with no confirmed native file skips writing this file
     // entirely rather than guessing "CLAUDE.md".
     // Written even when empty: srv injects the Global Memory into it at write
     // time (`inject_global_bundles`), and with the skills index gone for
@@ -1788,11 +1788,8 @@ mod tests {
             ("claude", "CLAUDE.md"),
             ("codex", "AGENTS.md"),
             ("gemini", "GEMINI.md"),
-            ("qwen", "QWEN.md"),
             ("copilot", "AGENTS.md"),
-            ("openclaw", "AGENTS.md"),
             ("pi", "AGENTS.md"),
-            ("muxcode", "CLAUDE.md"),
         ];
         for (provider_id, expected_filename) in cases {
             let mut content_map = HashMap::new();
@@ -1814,26 +1811,9 @@ mod tests {
     }
 
     #[test]
-    fn test_build_config_files_kimi_gets_no_instructions_file() {
-        // Confirmed absence (SPEC_PROVIDER_AWARE_STARTUP_INSTRUCTIONS_2026_08_24.md
-        // §2): Kimi has no native file-based startup-instructions
-        // discovery — writing one would be inert output nobody reads.
-        let mut content_map = HashMap::new();
-        content_map.insert("soul".to_string(), "You are Aria.".to_string());
-        content_map.insert("agentmd".to_string(), "## Instructions".to_string());
-        content_map.insert("memory".to_string(), "Some memory content".to_string());
-        let files = build_config_files(&content_map, &[], "Aria", "agent-1", "aria", "/tmp/aria", "kimi");
-        assert!(
-            files.iter().all(|f| !f.filename.ends_with(".md") || f.filename.starts_with(".claude/")),
-            "kimi must get no top-level instructions file, even with soul/agentmd/memory content present: {:?}",
-            files.iter().map(|f| &f.filename).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
     fn test_build_config_files_unrecognized_provider_gets_no_instructions_file() {
         // An unrecognized provider_id (typo, not-yet-registered) must not
-        // silently fall back to "CLAUDE.md" — same no-op path as kimi.
+        // silently fall back to "CLAUDE.md" — the no-op path of a provider with no native file.
         // .claude/settings.json and .mcp.json are still written (they're
         // provider-unconditional today, unaffected by this spec — §5's
         // ".claude/-namespaced files... out of scope"), so this checks
@@ -1916,7 +1896,7 @@ mod tests {
             make_agent_skill("Deploy Checklist", "Use before a deploy", "1. Test\n2. Ship"),
             make_skill("Test", "test", "Run tests", "Run: test suite"),
         ];
-        for provider in ["codex", "gemini", "qwen"] {
+        for provider in ["codex", "gemini"] {
             let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", provider);
             let startup = files.iter().find(|f| f.filename != ".claude/skills/deploy-checklist/SKILL.md" && f.content.contains("Available Skills")).unwrap();
             assert!(startup.content.contains("Read a skill's file before you act"), "{provider}");
@@ -1959,8 +1939,8 @@ mod tests {
         let skills = vec![make_skill("Deploy", "deploy", "Deploy the app", "Run: deploy all")];
         let files = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "claude");
         assert!(files.iter().any(|f| f.filename == "CLAUDE.md"), "{:?}", files.iter().map(|f| &f.filename).collect::<Vec<_>>());
-        let kimi = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "kimi");
-        assert!(!kimi.iter().any(|f| f.filename == "CLAUDE.md" || f.filename == "AGENTS.md"), "kimi has no file");
+        let unknown = build_config_files(&HashMap::new(), &skills, "Aria", "agent-1", "aria", "/tmp/aria", "not-a-real-provider");
+        assert!(!unknown.iter().any(|f| f.filename == "CLAUDE.md" || f.filename == "AGENTS.md"), "an unknown provider has no file");
     }
 
     const LEGACY_CLAUDE_MD: &str = "\n# Available Skills\n\nUse `/<trigger>` to invoke a skill.\n\n\

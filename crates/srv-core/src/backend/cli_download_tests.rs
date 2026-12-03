@@ -122,18 +122,18 @@ fn every_download_names_a_registered_provider_its_pin_and_a_well_formed_asset_pe
 }
 
 #[test]
-fn only_a_registered_provider_has_a_download_and_goose_and_grok_do() {
-    assert!(download_spec("goose").is_some() && download_spec("grok").is_some());
-    for id in ["claude", "../goose", "", "goose "] {
+fn only_a_registered_provider_has_a_download_and_grok_and_muse_do() {
+    assert!(download_spec("muse").is_some() && download_spec("grok").is_some());
+    for id in ["claude", "../grok", "", "grok "] {
         assert!(download_spec(id).is_none(), "{id:?}");
     }
 }
 
 #[test]
 fn the_program_lives_in_bin_with_exe_on_windows_only() {
-    let bin = download_bin(Path::new("d"), "goose");
+    let bin = download_bin(Path::new("d"), "grok");
     assert_eq!(bin.parent().unwrap(), Path::new("d").join("bin"));
-    assert_eq!(bin.file_name().unwrap().to_string_lossy(), if cfg!(windows) { "goose.exe" } else { "goose" });
+    assert_eq!(bin.file_name().unwrap().to_string_lossy(), if cfg!(windows) { "grok.exe" } else { "grok" });
 }
 
 #[test]

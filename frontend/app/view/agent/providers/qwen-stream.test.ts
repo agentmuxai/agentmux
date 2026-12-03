@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 
 import { readsMainAgentUsage } from "../main-agent-usage";
-import { PROVIDERS } from "./catalog";
 import { createTranslator } from "./translator-factory";
 
 // Qwen Code 0.24's `--output-format stream-json` writes Claude Code's frame
@@ -49,16 +48,7 @@ const realErrorResult = {
     error: { message: "No auth type is selected." },
 };
 
-describe("Qwen Code's stream", () => {
-    it("is read as its own Claude-shaped format", () => {
-        expect(PROVIDERS.qwen.styledOutputFormat).toBe("qwen-stream-json");
-    });
-
-    it("is launched with partial messages, where the Claude translator reads reply text", () => {
-        expect(PROVIDERS.qwen.launchArgs).toContain("--include-partial-messages");
-        expect(PROVIDERS.qwen.styledArgs).toContain("--include-partial-messages");
-    });
-
+describe("the qwen-stream-json translator (reads stored Qwen Code history)", () => {
     it("renders streamed text and tool calls (the Gemini translator dropped them)", () => {
         const t = createTranslator("qwen-stream-json");
         // With --include-partial-messages Qwen streams Claude-style deltas.

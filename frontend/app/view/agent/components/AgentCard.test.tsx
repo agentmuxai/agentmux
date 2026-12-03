@@ -348,7 +348,7 @@ describe("AgentCard tags", () => {
     });
 
     it("shows no chip for a provider that is neither free nor local", () => {
-        for (const provider of ["muse", "kimi", "nothing-here"]) {
+        for (const provider of ["muse", "nothing-here"]) {
             cleanup();
             const { container } = renderTags(provider);
             expect(container.querySelectorAll(".ui-tag--chip")).toHaveLength(0);
@@ -441,9 +441,9 @@ describe("AgentCard tags", () => {
         vi.useFakeTimers({ toFake: ["Date"] });
         vi.setSystemTime(new Date("2026-10-29T12:00:00Z"));
         try {
-            const { container } = renderTags("kilo");
+            const { container } = renderTags("gemini");
             const detail = container.querySelector('[data-testid="agent-access-tag-detail-free"]');
-            expect(detail?.textContent).toContain("200 requests an hour");
+            expect(detail?.textContent).toContain("250 requests a day");
             expect(detail?.textContent).toContain("checked 2026-10-29");
         } finally {
             vi.useRealTimers();

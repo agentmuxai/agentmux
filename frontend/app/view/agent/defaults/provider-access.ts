@@ -139,48 +139,11 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
         },
     },
     {
-        provider: "qwen",
-        local: {
-            how: claim(
-                "Point it at an OpenAI-compatible server (OPENAI_BASE_URL); its README names Ollama and vLLM.",
-                "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
-            ),
-            note: claim(
-                "Open bugs on Ollama: zero-argument tools are rejected (#12878).",
-                "https://github.com/QwenLM/qwen-code/issues/12878"
-            ),
-        },
-        plain: claim(
-            "Its own free sign-in ended on 2026-04-15.",
-            "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
-        ),
-    },
-    {
-        provider: "kimi",
-        plain: claim(
-            "Not free: Kimi Code is a membership benefit and the API needs a $1 minimum recharge.",
-            "https://www.kimi.com/code/docs/en/"
-        ),
-    },
-    {
         provider: "pi",
         local: {
             how: claim(
                 "Add an Ollama or LM Studio provider to models.json (api: openai-completions).",
                 "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/models.md"
-            ),
-        },
-    },
-    {
-        provider: "openclaw",
-        local: {
-            how: claim(
-                "Use Ollama's native API URL, not the /v1 one.",
-                "https://docs.openclaw.ai/providers/ollama"
-            ),
-            note: claim(
-                "Its docs say the /v1 URL breaks tool calling.",
-                "https://docs.openclaw.ai/providers/ollama"
             ),
         },
     },
@@ -212,72 +175,6 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
             how: claim(
                 "Finds Ollama on this computer by itself (127.0.0.1:11434); the model needs tool calls and streaming.",
                 "https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/use-byok-models"
-            ),
-        },
-    },
-    {
-        provider: "kilo",
-        free: {
-            route: "signin",
-            lead: "Free models, no card",
-            limits: claim(
-                "200 requests an hour per network address on the free models.",
-                "https://kilo.ai/docs/gateway/models-and-providers"
-            ),
-            catches: [
-                claim(
-                    "The lineup changes: hosted promotions can end.",
-                    "https://kilo.ai/landing/free-models"
-                ),
-                claim(
-                    "Some free models require data collection.",
-                    "https://kilo.ai/docs/gateway/usage-and-billing"
-                ),
-            ],
-            card: "no",
-            phone: "unknown",
-            signupUrl: "https://app.kilo.ai",
-            steps: [
-                "Create a free account at the link.",
-                "In Kilo, run /connect and sign in.",
-                "Pick Auto Free, or a model marked Free.",
-            ],
-        },
-        local: {
-            how: claim(
-                "An OpenCode fork with the same config: add an Ollama provider to kilo.jsonc.",
-                "https://kilo.ai/docs/code-with-ai/platforms/cli"
-            ),
-        },
-    },
-    {
-        provider: "cline",
-        free: {
-            route: "signin",
-            lead: "Free models with a Cline account",
-            limits: claim(
-                "A rotating promotion with a quota that isn't published.",
-                "https://docs.cline.bot/getting-started/free-models"
-            ),
-            catches: [
-                claim(
-                    "Free usage may be used to help improve model performance.",
-                    "https://docs.cline.bot/getting-started/free-models"
-                ),
-            ],
-            card: "unknown",
-            phone: "unknown",
-            signupUrl: "https://app.cline.bot",
-            steps: [
-                "Sign up with Google, GitHub or email.",
-                "Run cline auth and sign in.",
-                "Set the provider to Cline and pick a model tagged FREE.",
-            ],
-        },
-        local: {
-            how: claim(
-                "Supports Ollama, LM Studio and OpenAI-compatible endpoints (cline auth -p <provider> -b <base url>).",
-                "https://docs.cline.bot/cli/cli-reference.md"
             ),
         },
     },
@@ -321,19 +218,6 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
         },
     },
     {
-        provider: "goose",
-        local: {
-            how: claim(
-                "Supports Ollama (OLLAMA_HOST), LM Studio and OpenAI-compatible hosts.",
-                "https://goose-docs.ai/docs/getting-started/providers/"
-            ),
-            note: claim(
-                "It relies on tool calling: a model without it can only chat.",
-                "https://goose-docs.ai/docs/getting-started/providers/"
-            ),
-        },
-    },
-    {
         provider: "grok",
         free: {
             route: "signin",
@@ -372,32 +256,6 @@ export const PROVIDER_ACCESS: readonly ProviderAccess[] = [
                 "https://github.com/ollama/ollama/blob/main/docs/integrations/deepseek-harness.mdx"
             ),
         },
-    },
-    {
-        provider: "aider",
-        local: {
-            how: claim(
-                "Set OLLAMA_API_BASE and use ollama_chat/<model>; LM Studio works too.",
-                "https://aider.chat/docs/llms/ollama.html"
-            ),
-            note: claim(
-                "Edits as text, so small models do better here than in tool-calling agents. No release since 2025-08.",
-                "https://aider.chat/docs/more/edit-formats.html"
-            ),
-        },
-    },
-    {
-        provider: "crush",
-        local: {
-            how: claim(
-                "Add an Ollama or OpenAI-compatible provider (provider add ... --base-url).",
-                "https://github.com/charmbracelet/crush"
-            ),
-        },
-        plain: claim(
-            "Not free: its own provider is a subscription.",
-            "https://github.com/charmbracelet/crush"
-        ),
     },
     {
         provider: "muse",

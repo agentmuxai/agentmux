@@ -70,16 +70,6 @@ const CLI_DEFS = [
         containerSupported: false,
     },
     {
-        id: "kimi",
-        name: "Kimi",
-        provider: "kimi",
-        icon: "\u25C8",                  // ◈
-        description: "Moonshot's 262k-context agent",
-        bus: "kimi",
-        // No container image built yet — host-only until agentmux/kimi ships.
-        containerSupported: false,
-    },
-    {
         id: "pi",
         name: "Pi",
         provider: "pi",
@@ -87,16 +77,6 @@ const CLI_DEFS = [
         description: "Minimal multi-provider coding agent",
         bus: "pi",
         // No container image built yet — host-only until agentmux/pi ships.
-        containerSupported: false,
-    },
-    {
-        id: "openclaw",
-        name: "OpenClaw",
-        provider: "openclaw",
-        icon: "\u25CE",                  // ◎
-        description: "ACP orchestration platform",
-        bus: "openclaw",
-        // Needs host access to orchestrate other agents.
         containerSupported: false,
     },
     {
@@ -110,39 +90,12 @@ const CLI_DEFS = [
         containerSupported: false,
     },
     {
-        id: "kilo",
-        name: "Kilo",
-        provider: "kilo",
-        icon: "K",
-        description: "Open-source agent with 500+ models",
-        bus: "kilo",
-        containerSupported: false,
-    },
-    {
-        id: "cline",
-        name: "Cline",
-        provider: "cline",
-        icon: "C",
-        description: "Plan-then-act agent, any model",
-        bus: "cline",
-        containerSupported: false,
-    },
-    {
         id: "opencode",
         name: "OpenCode",
         provider: "opencode",
         icon: "O",
         description: "Open-source agent, 75+ providers",
         bus: "opencode",
-        containerSupported: false,
-    },
-    {
-        id: "goose",
-        name: "goose",
-        provider: "goose",
-        icon: "G",
-        description: "Open-source agent from the Linux Foundation",
-        bus: "goose",
         containerSupported: false,
     },
     {
@@ -161,24 +114,6 @@ const CLI_DEFS = [
         icon: "D",
         description: "DeepSeek's open-source harness (preview)",
         bus: "dsh",
-        containerSupported: false,
-    },
-    {
-        id: "aider",
-        name: "Aider",
-        provider: "aider",
-        icon: "A",
-        description: "Git-native pair programmer",
-        bus: "aider",
-        containerSupported: false,
-    },
-    {
-        id: "crush",
-        name: "Crush",
-        provider: "crush",
-        icon: "C",
-        description: "Charm's terminal coding agent",
-        bus: "crush",
         containerSupported: false,
     },
     {

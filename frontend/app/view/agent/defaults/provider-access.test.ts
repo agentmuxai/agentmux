@@ -91,8 +91,8 @@ describe("who gets which tag", () => {
     const tagged = (label: "Free" | "Local") =>
         PROVIDER_ACCESS.map((a) => a.provider).filter((p) => accessTagsFor(p, CHECKED).some((t) => t.label === label));
 
-    it("gives Free to six providers", () => {
-        expect(tagged("Free").sort()).toEqual(["cline", "copilot", "gemini", "grok", "kilo", "opencode"]);
+    it("gives Free to four providers", () => {
+        expect(tagged("Free").sort()).toEqual(["copilot", "gemini", "grok", "opencode"]);
     });
 
     it("gives Codex no Free tag until it is tested on a real Free account, and Claude Code none either", () => {
@@ -100,12 +100,12 @@ describe("who gets which tag", () => {
         expect(freeTagFor(getProviderAccess("claude"), CHECKED)).toBeNull();
     });
 
-    it("gives Local to fourteen providers, Codex and Claude Code among them, and not to Kimi", () => {
+    it("gives Local to seven providers, Codex and Claude Code among them, and not to Gemini or Muse", () => {
         const local = tagged("Local");
-        expect(local).toHaveLength(14);
+        expect(local).toHaveLength(7);
         expect(local).toContain("codex");
         expect(local).toContain("claude");
-        for (const none of ["gemini", "muse", "kimi"]) expect(local).not.toContain(none);
+        for (const none of ["gemini", "muse"]) expect(local).not.toContain(none);
     });
 
     it("lists Free before Local on a card that has both", () => {
@@ -158,7 +158,7 @@ describe("the Free and Local tags", () => {
 
     it("turns Free neutral, not hidden, once its claims are stale, and says so", () => {
         const stale = daysAfter("2026-10-29", STALE_DAYS + 1);
-        const tag = freeTagFor(getProviderAccess("kilo"), stale)!;
+        const tag = freeTagFor(getProviderAccess("copilot"), stale)!;
         expect(tag.tone).toBe("neutral");
         expect(tag.checked.text).toBe("Not re-checked since 2026-10-29");
     });
@@ -195,7 +195,7 @@ describe("the Free and Local tags", () => {
 describe("the card filters", () => {
     const cards = [
         { provider: "opencode", installed: true },
-        { provider: "kilo", installed: false },
+        { provider: "dsh", installed: false },
         { provider: "gemini", installed: true },
         { provider: "codex", installed: undefined },
         { provider: "claude", installed: true },
@@ -210,8 +210,8 @@ describe("the card filters", () => {
     });
 
     it("narrows: more than one selected keeps only a card that passes them all", () => {
-        expect(names(["free"])).toEqual(["opencode", "kilo", "gemini"]);
-        expect(names(["free", "local"])).toEqual(["opencode", "kilo"]);
+        expect(names(["free"])).toEqual(["opencode", "gemini"]);
+        expect(names(["free", "local"])).toEqual(["opencode"]);
         expect(names(["free", "local", "installed"])).toEqual(["opencode"]);
     });
 
@@ -220,8 +220,8 @@ describe("the card filters", () => {
     });
 
     it("gives each chip the count it would leave on top of what is selected", () => {
-        expect(filterCounts(cards, none, CHECKED)).toEqual({ free: 3, local: 4, installed: 3 });
-        expect(filterCounts(cards, new Set<CardFilter>(["free"]), CHECKED)).toEqual({ free: 3, local: 2, installed: 2 });
+        expect(filterCounts(cards, none, CHECKED)).toEqual({ free: 2, local: 4, installed: 3 });
+        expect(filterCounts(cards, new Set<CardFilter>(["free"]), CHECKED)).toEqual({ free: 2, local: 1, installed: 2 });
     });
 
     it("has the three chips the spec names", () => {
@@ -240,7 +240,7 @@ describe("the free sign-up guide", () => {
     });
 
     it("says when its claims are stale, and still shows", () => {
-        const g = freeGuideFor("kilo", daysAfter("2026-10-29", STALE_DAYS + 1))!;
+        const g = freeGuideFor("copilot", daysAfter("2026-10-29", STALE_DAYS + 1))!;
         expect(g.stale).toBe(true);
         expect(g.checked.text).toBe("Not re-checked since 2026-10-29");
     });
@@ -252,8 +252,8 @@ describe("the free sign-up guide", () => {
         expect(freeGuideFor("not-a-provider", CHECKED)).toBeNull();
     });
 
-    it("is offered for exactly the five sign-in providers", () => {
+    it("is offered for exactly the three sign-in providers", () => {
         const offered = PROVIDER_ACCESS.map((a) => a.provider).filter((p) => freeGuideFor(p, CHECKED) !== null);
-        expect(offered.sort()).toEqual(["cline", "copilot", "grok", "kilo", "opencode"]);
+        expect(offered.sort()).toEqual(["copilot", "grok", "opencode"]);
     });
 });

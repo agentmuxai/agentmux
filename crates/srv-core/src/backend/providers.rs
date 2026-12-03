@@ -315,38 +315,20 @@ impl ProviderConfig {
 pub mod claude;
 pub mod codex;
 pub mod gemini;
-pub mod qwen;
-pub mod kimi;
-pub mod openclaw;
 pub mod pi;
-pub mod muxcode;
 pub mod copilot;
-pub mod aider;
-pub mod cline;
-pub mod crush;
 pub mod dsh;
-pub mod goose;
 pub mod grok;
-pub mod kilo;
 pub mod muse;
 pub mod opencode;
 
 use claude::CLAUDE;
 use codex::CODEX;
 use gemini::GEMINI;
-use qwen::QWEN;
-use kimi::KIMI;
-use openclaw::OPENCLAW;
 use pi::PI;
-use muxcode::MUX_CODE;
 use copilot::COPILOT;
-use aider::AIDER;
-use cline::CLINE;
-use crush::CRUSH;
 use dsh::DSH;
-use goose::GOOSE;
 use grok::GROK;
-use kilo::KILO;
 use muse::MUSE;
 use opencode::OPENCODE;
 
@@ -357,20 +339,11 @@ static REGISTRY: LazyLock<HashMap<&'static str, &'static ProviderConfig>> = Lazy
     m.insert(CLAUDE.id, &CLAUDE);
     m.insert(CODEX.id, &CODEX);
     m.insert(GEMINI.id, &GEMINI);
-    m.insert(QWEN.id, &QWEN);
-    m.insert(KIMI.id, &KIMI);
-    m.insert(OPENCLAW.id, &OPENCLAW);
     m.insert(PI.id, &PI);
     m.insert(COPILOT.id, &COPILOT);
-    m.insert(MUX_CODE.id, &MUX_CODE);
-    m.insert(KILO.id, &KILO);
-    m.insert(CLINE.id, &CLINE);
     m.insert(OPENCODE.id, &OPENCODE);
-    m.insert(GOOSE.id, &GOOSE);
     m.insert(GROK.id, &GROK);
     m.insert(DSH.id, &DSH);
-    m.insert(AIDER.id, &AIDER);
-    m.insert(CRUSH.id, &CRUSH);
     m.insert(MUSE.id, &MUSE);
     m
 });
@@ -382,28 +355,14 @@ static ALIASES: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
     m.insert("claude_code", "claude");
     m.insert("codex-cli", "codex");
     m.insert("gemini-cli", "gemini");
-    m.insert("qwen-code", "qwen");
-    m.insert("qwen3-coder", "qwen");
-    m.insert("kimi-cli", "kimi");
-    m.insert("kimi_code", "kimi");
-    m.insert("openclaw-cli", "openclaw");
-    m.insert("open-claw", "openclaw");
     m.insert("copilot-cli", "copilot");
     m.insert("github-copilot", "copilot");
     m.insert("copilot_cli", "copilot");
-    m.insert("mux-code", "muxcode");
-    m.insert("mux_code", "muxcode");
-    m.insert("kilocode", "kilo");
-    m.insert("kilo-code", "kilo");
-    m.insert("cline-cli", "cline");
     m.insert("opencode-ai", "opencode");
     m.insert("open-code", "opencode");
-    m.insert("goose-cli", "goose");
     m.insert("grok-build", "grok");
     m.insert("grok-cli", "grok");
     m.insert("deepseek-harness", "dsh");
-    m.insert("aider-chat", "aider");
-    m.insert("crush-cli", "crush");
     m.insert("muse-code", "muse");
     m
 });
@@ -432,9 +391,7 @@ pub fn resolve_provider_alias(id: &str) -> &'static str {
 /// would read as missing until AgentMux restarts.
 pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
     match resolve_provider_alias(provider_id) {
-        "goose" => goose_install_paths(dirs::home_dir()),
         "grok" => grok_install_paths(dirs::home_dir()),
-        "aider" => aider_install_paths(dirs::home_dir()),
         "muse" => muse_install_paths(
             std::env::var_os("MUSE_INSTALL_DIR")
                 .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Programs").join("muse").into()))
@@ -455,27 +412,10 @@ pub fn apply_terminal_pane_meta(provider: &ProviderConfig, meta: &mut crate::bac
     }
 }
 
-/// Where goose's own installers put it: the PowerShell one in `~/.local/bin`,
-/// the shell one under Git Bash in `~/goose`; elsewhere `~/.local/bin`.
-fn goose_install_paths(home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    let Some(h) = home else { return Vec::new() };
-    if cfg!(windows) {
-        vec![h.join(".local").join("bin").join("goose.exe"), h.join("goose").join("goose.exe")]
-    } else {
-        vec![h.join(".local").join("bin").join("goose")]
-    }
-}
-
 /// Where xAI's installers put Grok Build: `~/.grok/bin`.
 fn grok_install_paths(home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
     let exe = if cfg!(windows) { "grok.exe" } else { "grok" };
     home.map(|h| h.join(".grok").join("bin").join(exe)).into_iter().collect()
-}
-
-/// Where Aider's installer puts it: uv's tool bin dir, `~/.local/bin`.
-fn aider_install_paths(home: Option<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
-    let exe = if cfg!(windows) { "aider.exe" } else { "aider" };
-    home.map(|h| h.join(".local").join("bin").join(exe)).into_iter().collect()
 }
 
 /// Muse Code's native binary, not its launcher: on Windows the launcher is a
@@ -524,22 +464,47 @@ pub fn is_pi_acp(cmd: &str) -> bool {
 /// A harness AgentMux no longer offers, with the one sentence an agent that used it is told. Such an agent is kept (its
 /// definition and history stay) and does not start; a pane that is still running it is refused at its next turn.
 /// `None` for every provider that is offered. Antigravity: Google's terms do not allow third-party tools on its login,
-/// and an account that does it can be suspended.
+/// and an account that does it can be suspended. The nine removed for the beta (Aider, Cline, Crush, Goose, Kilo, Kimi,
+/// MuxCode, OpenClaw, Qwen Code) are narrowed to the harnesses AgentMux keeps working.
 pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
     match provider_id.trim().to_ascii_lowercase().as_str() {
         "antigravity" | "agy" | "antigravity-cli" | "antigravity_cli" => Some(RETIRED_ANTIGRAVITY),
+        "aider" | "aider-chat" => Some(RETIRED_AIDER),
+        "cline" | "cline-cli" => Some(RETIRED_CLINE),
+        "crush" | "crush-cli" => Some(RETIRED_CRUSH),
+        "goose" | "goose-cli" => Some(RETIRED_GOOSE),
+        "kilo" | "kilocode" | "kilo-code" => Some(RETIRED_KILO),
+        "kimi" | "kimi-cli" | "kimi_code" => Some(RETIRED_KIMI),
+        "muxcode" | "mux-code" | "mux_code" => Some(RETIRED_MUXCODE),
+        "openclaw" | "openclaw-cli" | "open-claw" => Some(RETIRED_OPENCLAW),
+        "qwen" | "qwen-code" | "qwen3-coder" => Some(RETIRED_QWEN),
         _ => None,
     }
 }
 
 /// What a pane that used a retired harness is told, by the output format it was opened with. Panes record that format
 /// at launch (`agentOutputFormat`), so a pane restored from before the harness was removed is recognised without its
-/// definition.
+/// definition. Only a format that one harness alone wrote can say so: the formats Aider, Cline, Crush, Goose, Kilo,
+/// MuxCode and OpenClaw wrote (`raw`, `acp`, `claude-stream-json`) are shared with harnesses that are offered.
 pub fn retired_reason_for_output_format(format: &str) -> Option<&'static str> {
-    (format == "agy-stream-json").then_some(RETIRED_ANTIGRAVITY)
+    match format {
+        "agy-stream-json" => Some(RETIRED_ANTIGRAVITY),
+        "kimi-stream-json" => Some(RETIRED_KIMI),
+        "qwen-stream-json" => Some(RETIRED_QWEN),
+        _ => None,
+    }
 }
 
 const RETIRED_ANTIGRAVITY: &str = "Antigravity is no longer available in AgentMux: Google's terms do not allow third-party tools to use its login, so use Gemini with a Google AI Studio or Gemini Enterprise API key, or another harness.";
+const RETIRED_AIDER: &str = "Aider is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_CLINE: &str = "Cline is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_CRUSH: &str = "Crush is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_GOOSE: &str = "Goose is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_KILO: &str = "Kilo is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_KIMI: &str = "Kimi is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_MUXCODE: &str = "MuxCode is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_OPENCLAW: &str = "OpenClaw is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+const RETIRED_QWEN: &str = "Qwen Code is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
 
 /// Look up a provider by canonical ID or alias.
 ///
