@@ -22,6 +22,32 @@ pub enum JektTier {
     Sensitive,
 }
 
+impl JektTier {
+    /// The tier a wire value names: `None` for an empty one (nothing declared). A name this build does not know (a tier a
+    /// newer AgentMux added) is read as [`JektTier::Sensitive`], the most careful: the declared tier can only raise how a
+    /// message is handled (the handler also scans the text and weighs the proof), so a tier that cannot be read must not
+    /// lower it to the default, and the message must not be refused as malformed either.
+    pub fn from_wire(raw: &str) -> Option<JektTier> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "" => None,
+            "info" => Some(JektTier::Info),
+            "coord" => Some(JektTier::Coord),
+            "sensitive" => Some(JektTier::Sensitive),
+            other => {
+                tracing::warn!(tier = %other.chars().take(32).collect::<String>(), "jekt declares a tier this AgentMux does not know (made by a newer one): handled as sensitive");
+                Some(JektTier::Sensitive)
+            }
+        }
+    }
+}
+
+/// `InjectionRequest::jekt_tier`'s reader: a tier name this build does not know is [`JektTier::Sensitive`], not an error that
+/// refuses the whole request. A value that is not text is read as nothing declared.
+fn lenient_tier<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<JektTier>, D::Error> {
+    let raw = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(raw.and_then(|v| v.as_str().and_then(JektTier::from_wire)))
+}
+
 impl std::fmt::Display for JektTier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -82,7 +108,7 @@ pub struct InjectionRequest {
     pub in_reply_to: Option<String>,
     /// Sensitivity tier declared by the sender. When absent, defaults to `Coord`.
     /// The handler may escalate to `Sensitive` based on keyword scanning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_tier")]
     pub jekt_tier: Option<JektTier>,
     /// Delivery tier of this jekt (host/channel/lan/wan) — used in the marker.
     #[serde(default, skip_serializing_if = "Option::is_none")]

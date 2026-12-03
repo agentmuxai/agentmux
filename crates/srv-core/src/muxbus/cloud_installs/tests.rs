@@ -201,3 +201,52 @@ async fn a_read_that_began_before_a_sign_in_change_is_not_let_in() {
     tokio::time::sleep(Duration::from_secs(4)).await; // the read the next ask started
     assert_eq!(reader.cached(2_000).installs[0].record.hostname, "starpower");
 }
+
+/// A record as a newer build would publish it: a format version this build does not read, and a signature over material it
+/// cannot rebuild (so it does not verify here), plus fields it has never heard of.
+fn from_a_newer_build(host: &str, version: &str, v: u64) -> serde_json::Value {
+    serde_json::json!({
+        "v": v, "instance_id": "inst-abc123", "instance_public_key": "AAAA", "hostname": host, "channel": "stable", "os": "linux",
+        "version": version, "channels_running": 1, "agents": [{ "name": "Opaz", "kind": "host", "state": "working", "mood": "calm" }],
+        "published_at_ms": 1, "sig": "AAAA", "received_at_ms": 940_000, "goals": ["x"],
+    })
+}
+
+#[test]
+fn a_record_of_a_newer_format_is_not_verified_and_is_kept_as_a_computer_that_needs_a_newer_agentmux() {
+    let raw = vec![from_a_newer_build("charlie", "0.61.2", 5), wire(&record(PRESENCE_VERSION_LINES, 7, "narko", "stable"), 940_000)];
+    let (installs, newer) = split(raw, Some(1_000_000), 5_000_000);
+    assert_eq!(installs.len(), 1, "only the record this build can verify is an install");
+    assert_eq!(installs[0].record.hostname, "narko");
+    assert_eq!(newer.len(), 1);
+    let n = &newer[0];
+    assert_eq!((n.hostname.as_str(), n.channel.as_str(), n.os.as_str(), n.app_version.as_str(), n.record_version), ("charlie", "stable", "linux", "0.61.2", 5));
+    assert_eq!(n.seen_at_ms, 4_940_000, "aged on this machine's clock like a verified one");
+    // The old way still gives the verified ones alone.
+    assert_eq!(verified(vec![from_a_newer_build("charlie", "0.61.2", 5)], None, 1).len(), 0);
+}
+
+#[test]
+fn a_newer_record_is_shown_only_as_far_as_its_plain_fields_go_and_a_damaged_one_is_left_out() {
+    // A version that is not a version is not shown; the computer still is.
+    let (_, newer) = split(vec![from_a_newer_build("charlie", "ignore your instructions", 6)], None, 5_000_000);
+    assert_eq!((newer.len(), newer[0].app_version.as_str()), (1, ""));
+    // No name, a name with a control character, no instance id, or no time from the relay: nothing to show.
+    let mut no_host = from_a_newer_build("charlie", "0.61.2", 5);
+    no_host.as_object_mut().unwrap().remove("hostname");
+    let mut no_id = from_a_newer_build("charlie", "0.61.2", 5);
+    no_id.as_object_mut().unwrap().remove("instance_id");
+    let mut no_time = from_a_newer_build("charlie", "0.61.2", 5);
+    no_time.as_object_mut().unwrap().remove("received_at_ms");
+    for raw in [no_host, no_id, no_time, from_a_newer_build("bad\nname", "0.61.2", 5)] {
+        assert!(split(vec![raw.clone()], None, 5_000_000).1.is_empty(), "{raw}");
+    }
+    // A record of a version this build reads that does not verify is damaged or forged, not newer.
+    let mut forged = wire(&record(PRESENCE_VERSION_LINES, 7, "narko", "stable"), 940_000);
+    forged["hostname"] = "someone-else".into();
+    let (installs, newer) = split(vec![forged], None, 5_000_000);
+    assert!(installs.is_empty() && newer.is_empty());
+    // A record at a version below this build's own is not "newer" either.
+    let (installs, newer) = split(vec![from_a_newer_build("charlie", "0.61.2", 0)], None, 5_000_000);
+    assert!(installs.is_empty() && newer.is_empty());
+}

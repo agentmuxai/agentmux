@@ -31,15 +31,15 @@ fn a_declared_sensitive_tier_travels_with_a_wan_jekt() {
 }
 
 #[test]
-fn an_unknown_tier_is_read_as_none_declared() {
-    for raw in [
-        serde_json::json!("SENSITIVE"),
-        serde_json::json!("urgent"),
-        serde_json::json!(""),
-        serde_json::json!(null),
-    ] {
+fn an_empty_tier_is_none_declared_and_a_name_this_build_does_not_know_is_sensitive() {
+    for raw in [serde_json::json!(""), serde_json::json!(null)] {
         let req = wan_request(&pulled(serde_json::json!({ "jekt_tier": raw })), "agent2");
         assert_eq!(req.jekt_tier, None, "{raw}");
+    }
+    // A newer AgentMux's tier name is read as the most careful tier, never as the default.
+    for raw in [serde_json::json!("SENSITIVE"), serde_json::json!("urgent"), serde_json::json!("critical-v2")] {
+        let req = wan_request(&pulled(serde_json::json!({ "jekt_tier": raw })), "agent2");
+        assert_eq!(req.jekt_tier, Some(JektTier::Sensitive), "{raw}");
     }
 }
 

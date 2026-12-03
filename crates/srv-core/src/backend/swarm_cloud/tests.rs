@@ -113,12 +113,12 @@ fn the_answer_says_how_the_cloud_read_went() {
     assert_eq!((off.cloud, off.hosts.len()), (Some("off"), 0));
 
     let mut ok = snapshot();
-    add_cloud(&mut ok, Some(&CloudView { installs: installs.clone(), state: CloudState::Ok }), None, &[], NOW);
+    add_cloud(&mut ok, Some(&CloudView { installs: installs.clone(), newer: Vec::new(), state: CloudState::Ok }), None, &[], NOW);
     assert_eq!((ok.cloud, ok.hosts.len()), (Some("ok"), 1));
     assert_eq!(serde_json::to_value(&ok).unwrap()["cloud"], "ok");
 
     let mut down = snapshot();
-    add_cloud(&mut down, Some(&CloudView { installs: Vec::new(), state: CloudState::Unavailable }), None, &[], NOW);
+    add_cloud(&mut down, Some(&CloudView { installs: Vec::new(), newer: Vec::new(), state: CloudState::Unavailable }), None, &[], NOW);
     assert_eq!((down.cloud, down.hosts.len()), (Some("unavailable"), 0));
     // Before the cloud was asked there is no field at all.
     assert!(serde_json::to_value(snapshot()).unwrap().get("cloud").is_none());
@@ -134,7 +134,7 @@ fn another_channel_the_registry_lists_is_not_a_cloud_machine() {
         channels: vec![RemoteChannel { channel: "dev-fix".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(), route: None, paired_computer: None }],
     });
     let installs = vec![install(7, "narko", "dev-fix", PRESENCE_VERSION_LINES, 0), install(8, "narko", "unlisted", PRESENCE_VERSION_LINES, 0)];
-    add_cloud(&mut snap, Some(&CloudView { installs, state: CloudState::Ok }), None, &[], NOW);
+    add_cloud(&mut snap, Some(&CloudView { installs, newer: Vec::new(), state: CloudState::Ok }), None, &[], NOW);
     let cloud: Vec<&str> = snap.hosts.iter().filter(|h| h.tier == "cloud").map(|h| h.channels[0].channel.as_str()).collect();
     assert_eq!(cloud, ["unlisted"]);
 }
@@ -147,7 +147,7 @@ fn with_agent_state(seed: u8, state: &str, age_ms: u64) -> CloudInstall {
 
 #[test]
 fn an_agent_has_the_state_its_newest_shown_record_gives() {
-    let view = |installs| CloudView { installs, state: CloudState::Ok };
+    let view = |installs| CloudView { installs, newer: Vec::new(), state: CloudState::Ok };
     let one = view(vec![install(7, "charlie", "stable", PRESENCE_VERSION_LINES, 0)]);
     assert_eq!(agent_state(&one, "opaz", None, NOW), Some("working"), "by name, whatever the case");
     assert_eq!(agent_state(&one, "LARK", None, NOW), Some("idle"));
@@ -162,11 +162,11 @@ fn an_agent_has_the_state_its_newest_shown_record_gives() {
 
 #[test]
 fn a_record_the_swarm_does_not_show_gives_no_state() {
-    let hidden = CloudView { installs: vec![with_agent_state(1, "working", HIDE_AFTER_MS + 1)], state: CloudState::Ok };
+    let hidden = CloudView { installs: vec![with_agent_state(1, "working", HIDE_AFTER_MS + 1)], newer: Vec::new(), state: CloudState::Ok };
     assert_eq!(agent_state(&hidden, "Opaz", None, NOW), None, "too old");
     let own = with_agent_state(2, "working", 0);
     let id = own.record.instance_id.clone();
-    let view = CloudView { installs: vec![own], state: CloudState::Ok };
+    let view = CloudView { installs: vec![own], newer: Vec::new(), state: CloudState::Ok };
     assert_eq!(agent_state(&view, "Opaz", Some(&id), NOW), None, "this install's own record");
     assert_eq!(agent_state(&view, "Opaz", None, NOW), Some("working"));
 }
@@ -241,4 +241,34 @@ fn a_claimed_id_alone_hides_nothing() {
 fn a_peer_with_no_id_is_matched_by_host_and_channel_as_before() {
     let record = install(7, "charlie", "stable", PRESENCE_VERSION_LINES, 0);
     assert!(listed(std::slice::from_ref(&record), None, &[peer("charlie", "stable")]).is_empty());
+}
+
+fn newer(host: &str, channel: &str, id: &str, version: &str, age_ms: u64) -> NewerInstall {
+    NewerInstall { instance_id: id.into(), hostname: host.into(), channel: channel.into(), os: "linux".into(), app_version: version.into(), record_version: 5, seen_at_ms: NOW - age_ms }
+}
+
+#[test]
+fn a_computer_on_a_newer_format_is_listed_as_needing_a_newer_agentmux_with_no_agents() {
+    let list = newer_hosts(&[newer("charlie", "stable", "inst-1", "0.61.2", 1000), newer("area54", "dev", "inst-2", "", 1000)], None, "narko", &["stable".to_string()], &[], NOW);
+    let names: Vec<&str> = list.iter().map(|h| h.display_name.as_str()).collect();
+    assert_eq!(names, ["area54 (needs a newer AgentMux)", "charlie (needs AgentMux 0.61.2 or newer)"]);
+    assert!(list.iter().all(|h| h.tier == "cloud" && h.channels[0].agents.is_empty()), "nothing it says about agents is shown");
+    assert_ne!(list[0].host_id, list[1].host_id);
+}
+
+#[test]
+fn a_newer_computer_is_left_out_when_it_is_this_install_this_machine_a_lan_peer_or_long_gone() {
+    let all = [
+        newer("charlie", "stable", "own-id", "0.61.2", 1000),
+        newer("narko", "stable", "inst-3", "0.61.2", 1000),
+        newer("area54", "stable", "inst-4", "0.61.2", 1000),
+        newer("starpower", "stable", "inst-5", "0.61.2", HIDE_AFTER_MS + 1),
+        newer("gamerlove", "stable", "inst-6", "0.61.2", 1000),
+    ];
+    let list = newer_hosts(&all, Some("own-id"), "narko", &["stable".to_string()], &[peer("area54", "stable")], NOW);
+    let names: Vec<&str> = list.iter().map(|h| h.display_name.as_str()).collect();
+    assert_eq!(names, ["gamerlove (needs AgentMux 0.61.2 or newer)"]);
+    // Past the stale time it is shown, marked stale.
+    let list = newer_hosts(&[newer("gamerlove", "stable", "inst-6", "0.61.2", STALE_AFTER_MS + 1)], None, "narko", &[], &[], NOW);
+    assert!(list[0].channels[0].stale);
 }

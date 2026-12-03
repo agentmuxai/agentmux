@@ -28,6 +28,7 @@ pub mod agent_names;
 pub mod events;
 pub mod lan_instances;
 pub mod one_per_instance;
+mod probe_version;
 pub mod udp_peers;
 pub mod uid_refetch;
 
@@ -1004,9 +1005,7 @@ impl LanDiscovery {
                             // Noise (unrelated LAN UDP traffic, malformed
                             // packets) is expected on a live network — do
                             // not log per-packet above debug.
-                            if !is_valid_probe(&buf[..len]) {
-                                continue;
-                            }
+                            if probe_version::declined(&socket, &buf[..len], src, &self.version).await { continue; }
                             // Trust boundary: never hand out auth_key to a
                             // source address outside the private/link-local
                             // ranges, even if the packet is a well-formed
