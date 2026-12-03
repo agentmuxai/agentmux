@@ -136,3 +136,17 @@ fn browser_profiles_keep_a_field_a_newer_build_put_on_a_profile_through_a_save()
     assert_eq!((after[0]["name"].as_str(), after[0]["agents_allowed"].as_bool()), (Some("Work (renamed)"), Some(true)));
     assert_eq!(read_profiles(&file).unwrap(), vec![profile]);
 }
+
+#[test]
+fn a_record_that_is_removed_on_purpose_goes_even_when_this_build_cannot_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("widget-approvals.json");
+    let from_newer = json!({ "hash": "h9", "kind": "a-kind-from-the-future" });
+    let other_newer = json!({ "hash": "h8", "kind": "another-kind" });
+    std::fs::write(&path, serde_json::to_vec_pretty(&json!({ "pub.new": from_newer, "pub.other": other_newer })).unwrap()).unwrap();
+    assert!(has_record(&path, "pub.new") && !has_record(&path, "pub.nobody"));
+    write_entries_removing(&path, &read_approvals(&path), &["pub.new"]).unwrap();
+    let after = on_disk(&path);
+    assert!(after.get("pub.new").is_none(), "uninstalled: revoked, not kept");
+    assert_eq!(after["pub.other"], other_newer, "an unrelated record this build cannot read stays");
+}

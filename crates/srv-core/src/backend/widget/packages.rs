@@ -428,6 +428,11 @@ pub fn write_approvals(path: &Path, approvals: &Approvals) -> Result<(), String>
     crate::backend::json_keep::write_entries(path, approvals)
 }
 
+/// [`write_approvals`] for an uninstall: the approval of `removed` is dropped from the file even when this build cannot read it.
+pub fn write_approvals_removing(path: &Path, approvals: &Approvals, removed: &str) -> Result<(), String> {
+    crate::backend::json_keep::write_entries_removing(path, approvals, &[removed])
+}
+
 // ── What the frontend sees (spec §8.1) ──────────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ts_rs::TS)]
@@ -944,10 +949,11 @@ impl WidgetPackages {
     /// route): its next signed package pins it again.
     pub fn forget_publisher(&self, publisher: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.pins.remove(publisher).is_none() {
+        // A key this build cannot read is not in the map but is on disk, and is forgotten too.
+        if inner.pins.remove(publisher).is_none() && !crate::backend::json_keep::has_record(&self.pins_path, publisher) {
             return Err(format!("no key is kept for {publisher:?}"));
         }
-        sig::write_pins(&self.pins_path, &inner.pins)
+        sig::write_pins_removing(&self.pins_path, &inner.pins, publisher)
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
@@ -962,7 +968,7 @@ impl WidgetPackages {
     pub fn forget(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.approvals.remove(id);
-        write_approvals(&self.approvals_path, &inner.approvals)
+        write_approvals_removing(&self.approvals_path, &inner.approvals, id)
     }
 
     pub fn package_dir(&self, id: &str) -> Option<(PathBuf, bool)> {
