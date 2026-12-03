@@ -44,10 +44,22 @@ fn limit_of(state: &AppState) -> usize {
 /// Count one start by `sender_key` and say whether it may go ahead. `Err` names the limit and when
 /// the sender may start again; the refused start is not counted.
 pub(crate) fn allow(state: &AppState, sender_key: &str) -> Result<(), String> {
+    allow_timed(state, sender_key).map_err(|refused| refused.text)
+}
+
+/// A start the limit refused: what to tell the sender, and how long until its oldest start of the minute ages out.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub(crate) text: String,
+    pub(crate) retry_in_secs: u64,
+}
+
+/// [`allow`], with the wait a refusal names as a number, for a caller that retries on its own.
+pub(crate) fn allow_timed(state: &AppState, sender_key: &str) -> Result<(), Refused> {
     allow_at(sender_key, limit_of(state), agentmux_common::time::now_ms_u64())
 }
 
-fn allow_at(sender_key: &str, limit: usize, now_ms: u64) -> Result<(), String> {
+fn allow_at(sender_key: &str, limit: usize, now_ms: u64) -> Result<(), Refused> {
     if limit == 0 {
         return Ok(());
     }
@@ -58,10 +70,11 @@ fn allow_at(sender_key: &str, limit: usize, now_ms: u64) -> Result<(), String> {
     }
     if starts.len() >= limit {
         let retry_in = starts.front().map_or(0, |&at| (at + WINDOW_MS).saturating_sub(now_ms)).div_ceil(1000);
-        return Err(format!(
+        let text = format!(
             "START_RATE_LIMIT: {sender_key} has started {limit} agents in the last minute (the limit is {limit} per sender per minute); \
              try again in {retry_in}s"
-        ));
+        );
+        return Err(Refused { text, retry_in_secs: retry_in });
     }
     starts.push_back(now_ms);
     // A sender that went quiet leaves no row behind for long.
@@ -81,7 +94,7 @@ mod tests {
         for i in 0..5 {
             assert!(allow_at(key, 5, 1_000 + i).is_ok(), "start {i}");
         }
-        let e = allow_at(key, 5, 2_000).unwrap_err();
+        let e = allow_at(key, 5, 2_000).unwrap_err().text;
         assert!(e.starts_with("START_RATE_LIMIT: rate-test-a"), "{e}");
         assert!(e.contains("5 per sender per minute") && e.contains("try again in 59s"), "{e}");
     }

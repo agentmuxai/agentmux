@@ -305,6 +305,9 @@ fn received_ms(store: &FileStore, zone: &str, offset: i64) -> Option<i64> {
 /// most `budget` frames. `skip` carries the frames found ineligible (a lost or
 /// short part) across passes, so they aren't read again and again.
 pub fn pass(store: &FileStore, store_dir: &Path, budget: usize, skip: &mut HashSet<(String, i32)>, now_ms: i64) -> Result<PassReport, StoreError> {
+    // A pass reads and compresses whole parts (64 MiB of raw bytes per report): the site names that
+    // cost in the `srv memory` line.
+    let _site = crate::backend::mem_census::sites::enter();
     pass_with(store, &|| who_blocks(store_dir), budget, skip, now_ms)
 }
 

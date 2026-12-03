@@ -169,3 +169,36 @@ fn every_error_field_of_a_result_frame_is_read_once() {
     // The subtype is the text only when nothing else says anything.
     assert_eq!(super::frame_error_text(&json!({ "subtype": "success", "result": "" })), "success");
 }
+
+/// What a route agent's harness prints when the gateway relays Bedrock's refusal: it files every 403 under
+/// "authentication_failed", though no sign-in is in question.
+const BEDROCK_NO_ACCESS: &str = "authentication_failed Failed to authenticate. API Error: 403 {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"Bedrock refused Claude Haiku 5.5 for this key: turn on access to it in the Bedrock console, and let the key's IAM user invoke global.anthropic.claude-haiku-5-5.\"}}";
+
+#[test]
+fn a_model_access_refusal_on_a_route_is_the_routes_not_a_sign_in() {
+    let f = classify(Some(0), None, BEDROCK_NO_ACCESS, None);
+    assert_eq!((f.code, f.title.as_str()), (FailureClass::RouteRefused, ROUTE_REFUSED_TITLE));
+    assert!(f.detail.starts_with("Bedrock refused Claude Haiku 5.5 for this key: turn on access to it in the Bedrock console"), "{}", f.detail);
+    assert!(f.detail.contains("no sign-in to fix"), "{}", f.detail);
+    assert!(!f.detail.contains("permission_error"), "only the provider's sentence: {}", f.detail);
+    assert!(f.retryable, "a model change or a retry clears it");
+}
+
+#[test]
+fn an_expired_route_key_is_the_routes_too_and_a_login_the_agents_own() {
+    let expired = "authentication_failed API Error: 401 {\"error\":{\"message\":\"Bedrock refused the key; it may have expired. Replace the Bedrock API key entry in the Vault.\"}}";
+    assert_eq!(class_of(expired), FailureClass::RouteRefused);
+    for own_login in ["authentication_failed Failed to authenticate. API Error: 401 Invalid authentication credentials", "Please run /login"] {
+        assert_eq!(class_of(own_login), FailureClass::Auth, "{own_login}: a 401 or 403 that is not the gateway's stays a sign-in");
+    }
+}
+
+#[test]
+fn a_route_refusal_does_not_put_the_agent_in_a_state_that_holds_its_messages() {
+    use crate::backend::agent_state::{decide, StateInputs};
+    let f = classify(Some(0), None, BEDROCK_NO_ACCESS, None);
+    let inputs = StateInputs { controller_type: "persistent", process_status: "running", failure: Some((f.code, None)), now_ms: 1, ..Default::default() };
+    assert_eq!(decide(&inputs), Some(crate::backend::agent_state::AgentState::Idle), "idle, so a message is delivered and is the retry");
+    let signed_out = StateInputs { failure: Some((FailureClass::Auth, None)), ..inputs };
+    assert_eq!(decide(&signed_out), Some(crate::backend::agent_state::AgentState::SignedOut));
+}

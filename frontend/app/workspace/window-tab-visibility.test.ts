@@ -88,18 +88,18 @@ describe("tabContainerVisibility", () => {
     });
 });
 
-// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2: a warm destination
-// shows from the switch intent, before the round trip; anything else waits.
+// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2 and
+// SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md §4.1: a destination, warm or
+// cold, shows from the switch intent, before the round trip.
 describe("resolveDisplayedTabId", () => {
     const base = {
         committed: "a",
         intent: "b" as string | null,
         tabIds: ["a", "b", "c"],
         keepLaidOut: true,
-        wasShown: (id: string) => id !== "c",
     };
 
-    it("shows a warm destination before the backend commits it", () => {
+    it("shows a destination before the backend commits it", () => {
         expect(resolveDisplayedTabId(base)).toBe("b");
     });
 
@@ -108,8 +108,8 @@ describe("resolveDisplayedTabId", () => {
         expect(resolveDisplayedTabId({ ...base, committed: "b" })).toBe("b");
     });
 
-    it("waits for a tab not shown yet: its first reveal stays gated", () => {
-        expect(resolveDisplayedTabId({ ...base, intent: "c" })).toBe("a");
+    it("shows a tab never shown yet too: its shells draw at once and its bodies follow", () => {
+        expect(resolveDisplayedTabId({ ...base, intent: "c" })).toBe("c");
     });
 
     it("waits with the setting off: hidden tabs are not kept laid out", () => {
@@ -117,6 +117,6 @@ describe("resolveDisplayedTabId", () => {
     });
 
     it("ignores an intent for a tab this window no longer has", () => {
-        expect(resolveDisplayedTabId({ ...base, intent: "gone", wasShown: () => true })).toBe("a");
+        expect(resolveDisplayedTabId({ ...base, intent: "gone" })).toBe("a");
     });
 });

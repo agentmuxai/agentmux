@@ -16,9 +16,9 @@
 //! failed check backs off: 15 minutes, doubling, at most a day, and the next
 //! good one is back to six hours. `update:auto` off asks GitHub nothing;
 //! `update:autodownload` off checks but leaves the download to the click. A
-//! `task dev` build (it runs from source), a headless srv, a test harness
+//! `task dev` build (it runs from source), a test harness
 //! (`AGENTMUX_DISABLE_CLOUD_SUBSCRIBER`) and `AGENTMUX_NO_AUTO_UPDATE` never
-//! check by themselves.
+//! check by themselves. A headless srv checks like the desktop.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,13 +55,14 @@ pub(crate) fn switches(config: &ConfigState) -> Switches {
 }
 
 /// Start the timer. Call once, after [`check::init`].
-pub fn spawn(config: Arc<ConfigState>, headless: bool) {
+pub fn spawn(config: Arc<ConfigState>) {
     if std::env::var_os("AGENTMUX_NO_AUTO_UPDATE").is_some_and(|v| !v.is_empty()) {
         tracing::info!("update: background check off (AGENTMUX_NO_AUTO_UPDATE)");
         return;
     }
-    // A headless srv, or a test harness: neither updates an app.
-    if headless || std::env::var_os("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER").is_some() {
+    // A test harness never checks. A headless srv does, like the desktop: its page shows the notice
+    // (`docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` §4.1).
+    if std::env::var_os("AGENTMUX_DISABLE_CLOUD_SUBSCRIBER").is_some() {
         return;
     }
     let channel = crate::backend::reactive::registry::local_channel_id();

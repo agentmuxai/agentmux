@@ -435,6 +435,9 @@ impl FileStore {
         // waits for the disk): none of it on a runtime worker.
         let site = std::panic::Location::caller();
         super::off_worker::off_worker(|| {
+            // Inside the closure: `off_worker` may run it on another thread, and the allocator's
+            // site is per thread. Names this write's large buffers in the `srv memory` line.
+            let _site = crate::backend::mem_census::sites::enter();
             let mut conn = self.lock_conn_at(site);
             // Each phase is timed whether or not it succeeds: a write that gives up after
             // `busy_timeout` waiting for another srv's lock is the stall this exists to show.
@@ -503,6 +506,8 @@ impl FileStore {
     /// agree go through [`Self::read_txn`].
     #[track_caller]
     pub(super) fn read_conn<T>(&self, f: impl FnOnce(&Connection) -> Result<T, StoreError>) -> Result<T, StoreError> {
+        // A read is where a whole file's bytes or one part's come back; name its large buffers.
+        let _site = crate::backend::mem_census::sites::enter();
         if let Some(pool) = &self.readers {
             let conn = pool.take()?;
             let out = f(&conn)?;

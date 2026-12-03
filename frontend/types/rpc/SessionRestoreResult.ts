@@ -3,4 +3,21 @@
 /**
  * Response from session:restore.
  */
-export type SessionRestoreResult = { block_id: string, restored_bytes: number, };
+export type SessionRestoreResult = { block_id: string, 
+/**
+ * Bytes written back; 0 when `outcome` is `kept_live`.
+ */
+restored_bytes: number, 
+/**
+ * `restored`: the archive is now the pane's transcript. `kept_live`: the pane has output newer than the archive,
+ * nothing was replaced, and the stale archive marker was cleared.
+ */
+outcome: string, 
+/**
+ * Lines of the archive that was written back (`restored`), or lines of the transcript that was kept (`kept_live`).
+ */
+lines: number, 
+/**
+ * When the archive was made, in milliseconds since the epoch; 0 when the pane carried no date for it.
+ */
+archived_at_ms: number, };

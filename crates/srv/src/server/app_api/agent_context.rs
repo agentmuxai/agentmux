@@ -82,7 +82,7 @@ pub(crate) async fn handle_context_self(
         "provider": provider,
         "model": reading.model,
         "tokens": reading.tokens,
-        "window": reading.window,
+        "window": reading.window_in_use(),
         "auto_compact_at": reading.auto_compact_at,
         "compacting": reading.compacting,
         "calls_since_compaction": reading.calls_since_compaction,

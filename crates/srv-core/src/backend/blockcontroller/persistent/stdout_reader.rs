@@ -203,7 +203,10 @@ impl StdoutReader {
         }
         let mstore = self.mstore_read.as_ref()?;
         let agent = crate::identity::resolver::block_agent_id(mstore, &self.block_id_read)?;
-        crate::backend::model_gateway::spend::rewrite_result_total(line, &agent)
+        // The pane's own record of a route launch (`launch::carry_for_block`): the agent is on one before any response of its
+        // has been counted.
+        let on_route = mstore.get::<crate::backend::obj::Block>(&self.block_id_read).ok().flatten().is_some_and(|b| b.meta.get(crate::backend::model_gateway::launch::BLOCK_META_KEY).is_some_and(|m| !m.is_null()));
+        crate::backend::model_gateway::spend::rewrite_result_total(line, &agent, on_route)
     }
 
     /// Settles a model change waiting on its first turn with the `result` frame that ended it; whether the change was

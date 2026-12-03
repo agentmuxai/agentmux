@@ -76,11 +76,12 @@ describe("setActiveTab reveal gate", () => {
         expect(logUngatedReveal).not.toHaveBeenCalled();
     });
 
-    it("gates a tab's first reveal with the setting on", async () => {
+    it("does not gate a tab's first reveal with the setting on: it shows from the intent, shells first", async () => {
         keepLaidOut = true;
         await setActiveTab("tab-b");
-        expect(holdRevealGate).toHaveBeenCalledWith("tab-b");
-        expect(scheduleRevealLift).toHaveBeenCalled();
+        expect(holdRevealGate).not.toHaveBeenCalled();
+        expect(scheduleRevealLift).not.toHaveBeenCalled();
+        expect(logUngatedReveal).toHaveBeenCalledWith("tab-b");
     });
 
     it("skips the gate for a tab already shown and kept laid out, and logs the reveal", async () => {
@@ -131,7 +132,7 @@ describe("setActiveTab reveal gate", () => {
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
         let t = 0;
         const now = vi.spyOn(performance, "now").mockImplementation(() => (t += 1500));
-        keepLaidOut = true;
+        keepLaidOut = false; // the old hiding mode still gates the tab
         await setActiveTab("tab-b"); // the active tab stays tab-a
         let rounds = 0;
         while (frames.length > 0 && rounds++ < 40) frames.splice(0).forEach((cb) => cb(0));
@@ -152,7 +153,7 @@ describe("setActiveTab reveal gate", () => {
         const run = () => {
             for (let i = 0; i < 8 && frames.length > 0; i++) frames.splice(0).forEach((cb) => cb(0));
         };
-        keepLaidOut = true;
+        keepLaidOut = false; // the old hiding mode still gates the tab
         gateWaiters.length = 0;
         await setActiveTab("tab-b"); // the first lift: the swap check is queued for two frames on
         mockActiveTabId = "tab-b"; // the backend commits the tab
@@ -174,7 +175,7 @@ describe("setActiveTab reveal gate", () => {
         const frames: FrameRequestCallback[] = [];
         vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
         const info = vi.spyOn(console, "info").mockImplementation(() => {});
-        keepLaidOut = true;
+        keepLaidOut = false; // the old hiding mode still gates the tab
         await setActiveTab("tab-b");
         const swapLines = () => info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] tab-switch-swap"));
         // A gate lifted before the backend committed the tab is not its reveal: no line yet.
@@ -188,6 +189,21 @@ describe("setActiveTab reveal gate", () => {
         info.mockRestore();
         vi.unstubAllGlobals();
     });
+    it("logs a cold tab's swap line as soon as it is painted from the intent, without waiting for the commit", async () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        const info = vi.spyOn(console, "info").mockImplementation(() => {});
+        keepLaidOut = true;
+        await setActiveTab("tab-b"); // never shown, and the active tab stays tab-a
+        for (let i = 0; i < 6 && frames.length > 0; i++) frames.splice(0).forEach((cb) => cb(0));
+        const lines = info.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith("[perf] tab-switch-swap"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("kind=cold");
+        expect(lines[0]).not.toContain("uncommitted");
+        info.mockRestore();
+        vi.unstubAllGlobals();
+    });
+
     it("adds the shells field only when the pane shells of this switch were handed to the frame", async () => {
         const swapLine = async (at: number | null) => {
             const frames: FrameRequestCallback[] = [];

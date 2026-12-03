@@ -40,6 +40,7 @@ pub fn spawn_background_subsystems(
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
     let broker = Arc::new(Broker::new());
+    backend::transcript::append::install_resync_broker(broker.clone());
     backend::panic_watch::start_reporter(broker.clone());
 
     // Bridge MPS events to WebSocket clients via EventBus
@@ -501,7 +502,7 @@ fn start_cloud_services(
     crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
-    crate::backend::update::init(event_bus.clone(), config_watcher.clone(), crate::headless::active());
+    crate::backend::update::init(event_bus.clone(), config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
     // What the last quit stopped of the agents' background work, to tell them.

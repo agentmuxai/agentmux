@@ -554,7 +554,55 @@ pub fn resolve_global_output_zone(
     let block = store
         .must_get::<crate::backend::obj::Block>(block_id)
         .ok()?;
-    crate::backend::agent_session::agent_zone_for_block_meta(&block.meta)
+    let zone = crate::backend::agent_session::agent_zone_for_block_meta(&block.meta);
+    // Every writer of a defined agent's transcript asks for its zone first, so this is where a session that writes output
+    // again stops being an archived one: a marker left from an earlier archive would hide its output behind an ARCHIVED badge
+    // and make the pane read the block's own (empty) copy instead of the agent's transcript. Only for a pane that reads that
+    // zone: a pane without a defined agent (a quick launch's provider key, no agent) keeps its history only in the block's
+    // own copy, which an archive deletes, so its marker is what keeps Restore reachable; a Restore clears it when the pane
+    // has newer output (`session_archive::restore_session_output`).
+    let reads_zone = zone.is_some()
+        && crate::backend::providers::get_provider(&crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).is_none();
+    let archived = block
+        .meta
+        .get(crate::backend::session_archive::META_SESSION_ARCHIVED_AT)
+        .and_then(|v| v.as_i64())
+        .is_some_and(|v| v > 0);
+    if reads_zone && archived {
+        match crate::backend::session_archive::clear_archive_marker(store, block_id) {
+            Ok(()) => {
+                tracing::info!(block_id = %block_id, "session:archived_at cleared: the session is writing output again");
+                publish_resync(block_id);
+            }
+            Err(e) => tracing::warn!(block_id = %block_id, error = %e, "could not clear the archive marker of a session that is writing output"),
+        }
+    }
+    zone
+}
+
+static RESYNC_BROKER: std::sync::OnceLock<Arc<mps::Broker>> = std::sync::OnceLock::new();
+
+/// The broker open panes are told through when a transcript's source changes from code that has none at hand (the archive
+/// marker cleared by a writer). Set once, at srv start.
+pub fn install_resync_broker(broker: Arc<mps::Broker>) {
+    let _ = RESYNC_BROKER.set(broker);
+}
+
+/// Tells the block's open panes to read the transcript again, from where it is now (a `replace` event with no position:
+/// the pane resets and joins the stream afresh). Without it a pane that was reading the block's empty copy would keep
+/// showing it until it reloaded.
+fn publish_resync(block_id: &str) {
+    let Some(broker) = RESYNC_BROKER.get() else { return };
+    let event_data = mps::WSFileEventData {
+        zoneid: block_id.to_string(),
+        filename: crate::backend::agent_session::OUTPUT_FILE.to_string(),
+        fileop: mps::FILE_OP_REPLACE.to_string(),
+        data64: String::new(),
+        offset: None,
+        pos: Vec::new(),
+        echo: None,
+    };
+    broker.publish_event::<crate::backend::mps_events::BlockFile>(&event_data, vec![format!("block:{block_id}")], 0);
 }
 
 #[cfg(test)]

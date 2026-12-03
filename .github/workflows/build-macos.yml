@@ -933,6 +933,8 @@ jobs:
           # notarytool --keychain looks for the literal name).
           KEYCHAIN_PATH="$RUNNER_TEMP/build-${{ github.run_id }}.keychain"
           KEYCHAIN_PASS="$(/usr/bin/uuidgen)"
+          # Masked before it goes into the job's environment: a later step's `env:` block is printed in the public log.
+          echo "::add-mask::$KEYCHAIN_PASS"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
           echo "KEYCHAIN_PASS=$KEYCHAIN_PASS" >> "$GITHUB_ENV"
 

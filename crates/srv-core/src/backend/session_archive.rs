@@ -193,31 +193,93 @@ pub fn archive_session_output_with(
 // restore_session_output
 // ---------------------------------------------------------------------------
 
+/// How a Restore ended: a Restore never replaces a transcript that has newer output without saying so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RestoreOutcome {
+    /// The archive was written back as the pane's transcript.
+    Restored { bytes: u64, lines: u64, archived_at_ms: i64 },
+    /// The pane has output newer than the archive (or the archive cannot be read while the pane has output): nothing was
+    /// replaced and the archive marker, which no longer describes the pane, was cleared. The archive file stays.
+    KeptLive { live_lines: u64, live_bytes: u64, archive_lines: u64, archived_at_ms: i64 },
+}
+
+/// The pane's current transcript when it has one: bytes, lines and the time it last changed. It is where
+/// [`TranscriptSource`] reads an unarchived pane (the agent's own zone, else the block's copy), looked at with the archive
+/// marker ignored: a stale marker is what makes the pane read the block's copy instead.
+fn live_transcript(block_fs: &FileStore, global: Option<&FileStore>, block: &Block, block_id: &str) -> Option<(u64, u64, i64)> {
+    let mut candidates: Vec<(&FileStore, String)> = vec![(block_fs, block_id.to_string())];
+    if let (Some(gfs), Some(zone)) = (global, crate::backend::agent_session::agent_zone_for_block_meta(&block.meta)) {
+        let agent_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+        if crate::backend::providers::get_provider(&agent_id).is_none() {
+            candidates.push((gfs, zone));
+        }
+    }
+    let newest = candidates
+        .into_iter()
+        .filter_map(|(fs, zone)| match fs.stat(&zone, OUTPUT_FILENAME) {
+            Ok(Some(file)) if file.size > 0 => Some((file.modts, fs, zone)),
+            _ => None,
+        })
+        .max_by_key(|(modts, _, _)| *modts)?;
+    let (modts, fs, zone) = newest;
+    let bytes = fs.read_file(&zone, OUTPUT_FILENAME).ok().flatten()?;
+    Some((bytes.len() as u64, bytecount_lines(&bytes), modts))
+}
+
 /// Restore an archived session back into FileStore:
 ///   1. Read `session:archive_path` from block meta.
-///   2. Decompress and write bytes back via `make_file` + `append_data`.
+///   2. Unless the pane has output newer than the archive: decompress and write the bytes back.
 ///   3. Clear archive meta keys (keep the .gz file as backup).
+///
+/// A pane that wrote output after it was archived is not archived any more, whatever its marker says: replacing its
+/// transcript with the older archive would lose what it shows, so that is refused, the stale marker is cleared, and the
+/// outcome says so ([`RestoreOutcome::KeptLive`]).
 pub fn restore_session_output(
     mstore: &Arc<Store>,
     filestore: &Arc<FileStore>,
     block_id: &str,
-) -> Result<u64, String> {
+) -> Result<RestoreOutcome, String> {
+    let global = crate::backend::agent_session::global_transcript_store().map(|g| g.as_ref());
+    restore_session_output_with(mstore, filestore, global, block_id)
+}
+
+/// [`restore_session_output`] with the global transcript store given (tests install none).
+pub fn restore_session_output_with(
+    mstore: &Arc<Store>,
+    filestore: &Arc<FileStore>,
+    global: Option<&FileStore>,
+    block_id: &str,
+) -> Result<RestoreOutcome, String> {
     // Read archive path from block meta
     let block: Block = mstore
         .get(block_id)
         .map_err(|e| format!("mstore.get: {e}"))?
         .ok_or_else(|| format!("BLOCK_NOT_FOUND: {}", block_id))?;
-
-    let archive_path_str = block
-        .meta
-        .get(META_SESSION_ARCHIVE_PATH)
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("session:archive_path not set for block {}", block_id))?
-        .to_string();
-
-    let archive_path = PathBuf::from(&archive_path_str);
-    let raw_bytes = read_gz(&archive_path)?;
+    let archived_at_ms = block.meta.get(META_SESSION_ARCHIVED_AT).and_then(|v| v.as_i64()).unwrap_or(0);
+    let live = live_transcript(filestore, global, &block, block_id);
+    let archive_path_str = block.meta.get(META_SESSION_ARCHIVE_PATH).and_then(|v| v.as_str()).map(str::to_string);
+    let archive = match archive_path_str.as_deref() {
+        Some(path) => read_gz(&PathBuf::from(path)),
+        None => Err(format!("session:archive_path not set for block {}", block_id)),
+    };
+    if let Some((live_bytes, live_lines, live_modts)) = live {
+        // The archive is older than what the pane holds, or cannot be read at all: the pane is not archived.
+        if archive.is_err() || archived_at_ms <= 0 || live_modts > archived_at_ms {
+            let archive_lines = archive.as_ref().map(|a| bytecount_lines(a)).unwrap_or(0);
+            clear_archive_marker(mstore, block_id)?;
+            tracing::info!(
+                block_id = %block_id,
+                live_lines = live_lines,
+                archived_at_ms = archived_at_ms,
+                "session restore refused: the pane has output newer than the archive; the stale archive marker is cleared"
+            );
+            return Ok(RestoreOutcome::KeptLive { live_lines, live_bytes, archive_lines, archived_at_ms });
+        }
+    }
+    let archive_path = PathBuf::from(archive_path_str.ok_or_else(|| format!("session:archive_path not set for block {}", block_id))?);
+    let raw_bytes = archive?;
     let restored_bytes = raw_bytes.len() as u64;
+    let restored_lines = bytecount_lines(&raw_bytes);
 
     // Recreate the FileStore entry (may already be gone after archival) in
     // one transaction (5a-2b): the restored content with a new generation,
@@ -253,23 +315,30 @@ pub fn restore_session_output(
     }
 
     // Clear archive meta keys (keep the .gz as backup — don't delete it)
-    let mut meta = MetaMapType::new();
-    meta.insert(META_SESSION_ARCHIVED_AT.to_string(), serde_json::Value::Null);
-    meta.insert(META_SESSION_ARCHIVED_BYTES.to_string(), serde_json::Value::Null);
-    meta.insert(META_SESSION_ARCHIVE_PATH.to_string(), serde_json::Value::Null);
-
-    let oref_str = format!("block:{}", block_id);
-    crate::backend::wcore::object_meta::update_object_meta(mstore, &oref_str, &meta)
-        .map_err(|e| format!("update_object_meta: {e}"))?;
+    clear_archive_marker(mstore, block_id)?;
 
     tracing::info!(
         block_id = %block_id,
         restored_bytes = restored_bytes,
-        archive_path = %archive_path_str,
+        archive_path = %archive_path.display(),
         "session restored"
     );
 
-    Ok(restored_bytes)
+    Ok(RestoreOutcome::Restored { bytes: restored_bytes, lines: restored_lines, archived_at_ms })
+}
+
+/// Forget that the block's session was archived (`session:archived_at`, `archived_bytes`, `archive_path`); the archive
+/// file stays. Called by a Restore, and by a session that writes output again: such a pane is not archived any more, and
+/// a marker left behind makes it read the block's own (empty) copy instead of the agent's transcript and hides it behind
+/// an ARCHIVED badge.
+pub fn clear_archive_marker(mstore: &Arc<Store>, block_id: &str) -> Result<(), String> {
+    let mut meta = MetaMapType::new();
+    meta.insert(META_SESSION_ARCHIVED_AT.to_string(), serde_json::Value::Null);
+    meta.insert(META_SESSION_ARCHIVED_BYTES.to_string(), serde_json::Value::Null);
+    meta.insert(META_SESSION_ARCHIVE_PATH.to_string(), serde_json::Value::Null);
+    let oref_str = format!("block:{}", block_id);
+    crate::backend::wcore::object_meta::update_object_meta(mstore, &oref_str, &meta)
+        .map_err(|e| format!("update_object_meta: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -470,6 +539,9 @@ impl SessionArchiver {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {

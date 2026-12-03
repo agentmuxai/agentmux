@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 16] = [
+pub(super) const RULES: [Rule; 17] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -43,6 +43,7 @@ pub(super) const RULES: [Rule; 16] = [
     agent_deleted,
     ambient_home,
     unprotected_config,
+    route_refused,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -267,6 +268,18 @@ fn unprotected_config(ev: &Evidence<'_>) -> Option<AgentFailure> {
         ));
     }
     None
+}
+
+/// The model route's provider refused the request: a route agent has no sign-in to fix, so the harness's "authentication
+/// failed" for an HTTP 401 or 403 the gateway relayed is the provider's reason, not a lapsed login.
+fn route_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    let sentence = route_refusal_sentence(&ev.combined, &ev.hay)?;
+    Some(ev.failure(
+        FailureClass::RouteRefused,
+        ROUTE_REFUSED_TITLE,
+        &format!("{sentence} This agent runs on a model route, so there is no sign-in to fix: change its model, or send the message again once the route allows it."),
+        true,
+    ))
 }
 
 /// The API rejected the credentials.
