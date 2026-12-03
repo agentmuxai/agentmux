@@ -15,6 +15,8 @@ import { HistoryLoadingRow } from "./HistoryLoadingRow";
 import { NewActivityPill } from "./NewActivityPill";
 import { SlashCommandPicker } from "./SlashCommandPicker";
 import { SlashHelpPanel } from "./SlashHelpPanel";
+import { RemoteComposer } from "../RemoteComposer";
+import type { RemotePaneSource } from "../remote-pane-source";
 
 type DocProps = ComponentProps<typeof AgentDocumentView>;
 
@@ -94,6 +96,8 @@ export function AgentComposerRegion(props: {
     agentName: Accessor<string>;
     onTyping: () => void;
     isComposerEmptyRef: (fn: () => boolean) => void;
+    /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
+    remote?: RemotePaneSource;
 }): JSX.Element {
     return (
         <div class="agent-composer-region" data-toast-avoid>
@@ -118,16 +122,30 @@ export function AgentComposerRegion(props: {
                     />
                 )}
             </Show>
-            <AgentFooter
-                agentName={props.agentName()}
-                onSendMessage={props.offline.submit}
-                onTyping={props.onTyping}
-                onStopAgent={props.commands.escapeOnEmptyComposer}
-                onRecallLatestQueued={props.commands.recallLatestHeld}
-                getCompletions={props.commands.completions}
-                viewModel={props.model}
-                isComposerEmptyRef={props.isComposerEmptyRef}
-            />
+            <Show
+                when={props.remote}
+                fallback={
+                    <AgentFooter
+                        agentName={props.agentName()}
+                        onSendMessage={props.offline.submit}
+                        onTyping={props.onTyping}
+                        onStopAgent={props.commands.escapeOnEmptyComposer}
+                        onRecallLatestQueued={props.commands.recallLatestHeld}
+                        getCompletions={props.commands.completions}
+                        viewModel={props.model}
+                        isComposerEmptyRef={props.isComposerEmptyRef}
+                    />
+                }
+            >
+                {(remote) => (
+                    <RemoteComposer
+                        drive={remote().drive}
+                        host={remote().hostname}
+                        agent={() => remote().target.agent}
+                        live={() => remote().connection().state === "live"}
+                    />
+                )}
+            </Show>
         </div>
     );
 }
