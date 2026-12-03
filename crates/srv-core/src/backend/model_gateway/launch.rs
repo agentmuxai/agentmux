@@ -140,6 +140,23 @@ pub fn carry_for_block(mstore: &Store, block_id: &str, env_vars: &mut HashMap<St
     };
     let token = token::token_for(&def.slug, &def.id, route.id);
     merge_route_env(env_vars, route, model, &token, &local_url);
+    clear_refusal_on_launch(mstore, block_id);
+}
+
+/// A route agent that starts again starts without a refusal it was left with: a provider's refusal (a model with no access) is
+/// the model's to answer, and it answers again on the first request. A sign-in failure stored on a route agent (one a build
+/// before `RouteRefused` filed a 403 under) is dropped too: the agent has no sign-in, so nothing could ever clear it.
+fn clear_refusal_on_launch(mstore: &Store, block_id: &str) {
+    use crate::agents::failure::FailureClass;
+    let Ok(Some(block)) = mstore.get::<crate::backend::obj::Block>(block_id) else { return };
+    if !crate::backend::agent_state::failure_of_block(&block).is_some_and(|f| matches!(f.code, FailureClass::RouteRefused | FailureClass::Auth)) {
+        return;
+    }
+    let mut update = crate::backend::obj::MetaMapType::new();
+    update.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), serde_json::Value::Null);
+    if let Err(e) = crate::backend::wcore::object_meta::update_object_meta(mstore, &format!("block:{block_id}"), &update) {
+        tracing::warn!(block_id, error = %e, "model route: a refusal the agent was left with was not cleared");
+    }
 }
 
 /// srv's route environment over the agent's own, except a compaction window the agent's own environment set below the
@@ -178,10 +195,23 @@ mod tests {
         let env: HashMap<_, _> = env_for(route, long, "t", "http://127.0.0.1:4000").into_iter().collect();
         assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "300000");
         assert!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"].ends_with("[1m]"), "the mark stays: the model does read 1M");
-        let short = Model { context: 128_000, ..*long };
-        assert_eq!(short.compact_budget(), None);
-        let env: HashMap<_, _> = env_for(route, &short, "t", "http://127.0.0.1:4000").into_iter().collect();
-        assert!(!env.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "a window within the budget needs no override");
+        let mid = Model { context: 256_000, ..*long };
+        assert_eq!(mid.compact_budget(), None);
+        let env: HashMap<_, _> = env_for(route, &mid, "t", "http://127.0.0.1:4000").into_iter().collect();
+        assert!(!env.contains_key("CLAUDE_CODE_AUTO_COMPACT_WINDOW"), "a window the harness already assumes or exceeds needs no override");
+    }
+
+    #[test]
+    fn a_model_with_a_window_under_the_harnesss_assumed_200k_is_told_its_own() {
+        let route = catalog::route("bedrock").unwrap();
+        let deepseek = route.model("deepseek.v3.2").unwrap();
+        assert_eq!(deepseek.context, 164_000);
+        let env: HashMap<_, _> = env_for(route, deepseek, "t", "http://127.0.0.1:4000").into_iter().collect();
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "164000", "the harness would otherwise compact against 200K, past what the model takes");
+        let ergo = route.model("amazon.ergo-1.0").unwrap();
+        let env: HashMap<_, _> = env_for(route, ergo, "t", "http://127.0.0.1:4000").into_iter().collect();
+        assert_eq!(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "300000", "a long window still compacts at the budget");
+        assert_eq!((catalog::window_of_model("deepseek.v3.2"), catalog::window_of_model("deepseek.v3.2[1m]"), catalog::window_of_model("opus")), (Some(164_000), Some(164_000), None));
     }
 
     #[test]
@@ -197,6 +227,28 @@ mod tests {
         assert_eq!(merged(Some("150000")), "150000", "the person asked for earlier");
         assert_eq!(merged(Some("900000")), "300000", "a window above the budget is what the budget is for");
         assert_eq!(merged(Some("auto")), "300000", "not a number");
+    }
+
+    #[test]
+    fn a_route_agent_starts_again_without_the_refusal_or_sign_in_failure_it_was_left_with() {
+        use crate::agents::failure::FailureClass;
+        let store = Store::open_in_memory().unwrap();
+        let block_with = |id: &str, code: FailureClass| {
+            let mut meta = crate::backend::obj::MetaMapType::new();
+            meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), serde_json::json!({ "code": code, "title": "t", "detail": "", "retryable": true }));
+            let mut block = crate::backend::obj::Block { oid: id.to_string(), parentoref: String::new(), version: 1, runtimeopts: None, stickers: None, meta, subblockids: None };
+            store.insert(&mut block).unwrap();
+        };
+        let failure_of = |id: &str| crate::backend::agent_state::failure_of_block(&store.get::<crate::backend::obj::Block>(id).unwrap().unwrap()).map(|f| f.code);
+        for (id, code) in [("11111111-1111-1111-1111-111111111111", FailureClass::RouteRefused), ("22222222-2222-2222-2222-222222222222", FailureClass::Auth)] {
+            block_with(id, code);
+            clear_refusal_on_launch(&store, id);
+            assert_eq!(failure_of(id), None, "{code:?} is cleared at the launch");
+        }
+        let limited = "33333333-3333-3333-3333-333333333333";
+        block_with(limited, FailureClass::UsageLimit);
+        clear_refusal_on_launch(&store, limited);
+        assert_eq!(failure_of(limited), Some(FailureClass::UsageLimit), "another failure is not the launch's to clear");
     }
 
     #[test]

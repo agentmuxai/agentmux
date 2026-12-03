@@ -28,11 +28,27 @@ pub struct Model {
 /// (SPEC_ROUTE_AGENT_BRAKES_2026_11_10.md section 4, D2).
 pub const COMPACT_BUDGET: u32 = 300_000;
 
+/// The window Claude Code assumes for a model id it does not know, and compacts against: a model with a smaller one is
+/// compacted too late by it.
+pub const CLI_DEFAULT_WINDOW: u32 = 200_000;
+
 impl Model {
-    /// Where the harness should start compacting, or `None` for a model whose window is already within the budget.
+    /// Where the harness should start compacting, or `None` for a model whose window is already within the budget and
+    /// no smaller than the one the harness assumes. A window below that (DeepSeek V3.2's 164K) is told to it as it is.
     pub fn compact_budget(&self) -> Option<u32> {
-        (self.context > COMPACT_BUDGET).then_some(COMPACT_BUDGET)
+        if self.context > COMPACT_BUDGET {
+            Some(COMPACT_BUDGET)
+        } else {
+            (self.context < CLI_DEFAULT_WINDOW).then_some(self.context)
+        }
     }
+}
+
+/// The context window the catalog gives the model the gateway serves under `id` (a `[1m]` mark is not part of it), for the
+/// harness's model ids: the model of any route, never the key route's own families.
+pub fn window_of_model(id: &str) -> Option<u64> {
+    let id = id.trim().trim_end_matches("[1m]");
+    ROUTES.iter().flat_map(|r| r.models.iter()).find(|m| m.id == id).map(|m| u64::from(m.context))
 }
 
 /// A way to reach models for one harness.
