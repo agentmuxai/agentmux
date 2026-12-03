@@ -2,7 +2,7 @@
 
 **Status:** implemented (the icon build in #8975)
 
-Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The requirements, as decided: drop the black tile and put the blocks on a transparent background stretched to the edges; give them a thin solid outline (the plain solid-outline variants of the preview sheet); use the same bare outlined mark for macOS (no template tile); use the pale-lavender style (style 8) for the phone icons, which was checked on phone-screen mock-ups.
+Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The requirements, as decided: drop the black tile and put the blocks on a transparent background stretched to the edges; give them a thin solid outline (the plain solid-outline variants of the preview sheet); keep macOS on its current rounded template tile (the bare outlined mark was the first choice and was dropped after the look check, below); use the pale-lavender style (style 8) for the phone icons, which was checked on phone-screen mock-ups.
 
 ## 1. Every surface, in its final form
 
@@ -13,7 +13,7 @@ Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The req
 | Tray and notification (`assets/favicon-{71,150,300}x*.png`) | outlined bare blocks, dark mark | `agentmux-dark.svg` |
 | Linux hicolor 16 to 512, and the frontend's 256 px icon | outlined bare blocks, dark mark | `agentmux-dark.svg` |
 | Web favicons (`favicon.svg`, `favicon-32.png`, `favicon-32-dark-mode.png`, `favicon.ico`) | outlined bare blocks, one icon (the dark-mode PNG is the same file, kept for sites that link it); no colour-scheme switch in the SVG | `agentmux-dark.svg` |
-| macOS app icon (`agentmux-1024.png` into the `.icns`) | outlined bare blocks to the edges of the 1024 canvas, no template tile | `agentmux-dark.svg` |
+| macOS app icon (`agentmux-1024.png` into the `.icns`) | unchanged: the dark rounded template tile with the blocks inside it. The bare mark was tried and dropped after a look check (macOS 26 puts its own light-grey plate under it, shrinks the blocks to about 60% of it, and at Dock size the outline blurs into the plate) | `agentmux-tile.svg` |
 | MSIX tile and Store logos (`Square71/150/310`, `Square44x44Logo.png`, `Wide310x150`, `StoreLogo`) | tile kept (opaque dark square, blocks inset) | `agentmux-tile.svg` |
 | `apple-touch-icon-180.png` | tile kept (opaque: iOS puts transparent pixels on black) | `agentmux-tile.svg` |
 | macOS menu-bar glyph | unchanged | hand-placed in the generator |
@@ -51,7 +51,7 @@ Drawn from the files the generator wrote (the mobile cells from the style-8 spec
 | Rule | Status | How it is checked |
 |---|---|---|
 | iOS and the App Store refuse an alpha channel; the system rounds the corners | from memory (Apple's page did not load for the fetch) | the mobile PNGs are written opaque (no alpha channel), and an Xcode asset-catalog build or a TestFlight upload shows any refusal; a test asserts no transparent pixel |
-| macOS shows an icon that is not in the rounded template without a plate | from memory | a macOS look check on a real Dock (Clare or Masty on starpower); if starpower does not answer, merge and name macOS as unchecked |
+| macOS shows an icon that is not in the rounded template without a plate | **checked: it does not** (macOS 26.5.2, the icon as the system draws it): the system adds a plate. So macOS keeps the template tile; a macOS 26 Icon Composer `.icon` is a possible later task | look check by Masty on starpower |
 | `StoreLogo.png` and the tile logos may be transparent | the Microsoft page is silent | kept as an opaque tile, so not at risk |
 | How a real Windows 11 taskbar, a browser tab and a Linux dock show the outlined mark | not seen on a real screen | real-screen screenshots before merge: Windows 11 taskbar and desktop, a browser tab, a Linux dock (Maricon) |
 | The Android launcher cuts the mark where the 66 dp circle says | read from Android's page, not seen | an emulator screenshot with a circle and a squircle mask when #49136 is built |

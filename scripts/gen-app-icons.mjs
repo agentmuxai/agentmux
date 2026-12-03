@@ -18,8 +18,8 @@
 //   node scripts/gen-app-icons.mjs --check   fail if a committed file isn't what this would write
 //
 // Written: Linux hicolor PNGs, the Windows .ico, the frontend's 256 px icon, the tray and notification PNGs, the MSIX
-// taskbar sets (unplated / light-unplated) and, from the tile, the MSIX logos, the macOS 1024 px icon (the bare mark:
-// no template tile) and the macOS menu-bar glyph, assets/icon/web/ (the favicon set for the landing and docs sites, the
+// taskbar sets (unplated / light-unplated) and, from the tile, the MSIX logos, the macOS 1024 px icon (the blocks
+// on Apple's rounded template, as before: macOS 26 puts its own plate under a bare icon) and the macOS menu-bar glyph, assets/icon/web/ (the favicon set for the landing and docs sites, the
 // apple-touch icon from the tile), and the mark the app draws for itself: the four tiled-icon blocks alone, on no tile
 // (the splash, the loading spinner, the empty-pane logo). See assets/icon/README.md.
 import { createHash } from "node:crypto";
@@ -80,6 +80,31 @@ function fillRect(c, x, y, w, h, rgb) {
     }
 }
 
+/** Fill a rounded rectangle (corner radius r, in pixels), 8 x 8 samples a pixel on the corners, exact elsewhere. */
+function fillRoundRect(c, x, y, w, h, r, rgb) {
+    const N = 8;
+    const inside = (sx, sy) => {
+        if (sx < x || sy < y || sx > x + w || sy > y + h) return false;
+        const dx = Math.max(x + r - sx, 0, sx - (x + w - r));
+        const dy = Math.max(y + r - sy, 0, sy - (y + h - r));
+        return dx * dx + dy * dy <= r * r;
+    };
+    for (let py = Math.floor(y); py < Math.ceil(y + h); py++) {
+        for (let px = Math.floor(x); px < Math.ceil(x + w); px++) {
+            const corner = (px < x + r || px + 1 > x + w - r) && (py < y + r || py + 1 > y + h - r);
+            let cov;
+            if (corner) {
+                let n = 0;
+                for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) n += inside(px + (i + 0.5) / N, py + (j + 0.5) / N) ? 1 : 0;
+                cov = n / (N * N);
+            } else {
+                cov = (Math.min(px + 1, x + w) - Math.max(px, x)) * (Math.min(py + 1, y + h) - Math.max(py, y));
+            }
+            over(c, px, py, rgb, cov);
+        }
+    }
+}
+
 /** The icon's rectangles, drawn at `size` px square. */
 function drawIcon(rects, size) {
     const c = canvas(size, size);
@@ -96,6 +121,21 @@ function drawCentred(rects, w, h) {
     const ox = Math.round((w - side) / 2);
     const oy = Math.round((h - side) / 2);
     for (const r of rects) fillRect(c, ox + r.x * k, oy + r.y * k, r.w * k, r.h * k, r.fill);
+    return c;
+}
+
+/**
+ * The macOS icon: Apple's rounded template (an 824 px rounded square, corner radius 185, centred on a 1024 px
+ * canvas, so the Dock's own spacing holds) in the dark tile's colour, the four blocks inside it at the same
+ * proportions as the flat icon. The blocks stay square; only the tile takes the rounding macOS expects.
+ */
+function drawMacIcon(rects, size) {
+    const c = canvas(size, size);
+    const k = size / 1024;
+    const tile = rects[0];
+    fillRoundRect(c, 100 * k, 100 * k, 824 * k, 824 * k, 185 * k, tile.fill);
+    const s = 824 / GRID; // the 512 grid scaled into the 824 tile
+    for (const r of rects.slice(1)) fillRect(c, (100 + r.x * s) * k, (100 + r.y * s) * k, r.w * s * k, r.h * s * k, r.fill);
     return c;
 }
 
@@ -235,7 +275,9 @@ export function outputs(root = ROOT) {
     }
 
     // The macOS icon: the bare mark, no template tile (the operator chose it over the template on 2026-12-03).
-    png("assets/macos/agentmux-1024.png", drawIcon(dark, 1024));
+    // macOS puts a plate of its own under an icon that fills its canvas (macOS 26: a light-grey rounded tile, the blocks shrunk to
+    // 60% of it), so the macOS icon keeps the dark rounded template tile and its blocks (#49133 look check).
+    png("assets/macos/agentmux-1024.png", drawMacIcon(tile, 1024));
     png("crates/launcher/resources/menubar-template.png", drawMenubarGlyph());
 
     // The mark the app draws for itself, blocks only: the web views' SVG, and the launcher's splash PNG

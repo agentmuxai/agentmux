@@ -94,11 +94,11 @@ describe("drawing", () => {
         expect(img.at(16, 2)).toEqual([75, 95, 207, 255]);
     });
 
-    it("the macOS icon is the bare mark to the edges of the 1024 canvas, with no template tile", () => {
+    it("the macOS icon keeps Apple's rounded template tile with the blocks inside it (macOS 26 plates a bare icon)", () => {
         const img = decode(out("assets/macos/agentmux-1024.png"));
-        expect(img.at(0, 0)[3]).toBe(255);
-        expect(img.at(512, 100)).toEqual([107, 130, 222, 255]); // the bar
-        expect(img.at(500, 400)[3]).toBe(0); // the gap between the columns
+        expect(img.at(0, 0)[3]).toBe(0); // the template leaves the canvas corner clear
+        expect(img.at(512, 512)).toEqual([17, 16, 22, 255]); // the dark tile
+        expect(img.at(512, 250)).toEqual([107, 130, 222, 255]); // the bar, inside the tile
     });
 
     it("the tile and the Store logos keep the opaque tile, and so does the apple-touch icon (iOS puts transparent pixels on black)", () => {
