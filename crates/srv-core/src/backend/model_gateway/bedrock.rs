@@ -133,11 +133,13 @@ pub fn with_profile_model(body: &[u8], profile: Profile) -> Vec<u8> {
     serde_json::to_vec(&json).unwrap_or_else(|_| body.to_vec())
 }
 
-/// Adds up the text of a request: every string in it except the bytes of an image. Those are the `data` of a `base64` source;
-/// a property that is only named `data` (a tool's input, say) is prompt text like any other.
+/// Adds up the text of a request: every string in it except the bytes of an image, and every number as the characters it is
+/// written with and its separator (a tool's input may be a long array of them). The image bytes are the `data` of a `base64`
+/// source; a property that is only named `data` (a tool's input, say) is prompt text like any other.
 fn text_tokens(value: &Value) -> u64 {
     match value {
         Value::String(s) => agentmux_common::tokens::estimate_tokens(s),
+        Value::Number(n) => agentmux_common::tokens::tokens_for_chars(n.to_string().len() as u64 + 1),
         Value::Array(items) => items.iter().map(text_tokens).sum(),
         Value::Object(map) => {
             let is_image_bytes = map.get("type").and_then(Value::as_str) == Some("base64");
@@ -256,6 +258,11 @@ mod tests {
         let tool_input = format!(r#"{{"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"write","input":{{"data":"{big}"}}}}]}}]}}"#);
         let n = count_tokens_answer(tool_input.as_bytes())["input_tokens"].as_u64().unwrap();
         assert!(n > 100_000, "a tool input's `data` is counted: {n}");
+        // Numbers a tool was given are in the prompt too: a long array of them is not the same as an empty one.
+        let numbers = vec!["123456"; 100_000].join(",");
+        let long = format!(r#"{{"messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"plot","input":{{"xs":[{numbers}]}}}}]}}]}}"#);
+        let n = count_tokens_answer(long.as_bytes())["input_tokens"].as_u64().unwrap();
+        assert!(n > 100_000, "a tool input's numbers are counted: {n}");
     }
 
     #[test]
