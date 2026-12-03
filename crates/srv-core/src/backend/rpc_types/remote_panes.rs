@@ -121,6 +121,24 @@ pub struct RemotePaneOlderReq {
     pub agent: String,
 }
 
+/// `remotepane.send`: the person at this window's message to the remote agent, sent as them and signed with this
+/// computer's key. The host decides whether this computer may drive; `message_id` makes a retry arrive once.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RemotePaneSendReq {
+    pub computer: String,
+    pub agent: String,
+    pub message: String,
+    pub message_id: String,
+}
+
+/// What the host said of a message it took: `delivered` or `queued` (or `accepted` from a host that says neither).
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct RemotePaneSendResult {
+    pub status: String,
+}
+
 /// `remotepane.close`: the pane `block_id` no longer shows its remote agent.
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]

@@ -582,6 +582,8 @@ import type { RemotePaneOpenReq } from "@/types/rpc/RemotePaneOpenReq";
 import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
 import type { RemotePanePairReq } from "@/types/rpc/RemotePanePairReq";
 import type { RemotePaneRangeReq } from "@/types/rpc/RemotePaneRangeReq";
+import type { RemotePaneSendReq } from "@/types/rpc/RemotePaneSendReq";
+import type { RemotePaneSendResult } from "@/types/rpc/RemotePaneSendResult";
 import type { RemoteRecord } from "@/types/rpc/RemoteRecord";
 import type { RemoteSshLocation } from "@/types/rpc/RemoteSshLocation";
 import type { RemoteTestResult } from "@/types/rpc/RemoteTestResult";
@@ -1761,6 +1763,10 @@ export const GeneratedApi = {
   // command "remotepane.range"
   RemotePaneRangeCommand(client: RpcClient, data: RemotePaneRangeReq, opts?: RpcOpts): Promise<RemotePaneLines> {
     return client.rpcCall("remotepane.range", data, opts);
+  },
+  // command "remotepane.send"
+  RemotePaneSendCommand(client: RpcClient, data: RemotePaneSendReq, opts?: RpcOpts): Promise<RemotePaneSendResult> {
+    return client.rpcCall("remotepane.send", data, opts);
   },
   // command "gettoolstatus"
   GetToolStatusCommand(client: RpcClient, opts?: RpcOpts): Promise<GetToolStatusResult> {
