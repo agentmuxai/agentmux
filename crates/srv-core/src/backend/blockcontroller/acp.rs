@@ -565,12 +565,8 @@ impl AcpController {
                         // and before the enqueue below, so the prompt's answer always finds both.
                         let prompt_id = self.next_id();
                         self.outstanding_prompt_ids.lock().unwrap().insert(prompt_id);
-                        // `mark_turn_active_returning_was_active` (not the plain `set_active_turn(true)`) is atomic
-                        // across the read-and-write, so a mid-turn steering send racing this one can't both observe
-                        // "was idle" (see persistent/input.rs's identical guard). Established before the stdin
-                        // enqueue, not after: a fast-responding agent can have the stdout reader observe and
-                        // publish the resulting `stopReason` on another worker before this thread would otherwise
-                        // reach the mark (#2338).
+                        // Atomic read-and-write (as persistent/input.rs's guard), and before the stdin enqueue: a fast
+                        // agent can have the reader publish its `stopReason` before this thread would reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
                         // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
                         // sent apart, the queued text would be a second prompt while this one is in flight.
@@ -580,6 +576,9 @@ impl AcpController {
                     }
                     None if inner.session_failed => {
                         return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
+                    }
+                    None if is_compact_command(&message) => {
+                        return Err("the agent's session is not open yet".to_string());
                     }
                     None => {
                         // The handshake hasn't opened the session yet (the

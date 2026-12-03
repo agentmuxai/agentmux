@@ -577,6 +577,17 @@ async fn a_compact_command_during_a_turn_is_refused_not_queued() {
     assert!(rx.try_recv().is_err());
 }
 
+/// `/compact` before the session is open is refused, not queued: it would sit behind the startup text as plain prompt text.
+#[tokio::test]
+async fn a_compact_command_before_the_session_is_open_is_refused_not_queued() {
+    let c = controller();
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert!(err.contains("not open yet"), "{err}");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+}
+
 /// `/compact` goes alone as a command even when text waited for the turn that ended: the text goes after it.
 #[tokio::test]
 async fn a_compact_command_is_sent_alone_and_what_waited_goes_after_it() {
