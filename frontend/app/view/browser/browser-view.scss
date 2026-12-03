@@ -868,10 +868,10 @@ $browser-nav-stack-below: 388px;
     right: 8px;
     width: 24px;
     height: 24px;
-    // Only the mark: no ring, no shadow, no disc. The plate behind it stays opaque and the pane's own
-    // colour because the page is a native surface above the DOM: the badge's rect is cut out of it
-    // (pane-overlay-auto.ts) and shows what is behind the badge. A rect is the smallest hole there is.
-    background-color: rgb(from var(--block-bg-color) r g b);
+    // Only the mark: no ring, no shadow, no disc, and no plate. The page is a native surface above the DOM, so the badge's
+    // rect is cut out of it (pane-overlay-auto.ts) and shows what is behind the badge in the DOM, which is
+    // .browser-placeholder's own background: the page itself cannot show through a hole in itself. A rect is the smallest
+    // hole there is.
     opacity: 1;
 
     &.is-fading {
@@ -881,9 +881,23 @@ $browser-nav-stack-below: 388px;
     }
 }
 
-.browser-loading-badge-spinner svg {
+// The blocks of the badge are 85% transparent (the operator's number): they sit over the page's own background, not over a plate,
+// and are a hint that a load is running, not the pane's one message as the full-pane overlay's mark is. The same slow shrink as
+// the spinner's pulse, with opacity held at 0.15 (the spinner's own pulse is 0.9 to 0.65).
+.browser-loading-badge-spinner.brain-spinner svg {
     width: 20px;
     height: 20px;
+    opacity: 0.15;
+    animation-name: browser-loading-badge-pulse;
+
+    @include mixins.when-motion-reduced(status) {
+        animation: none;
+    }
+}
+
+@keyframes browser-loading-badge-pulse {
+    0%, 100% { transform: scale(1) translateZ(0); }
+    50%       { transform: scale(0.97) translateZ(0); }
 }
 
 .browser-pane-unavailable {
