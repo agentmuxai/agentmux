@@ -246,6 +246,21 @@ struct AcpInner {
     mcp_env: HashMap<String, String>,
 }
 
+impl AcpInner {
+    /// `message` waits in the queue (`pending_prompt`) behind what is already there.
+    fn queue(&mut self, message: String) {
+        self.pending_prompt = Some(self.joined_with_queue(message));
+    }
+
+    /// The queue, if any, followed by `message`, taken as one text.
+    fn joined_with_queue(&mut self, message: String) -> String {
+        match self.pending_prompt.take() {
+            Some(earlier) => format!("{earlier}\n\n{message}"),
+            None => message,
+        }
+    }
+}
+
 /// AcpController manages an ACP-speaking agent process.
 pub struct AcpController {
     #[allow(dead_code)]
@@ -499,14 +514,14 @@ impl AcpController {
             if !self.is_running() {
                 // Process not running — stash as pending so start() picks it up.
                 let mut inner = self.inner.lock().unwrap();
-                inner.pending_prompt = Some(message);
+                inner.queue(message);
                 return Err("ACP process not running — message queued for next start()".to_string());
             }
 
             // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which
             // checks for an idle turn under this lock, either sees the turn as active and refuses, or runs first and
             // leaves no session here, so the message below waits for the next launch (#47458).
-            let (session_id, prompt_id) = {
+            let (session_id, prompt_id, message) = {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
@@ -517,10 +532,7 @@ impl AcpController {
                         {
                             let outstanding = self.outstanding_prompt_ids.lock().unwrap();
                             if !outstanding.is_empty() {
-                                inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                                    Some(earlier) => format!("{earlier}\n\n{message}"),
-                                    None => message,
-                                });
+                                inner.queue(message);
                                 return Ok(SendOutcome::Deferred);
                             }
                         }
@@ -536,7 +548,10 @@ impl AcpController {
                         // publish the resulting `stopReason` on another worker before this thread would otherwise
                         // reach the mark (#2338).
                         self.health_monitor.mark_turn_active_returning_was_active();
-                        (sid, prompt_id)
+                        // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
+                        // sent apart, the queued text would be a second prompt while this one is in flight.
+                        let message = inner.joined_with_queue(message);
+                        (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
                         return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
@@ -547,10 +562,7 @@ impl AcpController {
                         // it; the stdout reader sends it once the session
                         // exists. Sent with no session id, the agent would
                         // reject it and the message would be lost.
-                        inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                            Some(earlier) => format!("{earlier}\n\n{message}"),
-                            None => message,
-                        });
+                        inner.queue(message);
                         return Ok(SendOutcome::Deferred);
                     }
                 }

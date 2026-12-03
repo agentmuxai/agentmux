@@ -552,6 +552,16 @@ async fn a_message_sent_during_a_turn_does_not_disturb_the_turn_in_flight() {
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
 }
 
+/// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
+#[tokio::test]
+async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
+    let c = controller();
+    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
+    let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
+    assert!(err.contains("queued for next start"), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
+}
+
 #[test]
 fn a_session_request_carries_the_agents_mcp_servers() {
     let servers = [serde_json::json!({ "name": "agentmux", "command": "C:/AgentMux/agentmux-mcp.exe", "args": [], "env": [] })];
