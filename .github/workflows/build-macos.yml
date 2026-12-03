@@ -101,6 +101,7 @@ jobs:
       sha: ${{ steps.pin.outputs.sha }}
       release_tag: ${{ steps.in.outputs.release_tag }}
       cef_tag: ${{ steps.in.outputs.cef_tag }}
+      pieces: ${{ steps.pin.outputs.pieces }}
     steps:
       # The inputs reach the shell through env, never interpolated into the script, and are
       # checked for shape: a dispatch input (or a repository_dispatch payload) is text anyone
@@ -204,6 +205,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # A ref from before the pieces (a tag rebuilt by hand, a dispatch for an old commit) has a packager that does not
+          # know `--only`: its app is built whole, by the `build` job, as it was.
+          if grep -q -- '--only srv' scripts/package-macos.sh; then pieces=true; else pieces=false; fi
+          echo "pieces=$pieces" >> "$GITHUB_OUTPUT"
 
   # ── The pieces ──────────────────────────────────────────────────────────────
   # The unsigned app used to be built by one job, one piece after the other: 130 minutes for v0.60.52 (the server 107 of
@@ -216,6 +221,7 @@ jobs:
   srv:
     name: macOS arm64 — build the server
     needs: gate
+    if: needs.gate.outputs.pieces == 'true'
     runs-on: macos-latest   # Apple Silicon arm64 (M-series)
     # The server's release build took 93 min for v0.60.21, 103 for v0.60.22 and 133 for v0.60.23: most of it the final
     # LTO link, which prints nothing. It is not steady: on the same runner image it took 24 to 28 min for v0.60.43 and
@@ -344,6 +350,7 @@ jobs:
   host:
     name: macOS arm64 — build the frontend and the host
     needs: gate
+    if: needs.gate.outputs.pieces == 'true'
     runs-on: macos-latest
     # About 20 minutes; the limit is for a slow runner.
     timeout-minutes: 120
@@ -424,6 +431,7 @@ jobs:
   helpers:
     name: macOS arm64 — build the remote helpers
     needs: gate
+    if: needs.gate.outputs.pieces == 'true'
     runs-on: macos-latest
     # About 8 minutes; the limit is for a slow runner.
     timeout-minutes: 60
@@ -500,11 +508,15 @@ jobs:
   build:
     name: macOS arm64 — build the unsigned app
     needs: [gate, srv, host, helpers]
+    # After the three pieces, or (a ref from before them) alone: then the pieces' jobs are skipped and this one builds the
+    # whole app as it did, asking the broker for the Google secret itself (the `srv` job does not run, so it is still one ask).
+    if: ${{ !cancelled() && needs.gate.result == 'success' && (needs.gate.outputs.pieces != 'true' || (needs.srv.result == 'success' && needs.host.result == 'success' && needs.helpers.result == 'success')) }}
     runs-on: macos-latest   # Apple Silicon arm64 (M-series)
     # Puts the app together from the pieces above: the frontend and host, the server and the remote helpers, taken back
     # from their jobs, then the CEF framework, the bundle and the checks. About 8 minutes (the server's compile, which
-    # was most of this job, is the `srv` job now).
-    timeout-minutes: 60
+    # was most of this job, is the `srv` job now). For a ref from before the pieces it builds everything, as it used to:
+    # the server's release build alone took 45 to 130 minutes on different runners, hence the limit below.
+    timeout-minutes: 330
     outputs:
       app_sha256: ${{ steps.zip.outputs.sha256 }}
     permissions:
@@ -541,6 +553,29 @@ jobs:
           [ -n "$token" ]
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
+
+      # A ref from before the pieces is built whole here, so the server gets its Google client secret from this job.
+      - name: Ask the actions broker for the Google client secret
+        if: needs.gate.outputs.pieces != 'true'
+        id: google_grant
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-google-macos
+          mode: grant
+
+      - name: Read the Google client secret from the grant
+        if: needs.gate.outputs.pieces != 'true'
+        id: google
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          value="$(jq -r '.build_secrets.AGENTMUX_GOOGLE_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          [ -n "$value" ]
+          echo "::add-mask::$value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
@@ -631,6 +666,10 @@ jobs:
 
       # ── Remote helpers ─────────────────────────────────────────────────────
       # Built in the `helpers` job; this job only checks them (scripts/check-remote-helpers.sh, run by the packager).
+      - name: Install zig and cargo-zigbuild (a ref from before the pieces builds the remote helpers here)
+        if: needs.gate.outputs.pieces != 'true'
+        uses: agentmuxai/agentmux/.github/actions/install-remote-helper-toolchain@main
+
       - name: Install Rosetta (runs the other-architecture remote helper)
         shell: bash
         run: |
@@ -641,19 +680,23 @@ jobs:
       # Each is the file its own job made: its digest came by job output, which no other job of the run can set, and
       # nothing reads the file before it is checked. The tar is then unpacked by the packager into the repo tree.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.gate.outputs.pieces == 'true'
         with:
           name: macos-piece-srv
           path: ${{ runner.temp }}/pieces
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.gate.outputs.pieces == 'true'
         with:
           name: macos-piece-host
           path: ${{ runner.temp }}/pieces
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: needs.gate.outputs.pieces == 'true'
         with:
           name: macos-piece-helpers
           path: ${{ runner.temp }}/pieces
 
       - name: Each piece is the one its job made
+        if: needs.gate.outputs.pieces == 'true'
         shell: bash
         env:
           WANT_SRV: ${{ needs.srv.outputs.sha256 }}
@@ -681,6 +724,8 @@ jobs:
       # Nothing here signs: there is no certificate and no keychain in this job.
       - name: Assemble the unsigned app (RELEASE_CHANNEL=stable)
         env:
+          # Only a ref from before the pieces compiles the server here; for any other the step has no secret.
+          AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
           PREBUILT_SRV: ${{ runner.temp }}/pieces/macos-srv.tar
           PREBUILT_HOST: ${{ runner.temp }}/pieces/macos-host.tar
           PREBUILT_HELPERS: ${{ runner.temp }}/pieces/macos-helpers.tar
