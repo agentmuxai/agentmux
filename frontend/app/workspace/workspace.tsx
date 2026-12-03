@@ -119,10 +119,7 @@ function WorkspaceElem(): JSX.Element {
         const next = targetTabId();
         const prev = displayTabId();
         if (next === prev) return;
-        // A tab kept laid out swaps in one frame, as a pane tab does, shown
-        // before or after its first time: a cross-fade would only delay it
-        // (§6.4), and its view transition callback was the largest single
-        // cost of a cold switch (SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md).
+        // A tab kept laid out swaps in one frame, cold or warm (SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md).
         const instant = keepInactiveTabsLaidOut();
         const apply = () => {
             if (instant) {
@@ -182,13 +179,11 @@ function WorkspaceElem(): JSX.Element {
     createEffect(() => {
         const id = displayTabId();
         const el = tabEls.get(id);
-        // Only while a reveal gate is waiting on this tab's layout: a forced layout in the switch's own
-        // task is time before the first frame.
+        // Only while a gate waits on this layout: a forced layout here is time before the first frame.
         if (el && untrack(tabSwitching)) void el.getBoundingClientRect();
         if (focusWhenShown === id) {
             focusWhenShown = null;
-            // After the frame that shows the tab has been drawn, not before it: the caret is not what the
-            // person waits for, and a focus() on a tab just shown reads layout.
+            // After the frame that shows the tab is drawn: focus() on a tab just shown reads layout.
             requestAnimationFrame(() => setTimeout(() => focusManager.focusShownTab(id), 0));
         }
     });
