@@ -11,6 +11,9 @@ store.follow
         "No devices paired. Pair one from the host menu in the status bar (Pair a device)."
     <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
       <span data-stand="ToggleControl" data-checked="false">
+    <h3 data-stand="SectionHeader">
+      "Computers you watch"
+    <div data-stand="WatchedComputersList">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="false">
     <h3 data-stand="SectionHeader">
@@ -51,6 +54,9 @@ set statusbar:showmuxbuscloud false
         "No devices paired. Pair one from the host menu in the status bar (Pair a device)."
     <div data-stand="SettingRow" data-id="devices.allow_computers" data-label="Allow other computers to watch agents here" data-description="Another computer can pair with this one and show its agents in its own panes, seeing what their panes show here. While this is off, a computer can't pair, and one that paired is refused and its open views close. Phones are not affected. Each computer can drive only once you turn on its Can drive.">
       <span data-stand="ToggleControl" data-checked="false">
+    <h3 data-stand="SectionHeader">
+      "Computers you watch"
+    <div data-stand="WatchedComputersList">
     <div data-stand="SettingRow" data-id="devices.share_terminals" data-label="Share terminals with paired devices" data-description="Paired devices can watch this computer's terminals, read-only: what they show, as it happens. Terminals often show passwords and keys, so this is off unless you turn it on. An agent hidden from paired devices keeps its shell hidden too.">
       <span data-stand="ToggleControl" data-checked="true">
     <h3 data-stand="SectionHeader">

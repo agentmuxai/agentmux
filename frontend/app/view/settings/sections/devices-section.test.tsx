@@ -12,6 +12,8 @@ const canSend = vi.fn();
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         ViewerDevicesCommand: (...args: unknown[]) => listDevices(...args),
+        // The list of computers this one watches (watched-computers.tsx): none here.
+        RemotePaneComputersCommand: async () => ({ computers: [] }),
         ViewerRevokeCommand: (...args: unknown[]) => revoke(...args),
         ViewerCanSendCommand: (...args: unknown[]) => canSend(...args),
         ListAgentDefinitionsCommand: () => Promise.resolve([]),

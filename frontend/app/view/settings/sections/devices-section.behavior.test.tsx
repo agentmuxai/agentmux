@@ -124,6 +124,9 @@ vi.mock("./cloud-presence", () => ({
     CLOUD_PRESENCE_SETTING: { id: "devices.cloud_presence", label: "Cloud presence" },
     CloudPresence: () => <div data-stand="CloudPresence" />,
 }));
+vi.mock("./watched-computers", () => ({
+    WatchedComputersList: () => <div data-stand="WatchedComputersList" />,
+}));
 vi.mock("./hidden-agents", () => ({
     HIDDEN_AGENTS_SETTING: { id: "devices.hidden_agents", label: "Hidden agents" },
     HiddenAgents: () => <div data-stand="HiddenAgents" />,
