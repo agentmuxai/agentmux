@@ -443,7 +443,7 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     };
     write_journal(&target.id, &journal).map_err(internal)?;
 
-    let stopped = |r: Refusal| refuse(r.status, format!("{} The agent is handed over and stays stopped here: Agents move with resume continues, Agents bring_back returns it.", r.message));
+    let stopped = |r: Refusal| stopped_row(state, &operator, &target.name, &journal.move_id, r);
     let size = std::fs::metadata(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?.len();
     let binding = MoveBinding::new(&journal.move_id, journal.attempt, &journal.manifest_hash, &me.instance_id, &dest.install_id, chunk_count(size)).map_err(internal)?;
     let key = ContentKey::generate().map_err(internal)?;
@@ -495,7 +495,15 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     Ok(body)
 }
 
+/// A step of the move stopped it (the destination could not be reached, or an answer was not the one a step needs): the move's trail
+/// ends with a `stopped` row saying why, under the move id, and the agent stays handed over so the move can be resumed.
+fn stopped_row(state: &AppState, operator: &str, agent: &str, move_id: &str, r: Refusal) -> Refusal {
+    move_audit::row(state, "stopped", operator, agent, move_id, Some(&r.message), "the move can be resumed");
+    refuse(r.status, format!("{} The agent is handed over and stays stopped here: Agents move with resume continues, Agents bring_back returns it.", r.message))
+}
+
 /// Sends the offer, after the source's row for it: who asked, what is offered, to which computer. A row says sizes and counts, never content.
+/// An offer the destination refuses is a `refused` row too, with its reason, so the trail does not end at `offered`.
 async fn offer_to(state: &AppState, operator: &str, host: &str, agent: &str, summary: &OfferSummary, offer: &SignedOffer) -> RemoteOpResult {
     let note = format!(
         "to {host}: {} in {} parts, asked by {}, manifest {}, attempt {}",
@@ -506,7 +514,18 @@ async fn offer_to(state: &AppState, operator: &str, host: &str, agent: &str, sum
         summary.attempt
     );
     move_audit::row(state, "offered", operator, agent, &summary.move_id, None, &note);
-    send::call(state, operator, host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await
+    let sent = send::call(state, operator, host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
+    refused_row(state, operator, agent, &summary.move_id, host, &sent);
+    sent
+}
+
+/// The `refused` row of an offer the destination did not take, with its reason; nothing for any other answer.
+fn refused_row(state: &AppState, operator: &str, agent: &str, move_id: &str, host: &str, sent: &RemoteOpResult) {
+    if sent.status != OpStatus::Refused {
+        return;
+    }
+    let why = sent.result.get("message").or_else(|| sent.result.get("error")).and_then(Value::as_str).or(sent.refused_reason.as_deref()).unwrap_or("refused");
+    move_audit::row(state, "refused", operator, agent, move_id, Some(why), &format!("{host} did not take the offer"));
 }
 
 /// The destination refused, or nobody decided: the agent that was handed over for it is returned.

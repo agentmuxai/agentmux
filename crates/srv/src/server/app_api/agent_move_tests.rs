@@ -234,3 +234,32 @@ fn the_archive_is_written_under_the_folder_of_the_agent_the_guard_checked() {
     assert!(src.contains("let writer = if actor.is_person() { &target } else { &caller_def };"));
     assert!(src.contains("write_archive(state, &target, writer,"), "the folder and the guard are the same agent's");
 }
+
+/// The audit steps of the move `move_id` (`agent.move.<step>`), in order, and the error of the one named `step`.
+fn trail(state: &AppState, move_id: &str) -> Vec<(String, Option<String>)> {
+    state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == move_id).filter_map(|e| Some((e.outcome?, e.error_message))).collect()
+}
+
+#[tokio::test]
+async fn a_move_that_stops_after_the_offer_ends_its_trail_with_the_reason_under_the_move_id() {
+    let (state, _keep) = seated_state();
+    let r = stopped_row(&state, "operator", "Roamer", "move-trail-1", unreachable("lan-b", "a chunk", "timed out"));
+    assert!(r.message.contains("timed out") && r.message.contains("stays stopped here"), "{}", r.message);
+    let rows = trail(&state, "move-trail-1");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "agent.move.stopped");
+    assert!(rows[0].1.as_deref().unwrap_or_default().contains("timed out"), "{rows:?}");
+}
+
+#[tokio::test]
+async fn an_offer_the_destination_refuses_leaves_a_refused_row_and_any_other_answer_leaves_none() {
+    let (state, _keep) = seated_state();
+    refused_row(&state, "operator", "Roamer", "move-trail-2", "lan-b", &RemoteOpResult::refused("name_clash"));
+    let rows = trail(&state, "move-trail-2");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, "agent.move.refused");
+    assert!(rows[0].1.as_deref().unwrap_or_default().contains("name_clash"), "{rows:?}");
+    refused_row(&state, "operator", "Roamer", "move-trail-3", "lan-b", &RemoteOpResult::done(json!({ "status": "pending" })));
+    refused_row(&state, "operator", "Roamer", "move-trail-3", "lan-b", &RemoteOpResult::failed("no route"));
+    assert!(trail(&state, "move-trail-3").is_empty());
+}
