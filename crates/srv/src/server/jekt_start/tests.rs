@@ -49,12 +49,16 @@ async fn a_fire_to_a_missing_agent_is_answered_as_before_with_or_without_the_set
 }
 
 async fn hold_for(state: &AppState, agent: &str, auth_via: crate::server::ReactiveAuthVia) -> Option<serde_json::Value> {
+    hold_as(state, agent, auth_via, "sender", "hi", &format!("req-{agent}")).await
+}
+
+async fn hold_as(state: &AppState, agent: &str, auth_via: crate::server::ReactiveAuthVia, source: &str, message: &str, id: &str) -> Option<serde_json::Value> {
     use crate::server::reactive::{hold_for_absent_target, replay, HoldReason};
-    let id = format!("req-{agent}");
+    let id = id.to_string();
     let req = InjectionRequest {
         target_agent: agent.to_string(),
-        message: "hi".to_string(),
-        source_agent: Some("sender".to_string()),
+        message: message.to_string(),
+        source_agent: Some(source.to_string()),
         request_id: Some(id.clone()),
         delivery_tier: Some("host".to_string()),
         ..Default::default()
@@ -170,4 +174,57 @@ fn a_message_start_counts_against_the_senders_uid_not_its_name() {
     req.source_agent = None;
     req.audit_source_uid.clear();
     assert_eq!(sender_key(&req), "unknown");
+}
+
+/// A sender that has spent its starts for the minute is told when the start will happen, not that it is
+/// starting: the first message to a stopped agent used to be answered "starting" while the limit refused the
+/// start in the background, so the sender sent it again and both ran (#49116).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_message_from_a_sender_out_of_starts_is_told_when_the_agent_will_start() {
+    let state = test_state();
+    set_always_available(&state, true);
+    state.config_watcher.update_settings(serde_json::from_value(serde_json::json!({ "agents:start_per_minute": 1, "agents:always_available": true })).unwrap());
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-later").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
+    crate::server::start_rate::allow(&state, "busy-sender").unwrap();
+
+    let held = hold_as(&state, "ag-later", crate::server::ReactiveAuthVia::FullAuthKey, "busy-sender", "hi", "req-later").await.expect("held");
+
+    assert_eq!(held["held"], true, "{held}");
+    assert!(held.get("starting").is_none(), "the start is not under way, so the sender is not told it is: {held}");
+    assert!(held["starts_in_s"].as_u64().is_some_and(|s| (1..=61).contains(&s)), "it says when: {held}");
+    assert!(held["error"].as_str().unwrap().contains("starts in about"), "{held}");
+    assert_eq!(desired_of(&state, &block).await, None, "nothing started yet");
+    let kept = state.mstore.jekt_held_for_target("ag-later", 10).unwrap();
+    assert_eq!(kept.len(), 1, "the message waits for the start");
+    assert!(StartSlot::claim("ag-later").is_none(), "the pending start holds the agent's slot, so a burst of messages makes one start");
+    // Another message while that start waits is told the same, not that the agent is "starting now".
+    let next = hold_as(&state, "ag-later", crate::server::ReactiveAuthVia::FullAuthKey, "busy-sender", "and this", "req-later-2").await.expect("held");
+    assert!(next.get("starting").is_none() && next["starts_in_s"].as_u64().is_some(), "{next}");
+}
+
+/// The same words from the same sender to a stopped agent are held once: a resend does not run the work twice.
+/// Other words, or another sender, are other messages.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_message_resent_while_held_is_held_once() {
+    let state = test_state();
+    set_always_available(&state, false);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-dup").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block }).await;
+    let via = crate::server::ReactiveAuthVia::FullAuthKey;
+
+    let first = hold_as(&state, "ag-dup", via, "mirin", "run the check", "req-1").await.expect("held");
+    let again = hold_as(&state, "ag-dup", via, "mirin", "run the check", "req-2").await.expect("held");
+    let other_words = hold_as(&state, "ag-dup", via, "mirin", "run the other check", "req-3").await.expect("held");
+    let other_sender = hold_as(&state, "ag-dup", via, "someone", "run the check", "req-4").await.expect("held");
+
+    assert!(first.get("duplicate_of").is_none(), "{first}");
+    assert_eq!(again["duplicate_of"], "req-1", "{again}");
+    assert_eq!(again["request_id"], "req-1", "the id to follow is the held one: {again}");
+    assert!(again["error"].as_str().unwrap().contains("not held twice"), "{again}");
+    assert!(other_words.get("duplicate_of").is_none() && other_sender.get("duplicate_of").is_none());
+    let ids: Vec<String> = state.mstore.jekt_held_for_target("ag-dup", 10).unwrap().into_iter().map(|r| r.request_id).collect();
+    assert_eq!(ids, ["req-1", "req-3", "req-4"], "one copy of the repeated message");
 }

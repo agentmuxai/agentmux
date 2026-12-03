@@ -223,6 +223,24 @@ impl Store {
         Ok(if n > 0 { HoldOutcome::Held } else { HoldOutcome::Full })
     }
 
+    /// The request id of a message already held for `held.target_uid` that says the same thing from the same sender:
+    /// the same text and files, and not yet tried. A sender that was told nothing useful sends it again; the
+    /// second copy is not held beside the first, or both would be delivered and the work done twice.
+    pub fn jekt_held_find_same(&self, held: &HeldJekt) -> Result<Option<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn
+            .query_row(
+                "SELECT request_id FROM db_jekt_held
+                  WHERE target_uid = ?1 AND source_agent = ?2 AND audit_source_uid = ?3
+                    AND message = ?4 AND files_json = ?5 AND request_id != ?6
+                    AND attempts = 0 AND hold_reason = ''
+                  ORDER BY sent_at_ms LIMIT 1",
+                params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Delete held messages past their expiry; returns how many. A message
     /// held for a cold session, or by quota mode, is not dropped at its expiry:
     /// the replay delivers it then, so a quiet agent still gets it. It is dropped a
@@ -409,6 +427,23 @@ mod tests {
         assert_eq!(s.jekt_held_insert(&HeldJekt { delivery_tier: "lan".into(), ..held("t1", "uid-y", 1) }).unwrap(), HoldOutcome::Held, "no files, no weight");
         s.jekt_held_delete("p1").unwrap();
         assert_eq!(s.jekt_held_insert(&peer_with_files("p4", "lan", MIB)).unwrap(), HoldOutcome::Held, "room again once one is delivered");
+    }
+
+    #[test]
+    fn the_same_text_from_the_same_sender_is_found_while_it_is_held() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap().as_deref(), Some("r1"));
+        assert_eq!(s.jekt_held_find_same(&held("r1", "uid-y", 100)).unwrap(), None, "a row is not its own duplicate");
+        assert_eq!(s.jekt_held_find_same(&held("r3", "uid-other", 200)).unwrap(), None, "another target is another message");
+        assert_eq!(s.jekt_held_find_same(&HeldJekt { message: "different".into(), ..held("r4", "uid-y", 200) }).unwrap(), None);
+        assert_eq!(s.jekt_held_find_same(&HeldJekt { source_agent: "someone".into(), ..held("r5", "uid-y", 200) }).unwrap(), None);
+        s.jekt_held_record_failure("r1", "boom").unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "a row already tried is not what a resend repeats");
+        s.jekt_held_delete("r1").unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "once delivered, the same text is new again");
+        s.jekt_held_insert(&HeldJekt { hold_reason: "idle".into(), ..held("r6", "uid-y", 100) }).unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r7", "uid-y", 200)).unwrap(), None, "a cold hold is another kind of wait");
     }
 
     #[test]
