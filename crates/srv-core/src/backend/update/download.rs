@@ -122,6 +122,8 @@ enum Job {
     Installer,
     /// The next AppImage beside this one.
     AppImage(PathBuf),
+    /// A Headless version folder beside the running one, in the install's `base`.
+    Headless(PathBuf),
 }
 
 /// Start downloading the release the update check found (the user's Download,
@@ -155,6 +157,7 @@ pub fn start() -> Result<AppUpdateStatus, String> {
     // install's installer is kept as is; an AppImage's next one goes beside it.
     let job = match check::install_kind() {
         InstallKind::WindowsPortable { root } | InstallKind::LinuxPortable { root } => Job::Portable(root),
+        InstallKind::HeadlessUser { base, .. } => Job::Headless(base),
         // A macOS app's .dmg is staged like a setup.exe installer; the
         // launcher mounts it and swaps the app after the quit.
         // A `.deb`/`.rpm` is staged like a setup.exe installer too; the launcher asks
@@ -170,7 +173,7 @@ pub fn start() -> Result<AppUpdateStatus, String> {
         _ => return Err("AgentMux can't download this release itself; use the release page".into()),
     };
     if let Some(d) = &status.download {
-        let staged = d.folder.as_deref().is_some_and(|f| is_staged_portable(Path::new(f), &version))
+        let staged = d.folder.as_deref().is_some_and(|f| is_staged_portable(Path::new(f), &version) || is_staged_headless(Path::new(f), &version))
             || d.installer.as_deref().is_some_and(|i| is_staged_installer(Path::new(i), &asset));
         if d.version == version && matches!(d.state.as_str(), "ready" | "waiting" | "restarting") && staged {
             return Ok(status);
@@ -200,6 +203,7 @@ pub fn start() -> Result<AppUpdateStatus, String> {
             Job::Portable(root) => run(&asset, &version, root).await.map(|f| (f, true)),
             Job::Installer => run_installer(&asset, &version).await.map(|i| (i, false)),
             Job::AppImage(appimage) => run_appimage(&asset, &version, appimage).await.map(|i| (i, false)),
+            Job::Headless(base) => run_headless(&asset, &version, base).await.map(|f| (f, true)),
         };
         RUNNING.store(false, Ordering::SeqCst);
         match result {
@@ -502,6 +506,123 @@ async fn download(asset: &ReleaseAsset, dest: &Path, version: &str) -> Result<()
     result
 }
 
+/// The programs of a Headless version folder.
+fn headless_programs() -> (&'static str, &'static str) {
+    if cfg!(windows) { ("agentmux.exe", "agentmux-srv.exe") } else { ("agentmux", "agentmux-srv") }
+}
+
+/// Whether `dir` is a whole AgentMux Headless `version` folder, as the package lays it out: both programs, the web UI and
+/// the `VERSION` file naming it.
+pub(crate) fn is_staged_headless(dir: &Path, version: &str) -> bool {
+    let (cli, srv) = headless_programs();
+    dir.join("bin").join(cli).is_file()
+        && dir.join("bin").join(srv).is_file()
+        && dir.join("web").join("index.html").is_file()
+        && std::fs::read_to_string(dir.join("VERSION")).is_ok_and(|v| v.trim() == version)
+}
+
+/// Unpack a Headless package into `dest`, off the async threads, and stop it if it takes too long.
+async fn unpack_headless_into(file: &Path, dest: &Path) -> Result<(), String> {
+    let stop = std::sync::Arc::new(AtomicBool::new(false));
+    let (file, dest, stopper) = (file.to_path_buf(), dest.to_path_buf(), stop.clone());
+    let mut run = tokio::task::spawn_blocking(move || crate::backend::update::unpack::unpack_headless(&file, &dest, &stopper));
+    match tokio::time::timeout(UNPACK_TIMEOUT, &mut run).await {
+        // The blocking thread can't be cancelled: tell it to stop and wait until it has, so nothing writes into the staging
+        // folder after it is removed.
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = run.await;
+            Err("unpacking took more than 10 minutes and was stopped".to_string())
+        }
+        Ok(Err(e)) => Err(format!("unpacking stopped unexpectedly: {e}")),
+        Ok(Ok(unpacked)) => unpacked,
+    }
+}
+
+/// Run the unpacked program once, as `version --json`, and check it says it is `version`: a program that will not start,
+/// or is another version than the package claims, is refused while the running one is untouched (spec §6.2 step 2).
+async fn smoke_test_headless(dir: &Path, version: &str) -> Result<(), String> {
+    use agentmux_common::win32::NoWindow;
+    let mut cmd = tokio::process::Command::new(dir.join("bin").join(headless_programs().0));
+    // The program needs nothing of this instance: none of its AGENTMUX_* variables.
+    crate::backend::pane_env::sanitize_external_command(&mut cmd);
+    let run = cmd
+        .args(["version", "--json"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .no_window()
+        .output();
+    let out = match tokio::time::timeout(Duration::from_secs(30), run).await {
+        Err(_) => return Err("the new program did not answer `version` in 30 seconds".to_string()),
+        Ok(Err(e)) => return Err(format!("the new program will not start: {e}")),
+        Ok(Ok(o)) => o,
+    };
+    if !out.status.success() {
+        return Err(format!("the new program will not start (`version` ended with {})", out.status));
+    }
+    let said = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok().and_then(|v| v["version"].as_str().map(str::to_string));
+    if said.as_deref() == Some(version) {
+        Ok(())
+    } else {
+        Err(format!("the new program says it is {}, not {version}", said.as_deref().unwrap_or("nothing")))
+    }
+}
+
+/// Unpack a downloaded Headless package into `<base>/<version>`: into `<version>.new` first, checked there (the layout and
+/// the program's own `version`), then renamed, so a failed or interrupted stage leaves only a `.new` folder that the next
+/// attempt removes (spec §6.2 step 1).
+async fn install_headless_package(file: &Path, base: &Path, version: &str) -> Result<PathBuf, String> {
+    let target = base.join(version);
+    let staging = base.join(format!("{version}.new"));
+    let _ = tokio::fs::remove_dir_all(&staging).await;
+    tokio::fs::create_dir_all(&staging).await.map_err(|e| format!("can't write to {}: {e}", base.display()))?;
+    let checked = match unpack_headless_into(file, &staging).await {
+        Err(e) => Err(e),
+        Ok(()) if !is_staged_headless(&staging, version) => Err(format!("what was unpacked isn't an AgentMux Headless {version} package")),
+        Ok(()) => smoke_test_headless(&staging, version).await,
+    };
+    if let Err(e) = checked {
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        return Err(e);
+    }
+    // A folder of this name that is not a whole one (an install command that was cut short) is replaced, as the install
+    // command replaces it; one that `current` leads to is never touched.
+    if tokio::fs::symlink_metadata(&target).await.is_ok() {
+        if std::fs::read_link(base.join("current")).ok().and_then(|t| t.file_name().map(|n| n == version)).unwrap_or(false) {
+            let _ = tokio::fs::remove_dir_all(&staging).await;
+            return Err(format!("{} is where `current` leads, and it is not a whole {version}", target.display()));
+        }
+        let _ = tokio::fs::remove_dir_all(&target).await;
+    }
+    if let Err(e) = rename_when_free(&staging, &target).await {
+        let _ = tokio::fs::remove_dir_all(&staging).await;
+        return Err(format!("can't move the unpacked folder into place: {e}"));
+    }
+    Ok(target)
+}
+
+/// Download the Headless package into `updates/<version>/`, verified, and stage it as `<base>/<version>`.
+async fn run_headless(asset: &ReleaseAsset, version: &str, base: &Path) -> Result<PathBuf, String> {
+    let target = base.join(version);
+    // Staged before (an interrupted upgrade, or the install command): used as it is.
+    if is_staged_headless(&target, version) {
+        return Ok(target);
+    }
+    let updates = updates_root();
+    remove_abandoned_downloads(&updates).await;
+    let dir = updates.join(version);
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    let file = dir.join(format!("{}-{}", std::process::id(), asset.name));
+    if let Err(e) = download(asset, &file, version).await {
+        let _ = tokio::fs::remove_file(&file).await;
+        return Err(e);
+    }
+    set(version, "unpacking", asset.size, asset.size, None, Staged::None);
+    let staged = install_headless_package(&file, base, version).await;
+    let _ = tokio::fs::remove_file(&file).await;
+    staged
+}
+
 /// Whether `dir` is an unpacked AgentMux `version` portable: on Windows the
 /// release's folder (`agentmux.exe`, `runtime/` with the marker and that
 /// version's host); on Linux the tarball's `AgentMux/` (`agentmux.sh`, that
@@ -719,6 +840,110 @@ async fn unpack_portable(file: &Path, version: &str, parent: &Path, channel: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Headless folder as the package lays it out, with a `VERSION`; its `agentmux` is `program` (unix only, a script).
+    fn headless_folder(dir: &Path, version: &str, program: Option<&str>) {
+        let (cli, srv) = headless_programs();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        std::fs::write(dir.join("bin").join(cli), program.unwrap_or("")).unwrap();
+        std::fs::write(dir.join("bin").join(srv), b"").unwrap();
+        std::fs::write(dir.join("web").join("index.html"), b"<html>").unwrap();
+        std::fs::write(dir.join("VERSION"), format!("{version}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("bin").join(cli), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_headless_folder_is_whole_only_with_both_programs_the_web_ui_and_its_version() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_staged_headless(&dir.path().join("none"), "0.60.55"));
+        headless_folder(dir.path(), "0.60.55", None);
+        assert!(is_staged_headless(dir.path(), "0.60.55"));
+        assert!(!is_staged_headless(dir.path(), "0.60.56"), "another version's folder is not this one");
+        std::fs::remove_file(dir.path().join("web").join("index.html")).unwrap();
+        assert!(!is_staged_headless(dir.path(), "0.60.55"));
+    }
+
+    #[cfg(unix)]
+    mod headless_staging {
+        use super::*;
+
+        const GOOD: &str = "#!/bin/sh\necho '{\"version\":\"0.60.55\"}'\n";
+
+        /// The package as `.tar.gz`: one top folder holding the folder `headless_folder` makes.
+        fn package(dir: &Path, version: &str, program: &str) -> PathBuf {
+            let src = dir.join("pkg").join(format!("agentmux-headless-{version}-linux-x64"));
+            headless_folder(&src, version, Some(program));
+            let archive = dir.join("pkg.tar.gz");
+            let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(std::fs::File::create(&archive).unwrap(), flate2::Compression::fast()));
+            builder.append_dir_all(format!("agentmux-headless-{version}-linux-x64"), &src).unwrap();
+            builder.into_inner().unwrap().finish().unwrap();
+            archive
+        }
+
+        #[tokio::test]
+        async fn a_good_package_is_staged_beside_the_running_version_and_its_program_ran_once() {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("headless");
+            std::fs::create_dir_all(&base).unwrap();
+            let archive = package(dir.path(), "0.60.55", GOOD);
+            let staged = install_headless_package(&archive, &base, "0.60.55").await.unwrap();
+            assert_eq!(staged, base.join("0.60.55"));
+            assert!(is_staged_headless(&staged, "0.60.55"));
+            assert!(!base.join("0.60.55.new").exists(), "the staging folder is gone");
+        }
+
+        #[tokio::test]
+        async fn a_program_that_will_not_start_or_says_another_version_is_refused_and_nothing_is_left() {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("headless");
+            std::fs::create_dir_all(&base).unwrap();
+            for (program, words) in [
+                ("#!/bin/sh\nexit 3\n", "will not start"),
+                ("#!/bin/sh\necho '{\"version\":\"0.60.54\"}'\n", "says it is 0.60.54"),
+                ("#!/bin/sh\necho nonsense\n", "says it is nothing"),
+            ] {
+                let archive = package(dir.path(), "0.60.55", program);
+                let err = install_headless_package(&archive, &base, "0.60.55").await.unwrap_err();
+                assert!(err.contains(words), "{err}");
+                assert_eq!(std::fs::read_dir(&base).unwrap().count(), 0, "nothing is left in the install folder: {err}");
+                std::fs::remove_dir_all(dir.path().join("pkg")).unwrap();
+            }
+        }
+
+        #[tokio::test]
+        async fn a_package_that_names_another_version_than_its_folder_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("headless");
+            std::fs::create_dir_all(&base).unwrap();
+            let archive = package(dir.path(), "0.60.54", GOOD);
+            let err = install_headless_package(&archive, &base, "0.60.55").await.unwrap_err();
+            assert!(err.contains("isn't an AgentMux Headless 0.60.55 package"), "{err}");
+            assert!(!base.join("0.60.55").exists());
+        }
+
+        #[tokio::test]
+        async fn a_broken_folder_of_the_name_is_replaced_but_the_one_current_leads_to_is_not() {
+            let dir = tempfile::tempdir().unwrap();
+            let base = dir.path().join("headless");
+            std::fs::create_dir_all(base.join("0.60.55")).unwrap();
+            std::fs::write(base.join("0.60.55").join("half"), b"x").unwrap();
+            let archive = package(dir.path(), "0.60.55", GOOD);
+            let staged = install_headless_package(&archive, &base, "0.60.55").await.unwrap();
+            assert!(is_staged_headless(&staged, "0.60.55") && !staged.join("half").exists());
+            // `current` leads to a folder of that name which is not whole: refused, and left as it is.
+            std::fs::remove_dir_all(base.join("0.60.55")).unwrap();
+            std::fs::create_dir_all(base.join("0.60.55")).unwrap();
+            std::os::unix::fs::symlink(base.join("0.60.55"), base.join("current")).unwrap();
+            let err = install_headless_package(&archive, &base, "0.60.55").await.unwrap_err();
+            assert!(err.contains("where `current` leads"), "{err}");
+            assert!(base.join("0.60.55").is_dir());
+        }
+    }
 
     #[test]
     fn the_fallback_unpacks_outside_every_versions_data_folder() {

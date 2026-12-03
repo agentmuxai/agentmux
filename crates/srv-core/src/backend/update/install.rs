@@ -102,9 +102,8 @@ impl InstallKind {
         match self {
             Self::MacApp { blocked, .. } => blocked.is_none(),
             Self::LinuxPackage { .. } => package_helper,
-            // The Headless user install can upgrade itself, but srv stages and applies it only from U2 on
-            // (`SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` §10): until then it shows the notice and the release page.
-            Self::HeadlessUser { .. } => false,
+            // srv stages the Headless package beside the running version (`update::download`).
+            Self::HeadlessUser { .. } => true,
             _ => matches!(
                 self,
                 Self::WindowsPortable { .. } | Self::WindowsSetup | Self::LinuxPortable { .. } | Self::LinuxAppImage
@@ -521,10 +520,10 @@ mod tests {
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(agents.join("ai.agentmux.server.plist"), b"").unwrap();
         assert!(matches!(detect_headless(&exe, "macos", home.path(), "headless", false), InstallKind::HeadlessUser { manager: HeadlessManager::Launchd, .. }));
-        // The kind is what the UI shows, and for now a user install shows the notice only.
+        // The kind is what the UI shows: a user install downloads and has nothing blocking it.
         let kind = detect_headless(&exe, "linux", home.path(), "headless", false);
         assert_eq!(kind.label(), "headless-user");
-        assert!(!kind.can_download() && kind.blocked_reason().is_none());
+        assert!(kind.can_download() && kind.blocked_reason().is_none());
     }
 
     #[test]

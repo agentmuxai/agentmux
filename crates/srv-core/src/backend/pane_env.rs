@@ -590,6 +590,8 @@ mod spawn_site_coverage {
          "sanitized: Unix branch of the same node, one sanitize_process_command covers both"),
         ("src/backend/shell_node.rs", "program", 1,
          "sanitized: an agent Shell run elsewhere (wsl.exe for WSL, ssh for SSH), the same sanitize_process_command"),
+        ("src/backend/update/download.rs", "dir.join(\"bin\"", 1,
+         "sanitized: a downloaded Headless package's own `agentmux version --json`, run once in its staging folder to check it starts and names the version it should, sanitize_external_command, no input, output parsed then discarded"),
         ("src/backend/update/download.rs", "tar_exe(", 2,
          "sanitized: the system tar unpacks a downloaded Linux release, sanitize_external_command (a Windows release is decoded in srv, update::unpack); the other is the Linux test that builds its tarball"),
         ("src/backend/tool_store.rs", "\"where\"", 2,
