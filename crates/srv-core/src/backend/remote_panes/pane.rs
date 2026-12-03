@@ -379,6 +379,11 @@ impl Panes {
         Self::global()
     }
 
+    /// The app's panes if srv has installed them; never makes a set of its own (one made early would lack the publisher).
+    pub fn installed() -> Option<&'static Panes> {
+        GLOBAL.get()
+    }
+
     pub fn global() -> &'static Panes {
         GLOBAL.get_or_init(|| Panes::new(Peers::global()))
     }

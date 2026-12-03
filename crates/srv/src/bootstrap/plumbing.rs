@@ -102,6 +102,8 @@ pub async fn spawn_reducer_plumbing(
 
     // A container agent's pane snapshots go with their panes; those left by a pane that is gone go now.
     crate::server::container_pane_snapshot::spawn_sweeper(srv_events_tx.subscribe());
+    // A remote pane's feed goes with its pane, too (D4 of the remote panes spec).
+    crate::server::app_api::remote_panes::spawn_block_closer(srv_events_tx.subscribe());
     crate::server::container_pane_snapshot::sweep(|block| mstore.get::<backend::obj::Block>(block).ok().flatten().is_some());
 
     ReducerPlumbing {
