@@ -1401,6 +1401,45 @@
     @include mixins.truncate;
 }
 
+// The name of an agent that can be opened is a link-style button: it opens a pane that watches it.
+.swarm-remote-agent-open {
+    max-width: 100%;
+    @include mixins.truncate;
+    // The name's box is the button's box and clips what is outside it: its focus ring is drawn inside.
+    &:focus-visible {
+        @include mixins.focus-ring-inset(2px);
+    }
+}
+
+// Under the row: where to enter the code the host shows (swarm-remote-open-ui.tsx). Part of the row, not a modal.
+.swarm-remote-pair {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 10px 6px;
+    font-size: var(--text-sm);
+}
+.swarm-remote-pair-hint,
+.swarm-remote-pair-error {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.swarm-remote-pair-hint {
+    color: var(--secondary-text-color);
+}
+.swarm-remote-pair-error {
+    color: var(--error-text-color);
+}
+.swarm-remote-pair-entry {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.swarm-remote-pair-input {
+    flex: 1 1 8em;
+    min-width: 0;
+}
+
 // The status chip sits at the row's right edge, as on a local row.
 .swarm-remote-agent-status {
     margin-left: auto;

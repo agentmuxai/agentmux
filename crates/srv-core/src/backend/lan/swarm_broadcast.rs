@@ -156,6 +156,7 @@ mod tests {
             host_id: "lan:area54#1".into(),
             display_name: "Area54".into(),
             tier,
+            paired_computer: None,
             channels: vec![RemoteChannel {
                 channel: channel.into(),
                 seen_at_ms: 1,

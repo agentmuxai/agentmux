@@ -1,0 +1,126 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The click and Enter on another computer's agent in the Swarm, and the small panel under the row when this computer
+ * is not paired with that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
+ */
+
+import { tip } from "@/app/element/tip";
+import { Button, TextInput } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { createSignal, Show, type Accessor, type JSX } from "solid-js";
+import type { RemoteRow } from "./swarm-remote";
+import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
+
+export interface RemoteOpenState {
+    openable: Accessor<boolean>;
+    /** The row is asking for the host's pairing link. */
+    pairing: Accessor<boolean>;
+    busy: Accessor<boolean>;
+    error: Accessor<string>;
+    activate(): Promise<void>;
+    pair(code: string): Promise<void>;
+    cancel(): void;
+}
+
+/** One row's open-or-pair state. */
+export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps = realOpenDeps): RemoteOpenState {
+    const [pairing, setPairing] = createSignal(false);
+    const [busy, setBusy] = createSignal(false);
+    const [error, setError] = createSignal("");
+    const run = async (work: () => Promise<void>) => {
+        if (busy()) return;
+        setBusy(true);
+        setError("");
+        try {
+            await work();
+        } catch (err) {
+            setError(t("swarm.remote.failed", { message: err instanceof Error ? err.message : String(err) }));
+        } finally {
+            setBusy(false);
+        }
+    };
+    return {
+        openable: () => isOpenable(row()),
+        pairing,
+        busy,
+        error,
+        activate: () =>
+            run(async () => {
+                const outcome = await openRemoteRow(row(), deps);
+                setPairing(outcome.kind === "unpaired");
+            }),
+        pair: (code) =>
+            run(async () => {
+                if (!code.trim()) return;
+                const computer = await pairRemoteRow(code, deps);
+                // The link is spent: the panel closes at once, so a failed open is retried from the row, not by pasting it again.
+                setPairing(false);
+                await openRemoteComputer(row(), computer.id, deps);
+            }),
+        cancel: () => {
+            setPairing(false);
+            setError("");
+        },
+    };
+}
+
+/** The agent's name on its row: a button (so Enter works) when the row can be opened, plain text when it can't. */
+export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; children: JSX.Element }): JSX.Element {
+    return (
+        <Show when={props.open.openable()} fallback={props.children}>
+            <Button
+                variant="link"
+                opens
+                class="swarm-remote-agent-open"
+                {...tip(t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host }))}
+                disabled={props.open.busy()}
+                onClick={() => props.open.activate()}
+            >
+                {props.children}
+            </Button>
+        </Show>
+    );
+}
+
+/** Under the row: what to do on the host, and where to paste the link it shows. */
+export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }): JSX.Element {
+    let input: HTMLInputElement | undefined;
+    const submit = (e: Event) => {
+        e.preventDefault();
+        void props.open.pair(input?.value ?? "");
+    };
+    return (
+        <Show when={props.open.pairing() || props.open.error()}>
+            <form class="swarm-remote-pair" onSubmit={submit} role="group">
+                <Show when={props.open.pairing()}>
+                    <p class="swarm-remote-pair-hint">{t("swarm.remote.pairHint", { host: props.row.section.host })}</p>
+                    <div class="swarm-remote-pair-entry">
+                        <TextInput
+                            ref={input}
+                            detached
+                            class="swarm-remote-pair-input"
+                            autocomplete="off"
+                            spellcheck={false}
+                            placeholder={t("swarm.remote.pairPlaceholder")}
+                            aria-label={t("swarm.remote.pairPlaceholder")}
+                            disabled={props.open.busy()}
+                        />
+                        <Button type="submit" tone="accent" busy={props.open.busy()}>
+                            {props.open.busy() ? t("swarm.remote.pairing") : t("swarm.remote.pairButton")}
+                        </Button>
+                        <Button type="button" onClick={() => props.open.cancel()}>
+                            {t("swarm.remote.cancel")}
+                        </Button>
+                    </div>
+                </Show>
+                <Show when={props.open.error()}>
+                    <p class="swarm-remote-pair-error" role="alert">
+                        {props.open.error()}
+                    </p>
+                </Show>
+            </form>
+        </Show>
+    );
+}

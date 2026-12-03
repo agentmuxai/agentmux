@@ -136,8 +136,31 @@ pub struct RemoteHost {
     pub display_name: String,
     /// How it was found: `host` (this machine), later `lan` or `cloud`.
     pub tier: &'static str,
+    /// The computer this one paired with to watch its agents (`backend::remote_panes`) that this host is: its id, set
+    /// for a LAN host at the paired computer's address with its name. What a click on the host's agent opens a remote
+    /// pane through; the name alone can't say (two machines may share one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_computer: Option<String>,
     /// Sorted by channel name.
     pub channels: Vec<RemoteChannel>,
+}
+
+/// A computer this one paired with, as far as the Swarm needs it to tell which LAN host it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairedComputer {
+    pub id: String,
+    /// Its address (no port), as the pairing link gave it.
+    pub host: String,
+    pub hostname: String,
+}
+
+/// The computers this one paired with to watch their agents.
+pub fn paired_computers() -> Vec<PairedComputer> {
+    super::tower::peers::Peers::global()
+        .computers()
+        .into_iter()
+        .map(|p| PairedComputer { id: p.id, host: p.host, hostname: p.hostname })
+        .collect()
 }
 
 /// Response of `swarm.other-instances`.
@@ -263,6 +286,7 @@ fn lan_agent(p: &LanInstance, name: &str) -> RemoteAgent {
 pub fn lan_hosts(
     peers: &[LanInstance],
     own_addrs: &HashSet<IpAddr>,
+    paired: &[PairedComputer],
     now_ms: u64,
 ) -> Vec<RemoteHost> {
     let mut hosts: BTreeMap<String, (String, BTreeMap<String, RemoteChannel>)> = BTreeMap::new();
@@ -334,6 +358,12 @@ pub fn lan_hosts(
             // Stable for the UI's collapse state, without putting the address
             // in the answer: a short hash of name and address.
             let host_id = format!("lan:{}#{:08x}", display.to_lowercase(), fnv1a32(&key));
+            // The key is `name@address`: the paired computer at that address with that name is this host.
+            let address = key.rsplit_once('@').map_or("", |(_, a)| a);
+            let paired_computer = paired
+                .iter()
+                .find(|c| c.host == address && c.hostname.trim().eq_ignore_ascii_case(display.trim()))
+                .map(|c| c.id.clone());
             let lower = display.to_lowercase();
             let display_name = if name_count[&lower] > 1 {
                 let n = name_seen.entry(lower).or_default();
@@ -346,6 +376,7 @@ pub fn lan_hosts(
                 host_id,
                 display_name,
                 tier: "lan",
+                paired_computer,
                 channels: label_repeated_channels(channels),
             }
         })
@@ -457,6 +488,7 @@ pub fn snapshot(
     statuses: &ChannelStatuses,
     lan: &[LanInstance],
     own_addrs: &HashSet<IpAddr>,
+    paired: &[PairedComputer],
     hostname: &str,
     own_channel: &str,
     own_url: &str,
@@ -469,10 +501,11 @@ pub fn snapshot(
             host_id: format!("host:{hostname}"),
             display_name: hostname.to_string(),
             tier: "host",
+            paired_computer: None,
             channels,
         });
     }
-    hosts.extend(lan_hosts(lan, own_addrs, now_ms));
+    hosts.extend(lan_hosts(lan, own_addrs, paired, now_ms));
     SwarmOtherInstancesResult {
         hostname: hostname.to_string(),
         channel: own_channel.to_string(),
@@ -579,7 +612,7 @@ mod tests {
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", paired_computer: None, channels: vec![channel] }],
             cloud: None,
         };
         let labels: AccountLabels = [("claude:0123456789abcdef".to_string(), "Work".to_string())].into();
@@ -694,6 +727,7 @@ mod tests {
             &ChannelStatuses::new(),
             &[],
             &HashSet::new(),
+            &[],
             "narko",
             "stable",
             "",
@@ -719,6 +753,7 @@ mod tests {
             &ChannelStatuses::new(),
             &[],
             &HashSet::new(),
+            &[],
             "narko",
             "stable",
             "",
@@ -777,7 +812,7 @@ mod tests {
             ),
             peer("starpower", "dev", "10.0.0.195", 29702, &["Loap"], 5),
         ];
-        let hosts = lan_hosts(&peers, &HashSet::new(), NOW);
+        let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         let shape: Vec<(&str, &str, usize)> = hosts
             .iter()
             .map(|h| (h.display_name.as_str(), h.tier, h.channels.len()))
@@ -804,7 +839,7 @@ mod tests {
             peer("ubuntu", "stable", "10.0.0.40", 29700, &["A"], 5),
             peer("ubuntu", "stable", "10.0.0.41", 29700, &["B"], 5),
         ];
-        let hosts = lan_hosts(&peers, &HashSet::new(), NOW);
+        let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         assert_eq!(hosts.len(), 2, "neither hides the other");
         let names: Vec<&str> = hosts.iter().map(|h| h.display_name.as_str()).collect();
         assert_eq!(names, ["ubuntu (1)", "ubuntu (2)"]);
@@ -819,11 +854,32 @@ mod tests {
         assert_eq!(agents, ["A", "B"]);
     }
 
+    /// The paired computer that is a LAN host is found by its address and name, so two machines of one name are told
+    /// apart, and the answer still carries no address.
+    #[test]
+    fn a_lan_host_is_the_paired_computer_at_its_address_with_its_name() {
+        let peers = [
+            peer("ubuntu", "stable", "10.0.0.40", 29700, &["A"], 5),
+            peer("ubuntu", "stable", "10.0.0.41", 29700, &["B"], 5),
+            peer("charlie", "stable", "10.0.0.50", 29700, &["C"], 5),
+        ];
+        let paired = [
+            PairedComputer { id: "c-41".into(), host: "10.0.0.41".into(), hostname: "Ubuntu".into() },
+            // Same address as charlie but another name: not that host.
+            PairedComputer { id: "c-wrong".into(), host: "10.0.0.50".into(), hostname: "other".into() },
+        ];
+        let hosts = lan_hosts(&peers, &HashSet::new(), &paired, NOW);
+        let found: Vec<(&str, Option<&str>)> = hosts.iter().map(|h| (h.display_name.as_str(), h.paired_computer.as_deref())).collect();
+        assert_eq!(found, [("charlie", None), ("ubuntu (1)", None), ("ubuntu (2)", Some("c-41"))]);
+        let json = serde_json::to_string(&hosts).unwrap();
+        assert!(!json.contains("10.0.0.4") && !json.contains("10.0.0.5"), "{json}");
+    }
+
     #[test]
     fn a_lan_peer_at_one_of_our_own_addresses_is_left_to_the_registry() {
         let own: HashSet<IpAddr> = ["10.0.0.230".parse().unwrap()].into_iter().collect();
         let peers = [peer("narko", "dev", "10.0.0.230", 29702, &["Loap"], 5)];
-        assert!(lan_hosts(&peers, &own, NOW).is_empty());
+        assert!(lan_hosts(&peers, &own, &[], NOW).is_empty());
     }
 
     #[test]
@@ -832,7 +888,7 @@ mod tests {
             peer("old", "", "10.0.0.9", 29700, &["A"], 5),
             peer("old", "", "10.0.0.9", 29701, &["B"], 5),
         ];
-        let hosts = lan_hosts(&peers, &HashSet::new(), NOW);
+        let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         let chans: Vec<&str> = hosts[0]
             .channels
             .iter()
@@ -851,7 +907,7 @@ mod tests {
             &["Manoz"],
             90,
         )];
-        assert!(lan_hosts(&quiet, &HashSet::new(), NOW)[0].channels[0].stale);
+        assert!(lan_hosts(&quiet, &HashSet::new(), &[], NOW)[0].channels[0].stale);
         let fresh = [peer(
             "Area54",
             "stable",
@@ -865,6 +921,7 @@ mod tests {
             &ChannelStatuses::new(),
             &fresh,
             &HashSet::new(),
+            &[],
             "narko",
             "stable",
             "",
@@ -882,9 +939,9 @@ mod tests {
     #[test]
     fn a_peer_that_answers_polls_is_not_stale() {
         let mut p = peer("Area54", "stable", "10.0.0.26", 29700, &["Manoz"], 1800);
-        assert!(lan_hosts(std::slice::from_ref(&p), &HashSet::new(), NOW)[0].channels[0].stale);
+        assert!(lan_hosts(std::slice::from_ref(&p), &HashSet::new(), &[], NOW)[0].channels[0].stale);
         p.last_polled_ok = NOW / 1000 - 10;
-        assert!(!lan_hosts(&[p], &HashSet::new(), NOW)[0].channels[0].stale);
+        assert!(!lan_hosts(&[p], &HashSet::new(), &[], NOW)[0].channels[0].stale);
     }
 
     #[test]
@@ -892,6 +949,7 @@ mod tests {
         let hosts = lan_hosts(
             &[peer("", "stable", "10.0.0.77", 29700, &["A"], 5)],
             &HashSet::new(),
+            &[],
             NOW,
         );
         assert_eq!(hosts[0].display_name, "unnamed host");
@@ -905,7 +963,7 @@ mod tests {
             peer("narko2", "stable", "10.0.0.50", 29700, &["A"], 5),
             peer("narko2", "stable", "10.0.0.50", 29702, &["B"], 5),
         ];
-        let hosts = lan_hosts(&peers, &HashSet::new(), NOW);
+        let hosts = lan_hosts(&peers, &HashSet::new(), &[], NOW);
         assert_eq!(hosts.len(), 1);
         let chans: Vec<&str> = hosts[0]
             .channels
@@ -919,7 +977,7 @@ mod tests {
     fn the_same_instance_seen_twice_is_listed_once() {
         let older = peer("Area54", "stable", "10.0.0.26", 29700, &["Old"], 50);
         let newer = peer("Area54", "stable", "10.0.0.26", 29700, &["New"], 5);
-        let hosts = lan_hosts(&[older, newer], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[older, newer], &HashSet::new(), &[], NOW);
         assert_eq!(hosts[0].channels.len(), 1);
         assert_eq!(hosts[0].channels[0].channel, "stable");
         assert_eq!(hosts[0].channels[0].agents[0].name, "New");
@@ -943,7 +1001,7 @@ mod tests {
         let mut mac = peer("Area54", "stable", "10.0.0.26", 29700, &["Manoz"], 5);
         mac.os = "macos".to_string();
         let old = peer("starpower", "stable", "10.0.0.27", 29700, &["Opaz"], 5);
-        let hosts = lan_hosts(&[mac, old], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[mac, old], &HashSet::new(), &[], NOW);
         let os_of = |name: &str| {
             hosts
                 .iter()
@@ -964,7 +1022,7 @@ mod tests {
         win.os = "windows".to_string();
         let mut wsl = peer("narko2", "stable", "10.0.0.30", 29702, &["B"], 5);
         wsl.os = "linux".to_string();
-        let hosts = lan_hosts(&[win, wsl], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[win, wsl], &HashSet::new(), &[], NOW);
         let mut oses: Vec<String> = hosts[0].channels.iter().map(|c| c.os.clone()).collect();
         oses.sort();
         assert_eq!(oses, vec!["linux".to_string(), "windows".to_string()]);
@@ -1017,7 +1075,7 @@ mod tests {
         p.agent_status.insert("manoz".into(), AgentState::Working);
         p.agent_lines.insert("manoz".into(), "Fixing the login race".into());
         p.agent_providers.insert("manoz".into(), "claude".into());
-        let hosts = lan_hosts(&[p], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[p], &HashSet::new(), &[], NOW);
         let got: Vec<(Option<AgentState>, Option<&str>, Option<&str>)> = hosts[0].channels[0]
             .agents
             .iter()
@@ -1038,7 +1096,7 @@ mod tests {
     fn remote_agents_carry_where_their_instance_says_they_run() {
         let mut p = peer("Area54", "stable", "10.0.0.26", 29700, &["Manoz", "Opaz"], 5);
         p.agent_kinds.insert("opaz".into(), RuntimeKind::Container);
-        let hosts = lan_hosts(&[p], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[p], &HashSet::new(), &[], NOW);
         let got: Vec<Option<RuntimeKind>> = hosts[0].channels[0].agents.iter().map(|a| a.runtime).collect();
         assert_eq!(got, [None, Some(RuntimeKind::Container)]);
         let json = serde_json::to_value(&hosts[0].channels[0].agents).unwrap();
@@ -1064,7 +1122,7 @@ mod tests {
             area: Some("agent pane lifecycle".into()),
         };
         p.agent_seats.insert("manoz".into(), seat.clone());
-        let hosts = lan_hosts(&[p], &HashSet::new(), NOW);
+        let hosts = lan_hosts(&[p], &HashSet::new(), &[], NOW);
         let got: Vec<Option<&crate::backend::rpc_types::SeatSummary>> =
             hosts[0].channels[0].agents.iter().map(|a| a.seat.as_ref()).collect();
         assert_eq!(got, [Some(&seat), None]);
@@ -1198,7 +1256,7 @@ mod tests {
         let entries = [with_uid("Camper", "dev", "uid-camper"), with_uid("Clamk", "dev", "uid-clamk"), entry("Loap", "dev", 0)];
         let defined: DefinedProviders =
             [("uid-camper".to_string(), "claude".to_string()), ("uid-clamk".to_string(), "codex".to_string())].into();
-        let mut snap = snapshot(&entries, &ChannelStatuses::new(), &[], &HashSet::new(), "narko", "stable", "", NOW);
+        let mut snap = snapshot(&entries, &ChannelStatuses::new(), &[], &HashSet::new(), &[], "narko", "stable", "", NOW);
         fill_defined_providers(&mut snap, &entries, &defined);
         let got: Vec<(&str, Option<&str>)> =
             snap.hosts[0].channels[0].agents.iter().map(|a| (a.name.as_str(), a.provider.as_deref())).collect();
@@ -1213,7 +1271,7 @@ mod tests {
         report.providers.insert("camper".into(), "codex".into());
         let statuses: ChannelStatuses = [("dev".to_string(), report)].into();
         let defined: DefinedProviders = [("uid-camper".to_string(), "claude".to_string())].into();
-        let mut snap = snapshot(&entries, &statuses, &[], &HashSet::new(), "narko", "stable", "", NOW);
+        let mut snap = snapshot(&entries, &statuses, &[], &HashSet::new(), &[], "narko", "stable", "", NOW);
         fill_defined_providers(&mut snap, &entries, &defined);
         assert_eq!(snap.hosts[0].channels[0].agents[0].provider.as_deref(), Some("codex"));
     }
@@ -1227,7 +1285,7 @@ mod tests {
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", paired_computer: None, channels: vec![channel] }],
             cloud: None,
         };
         fill_defined_providers(&mut snap, &entries, &defined);

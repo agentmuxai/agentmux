@@ -131,6 +131,7 @@ fn host_of(install: &CloudInstall, now_ms: u64) -> RemoteHost {
         host_id: format!("cloud:{}#{:08x}", record.hostname.to_lowercase(), fnv1a32(&record.instance_id)),
         display_name: record.hostname.clone(),
         tier: "cloud",
+        paired_computer: None,
         channels: vec![RemoteChannel {
             channel: record.channel.clone(),
             seen_at_ms: install.seen_at_ms,
