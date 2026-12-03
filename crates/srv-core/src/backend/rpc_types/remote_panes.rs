@@ -152,7 +152,7 @@ pub struct RemotePaneCloseReq {
 
 /// One change of a remote pane (`remotepane:<computer>:<agent>`). `kind` says which fields are set:
 /// `snapshot` (`from_line`, `next_line`: the held lines were replaced), `append` (`line`, `count`), `older`
-/// (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`.
+/// (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`, `send` (`send`: what the host's hello said of this computer sending).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RemotePaneChange {
@@ -178,4 +178,7 @@ pub struct RemotePaneChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection: Option<RemotePaneConnection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub send: Option<String>,
 }

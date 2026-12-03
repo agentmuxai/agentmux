@@ -1291,7 +1291,7 @@
     "remoteBanner.ended": "ended",
     "remoteDrive.watching": "Watching {{agent}} on {{host}}. Driving sends what you type to it, as you.",
     "remoteDrive.driving": "Driving {{agent}} on {{host}}. What you send goes to that agent, as you, and it acts on {{host}}, not on this computer.",
-    "remoteDrive.off": "{{host}} has not let this computer drive. Its person can turn on Can drive for this computer in Settings › Paired devices there.",
+    "remoteDrive.off": "{{host}} has not let this computer drive. Its person can turn on Can drive for this computer in the paired devices settings there.",
     "remoteDrive.drive": "Drive",
     "remoteDrive.stop": "Stop driving",
     "remoteDrive.send": "Send",

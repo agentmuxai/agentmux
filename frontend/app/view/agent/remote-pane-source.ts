@@ -162,6 +162,8 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
     // Changes are heard from the start, so a snapshot that lands while `open` is answered is not missed.
     const stopChanges = rpc.onChange(target, (change) => {
         banner.hear(change);
+        // The host's hello answers after the open does, and again at each reconnect.
+        if (change.kind === "send" && change.send !== undefined) drive.learn(change.send);
         for (const listener of [...listeners]) listener(change);
     });
     let firstScreen: Promise<RemotePage> | null = null;

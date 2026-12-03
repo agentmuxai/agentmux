@@ -75,10 +75,13 @@ describe("RemoteComposer", () => {
         expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
     });
 
-    it("does not send while the feed is not live", () => {
-        mount({ live: false });
+    it("does not send while the feed is not live, by the button or by Enter", () => {
+        const { sent } = mount({ live: false });
         fireEvent.click(screen.getByRole("button", { name: "Drive" }));
-        fireEvent.input(screen.getByRole("textbox"), { target: { value: "hello" } });
+        const box = screen.getByRole("textbox");
+        fireEvent.input(box, { target: { value: "hello" } });
         expect((screen.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.keyDown(box, { key: "Enter" });
+        expect(sent).toEqual([]);
     });
 });

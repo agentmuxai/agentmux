@@ -201,6 +201,18 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(source.connection()).toEqual({ state: "ended", reason: "unpaired", message: "gone" });
     });
 
+    it("learns what the host lets this computer do from its open answer, and again when its hello says so", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(source.drive.grant()).toBe("unknown");
+        await source.open();
+        expect(source.drive.grant()).toBe("allowed");
+        srv.tell({ kind: "send", send: "off" });
+        expect(source.drive.grant()).toBe("off");
+        srv.tell({ kind: "send", send: "allowed" });
+        expect(source.drive.grant()).toBe("allowed");
+    });
+
     it("says on the banner why a feed could not be opened, and still lets the pane fail its load", async () => {
         const srv = fakeSrv();
         srv.rpc.open = async () => {

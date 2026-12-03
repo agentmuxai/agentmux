@@ -25,6 +25,8 @@ export function RemoteComposer(props: {
     const [text, setText] = createSignal("");
     let box: HTMLTextAreaElement | undefined;
     const submit = async () => {
+        // The button is off while the feed is not live; Enter follows it.
+        if (!props.live()) return;
         if (await props.drive.send(text())) {
             setText("");
             box?.focus();

@@ -58,6 +58,8 @@ pub enum Change {
     Status(serde_json::Value),
     Pending(serde_json::Value),
     Connection(Connection),
+    /// The host's `hello` answered (at each open, so again after a reconnect): whether it lets this computer send.
+    Send(String),
 }
 
 /// Told every change of every pane: its computer, its agent and the change (srv publishes it to the window).
@@ -266,7 +268,8 @@ async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<
     // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
     let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
     let hello = host.hello().await?;
-    pane.facts.lock().send = hello.send;
+    pane.facts.lock().send = hello.send.clone();
+    pane.tell(Change::Send(hello.send));
     let last = if resume { pane.ring.lock().event_id() } else { None };
     host.open_feed(&pane.agent, last.as_deref()).await
 }

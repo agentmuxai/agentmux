@@ -30,14 +30,16 @@
         color: var(--secondary-text-color);
     }
 
+    // Send wraps under the box when the pane is narrow, so the box keeps a width to type in.
     .agent-remote-composer-entry {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-end;
         gap: var(--space-2);
     }
 
     .agent-remote-composer-input {
-        flex: 1 1 auto;
+        flex: 1 1 12em;
         min-width: 0;
         resize: vertical;
     }
