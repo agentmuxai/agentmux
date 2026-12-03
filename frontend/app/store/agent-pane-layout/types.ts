@@ -99,9 +99,19 @@ export const DEFAULT_ROW_PX = 32;
  * pulled everything below up by this much per row.
  */
 export const ROW_GAP_PX = 4;
-const DEFAULT_OVERSCAN = 5;
-/** Taller than the composer at its largest with a row of attachments and the panels that go with a send. */
-const DEFAULT_OVERSCAN_PX = 600;
+const DEFAULT_OVERSCAN = 3;
+/**
+ * Half as tall as the composer at its largest with a row of attachments. A viewport that grows beyond this before
+ * the window catches up (the composer emptying on a send) lands on the placeholders just past the window
+ * (`virtualization/skeleton-band.ts`), which draw a row's shape until the real row is mounted a frame later.
+ *
+ * Why not more: every mounted row is page content, and what a frame costs follows how much content the window
+ * carries, whichever pane changes (the layer pass is about 0.7 to 1.2 microseconds an element, each frame, in every
+ * pane). At 600 px and 5 rows a tiled pane mounted several times what it showed; 300 px and 3 rows took 23 to 29%
+ * of the page's elements off, the layer pass from 12.8 to 8 ms and the main frame from 22 to 15 ms on twenty
+ * streaming panes, with no blank stretch while scrolling fast.
+ */
+const DEFAULT_OVERSCAN_PX = 300;
 
 export const initialState = (): AgentPaneLayoutState => ({
     zoom: 1,
