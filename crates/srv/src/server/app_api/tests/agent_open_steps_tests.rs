@@ -175,6 +175,12 @@ async fn an_agent_with_no_row_here_whose_record_cannot_be_read_still_has_a_name_
     assert!(stand_ins[0].description.contains("newer AgentMux"), "{}", stand_ins[0].description);
     assert_eq!((stand_ins[0].auto_start, stand_ins[0].restart_on_crash), (0, 0), "a stand-in never starts by itself");
     assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != "far-id"), "it is not in the list that starts and edits agents");
+    // Asked for by its id or its name, it is refused with why, not reported as not found.
+    for asked in ["far-id", "faraway"] {
+        let refused = pick_openable_agent(&state, asked).unwrap_err();
+        assert!(refused.starts_with("DEFINITION_UNREADABLE:") && refused.contains("Faraway") && refused.contains("newer AgentMux"), "{asked}: {refused}");
+    }
+    assert!(pick_openable_agent(&state, "nobody").unwrap_err().contains("AGENT_NOT_FOUND"), "a name that is nobody's is still not found");
 }
 
 #[test]
