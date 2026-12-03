@@ -367,15 +367,20 @@ impl AcpStdoutReader {
     /// The commands the agent announces (`available_commands_update`): compaction is offered when `compact` is one.
     fn watch_commands(&self, json: &serde_json::Value) {
         let Some(update) = json.pointer("/params/update").filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("available_commands_update")) else { return };
-        let names = update.get("availableCommands").and_then(|c| c.as_array()).map(|list| {
-            list.iter().filter_map(|c| c.get("name").and_then(|n| n.as_str())).map(|n| n.trim_start_matches('/').to_string()).collect::<Vec<_>>()
+        let commands = update.get("availableCommands").and_then(|c| c.as_array()).map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let name = c.get("name").and_then(|n| n.as_str())?.trim_start_matches('/').to_string();
+                    Some(AnnouncedCommand { name, takes_input: c.get("input").is_some_and(|i| !i.is_null()) })
+                })
+                .collect::<Vec<_>>()
         });
-        self.inner_clone.lock().unwrap().announced_commands = Some(names.unwrap_or_default());
+        self.inner_clone.lock().unwrap().announced_commands = Some(commands.unwrap_or_default());
     }
 
     /// Whether this agent offers compaction: it has announced a `compact` command.
     fn offers_compaction(&self) -> bool {
-        self.inner_clone.lock().unwrap().announced_commands.as_ref().is_some_and(|names| names.iter().any(|n| n == "compact"))
+        self.inner_clone.lock().unwrap().announced_commands.as_ref().is_some_and(|cmds| cmds.iter().any(|c| c.name == "compact"))
     }
 
     /// The agent's `usage_update` says how much its conversation holds. An ACP harness has no knob AgentMux can set for
@@ -668,7 +673,11 @@ impl AcpStdoutReader {
                     };
                     super::super::publish_controller_status(broker, &status);
                 }
-                if json.get("error").is_none() {
+                let clean = json.get("error").is_none();
+                if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, clean) {
+                    crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
+                }
+                if clean {
                     crate::backend::context_reading::hold_hint_for_kind(&self.block_id_stdout, crate::backend::context_reading::HintFor::acp(self.offers_compaction()));
                 }
                 self.flush_queued_prompt();
@@ -1048,8 +1057,23 @@ mod brake_tests {
             for line in lines.lines() {
                 r.handle_line(line.to_string());
             }
-            assert_eq!(c.inner.lock().unwrap().announced_commands, announced.map(|v| v.into_iter().map(String::from).collect()), "{name}");
+            assert_eq!(c.inner.lock().unwrap().announced_commands.as_ref().map(|v| v.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), announced, "{name}");
             assert!(!r.offers_compaction(), "{name} offers no compaction");
         }
+    }
+
+    /// `Agents compact` is offered by what the harness announced: a `compact` with an input hint takes a focus, one
+    /// without takes none, and a harness that announced no `compact` is refused with what to do instead.
+    #[tokio::test]
+    async fn the_compaction_request_follows_what_the_harness_announced() {
+        let c = AcpController::new("tab".into(), "acp-request".into(), None, None, None, None);
+        let r = reader_of(&c);
+        assert!(c.compaction_request().unwrap_err().contains("Agents fresh"), "nothing announced yet");
+        r.handle_line(announce(&["init", "review"]));
+        assert!(c.compaction_request().unwrap_err().contains("announced no compaction command"));
+        r.handle_line(announce(&["compact"]));
+        assert_eq!(c.compaction_request(), Ok(false));
+        r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
+        assert_eq!(c.compaction_request(), Ok(true));
     }
 }

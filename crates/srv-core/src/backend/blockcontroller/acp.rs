@@ -220,7 +220,7 @@ struct AcpInner {
     pending_prompt: Option<String>,
     /// The commands the agent announced after `session/new` (`available_commands_update`), by name; `None` until it has.
     /// An agent offers compaction when `compact` is among them.
-    announced_commands: Option<Vec<String>>,
+    announced_commands: Option<Vec<AnnouncedCommand>>,
     /// ACP v1 handshake: the `initialize` request, whose result decides
     /// between `session/new` and `session/load`.
     init_request_id: Option<u64>,
@@ -247,6 +247,14 @@ struct AcpInner {
     /// The agent's `cmd:env`, which `.mcp.json`'s `${VAR}` placeholders expand from
     /// (then srv's own environment, which the agent inherits).
     mcp_env: HashMap<String, String>,
+}
+
+/// A command the agent announced (`available_commands_update`): its name without a leading slash, and whether it takes
+/// text after it (the announcement carries an `input` hint).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AnnouncedCommand {
+    pub(super) name: String,
+    pub(super) takes_input: bool,
 }
 
 impl AcpInner {
@@ -651,6 +659,14 @@ impl AcpController {
             return Err(e);
         }
         Ok(())
+    }
+
+    /// Whether `Agents compact` can compact this agent: the harness announced a `compact` command, and `Ok(takes_input)` says
+    /// whether the command takes a focus. The refusal says what to do instead.
+    pub fn compaction_request(&self) -> Result<bool, &'static str> {
+        let inner = self.inner.lock().unwrap();
+        let found = inner.announced_commands.as_ref().and_then(|cmds| cmds.iter().find(|c| c.name == "compact"));
+        found.map(|c| c.takes_input).ok_or("unsupported: this harness announced no compaction command; call Agents fresh with a handoff to start a new session instead")
     }
 
     /// A running agent with an open session, for tests of the paths above it.

@@ -94,6 +94,16 @@ fn compact_request(provider: &str, container: bool, focus: Option<&str>) -> Resu
     }
 }
 
+/// The message that compacts the ACP agent in `block_id`, by what its harness announced: `/compact` with the focus when the
+/// command takes one, alone when it doesn't, a refusal when the harness announced no compaction command. `None` when the
+/// pane is not an ACP agent.
+fn acp_compact_message(block_id: &str, focus: Option<&str>) -> Option<Result<String, &'static str>> {
+    use crate::backend::blockcontroller::acp::AcpController;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id)?;
+    let acp = ctrl.as_any().downcast_ref::<AcpController>()?;
+    Some(acp.compaction_request().map(|takes_input| if takes_input { compact_message(focus) } else { "/compact".to_string() }))
+}
+
 /// Whether `provider` is an Agent Client Protocol harness (dsh, Gemini, Copilot, ...): every one can open a new session.
 fn speaks_acp(provider: &str) -> bool {
     crate::backend::providers::get_provider(provider).is_some_and(|p| p.controller_type_str() == "acp")
@@ -125,15 +135,15 @@ pub(crate) async fn handle_compact_self(
     let Some((provider, container)) = provider_of(&state, &block_id) else {
         return refused("the pane can't be read");
     };
-    let message = match compact_request(&provider, container, req.focus.as_deref()) {
+    let message = match acp_compact_message(&block_id, req.focus.as_deref()).unwrap_or_else(|| compact_request(&provider, container, req.focus.as_deref())) {
         Ok(message) => message,
         Err(why) => return refused(why),
     };
     if let Err(why) = context_reading::schedule_compact(&block_id, agentmux_common::time::now_ms_u64()) {
         return refused(why);
     }
-    let focus_note = (provider == "codex" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
-        .then_some("Codex takes no focus: it compacts with its own prompt");
+    let focus_note = (message == "/compact" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
+        .then_some("this harness takes no focus: it compacts with its own prompt");
     tracing::info!(block_id = %block_id, provider = %provider, tokens = context_reading::tokens_now(&block_id), focus_chars = req.focus.as_deref().map_or(0, str::len), "self-compaction scheduled");
     tokio::spawn(compact_when_turn_ends(state, block_id, message, container));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends", "note": focus_note })).into_response()
@@ -341,6 +351,10 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
         return;
     }
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
+    let acp = crate::backend::blockcontroller::get_controller(&block_id).is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>());
+    if acp {
+        context_reading::begin_acp_compaction(&block_id);
+    }
     let outcome = crate::server::agent_handlers::run_agent_turn(
         &deps,
         block_id.clone(),
@@ -352,6 +366,9 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
     )
     .await;
     context_reading::compact_sent(&block_id, outcome.is_ok());
+    if acp && outcome.is_err() {
+        context_reading::cancel_acp_compaction(&block_id);
+    }
     match outcome {
         Ok(()) => tracing::info!(block_id = %block_id, tokens = context_reading::tokens_now(&block_id), "self-compaction sent"),
         Err(e) => tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent"),

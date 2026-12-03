@@ -81,6 +81,16 @@ pub struct ContextReading {
     pub fresh_by_choice: bool,
     #[serde(skip)]
     last_message_id: Option<String>,
+    /// An ACP agent's compaction in progress: see [`begin_acp_compaction`].
+    #[serde(skip)]
+    acp_compaction: Option<AcpCompaction>,
+}
+
+/// What an ACP agent's context held when AgentMux sent it `/compact`, and whether the turn that carried it has ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AcpCompaction {
+    before: u64,
+    turn_over: bool,
 }
 
 static BY_BLOCK: LazyLock<parking_lot::Mutex<HashMap<String, ContextReading>>> = LazyLock::new(Default::default);
@@ -495,9 +505,13 @@ pub fn hold_hint_for_kind(block_id: &str, kind: HintFor) {
     }
 }
 
+/// The key the result of an ACP agent's compaction is held under.
+pub const COMPACTION_NOTE_KEY: &str = "compaction-result";
+
 /// An ACP harness's `usage_update`: `used` tokens in the conversation of a `window`-token context. Each one is a call.
+/// The first one after a compaction's turn is the size the compaction left, and says so in a note for the agent.
 pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
-    with(block_id, |r| {
+    let note = with(block_id, |r| {
         r.calls_since_compaction += 1;
         r.tokens = Some(used);
         r.window = window.filter(|w| *w > 0).or(r.window);
@@ -505,7 +519,66 @@ pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
         if used < window_scaled(r.window, hint_at(), fresh_hint_at()).2 {
             r.hinted = false;
         }
+        finish_acp_compaction(r)
     });
+    if let Some(note) = note {
+        crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
+        crate::backend::reactive::held_notes::hold(block_id, COMPACTION_NOTE_KEY, &note);
+    }
+}
+
+/// `/compact` is about to be sent to an ACP agent: remember the size it holds. The answer is the first `usage_update` after
+/// the turn that carries it, because a reading during it may be of the summarizing call.
+pub fn begin_acp_compaction(block_id: &str) {
+    with(block_id, |r| {
+        r.compacting = true;
+        r.acp_compaction = Some(AcpCompaction { before: r.tokens.unwrap_or(0), turn_over: false });
+    });
+}
+
+/// `/compact` could not be sent to an ACP agent.
+pub fn cancel_acp_compaction(block_id: &str) {
+    with(block_id, |r| {
+        r.compacting = false;
+        r.acp_compaction = None;
+    });
+}
+
+/// The turn of an ACP agent ended, `ok` or by an error. When it carried a compaction: `Some(note)` if it did not run (an
+/// error), else the compaction waits for the next reading of the size.
+pub fn acp_compaction_turn_ended(block_id: &str, ok: bool) -> Option<String> {
+    with(block_id, |r| {
+        let carried = r.acp_compaction.as_mut()?;
+        r.compacting = false;
+        if ok {
+            carried.turn_over = true;
+            return None;
+        }
+        r.acp_compaction = None;
+        Some("[AgentMux] The compaction did not run: the harness answered with an error. Your context is unchanged.".to_string())
+    })
+}
+
+/// A reading after a compaction's turn: the compaction is done. The note says what it left.
+fn finish_acp_compaction(r: &mut ContextReading) -> Option<String> {
+    if !r.acp_compaction.is_some_and(|c| c.turn_over) {
+        return None;
+    }
+    let before = r.acp_compaction.take()?.before;
+    r.compactions += 1;
+    r.last_compaction_ms = Some(agentmux_common::time::now_ms_u64());
+    r.calls_since_compaction = 0;
+    let after = r.tokens.unwrap_or(0);
+    let k = |n: u64| format!("{}K", n / 1000);
+    Some(match before {
+        0 => format!("[AgentMux] Compacted: your context is now {} tokens.", k(after)),
+        b if after < b => format!("[AgentMux] Compacted: {} to {} tokens.", k(b), k(after)),
+        b => format!(
+            "[AgentMux] The compaction ran, but your context is still {} tokens (it was {}): if your next work is unrelated, start fresh with Agents fresh and a handoff.",
+            k(after),
+            k(b)
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -770,6 +843,66 @@ mod tests {
         observe_acp(&b, 12_000, None);
         let r = get(&b).unwrap();
         assert_eq!((r.tokens, r.window, r.calls_since_compaction), (Some(12_000), Some(200_000), 2));
+        forget(&b);
+    }
+
+    fn held_for(block: &str) -> String {
+        let (message, _held) = crate::backend::reactive::held_notes::attach(block, "next");
+        message
+    }
+
+    #[test]
+    fn an_acp_compaction_says_what_it_left_at_the_first_reading_after_its_turn() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        assert!(get(&b).unwrap().compacting, "the hint holds back while it runs");
+        observe_acp(&b, 380_000, Some(1_000_000));
+        assert!(get(&b).unwrap().compacting, "a reading during the turn is not the answer");
+        assert_eq!(acp_compaction_turn_ended(&b, true), None);
+        assert!(!get(&b).unwrap().compacting);
+        assert_eq!(held_for(&b), "next", "nothing is said before the next reading");
+        observe_acp(&b, 55_000, Some(1_000_000));
+        assert!(held_for(&b).contains("Compacted: 400K to 55K tokens."));
+        let r = get(&b).unwrap();
+        assert_eq!((r.compactions, r.calls_since_compaction, r.compacting), (1, 0, false));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_that_leaves_the_size_says_so_and_names_fresh() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        acp_compaction_turn_ended(&b, true);
+        observe_acp(&b, 398_000, Some(1_000_000));
+        let note = held_for(&b);
+        assert!(note.contains("still 398K tokens (it was 400K)") && note.contains("Agents fresh"), "{note}");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_whose_turn_ended_in_an_error_says_it_did_not_run() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        let note = acp_compaction_turn_ended(&b, false).expect("an error end");
+        assert!(note.contains("did not run"), "{note}");
+        let r = get(&b).unwrap();
+        assert!(!r.compacting && r.compactions == 0);
+        assert_eq!(acp_compaction_turn_ended(&b, true), None, "nothing is left to finish");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_that_could_not_be_sent_is_dropped() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        cancel_acp_compaction(&b);
+        observe_acp(&b, 410_000, Some(1_000_000));
+        assert_eq!(held_for(&b), "next");
+        assert_eq!(get(&b).unwrap().compactions, 0);
         forget(&b);
     }
 }
