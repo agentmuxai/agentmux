@@ -29,6 +29,35 @@ pub(crate) fn panes(broker: Arc<crate::backend::mps::Broker>) -> &'static Panes 
     Panes::install_global(Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish))
 }
 
+/// The blocks an event says are gone: a deleted pane, or every pane of a deleted tab or workspace.
+fn blocks_gone(event: &agentmux_common::ipc::Event) -> Vec<String> {
+    use agentmux_common::ipc::Event;
+    match event {
+        Event::BlockDeleted { block_id, .. } => vec![block_id.clone()],
+        Event::TabDeleted { block_ids, .. } | Event::WorkspaceDeleted { block_ids, .. } => block_ids.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// Lets go of a remote pane's feed when its block is deleted, whether or not the window got to say so (a window closed
+/// or reloaded under the pane never runs its cleanup).
+pub(crate) fn spawn_block_closer(mut events: tokio::sync::broadcast::Receiver<agentmux_common::ipc::Event>) {
+    tokio::spawn(async move {
+        loop {
+            match events.recv().await {
+                Ok(event) => {
+                    let gone = blocks_gone(&event);
+                    if let (false, Some(panes)) = (gone.is_empty(), Panes::installed()) {
+                        gone.iter().for_each(|block| panes.close_for(block));
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+}
+
 fn computers(panes: &Panes) -> RemoteComputersResult {
     RemoteComputersResult { computers: panes.peers().computers().iter().map(wire::computer).collect() }
 }
@@ -88,4 +117,17 @@ fn register_reads(engine: &Arc<WshRpcEngine>, panes: &'static Panes) {
 pub(crate) fn open(panes: &Panes, req: &RemotePaneOpenReq) -> Result<RemotePaneOpenResult, String> {
     let pane = panes.open_for(&req.block_id, &req.computer, &req.agent)?;
     Ok(wire::opened(&pane, OPEN_TAIL))
+}
+
+#[cfg(test)]
+mod block_closer_tests {
+    use super::blocks_gone;
+    use agentmux_common::ipc::Event;
+
+    #[test]
+    fn a_deleted_block_tab_or_workspace_names_the_blocks_that_went() {
+        let block = Event::BlockDeleted { block_id: "b1".into(), tab_id: "t".into(), version: 1 };
+        assert_eq!(blocks_gone(&block), vec!["b1".to_string()]);
+        assert!(blocks_gone(&Event::TabDeleted { tab_id: "t".into(), workspace_id: "w".into(), block_ids: vec!["b1".into(), "b2".into()], version: 1 }).len() == 2);
+    }
 }
