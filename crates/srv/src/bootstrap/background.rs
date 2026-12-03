@@ -40,6 +40,7 @@ pub fn spawn_background_subsystems(
     // Event infrastructure
     let event_bus = Arc::new(EventBus::new());
     let broker = Arc::new(Broker::new());
+    backend::transcript::append::install_resync_broker(broker.clone());
     backend::panic_watch::start_reporter(broker.clone());
 
     // Bridge MPS events to WebSocket clients via EventBus

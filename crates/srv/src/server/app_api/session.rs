@@ -237,6 +237,18 @@ fn register_session_restore_handler(engine: &Arc<WshRpcEngine>, state: &AppState
     });
 }
 
+/// What a Restore answers: what happened, in numbers a pane can say in one line.
+fn restore_result(block_id: String, outcome: session_archive::RestoreOutcome) -> SessionRestoreResult {
+    match outcome {
+        session_archive::RestoreOutcome::Restored { bytes, lines, archived_at_ms } => {
+            SessionRestoreResult { block_id, restored_bytes: bytes, outcome: "restored".into(), lines, archived_at_ms }
+        }
+        session_archive::RestoreOutcome::KeptLive { live_lines, archived_at_ms, .. } => {
+            SessionRestoreResult { block_id, restored_bytes: 0, outcome: "kept_live".into(), lines: live_lines, archived_at_ms }
+        }
+    }
+}
+
 pub(crate) async fn restore_session(state: &AppState, ctx: &RpcContext, cmd: CommandSessionRestoreData) -> Result<SessionRestoreResult, String> {
     let mstore = state.mstore.clone();
     let filestore = state.filestore.clone();
@@ -251,14 +263,15 @@ pub(crate) async fn restore_session(state: &AppState, ctx: &RpcContext, cmd: Com
     // and event can land between them, so a pane sees every
     // event of the old generation, then the replace, then the
     // new generation's.
-    let restored_bytes =
+    let outcome =
         crate::backend::transcript::append::with_transcript_order(&cmd.block_id, || {
             let restored = session_archive::restore_session_output(
                 &mstore,
                 &filestore,
                 &cmd.block_id,
             )?;
-            // Replaced content, a new generation: open panes resync now.
+            // Replaced content, a new generation: open panes resync now. A Restore that kept the live transcript
+            // replaced nothing, but the pane's source changed with the cleared marker, so it resyncs too.
             crate::backend::transcript::append::publish_transcript_changed(
                 &broker,
                 &cmd.block_id,
@@ -269,7 +282,7 @@ pub(crate) async fn restore_session(state: &AppState, ctx: &RpcContext, cmd: Com
             Ok::<_, String>(restored)
         })?;
 
-    Ok(SessionRestoreResult { block_id: cmd.block_id, restored_bytes })
+    Ok(restore_result(cmd.block_id, outcome))
 }
 
 fn register_session_export_handler(engine: &Arc<WshRpcEngine>, state: &AppState) {

@@ -32,6 +32,10 @@ pub enum FailureClass {
     UsageLimit,
     /// Credentials rejected (HTTP 401).
     Auth,
+    /// The model route's provider refused the request (a Bedrock model with no access, a key it no longer takes). An agent
+    /// on a route has no sign-in to fix, so this is not `Auth`: the agent stays able to take messages, and a model change
+    /// or a retry is what clears it.
+    RouteRefused,
     /// Conversation exceeded the model's context window.
     ContextExceeded,
     /// Hit the configured `--max-turns` cap.
@@ -102,6 +106,14 @@ pub struct AgentFailure {
 
 /// The title of a `UsageLimit` failure whose cause is a model route with no credits left (HTTP 402).
 pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
+
+/// The title of a `RouteRefused` failure.
+pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
+
+/// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
+/// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
+const ROUTE_REFUSAL_MARKS: [&str; 4] =
+    ["bedrock refused", "this agent is not set to use that route", "this token is not for that model route", "this token is not for this container"];
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
@@ -206,6 +218,17 @@ fn names_route_credits(hay: &str) -> bool {
         || hay.contains("requires more credits")
         || hay.contains("insufficient credits")
         || hay.contains("insufficient balance")
+}
+
+/// The sentence of a route refusal in `text` (the gateway's own words, from where one begins to the end of its line or JSON
+/// string), or `None` when the failure is not one. `lower` is `text` lower-cased.
+fn route_refusal_sentence<'a>(text: &'a str, lower: &str) -> Option<&'a str> {
+    let at = ROUTE_REFUSAL_MARKS.iter().filter_map(|m| lower.find(m)).min()?;
+    let rest = text.get(at..)?;
+    let end = rest.find(['"', '\n', '}']).unwrap_or(rest.len());
+    let sentence = rest[..end].trim().trim_end_matches('\\').trim();
+    let cut = sentence.char_indices().nth(400).map_or(sentence.len(), |(i, _)| i);
+    (!sentence.is_empty()).then_some(&sentence[..cut])
 }
 
 #[allow(clippy::too_many_arguments)]

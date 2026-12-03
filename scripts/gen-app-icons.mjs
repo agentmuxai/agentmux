@@ -2,24 +2,26 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Every raster of the AgentMux app icon, drawn from the two SVG sources in assets/icon/:
+// Every raster of the AgentMux app icon, drawn from the SVG sources in assets/icon/:
 //
-//   agentmux-dark.svg    the default: a dark square tile, four blocks in one blue-violet
-//   agentmux-light.svg   the light-theme one: a light tile with a darker edge, blocks in a deeper blue-violet
+//   agentmux-dark-taskbar.svg  the dark icon with a white outline, for a dark Windows taskbar and title bar
+//   agentmux-dark.svg    the default: four blocks edge to edge on a transparent background, a solid dark outline, one blue-violet
+//   agentmux-light.svg   the same shape in a deeper blue-violet, for a light taskbar
+//   agentmux-tile.svg    the tiled icon (a dark square tile, the blocks inset): kept where a platform needs an opaque icon
+//                        (the MSIX tile and Store logos, the apple-touch icon) and as the source of the app's own mark
 //
-// The sources are flat rectangles on a 512 grid whose edges are multiples of 32 units, i.e. whole
-// pixels at 16, 32, 48 ... px. This reads the rectangles and draws them itself (exact area coverage,
-// no image library), so a run on any machine writes the same bytes:
+// The sources are flat rectangles on a 512 grid. The outer edges of every block are multiples of 32 units, i.e. whole
+// pixels at 16, 32, 48 ... px (the outline is a 12 unit ring inside them). This reads the rectangles and draws them itself
+// (exact area coverage, no image library), so a run on any machine writes the same bytes:
 //
 //   node scripts/gen-app-icons.mjs           write every file
 //   node scripts/gen-app-icons.mjs --check   fail if a committed file isn't what this would write
 //
-// Written: Linux hicolor PNGs, the Windows .ico, the frontend's 256 px icon, the tray and notification
-// PNGs, the MSIX logos (plus the unplated / light-unplated taskbar sets), the macOS 1024 px icon (the
-// blocks on Apple's rounded template) and the macOS menu-bar glyph, assets/icon/web/ (the favicon
-// set for the landing and docs sites), and the mark the app draws for itself: the four blocks alone, on
-// no tile (the splash, the loading spinner, the empty-pane logo). See assets/icon/README.md.
-
+// Written: Linux hicolor PNGs, the Windows .ico, the frontend's 256 px icon, the tray and notification PNGs, the MSIX
+// taskbar sets (unplated / light-unplated) and, from the tile, the MSIX logos, the macOS 1024 px icon (the blocks
+// on Apple's rounded template, as before: macOS 26 puts its own plate under a bare icon) and the macOS menu-bar glyph, assets/icon/web/ (the favicon set for the landing and docs sites, the
+// apple-touch icon from the tile), and the mark the app draws for itself: the four tiled-icon blocks alone, on no tile
+// (the splash, the loading spinner, the empty-pane logo). See assets/icon/README.md.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -225,69 +227,73 @@ export function encodeIco(canvases) {
 
 // ---- what is written ----------------------------------------------------------------------------
 
-/** The favicon SVG for the web: the dark icon, and the light one while the browser is in dark mode (its tab strip is dark). */
-function faviconSvg(dark, light) {
-    const rectsOf = (rects) =>
-        rects.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#${r.fill.map((v) => v.toString(16).padStart(2, "0")).join("")}"/>`).join("");
-    return (
-        `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" shape-rendering="crispEdges">` +
-        `<style>.l{display:none}@media (prefers-color-scheme:dark){.d{display:none}.l{display:inline}}</style>` +
-        `<g class="d">${rectsOf(dark)}</g><g class="l">${rectsOf(light)}</g></svg>\n`
-    );
+/** The favicon SVG for the web: the one icon (the dark outline and the blue-violet read on a dark tab strip and on a light one). */
+function faviconSvg(dark) {
+    const rects = dark.map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#${r.fill.map((v) => v.toString(16).padStart(2, "0")).join("")}"/>`).join("");
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">${rects}</svg>
+`;
 }
 
 const hex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 
-/** The rectangles of the mark inside the app: the dark icon's four blocks, without the tile. */
-export const markRects = (dark) => dark.slice(1);
+/** The rectangles of the mark inside the app: the tiled icon's four blocks, without the tile. */
+export const markRects = (tile) => tile.slice(1);
 
 /** The mark as an SVG (also inlined by hand in index.html's pre-splash; a test keeps the two equal). */
-export function markSvg(dark) {
-    const rects = markRects(dark).map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${hex(r.fill)}"/>`);
+export function markSvg(tile) {
+    const rects = markRects(tile).map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${hex(r.fill)}"/>`);
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" shape-rendering="crispEdges">${rects.join("")}</svg>
 `;
 }
 
 /** Every output: `{ path (from the repo root), bytes }`. */
 export function outputs(root = ROOT) {
+    const tile = readRects(readFileSync(join(root, "assets/icon/agentmux-tile.svg"), "utf8"));
     const dark = readRects(readFileSync(join(root, "assets/icon/agentmux-dark.svg"), "utf8"));
     const light = readRects(readFileSync(join(root, "assets/icon/agentmux-light.svg"), "utf8"));
+    // The dark icon with a white outline, for a dark taskbar and title bar (the Windows exe and window icon, the unplated set).
+    const darkBar = readRects(readFileSync(join(root, "assets/icon/agentmux-dark-taskbar.svg"), "utf8"));
     const out = [];
     const png = (path, c) => out.push({ path, bytes: encodePng(c) });
 
     for (const s of [16, 32, 48, 64, 128, 256, 512]) png(`assets/linux/icons/hicolor/${s}x${s}/apps/agentmux.png`, drawIcon(dark, s));
     png("frontend/app/asset/agentmux-icon.png", drawIcon(dark, 256));
-    out.push({ path: "crates/cef/resources/win/agentmux.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(dark, s))) });
+    out.push({ path: "crates/cef/resources/win/agentmux.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(darkBar, s))) });
     // The light one, embedded as resource 2 beside the dark one: the host swaps the window icon to it while Windows is in light mode.
     out.push({ path: "crates/cef/resources/win/agentmux-light.ico", bytes: encodeIco([16, 24, 32, 48, 64, 256].map((s) => drawIcon(light, s))) });
     for (const s of [71, 150, 300]) png(`assets/favicon-${s}x${s}.png`, drawIcon(dark, s));
 
-    // MSIX: the Store and tile logos, and the taskbar sets (dark tile for a dark taskbar, light tile for a light one).
+    // MSIX: the Store and tile logos keep the opaque tile; the taskbar sets are the bare mark (dark for a dark taskbar,
+    // light for a light one).
     const msix = "packaging/msix/assets";
-    png(`${msix}/StoreLogo.png`, drawIcon(dark, 50));
-    for (const s of [44, 71, 150, 310]) png(`${msix}/Square${s}x${s}Logo.png`, drawIcon(dark, s));
-    png(`${msix}/Wide310x150Logo.png`, drawCentred(dark, 310, 150));
+    png(`${msix}/StoreLogo.png`, drawIcon(tile, 50));
+    for (const s of [44, 71, 150, 310]) png(`${msix}/Square${s}x${s}Logo.png`, drawIcon(tile, s));
+    png(`${msix}/Wide310x150Logo.png`, drawCentred(tile, 310, 150));
     for (const s of [16, 24, 32, 48, 256]) {
-        png(`${msix}/Square44x44Logo.targetsize-${s}_altform-unplated.png`, drawIcon(dark, s));
+        png(`${msix}/Square44x44Logo.targetsize-${s}_altform-unplated.png`, drawIcon(darkBar, s));
         png(`${msix}/Square44x44Logo.targetsize-${s}_altform-lightunplated.png`, drawIcon(light, s));
     }
 
-    png("assets/macos/agentmux-1024.png", drawMacIcon(dark, 1024));
+    // The macOS icon: the bare mark, no template tile (the operator chose it over the template on 2026-12-03).
+    // macOS puts a plate of its own under an icon that fills its canvas (macOS 26: a light-grey rounded tile, the blocks shrunk to
+    // 60% of it), so the macOS icon keeps the dark rounded template tile and its blocks (#49133 look check).
+    png("assets/macos/agentmux-1024.png", drawMacIcon(tile, 1024));
     png("crates/launcher/resources/menubar-template.png", drawMenubarGlyph());
 
     // The mark the app draws for itself, blocks only: the web views' SVG, and the launcher's splash PNG
     // (256 x 256, RGBA, the size build.rs reads).
-    out.push({ path: "frontend/app/asset/logo-mark.svg", bytes: Buffer.from(markSvg(dark)) });
+    out.push({ path: "frontend/app/asset/logo-mark.svg", bytes: Buffer.from(markSvg(tile)) });
     const mark = canvas(256, 256);
-    for (const r of markRects(dark)) fillRect(mark, r.x / 2, r.y / 2, r.w / 2, r.h / 2, r.fill);
+    for (const r of markRects(tile)) fillRect(mark, r.x / 2, r.y / 2, r.w / 2, r.h / 2, r.fill);
     png("crates/launcher/resources/logo.png", mark);
 
     // The favicon set for the landing and docs sites (their repos take these files).
     const web = "assets/icon/web";
-    out.push({ path: `${web}/favicon.svg`, bytes: Buffer.from(faviconSvg(dark, light)) });
+    out.push({ path: `${web}/favicon.svg`, bytes: Buffer.from(faviconSvg(dark)) });
     png(`${web}/favicon-32.png`, drawIcon(dark, 32));
-    png(`${web}/favicon-32-dark-mode.png`, drawIcon(light, 32));
-    png(`${web}/apple-touch-icon-180.png`, drawIcon(dark, 180));
+    // The same file as favicon-32.png: the one icon reads on a dark tab strip too (kept so a site that links it keeps working).
+    png(`${web}/favicon-32-dark-mode.png`, drawIcon(dark, 32));
+    png(`${web}/apple-touch-icon-180.png`, drawIcon(tile, 180)); // opaque: iOS puts transparent pixels on black
     out.push({ path: `${web}/favicon.ico`, bytes: encodeIco([16, 32, 48].map((s) => drawIcon(dark, s))) });
     return out;
 }

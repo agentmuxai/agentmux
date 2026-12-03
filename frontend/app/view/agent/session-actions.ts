@@ -15,6 +15,9 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { setBlockMeta } from "@/app/store/block-meta";
+import { t } from "@/app/i18n/i18n";
+import { pushNotification } from "@/app/store/flash-notifications";
+import type { SessionRestoreResult } from "@/types/rpc/SessionRestoreResult";
 
 /** Line count at/above which the session is "large" and worth archiving. */
 const LARGE_SESSION_THRESHOLD = 500_000;
@@ -46,8 +49,35 @@ export async function archiveSession(blockId: string): Promise<void> {
     await RpcApi.SessionArchiveCommand(TabRpcClient, { block_id: blockId });
 }
 
+/** The one line a Restore says about itself: what came back, or why nothing did. */
+export function restoreMessage(result: SessionRestoreResult): { type: "info" | "warning"; text: string } {
+    const date = result.archived_at_ms > 0 ? new Date(result.archived_at_ms).toLocaleDateString() : t("session.restore.anEarlierDate");
+    if (result.outcome === "kept_live") {
+        return { type: "warning", text: t("session.restore.keptLive", { lines: result.lines, date }) };
+    }
+    return { type: "info", text: t("session.restore.restored", { lines: result.lines, date }) };
+}
+
+const toast = (type: "info" | "warning" | "error", title: string, message: string): void =>
+    pushNotification({
+        icon: type === "info" ? "fa-check" : "fa-triangle-exclamation",
+        title,
+        message,
+        timestamp: new Date().toISOString(),
+        type,
+        expiration: Date.now() + 8000,
+    });
+
+/** Restores the archive and says what happened: lines restored and from when, why the pane's own transcript was kept, or why it failed. A click never ends silently. */
 export async function restoreSession(blockId: string): Promise<void> {
-    await RpcApi.SessionRestoreCommand(TabRpcClient, { block_id: blockId });
+    try {
+        const result = await RpcApi.SessionRestoreCommand(TabRpcClient, { block_id: blockId });
+        const { type, text } = restoreMessage(result);
+        toast(type, t("session.restore.title"), text);
+    } catch (e) {
+        toast("error", t("session.restore.title"), t("session.restore.failed", { reason: String((e as Error)?.message ?? e) }));
+        throw e;
+    }
 }
 
 /** Fetches the session transcript and saves it as a `.jsonl` download. */

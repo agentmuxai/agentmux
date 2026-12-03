@@ -268,8 +268,10 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`REPORT_APP_ICON_FINAL_2026_12_03`](REPORT_APP_ICON_FINAL_2026_12_03.md) | REPORT: the AgentMux app icon, final decisions (#49133, #49136) | implemented | 2026-12-03 |  |
 | [`SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03`](SPEC_ACP_INTELLIGENT_COMPACTION_2026_12_03.md) | Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent | active | 2026-12-03 |  |
 | [`SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03`](SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md) | Spec: AgentMux Headless upgrades itself, from its web page and from `agentmux update`, the way the desktop does (task #2793; build #2794) | active | 2026-12-03 |  |
+| [`SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03`](SPEC_INSTANT_TAB_SWITCH_FEEDBACK_2026_12_03.md) | SPEC: Instant feedback on a window tab switch, cold or warm: show the destination in the click frame, finish the work after | active | 2026-12-03 |  |
 | [`SPEC_MUXAPI_CALLER_MISTAKE_STATUSES_2026_12_02`](SPEC_MUXAPI_CALLER_MISTAKE_STATUSES_2026_12_02.md) | Spec: the HTTP status of a caller's mistake in MuxAPI | implemented | 2026-12-02 |  |
 | [`SPEC_PIN_TRANSFORM_FACILITY_2026_12_02`](SPEC_PIN_TRANSFORM_FACILITY_2026_12_02.md) | SPEC: Pin as a layout transform: pinning changes nothing, other tabs lay out around the pane | active | 2026-12-02 | replaces [`SPEC_PIN_PANE_TO_WINDOW_2026_11_23`](SPEC_PIN_PANE_TO_WINDOW_2026_11_23.md) |
 | [`SPEC_SWARM_AGENT_ICON_HARNESS_AND_MODEL_2026_12_02`](SPEC_SWARM_AGENT_ICON_HARNESS_AND_MODEL_2026_12_02.md) | Spec: the Swarm's agent icon shows the harness and the model, as the pane tabs do | implemented | 2026-12-02 |  |
