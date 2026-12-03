@@ -9,6 +9,9 @@
     align-items: flex-start;
     gap: var(--space-2);
     margin-top: var(--space-1);
+    // Above the My Agents tile's stretched open-button overlay, which would otherwise take the clicks on Move and Delete.
+    position: relative;
+    z-index: var(--z-over-content);
 
     .ui-confirm-panel {
         flex: 1 1 100%;
