@@ -130,6 +130,7 @@ fn another_channel_the_registry_lists_is_not_a_cloud_machine() {
     snap.hosts.push(RemoteHost {
         host_id: "host:narko".into(),
         display_name: "narko".into(),
+        needs_newer: None,
         tier: "host",
         channels: vec![RemoteChannel { channel: "dev-fix".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(), route: None, paired_computer: None }],
     });
@@ -250,8 +251,8 @@ fn newer(host: &str, channel: &str, id: &str, version: &str, age_ms: u64) -> New
 #[test]
 fn a_computer_on_a_newer_format_is_listed_as_needing_a_newer_agentmux_with_no_agents() {
     let list = newer_hosts(&[newer("charlie", "stable", "inst-1", "0.61.2", 1000), newer("area54", "dev", "inst-2", "", 1000)], None, "narko", &["stable".to_string()], &[], NOW);
-    let names: Vec<&str> = list.iter().map(|h| h.display_name.as_str()).collect();
-    assert_eq!(names, ["area54 (needs a newer AgentMux)", "charlie (needs AgentMux 0.61.2 or newer)"]);
+    let names: Vec<(&str, &str)> = list.iter().map(|h| (h.display_name.as_str(), h.needs_newer.as_ref().map_or("not marked", |n| n.version.as_str()))).collect();
+    assert_eq!(names, [("area54", ""), ("charlie", "0.61.2")], "the name stays the computer's own; the marker carries the version");
     assert!(list.iter().all(|h| h.tier == "cloud" && h.channels[0].agents.is_empty()), "nothing it says about agents is shown");
     assert_ne!(list[0].host_id, list[1].host_id);
 }
@@ -267,7 +268,7 @@ fn a_newer_computer_is_left_out_when_it_is_this_install_this_machine_a_lan_peer_
     ];
     let list = newer_hosts(&all, Some("own-id"), "narko", &["stable".to_string()], &[peer("area54", "stable")], NOW);
     let names: Vec<&str> = list.iter().map(|h| h.display_name.as_str()).collect();
-    assert_eq!(names, ["gamerlove (needs AgentMux 0.61.2 or newer)"]);
+    assert_eq!(names, ["gamerlove"]);
     // Past the stale time it is shown, marked stale.
     let list = newer_hosts(&[newer("gamerlove", "stable", "inst-6", "0.61.2", STALE_AFTER_MS + 1)], None, "narko", &[], &[], NOW);
     assert!(list[0].channels[0].stale);

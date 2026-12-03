@@ -172,6 +172,7 @@ mod tests {
         RemoteHost {
             host_id: "lan:area54#1".into(),
             display_name: "Area54".into(),
+            needs_newer: None,
             tier,
             channels: vec![RemoteChannel {
                 channel: channel.into(),

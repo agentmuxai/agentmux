@@ -11,7 +11,7 @@
 use super::agent_state::AgentState;
 use super::lan::discovery::LanInstance;
 use super::runtime_adapter::RuntimeKind;
-use super::swarm_remote::{fnv1a32, RemoteAgent, RemoteChannel, RemoteHost, SwarmOtherInstancesResult};
+use super::swarm_remote::{fnv1a32, NeedsNewer, RemoteAgent, RemoteChannel, RemoteHost, SwarmOtherInstancesResult};
 use crate::muxbus::cloud_installs::{CloudInstall, CloudView};
 use crate::muxbus::cloud_installs::NewerInstall;
 use crate::muxbus::install_presence::InstallPresence;
@@ -57,10 +57,10 @@ pub fn newer_hosts(newer: &[NewerInstall], own_wan_id: Option<&str>, hostname: &
 }
 
 fn newer_host_of(n: &NewerInstall, now_ms: u64) -> RemoteHost {
-    let needs = if n.app_version.is_empty() { "needs a newer AgentMux".to_string() } else { format!("needs AgentMux {} or newer", n.app_version) };
     RemoteHost {
         host_id: format!("cloud:{}#{:08x}", n.hostname.to_lowercase(), fnv1a32(&n.instance_id)),
-        display_name: format!("{} ({needs})", n.hostname),
+        display_name: n.hostname.clone(),
+        needs_newer: Some(NeedsNewer { version: n.app_version.clone() }),
         tier: "cloud",
         channels: vec![RemoteChannel {
             channel: n.channel.clone(),
@@ -167,6 +167,7 @@ fn host_of(install: &CloudInstall, now_ms: u64) -> RemoteHost {
         // A short hash of the install's id keeps two installs of one name apart without putting the id in the answer.
         host_id: format!("cloud:{}#{:08x}", record.hostname.to_lowercase(), fnv1a32(&record.instance_id)),
         display_name: record.hostname.clone(),
+        needs_newer: None,
         tier: "cloud",
         channels: vec![RemoteChannel {
             channel: record.channel.clone(),

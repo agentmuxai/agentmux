@@ -135,6 +135,14 @@ impl std::fmt::Debug for PeerRoute {
     }
 }
 
+/// Set on a host whose presence record this build cannot read because a newer AgentMux wrote it. Such a host has no agents
+/// (nothing in the record is verified), and the Swarm shows it as a computer that needs a newer AgentMux.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NeedsNewer {
+    /// The AgentMux version the record says it was made by; empty when it says none (or something that is not a version).
+    pub version: String,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RemoteHost {
     /// Stable id for UI state (collapse): `host:<hostname>` for this machine.
@@ -144,6 +152,9 @@ pub struct RemoteHost {
     pub tier: &'static str,
     /// Sorted by channel name.
     pub channels: Vec<RemoteChannel>,
+    /// Present when this build cannot read the host's record (a newer AgentMux's): shown as "needs a newer AgentMux".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs_newer: Option<NeedsNewer>,
 }
 
 /// A computer this one paired with, as far as the Swarm needs it to tell which LAN host it is.
@@ -380,6 +391,7 @@ pub fn lan_hosts(
                 display_name,
                 tier: "lan",
                 channels: label_repeated_channels(channels),
+                needs_newer: None,
             }
         })
         .collect()
@@ -522,6 +534,7 @@ pub fn snapshot(
             display_name: hostname.to_string(),
             tier: "host",
             channels,
+            needs_newer: None,
         });
     }
     hosts.extend(lan_hosts(lan, own_addrs, paired, now_ms));
@@ -631,7 +644,7 @@ mod tests {
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", channels: vec![channel], needs_newer: None }],
             cloud: None,
         };
         let labels: AccountLabels = [("claude:0123456789abcdef".to_string(), "Work".to_string())].into();
@@ -1326,7 +1339,7 @@ mod tests {
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", channels: vec![channel], needs_newer: None }],
             cloud: None,
         };
         fill_defined_providers(&mut snap, &entries, &defined);

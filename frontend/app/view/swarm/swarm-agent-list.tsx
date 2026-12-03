@@ -22,6 +22,7 @@ import { collectClearableRows, type AgentTreeNode, type SwarmViewModel } from ".
 import type { SwarmOrderItem } from "./swarm-order";
 import { useSwarmOrder } from "./swarm-order-hold";
 import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-parts";
+import { NeedsNewerNotes } from "./swarm-needs-newer";
 import { remoteChip, remoteRows, remoteSections, type RemoteRow } from "./swarm-remote";
 import { agentsWithoutRow } from "./swarm-runtime";
 import { openAgentInActiveTab, sharedAgentRuntime, startAgent } from "@/app/store/agent-runtime-live";
@@ -250,7 +251,6 @@ export function SwarmAgentList(props: {
         return shown ? order.filter((key) => shown.has(key)) : order;
     });
     const listed = () => tree().length > 0 || remote().length > 0 || props.agents.stopped().length > 0;
-
     // Derive the currently-focused block ID from the active tab's layout model.
     // Switching a multi-tab pane to another tab keeps the SAME focused node and
     // only changes its active member, so focusedNode() (a memo returning the
@@ -322,6 +322,7 @@ export function SwarmAgentList(props: {
                     </For>
                 </div>
             </Show>
+            <NeedsNewerNotes data={model.otherInstancesAtom} />
         </>
     );
 }

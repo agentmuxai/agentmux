@@ -1,0 +1,37 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The computers this AgentMux cannot read because a newer one wrote their record: told apart from the agents (they have
+// none), so a computer that is there is not taken for one that is missing.
+
+import { For, Show, createMemo, type Accessor, type JSX } from "solid-js";
+import { Tag } from "@/app/element/ui/Tag";
+import { newerHostNotes, seenAgo, type SwarmOtherInstances } from "./swarm-remote";
+
+/** Shown even when nothing else is listed, and apart from the agent rows. */
+export function NeedsNewerNotes(props: { data: Accessor<SwarmOtherInstances | null | undefined> }): JSX.Element {
+    const notes = createMemo(() => newerHostNotes(props.data()));
+    return (
+        <Show when={notes().length > 0}>
+            <div class="swarm-needs-newer" role="list" aria-label="Computers that need a newer AgentMux">
+                <For each={notes()}>
+                    {(note) => (
+                        <div class="swarm-needs-newer__row" classList={{ "swarm-needs-newer__row--stale": note.stale }} role="listitem">
+                            <span class="swarm-needs-newer__name">{note.host}</span>
+                            <span>{note.text}</span>
+                            <Show when={note.channel}>
+                                <Tag size="xs">{note.channel}</Tag>
+                            </Show>
+                            <Show when={note.platform}>
+                                <Tag size="xs">{note.platform}</Tag>
+                            </Show>
+                            <Show when={note.stale}>
+                                <span>{seenAgo(note.seenAtMs, Date.now())}</span>
+                            </Show>
+                        </div>
+                    )}
+                </For>
+            </div>
+        </Show>
+    );
+}

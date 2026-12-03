@@ -66,6 +66,9 @@ export interface RemoteHost {
     display_name: string;
     tier: "host" | "lan" | "cloud";
     channels: RemoteChannel[];
+    /** Set when this computer's record is of a format this build cannot read (a newer AgentMux wrote it): the host has no
+     *  agents then, and nothing it says is verified. `version` is the AgentMux version its record says, empty when none. */
+    needs_newer?: { version: string };
 }
 
 export interface SwarmOtherInstances {
@@ -121,6 +124,8 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
     );
     const out: RemoteSection[] = [];
     for (const host of hosts) {
+        // A computer a newer AgentMux wrote is a note (`newerHostNotes`), never agents: nothing its record says is verified.
+        if (host.needs_newer) continue;
         const channelsOnHost = host.channels.length + (host.tier === "host" ? 1 : 0);
         for (const ch of [...host.channels].sort((a, b) => a.channel.localeCompare(b.channel))) {
             if (ch.agents.length === 0) continue;
@@ -139,6 +144,45 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
         }
     }
     return out;
+}
+
+/** A computer whose record this build cannot read because a newer AgentMux wrote it: a note in the list, never agent rows. */
+export interface NewerHostNote {
+    key: string;
+    /** The computer's own name, as its record gives it (srv bounds it; the view shows it as text only). */
+    host: string;
+    /** Its channel and platform, when its record gives them. */
+    channel: string;
+    platform: string | null;
+    /** "needs AgentMux 0.61.2 or newer", or "needs a newer AgentMux" when its record names no version. */
+    text: string;
+    stale: boolean;
+    seenAtMs: number;
+}
+
+/** What a version looks like: it is self-reported by a record this build cannot verify, so anything else is not shown. */
+const VERSION_SHAPE = /^[0-9][0-9A-Za-z.+-]{0,31}$/;
+
+/** The computers that need a newer AgentMux, in the host list's order. These are not sections: they have no agents to list,
+ *  so they never reach a row, a selection, a broadcast or the Atlas, whatever their record claims. */
+export function newerHostNotes(data: SwarmOtherInstances | null | undefined): NewerHostNote[] {
+    if (!data) return [];
+    const out: NewerHostNote[] = [];
+    for (const host of data.hosts) {
+        if (!host.needs_newer) continue;
+        const version = typeof host.needs_newer.version === "string" && VERSION_SHAPE.test(host.needs_newer.version) ? host.needs_newer.version : "";
+        const ch = host.channels[0];
+        out.push({
+            key: host.host_id,
+            host: host.display_name,
+            channel: ch?.channel ?? "",
+            platform: platformLabel(ch?.os),
+            text: version ? `needs AgentMux ${version} or newer` : "needs a newer AgentMux",
+            stale: ch?.stale ?? false,
+            seenAtMs: ch?.seen_at_ms ?? 0,
+        });
+    }
+    return out.sort((a, b) => a.host.localeCompare(b.host, undefined, { sensitivity: "base" }));
 }
 
 /** One remote agent as a row of the Swarm's single list, with the section it
