@@ -91,6 +91,7 @@ POST /api/v1/agent/move_status	Handler
 POST /api/v1/agent/mute-quiet	Always
 POST /api/v1/agent/open	Always
 POST /api/v1/agent/open_many	Always
+POST /api/v1/agent/open_view	Always
 POST /api/v1/agent/pane/close	Always
 POST /api/v1/agent/pin-ask	Handler
 POST /api/v1/agent/remote/op	Always

@@ -511,6 +511,8 @@ declared_routes! {
     // could not START one anywhere — see
     // REPORT_AGENT_OPEN_API_GAP_2026_09_06.md.
     POST "/api/v1/agent/open", Always => handle_agent_open;
+    // Agents open with host and view: a watching pane over a paired computer's agent, on the caller's window.
+    POST "/api/v1/agent/open_view", Always => app_api::remote_pane_view::handle_agent_open_view;
     // An agent launches a worker, a new agent built from its own
     // definition (not a fork), in a pane next to its own
     // (SPEC_AGENT_WORKERS_2026_10_15.md §3.1).

@@ -151,6 +151,7 @@
 /api/v1/agent/mute-quiet	everyone	open
 /api/v1/agent/open	everyone	open
 /api/v1/agent/open_many	everyone	open
+/api/v1/agent/open_view	everyone	open
 /api/v1/agent/pane/close	everyone	open
 /api/v1/agent/pin-ask	everyone	open
 /api/v1/agent/preset/get	everyone	open

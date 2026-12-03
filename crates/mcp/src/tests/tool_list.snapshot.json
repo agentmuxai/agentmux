@@ -2594,6 +2594,10 @@
           "description": "spawn, create, import: the user's own words in this turn asking for it, verbatim; leave it out if they didn't ask, and the user sees the card",
           "type": "string"
         },
+        "view": {
+          "description": "open with host: true shows that computer's agent in a pane on your own window instead of opening it there. The computer must already be paired with this one (its person pairs it in the Swarm). The pane watches only: you can't turn on driving, only the person in the pane can. host is then the computer's name as Agents list shows it (name, or name/channel when it runs several AgentMux instances); agent names the agent on it.",
+          "type": "boolean"
+        },
         "wait_seconds": {
           "description": "watch: with after, wait up to this long (at most 25) for a new line",
           "type": "integer"
