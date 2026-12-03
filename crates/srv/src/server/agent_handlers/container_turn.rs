@@ -23,6 +23,7 @@ use crate::backend::cli_notice::{self, ContainerStartState, InstallState};
 use crate::backend::container::{CliProvision, ContainerError, ContainerManager, ContainerMountSpec, StartEvent, StartObserver};
 use crate::backend::container::cli::CliInstall;
 use crate::backend::container::image::resolve_container_image;
+use crate::backend::container::keychain_credentials::StageRefusal;
 use crate::backend::runtime_adapter::{ContainerAdapter, ContainerLaunch, RuntimeAdapter, RuntimeKind};
 
 /// Everything needed to get a container agent's container ready, owned, so it
@@ -35,6 +36,8 @@ pub(crate) struct ContainerStartup {
     pub image: String,
     pub volumes: Vec<String>,
     pub mount_spec: ContainerMountSpec,
+    /// The agent is pointed at a gateway route: a missing Claude login does not stop its container from starting.
+    pub login_optional: bool,
     pub provider_id: String,
     pub container_command: String,
     pub broker: Arc<crate::backend::mps::Broker>,
@@ -68,6 +71,7 @@ impl ContainerStartup {
         mstore: Arc<crate::backend::storage::store::Store>,
     ) -> Self {
         let mut spec = ContainerSpec::of(block_meta, env_vars, working_dir);
+        let login_optional = crate::backend::container::mounts::on_a_gateway_route(env_vars);
         spec.mount_spec.limits = crate::backend::container::limits::ContainerLimits::of_agent(&mstore, &crate::backend::obj::meta_get_string(block_meta, "agentId", ""));
         // What `set_files` may upload from: the folder the container sees as /workspace.
         crate::backend::spawn_env::workspaces::record_container_workspace(block_id, spec.mount_spec.workspace_host_dir.as_deref());
@@ -78,6 +82,7 @@ impl ContainerStartup {
             image: spec.image,
             volumes: spec.volumes,
             mount_spec: spec.mount_spec,
+            login_optional,
             provider_id: spec.provider_id,
             container_command: spec.container_command,
             broker,
@@ -347,6 +352,20 @@ fn before_the_container_has_the_folder(dir: &str) {
     crate::backend::mcp_json_identity::strip_workspace_signing_keys(dir);
 }
 
+/// What staging the agent's Claude login means for its start: the folder to mount; nothing, for an agent on a gateway route
+/// that has no login to copy (it is billed to its route's key and carries the gateway's token); or the refusal. A mount that
+/// would expose the containers' copies of other logins is refused for every agent.
+fn login_outcome(staged: Result<String, StageRefusal>, optional: bool) -> Result<Option<String>, ContainerError> {
+    match staged {
+        Ok(dir) => Ok(Some(dir)),
+        Err(StageRefusal::NoLogin(reason)) if optional => {
+            tracing::info!(reason = %reason, "container agent: no login to copy; it runs on its route's key");
+            Ok(None)
+        }
+        Err(refusal) => Err(ContainerError::NoLogin(refusal.reason().to_string())),
+    }
+}
+
 impl ContainerStartup {
     /// Start the container, then make sure the provider CLI is in it. The pane
     /// shows each step that takes time (frames persisted, so they survive a
@@ -386,10 +405,10 @@ impl ContainerStartup {
         let mut mount_spec = self.mount_spec.clone();
         if mount_spec.claude_config_host_dir.is_none() {
             if let Some(config_dir) = mount_spec.staged_login_config_dir.clone() {
-                match self.cm.stage_login(&self.container_name, &config_dir, &mount_spec).await {
-                    Ok(dir) => mount_spec.claude_config_host_dir = Some(dir),
+                match login_outcome(self.cm.stage_login(&self.container_name, &config_dir, &mount_spec).await, self.login_optional) {
+                    Ok(dir) => mount_spec.claude_config_host_dir = dir,
                     // Stop before anything is pulled: a container with no login can only sit there signed out.
-                    Err(reason) => return Err(self.fail(&ContainerError::NoLogin(reason), report_failure)),
+                    Err(e) => return Err(self.fail(&e, report_failure)),
                 }
             }
         }
@@ -547,6 +566,20 @@ impl ContainerStartup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A container agent on a gateway route has no Claude login to copy and starts anyway; a plan agent without one is
+    /// refused, with the sign-in message; a login that was staged is mounted either way.
+    #[test]
+    fn a_missing_login_stops_a_plan_agent_but_not_an_agent_on_a_gateway_route() {
+        let no_login = || Err(StageRefusal::NoLogin("this account has no login in the Keychain; sign in with it first".to_string()));
+        assert!(matches!(login_outcome(no_login(), true), Ok(None)));
+        assert!(matches!(login_outcome(no_login(), false), Err(ContainerError::NoLogin(_))));
+        // The safety refusal is never skipped, whatever the agent is on.
+        let exposed = || Err(StageRefusal::Exposed("the folder that holds the container's copy of the login would be visible".to_string()));
+        assert!(matches!(login_outcome(exposed(), true), Err(ContainerError::NoLogin(_))));
+        assert!(matches!(login_outcome(Ok("/staged".to_string()), true), Ok(Some(dir)) if dir == "/staged"));
+        assert!(matches!(login_outcome(Ok("/staged".to_string()), false), Ok(Some(_))));
+    }
 
     #[test]
     fn a_prestart_applies_only_to_a_container_pane_that_has_run_nothing() {
