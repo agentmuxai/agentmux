@@ -29,6 +29,23 @@ pub struct CanvasTarget {
     pub drawn: (f64, f64),
 }
 
+/// Is `t`, measured in the layout a capture made, the canvas the person was asked about: drawn at the same pixel size and
+/// shown in the same proportions as in the pane's own layout? Its size on the page may differ (a canvas that fills the
+/// viewport is larger in the taller view), because a point of the canvas is a point of its drawn pixels. A canvas that changes
+/// what it draws or how it is shaped with the viewport does not match, and its picture would not be of what a click acts on.
+pub fn same_in_capture(expect: &Expected, t: &CanvasTarget) -> bool {
+    let ratio = |w: f64, h: f64| w / h;
+    let (a, b) = (ratio(expect.shown.0, expect.shown.1), ratio(t.region.width, t.region.height));
+    t.drawn == expect.drawn && (a - b).abs() <= 0.01 * a
+}
+
+/// What a canvas was when the person was asked about it, in the pane's own layout.
+#[derive(Debug, Clone, Copy)]
+pub struct Expected {
+    pub drawn: (f64, f64),
+    pub shown: (f64, f64),
+}
+
 /// A canvas's drawn size from its attributes: a non-negative whole number each, else the HTML default.
 pub fn drawn_size(attrs: &HashMap<String, String>) -> (f64, f64) {
     let side = |name: &str, default: f64| attrs.get(name).and_then(|v| v.trim().parse::<u32>().ok()).map_or(default, f64::from);
@@ -178,6 +195,17 @@ mod tests {
         assert_eq!(drawn_size(&attrs(None, None)), (300.0, 150.0));
         assert_eq!(drawn_size(&attrs(Some("abc"), Some("-5"))), (300.0, 150.0), "a value that is not a whole number is the default");
         assert_eq!(drawn_size(&attrs(Some(" 640 "), Some("0"))), (640.0, 0.0));
+    }
+
+    #[test]
+    fn a_canvas_that_is_laid_out_differently_in_the_capture_is_not_the_one_asked_about() {
+        let expect = Expected { drawn: (2000.0, 1000.0), shown: (800.0, 400.0) };
+        let at = |drawn: (f64, f64), w: f64, h: f64| CanvasTarget { region: ScreenshotRegion { x: 0.0, y: 0.0, width: w, height: h }, drawn };
+        assert!(same_in_capture(&expect, &at((2000.0, 1000.0), 800.0, 400.0)));
+        assert!(same_in_capture(&expect, &at((2000.0, 1000.0), 800.6, 399.5)), "a pixel of rounding is the same canvas");
+        assert!(same_in_capture(&expect, &at((2000.0, 1000.0), 1200.0, 600.0)), "shown larger in the taller view, same proportions");
+        assert!(!same_in_capture(&expect, &at((2000.0, 1000.0), 1200.0, 900.0)), "shown in other proportions");
+        assert!(!same_in_capture(&expect, &at((1000.0, 500.0), 800.0, 400.0)), "drawn at another size");
     }
 
     #[test]

@@ -521,18 +521,20 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
                 continue;
             }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            // Copy under a temporary name and rename on success: a copy cut short never leaves a
+            // Copy under a temporary name and publish on success: a copy cut short never leaves a
             // partial file that the next pass would take for the finished one.
             let tmp = dst.join(format!(".{}.copying-{}", entry.file_name().to_string_lossy(), std::process::id()));
             if let Err(e) = std::fs::copy(entry.path(), &tmp) {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(format!("copy to {}: {e}", to.display()));
             }
-            std::fs::rename(&tmp, &to).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                format!("rename to {}: {e}", to.display())
-            })?;
-            bytes += size;
+            match publish(&tmp, &to) {
+                Ok(true) => bytes += size,
+                // The running store wrote the same file after the check above: its newer copy
+                // keeps the name and this one is dropped (#8930).
+                Ok(false) => {}
+                Err(e) => return Err(format!("publish to {}: {e}", to.display())),
+            }
         }
         Ok(bytes)
     }
@@ -541,6 +543,35 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
         return Ok(0);
     }
     copy(&src, &current_data.join("attachments"))
+}
+
+/// Give a finished copy its real name only if nothing has that name, and drop the temporary copy.
+/// Returns whether this copy took the name, or the error that kept the old folder.
+///
+/// The running attachment store writes under the same folder while cleanup runs (a session's
+/// inline bytes, regenerated metadata), so a file can appear between the caller's `exists` check
+/// and here. A hard link fails atomically on an existing name, where the rename this replaces
+/// would have put the old version's copy over the newer one (#8930, #8937).
+///
+/// A filesystem without hard links (FAT, some network shares) is an error, not a reason to write
+/// the real name in place: a crash mid-copy would leave a partial file that the next pass takes
+/// for the finished one, and then removes the old folder holding the complete original. The
+/// caller keeps that folder instead.
+fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(tmp, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || to.exists() => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(false)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(tmp);
+            Err(e)
+        }
+    }
 }
 
 /// The outcome of one [`run`].
