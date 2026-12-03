@@ -123,7 +123,7 @@
 
     .gpu-process {
         display: grid;
-        grid-template-columns: 1fr 4ch 8ch;
+        grid-template-columns: 1fr 9ch 11ch;
         align-items: baseline;
         gap: var(--space-2);
         width: 100%;
@@ -184,7 +184,7 @@
     // A narrow window: a row is its name and one figure.
     @container (max-width: 340px) {
         .gpu-process {
-            grid-template-columns: 1fr 4ch;
+            grid-template-columns: 1fr 9ch;
         }
 
         .gpu-process-mem {
