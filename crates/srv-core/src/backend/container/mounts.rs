@@ -54,6 +54,12 @@ fn on_the_key_route(env_vars: &std::collections::HashMap<String, String>) -> boo
     env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| super::key_route::names_key_route(url))
 }
 
+/// Whether the agent is pointed at any route of the model gateway (a model route or the key route): its requests are billed to
+/// the route's key and carry the gateway's token, so it needs no Claude sign-in of its own.
+pub fn on_a_gateway_route(env_vars: &std::collections::HashMap<String, String>) -> bool {
+    env_vars.get("ANTHROPIC_BASE_URL").is_some_and(|url| super::key_route::route_named(url).is_some())
+}
+
 impl ContainerMountSpec {
     /// The host side of every folder this spec binds into the container, besides the container's own copy of the login.
     pub fn bound_host_dirs(&self) -> Vec<String> {
@@ -384,6 +390,16 @@ mod tests {
         assert!(ContainerMountSpec::for_agent(&model, work.path().to_str().unwrap()).staged_login_config_dir.is_some());
         token::revoke("km-model-def", "openrouter");
         token::revoke("km-def", KEY_ROUTE_ID);
+    }
+
+    #[test]
+    fn an_agent_pointed_at_a_gateway_route_needs_no_sign_in_of_its_own() {
+        use crate::backend::model_gateway::PATH_PREFIX;
+        let env = |url: &str| HashMap::from([("ANTHROPIC_BASE_URL".to_string(), url.to_string())]);
+        assert!(on_a_gateway_route(&env(&format!("http://127.0.0.1:1{PATH_PREFIX}bedrock"))));
+        assert!(on_a_gateway_route(&env(&format!("http://127.0.0.1:1{PATH_PREFIX}openrouter/v1"))));
+        assert!(!on_a_gateway_route(&env("https://api.anthropic.com")), "a plan agent talks to the provider");
+        assert!(!on_a_gateway_route(&HashMap::new()));
     }
 
     #[test]
