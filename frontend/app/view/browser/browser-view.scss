@@ -881,23 +881,16 @@ $browser-nav-stack-below: 388px;
     }
 }
 
-// The blocks of the badge are 85% transparent (the operator's number): they sit over the page's own background, not over a plate,
-// and are a hint that a load is running, not the pane's one message as the full-pane overlay's mark is. The same slow shrink as
-// the spinner's pulse, with opacity held at 0.15 (the spinner's own pulse is 0.9 to 0.65).
-.browser-loading-badge-spinner.brain-spinner svg {
-    width: 20px;
-    height: 20px;
-    opacity: 0.15;
-    animation-name: browser-loading-badge-pulse;
+// The blocks of the badge are 85% transparent (the operator's number): they sit over the pane's background, not over a plate, and
+// are a hint that a load is running, not the pane's one message as the full-pane overlay's mark is. The spinner's own pulse keeps
+// running inside; its brightest point is 0.9 of the mark, so the badge is held at 0.15 / 0.9 and that point is 0.15.
+.browser-loading-badge-spinner {
+    opacity: calc(0.15 / 0.9);
 
-    @include mixins.when-motion-reduced(status) {
-        animation: none;
+    svg {
+        width: 20px;
+        height: 20px;
     }
-}
-
-@keyframes browser-loading-badge-pulse {
-    0%, 100% { transform: scale(1) translateZ(0); }
-    50%       { transform: scale(0.97) translateZ(0); }
 }
 
 .browser-pane-unavailable {
