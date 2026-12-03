@@ -252,6 +252,8 @@ struct AcpInner {
 /// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
 /// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
 pub const TURN_RUNNING: &str = "a turn is running";
+/// Why `/compact` is refused before the session opens: it is not queued, and a retry a moment later may find it open.
+pub const SESSION_NOT_OPEN: &str = "the agent's session is not open yet";
 
 /// Whether `text` is AgentMux's own `/compact` (with or without a focus).
 pub(super) fn is_compact_command(text: &str) -> bool {
@@ -578,7 +580,7 @@ impl AcpController {
                         return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
                     }
                     None if is_compact_command(&message) => {
-                        return Err("the agent's session is not open yet".to_string());
+                        return Err(SESSION_NOT_OPEN.to_string());
                     }
                     None => {
                         // The handshake hasn't opened the session yet (the

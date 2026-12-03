@@ -191,7 +191,7 @@ impl MspSession {
     /// `session/compact` for the open session: the request's id and line. `Err` while a turn runs or before the session is
     /// open, because the host compacts the context a turn is using.
     pub(super) fn compact(&mut self) -> Result<(u64, String), &'static str> {
-        let Some(sid) = self.session_id.clone() else { return Err("the agent's session is not open yet") };
+        let Some(sid) = self.session_id.clone() else { return Err(super::acp::SESSION_NOT_OPEN) };
         if self.turn_active() {
             return Err(super::acp::TURN_RUNNING);
         }

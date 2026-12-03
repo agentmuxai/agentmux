@@ -24,6 +24,8 @@ use crate::server::state::AppState;
 /// The longest a self-compaction waits for the caller's turn to end.
 const TURN_END_WAIT: Duration = Duration::from_secs(30 * 60);
 const TURN_END_POLL: Duration = Duration::from_millis(250);
+/// How long a compaction waits for an ACP or Muse agent's session to open between tries.
+const SESSION_WAIT: Duration = Duration::from_secs(2);
 /// The most focus text sent with `/compact`.
 pub(crate) const FOCUS_MAX_CHARS: usize = 2_000;
 
@@ -374,6 +376,13 @@ pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(
     Ok(())
 }
 
+/// Whether an ACP or Muse agent's refusal of `/compact` is one a short wait can cure: a turn that started in the gap, or a
+/// session that is not open yet.
+fn waits_to_retry(refusal: &str) -> bool {
+    use crate::backend::blockcontroller::acp::{SESSION_NOT_OPEN, TURN_RUNNING};
+    refusal.contains(TURN_RUNNING) || refusal.contains(SESSION_NOT_OPEN)
+}
+
 /// Send `message` as AgentMux's own turn once `block_id`'s turn has ended. A container agent's turn is not waited for: it
 /// runs one turn at a time from a queue, and the compaction is placed at the head of that queue, so it starts the moment
 /// the turn in flight ends and ahead of the messages already waiting. Waiting for a moment with no turn running could
@@ -408,20 +417,37 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
         if acp && outcome.is_err() {
             context_reading::cancel_acp_compaction(&block_id);
         }
-        if !(acp && outcome.as_ref().err().is_some_and(|e| e.to_string().contains(crate::backend::blockcontroller::acp::TURN_RUNNING))) {
+        let refused = outcome.as_ref().err().map(ToString::to_string).unwrap_or_default();
+        if !(acp && waits_to_retry(&refused)) {
             break;
         }
+        // Before the session opens there is no turn to wait for: give it a moment.
+        tokio::time::sleep(SESSION_WAIT).await;
     }
     context_reading::compact_sent(&block_id, outcome.is_ok());
     match outcome {
         Ok(()) => tracing::info!(block_id = %block_id, tokens = context_reading::tokens_now(&block_id), "self-compaction sent"),
-        Err(e) => tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent"),
+        Err(e) => {
+            tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent");
+            if acp {
+                let note = format!("[AgentMux] The compaction could not be sent ({e}). Your context is unchanged; Agents fresh starts a new session.");
+                crate::backend::reactive::held_notes::hold(&block_id, context_reading::COMPACTION_NOTE_KEY, &note);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compaction_refused_for_a_running_turn_or_a_session_not_yet_open_is_tried_again() {
+        assert!(waits_to_retry("a turn is running"));
+        assert!(waits_to_retry("the agent's session is not open yet"));
+        assert!(!waits_to_retry("the agent couldn't open a session"));
+        assert!(!waits_to_retry(""));
+    }
 
     #[test]
     fn the_first_message_names_the_session_it_replaces() {
