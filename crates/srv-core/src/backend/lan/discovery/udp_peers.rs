@@ -413,6 +413,14 @@ impl LanDiscovery {
         if src.port() == own_port && own_addrs.contains(&src.ip()) {
             return;
         }
+        // A probe of another protocol version is refused plainly, and a reply of one is logged: neither is read as version 1.
+        if matches!(super::probe_version::classify(bytes), super::probe_version::Probe::Other(_)) {
+            super::probe_version::declined(socket, bytes, src, &self.version).await;
+            return;
+        }
+        if super::probe_version::newer_reply(bytes, &src) {
+            return;
+        }
         if is_valid_probe(bytes) {
             // Same trust boundary as the 47891 responder: the reply carries
             // `auth_key`, so only a private-range source gets one.

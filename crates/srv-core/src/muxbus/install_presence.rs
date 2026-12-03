@@ -104,7 +104,7 @@ fn has_control_char(s: &str) -> bool {
     s.chars().any(|c| u32::from(c) < 0x20)
 }
 
-fn text_in_bounds(s: &str, max_chars: usize) -> bool {
+pub(crate) fn text_in_bounds(s: &str, max_chars: usize) -> bool {
     (1..=max_chars).contains(&s.chars().count()) && !has_control_char(s)
 }
 

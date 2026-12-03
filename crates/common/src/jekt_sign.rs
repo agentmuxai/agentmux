@@ -297,6 +297,8 @@ mod channel_v2;
 pub use channel_v2::{sign_channel_jekt_v2, verify_channel_jekt_v2};
 mod lan_v2;
 pub use lan_v2::{sign_lan_jekt_v2, verify_lan_jekt_v2};
+#[cfg(test)]
+mod newer_domain_tests;
 
 // ── General agent-to-agent WAN signing ──
 //

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-use super::install_presence::InstallPresence;
+use super::install_presence::{text_in_bounds, InstallPresence, MAX_PRESENCE_NAME_CHARS, MAX_PRESENCE_VERSION_CHARS, PRESENCE_VERSION_LINES};
 
 /// A read this old is read again on the next ask.
 const FRESH_MS: u64 = 30_000;
@@ -33,6 +33,22 @@ const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudInstall {
     pub record: InstallPresence,
+    pub seen_at_ms: u64,
+}
+
+/// A record of a version this build cannot read (a newer AgentMux published it), as far as it can be told: only the fields a
+/// plain reading of it gives, none of them verified, since its signature covers material this build cannot rebuild. It is
+/// shown as a computer that needs a newer AgentMux, never as one with agents, and never used for anything else.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewerInstall {
+    pub instance_id: String,
+    pub hostname: String,
+    pub channel: String,
+    pub os: String,
+    /// The AgentMux version the record says it was made by; empty when it does not say, or says something that is not a version.
+    pub app_version: String,
+    /// The record's own format version.
+    pub record_version: u64,
     pub seen_at_ms: u64,
 }
 
@@ -60,6 +76,8 @@ impl CloudState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudView {
     pub installs: Vec<CloudInstall>,
+    /// Computers whose records this build cannot read because they are newer: shown as needing a newer AgentMux.
+    pub newer: Vec<NewerInstall>,
     pub state: CloudState,
 }
 
@@ -85,13 +103,59 @@ pub trait Source: Send + Sync + 'static {
 /// `age` ago was seen `age` before `local_now_ms`, whatever this clock says about the relay's: so a wrong local
 /// clock does not make a live machine stale. A goodbye is left out.
 pub fn verified(raw: Vec<serde_json::Value>, relay_now_ms: Option<u64>, local_now_ms: u64) -> Vec<CloudInstall> {
+    split(raw, relay_now_ms, local_now_ms).0
+}
+
+/// A plain-text field of a record this build cannot verify: kept only when it is the bounded, control-free text a verified
+/// record's field must be.
+fn plain(value: &serde_json::Value, key: &str, max_chars: usize) -> Option<String> {
+    value.get(key).and_then(serde_json::Value::as_str).filter(|s| text_in_bounds(s, max_chars)).map(str::to_string)
+}
+
+/// A record of a format newer than this build reads, seen as far as can be told, or `None` when it is not one (a record of a
+/// known version that did not verify is damaged or forged and is left out). The line it logs names the format and the computer.
+fn newer_install(value: &serde_json::Value, received_at_ms: u64, seen_at_ms: u64) -> Option<NewerInstall> {
+    let record_version = value.get("v").and_then(serde_json::Value::as_u64).filter(|v| *v > u64::from(PRESENCE_VERSION_LINES))?;
+    let instance_id = plain(value, "instance_id", 64).filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))?;
+    let hostname = plain(value, "hostname", MAX_PRESENCE_NAME_CHARS)?;
+    let channel = plain(value, "channel", MAX_PRESENCE_NAME_CHARS).unwrap_or_default();
+    let os = plain(value, "os", 16).filter(|os| os.chars().all(|c| c.is_ascii_lowercase())).unwrap_or_default();
+    let app_version = plain(value, "version", MAX_PRESENCE_VERSION_CHARS)
+        .filter(|v| v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .unwrap_or_default();
+    let _ = received_at_ms;
+    static TOLD: OnceLock<Mutex<std::collections::HashSet<(String, u64)>>> = OnceLock::new();
+    let mut told = TOLD.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if told.len() >= 64 {
+        told.clear();
+    }
+    if told.insert((instance_id.clone(), record_version)) {
+        tracing::warn!(computer = %hostname, channel = %channel, record_version, agentmux = %app_version, "cloud installs: a record of a format this AgentMux does not read (made by a newer one): shown as needing a newer AgentMux, not used");
+    }
+    Some(NewerInstall { instance_id, hostname, channel, os, app_version, record_version, seen_at_ms })
+}
+
+/// [`verified`], and the records that are of a newer format than this build reads, each as far as can be told.
+pub fn split(raw: Vec<serde_json::Value>, relay_now_ms: Option<u64>, local_now_ms: u64) -> (Vec<CloudInstall>, Vec<NewerInstall>) {
     let mut dropped = 0usize;
     let mut out: Vec<CloudInstall> = Vec::new();
+    let mut newer: Vec<NewerInstall> = Vec::new();
     for value in raw.into_iter().take(MAX_RECORDS) {
         let received = value.get("received_at_ms").and_then(serde_json::Value::as_u64);
-        let record = serde_json::from_value::<InstallPresence>(value).ok().filter(InstallPresence::verify);
+        let seen = |received: u64| match relay_now_ms {
+            Some(relay_now) => local_now_ms.saturating_sub(relay_now.saturating_sub(received)),
+            None => received,
+        };
+        let record = serde_json::from_value::<InstallPresence>(value.clone()).ok().filter(InstallPresence::verify);
         let (Some(record), Some(received)) = (record, received) else {
-            dropped += 1;
+            match received.and_then(|r| newer_install(&value, r, seen(r))) {
+                Some(n) if !newer.iter().any(|k| k.instance_id == n.instance_id && k.seen_at_ms >= n.seen_at_ms) => {
+                    newer.retain(|k| k.instance_id != n.instance_id);
+                    newer.push(n);
+                }
+                Some(_) => {}
+                None => dropped += 1,
+            }
             continue;
         };
         if record.gone {
@@ -110,7 +174,7 @@ pub fn verified(raw: Vec<serde_json::Value>, relay_now_ms: Option<u64>, local_no
     if dropped > 0 {
         tracing::warn!(dropped, "cloud installs: records that did not verify were left out");
     }
-    out
+    (out, newer)
 }
 
 struct Cache {
@@ -127,7 +191,7 @@ struct Cache {
 }
 
 fn off() -> CloudView {
-    CloudView { installs: Vec::new(), state: CloudState::Off }
+    CloudView { installs: Vec::new(), newer: Vec::new(), state: CloudState::Off }
 }
 
 /// Ends a read's claim on the cache when the read ends, however it ends.
@@ -230,12 +294,14 @@ impl<S: Source> Reader<S> {
             Fetched::SignedOut | Fetched::NoRoute => off(),
             Fetched::Records { raw, relay_now_ms } => {
                 cache.good_at_ms = Some(now_ms);
-                CloudView { installs: verified(raw, relay_now_ms, now_ms), state: CloudState::Ok }
+                let (installs, newer) = split(raw, relay_now_ms, now_ms);
+                CloudView { installs, newer, state: CloudState::Ok }
             }
             Fetched::Failed => {
                 let kept = cache.good_at_ms.is_some_and(|at| now_ms.saturating_sub(at) < KEEP_LAST_GOOD_MS);
                 let installs = if kept { std::mem::take(&mut cache.view.installs) } else { Vec::new() };
-                CloudView { installs, state: CloudState::Unavailable }
+                let newer = if kept { std::mem::take(&mut cache.view.newer) } else { Vec::new() };
+                CloudView { installs, newer, state: CloudState::Unavailable }
             }
         };
     }
