@@ -128,6 +128,9 @@ struct Undo {
     layouts: Vec<(String, LayoutState)>,
     /// Every block has moved, so the layouts may have changed too.
     layouts_touched: bool,
+    /// The window's pins as they were: placing a pane alone in an empty tab settles its pin away, and a failed move
+    /// brings the pane back to its own tab, where it stays pinned.
+    pins: Option<(String, Vec<agentmux_common::PinRecord>)>,
 }
 
 /// A tab's layout row as it is now (none when the tab has none).
@@ -146,7 +149,11 @@ async fn move_pane(state: &AppState, (src, dst): (&str, &str), (stack, active): 
         let listed = s.tabs.get(src).map(|t| t.block_ids.clone()).unwrap_or_default();
         stack.iter().map(|m| listed.iter().position(|b| b == m).unwrap_or(listed.len()) as u32).collect()
     };
-    let mut undo = Undo { moved: Vec::new(), layouts: [src, dst].iter().filter_map(|t| layout_row(state, t)).collect(), layouts_touched: false };
+    let pins = {
+        let s = state.srv_state.lock().await;
+        s.tabs.get(src).and_then(|t| s.workspaces.get(&t.workspace_id).map(|w| (t.workspace_id.clone(), w.pins.clone())))
+    };
+    let mut undo = Undo { moved: Vec::new(), layouts: [src, dst].iter().filter_map(|t| layout_row(state, t)).collect(), layouts_touched: false, pins };
     let result = move_pane_steps(state, (src, dst), (stack, active), band, (&places, &mut undo)).await;
     if result.is_err() {
         put_pane_back(state, (src, dst), undo).await;
@@ -199,6 +206,18 @@ async fn put_pane_back(state: &AppState, (src, dst): (&str, &str), undo: Undo) {
         };
         let set = Command::LayoutSetTree { tab_id, new_tree: old.rootnode.clone(), correlation_id: String::new(), slices: Some(slices) };
         super::reducer_helpers::compensate_via_reducer(state, set, &state.mstore).await;
+    }
+    put_pins_back(state, undo.pins).await;
+}
+
+/// Pin again each pane that was pinned and no longer is: the reducer unpinned it when it was placed alone in an empty tab.
+/// Run once the pane is back in its own tab (the reducer refuses a pin on the only pane of a tab, so before that it would be refused).
+async fn put_pins_back(state: &AppState, pins: Option<(String, Vec<agentmux_common::PinRecord>)>) {
+    let Some((workspace_id, before)) = pins else { return };
+    let now = state.srv_state.lock().await.workspaces.get(&workspace_id).map(|w| w.pins.clone()).unwrap_or_default();
+    for pin in before.iter().filter(|p| !now.iter().any(|n| n.block_id == p.block_id)) {
+        let again = Command::PinBlock { workspace_id: workspace_id.clone(), block_id: pin.block_id.clone() };
+        super::reducer_helpers::compensate_via_reducer(state, again, &state.mstore).await;
     }
 }
 
