@@ -38,6 +38,6 @@ async fn an_agent_pane_with_no_controller_is_registered_and_the_rest_are_left_al
     assert!(got.contains(&wanted), "the pane with no controller is registered");
     assert!(!got.contains(&stopped), "a stopped agent stays stopped");
     assert!(!got.contains(&signed_out), "a signed-out account is not resumed");
-    assert!(!got.contains(&in_terminal), "a terminal view starts its own");
+    assert!(!got.contains(&in_terminal), "a pane on a removed harness is not started");
     assert_eq!(got.len(), 1, "{got:?}");
 }
