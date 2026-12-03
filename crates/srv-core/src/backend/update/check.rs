@@ -345,6 +345,20 @@ fn find_asset(release: &Release, name: &str) -> Option<ReleaseAsset> {
 
 pub(crate) use agentmux_common::update_manifest::version_core;
 
+/// Whether `offered` is a release this build may move to: both parse as `major.minor.patch`, and
+/// the offered one is above the running one. Equal is not an upgrade, and lower is a downgrade,
+/// which only a person's explicit rollback may do (there is no rollback action yet). The suffixes a
+/// release may carry (`-rc1`, `+build.5`) are not ordered releases: only the core triple decides,
+/// as everywhere else in the updater. This one rule is what the offer, the download, the restart
+/// and an agent's upgrade request all consult, so no path can install an older or equal build by
+/// itself (task #49105).
+pub(crate) fn is_newer(offered: &str, running: &str) -> bool {
+    match (version_core(offered), version_core(running)) {
+        (Some(offered), Some(running)) => offered > running,
+        _ => false,
+    }
+}
+
 /// The hidden line a release's notes carry with the oldest version it
 /// upgrades from in place (`scripts/extract-changelog.sh`, the repo's
 /// `UPGRADE_FLOOR`).
@@ -389,7 +403,26 @@ pub(crate) fn status_for_arch(current: &str, channel: &str, release: &Release, n
     } else {
         match (version_core(&latest), version_core(current)) {
             (Some(l), Some(c)) if l > c => "available",
-            (Some(_), Some(_)) => "up-to-date",
+            // A feed can name a release at or below this build: one that was pulled, a stale copy
+            // served in its place, or a channel whose latest is behind where this install came
+            // from. It is not an upgrade, so it is never offered. The core triple is what is
+            // compared, so an `-rc` or a build of the running version lands here too.
+            (Some(l), Some(c)) => {
+                if l < c {
+                    tracing::info!(
+                        offered = %latest,
+                        running = %current,
+                        "update check: {latest} is older than {current}; not offering it"
+                    );
+                } else {
+                    tracing::debug!(
+                        offered = %latest,
+                        running = %current,
+                        "update check: {latest} is not newer than {current}"
+                    );
+                }
+                "up-to-date"
+            }
             _ => "unknown",
         }
     };
@@ -1017,6 +1050,38 @@ mod tests {
         // Numbers, not text: 0.59.100 is newer than 0.59.27.
         assert_eq!(status_for("0.59.27", "stable", &release("v0.59.100"), 0, &InstallKind::Unknown).state, "available");
         assert_eq!(status_for("0.59.100", "stable", &release("v0.59.27"), 0, &InstallKind::Unknown).state, "up-to-date");
+    }
+
+    #[test]
+    fn only_a_higher_core_version_is_an_upgrade_and_rc_or_build_suffixes_do_not_order_releases() {
+        // 0.60.9 -> 0.60.10 is an upgrade; the reverse and the equal case are not.
+        assert!(is_newer("0.60.10", "0.60.9"));
+        assert!(!is_newer("0.60.9", "0.60.10"));
+        assert!(!is_newer("0.60.10", "0.60.10"));
+        // A leading `v`, as the releases API writes it.
+        assert!(is_newer("v0.60.10", "0.60.9"));
+        // The project's suffixes are not ordered releases: an `-rc` or `+build` of the running
+        // version is that same release, and one of the next version is the next release.
+        assert!(!is_newer("0.60.10-rc1", "0.60.10"));
+        assert!(is_newer("0.60.10-rc1", "0.60.9"));
+        assert!(!is_newer("0.60.10+build.5", "0.60.10"));
+        assert!(is_newer("0.60.10+build.5", "0.60.9"));
+        // Anything that isn't a plain core triple is not an upgrade this updater makes.
+        assert!(!is_newer("nightly", "0.60.9"));
+        assert!(!is_newer("0.60.10.1", "0.60.9"));
+        assert!(!is_newer("0.60.10", "weird"));
+    }
+
+    #[test]
+    fn the_offer_never_names_an_older_or_equal_release_as_an_upgrade() {
+        let unknown = InstallKind::Unknown;
+        // A stale copy, a pulled release or a channel whose latest is behind: not an offer.
+        assert_eq!(status_for("0.60.10", "stable", &release("v0.60.9"), 0, &unknown).state, "up-to-date");
+        assert_eq!(status_for("0.60.10", "stable", &release("v0.60.10"), 0, &unknown).state, "up-to-date");
+        // The suffixes the project uses do not turn the running version into an upgrade, and an
+        // `-rc` of the next version is that next version.
+        assert_eq!(status_for("0.60.10", "stable", &release("v0.60.10-rc1"), 0, &unknown).state, "up-to-date");
+        assert_eq!(status_for("0.60.9", "stable", &release("v0.60.10-rc1"), 0, &unknown).state, "available");
     }
 
     #[test]

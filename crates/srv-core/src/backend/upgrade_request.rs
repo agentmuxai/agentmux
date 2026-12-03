@@ -109,6 +109,19 @@ pub fn installable(status: &AppUpdateStatus, wanted: Option<&str>) -> Result<Str
         }
     }
     let latest = status.latest.clone().unwrap_or_default();
+    // The rule the rest of the path rests on, stated here too: a release at or below this build is
+    // not an upgrade, whoever built the status (a feed can name one after a pull, a stale copy or a
+    // channel change). Only a person's explicit rollback replaces an install with an older one, and
+    // an agent's request is not that (task #49105).
+    if !crate::backend::update::check::is_newer(&latest, &status.current) {
+        tracing::info!(
+            offered = %latest,
+            running = %status.current,
+            "upgrade request: {latest} is not newer than {}; not installing it",
+            status.current
+        );
+        return Err(Outcome::UpToDate { current: status.current.clone() });
+    }
     if let Some(floor) = &status.install_first {
         return Err(Outcome::Unavailable {
             message: format!(
@@ -396,6 +409,27 @@ mod tests {
         let Err(Outcome::Unavailable { message, url }) = installable(&old, None) else { panic!("expected unavailable") };
         assert!(message.contains("installs 0.58.0 first"), "{message}");
         assert!(url.unwrap().ends_with("/v0.58.0"));
+    }
+
+    #[test]
+    fn a_request_for_an_older_or_equal_release_is_refused_whatever_the_status_says() {
+        // A status whose state says "available" but whose release isn't newer (a stale status, or a
+        // feed that named an older release): the request must not become an install.
+        for (current, latest) in [("0.59.27", "0.59.26"), ("0.59.27", "0.59.27"), ("0.60.10", "0.60.10-rc1")] {
+            let mut s = status("available", true);
+            s.current = current.into();
+            s.latest = Some(latest.into());
+            assert_eq!(
+                installable(&s, None),
+                Err(Outcome::UpToDate { current: current.into() }),
+                "{latest} vs {current}"
+            );
+            assert_eq!(
+                installable(&s, Some(latest)),
+                Err(Outcome::UpToDate { current: current.into() }),
+                "{latest} vs {current}, asked by name"
+            );
+        }
     }
 
     #[test]
