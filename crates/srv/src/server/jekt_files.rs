@@ -787,6 +787,11 @@ pub(crate) async fn lan_peer_takes(
     Ok(true)
 }
 
+/// Why files were refused: the target runs an AgentMux that can't take them, and which version fixes that.
+fn files_too_old_text(target: &str) -> String {
+    format!("files refused: {target}'s AgentMux is too old to receive files: update it to AgentMux {} or newer; nothing was sent", crate::backend::remote_panes::host::own_version())
+}
+
 /// The answer for a jekt with files that no instance on this machine or the
 /// LAN took: held for an agent defined here that isn't running, otherwise
 /// refused with the reason. Files don't go through the relay yet (spec §8).
@@ -804,7 +809,7 @@ pub(in crate::server) async fn no_route(
     use super::reactive::{hold_for_absent_target, route_for_absent, AbsentRoute, HoldReason};
     if too_old {
         // Alive in an older build, not absent: neither held nor relayed.
-        return refused(req, format!("files refused: {}'s AgentMux is too old to receive files; nothing was sent", req.target_agent));
+        return refused(req, files_too_old_text(&req.target_agent));
     }
     // As a text jekt: held here for an agent defined here that no install
     // runs, else through the relay (spec §4.4).
@@ -1233,6 +1238,13 @@ mod tests {
         entry.jekt_features.clear();
         entry.pid = u32::MAX - 7;
         assert!(!entry_takes(&with_files, &entry, &mut too_old) && !too_old, "a stale entry is no evidence of an older build");
+    }
+
+    #[test]
+    fn an_older_build_that_cannot_take_files_is_told_which_version_to_update_to() {
+        let text = files_too_old_text("lazo");
+        assert!(text.starts_with("files refused: lazo's AgentMux is too old to receive files: update it to AgentMux "), "{text}");
+        assert!(text.ends_with(&format!("{} or newer; nothing was sent", crate::backend::remote_panes::host::own_version())), "{text}");
     }
 
     #[tokio::test]

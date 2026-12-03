@@ -55,6 +55,19 @@ pub(super) fn explain_not_found(result: &mut RemoteOpResult, peer: &LanInstance)
     }
 }
 
+/// A refusal because the machine's AgentMux has no remote operations, or doesn't know this one, with the version it runs
+/// (what it advertised, when that reads as a version) and the version of this machine to update it to. In this machine's
+/// words: nothing of the peer's text goes into the sentence.
+pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
+    let what = match result.refused_reason.as_deref() {
+        Some("peer_cannot_do_remote_ops") => "do remote operations",
+        Some("unknown_op") => "do this operation",
+        _ => return,
+    };
+    let said = crate::backend::remote_panes::host::outdated_text(peer.hostname.trim(), &crate::backend::remote_panes::host::clean_version(&peer.version), what);
+    result.result = json!({ "message": said });
+}
+
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
 /// host differ only by how they are installed.
@@ -166,6 +179,7 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     };
     let mut result = post(state, &peer, &signed).await;
     explain_not_found(&mut result, &peer);
+    explain_too_old(&mut result, &peer);
     if op == "tasks.enqueue" {
         crate::server::task_flow_notes::note_remote_filed(slug, &peer.hostname, &target, &result.result);
     }
@@ -204,7 +218,8 @@ async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> 
         .await;
     match response {
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
-        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => RemoteOpResult::refused("peer_cannot_do_remote_ops"),
+        // A machine too old to have the route answers 404, or 405 when something else owns the path.
+        Ok(resp) if matches!(resp.status(), reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED) => RemoteOpResult::refused("peer_cannot_do_remote_ops"),
         Ok(resp) => RemoteOpResult::failed(&format!("that machine answered {}", resp.status())),
         Err(e) => RemoteOpResult::failed(&format!("couldn't reach that machine: {e}")),
     }
