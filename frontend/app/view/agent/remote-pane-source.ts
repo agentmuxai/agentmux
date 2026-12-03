@@ -229,7 +229,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
 
     const subject: RemotePaneSource["subject"] = {
         subscribe(fn) {
-            const follow = createFollower(stream, target, rpc, fn, tail);
+            const follow = createFollower(stream, target, rpc, fn, tail, () => historyGen);
             listeners.add(follow.hear);
             return {
                 unsubscribe() {
@@ -271,6 +271,8 @@ function createFollower(
     rpc: RemotePaneRpc,
     emit: (event: TranscriptFileEvent) => void,
     tail: (from: number, next: number) => Promise<RemotePaneLines>,
+    // The generation the pane's opening history was read from: the one it shows until the feed says another.
+    openedGen: () => string,
 ) {
     let chain: Promise<void> = Promise.resolve();
     let stopped = false;
@@ -278,7 +280,8 @@ function createFollower(
 
     const place = (res: RemotePaneLines, fresh: boolean) => {
         if (stopped) return;
-        if (fresh && gen && res.gen && res.gen !== gen) emit({ fileop: "truncate" });
+        const shown = gen || openedGen();
+        if (fresh && shown && res.gen && res.gen !== shown) emit({ fileop: "truncate" });
         if (res.gen) gen = res.gen;
         if (res.lines.length === 0) return;
         const end = res.from_line + res.lines.length;

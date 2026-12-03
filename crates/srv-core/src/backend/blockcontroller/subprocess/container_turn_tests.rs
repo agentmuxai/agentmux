@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use super::super::first_turn_hold;
 use super::{SubprocessController, SubprocessSpawnConfig};
 use crate::backend::blockcontroller::{Controller, STATUS_DONE, STATUS_RUNNING};
 use crate::backend::mps::Broker;
@@ -1133,6 +1134,62 @@ async fn a_brief_whose_session_context_block_never_comes_runs_after_the_wait() {
     let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
     assert_eq!(texts, ["the brief"]);
     assert!(ctrl.inner.lock().unwrap().pending_messages.is_empty());
+}
+
+/// An interrupt while the brief waits for the block is not undone by the timer: the brief is held, and runs behind the next
+/// turn that is accepted.
+#[tokio::test]
+async fn an_interrupt_while_a_brief_waits_for_the_session_context_block_holds_it() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.expect_session_context();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("the brief")).unwrap();
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1, "it waits");
+
+    ctrl.stop_subprocess(true).expect("the interrupt is accepted");
+    {
+        let inner = ctrl.inner.lock().unwrap();
+        assert!(inner.pending_messages.is_empty() && inner.held_after_stop.len() == 1, "it is held, not queued");
+    }
+    tokio::time::sleep(first_turn_hold::WAIT + Duration::from_millis(400)).await;
+    assert!(fake.uploads().is_empty() && !ctrl.run_lock.load(Ordering::SeqCst), "the timer starts nothing after an interrupt");
+
+    // The next turn that is accepted is followed by the held brief.
+    ctrl.spawn_container_turn(cm, name, cli(), from_the_pane("hello")).unwrap();
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["hello", "the brief"]);
+}
+
+/// A message that waits is in the queue in the same moment the gate says so: the block's turn, which can start and end
+/// at any point, never finds the gate open to a wait and the queue empty.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_brief_is_queued_as_the_gate_says_it_waits() {
+    for _ in 0..200 {
+        let ctrl = controller(&unique("blk"), None);
+        ctrl.expect_session_context();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let watcher = {
+            let (ctrl, done) = (ctrl.clone(), done.clone());
+            std::thread::spawn(move || {
+                let mut seen = 0;
+                while !done.load(Ordering::SeqCst) {
+                    let inner = ctrl.inner.lock().unwrap();
+                    if inner.session_context_gate == first_turn_hold::SessionContextGate::Waiting && inner.pending_messages.is_empty() {
+                        seen += 1;
+                    }
+                    drop(inner);
+                    std::thread::yield_now();
+                }
+                seen
+            })
+        };
+        assert!(ctrl.hold_for_session_context(config("the brief")).is_none(), "the brief is taken to wait");
+        done.store(true, Ordering::SeqCst);
+        assert_eq!(watcher.join().unwrap(), 0, "the gate said waiting while nothing was queued");
+    }
 }
 
 #[tokio::test]

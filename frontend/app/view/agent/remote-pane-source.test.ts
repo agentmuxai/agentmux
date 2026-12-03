@@ -147,6 +147,23 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         ]);
     });
 
+    it("starts over when the first snapshot after opening is of another transcript than the opening history", async () => {
+        const srv = fakeSrv({ lines: ["a", "b"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        const events: TranscriptFileEvent[] = [];
+        source.subject.subscribe((ev) => events.push(ev));
+        // The feed's next word is a snapshot of generation g2: the pane's g1 history is not part of it.
+        srv.ring.gen = "g2";
+        srv.ring.lines.splice(0, 2, "new");
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 1 });
+        await flush();
+        expect(events.map((e) => [e.fileop, decode(e)])).toEqual([
+            ["truncate", ""],
+            ["append", "new\n"],
+        ]);
+    });
+
     it("reads a gap only from what srv holds", async () => {
         const srv = fakeSrv({ from: 10, lines: ["k", "l", "m"] });
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);

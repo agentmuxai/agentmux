@@ -406,15 +406,21 @@ impl SubprocessController {
     /// Queue `config` behind the running process, and tell the pane what it waits for (`what` names the path in
     /// the log).
     fn queue_behind_running_process(&self, config: SubprocessSpawnConfig, what: &str) {
-        let message_id = config.message_id.clone();
-        let ahead = {
+        let (message_id, ahead) = {
             let mut inner = self.inner.lock().unwrap();
-            let (ahead, jumped) = queue_position(&inner.pending_messages, &config);
-            tracing::info!(block_id = %self.block_id, queue_depth = inner.pending_messages.len() + 1, jumped, "{what} — message queued");
-            inner.pending_messages.insert(ahead, config);
-            ahead
+            self.insert_queued(&mut inner, config, what)
         };
         self.emit_message_queued(message_id.as_deref(), ahead);
+    }
+
+    /// Put `config` in the queue, under the lock the caller already holds: where it went (`ahead` messages in front of
+    /// it) and its message id, for the notice [`Self::emit_message_queued`] sends once the lock is released.
+    fn insert_queued(&self, inner: &mut SubprocessControllerInner, config: SubprocessSpawnConfig, what: &str) -> (Option<String>, usize) {
+        let message_id = config.message_id.clone();
+        let (ahead, jumped) = queue_position(&inner.pending_messages, &config);
+        tracing::info!(block_id = %self.block_id, queue_depth = inner.pending_messages.len() + 1, jumped, "{what} — message queued");
+        inner.pending_messages.insert(ahead, config);
+        (message_id, ahead)
     }
 
     /// Emit `agent-message-queued` for a message that has to wait for the running process, if it carries a
@@ -497,7 +503,12 @@ impl SubprocessController {
     pub fn stop_subprocess(&self, force: bool) -> Result<(), String> {
         let kill_tx = {
             let mut inner = self.inner.lock().unwrap();
-            inner.kill_tx.take()
+            let kill_tx = inner.kill_tx.take();
+            // No process to kill yet: a message that waits for the Session Context block is what the interrupt is for.
+            if kill_tx.is_none() {
+                first_turn_hold::cancel_wait(&mut inner, &self.block_id);
+            }
+            kill_tx
         };
         match kill_tx {
             Some(tx) => {

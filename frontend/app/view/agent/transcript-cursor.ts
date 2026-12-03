@@ -474,12 +474,17 @@ export class TranscriptCursor {
     /**
      * The event's position in the pinned stream, or — before a pin — in the
      * stream the pane's reads are served from: the agent's global zone when
-     * the event has one, else the block's own file.
+     * the event has one, else the block's own file, else a remote agent's feed.
      */
     private pick(pos: StreamPos[] | undefined): StreamPos | null {
         if (!pos || pos.length === 0) return null;
         if (this.pin) return pos.find((p) => p.stream === this.pin!.stream) ?? null;
-        return pos.find((p) => p.stream.startsWith("g:")) ?? pos.find((p) => p.stream.startsWith("b:")) ?? null;
+        return (
+            pos.find((p) => p.stream.startsWith("g:")) ??
+            pos.find((p) => p.stream.startsWith("b:")) ??
+            pos.find((p) => p.stream.startsWith("r:")) ??
+            null
+        );
     }
 
     /**

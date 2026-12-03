@@ -107,6 +107,21 @@ describe("TranscriptCursor", () => {
         expect(h.positions).toEqual([0, 2, 3]);
     });
 
+    it("positions a remote agent's feed (`r:`) before it has a pin, so a replayed snapshot is not shown twice", async () => {
+        const R = "r:c1:korp";
+        const h = harness({ stream: R });
+        // The history load ended with no pin: the first snapshot arrived past the pane's opening wait.
+        h.cursor.settle(null);
+        h.cursor.push(append(["a", "b"], [[R, 0]]));
+        await flush();
+        expect(h.positions).toEqual([0, 1]);
+        // The feed connected again and replays what the pane shows, then adds one line.
+        h.cursor.push(append(["a", "b", "c"], [[R, 0]]));
+        await flush();
+        expect(h.delivered).toEqual(["a", "b", "c"]);
+        expect(h.cursor.stats.unpositioned).toBe(0);
+    });
+
     it("drops duplicates and delivers in-order events synchronously", () => {
         const h = harness();
         h.cursor.settle({ stream: G, gen: "g1", next: 0 });
