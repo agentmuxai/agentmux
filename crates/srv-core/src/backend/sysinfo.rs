@@ -333,13 +333,6 @@ fn filter_anomalies_for_warn(
 static LAST_HANDLE_WARN: std::sync::OnceLock<std::sync::Mutex<HashMap<u32, Instant>>> =
     std::sync::OnceLock::new();
 
-/// The last reading of the large-allocation sites, for this line's rate. `srv_mem` keeps its own
-/// (`mem_census`): the counters are the process's, so each reader subtracts its own previous reading
-/// rather than one using up the interval's delta.
-#[cfg(target_os = "windows")]
-static ALLOC_SITE_RATES: std::sync::Mutex<crate::backend::mem_census::sites::Rates> =
-    std::sync::Mutex::new(crate::backend::mem_census::sites::Rates::new());
-
 /// Open-query-close a process's total handle count. Returns `None` for
 /// PIDs we can't open (protected/system processes) — expected, skipped
 /// silently. The handle opened here is closed unconditionally on both the
@@ -522,14 +515,6 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
     let (reaper_candidates, reaper_first_seen, reaper_reaped_cumulative) =
         crate::backend::sweep_stats::last_sweep_stats();
 
-    // Where the large allocations came from since this line last ran (`mem_census::sites`), so the
-    // churn can be read here on its own 60 s interval as well as on `srv_mem`'s 5 min one.
-    let alloc_sites = {
-        let mut rates = ALLOC_SITE_RATES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let rates = rates.update(uptime_secs(), crate::backend::mem_census::sites::totals());
-        crate::backend::mem_census::alloc_sites_field(&rates)
-    };
-
     tracing::info!(
         target: "mem_attribution",
         commit_used_gb = format!("{:.2}", commit_used_gb),
@@ -546,7 +531,6 @@ fn log_memory_attribution(sys: &mut sysinfo::System, commit_used_gb: f64, commit
         reaper_candidates = reaper_candidates,
         reaper_first_seen = reaper_first_seen,
         reaper_reaped_cumulative = reaper_reaped_cumulative,
-        alloc_sites = %alloc_sites,
         "commit attribution"
     );
 }
