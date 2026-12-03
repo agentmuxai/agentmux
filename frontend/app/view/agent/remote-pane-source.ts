@@ -16,10 +16,13 @@
  * Its stream is `r:<computer>:<agent>`, so no position of it is ever taken for a local stream's.
  */
 
+import { createSignal, type Accessor } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteTarget } from "@/app/store/remote-pane-guard";
+import type { RemotePaneConnection } from "@/types/rpc/RemotePaneConnection";
+import type { RemoteComputersResult } from "@/types/rpc/RemoteComputersResult";
 import type { RemotePaneChange } from "@/types/rpc/RemotePaneChange";
 import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
 import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
@@ -37,6 +40,7 @@ export interface RemotePaneRpc {
     range(target: RemoteTarget, offset: number, limit: number): Promise<RemotePaneLines>;
     older(target: RemoteTarget): Promise<RemotePaneLines>;
     close(blockId: string): Promise<void>;
+    computers(): Promise<RemoteComputersResult>;
     onChange(target: RemoteTarget, fn: (change: RemotePaneChange) => void): () => void;
 }
 
@@ -51,6 +55,7 @@ const srvRpc: RemotePaneRpc = {
     // Reads a page from the other computer: as slow as the network.
     older: (t) => RpcApi.RemotePaneOlderCommand(TabRpcClient, { computer: t.computer, agent: t.agent }, { timeout: 30_000 }),
     close: (blockId) => RpcApi.RemotePaneCloseCommand(TabRpcClient, { block_id: blockId }),
+    computers: () => RpcApi.RemotePaneComputersCommand(TabRpcClient),
     onChange: (t, fn) => onMuxEvent(remotePaneEvent(t), fn),
 };
 
@@ -72,6 +77,10 @@ export interface RemotePaneSource {
     readRange(offset: number, limit: number, expectGen: string): Promise<CursorReadResult>;
     /** The feed's lines as transcript events, in order. */
     readonly subject: { subscribe(fn: (event: TranscriptFileEvent) => void): { unsubscribe(): void } };
+    /** How the feed stands now (connecting until `open` answers), for the pane's banner. */
+    readonly connection: Accessor<RemotePaneConnection>;
+    /** The other computer's name as it was paired, or its id until that is known. */
+    readonly hostname: Accessor<string>;
     /** The pane closed: its feed is let go. */
     dispose(): void;
 }
@@ -80,12 +89,49 @@ function pageOf(res: RemotePaneLines): RemotePage {
     return { gen: res.gen, from_line: res.from_line, lines: res.lines };
 }
 
+/** The cursor's gap read: lines srv holds at `offset`, or a mismatch when they are gone or of another generation. */
+async function readHostRange(rpc: RemotePaneRpc, target: RemoteTarget, stream: string, offset: number, limit: number, expectGen: string): Promise<CursorReadResult> {
+    const res = await rpc.range(target, offset, limit);
+    // A line srv no longer holds can't be read here: the cursor skips it, as it does a generation gone.
+    const missing = res.gen !== expectGen || (res.lines.length > 0 && res.from_line !== offset);
+    return { lines: missing ? [] : res.lines, stream, gen: res.gen, genMismatch: missing };
+}
+
+/** What the pane's banner shows: how the feed stands and the other computer's name. */
+function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
+    const [connection, setConnection] = createSignal<RemotePaneConnection>({ state: "connecting" });
+    const [hostname, setHostname] = createSignal(target.computer);
+    // A change heard while `open` was answered is newer than its answer.
+    let heard = false;
+    void rpc
+        .computers()
+        .then((res) => {
+            const found = res.computers.find((c) => c.id === target.computer);
+            if (found?.hostname) setHostname(found.hostname);
+        })
+        .catch(() => {});
+    return {
+        connection,
+        hostname,
+        hear(change: RemotePaneChange) {
+            if (change.kind !== "connection" || !change.connection) return;
+            heard = true;
+            setConnection(change.connection);
+        },
+        opened(answer: RemotePaneConnection) {
+            if (!heard) setConnection(answer);
+        },
+    };
+}
+
 /** The pane `blockId`'s source for the remote agent `target`. */
 export function createRemotePaneSource(blockId: string, target: RemoteTarget, rpc: RemotePaneRpc = srvRpc): RemotePaneSource {
     const stream = `r:${target.computer}:${target.agent}`;
     const listeners = new Set<(change: RemotePaneChange) => void>();
+    const banner = createBannerState(target, rpc);
     // Changes are heard from the start, so a snapshot that lands while `open` is answered is not missed.
     const stopChanges = rpc.onChange(target, (change) => {
+        banner.hear(change);
         for (const listener of [...listeners]) listener(change);
     });
     let firstScreen: Promise<RemotePage> | null = null;
@@ -118,6 +164,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
     async function openFirstScreen(): Promise<RemotePage> {
         const snapshot = nextSnapshot();
         const opened = await rpc.open(blockId, target);
+        if (!disposed) banner.opened(opened.connection);
         let page = pageOf(opened.lines);
         if (!page.gen && opened.connection.state !== "ended") {
             const first = await snapshot;
@@ -143,12 +190,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         return above();
     }
 
-    async function readRange(offset: number, limit: number, expectGen: string): Promise<CursorReadResult> {
-        const res = await rpc.range(target, offset, limit);
-        // A line srv no longer holds can't be read here: the cursor skips it, as it does a generation gone.
-        const missing = res.gen !== expectGen || (res.lines.length > 0 && res.from_line !== offset);
-        return { lines: missing ? [] : res.lines, stream, gen: res.gen, genMismatch: missing };
-    }
+    const readRange = (offset: number, limit: number, expectGen: string) => readHostRange(rpc, target, stream, offset, limit, expectGen);
 
     const subject: RemotePaneSource["subject"] = {
         subscribe(fn) {
@@ -170,6 +212,8 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         older,
         readRange,
         subject,
+        connection: banner.connection,
+        hostname: banner.hostname,
         dispose() {
             if (disposed) return;
             disposed = true;
