@@ -79,6 +79,24 @@ describe("the GPU panel", () => {
         expect(container.querySelector(".gpu-process-others .gpu-process-use")?.textContent).toBe("4%");
     });
 
+    it("names the columns for what they measure, and says where a row's memory is held", async () => {
+        h.sample.mockResolvedValue(
+            result({
+                processes: [{ pid: 4, name: "chrome.exe", use_pct: 2, dedicated: 0.5 * GB, shared: 0.25 * GB }],
+            }),
+        );
+        const { container } = mount();
+        await waitFor(() => expect(container.querySelector(".gpu-process-head")).toBeTruthy());
+        const head = container.querySelector(".gpu-process-head")!;
+        expect(head.querySelector(".gpu-process-use")?.textContent).toBe("GPU time");
+        expect(head.querySelector(".gpu-process-mem")?.textContent).toBe("GPU memory");
+        expect(head.querySelector(".gpu-process-use")?.getAttribute("data-hover-tip")).toContain("last 2 s");
+        expect(head.querySelector(".gpu-process-mem")?.getAttribute("data-hover-tip")).toContain("not a measure of work");
+        const row = container.querySelector(".gpu-process-list .gpu-process-mem")!;
+        expect(row.textContent).toBe("768 MB");
+        expect(row.getAttribute("data-hover-tip")).toBe("On the card 512 MB, in the computer's memory 256 MB");
+    });
+
     it("opens Tower from an AgentMux row, and closes itself", async () => {
         h.sample.mockResolvedValue(result());
         const onClose = vi.fn();
