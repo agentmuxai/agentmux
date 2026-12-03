@@ -74,11 +74,6 @@ pub struct Summary {
     pub over_budget_zones: Vec<String>,
     /// The budget the count above is against (the pass's `Options::hold_budget_ms`).
     pub hold_budget_ms: u64,
-    /// The zones left raw because one swap would outrun the hold budget: how many, their bytes,
-    /// and the first of them by name. Never silent (#49143).
-    pub skipped_too_big: usize,
-    pub skipped_bytes: i64,
-    pub too_big_zones: Vec<String>,
 }
 
 /// The counts of a pass, from its reports.
@@ -98,13 +93,6 @@ pub fn summarize(reports: &[Report], dry_run: bool, hold_budget_ms: u64) -> Summ
                 }
             }
             Outcome::AlreadyCompact => s.already_compact += 1,
-            Outcome::TooBig { bytes } => {
-                s.skipped_too_big += 1;
-                s.skipped_bytes += bytes;
-                if s.too_big_zones.len() < 10 {
-                    s.too_big_zones.push(r.zone.clone());
-                }
-            }
             Outcome::DryRun => s.dry_ran += 1,
             Outcome::Empty => s.empty += 1,
             Outcome::Stale => s.stale += 1,
@@ -150,17 +138,6 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
         }
     }
     let summary = summarize(&reports, policy.dry_run, opts.hold_budget_ms);
-    if summary.skipped_too_big > 0 {
-        // A skipped zone must never become a forgotten one: the backlog is named and its bytes
-        // counted every pass, next to the holds, until the swap can be made cheap (#49143).
-        tracing::warn!(
-            zones = ?summary.too_big_zones,
-            skipped = summary.skipped_too_big,
-            bytes = summary.skipped_bytes,
-            max_swap_bytes = opts.max_swap_bytes,
-            "history compact: zones too big for the hold budget were left raw this pass"
-        );
-    }
     if summary.swap_holds_over_budget > 0 {
         // The pass is supposed to hold the writer for a bounded time per swap; this is the line a
         // lab would otherwise be needed to find (#49143).
@@ -251,26 +228,5 @@ mod tests {
         let s = summarize(&[swapped("agent:a:current", 250)], false, 250);
         assert_eq!(s.swap_holds_over_budget, 0, "the budget is inclusive");
         assert!(s.over_budget_zones.is_empty());
-    }
-
-    #[test]
-    fn zones_left_raw_for_being_too_big_are_counted_and_named() {
-        let big = Report {
-            zone: "agent:big:current".to_string(),
-            outcome: Outcome::TooBig { bytes: 900_000 },
-            bytes_before: 900_000,
-            bytes_after: 0,
-            lines_before: 0,
-            lines_after: 0,
-            windows: 0,
-            stats: Default::default(),
-            created_next: false,
-            swap_hold_ms: 0,
-        };
-        let s = summarize(&[big], false, 250);
-        assert_eq!(s.swapped, 0);
-        assert_eq!(s.skipped_too_big, 1);
-        assert_eq!(s.skipped_bytes, 900_000, "the backlog's bytes are counted, not just its zones");
-        assert_eq!(s.too_big_zones, ["agent:big:current"], "and it is named, so it is not forgotten");
     }
 }
