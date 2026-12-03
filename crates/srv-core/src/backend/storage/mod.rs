@@ -43,6 +43,8 @@ pub mod spend_day;
 pub mod conversation_trust_grants;
 pub mod cron;
 pub mod def_registry_mirror;
+#[cfg(test)]
+mod def_upgrade_tests;
 pub mod error;
 pub mod filestore;
 pub mod history;
