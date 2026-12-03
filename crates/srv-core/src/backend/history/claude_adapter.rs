@@ -652,49 +652,63 @@ impl HistoryAdapter for ClaudeHistoryAdapter {
             Some(m) => m,
             None => return Ok(None),
         };
-
-        // Read whole, not line by line: a record that can't be read has to be
-        // counted rather than skipped in silence, and only the raw bytes say
-        // whether the last line is finished. The CLI appends while the agent
-        // runs, so an unterminated last line is an append in progress, not a
-        // damaged record.
-        let bytes = fs::read(file_path)?;
-        let ends_with_newline = bytes.last() == Some(&b'\n');
-        let lines: Vec<&[u8]> = bytes.split(|b| *b == b'\n').collect();
-        let last = lines.len() - 1;
-        let mut messages = Vec::new();
-        let mut skipped_records = 0u32;
-
-        for (i, line) in lines.into_iter().enumerate() {
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
-            }
-            let entry: serde_json::Value = match serde_json::from_slice(line) {
-                Ok(v) => v,
-                Err(_) => {
-                    let in_progress = i == last && !ends_with_newline;
-                    if !in_progress {
-                        skipped_records += 1;
-                    }
-                    continue;
-                }
-            };
-
-            // Extract timestamp
-            let timestamp = entry
-                .get("timestamp")
-                .and_then(|v| v.as_str())
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.timestamp_millis())
-                .unwrap_or(0);
-
-            if let Some(message) = message_from_entry(&entry, timestamp) {
-                messages.push(message);
-            }
-        }
-
+        let (messages, skipped_records) = parse_messages(Path::new(file_path))?;
         Ok(Some(HistorySession { meta, messages, skipped_records }))
     }
+}
+
+/// A transcript's messages, read one line at a time without ever holding the file.
+///
+/// This is the request path for opening a conversation and for `SearchHistory`, and a transcript
+/// is not small: the busiest machine holds single conversation files hundreds of MB long. Reading
+/// the file whole made one allocation its size — the 80 MB, then 168 MB, largest allocations in
+/// the `srv memory` line — and then a `Vec` of a slice per line and a parsed value per line on top
+/// of it. Streamed, the read buffer stays 8 KiB and only the messages are kept.
+///
+/// A line that can't be parsed is counted in `skipped_records`, except an unterminated last line:
+/// the CLI appends while the agent runs, so that one is an append in progress, not damage.
+fn parse_messages(path: &Path) -> Result<(Vec<HistoryMessage>, u32), HistoryError> {
+    let file = fs::File::open(path)?;
+    parse_messages_from(BufReader::new(file))
+}
+
+/// [`parse_messages`] over any reader — the seam the streaming test drives.
+fn parse_messages_from<R: BufRead>(mut reader: R) -> Result<(Vec<HistoryMessage>, u32), HistoryError> {
+    let mut messages = Vec::new();
+    let mut skipped_records = 0u32;
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        // Only the last line can arrive unterminated, and that means it is still
+        // being appended.
+        let in_progress = line.last() != Some(&b'\n');
+        let record = if in_progress { &line[..] } else { &line[..line.len() - 1] };
+        if record.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let entry: serde_json::Value = match serde_json::from_slice(record) {
+            Ok(v) => v,
+            Err(_) => {
+                if !in_progress {
+                    skipped_records += 1;
+                }
+                continue;
+            }
+        };
+        let timestamp = entry
+            .get("timestamp")
+            .and_then(|v| v.as_str())
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(0);
+        if let Some(message) = message_from_entry(&entry, timestamp) {
+            messages.push(message);
+        }
+    }
+    Ok((messages, skipped_records))
 }
 
 #[cfg(test)]
@@ -734,6 +748,47 @@ mod tests {
         let session = parse(&format!("{USER_LINE}\n{{\"type\":\"assistant\",\"message\":{{\"con"));
         assert_eq!(session.messages.len(), 1);
         assert_eq!(session.skipped_records, 0);
+    }
+
+    /// The parse must not ask for the whole file at once: a transcript can be
+    /// hundreds of MB, and this runs when a conversation is opened or searched.
+    /// The reader records the largest buffer it is asked to fill, so a regression
+    /// back to one whole-file read shows up as a buffer the size of the input.
+    #[test]
+    fn a_large_transcript_is_streamed_not_read_whole() {
+        use std::io::Read;
+
+        struct LargestRead<'a> {
+            inner: std::io::Cursor<Vec<u8>>,
+            largest: &'a std::cell::Cell<usize>,
+        }
+        impl Read for LargestRead<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                self.largest.set(self.largest.get().max(buf.len()));
+                self.inner.read(buf)
+            }
+        }
+
+        let mut body = String::new();
+        for _ in 0..20_000 {
+            body.push_str(USER_LINE);
+            body.push('\n');
+        }
+        body.push_str(ASSISTANT_LINE);
+        body.push('\n');
+        assert!(body.len() > 2 * 1024 * 1024, "the input must be larger than any read buffer");
+
+        let largest = std::cell::Cell::new(0usize);
+        let reader = std::io::BufReader::new(LargestRead { inner: std::io::Cursor::new(body.into_bytes()), largest: &largest });
+        let (messages, skipped_records) = super::parse_messages_from(reader).unwrap();
+
+        assert_eq!(messages.len(), 20_001);
+        assert_eq!(skipped_records, 0);
+        assert!(
+            largest.get() <= 64 * 1024,
+            "the parse asked for {} bytes at once; it must stream, not read the whole file",
+            largest.get()
+        );
     }
 
     /// An account with no Claude home yet, or a root that doesn't exist, is
