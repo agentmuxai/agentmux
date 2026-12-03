@@ -4,14 +4,21 @@ name: build-macos
 # Builds a signed + notarized + stapled Developer ID DMG (arm64) and uploads it to the
 # corresponding GitHub release.
 #
-# Five jobs, so that no job holds more than it needs and the one that holds the signing
+# Seven jobs, so that no job holds more than it needs and the one that holds the signing
 # credentials runs no code from the commit being built:
 #   gate     checks the commit to build is main's (or the gated release commit of a tag), and names
 #            the exact commit; no secrets, no identity token.
-#   build    compiles and assembles the UNSIGNED .app from that commit. It runs the commit's scripts
-#            and its dependencies' scripts (npm, cargo), so it has no certificate, no keychain and no
-#            Apple secret. It holds an identity token only for the actions broker (the CEF framework
-#            and the Google client secret); it is not in the `apple-signing` environment.
+#   srv      compiles the server from that commit, on its own runner (its link is the long part of the
+#            release). It holds an identity token only for the actions broker's Google client secret,
+#            the one job that asks for it.
+#   host     builds the frontend, the CEF host, the launcher, agentmux-mcp and agentmux-bashwrap.
+#            No secret and no identity token.
+#   helpers  builds the remote helpers for the four SSH host platforms. No secret and no identity token.
+#   build    assembles the UNSIGNED .app from the three pieces above (each checked against the digest its
+#            own job reported) and the CEF framework. It runs the commit's scripts, so it has no
+#            certificate, no keychain and no Apple secret. It holds an identity token only for the actions
+#            broker's CEF framework token, the one job that asks for it; it is not in the `apple-signing`
+#            environment.
 #   sign     the only job in the `apple-signing` environment. It takes the signing scripts from the
 #            revision of THIS file that holds its identity (the token's job_workflow_sha), never from
 #            the commit that was built. What it receives from `build` is input, not trusted: it checks
@@ -361,9 +368,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy, rustfmt
-      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
-      - uses: Swatinem/rust-cache@v2
-        if: github.ref_type != 'tag'
+      # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
+      # one the next run on main would read. The server job keeps the cache it always had, since its time depends on it.
 
       # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
       # so they come from the revision this workflow file is at, not from the tree being built.
@@ -442,9 +448,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy, rustfmt
-      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
-      - uses: Swatinem/rust-cache@v2
-        if: github.ref_type != 'tag'
+      # No build cache here: this job is short, and the cache of a job that runs the commit's own scripts (npm, cargo) is
+      # one the next run on main would read. The server job keeps the cache it always had, since its time depends on it.
 
       # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
       # so they come from the revision this workflow file is at, not from the tree being built.
