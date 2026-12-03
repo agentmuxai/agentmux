@@ -321,6 +321,13 @@ fn block_of(ctx: &Ctx, a: &Agent) -> Option<Block> {
     a.block_id.and_then(|b| ctx.state.mstore.get::<Block>(b).ok().flatten())
 }
 
+/// The model a pane's meta says was asked for, for an agent of `provider`. The DeepSeek Harness has no model picker the pane's
+/// choice reaches: the "sonnet" its pane remembers is a placeholder, not what it runs, so it is not offered as the model asked
+/// for (the harness says its own, which is what `Agents list` then shows).
+fn asked_by_pane<'a>(provider: &str, meta_model: Option<&'a str>) -> Option<&'a str> {
+    meta_model.filter(|_| provider != "dsh")
+}
+
 /// The model and effort: the one group every row carries (short, as `model_label` and `model_source`).
 pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let def = ctx.defs.iter().find(|d| d.id == a.uid);
@@ -335,6 +342,7 @@ pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let meta = block.map(|b| &b.meta);
     let meta_runtime = meta.and_then(|m| m.get("agent:runtime"));
     let meta_model = meta_runtime.and_then(|r| r.get("model")).and_then(Value::as_str).or_else(|| meta.and_then(|m| m.get("agent:model")).and_then(Value::as_str));
+    let meta_model = asked_by_pane(a.provider, meta_model);
     let definition_model = def.and_then(|d| {
         let argv: Vec<String> = d.provider_flags.split_whitespace().map(str::to_string).collect();
         spawn_runtime_from_args(&argv).model

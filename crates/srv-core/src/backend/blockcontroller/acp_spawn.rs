@@ -508,7 +508,23 @@ impl AcpStdoutReader {
         loaded
     }
 
+    /// Record the model a harness's `session/new` or `session/resume` answer names, for the harnesses that report one.
+    /// The pane's provider is read from the store, so this runs only on the few lines that carry `configOptions`.
+    fn observe_harness_model(&self, json: &serde_json::Value) {
+        let provider = self
+            .mstore_clone
+            .as_ref()
+            .and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten())
+            .map(|b| crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&b.meta, "agentProvider", "")).to_string());
+        if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
+            crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
+        }
+    }
+
     fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
+        if json.pointer("/result/configOptions").is_some() {
+            self.observe_harness_model(json);
+        }
         let session = json
             .pointer("/result/sessionId")
             .and_then(|v| v.as_str())
@@ -739,6 +755,33 @@ impl AcpStdoutReader {
     }
 }
 
+/// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
+/// Only the DeepSeek Harness's: its choice's name is the model id, and its pane has no model of its own to show. Another
+/// harness's choice names are display strings, which would stand in for an id wherever the model is compared.
+pub(super) fn model_the_harness_reports(provider: &str, json: &serde_json::Value) -> Option<String> {
+    (provider == "dsh").then(|| model_of_config_options(json)).flatten()
+}
+
+/// The model an ACP harness runs, from the `configOptions` of its `session/new` or `session/resume` answer: the option whose
+/// category is `model`, shown as the name of the choice its `currentValue` selects (the harness's own name for it, such as
+/// `deepseek-v4-flash`), else the `currentValue` itself when it is plain text. `None` when the answer lists no model option.
+pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String> {
+    let option = json
+        .pointer("/result/configOptions")?
+        .as_array()?
+        .iter()
+        .find(|o| o.get("category").and_then(|c| c.as_str()) == Some("model") || o.get("id").and_then(|c| c.as_str()) == Some("model"))?;
+    let current = option.get("currentValue").and_then(|v| v.as_str())?;
+    // A choice is `{value, name}`, listed flat or under groups (`{group, name, options: [...]}`).
+    let choices = option.get("options")?.as_array()?;
+    let named = choices
+        .iter()
+        .flat_map(|c| c.get("options").and_then(|o| o.as_array()).map_or(vec![c], |inner| inner.iter().collect()))
+        .find(|c| c.get("value").and_then(|v| v.as_str()) == Some(current));
+    let name = named.and_then(|c| c.get("name")).and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty());
+    name.map(str::to_string).or_else(|| (!current.trim().is_empty() && !current.trim_start().starts_with('[')).then(|| current.trim().to_string()))
+}
+
 #[cfg(test)]
 mod brake_tests {
     use super::*;
@@ -776,6 +819,31 @@ mod brake_tests {
         let ended = json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "tool_call_update", "toolCallId": format!("c{n}"), "status": "failed" } } });
         r.handle_line(call.to_string());
         r.handle_line(ended.to_string());
+    }
+
+    /// What the DeepSeek Harness answers `session/new` with (0.2.2-rc.5, recorded): its model is a choice whose value is an opaque
+    /// pair and whose name is the model.
+    #[test]
+    fn the_model_a_harness_runs_is_the_name_of_the_choice_its_config_selects() {
+        let dsh = serde_json::json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"s","configOptions":[
+            {"id":"model","name":"Model","category":"model","type":"select","currentValue":"[\"deepseek-official\",\"deepseek-v4-flash\"]","options":[
+                {"group":"deepseek-official","name":"DeepSeek","options":[{"value":"[\"deepseek-official\",\"deepseek-v4-flash\"]","name":"deepseek-v4-flash"}]}]},
+            {"id":"reasoning_effort","name":"Reasoning effort","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"high","name":"High"}]}]}});
+        assert_eq!(model_of_config_options(&dsh).as_deref(), Some("deepseek-v4-flash"));
+        let flat = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m2","options":[{"value":"m1","name":"Model One"},{"value":"m2","name":"Model Two"}]}]}});
+        assert_eq!(model_of_config_options(&flat).as_deref(), Some("Model Two"));
+        let plain = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"gpt-x","options":[]}]}});
+        assert_eq!(model_of_config_options(&plain).as_deref(), Some("gpt-x"), "no named choice: the value itself, when it is text");
+        let opaque = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"[\"a\",\"b\"]","options":[]}]}});
+        assert_eq!(model_of_config_options(&opaque), None, "an opaque pair with no name is no model");
+        assert_eq!(model_of_config_options(&serde_json::json!({"result":{"sessionId":"s"}})), None, "an answer with no options");
+        let listed = serde_json::json!({"result":{"configOptions":[{"id":"model","category":"model","currentValue":"m","options":[{"value":"m","name":"Gemini 2.5 Pro"}]}]}});
+        assert_eq!(model_the_harness_reports("dsh", &listed).as_deref(), Some("Gemini 2.5 Pro"));
+        assert_eq!(model_the_harness_reports("gemini", &listed), None, "another harness's display name is not a model id");
+        assert_eq!(model_the_harness_reports("opencode", &dsh), None);
+        crate::backend::context_reading::observe_acp_model("brake-model-block", "deepseek-v4-flash");
+        assert_eq!(crate::backend::context_reading::get("brake-model-block").and_then(|r| r.model).as_deref(), Some("deepseek-v4-flash"));
+        crate::backend::context_reading::forget("brake-model-block");
     }
 
     #[tokio::test]

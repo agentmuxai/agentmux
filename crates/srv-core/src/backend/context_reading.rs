@@ -539,6 +539,11 @@ pub fn hold_hint_for_kind(block_id: &str, kind: HintFor) {
 /// The key the result of an ACP agent's compaction is held under.
 pub const COMPACTION_NOTE_KEY: &str = "compaction-result";
 
+/// The model an ACP harness says it runs (its `session/new` answer's config): kept as the pane's model, as a reply's would be.
+pub fn observe_acp_model(block_id: &str, model: &str) {
+    with(block_id, |r| r.model = Some(model.to_string()));
+}
+
 /// An ACP harness's `usage_update`: `used` tokens in the conversation of a `window`-token context. Each one is a call.
 /// The first one after a compaction's turn is the size the compaction left, and says so in a note for the agent.
 pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
