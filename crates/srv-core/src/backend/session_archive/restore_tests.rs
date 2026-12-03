@@ -20,11 +20,18 @@ struct Rig {
 
 /// A defined agent's block with a store for its own copy and a global transcript store, all in memory.
 fn rig() -> Rig {
+    rig_for(Some(DEF))
+}
+
+/// The same for a block whose `agentId` is `agent_id` (none: a block of no agent).
+fn rig_for(agent_id: Option<&str>) -> Rig {
     let dir = tempfile::tempdir().expect("tempdir");
     let mstore = Arc::new(Store::open(&dir.path().join("objects.db")).expect("mstore"));
     let block_id = uuid::Uuid::new_v4().to_string();
     let mut meta = MetaMapType::new();
-    meta.insert("agentId".to_string(), serde_json::json!(DEF));
+    if let Some(id) = agent_id {
+        meta.insert("agentId".to_string(), serde_json::json!(id));
+    }
     let mut block = Block { oid: block_id.clone(), parentoref: String::new(), version: 1, runtimeopts: None, stickers: None, meta, subblockids: None };
     mstore.insert(&mut block).expect("insert block");
     Rig { dir, mstore, block_fs: Arc::new(FileStore::open_in_memory().unwrap()), global: FileStore::open_in_memory().unwrap(), block_id }
@@ -117,6 +124,17 @@ fn a_restore_of_a_pane_with_no_output_writes_the_archive_back() {
 fn a_restore_with_neither_an_archive_nor_output_is_an_error() {
     let r = rig();
     assert!(r.restore().unwrap_err().contains("archive_path"));
+}
+
+#[test]
+fn a_block_that_keeps_its_history_in_its_own_copy_stays_archived_when_it_writes_a_line() {
+    // An archive deletes the block's own copy, which is all such a block has: the marker is what keeps Restore reachable.
+    for agent_id in [None, Some("claude")] {
+        let r = rig_for(agent_id);
+        r.archived(now_ms() - 30 * DAY_MS, b"old\n");
+        let _ = crate::backend::transcript::append::resolve_global_output_zone(&Some(r.mstore.clone()), &r.block_id);
+        assert!(r.marked(), "agentId {agent_id:?}: the marker stays, Restore stays reachable");
+    }
 }
 
 #[test]
