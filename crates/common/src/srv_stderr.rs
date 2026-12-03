@@ -194,6 +194,12 @@ pub fn parse_shared_folder_held_line(line: &str) -> Option<(String, String)> {
     Some((owner.trim().to_string(), reason.trim().to_string()))
 }
 
+/// srv's exit code when another srv already holds this data folder's `srv.lock`: one srv per set of
+/// databases (desktop app, `agentmux start`/`run`, a service). A refusal that does not clear until that
+/// server is closed, so a supervisor must not start it again by itself; the launcher shows the person a
+/// plain sentence instead of a failed start (task #49109).
+pub const DATA_DIR_HELD_EXIT: i32 = 6;
+
 /// Prefix of the line srv writes when a data-preparation step starts.
 pub const STEP_BEGIN_PREFIX: &str = "AGENTMUXSRV-STEP-BEGIN";
 /// Prefix of the line srv writes when that step ends.

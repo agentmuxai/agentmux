@@ -157,7 +157,19 @@ pub fn prepare_env() -> Result<Option<PathBuf>, String> {
     let data_dir = effective_data_dir(cli.wavedata.as_deref(), &paths.data_dir);
     std::fs::create_dir_all(&data_dir).map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
     let _ = DATA_DIR.set(data_dir.clone());
-    crate::backend::base::acquire_data_dir_lock(&data_dir)?;
+    match crate::backend::base::acquire_data_dir_lock(&data_dir) {
+        Ok(()) => {}
+        Err(e @ crate::backend::base::DataDirLockError::Held { .. }) => {
+            // Another server (a desktop app, another launch) already uses this data folder. Exit with the
+            // same code the non-headless path uses, so the launcher shows its plain dialog and the CLI
+            // maps it to a line and exit 0 (a service must not restart-loop on a refusal that clears only
+            // when the other server closes). This is the headless path's only chance to say it: the lock
+            // is taken here, before bootstrap's own take (task #49109).
+            eprintln!("agentmux-srv: {e}");
+            std::process::exit(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT);
+        }
+        Err(e) => return Err(e.to_string()),
+    }
 
     // Secrets: one store per machine, like the keychain, so under the shared
     // dir rather than any one version's data dir.
@@ -796,16 +808,18 @@ mod tests {
         std::env::remove_var("AGENTMUX_SRV_WEB_PORT");
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_data_dir_lock_is_reentrant_here_and_exclusive_otherwise() {
-        use crate::backend::base::{acquire_data_dir_lock, MuxLock, SRV_DATA_LOCK_FILE};
+        use crate::backend::base::{acquire_data_dir_lock, MuxLock, MuxLockError, SRV_DATA_LOCK_FILE};
         let dir = tempfile::tempdir().unwrap();
         acquire_data_dir_lock(dir.path()).unwrap();
         // Headless takes it early, bootstrap again later: fine in one process.
         acquire_data_dir_lock(dir.path()).unwrap();
-        // Anyone else is refused while it's held.
-        assert!(MuxLock::acquire_at(&dir.path().join(SRV_DATA_LOCK_FILE)).is_err());
+        // Anyone else is refused while it's held, on every platform (a second handle in this same
+        // process counts as anyone else). This is the guard that keeps a desktop app and a headless
+        // server from sharing one data folder; on Windows it was a no-op before task #49109.
+        let err = MuxLock::acquire_at(&dir.path().join(SRV_DATA_LOCK_FILE)).err().expect("the lock is held");
+        assert_eq!(err, MuxLockError::Held);
     }
 }
 
