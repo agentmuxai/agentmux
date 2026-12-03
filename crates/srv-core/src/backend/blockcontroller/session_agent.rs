@@ -9,7 +9,7 @@
 use super::acp::AcpController;
 use crate::backend::message_origin::RecordOrigin;
 use super::msp::MspController;
-use super::Controller;
+use super::{Controller, SendOutcome};
 
 pub trait SessionAgent {
     /// Its process is running.
@@ -17,8 +17,9 @@ pub trait SessionAgent {
     /// Start it again from the pane's meta if its process exited.
     fn ensure_started(&self, block_meta: crate::backend::obj::MetaMapType) -> Result<(), String>;
     /// Send a user message as a prompt (a turn). `record` says where it came from, for the transcript
-    /// record of it where the agent's protocol leaves none ([`AcpController::send_message_from`]).
-    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<(), String>;
+    /// record of it where the agent's protocol leaves none ([`AcpController::send_message_from`]). `Deferred`: the
+    /// agent has not seen it yet (no session yet, or a turn in flight that it must end first).
+    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String>;
 }
 
 impl SessionAgent for AcpController {
@@ -28,7 +29,7 @@ impl SessionAgent for AcpController {
     fn ensure_started(&self, block_meta: crate::backend::obj::MetaMapType) -> Result<(), String> {
         AcpController::ensure_started(self, block_meta)
     }
-    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<(), String> {
+    fn send_message(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         AcpController::send_message_from(self, message, message_id, record)
     }
 }
@@ -41,8 +42,9 @@ impl SessionAgent for MspController {
         MspController::ensure_started(self, block_meta)
     }
     // Muse Code's own frames carry the user's message (`msp-translator.ts`), so there is no record to add.
-    fn send_message(&self, message: String, message_id: Option<&str>, _record: Option<&RecordOrigin>) -> Result<(), String> {
-        MspController::send_message(self, message, message_id)
+    fn send_message(&self, message: String, message_id: Option<&str>, _record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
+        MspController::send_message(self, message, message_id)?;
+        Ok(SendOutcome::Sent)
     }
 }
 

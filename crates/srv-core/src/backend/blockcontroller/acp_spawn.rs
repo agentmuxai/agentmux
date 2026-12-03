@@ -646,7 +646,25 @@ impl AcpStdoutReader {
                     };
                     super::super::publish_controller_status(broker, &status);
                 }
+                self.flush_queued_prompt();
             }
+        }
+    }
+
+    /// The turn is over: send the messages that arrived during it (`AcpController::submit_input` queues them in
+    /// `pending_prompt`) as the next prompt. Left queued when the process is gone: the next start sends it.
+    fn flush_queued_prompt(&self) {
+        let mut inner = self.inner_clone.lock().unwrap();
+        if inner.pending_prompt.is_none() || inner.stdin_tx.is_none() {
+            return;
+        }
+        // A message that arrived after the turn ended started the next one and took the queue with it; if another
+        // prompt is in flight now, what is queued waits for that turn's end.
+        if !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
+            return;
+        }
+        if let Some(sid) = inner.session_id.clone() {
+            self.flush_pending_prompt(&mut inner, &sid);
         }
     }
 
@@ -687,15 +705,8 @@ mod brake_tests {
     use super::*;
     use serde_json::json;
 
-    fn reader() -> (AcpStdoutReader, mpsc::Receiver<String>) {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let reader = AcpStdoutReader {
+    fn reader_of(c: &AcpController) -> AcpStdoutReader {
+        AcpStdoutReader {
             block_id_stdout: "brake-block".into(),
             broker_clone: None,
             filestore_clone: None,
@@ -707,8 +718,18 @@ mod brake_tests {
             event_bus_clone: None,
             global_output_zone: None,
             watch: Default::default(),
-        };
-        (reader, rx)
+        }
+    }
+
+    fn reader() -> (AcpStdoutReader, mpsc::Receiver<String>) {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        (reader_of(&c), rx)
     }
 
     fn failing_round(r: &AcpStdoutReader, n: usize) {
@@ -775,5 +796,125 @@ mod brake_tests {
             failing_round(&r, n);
         }
         assert!(rx.try_recv().is_err(), "an earlier conversation's failures are history, not a loop");
+    }
+
+    fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("a session/prompt")).unwrap();
+        assert_eq!(sent["method"], "session/prompt");
+        (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
+    }
+
+    /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
+    /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
+    #[tokio::test]
+    async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_next_prompt() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap(), SendOutcome::Sent);
+        let (first_id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "first");
+
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap(), SendOutcome::Deferred, "the answer says it waits");
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"third".to_vec())).unwrap(), SendOutcome::Deferred);
+        assert!(rx.try_recv().is_err(), "nothing is sent while the first prompt is in flight");
+
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+        let (next_id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "second\n\nthird", "what arrived during the turn goes as one prompt");
+        assert_ne!(next_id, first_id);
+        assert!(c.health_monitor.is_active_turn(), "the queued prompt starts the next turn");
+        assert_eq!(*c.outstanding_prompt_ids.lock().unwrap(), HashSet::from([next_id]));
+        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": next_id, "result": { "stopReason": "end_turn" } }).to_string());
+        assert!(rx.try_recv().is_err(), "nothing more is waiting");
+        assert!(!c.health_monitor.is_active_turn());
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
+    }
+
+    /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
+    #[tokio::test]
+    async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "error": { "code": -32000, "message": "model error" } }).to_string());
+        assert_eq!(prompt_sent(&mut rx).1, "second");
+    }
+
+    /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
+    #[tokio::test]
+    async fn a_queued_message_stays_queued_when_the_process_is_gone_at_the_turns_end() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+        c.inner.lock().unwrap().stdin_tx = None;
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
+        assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
+        assert!(!c.health_monitor.is_active_turn());
+    }
+
+    /// A message that arrives after the turn ended, before the queue was flushed, goes first with what waited, in one
+    /// prompt; the flush then finds a turn in flight and sends nothing (a second prompt would be refused).
+    #[tokio::test]
+    async fn a_message_between_the_turns_end_and_the_flush_takes_the_queue_with_it() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"queued".to_vec())).unwrap();
+        // The reader has emptied the outstanding set and not yet flushed.
+        c.outstanding_prompt_ids.lock().unwrap().remove(&first_id);
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"late".to_vec())).unwrap(), SendOutcome::Sent);
+        assert_eq!(prompt_sent(&mut rx).1, "queued\n\nlate");
+        r.flush_queued_prompt();
+        assert!(rx.try_recv().is_err(), "nothing is sent while that prompt is in flight");
+        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    }
+
+    /// The flush leaves the queue alone while a prompt is in flight.
+    #[tokio::test]
+    async fn the_flush_waits_while_a_prompt_is_in_flight() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+            inner.pending_prompt = Some("queued".into());
+        }
+        c.outstanding_prompt_ids.lock().unwrap().insert(9);
+        reader_of(&c).flush_queued_prompt();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
     }
 }
