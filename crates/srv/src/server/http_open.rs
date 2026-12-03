@@ -16,8 +16,21 @@ pub(super) async fn handle_pane_open(
     State(state): State<AppState>,
     grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
     caller: Option<axum::Extension<super::caller::Caller>>,
-    Json(mut req): Json<crate::backend::rpc_types::CommandPaneOpenData>,
+    Json(req): Json<crate::backend::rpc_types::CommandPaneOpenData>,
 ) -> impl IntoResponse {
+    open_pane_for(state, grant, caller, req, false).await
+}
+
+/// `handle_pane_open`'s work. `built_by_srv` is true only for a request srv itself built from checked facts (the
+/// view of a paired computer's agent, whose meta no caller wrote): a container agent's snapshot step, which exists
+/// to confine what a request can read from its workspace, has nothing to confine there and would refuse the view.
+pub(crate) async fn open_pane_for(
+    state: AppState,
+    grant: Option<axum::Extension<crate::backend::container::credential::ContainerGrant>>,
+    caller: Option<axum::Extension<super::caller::Caller>>,
+    mut req: crate::backend::rpc_types::CommandPaneOpenData,
+    built_by_srv: bool,
+) -> axum::response::Response {
     let by_agent = grant.is_some() || is_agent(caller.as_ref().map(|c| &c.0));
     quiet_pane_open(&mut req, by_agent);
     // An agent's placement is checked before anything is opened. The identity that opened the pane is the
@@ -35,7 +48,7 @@ pub(super) async fn handle_pane_open(
     }
     // A container agent opens a read-only snapshot of a file in its workspace, or a Files pane confined to a folder of it, never a path a window would read freely.
     let mut snapshot = None;
-    if let Some(axum::Extension(grant)) = grant {
+    if let (Some(axum::Extension(grant)), false) = (grant, built_by_srv) {
         // Reads and copies a file: off the async workers.
         let taking = {
             let (state, block) = (state.clone(), grant.block_id.clone());
