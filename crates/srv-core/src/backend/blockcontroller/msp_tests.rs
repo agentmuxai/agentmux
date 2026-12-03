@@ -363,3 +363,84 @@ async fn a_real_muse_serve_runs_a_turn_on_its_echo_provider() {
     assert_eq!(c.inner.lock().unwrap().session.session_id().map(str::to_string), sid, "same session");
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
+
+/// `Agents fresh` against a real `muse serve` on its `echo` provider (`MUSE_BIN` set, as above): after the fresh start the
+/// next message opens a new session, not the old one.
+#[tokio::test]
+async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
+    let Ok(bin) = std::env::var("MUSE_BIN") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("cmd".into(), json!(bin));
+    meta.insert("cmd:args".into(), json!(["serve", "--provider", "echo", "--no-session-log"]));
+    meta.insert("cmd:cwd".into(), json!(dir.path().to_string_lossy()));
+    meta.insert(
+        "cmd:env".into(),
+        json!({"XDG_CONFIG_HOME": home("cfg"), "XDG_DATA_HOME": home("data"), "MUSE_NO_AUTO_UPDATE": "1", "TBH_DISABLE_TELEMETRY": "1"}),
+    );
+    let c = controller();
+    Controller::start(&c, meta.clone(), None, false).unwrap();
+    c.send_message("hello".into(), None).unwrap();
+    assert!(idle_after(&c).await, "the turn ended");
+    let old = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a session");
+    assert_eq!(c.start_fresh_session(), Ok(Some(old.clone())));
+    assert!(c.send_message("again".into(), None).is_err(), "the process is closed: the caller starts it");
+    Controller::start(&c, meta, None, false).unwrap();
+    c.send_message("again".into(), None).unwrap();
+    assert!(idle_after(&c).await, "the turn in the new session ended");
+    let new = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a new session");
+    assert_ne!(new, old, "a fresh start opened a new session");
+    Controller::stop(&c, true, STATUS_DONE).unwrap();
+}
+
+/// A session the host unloaded while idle, or one still being resumed, is the one a fresh start must end: its id comes
+/// back and is retired though no session is open.
+#[test]
+fn a_fresh_start_ends_the_session_waiting_to_be_resumed() {
+    let c = controller();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+        inner.session.on_message(&json!({"jsonrpc": "2.0", "method": "session/closed", "params": {"sessionId": "s1"}}));
+        assert_eq!(inner.session.session_id(), None, "unloaded");
+    }
+    assert_eq!(c.start_fresh_session(), Ok(Some("s1".to_string())));
+    assert_eq!(c.inner.lock().unwrap().retired_sessions, vec!["s1".to_string()]);
+}
+
+/// A launch built from a pane meta that still holds the id `Agents fresh` ended starts a new session, not that one.
+#[test]
+fn a_launch_from_a_stale_pane_meta_does_not_resume_a_session_that_was_ended() {
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    assert_eq!(resume_id(&meta, &[]), None);
+    meta.insert(core::META_SESSION_ID.into(), json!("s1"));
+    assert_eq!(resume_id(&meta, &[]), Some("s1".to_string()));
+    assert_eq!(resume_id(&meta, &["s1".to_string()]), None, "the id was retired by a fresh start");
+    assert_eq!(resume_id(&meta, &["older".to_string()]), Some("s1".to_string()));
+}
+
+/// `Agents fresh` on a Muse pane: between turns the session id is forgotten and the process closed, so the launch that
+/// follows opens a new session; it is refused while a turn runs.
+#[test]
+fn a_fresh_start_forgets_the_session_and_closes_the_process_between_turns() {
+    let c = controller();
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+        inner.stdin_tx = Some(tx.clone());
+        send(&mut inner.session, "work");
+    }
+    assert_eq!(c.start_fresh_session(), Err("a turn is running"));
+    assert!(c.is_running(), "a refused start stops nothing");
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+    }
+    assert_eq!(c.start_fresh_session(), Ok(Some("s1".to_string())));
+    let inner = c.inner.lock().unwrap();
+    assert_eq!(inner.session.session_id(), None, "the old session is forgotten");
+    assert_eq!(inner.retired_sessions, vec!["s1".to_string()], "a launch built from the old pane meta must not resume it");
+    assert!(inner.stdin_tx.is_none(), "a message now finds the agent not running and starts it");
+}
