@@ -108,7 +108,7 @@ pub(super) async fn forward(
     request: &[u8],
 ) -> Response {
     let upstream_model = bedrock::profile_model(profile, model.id);
-    let chat = match chat_adapter::request_to_chat(request, &upstream_model, model.label) {
+    let chat = match chat_adapter::request_to_chat_with(request, &upstream_model, model.label, bedrock::chat_rules(model.id)) {
         Ok(chat) => chat,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, "invalid_request_error", &e.to_string()),
     };
@@ -133,7 +133,7 @@ pub(super) async fn forward(
         let failure = failed(response).await;
         return named(&failure, model, profile, region).unwrap_or_else(|| refuse(failure.status, "api_error", &message_of(&failure.body)));
     }
-    let factor = profile.price_factor();
+    let factor = bedrock::price_factor(profile, model);
     if chat.stream {
         streamed(response, grant, model, factor)
     } else {

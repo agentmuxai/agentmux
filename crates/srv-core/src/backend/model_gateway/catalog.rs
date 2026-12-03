@@ -123,14 +123,17 @@ const OPENROUTER_MODELS: &[Model] = &[
 /// [`super::bedrock`]). The Claude models answer on Bedrock's own Messages path. AWS's model cards list a 1M-token context, tool
 /// use and image input for each, and no prices; each is counted at its family's price on the key route, which is the dearest the
 /// family has charged, so the count errs early, never late. Amazon Ergo does not speak Messages: the gateway translates for it
-/// ([`super::chat_adapter`]); its card lists a 1M-token context, text only, and the prices of its global profile. Read from the
-/// model cards on 2026-12-02.
+/// ([`super::chat_adapter`]); its card lists a 1M-token context, text only, and the prices of its global profile. DeepSeek V3.2
+/// is the same: text only, a 164K-token context, an answer of at most 8K tokens, served in its own region with no profile, at
+/// the standard on-demand price of AWS's pricing page (no cached price is listed, so a cached token counts as an input token).
+/// Read from the model cards on 2026-12-02.
 const BEDROCK_MODELS: &[Model] = &[
     Model { id: "amazon.ergo-1.0", label: "Amazon Ergo", context: 1_000_000, tools: true, thinking: true, images: false, price_in: 1.0, price_out: 3.0, price_cache_read: 0.03 },
     Model { id: "anthropic.claude-fable-5-2", label: "Claude Fable 5.2", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 10.0, price_out: 50.0, price_cache_read: 0.25 },
     Model { id: "anthropic.claude-opus-5-5", label: "Claude Opus 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 5.0, price_out: 25.0, price_cache_read: 0.5 },
     Model { id: "anthropic.claude-sonnet-5-5", label: "Claude Sonnet 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 3.0, price_out: 15.0, price_cache_read: 0.3 },
     Model { id: "anthropic.claude-haiku-5-5", label: "Claude Haiku 5.5", context: 1_000_000, tools: true, thinking: true, images: true, price_in: 1.0, price_out: 5.0, price_cache_read: 0.1 },
+    Model { id: "deepseek.v3.2", label: "DeepSeek V3.2", context: 164_000, tools: true, thinking: false, images: false, price_in: 0.62, price_out: 1.85, price_cache_read: 0.62 },
 ];
 
 /// The routes, in the order the model panel lists them: OpenRouter, then Bedrock under it.

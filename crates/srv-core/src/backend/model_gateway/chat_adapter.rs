@@ -30,6 +30,23 @@ const UNREADABLE_MESSAGE: &str = "the model returned something this gateway coul
 /// The id of a message whose upstream chunks carry none.
 const FALLBACK_MESSAGE_ID: &str = "msg_chat";
 
+/// What a model asks of the request beyond Chat Completions itself. The default is Amazon Ergo's (spec 4.3): it reasons before
+/// it answers, so a small output limit comes back empty and reasoning is never off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatRules {
+    /// The least output a request may ask for, and the most.
+    pub min_output: u64,
+    pub max_output: u64,
+    /// Whether the request carries `reasoning_effort`; a model with no reasoning is not sent one.
+    pub reasoning_effort: bool,
+}
+
+impl Default for ChatRules {
+    fn default() -> Self {
+        ChatRules { min_output: MIN_OUTPUT_TOKENS, max_output: MAX_OUTPUT_TOKENS, reasoning_effort: true }
+    }
+}
+
 /// A Chat Completions request body, and whether the caller asked for a streamed answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatRequest {
@@ -69,6 +86,11 @@ impl std::error::Error for RequestError {}
 /// Turn a Messages request body into a Chat Completions body for `upstream_model`. `model_label` is the name a person
 /// reads in the refusal when the conversation holds images.
 pub fn request_to_chat(messages_body: &[u8], upstream_model: &str, model_label: &str) -> Result<ChatRequest, RequestError> {
+    request_to_chat_with(messages_body, upstream_model, model_label, ChatRules::default())
+}
+
+/// [`request_to_chat`] for a model with rules of its own.
+pub fn request_to_chat_with(messages_body: &[u8], upstream_model: &str, model_label: &str, rules: ChatRules) -> Result<ChatRequest, RequestError> {
     let request: Value = serde_json::from_slice(messages_body).map_err(|_| RequestError::NotJson)?;
     if !request.is_object() {
         return Err(RequestError::NotJson);
@@ -85,8 +107,10 @@ pub fn request_to_chat(messages_body: &[u8], upstream_model: &str, model_label: 
     if stream {
         chat.insert("stream_options".into(), json!({"include_usage": true}));
     }
-    chat.insert("max_completion_tokens".into(), json!(output_limit(&request)));
-    chat.insert("reasoning_effort".into(), json!(reasoning_effort(&request)));
+    chat.insert("max_completion_tokens".into(), json!(output_limit(&request, rules)));
+    if rules.reasoning_effort {
+        chat.insert("reasoning_effort".into(), json!(reasoning_effort(&request)));
+    }
     let tools = chat_tools(request.get("tools"));
     if !tools.is_empty() {
         chat.insert("tools".into(), Value::Array(tools));
@@ -258,10 +282,10 @@ fn chat_tool_choice(choice: Option<&Value>) -> Option<Value> {
 }
 
 /// The caller's `max_tokens` held between the least an answer needs and the most the quota may be asked to reserve.
-fn output_limit(request: &Value) -> u64 {
+fn output_limit(request: &Value, rules: ChatRules) -> u64 {
     match request.get("max_tokens").and_then(Value::as_u64) {
-        Some(asked) => asked.clamp(MIN_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS),
-        None => MAX_OUTPUT_TOKENS,
+        Some(asked) => asked.clamp(rules.min_output, rules.max_output),
+        None => rules.max_output,
     }
 }
 
