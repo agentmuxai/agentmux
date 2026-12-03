@@ -719,31 +719,32 @@ impl FileStore {
             }
         }
 
-        // Load from DB
-        let conn = self.lock_conn();
-        let result = conn.query_row(
-            "SELECT zoneid, name, size, createdts, modts, opts, meta FROM db_wave_file WHERE zoneid = ?1 AND name = ?2",
-            params![zone_id, name],
-            |row| {
-                let opts_str: String = row.get(5)?;
-                let meta_str: String = row.get(6)?;
-                Ok(MuxFile {
-                    zoneid: row.get(0)?,
-                    name: row.get(1)?,
-                    size: row.get(2)?,
-                    createdts: row.get(3)?,
-                    modts: row.get(4)?,
-                    opts: serde_json::from_str(&opts_str).unwrap_or_default(),
-                    meta: serde_json::from_str(&meta_str).unwrap_or_default(),
-                })
-            },
-        );
-
-        match result {
-            Ok(file) => Ok(Some(file)),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
-            Err(e) => Err(StoreError::Sqlite(e)),
-        }
+        // Load from DB. A metadata read is a read: it takes a pooled read-only connection, so a long
+        // write (the history compact pass's swap) does not queue it behind the writer's mutex. It is
+        // the pane-history path's first call (`global_output_source`), so it was the most frequent
+        // waiter on that mutex (#49143).
+        let result = self.read_conn(|conn| {
+            conn.query_row(
+                "SELECT zoneid, name, size, createdts, modts, opts, meta FROM db_wave_file WHERE zoneid = ?1 AND name = ?2",
+                params![zone_id, name],
+                |row| {
+                    let opts_str: String = row.get(5)?;
+                    let meta_str: String = row.get(6)?;
+                    Ok(MuxFile {
+                        zoneid: row.get(0)?,
+                        name: row.get(1)?,
+                        size: row.get(2)?,
+                        createdts: row.get(3)?,
+                        modts: row.get(4)?,
+                        opts: serde_json::from_str(&opts_str).unwrap_or_default(),
+                        meta: serde_json::from_str(&meta_str).unwrap_or_default(),
+                    })
+                },
+            )
+            .optional()
+            .map_err(StoreError::Sqlite)
+        });
+        result
     }
 
     /// Replace an existing row's content with `data` inside `tx`. Replaced
@@ -882,10 +883,11 @@ impl FileStore {
         let num_parts = ((start_idx + data_len - 1) / PART_DATA_SIZE as i64 + 1) as i32;
         let start_part = (start_idx / PART_DATA_SIZE as i64) as i32;
 
-        // Load parts from DB, past a damaged one (parts.rs).
-        let conn = self.lock_conn();
-        let parts_map = super::parts::load_parts(&conn, zone_id, name, start_part, start_part + num_parts - 1, file.size)?;
-        drop(conn);
+        // Load parts from DB, past a damaged one (parts.rs). On a pooled reader: a whole-file read is
+        // a read.
+        let parts_map = self.read_conn(|conn| {
+            super::parts::load_parts(conn, zone_id, name, start_part, start_part + num_parts - 1, file.size)
+        })?;
 
         // Assemble data
         let mut result = Vec::with_capacity(data_len as usize);
