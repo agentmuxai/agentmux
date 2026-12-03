@@ -29,55 +29,83 @@ function decode(png) {
 const out = (path) => outputs().find((o) => o.path === path)?.bytes;
 
 describe("the icon sources", () => {
-    it("read as rectangles: a tile and the four blocks, flat colours", () => {
+    it("read as rectangles: each of the four blocks is a dark outline and its colour, flat; the tile source is a tile and four blocks", () => {
         for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg"]) {
             const rects = readRects(read(f));
-            expect(rects.length).toBeGreaterThanOrEqual(5);
+            expect(rects).toHaveLength(8);
             for (const r of rects) expect(r.fill).toHaveLength(3);
+            for (let i = 0; i < 8; i += 2) expect(rects[i].fill).toEqual([17, 16, 22]); // the outline, then the block's colour
         }
+        expect(readRects(read("assets/icon/agentmux-tile.svg"))).toHaveLength(5);
         expect(() => readRects('<svg><rect width="4" height="4" fill="url(#g)"/></svg>')).toThrow(/fill/);
     });
 
-    it("sit on the 16 px grid: every edge is a whole pixel at 16 px", () => {
+    it("sit on the 16 px grid: the outer edge of every block is a whole pixel at 16 px, and the colour is the outline's ring inside it", () => {
         for (const f of ["assets/icon/agentmux-dark.svg", "assets/icon/agentmux-light.svg"]) {
-            for (const r of readRects(read(f))) {
-                for (const v of [r.x, r.y, r.w, r.h]) expect(v % 32).toBe(0);
+            const rects = readRects(read(f));
+            for (let i = 0; i < rects.length; i += 2) {
+                const [outer, inner] = [rects[i], rects[i + 1]];
+                for (const v of [outer.x, outer.y, outer.w, outer.h]) expect(v % 32).toBe(0);
+                expect([inner.x - outer.x, inner.y - outer.y, outer.w - inner.w, outer.h - inner.h]).toEqual([12, 12, 24, 24]);
             }
         }
+        for (const r of readRects(read("assets/icon/agentmux-tile.svg"))) for (const v of [r.x, r.y, r.w, r.h]) expect(v % 32).toBe(0);
+    });
+
+    it("reach the canvas edges: the blocks span the whole 512 grid, with the gaps between them", () => {
+        const outer = readRects(read("assets/icon/agentmux-dark.svg")).filter((_, i) => i % 2 === 0);
+        expect(Math.min(...outer.map((r) => r.x))).toBe(0);
+        expect(Math.min(...outer.map((r) => r.y))).toBe(0);
+        expect(Math.max(...outer.map((r) => r.x + r.w))).toBe(512);
+        expect(Math.max(...outer.map((r) => r.y + r.h))).toBe(512);
     });
 });
 
 describe("drawing", () => {
-    it("at 16 px the dark icon has hard edges: every pixel is the tile's or a block's, none in between", () => {
+    it("at 16 px the dark icon is bare blocks to the edges, the gaps are transparent and the outline is a thin dark ring", () => {
         const img = decode(out("assets/linux/icons/hicolor/16x16/apps/agentmux.png"));
-        const colours = new Set();
-        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) colours.add(img.at(x, y).join(","));
-        expect([...colours].sort()).toEqual(["107,130,222,255", "17,16,22,255"]);
-        expect(img.at(0, 0)).toEqual([17, 16, 22, 255]); // square tile corner, not transparent
-        expect(img.at(2, 2)).toEqual([107, 130, 222, 255]); // the bar starts at 2 px
-        expect(img.at(2, 4)).toEqual([17, 16, 22, 255]); // then a 2 px gap
+        expect(img.at(0, 0)[3]).toBe(255); // the bar reaches the corner
+        expect(img.at(15, 0)[3]).toBe(255);
+        expect(img.at(3, 10)).toEqual([107, 130, 222, 255]); // inside the tall block
+        expect(img.at(7, 10)[3]).toBe(0); // the gap between the columns (2 px)
+        expect(img.at(8, 10)[3]).toBe(0);
+        expect(img.at(3, 3)[3]).toBe(0); // the gap under the bar
+        expect(img.at(12, 10)[3]).toBe(0); // the gap between the two right blocks (rows 9 to 12)
     });
 
-    it("keeps the same layout at 48 px (3 px per unit)", () => {
+    it("keeps the same layout at 48 px (3 px per 32 units)", () => {
         const img = decode(out("packaging/msix/assets/Square44x44Logo.targetsize-48_altform-unplated.png"));
-        expect(img.at(6, 6)).toEqual([107, 130, 222, 255]);
-        expect(img.at(5, 6)).toEqual([17, 16, 22, 255]);
+        expect(img.at(24, 4)).toEqual([107, 130, 222, 255]); // the bar
+        expect(img.at(0, 0)).toEqual([17, 16, 22, 255]); // the outline, a little more than a pixel
+        expect(img.at(24, 12)[3]).toBe(0); // the gap under the bar (rows 9 to 14)
+        expect(img.at(23, 30)[3]).toBe(0); // the gap between the columns
     });
 
-    it("the light icon has an edge a white taskbar shows, and a light tile", () => {
+    it("the light icon is the same shape in the deeper colour, still bare", () => {
         const img = decode(out("packaging/msix/assets/Square44x44Logo.targetsize-32_altform-lightunplated.png"));
-        expect(img.at(0, 0)).toEqual([207, 204, 226, 255]); // the edge: 1 px at 16, 2 px at 32
-        expect(img.at(1, 1)).toEqual([207, 204, 226, 255]);
-        expect(img.at(2, 2)).toEqual([243, 242, 248, 255]);
-        expect(img.at(4, 4)).toEqual([75, 95, 207, 255]);
+        expect(img.at(6, 20)).toEqual([75, 95, 207, 255]);
+        expect(img.at(15, 20)[3]).toBe(0);
+        expect(img.at(16, 2)).toEqual([75, 95, 207, 255]);
     });
 
-    it("the macOS icon is the dark tile in Apple's rounded template, with a transparent margin", () => {
+    it("the macOS icon is the bare mark to the edges of the 1024 canvas, with no template tile", () => {
         const img = decode(out("assets/macos/agentmux-1024.png"));
-        expect(img.at(0, 0)[3]).toBe(0); // outside the template
-        expect(img.at(100, 100)[3]).toBeLessThan(30); // the rounded corner is cut
-        expect(img.at(512, 140)).toEqual([17, 16, 22, 255]); // the tile
-        expect(img.at(512, 250)).toEqual([107, 130, 222, 255]); // the bar
+        expect(img.at(0, 0)[3]).toBe(255);
+        expect(img.at(512, 100)).toEqual([107, 130, 222, 255]); // the bar
+        expect(img.at(500, 400)[3]).toBe(0); // the gap between the columns
+    });
+
+    it("the tile and the Store logos keep the opaque tile, and so does the apple-touch icon (iOS puts transparent pixels on black)", () => {
+        for (const p of ["packaging/msix/assets/Square150x150Logo.png", "assets/icon/web/apple-touch-icon-180.png"]) {
+            const img = decode(out(p));
+            expect(img.at(0, 0)).toEqual([17, 16, 22, 255]);
+        }
+    });
+
+    it("the web favicon is one icon, with no colour-scheme switch", () => {
+        const svg = out("assets/icon/web/favicon.svg").toString();
+        expect(svg).not.toMatch(/<style|prefers-color-scheme/);
+        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-dark.svg")));
     });
 
     it("the menu-bar glyph is black ink on transparent, 36 x 36", () => {
@@ -105,9 +133,9 @@ describe("the mark the app draws for itself", () => {
         expect(img.at(60, 160)).toEqual([107, 130, 222, 255]); // the tall block
     });
 
-    it("the SVG is the dark icon's four blocks, and index.html's pre-splash inlines the same rectangles", () => {
+    it("the SVG is the tiled icon's four blocks, and index.html's pre-splash inlines the same rectangles", () => {
         const svg = out("frontend/app/asset/logo-mark.svg").toString();
-        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-dark.svg")).slice(1));
+        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-tile.svg")).slice(1));
         const html = read("index.html");
         const splash = html.slice(html.indexOf('<div id="startup-loading">'), html.indexOf('id="startup-loading-headline"'));
         expect(readRects(splash)).toEqual(readRects(svg));

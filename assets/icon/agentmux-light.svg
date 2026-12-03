@@ -1,10 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" shape-rendering="crispEdges">
-  <title>AgentMux icon, flat, one colour on all four blocks, light tile with a hairline edge</title>
-  <!-- Same 16 px grid as the other variants: margin 64, gap 64. The edge is 32 units = 1 px at 16 px (2 at 32, 3 at 48). -->
-  <rect width="512" height="512" fill="#cfcce2"/>
-  <rect x="32" y="32" width="448" height="448" fill="#f3f2f8"/>
-  <rect x="64" y="64" width="384" height="64" fill="#4b5fcf"/>
-  <rect x="64" y="192" width="160" height="256" fill="#4b5fcf"/>
-  <rect x="288" y="192" width="160" height="96" fill="#4b5fcf"/>
-  <rect x="288" y="352" width="160" height="96" fill="#4b5fcf"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>AgentMux icon, flat, four blocks edge to edge on a transparent background, solid dark outline, deeper blue-violet (for a light taskbar)</title>
+  <!-- No tile: four blocks that reach the canvas edges on the 16 px grid (outer edges at multiples of 32 units: columns 7 + 2 + 7 px, rows 3 + 2 + 11 px at 16 px, right column 4 + 3 + 4). Each block is a solid dark outline (12 units, inside the block) around its colour, so the edges and the gaps stay put. The gaps are transparent. -->
+  <rect x="0" y="0" width="512" height="96" fill="#111016"/>
+  <rect x="12" y="12" width="488" height="72" fill="#4b5fcf"/>
+  <rect x="0" y="160" width="224" height="352" fill="#111016"/>
+  <rect x="12" y="172" width="200" height="328" fill="#4b5fcf"/>
+  <rect x="288" y="160" width="224" height="128" fill="#111016"/>
+  <rect x="300" y="172" width="200" height="104" fill="#4b5fcf"/>
+  <rect x="288" y="384" width="224" height="128" fill="#111016"/>
+  <rect x="300" y="396" width="200" height="104" fill="#4b5fcf"/>
 </svg>

@@ -518,8 +518,8 @@ PLIST
 done
 shopt -u nullglob
 
-# Icon: build AgentMux.icns from the 1024px macOS icon: the flat AgentMux blocks on Apple's rounded
-# template (drawn by scripts/gen-app-icons.mjs from assets/icon/agentmux-dark.svg).
+# Icon: build AgentMux.icns from the 1024px macOS icon: the flat AgentMux blocks edge to edge with a thin
+# solid outline, no template tile (drawn by scripts/gen-app-icons.mjs from assets/icon/agentmux-dark.svg).
 echo "==> Generating AgentMux.icns"
 SRC_PNG="assets/macos/agentmux-1024.png"
 require "$SRC_PNG"
