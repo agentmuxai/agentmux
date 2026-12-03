@@ -279,16 +279,29 @@ if [ "$n" -le "$limit" ]; then
 fi
 case "$verb" in
     create) : > "$out" ;;
-    attach) printf '/dev/disk9\tGUID_partition_scheme\t\n/dev/disk9s1\tApple_APFS\t/Volumes/AgentMux\n' ;;
+    attach)
+        : > "$HDSTATE.attached"
+        printf '/dev/disk9\tGUID_partition_scheme\t\n/dev/disk9s1\tApple_APFS\t/Volumes/AgentMux\n' ;;
+    info)
+        # The disks that are attached now, as the real one lists them (the device, then its kind).
+        [ -e "$HDSTATE.attached" ] && printf 'framework       : 700\n/dev/disk9          \tGUID_partition_scheme\n' ;;
     convert)
+        # An image that is still attached cannot be converted.
+        if [ "${HD_CONVERT_NEEDS_DETACH:-0}" = 1 ] && [ -e "$HDSTATE.attached" ]; then
+            echo "hdiutil: convert failed - Resource temporarily unavailable" >&2
+            exit 1
+        fi
         # Like the real one, it does not overwrite.
         [ -e "$out" ] && { echo "hdiutil: convert failed - File exists" >&2; exit 1; }
         : > "$out" ;;
     detach)
-        if [ "${HD_BUSY_UNTIL_FORCED:-0}" = 1 ] && [ "${2:-}" != "-force" ]; then
-            echo "hdiutil: couldn't unmount \"disk9\" - Resource busy" >&2
-            exit 16
-        fi ;;
+        forced=0; [ "${2:-}" = "-force" ] && forced=1
+        busy() { echo "hdiutil: couldn't eject \"disk9\" - Resource busy" >&2; exit 16; }
+        # The first detach fails, and the system lets go of the volume a moment later: the device is gone, the mount point too.
+        if [ "${HD_ASYNC_EJECT:-0}" = 1 ] && [ "$n" = 1 ]; then rm -f "$HDSTATE.attached"; busy; fi
+        if [ "${HD_BUSY_UNTIL_FORCED:-0}" = 1 ] && [ "$forced" = 0 ]; then busy; fi
+        if [ "${HD_FIRST_FORCE_FAILS:-0}" = 1 ] && [ "$forced" = 1 ] && [ ! -e "$HDSTATE.forcetried" ]; then : > "$HDSTATE.forcetried"; busy; fi
+        rm -f "$HDSTATE.attached" ;;
 esac
 exit 0
 STUB
@@ -329,13 +342,29 @@ elif [ "$(count create)" = 3 ] && [ "$(count convert)" = 0 ]; then
 else
     bad "a create that always fails fails the script after three tries, and nothing is converted" "creates=$(count create) converts=$(count convert)"
 fi
-if dmg_run 0 0 1 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count 'detach /Volumes')" = 3 ] && [ "$(count 'detach -force')" = 1 ] \
+if dmg_run 0 0 1 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count 'detach /dev/disk9')" = 3 ] && [ "$(count 'detach -force')" = 1 ] \
     && [ "$(grep -n '^hdiutil detach -force' "$RECORD" | cut -d: -f1)" -lt "$(grep -n '^hdiutil convert' "$RECORD" | cut -d: -f1)" ]; then
-    ok "a volume that stays busy is detached three times, then forced, before the convert"
+    ok "a volume that stays busy is detached by its device three times, then forced, before the convert"
 else
-    bad "a volume that stays busy is detached three times, then forced, before the convert" "$(grep '^hdiutil' "$RECORD")"
+    bad "a volume that stays busy is detached by its device three times, then forced, before the convert" "$(grep '^hdiutil' "$RECORD")"
 fi
-if dmg_run 0 0 0 && [ "$(count 'detach /Volumes')" = 1 ] && [ "$(count 'detach -force')" = 0 ] && ! grep -q 'trying again' "$TMP/run.out"; then
+# The run that failed a release: the first detach said "Resource busy", the system let go of the volume a moment
+# later, so every detach by the mount point said "No such file or directory" while the image was still attached, and the
+# convert failed three times. Detached by the device, a detach that failed but took effect is the end of it.
+if HD_ASYNC_EJECT=1 HD_CONVERT_NEEDS_DETACH=1 dmg_run 0 0 0 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count 'detach /dev/disk9')" = 1 ] \
+    && [ "$(count 'detach -force')" = 0 ] && ! grep -q '/Volumes/AgentMux' <(grep '^hdiutil detach' "$RECORD"); then
+    ok "a detach that fails but takes effect is not repeated, and is never aimed at the mount point"
+else
+    bad "a detach that fails but takes effect is not repeated, and is never aimed at the mount point" "$(grep '^hdiutil' "$RECORD") $(tail -3 "$TMP/run.out")"
+fi
+# An image no detach could get off is forced off before the convert, and the convert is made on its first try.
+if HD_CONVERT_NEEDS_DETACH=1 HD_FIRST_FORCE_FAILS=1 dmg_run 0 0 1 && [ -e "$TMP/out/Retry.dmg" ] && [ "$(count 'detach -force')" = 2 ] \
+    && [ "$(count convert)" = 1 ] && grep -q 'still attached; forcing it off' "$TMP/run.out"; then
+    ok "an image still attached at the convert is forced off first, and converts"
+else
+    bad "an image still attached at the convert is forced off first, and converts" "$(grep '^hdiutil' "$RECORD") $(tail -4 "$TMP/run.out")"
+fi
+if dmg_run 0 0 0 && [ "$(count 'detach /dev/disk9')" = 1 ] && [ "$(count 'detach -force')" = 0 ] && ! grep -q 'trying again' "$TMP/run.out"; then
     ok "a detach that works the first time is not repeated or forced"
 else
     bad "a detach that works the first time is not repeated or forced" "$(grep '^hdiutil' "$RECORD")"

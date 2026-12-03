@@ -26,26 +26,42 @@ retry() {
             return 1
         fi
         echo "  ⚠ $what failed (try $n of 3); trying again in ${DMG_RETRY_SLEEP}s" >&2
-        sleep "$DMG_RETRY_SLEEP"
+        sleep $((DMG_RETRY_SLEEP * n))
         n=$((n + 1))
     done
 }
-# The read-write image is detached before it is converted. A detach that fails (the volume is still busy after the
-# Finder layout) is tried again, and the last try is forced. What cannot be detached is the convert's to report: it
-# fails, after its own tries, on an image that is still attached.
+# The read-write image is detached by its DEVICE (/dev/diskN, from the attach), not by the volume's mount point: the
+# first detach of a busy volume can fail ("couldn't eject ... Resource busy") and still let the system unmount it a
+# moment later, and then the mount point is gone ("No such file or directory") while the image is still attached; a
+# convert then fails with "Resource temporarily unavailable" however often it is tried. The device stays valid until the
+# image is really detached. A detach that fails is tried again (it counts as done once the device is no longer
+# attached), and the last try is forced.
+rw_attached() {
+    case "${RWDEV:-}" in
+        "") return 1 ;;
+        /dev/*) hdiutil info 2>/dev/null | grep -q "^${RWDEV}[[:space:]]" ;;
+        *) return 0 ;; # no device was read from the attach: the mount point stands for it, and it counts as attached
+    esac
+}
 detach_rw() {
     local n
     for n in 1 2 3; do
-        hdiutil detach "$RWMNT" >/dev/null && return 0
-        echo "  ⚠ detach of $RWMNT failed (try $n of 3); trying again in ${DMG_RETRY_SLEEP}s" >&2
+        hdiutil detach "$RWDEV" >/dev/null && return 0
+        rw_attached || return 0
+        echo "  ⚠ detach of $RWDEV failed (try $n of 3); trying again in ${DMG_RETRY_SLEEP}s" >&2
         sleep "$DMG_RETRY_SLEEP"
     done
-    echo "  ⚠ detach of $RWMNT still failing; forcing it" >&2
-    hdiutil detach -force "$RWMNT" >/dev/null
+    echo "  ⚠ detach of $RWDEV still failing; forcing it" >&2
+    hdiutil detach -force "$RWDEV" >/dev/null || ! rw_attached
 }
-# `convert -o` does not overwrite: a file a failed try left is taken away first.
+# `convert -o` does not overwrite: a file a failed try left is taken away first. An image that is still attached is
+# forced off before each try: converting an attached image is what fails with "Resource temporarily unavailable".
 convert_to_dmg() {
     rm -f "$DMG"
+    if rw_attached; then
+        echo "  ⚠ $RWDEV is still attached; forcing it off before the convert" >&2
+        hdiutil detach -force "$RWDEV" >/dev/null 2>&1 || true
+    fi
     hdiutil convert "$RW" -format ULFO -o "$DMG"
 }
 
@@ -73,7 +89,11 @@ RW="$(mktemp -u).dmg"
 # unaffected on macOS 26, so switching here fixes the bug. APFS DMGs have been
 # mountable since macOS 10.14 and we target 11+, so this is safe.
 retry "hdiutil create" hdiutil create -volname "$DMG_VOL" -srcfolder "$STAGE" -ov -format UDRW -fs APFS "$RW" >/dev/null
-RWMNT="$(hdiutil attach "$RW" -nobrowse -noautoopen 2>/dev/null | sed -n 's/.*\(\/Volumes\/.*\)/\1/p' | tail -1)"
+ATTACHED="$(hdiutil attach "$RW" -nobrowse -noautoopen 2>/dev/null)"
+RWMNT="$(printf '%s\n' "$ATTACHED" | sed -n 's/.*\(\/Volumes\/.*\)/\1/p' | tail -1)"
+# The first line of the attach is the image's own device, whatever volumes it holds.
+RWDEV="$(printf '%s\n' "$ATTACHED" | awk 'NR == 1 && $1 ~ /^\/dev\/disk[0-9]+$/ { print $1 }')"
+RWDEV="${RWDEV:-$RWMNT}"
 if [ -n "$RWMNT" ]; then
     osascript >/dev/null 2>&1 <<OSA || echo "  ⚠ Finder layout skipped (automation unavailable) — DMG uses default view"
 tell application "Finder"
