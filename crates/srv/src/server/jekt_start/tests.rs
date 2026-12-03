@@ -199,6 +199,9 @@ async fn a_held_message_from_a_sender_out_of_starts_is_told_when_the_agent_will_
     let kept = state.mstore.jekt_held_for_target("ag-later", 10).unwrap();
     assert_eq!(kept.len(), 1, "the message waits for the start");
     assert!(StartSlot::claim("ag-later").is_none(), "the pending start holds the agent's slot, so a burst of messages makes one start");
+    // Another message while that start waits is told the same, not that the agent is "starting now".
+    let next = hold_as(&state, "ag-later", crate::server::ReactiveAuthVia::FullAuthKey, "busy-sender", "and this", "req-later-2").await.expect("held");
+    assert!(next.get("starting").is_none() && next["starts_in_s"].as_u64().is_some(), "{next}");
 }
 
 /// The same words from the same sender to a stopped agent are held once: a resend does not run the work twice.

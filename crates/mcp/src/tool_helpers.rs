@@ -492,7 +492,10 @@ fn held_text(to: &str, result: &Value, id: &str) -> Result<String> {
     }
     if let Some(secs) = result.get("starts_in_s").and_then(|v| v.as_u64()) {
         return Ok(format!(
-            "HELD for {to} (not_running, starting in {secs}s) — not delivered yet. {to} was stopped;              your starts for this minute are used up, so AgentMux starts it in about {secs} seconds by itself              and delivers this message as soon as it is up (kept for up to 24 hours if the start fails).              Do not resend it.{id}"
+            "HELD for {to} (not_running, starting in {secs}s) — not delivered yet. {to} was stopped; \
+             your starts for this minute are used up, so AgentMux starts it in about {secs} seconds by itself \
+             and delivers this message as soon as it is up (kept for up to 24 hours if the start fails). \
+             Do not resend it.{id}"
         ));
     }
     if result.get("starting").and_then(|v| v.as_bool()) == Some(true) {

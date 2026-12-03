@@ -15,7 +15,7 @@
 //! Admission, the spawn gate and the lease apply as for `agent.open`; a start that fails leaves the
 //! message held (or the fire missed) exactly as before.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -48,10 +48,11 @@ fn starts_the_agent(allowed: bool) -> bool {
     decide(&stopped, Intent::Start { allowed }, || false) == Decision::Start
 }
 
-/// Agents with a start in flight, so a burst of messages makes one start.
-fn starting() -> &'static Mutex<HashSet<String>> {
-    static SET: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    SET.get_or_init(Default::default)
+/// Agents with a start in flight, so a burst of messages makes one start. The value is 0 for a start under way,
+/// or the time (ms) at which a start that is waiting for its sender's budget goes ahead.
+fn starting() -> &'static Mutex<HashMap<String, u64>> {
+    static MAP: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
 }
 
 /// Holds an agent's slot in [`starting`] until dropped.
@@ -60,7 +61,25 @@ struct StartSlot(String);
 impl StartSlot {
     /// `None` when a start of `uid` is already in flight.
     fn claim(uid: &str) -> Option<Self> {
-        starting().lock().unwrap().insert(uid.to_string()).then(|| Self(uid.to_string()))
+        match starting().lock().unwrap().entry(uid.to_string()) {
+            std::collections::hash_map::Entry::Occupied(_) => None,
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(0);
+                Some(Self(uid.to_string()))
+            }
+        }
+    }
+
+    /// This start waits until `at_ms` for its sender's budget.
+    fn wait_until(&self, at_ms: u64) {
+        starting().lock().unwrap().insert(self.0.clone(), at_ms);
+    }
+
+    /// Whole seconds until a start of `uid` that is waiting for its sender's budget goes ahead; `None` when none
+    /// is waiting (a start is under way, or none exists).
+    fn waits_secs(uid: &str) -> Option<u64> {
+        let at = *starting().lock().unwrap().get(uid).filter(|&&at| at != 0)?;
+        Some(at.saturating_sub(agentmux_common::time::now_ms_u64()).div_ceil(1000).max(1))
     }
 }
 
@@ -173,7 +192,9 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
     }
     // A start of this agent already in flight (or it just registered): the message follows it, and a burst of
     // messages makes one start.
-    let Some(slot) = StartSlot::claim(target_uid) else { return HeldStart::Starting };
+    let Some(slot) = StartSlot::claim(target_uid) else {
+        return StartSlot::waits_secs(target_uid).map_or(HeldStart::Starting, HeldStart::Later);
+    };
     if state.reactive_handler.has_uid_registration(target_uid) {
         return HeldStart::Starting;
     }
@@ -183,12 +204,18 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
     // start used to be found only in the background, after the sender had been told it was starting.
     let wait = match super::start_rate::allow_timed(&state, &sender) {
         Ok(()) => None,
-        Err(refused) => Some(refused.retry_in_secs),
+        Err(refused) => Some(refused.retry_in_secs.saturating_add(1)),
     };
+    if let Some(secs) = wait {
+        slot.wait_until(agentmux_common::time::now_ms_u64().saturating_add(secs * 1000));
+    }
     tokio::spawn(async move {
         let _slot = slot;
         if let Some(secs) = wait {
-            tokio::time::sleep(Duration::from_secs(secs.saturating_add(1))).await;
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            if state.reactive_handler.has_uid_registration(&uid) {
+                return; // started meanwhile, by a person or another message: nothing to spend a start on
+            }
             if let Err(e) = super::start_rate::allow(&state, &sender) {
                 tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it after waiting, the message stays held: {e}");
                 return;
@@ -199,7 +226,7 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
             Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it, the message stays held: {e}"),
         }
     });
-    wait.map_or(HeldStart::Starting, |secs| HeldStart::Later(secs.saturating_add(1)))
+    wait.map_or(HeldStart::Starting, HeldStart::Later)
 }
 
 /// Deliver a Job or cron fire. With the setting on, a target that is an agent of this instance and runs
