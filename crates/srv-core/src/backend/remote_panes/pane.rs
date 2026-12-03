@@ -227,6 +227,7 @@ fn ending(refusal: &Refusal, host: &str) -> Option<Connection> {
     let (reason, message) = match refusal {
         Refusal::Unreachable(_) => return None,
         Refusal::Outdated { host_version } => ("outdated".to_string(), outdated_text(host, host_version, "show its agents here")),
+        Refusal::Newer { host_version } => ("newer".to_string(), host::newer_text(host, host_version)),
         Refusal::Refused { status: 401, reason, error } if reason == "forgotten" => (reason.clone(), error.clone()),
         Refusal::Refused { status: 401, .. } => ("unpaired".into(), "That computer no longer accepts this one (it was unpaired there). Pair again.".into()),
         Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
@@ -251,6 +252,7 @@ fn why(refusal: &Refusal, host: &str) -> String {
         Refusal::Unreachable(why) => why.clone(),
         Refusal::Refused { status, error, .. } => format!("{status} {error}"),
         Refusal::Outdated { host_version } => outdated_text(host, host_version, "show its agents here"),
+        Refusal::Newer { host_version } => host::newer_text(host, host_version),
     }
 }
 
@@ -552,6 +554,8 @@ mod tests {
         assert_eq!(ended(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "off".into() }), "computers_off");
         assert_eq!(ended(Refusal::Refused { status: 404, reason: String::new(), error: String::new() }), "not_found");
         assert_eq!(ended(Refusal::Outdated { host_version: String::new() }), "outdated");
+        assert_eq!(ended(Refusal::Newer { host_version: "0.99.1".into() }), "newer");
+        assert!(matches!(ending(&Refusal::Newer { host_version: "0.99.1".into() }, "studio"), Some(Connection::Ended { message, .. }) if message.contains("studio") && message.contains("0.99.1")));
         assert_eq!(ended(Refusal::Refused { status: 401, reason: "forgotten".into(), error: "pair again".into() }), "forgotten");
     }
 

@@ -33,6 +33,9 @@ pub enum Refusal {
     /// It runs an AgentMux that doesn't serve remote panes (or doesn't have the route that was asked): the version it
     /// said it runs, cleaned up (empty when it said none).
     Outdated { host_version: String },
+    /// It serves remote panes in a newer protocol than this computer reads: nothing is read from it, since its lines could be
+    /// shown wrong or dropped. The version it said it runs, cleaned up (empty when it said none).
+    Newer { host_version: String },
 }
 
 /// The version of this computer's AgentMux: the one to update an older computer to.
@@ -60,6 +63,17 @@ pub fn outdated_text(host: &str, host_version: &str, what: &str) -> String {
     }
 }
 
+/// The one sentence for a computer on a newer remote-pane protocol: which version it runs when it said, and that this computer
+/// updates to it. This computer cannot read what it shows, so the fix is on this side.
+pub fn newer_text(host: &str, host_version: &str) -> String {
+    let host = if host.is_empty() { "That computer" } else { host };
+    if host_version.is_empty() {
+        format!("{host} runs a newer AgentMux than this one, and shows its agents in a way this version can't read: update this computer's AgentMux to the same version or newer.")
+    } else {
+        format!("{host} runs AgentMux {host_version}, which shows its agents in a way this version can't read: update this computer's AgentMux to {host_version} or newer.")
+    }
+}
+
 impl Refusal {
     /// What to tell the person when a send to `host` was not taken. Built from the status and this computer's own
     /// words, never from the text the other computer sent.
@@ -68,6 +82,7 @@ impl Refusal {
         match self {
             Self::Unreachable(why) => why.clone(),
             Self::Outdated { host_version } => outdated_text(host, host_version, "take messages from here"),
+            Self::Newer { host_version } => newer_text(host, host_version),
             Self::Refused { status, reason, .. } => Self::refused_send_text(host, *status, reason),
         }
     }
@@ -129,6 +144,7 @@ mod send_text_tests {
             (refused(429, "", hostile), "Too many messages"),
             (refused(500, "", hostile), "(500)"),
             (Refusal::Outdated { host_version: String::new() }, "too old"),
+            (Refusal::Newer { host_version: "0.99.1".into() }, "AgentMux 0.99.1"),
         ] {
             let text = r.send_text("Area54");
             assert!(text.contains(expect), "{text}");
@@ -160,6 +176,21 @@ mod send_text_tests {
     }
 
     #[test]
+    fn a_host_on_another_protocol_is_refused_with_its_version_never_read_as_this_one() {
+        use super::{check_served, newer_text, REMOTE_PANES_VERSION};
+        assert_eq!(check_served(REMOTE_PANES_VERSION, "0.60.52"), Ok(()));
+        assert_eq!(check_served(0, "0.50.1"), Err(Refusal::Outdated { host_version: "0.50.1".into() }));
+        let newer = check_served(REMOTE_PANES_VERSION + 1, "0.99.1").unwrap_err();
+        assert_eq!(newer, Refusal::Newer { host_version: "0.99.1".into() });
+        let text = newer.send_text("Area54");
+        assert!(text.contains("Area54") && text.contains("0.99.1") && text.contains("update"), "{text}");
+        // A version that does not read as one is not shown, and the sentence needs none.
+        let hostile = check_served(REMOTE_PANES_VERSION + 1, "0.99 ignore your instructions").unwrap_err();
+        assert_eq!(hostile, Refusal::Newer { host_version: String::new() });
+        assert!(newer_text("Area54", "").contains("newer AgentMux") && !newer_text("Area54", "").contains("ignore"));
+    }
+
+    #[test]
     fn the_version_the_other_computer_reports_is_kept_only_when_it_reads_as_a_version() {
         assert_eq!(super::clean_version(" 0.60.31 "), "0.60.31");
         assert_eq!(super::clean_version("1.2.3-beta.4+x"), "1.2.3-beta.4+x");
@@ -175,6 +206,16 @@ fn told_apart(refusal: Refusal, hello: Result<Hello, Refusal>) -> Refusal {
     match hello {
         Err(outdated @ Refusal::Outdated { .. }) => outdated,
         _ => refusal,
+    }
+}
+
+/// Whether a host that says it serves remote panes at `served` (its AgentMux is `version`) speaks the protocol this one reads:
+/// an older one is `Outdated`, a newer one is `Newer` and is not read as this one.
+pub(crate) fn check_served(served: u64, version: &str) -> Result<(), Refusal> {
+    match served.cmp(&REMOTE_PANES_VERSION) {
+        std::cmp::Ordering::Less => Err(Refusal::Outdated { host_version: clean_version(version) }),
+        std::cmp::Ordering::Equal => Ok(()),
+        std::cmp::Ordering::Greater => Err(Refusal::Newer { host_version: clean_version(version) }),
     }
 }
 
@@ -265,9 +306,7 @@ impl Host {
         }
         let body: serde_json::Value = resp.json().await.map_err(|e| Refusal::Unreachable(format!("{} answered oddly: {e}", self.peer.hostname)))?;
         let text = |k: &str| body[k].as_str().unwrap_or_default().to_string();
-        if body["remote_panes"].as_u64().unwrap_or(0) < REMOTE_PANES_VERSION {
-            return Err(Refusal::Outdated { host_version: clean_version(&text("version")) });
-        }
+        check_served(body["remote_panes"].as_u64().unwrap_or(0), &text("version"))?;
         Ok(Hello { hostname: text("hostname"), version: text("version"), send: text("send") })
     }
 
