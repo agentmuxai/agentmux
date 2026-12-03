@@ -1,0 +1,112 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use serde_json::json;
+
+/// A Thursday, 2026-12-03.
+const THURSDAY: i64 = 20_790 * DAY_MS;
+const HOUR: i64 = 3_600_000;
+
+fn call_row(at_ms: i64, model: &str, input: u64, output: u64, cache_read: u64) -> String {
+    json!({
+        "type": "assistant/message",
+        "seq": 1,
+        "time": at_ms,
+        "data": {
+            "turn": 1,
+            "step": 1,
+            "message": { "role": "assistant", "content": [{ "type": "text", "text": "x" }], "source": { "kind": "model", "provider": "deepseek-official", "model": model } },
+            "usage": { "inputTokens": input, "outputTokens": output, "cacheReadTokens": cache_read, "cacheWriteTokens": 0, "totalTokens": input + output + cache_read }
+        }
+    })
+    .to_string()
+}
+
+fn session_row(cwd: &str) -> String {
+    json!({ "type": "session", "version": 4, "id": "s", "createdAt": 1, "cwd": cwd, "isSeeded": false, "delegationDepth": 0 }).to_string()
+}
+
+fn write_log(home: &Path, folder: &str, id: &str, rows: &[String]) {
+    let dir = home.join("sessions").join(folder).join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let packed = zstd::encode_all(rows.join("\n").as_bytes(), 3).unwrap();
+    std::fs::write(dir.join("session.v4.jsonl.zstd"), packed).unwrap();
+}
+
+#[test]
+fn a_call_is_priced_by_its_tokens_at_the_published_rates_for_its_hour() {
+    let call = |at_ms| Call { at_ms, model: "deepseek-v4-flash".into(), tokens: TokenCounts { input: 1_000_000, output: 1_000_000, cache_read: 1_000_000, ..Default::default() } };
+    // Off-peak is half of peak: 0.15 miss + 0.60 output + 0.003 hit.
+    assert!((call(THURSDAY + 12 * HOUR).cost_usd() - 0.753).abs() < 1e-9);
+    assert!((call(THURSDAY + 7 * HOUR).cost_usd() - 1.506).abs() < 1e-9, "peak is twice that");
+}
+
+#[test]
+fn peak_hours_are_the_weekday_windows_in_utc() {
+    for (hour, peak) in [(0, false), (1, true), (3, true), (4, false), (5, false), (6, true), (9, true), (10, false), (23, false)] {
+        assert_eq!(is_peak(THURSDAY + hour * HOUR + 1_000), peak, "hour {hour} on a Thursday");
+    }
+    assert!(!is_peak(THURSDAY + 2 * DAY_MS + 7 * HOUR), "a Saturday morning is off-peak");
+}
+
+#[test]
+fn the_pro_model_costs_more_and_an_unknown_one_is_priced_as_the_dearer() {
+    let tokens = TokenCounts { input: 1_000_000, ..Default::default() };
+    let cost = |model: &str| Call { at_ms: THURSDAY + 12 * HOUR, model: model.into(), tokens: tokens.clone() }.cost_usd();
+    assert!((cost("deepseek-v4-pro") - 0.66).abs() < 1e-9);
+    assert!((cost("deepseek-flash") - 0.15).abs() < 1e-9);
+    assert_eq!(cost("something-new"), cost("deepseek-v4-pro"));
+}
+
+#[test]
+fn a_log_gives_its_folder_and_one_call_per_model_answer() {
+    let log = parse_log(&[session_row("C:\\w\\agent"), call_row(THURSDAY + 12 * HOUR, "deepseek-v4-flash", 100, 20, 900), "not json".to_string(), json!({ "type": "tool/call", "time": 1 }).to_string()].join("\n"));
+    assert_eq!(log.cwd.as_deref(), Some("C:\\w\\agent"));
+    assert_eq!(log.calls.len(), 1);
+    assert_eq!(log.calls[0].tokens, TokenCounts { input: 100, output: 20, cache_creation: 0, cache_read: 900 });
+    assert_eq!(log.calls[0].model, "deepseek-v4-flash");
+}
+
+#[test]
+fn only_the_calls_of_the_utc_day_count() {
+    let log = parse_log(&[call_row(THURSDAY - HOUR, "deepseek-v4-flash", 1_000_000, 0, 0), call_row(THURSDAY + HOUR, "deepseek-v4-flash", 1_000_000, 0, 0)].join("\n"));
+    let day = day_of(&log, THURSDAY + 12 * HOUR);
+    assert_eq!(day.requests, 1);
+    assert_eq!(day.tokens.input, 1_000_000);
+}
+
+#[test]
+fn an_agent_sums_the_logs_of_its_own_folder_and_none_of_another() {
+    let home = tempfile::tempdir().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let call = |n| call_row(now, "deepseek-v4-flash", n, 10, 0);
+    write_log(home.path(), "--a--", "one", &[session_row("C:\\w\\mine"), call(100)]);
+    write_log(home.path(), "--a--", "two", &[session_row("c:/w/mine/"), call(200)]);
+    write_log(home.path(), "--b--", "three", &[session_row("C:\\w\\other"), call(5_000)]);
+    let mine = today(home.path(), "C:/w/mine", now);
+    assert_eq!((mine.requests, mine.tokens.input, mine.tokens.output), (2, 300, 20), "both of its sessions, written either way");
+    assert!(mine.cost_usd > 0.0);
+    assert_eq!(today(home.path(), "C:/w/nobody", now).requests, 0);
+}
+
+#[test]
+fn reading_a_log_again_counts_nothing_twice() {
+    let home = tempfile::tempdir().unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 100, 10, 0)]);
+    let first = today(home.path(), "/w/mine", now);
+    assert_eq!(today(home.path(), "/w/mine", now), first);
+    assert_eq!(first.requests, 1);
+}
+
+#[test]
+fn a_folder_with_no_sessions_or_an_unreadable_log_is_a_day_of_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(today(home.path(), "/w/mine", 1_000).requests, 0, "no sessions folder at all");
+    let dir = home.path().join("sessions").join("--a--").join("bad");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("session.v4.jsonl.zstd"), b"not zstd").unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    assert_eq!(today(home.path(), "/w/mine", now).requests, 0);
+}
