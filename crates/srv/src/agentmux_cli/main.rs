@@ -18,6 +18,7 @@ mod browsers;
 mod doctor;
 mod logs;
 mod uninstall;
+mod upgrade_apply;
 mod keyring_probe;
 mod process;
 mod reach;
@@ -198,6 +199,12 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Switch this install to another version and watch it come up (what the server starts when it upgrades itself).
+    #[command(hide = true)]
+    UpgradeApply {
+        /// The plan the server wrote: `<install folder>/upgrade/plan.json`.
+        plan: PathBuf,
+    },
     /// The version.
     Version {
         #[arg(long)]
@@ -257,6 +264,7 @@ fn dispatch(cli: Cli) -> i32 {
                 2
             }
         },
+        Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
         Cmd::Update => {
             tell!("{}", uninstall::update_text(&paths.channel, DEFAULT_CHANNEL));
             0

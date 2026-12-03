@@ -603,6 +603,16 @@ pub fn remove(user_home: &Path, channel: &str) -> Result<Option<PathBuf>, String
     Ok(Some(path))
 }
 
+/// End the logon task of this channel and what it started (Task Scheduler ends the task's processes with it), whether
+/// or not the server it was starting has written its record yet. Windows only; elsewhere it does nothing.
+pub fn end_task(channel: &str) -> Result<(), String> {
+    if manager() == Some(Manager::Task) {
+        run_quiet("schtasks", &["/End", "/TN", &task_name(channel)])
+    } else {
+        Ok(())
+    }
+}
+
 /// `start`, `stop` or `restart` through the service manager. On macOS a stop unloads the agent (a
 /// SIGTERM would be answered by `KeepAlive` starting it again if the server exits non-zero), and a
 /// start loads it again; the file stays, so the next login loads it.
