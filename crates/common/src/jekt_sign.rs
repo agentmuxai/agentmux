@@ -112,6 +112,12 @@ pub fn verify_jekt(
 // same replay/reattribution-resistance properties (msgid+source+target+ts
 // bound into what's signed), just a different signature algorithm over it.
 
+/// The `key_id` of the development signing key [`reagent_public_key`] holds in development and
+/// test builds only. A release build holds no key under this id: [`verify_reagent_jekt`] refuses a
+/// signature under it, and says why in the log, so a dropped WAN jekt reads as a deliberate
+/// refusal rather than as an unknown key.
+const DEV_SIGNING_KEY_ID: &str = "reagent-v1-dev";
+
 /// Pinned Ed25519 public keys for AgentMux's own WAN-tier service senders.
 /// Keyed by `key_id` (carried alongside the signature in the wire format)
 /// so a future key rotation can add a new entry without invalidating
@@ -125,8 +131,10 @@ pub fn verify_jekt(
 /// purposes and was treated as already-exposed from the moment it was
 /// generated) — kept registered here, but the signing service no longer
 /// signs under it, so no genuine production traffic uses it. Left in place only
-/// so any message that happened to be signed under it before the rotation
-/// still verifies, matching this map's whole "add, don't replace" design.
+/// so a message that happened to be signed under it before the rotation still
+/// verifies in a development or test build, matching this map's whole "add,
+/// don't replace" design. A release build does not compile the key in at all
+/// (the arm below), so it refuses such a signature (task #49102).
 ///
 /// `reagent-v1` (2026-08-14) is the real production key: generated so that
 /// the private key was never printed, logged, or otherwise appeared in any
@@ -135,7 +143,10 @@ pub fn verify_jekt(
 /// `reagent-v1-dev` was kept around specifically to document.
 fn reagent_public_key(key_id: &str) -> Option<[u8; 32]> {
     match key_id {
-        "reagent-v1-dev" => Some([
+        // Development and test builds only: traffic signed before the rotation to the production
+        // key still verifies locally, and no released build accepts a signature under it (task #49102).
+        #[cfg(debug_assertions)]
+        DEV_SIGNING_KEY_ID => Some([
             104, 98, 241, 120, 99, 50, 230, 185, 228, 117, 241, 110, 130, 85, 252, 75, 141, 152,
             224, 92, 125, 154, 123, 40, 96, 149, 214, 172, 94, 120, 116, 200,
         ]),
@@ -148,13 +159,14 @@ fn reagent_public_key(key_id: &str) -> Option<[u8; 32]> {
 }
 
 /// The one `key_id` whose matching private key is believed secret today.
-/// `reagent-v1-dev` stays registered in `reagent_public_key` (so
-/// `verify_reagent_jekt` still checks its signatures), but its private half
-/// is documented above as exposed since it was generated, so a signature
-/// under it proves nothing about the sender. Receivers record a reagent
-/// signature as verified only through [`verify_trusted_reagent_jekt`],
-/// which requires this key; any other key yields `reagent_verified =
-/// Some(false)` — an active verification failure, forced sensitive.
+/// `reagent-v1-dev` is registered in `reagent_public_key` for development
+/// and test builds only (so `verify_reagent_jekt` checks its signatures
+/// there), but its private half is documented above as exposed since it was
+/// generated, so a signature under it proves nothing about the sender.
+/// Receivers record a reagent signature as verified only through
+/// [`verify_trusted_reagent_jekt`], which requires this key; any other key
+/// yields `reagent_verified = Some(false)` — an active verification failure,
+/// forced sensitive.
 pub fn is_reagent_trusted_signing_key(key_id: &str) -> bool {
     key_id == "reagent-v1"
 }
@@ -167,8 +179,10 @@ pub fn is_reagent_trusted_signing_key(key_id: &str) -> bool {
 /// `SIG=verified` in the marker (see `wrap_jekt_message`'s doc comment).
 ///
 /// This function alone does NOT make a verified sender: a message signed
-/// under `reagent-v1-dev` verifies here exactly like one under the
-/// production key. Receivers must use [`verify_trusted_reagent_jekt`].
+/// under the production key verifies here, and receivers must still use
+/// [`verify_trusted_reagent_jekt`]. A development build also verifies a
+/// message signed under the development key; a release build does not hold
+/// that key, refuses its signature and logs why (task #49102).
 pub fn verify_reagent_jekt(
     key_id: &str,
     msgid: &str,
@@ -178,7 +192,18 @@ pub fn verify_reagent_jekt(
     message: &str,
     sig_b64: &str,
 ) -> bool {
-    let Some(pubkey_bytes) = reagent_public_key(key_id) else { return false };
+    let Some(pubkey_bytes) = reagent_public_key(key_id) else {
+        // A release build does not hold the development key: refusing it is deliberate, and the
+        // reason goes to the log so a jekt dropped here is not mistaken for an unknown key.
+        #[cfg(not(debug_assertions))]
+        if key_id == DEV_SIGNING_KEY_ID {
+            tracing::warn!(
+                key_id,
+                "refusing a WAN jekt signed with the development signing key: a release build does not accept it"
+            );
+        }
+        return false;
+    };
     let Ok(verifying_key) = VerifyingKey::from_bytes(&pubkey_bytes) else { return false };
     let Ok(sig_bytes) = BASE64.decode(sig_b64) else { return false };
     let Ok(sig_arr) = <[u8; 64]>::try_from(sig_bytes.as_slice()) else { return false };
@@ -976,8 +1001,13 @@ mod tests {
     const FIXTURE_SIG_B64: &str =
         "QehidZjJa2jYLPIPYSsVxUlm86W5Fdbr9PV3P4HJyZwJ68/HZR9EaAL0MpcVtTuZJW2+MMGebc0RH9HITNJGCw==";
 
+    /// The development build's half of the pair (task #49102): local development and test builds still
+    /// verify traffic signed with the development key, so nothing local breaks. The release build's
+    /// counterpart, `a_development_key_signature_is_refused_by_a_release_build`, is compiled in
+    /// there instead.
+    #[cfg(debug_assertions)]
     #[test]
-    fn a_correctly_signed_reagent_message_verifies() {
+    fn a_development_key_signature_verifies_in_a_development_build() {
         assert!(verify_reagent_jekt(
             "reagent-v1-dev",
             "msg-1",
@@ -987,6 +1017,28 @@ mod tests {
             "hello",
             FIXTURE_SIG_B64,
         ));
+    }
+
+    /// The release-build half of the pair above (task #49102): a development signature is refused, and
+    /// the release build's reason is in the log line the compiled refusal carries (asserted by
+    /// `the_development_signing_key_is_compiled_only_into_development_builds`).
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_development_key_signature_is_refused_by_a_release_build() {
+        assert!(
+            !verify_reagent_jekt("reagent-v1-dev", "msg-1", "github-consumer", "agentx", 1_000, "hello", FIXTURE_SIG_B64),
+            "a release build must not verify a development key's signature"
+        );
+        assert!(!verify_trusted_reagent_jekt(
+            "reagent-v1-dev",
+            "msg-1",
+            "github-consumer",
+            "agentx",
+            1_000,
+            "hello",
+            FIXTURE_SIG_B64,
+        ));
+        assert!(!is_reagent_trusted_signing_key("reagent-v1-dev"), "and it never authorises a verified sender");
     }
 
     // Same fixture material, signed under the real production key
@@ -1048,11 +1100,12 @@ mod tests {
         assert!(is_reagent_trusted_signing_key("reagent-v1"));
     }
 
+    #[cfg(debug_assertions)]
     #[test]
     fn the_exposed_dev_key_is_not_trusted_for_tier_relaxation_even_though_it_verifies() {
         assert!(!is_reagent_trusted_signing_key("reagent-v1-dev"));
-        // Sanity check: it's not untrusted because it's unregistered — it
-        // genuinely verifies signatures, it's just not the trusted one.
+        // Sanity check: it's not untrusted because it's unregistered — in a development or test
+        // build it genuinely verifies signatures, it's just not the trusted one.
         assert!(verify_reagent_jekt(
             "reagent-v1-dev",
             "msg-1",
@@ -1067,6 +1120,44 @@ mod tests {
     #[test]
     fn an_unregistered_key_id_is_not_trusted_for_tier_relaxation() {
         assert!(!is_reagent_trusted_signing_key("reagent-v2-does-not-exist"));
+    }
+
+    /// The development signing key exists only in a development or test build (task #49102): the arm
+    /// that registers it is compiled under `debug_assertions` alone, the release build's refusal
+    /// carries its reason, and no build configuration or workflow turns debug assertions on for a
+    /// release. So the key cannot be switched back on by a setting or an environment variable.
+    #[test]
+    fn the_development_signing_key_is_compiled_only_into_development_builds() {
+        let source = include_str!("jekt_sign.rs");
+        let lines: Vec<&str> = source.lines().collect();
+        let arm = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("DEV_SIGNING_KEY_ID => Some("))
+            .expect("the development key's registration arm");
+        assert_eq!(
+            lines[arm - 1].trim(),
+            "#[cfg(debug_assertions)]",
+            "the development key is compiled in only where debug assertions are on"
+        );
+        assert!(
+            source.contains("a release build does not accept it"),
+            "the release build's refusal names its reason in the log"
+        );
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let mut texts = vec![std::fs::read_to_string(workspace.join("Cargo.toml")).unwrap_or_default()];
+        texts.extend(["config.toml", "config"].iter().filter_map(|f| std::fs::read_to_string(workspace.join(".cargo").join(f)).ok()));
+        if let Ok(dir) = std::fs::read_dir(workspace.join(".github").join("workflows")) {
+            texts.extend(dir.flatten().filter_map(|f| std::fs::read_to_string(f.path()).ok()));
+        }
+        for text in texts {
+            for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                let squeezed: String = line.split_whitespace().collect();
+                assert!(
+                    !squeezed.contains("debug-assertions=true") && !squeezed.contains("Cdebug-assertions"),
+                    "a build turns debug assertions on, which would compile the key into a release: {line}"
+                );
+            }
+        }
     }
 
     // ---- verify_trusted_reagent_jekt ----
