@@ -199,6 +199,11 @@ pub fn write_pins(path: &Path, pins: &Pins) -> Result<(), String> {
     crate::backend::json_keep::write_entries(path, pins)
 }
 
+/// [`write_pins`] for forgetting `removed`: dropped from the file even when this build cannot read it.
+pub fn write_pins_removing(path: &Path, pins: &Pins, removed: &str) -> Result<(), String> {
+    crate::backend::json_keep::write_entries_removing(path, pins, &[removed])
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys {
     use base64::Engine;
