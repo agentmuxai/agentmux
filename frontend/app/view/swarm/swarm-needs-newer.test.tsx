@@ -5,7 +5,7 @@
 
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
-import { NeedsNewerNotes } from "./swarm-needs-newer";
+import { NeedsNewerNotes, emptyStateVariant } from "./swarm-needs-newer";
 import { newerHostNotes, remoteRows, remoteSections, type RemoteHost, type SwarmOtherInstances } from "./swarm-remote";
 
 afterEach(cleanup);
@@ -79,5 +79,13 @@ describe("NeedsNewerNotes", () => {
         const { container } = render(() => <NeedsNewerNotes data={() => data([newerHost("<img src=x onerror=alert(1)>", "1.0")])} />);
         expect(container.querySelector("img")).toBeNull();
         expect(container.textContent).toContain("<img src=x onerror=alert(1)>");
+    });
+});
+
+describe("emptyStateVariant", () => {
+    it("is a line when anything follows it, so a computer that needs a newer AgentMux is not pushed below the pane", () => {
+        expect(emptyStateVariant(0, 0)).toBe("fill");
+        expect(emptyStateVariant(2, 0)).toBe("inline");
+        expect(emptyStateVariant(0, 1)).toBe("inline");
     });
 });

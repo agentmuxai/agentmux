@@ -8,6 +8,11 @@ import { For, Show, createMemo, type Accessor, type JSX } from "solid-js";
 import { Tag } from "@/app/element/ui/Tag";
 import { newerHostNotes, seenAgo, type SwarmOtherInstances } from "./swarm-remote";
 
+/** The empty state is a line, not a pane-high placeholder, when something follows it in the list: other instances' agents or a computer that needs a newer AgentMux. */
+export function emptyStateVariant(remoteAgents: number, newerHosts: number): "inline" | "fill" {
+    return remoteAgents > 0 || newerHosts > 0 ? "inline" : "fill";
+}
+
 /** Shown even when nothing else is listed, and apart from the agent rows. */
 export function NeedsNewerNotes(props: { data: Accessor<SwarmOtherInstances | null | undefined> }): JSX.Element {
     const notes = createMemo(() => newerHostNotes(props.data()));

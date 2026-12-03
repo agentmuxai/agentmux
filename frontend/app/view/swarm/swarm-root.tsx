@@ -11,6 +11,8 @@ import { paneZoom } from "@/app/store/pane-zoom-local";
 import { SwarmAgentList, useSwarmAgents, type SwarmAgents } from "./swarm-agent-list";
 import type { SwarmFilterFocus } from "./swarm-filter-bar";
 import { ClearCompletedButton } from "./swarm-view";
+import { emptyStateVariant } from "./swarm-needs-newer";
+import { newerHostNotes } from "./swarm-remote";
 import { RegistrationFlagsProvider } from "./swarm-row-registration";
 import { EmptyState } from "@/app/element/ui";
 import "./swarm-view.scss";
@@ -22,9 +24,9 @@ function SectionListNotes(props: { model: SwarmViewModel; agents: SwarmAgents })
         <Show
             when={agents.tree().length > 0}
             fallback={
-                // Other instances' agents follow in the same list: a line, not a pane-high placeholder.
+                // Other instances' agents, or computers that need a newer AgentMux, follow in the same list: a line, not a pane-high placeholder.
                 <EmptyState
-                    variant={agents.remote().length > 0 ? "inline" : "fill"}
+                    variant={emptyStateVariant(agents.remote().length, newerHostNotes(model.otherInstancesAtom()).length)}
                     icon="hexagon"
                     title="No active agent panes"
                 >
