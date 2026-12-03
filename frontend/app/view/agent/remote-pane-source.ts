@@ -97,6 +97,23 @@ async function readHostRange(rpc: RemotePaneRpc, target: RemoteTarget, stream: s
     return { lines: missing ? [] : res.lines, stream, gen: res.gen, genMismatch: missing };
 }
 
+/** Up to `max` lines just above line `before` of the history of generation `gen`: what srv holds, else a page read back from the host. */
+async function readOlderPage(rpc: RemotePaneRpc, target: RemoteTarget, gen: string, before: number, max: number): Promise<RemotePage | null> {
+    if (before <= 0 || !gen) return null;
+    const above = async (): Promise<RemotePage | null> => {
+        const start = Math.max(0, before - max);
+        const res = await rpc.range(target, start, before - start);
+        if (res.gen !== gen || res.from_line >= before) return null;
+        return { gen: res.gen, from_line: res.from_line, lines: res.lines.slice(0, before - res.from_line) };
+    };
+    const held = await above();
+    if (held) return held;
+    // srv no longer holds them (or never did): it reads the page before its oldest line from the host.
+    const back = await rpc.older(target);
+    if (back.gen !== gen || back.held_from >= before) return null;
+    return above();
+}
+
 /** What the pane's banner shows: how the feed stands and the other computer's name. */
 function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
     const [connection, setConnection] = createSignal<RemotePaneConnection>({ state: "connecting" });
@@ -120,6 +137,10 @@ function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
         },
         opened(answer: RemotePaneConnection) {
             if (!heard) setConnection(answer);
+        },
+        /** srv could not open the feed (this computer is no longer paired, or srv is not answering): it says why, here. */
+        failed(err: unknown) {
+            setConnection({ state: "ended", reason: "unavailable", message: err instanceof Error ? err.message : String(err) });
         },
     };
 }
@@ -163,7 +184,10 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
 
     async function openFirstScreen(): Promise<RemotePage> {
         const snapshot = nextSnapshot();
-        const opened = await rpc.open(blockId, target);
+        const opened = await rpc.open(blockId, target).catch((err) => {
+            if (!disposed) banner.failed(err);
+            throw err;
+        });
         if (!disposed) banner.opened(opened.connection);
         let page = pageOf(opened.lines);
         if (!page.gen && opened.connection.state !== "ended") {
@@ -174,21 +198,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         return page;
     }
 
-    async function older(before: number, max: number): Promise<RemotePage | null> {
-        if (before <= 0 || !historyGen) return null;
-        const above = async (): Promise<RemotePage | null> => {
-            const start = Math.max(0, before - max);
-            const res = await rpc.range(target, start, before - start);
-            if (res.gen !== historyGen || res.from_line >= before) return null;
-            return { gen: res.gen, from_line: res.from_line, lines: res.lines.slice(0, before - res.from_line) };
-        };
-        const held = await above();
-        if (held) return held;
-        // srv no longer holds them (or never did): it reads the page before its oldest line from the host.
-        const back = await rpc.older(target);
-        if (back.gen !== historyGen || back.held_from >= before) return null;
-        return above();
-    }
+    const older = (before: number, max: number) => readOlderPage(rpc, target, historyGen, before, max);
 
     const readRange = (offset: number, limit: number, expectGen: string) => readHostRange(rpc, target, stream, offset, limit, expectGen);
 

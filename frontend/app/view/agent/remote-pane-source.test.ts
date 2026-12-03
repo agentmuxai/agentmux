@@ -199,6 +199,16 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(source.connection()).toEqual({ state: "ended", reason: "unpaired", message: "gone" });
     });
 
+    it("says on the banner why a feed could not be opened, and still lets the pane fail its load", async () => {
+        const srv = fakeSrv();
+        srv.rpc.open = async () => {
+            throw new Error("That computer is not paired any more. Pair again.");
+        };
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await expect(source.open()).rejects.toThrow("not paired any more");
+        expect(source.connection()).toEqual({ state: "ended", reason: "unavailable", message: "That computer is not paired any more. Pair again." });
+    });
+
     it("lets the feed go when the pane closes", async () => {
         const srv = fakeSrv();
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
