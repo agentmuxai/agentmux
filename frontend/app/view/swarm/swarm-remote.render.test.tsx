@@ -95,10 +95,17 @@ describe("RemoteAgentRows", () => {
         expect(container.querySelector(".swarm-remote")).toBeNull();
         expect(container.querySelector(".swarm-remote-section")).toBeNull();
         expect(container.querySelector(".swarm-remote-select-all")).toBeNull();
-        expect(container.querySelector("button")).toBeNull();
+        // The only buttons are the names of agents that can be opened (swarm-remote-open-ui.tsx), never a header or a collapse.
+        expect(container.querySelector("button:not(.swarm-remote-agent-open)")).toBeNull();
         // Each row is an agent group like a local agent's, so the list's own
         // spacing applies between all of them alike.
         expect(rows(container).every((r) => r.classList.contains("swarm-agent-group"))).toBe(true);
+    });
+
+    it("makes an agent of a LAN computer seen lately a button to open it, and no other", () => {
+        const { container } = setup();
+        const opens = [...container.querySelectorAll(".swarm-remote-agent-open")].map((b) => b.textContent);
+        expect(opens).toEqual(["Manoz", "Opaz", "Zed"]);
     });
 
     it("tags each row with how its machine was found and its platform", () => {

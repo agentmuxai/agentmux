@@ -78,6 +78,8 @@ export interface SwarmOtherInstances {
 export interface RemoteSection {
     /** Stable across refreshes: the collapse state is keyed on it. */
     key: string;
+    /** The host's own name, without the channel the title may add. */
+    host: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
     badge: string;
@@ -119,6 +121,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
             if (ch.agents.length === 0) continue;
             out.push({
                 key: `${host.host_id}/${ch.channel}`,
+                host: host.display_name,
                 title: channelsOnHost > 1 ? `${host.display_name} · ${ch.channel}` : host.display_name,
                 badge: BADGES[host.tier] ?? host.tier,
                 tier: host.tier,

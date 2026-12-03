@@ -53,6 +53,7 @@ import { remoteChip, remoteLine, seenAgo, type RemoteRow } from "./swarm-remote"
 import { swarmRowColors } from "./swarm-row-colors";
 import { UnavailableChip } from "./swarm-row-notes";
 import { stopReceivingItems, useRegistrationFlag } from "./swarm-row-registration";
+import { createRemoteOpen, RemoteOpenName, RemotePairPanel } from "./swarm-remote-open-ui";
 import { remoteSeatInfo } from "./swarm-seat-groups";
 import { SwarmSeatPill } from "./swarm-seats";
 import { AgentStatusChip } from "./swarm-status-chip";
@@ -114,6 +115,7 @@ export function RemoteAgentRowHost(props: {
 export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow }): JSX.Element {
     const key = () => remoteAgentKey(props.row.section, props.row.agent);
     const section = () => props.row.section;
+    const open = createRemoteOpen(() => props.row);
     return (
         <div
             classList={{
@@ -138,7 +140,9 @@ export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow })
                 />
                 <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={REMOTE_PROVIDER_UNKNOWN} />
                 <span class="swarm-remote-agent-name">
-                    <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
+                    <RemoteOpenName row={props.row} open={open}>
+                        <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
+                    </RemoteOpenName>
                 </span>
                 <SwarmSeatPill seat={remoteSeatInfo(props.row).seat} />
                 <span class="swarm-remote-where">
@@ -164,6 +168,7 @@ export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow })
                     )}
                 </Show>
             </div>
+            <RemotePairPanel row={props.row} open={open} />
             <Show when={remoteLine(props.row.agent.line, section().stale)}>
                 {(line) => (
                     <div class="swarm-remote-agent-line">
