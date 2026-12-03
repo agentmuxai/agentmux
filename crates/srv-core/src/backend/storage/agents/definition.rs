@@ -166,6 +166,33 @@ impl Store {
         Ok(result)
     }
 
+    /// The shared definitions this build cannot read (a newer AgentMux wrote them, or the file is damaged), as stopped stand-ins
+    /// named as their record names them, with why in `description`. For lists that must show every agent a person has
+    /// (My Agents), never for anything that starts, edits or counts agents: a stand-in is not saved anywhere, and the record
+    /// it stands for is never rewritten (`DefinitionStore` refuses to save over a format it does not read).
+    pub fn agent_def_unreadable_stand_ins(&self) -> Vec<AgentDefinition> {
+        let Some(reg) = self.shared_def_registry() else { return Vec::new() };
+        let listed = reg.list_unreadable().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "def registry: the unreadable definitions could not be listed");
+            Vec::new()
+        });
+        listed
+            .into_iter()
+            .map(|u| {
+                let rec = crate::registry::DefinitionRecord {
+                    schema_version: 1,
+                    data: crate::registry::DefinitionRecordV1 { id: u.id.clone(), slug: u.id, name: u.name, provider: u.provider, description: u.reason, ..Default::default() },
+                };
+                super::super::def_registry_mirror::record_to_agent_definition(&rec)
+            })
+            .collect()
+    }
+
+    /// Why the shared definition `id` cannot be used by this build, or `None` when it is absent or reads fine.
+    pub fn agent_def_unreadable_reason(&self, id: &str) -> Option<String> {
+        self.shared_def_registry()?.unreadable_reason(id)
+    }
+
     /// Count agent rows (used by seed engine to check if seeding is needed).
     /// Reads from the consolidated `db_agents` table. The seed engine only
     /// cares about `== 0` to decide "fresh database, seed templates".
