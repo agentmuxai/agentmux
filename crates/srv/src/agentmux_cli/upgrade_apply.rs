@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use agentmux_common::update_manifest::version_core;
+use agentmux_common::win32::NoWindow;
 use serde::{Deserialize, Serialize};
 
 /// The folder in `<base>` that holds a plan, its result and the helper's log.
@@ -362,9 +363,12 @@ impl Host for RealHost<'_> {
                 if let Some(home) = &plan.home {
                     cmd.arg("--home").arg(home);
                 }
-                cmd.args(["start", "--port", &plan.web_port.to_string()]);
+                cmd.args(["start", "--port", &plan.web_port.to_string()]).no_window();
                 let status = cmd.status().map_err(|e| format!("cannot run it: {e}"))?;
-                if status.success() { Ok(()) } else { Err(format!("`start` ended with {status}")) }
+                // `start` gives up waiting after two minutes and says so with a failure, though the server it started is
+                // still preparing its data; a server that is there is launched, and `apply` waits for it to answer. Only
+                // a `start` that left no server behind did not start.
+                if status.success() || super::running(self.paths).is_some() { Ok(()) } else { Err(format!("`start` ended with {status} and no server is running")) }
             }
         }
     }
@@ -411,6 +415,13 @@ pub fn command(paths: &agentmux_common::DataPaths, plan_path: &Path) -> i32 {
             return 2;
         }
     };
+    let code = run_plan(paths, &plan, plan_path);
+    // Whatever the plan did, a launchd job that was made for it goes away: after a refused plan as well.
+    remove_launchd_job(&plan);
+    code
+}
+
+fn run_plan(paths: &agentmux_common::DataPaths, plan: &Plan, plan_path: &Path) -> i32 {
     let program = match std::env::current_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -430,9 +441,7 @@ pub fn command(paths: &agentmux_common::DataPaths, plan_path: &Path) -> i32 {
     }
     let host = RealHost { paths };
     let mut log = |line: &str| eprintln!("{} upgrade-apply: {line}", agentmux_common::time::now_secs_u64());
-    let code = finish(apply(&plan, &host, &Waits::REAL, &mut log));
-    remove_launchd_job(&plan);
-    code
+    finish(apply(plan, &host, &Waits::REAL, &mut log))
 }
 
 /// The one-shot launchd job of [`launch_helper`] is taken away when its work is done: its file first (so nothing loads it
