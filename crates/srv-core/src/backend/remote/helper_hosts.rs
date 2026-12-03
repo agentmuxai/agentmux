@@ -58,10 +58,25 @@ fn read(path: &Path) -> Hosts {
 }
 
 fn write(config_home: &Path, hosts: &Hosts) -> std::io::Result<()> {
+    use crate::backend::json_keep::{carry_unknown_keys, read_old, set_aside_if_unreadable};
     let path = path_in(config_home);
     std::fs::create_dir_all(config_home)?;
+    // A file this build cannot read is copied aside before it is replaced; a key a newer AgentMux wrote, in the file or about a
+    // host, is carried over from it.
+    set_aside_if_unreadable::<Hosts>(&path);
+    let mut out = serde_json::to_value(hosts).unwrap_or_default();
+    if let Some(old) = read_old(&path) {
+        carry_unknown_keys(&old, &mut out, &["hosts", "info"]);
+        if let (Some(before), Some(now)) = (old.get("info").and_then(|i| i.as_object()), out.get_mut("info").and_then(|i| i.as_object_mut())) {
+            for (host, info) in now.iter_mut() {
+                if let Some(was) = before.get(host) {
+                    carry_unknown_keys(was, info, &["uname", "helper_version", "seen_at_ms"]);
+                }
+            }
+        }
+    }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(hosts).unwrap_or_default())?;
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&out).unwrap_or_default())?;
     std::fs::rename(&tmp, &path)
 }
 
