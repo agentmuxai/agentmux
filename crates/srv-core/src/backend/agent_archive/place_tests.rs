@@ -79,3 +79,20 @@ fn memory_files_go_into_the_record_and_a_bad_one_is_skipped_and_said() {
     let h = heads(&fs, "a1").unwrap();
     assert!(h.live().all(|(n, _)| n != "notes.md"));
 }
+
+/// A failed import takes its memory back (a tombstone head); a retry of the same
+/// move must place the file live again rather than skip it as stale (#48905).
+#[test]
+fn a_retry_after_a_take_back_places_the_memory_again() {
+    use crate::backend::memory::record::heads;
+    let fs = FileStore::open_in_memory().unwrap();
+    let done = place_memory(&fs, "a1", &[("notes.md".to_string(), b"first".to_vec())]);
+    assert_eq!(done.placed, ["notes.md"]);
+    remove_memory(&fs, "a1", &done.placed);
+
+    let retry = place_memory(&fs, "a1", &[("notes.md".to_string(), b"second".to_vec())]);
+    assert_eq!(retry.placed, ["notes.md"], "{:?}", retry.skipped);
+    let h = heads(&fs, "a1").unwrap();
+    let head = h.files.get("notes.md").expect("live again");
+    assert_eq!(head.sha256.as_deref(), Some(crate::backend::memory::record::sha256_hex(b"second").as_str()));
+}

@@ -96,8 +96,13 @@ pub struct MemoryPlaced {
 /// first launched; an imported agent has none before that. A file whose name is not a plain memory name, or that is too
 /// large or not text, or that the record already holds, is skipped and said.
 pub fn place_memory(fs: &FileStore, uid: &str, files: &[(String, Vec<u8>)]) -> MemoryPlaced {
-    use crate::backend::memory::record::{append_version, AppendOutcome, NewVersion};
+    use crate::backend::memory::record::{append_version, heads, AppendOutcome, NewVersion};
     let mut done = MemoryPlaced::default();
+    // A rolled-back import leaves a tombstone (no body) as the head. An append
+    // with no parent is refused as stale against it, so a retry of the same
+    // move would skip every file it had taken back; the tombstone is the parent
+    // the retry writes on top of.
+    let current = heads(fs, uid).ok();
     for (name, bytes) in files {
         if let Err(e) = crate::backend::memory::native_files::validate_filename(name) {
             done.skipped.push(format!("{name}: {e}"));
@@ -111,10 +116,15 @@ pub fn place_memory(fs: &FileStore, uid: &str, files: &[(String, Vec<u8>)]) -> M
             done.skipped.push(format!("{name}: not text"));
             continue;
         }
+        let expected_parent = current
+            .as_ref()
+            .and_then(|h| h.files.get(name))
+            .filter(|h| h.sha256.is_none())
+            .map(|h| h.version.clone());
         let version = NewVersion {
             file: name,
             body: Some(bytes),
-            expected_parent: None,
+            expected_parent: expected_parent.as_deref(),
             merged_parent: None,
             conflicts_with: None,
             source: "agent-import",
