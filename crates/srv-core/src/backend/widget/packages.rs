@@ -417,17 +417,15 @@ fn yes() -> bool {
 
 pub type Approvals = BTreeMap<String, Approval>;
 
+/// The approvals that read, each on its own: one this build cannot read (a kind a newer AgentMux wrote) is left out of the answer,
+/// not the whole file, and [`write_approvals`] keeps it on disk as it was.
 pub fn read_approvals(path: &Path) -> Approvals {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    crate::backend::json_keep::read_entries(path)
 }
 
+/// Writes `approvals`, and keeps every approval already on disk that this build cannot read, exactly as it was.
 pub fn write_approvals(path: &Path, approvals: &Approvals) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(approvals).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::backend::json_keep::write_entries(path, approvals)
 }
 
 // ── What the frontend sees (spec §8.1) ──────────────────────────────────────

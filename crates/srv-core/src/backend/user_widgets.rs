@@ -251,7 +251,8 @@ pub fn add_section_entry(
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("create the settings folder: {e}"))?;
         }
-        std::fs::write(&path, text).map_err(|e| format!("write widgets.json: {e}"))?;
+        // Through a temp file and a rename: a crash in the middle does not leave the person's widgets file cut short.
+        crate::registry::atomic::write_atomic(&path, text.as_bytes()).map_err(|e| format!("write widgets.json: {e}"))?;
     }
     apply(config_watcher, read_user_widgets(&path).map_err(|e| e.err)?);
     broadcast_full_config(config_watcher, event_bus);

@@ -66,7 +66,12 @@ pub fn write_profiles(path: &Path, profiles: &[BrowserProfile]) -> Result<(), St
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(profiles).map_err(|e| format!("serialize browser profiles: {e}"))?;
+    // A field a newer AgentMux put on a profile is carried over from the file as it is now, not dropped by this save.
+    let mut list = serde_json::to_value(profiles).map_err(|e| format!("serialize browser profiles: {e}"))?;
+    if let Some(old) = super::json_keep::read_old(path) {
+        super::json_keep::carry_unknown_keys_in_list(&old, &mut list, "id", &["id", "name", "color", "created_at", "agents_allowed", "owner_agent"]);
+    }
+    let json = serde_json::to_string_pretty(&list).map_err(|e| format!("serialize browser profiles: {e}"))?;
     let tmp = path.with_file_name(format!(".{PROFILES_FILE_NAME}.{}.tmp", uuid::Uuid::new_v4()));
     std::fs::write(&tmp, &json).map_err(|e| format!("write browser profiles: {e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| {
