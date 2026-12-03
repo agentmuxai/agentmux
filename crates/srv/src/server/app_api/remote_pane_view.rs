@@ -56,15 +56,47 @@ fn computer_named<'a>(computers: &'a [Peer], host: &str) -> Result<&'a Peer, Str
 }
 
 /// The block meta of a pane over `agent` of the paired computer `computer`: the same the Swarm's click gives it
-/// (open-remote-pane.ts), and nothing that says driving.
-fn view_meta(computer: &str, agent: &str) -> crate::backend::obj::MetaMapType {
+/// (open-remote-pane.ts), and nothing that says driving. `provider` is the agent's provider as its feed named it: the
+/// pane reads its transcript in that provider's format, so a pane that didn't know it would read a Codex or Gemini
+/// agent's lines as Claude's.
+fn view_meta(computer: &str, agent: &str, provider: Option<&str>) -> crate::backend::obj::MetaMapType {
     let mut meta = crate::backend::obj::MetaMapType::new();
     meta.insert("view".into(), json!("agent"));
     meta.insert("agentId".into(), json!(format!("remote:{computer}:{agent}")));
     meta.insert("remote:computer".into(), json!(computer));
     meta.insert("remote:agent".into(), json!(agent));
     meta.insert("agentName".into(), json!(agent));
+    // A provider this build doesn't know has no format to give: the pane reads it as the default.
+    if let Some((provider, config)) = provider.and_then(|p| crate::backend::providers::get_provider(p).map(|c| (p, c))) {
+        meta.insert("agentProvider".into(), json!(provider));
+        meta.insert("agentOutputFormat".into(), json!(config.styled_output_format));
+    }
     meta
+}
+
+/// How long the open waits for the agent's feed to say which provider it is. A computer that is slow or away costs this
+/// much, and the pane opens anyway (it shows "reconnecting" and reads the default format until it is open).
+const PROVIDER_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The provider of `agent` on the paired computer `peer_id`, from the first snapshot of its feed, which is closed again
+/// (the pane opens its own). None when the feed said nothing in time or ended.
+async fn provider_of(peer_id: &str, agent: &str) -> Option<String> {
+    let panes = crate::backend::remote_panes::pane::Panes::global();
+    let pane = panes.open(peer_id, agent).ok()?;
+    let deadline = tokio::time::Instant::now() + PROVIDER_WAIT;
+    let found = loop {
+        let facts = pane.facts();
+        if !facts.provider.is_empty() {
+            break Some(facts.provider);
+        }
+        let ended = matches!(facts.connection, Some(crate::backend::remote_panes::pane::Connection::Ended { .. }));
+        if ended || tokio::time::Instant::now() >= deadline {
+            break None;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    };
+    panes.close(peer_id, agent);
+    found
 }
 
 fn refused(status: StatusCode, error: String) -> Response {
@@ -87,9 +119,10 @@ pub(crate) async fn handle_agent_open_view(
         Ok(c) => c,
         Err(e) => return refused(StatusCode::BAD_REQUEST, e),
     };
+    let provider = provider_of(&computer.id, agent).await;
     let cmd = crate::backend::rpc_types::CommandPaneOpenData {
         view: "agent".to_string(),
-        meta: Some(view_meta(&computer.id, agent)),
+        meta: Some(view_meta(&computer.id, agent, provider.as_deref())),
         ..Default::default()
     };
     // The same route as any pane an agent opens: its placement, its tab, no focus taken, and the person told.
@@ -136,11 +169,23 @@ mod tests {
 
     #[test]
     fn the_pane_it_opens_names_the_computer_and_agent_and_says_nothing_of_driving() {
-        let meta = view_meta("c1", "Korp");
+        let meta = view_meta("c1", "Korp", None);
         assert_eq!(meta["view"], json!("agent"));
         assert_eq!(meta["agentId"], json!("remote:c1:Korp"));
         assert_eq!(meta["remote:computer"], json!("c1"));
         assert_eq!(meta["remote:agent"], json!("Korp"));
         assert!(meta.keys().all(|k| !k.contains("driv") && !k.contains("send")), "{:?}", meta.keys().collect::<Vec<_>>());
+        assert!(!meta.contains_key("agentProvider"), "no provider is known: the pane reads the default");
+    }
+
+    #[test]
+    fn the_agents_provider_gives_the_pane_its_transcript_format() {
+        let codex = view_meta("c1", "Pell", Some("codex"));
+        assert_eq!(codex["agentProvider"], json!("codex"));
+        assert_eq!(codex["agentOutputFormat"], json!("codex-json"));
+        let claude = view_meta("c1", "Korp", Some("claude"));
+        assert_eq!(claude["agentOutputFormat"], json!("claude-stream-json"));
+        // A provider this build doesn't know is not guessed at.
+        assert!(!view_meta("c1", "X", Some("no-such-provider")).contains_key("agentOutputFormat"));
     }
 }
