@@ -294,9 +294,7 @@ async fn hold_with_reason(
     }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
-    let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&outcome))
-        .await
-        .ok()?;
+    let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome)).await.ok()?;
     let target = &req.target_agent;
     match outcome {
         Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => {
@@ -328,6 +326,7 @@ async fn hold_with_reason(
                 "error": error,
             });
             start.annotate(&mut answer);
+            note_duplicate(&mut answer, target, duplicate_of);
             if let Some(until) = until_ms.filter(|_| reason == HoldReason::Limited) {
                 answer["held_until_ms"] = json!(until);
                 if let Some(label) = local_time_label(until) {
@@ -349,6 +348,32 @@ async fn hold_with_reason(
             None
         }
     }
+}
+
+/// Hold `row`, unless the same words from the same sender are already waiting for a stopped agent: a resend of a
+/// message the sender had no good answer to. It is not held beside the first (both would be delivered, and the work
+/// done twice); the first one stands, and its id comes back.
+fn keep_once(
+    mstore: &crate::backend::storage::store::Store,
+    reason: HoldReason,
+    row: &crate::backend::storage::jekt_held::HeldJekt,
+) -> (Result<crate::backend::storage::jekt_held::HoldOutcome, crate::backend::storage::StoreError>, Option<String>) {
+    use crate::backend::storage::jekt_held::HoldOutcome;
+    let same = if matches!(reason, HoldReason::NotRunning | HoldReason::Starting) { mstore.jekt_held_find_same(row).ok().flatten() } else { None };
+    match same {
+        Some(first) => (Ok(HoldOutcome::AlreadyHeld), Some(first)),
+        None => (mstore.jekt_held_insert(row), None),
+    }
+}
+
+/// Say in the answer that the message was not held again, and which one stands.
+fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<String>) {
+    let Some(first) = first else { return };
+    let error = answer["error"].as_str().unwrap_or_default().to_string();
+    // The id to follow is the held one: the resend was never stored.
+    answer["request_id"] = json!(first);
+    answer["duplicate_of"] = json!(first);
+    answer["error"] = json!(format!("the same message to {target} is already held ({first}) and is not held twice; {error}"));
 }
 
 /// The row to keep for `req`: what the recipient would be given, with the

@@ -1,5 +1,13 @@
 # AgentMux Version History
 
+## 0.60.55 — 2026-12-03
+
+- A Muse Code agent is told when its context is large (from the host's context usage), and Agents compact works for it through the host's own compaction
+- The Swarm lists a computer that needs a newer AgentMux as its own line, instead of leaving it out
+- fix(browser): the load badge at the top right of a Browser pane has no dark plate and its blocks are 85% transparent
+- A container agent on a model route starts without a Claude sign-in it does not need
+- Windows releases are signed with AgentMux Corp's certificate: the program files in the portable and the installer
+
 ## 0.60.54 — 2026-12-03
 
 - The window can send a message to an agent on a paired computer, signed as this computer; the host decides whether it may drive (remote panes)

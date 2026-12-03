@@ -90,10 +90,14 @@ function AdapterRow(props: { a: GpuAdapter }): JSX.Element {
             </Show>
             <div class="gpu-adapter-memory">
                 <Show when={dedicated()}>
-                    <span>{t("gpuPanel.memory.dedicated", { amount: dedicated()! })}</span>
+                    <span {...tip(t("gpuPanel.memory.dedicatedTip"))}>
+                        {t("gpuPanel.memory.dedicated", { amount: dedicated()! })}
+                    </span>
                 </Show>
                 <Show when={shared()}>
-                    <span>{t("gpuPanel.memory.shared", { amount: shared()! })}</span>
+                    <span {...tip(t("gpuPanel.memory.sharedTip"))}>
+                        {t("gpuPanel.memory.shared", { amount: shared()! })}
+                    </span>
                 </Show>
             </div>
         </div>
@@ -114,6 +118,20 @@ function memoryOf(p: { dedicated?: number; shared?: number }): number | null {
     return p.dedicated == null && p.shared == null ? null : (p.dedicated ?? 0) + (p.shared ?? 0);
 }
 
+/** The row's memory split into where it is held: on the card, and in the computer's memory. */
+function memoryTip(p: { dedicated?: number; shared?: number }): string | null {
+    if (memoryOf(p) == null) return null;
+    return t("gpuPanel.row.memoryTip", {
+        dedicated: formatGpuBytes(p.dedicated ?? 0),
+        shared: formatGpuBytes(p.shared ?? 0),
+    });
+}
+
+/** Seconds between two readings: the span a "GPU time" share is taken over. */
+function intervalSeconds(sample: GpuSampleResult | null): number {
+    return Math.round((sample?.interval_ms ?? MIN_POLL_MS) / 1000);
+}
+
 function ProcessRow(props: { p: GpuProcess; onOpenTower: () => void }): JSX.Element {
     const p = () => props.p;
     const mem = () => memoryOf(p());
@@ -126,7 +144,9 @@ function ProcessRow(props: { p: GpuProcess; onOpenTower: () => void }): JSX.Elem
                 </Show>
             </span>
             <span class="gpu-process-use">{p().use_pct != null ? formatPct(p().use_pct!) : ""}</span>
-            <span class="gpu-process-mem">{mem() != null ? formatGpuBytes(mem()!) : ""}</span>
+            <span class="gpu-process-mem" {...tip(memoryTip(p()))}>
+                {mem() != null ? formatGpuBytes(mem()!) : ""}
+            </span>
         </>
     );
     // AgentMux's own processes open Tower, where they are named the same way.
@@ -158,10 +178,17 @@ export function ProcessList(props: { sample: GpuSampleResult; onOpenTower: () =>
                         when={s().processes.length > 0 || s().others}
                         fallback={<div class="gpu-panel-empty">{t("gpuPanel.noProcesses")}</div>}
                     >
-                        <div class="gpu-process gpu-process-head" aria-hidden="true">
+                        <div class="gpu-process gpu-process-head">
                             <span class="gpu-process-name">{t("gpuPanel.col.process")}</span>
-                            <span class="gpu-process-use">{t("gpuPanel.col.use")}</span>
-                            <span class="gpu-process-mem">{t("gpuPanel.col.memory")}</span>
+                            <span
+                                class="gpu-process-use"
+                                {...tip(t("gpuPanel.col.useTip", { seconds: intervalSeconds(s()) }))}
+                            >
+                                {t("gpuPanel.col.use")}
+                            </span>
+                            <span class="gpu-process-mem" {...tip(t("gpuPanel.col.memoryTip"))}>
+                                {t("gpuPanel.col.memory")}
+                            </span>
                         </div>
                         <div class="gpu-process-list">
                             <For each={s().processes}>
@@ -176,7 +203,7 @@ export function ProcessList(props: { sample: GpuSampleResult; onOpenTower: () =>
                                         <span class="gpu-process-use">
                                             {o().use_pct != null ? formatPct(o().use_pct!) : ""}
                                         </span>
-                                        <span class="gpu-process-mem">
+                                        <span class="gpu-process-mem" {...tip(memoryTip(o()))}>
                                             {memoryOf(o()) != null ? formatGpuBytes(memoryOf(o())!) : ""}
                                         </span>
                                     </div>
@@ -192,7 +219,7 @@ export function ProcessList(props: { sample: GpuSampleResult; onOpenTower: () =>
 
 /** How often the figures are made, and the page's own busy share, which the panel has room for. */
 export function GpuFooter(props: { sample: GpuSampleResult | null; uiBusy: number | null }): JSX.Element {
-    const seconds = () => Math.round((props.sample?.interval_ms ?? MIN_POLL_MS) / 1000);
+    const seconds = () => intervalSeconds(props.sample);
     return (
         <div class="gpu-footer">
             <Show when={props.sample?.state === "ok"}>

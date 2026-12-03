@@ -1016,6 +1016,28 @@ mod tests {
     }
 
     #[test]
+    fn a_headless_server_sees_the_notice_and_a_reason_where_it_cannot_upgrade_itself() {
+        let release = release("v99.0.0");
+        let user = InstallKind::HeadlessUser { base: "/home/u/.agentmux/headless".into(), manager: crate::backend::update::install::HeadlessManager::Systemd };
+        // The notice reaches every kind: a newer release is "available" and the install says what it is.
+        let st = status_for("0.60.54", "headless", &release, 1, &user);
+        assert_eq!((st.state.as_str(), st.install.as_str(), st.latest.as_deref()), ("available", "headless-user", Some("99.0.0")));
+        assert_eq!(st.download_blocked, None, "a user install is not blocked; it waits for the apply step");
+        for (kind, label, words) in [
+            (InstallKind::HeadlessService { base: r"C:\Program Files\AgentMux\Headless".into() }, "headless-service", "administrator"),
+            (InstallKind::Container, "container", "pull the new image"),
+            (InstallKind::HeadlessOther, "headless-other", "install command"),
+        ] {
+            let st = status_for("0.60.54", "headless", &release, 1, &kind);
+            assert_eq!((st.state.as_str(), st.install.as_str(), st.can_download), ("available", label, false));
+            let why = st.download_blocked.unwrap();
+            assert!(why.starts_with("This install can't upgrade itself where it is: ") && why.contains(words), "{why}");
+        }
+        // A release at or below the running version is no notice, whatever the kind.
+        assert_eq!(status_for("99.0.0", "headless", &release, 1, &InstallKind::Container).download_blocked, None);
+    }
+
+    #[test]
     fn nothing_is_blocked_when_it_can_download_or_never_downloads_or_there_is_nothing_to_offer() {
         let degraded = release_from_tag("v99.0.0", Some(degraded_note(1_000_000_000_000)));
         // The Store and an unknown install never download in the app: the page is their way, not a fault.
