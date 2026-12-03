@@ -90,6 +90,9 @@ pub struct ContextReading {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct AcpCompaction {
     before: u64,
+    /// The id of the `/compact` prompt, once it is written: only that prompt's end ends the compaction, not the end of
+    /// the turn before it that resolves in the gap between the two.
+    carrier: Option<u64>,
     turn_over: bool,
 }
 
@@ -284,7 +287,7 @@ pub fn window_scaled(window: Option<u64>, hint_at: u64, fresh_at: u64) -> (u64, 
 }
 
 /// What a turn-end hint is worked out and worded for: the kind of agent it goes to.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HintFor {
     /// The agent can start a fresh session (`Agents fresh`).
     pub fresh_allowed: bool,
@@ -316,7 +319,7 @@ pub fn hint(block_id: &str) -> &'static str {
 
 /// [`hint`] for an agent of `kind`: one that may not be able to start a fresh session has a finished task count for
 /// nothing, so only the compact hint can come.
-fn hint_for(block_id: &str, kind: HintFor) -> &'static str {
+pub fn hint_for(block_id: &str, kind: HintFor) -> &'static str {
     if !hints_on() {
         return "none";
     }
@@ -532,7 +535,17 @@ pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
 pub fn begin_acp_compaction(block_id: &str) {
     with(block_id, |r| {
         r.compacting = true;
-        r.acp_compaction = Some(AcpCompaction { before: r.tokens.unwrap_or(0), turn_over: false });
+        r.acp_compaction = Some(AcpCompaction { before: r.tokens.unwrap_or(0), carrier: None, turn_over: false });
+    });
+}
+
+/// The `/compact` of a compaction begun for `block_id` was written to the harness as prompt `prompt_id`. A `/compact` nobody
+/// begun (a person typed it) carries no compaction.
+pub fn acp_compaction_carried_by(block_id: &str, prompt_id: u64) {
+    with(block_id, |r| {
+        if let Some(c) = r.acp_compaction.as_mut() {
+            c.carrier = Some(prompt_id);
+        }
     });
 }
 
@@ -544,11 +557,12 @@ pub fn cancel_acp_compaction(block_id: &str) {
     });
 }
 
-/// The turn of an ACP agent ended, `ok` or by an error. When it carried a compaction: `Some(note)` if it did not run (an
-/// error), else the compaction waits for the next reading of the size.
-pub fn acp_compaction_turn_ended(block_id: &str, ok: bool) -> Option<String> {
+/// The prompt `prompt_id` of an ACP agent ended, `ok` or by an error. When it is the one that carried the compaction:
+/// `Some(note)` if it did not run (an error), else the compaction waits for the next reading of the size. Any other
+/// prompt's end leaves the compaction alone.
+pub fn acp_compaction_turn_ended(block_id: &str, prompt_id: u64, ok: bool) -> Option<String> {
     with(block_id, |r| {
-        let carried = r.acp_compaction.as_mut()?;
+        let carried = r.acp_compaction.as_mut().filter(|c| c.carrier == Some(prompt_id))?;
         r.compacting = false;
         if ok {
             carried.turn_over = true;
@@ -858,9 +872,10 @@ mod tests {
         observe_acp(&b, 400_000, Some(1_000_000));
         begin_acp_compaction(&b);
         assert!(get(&b).unwrap().compacting, "the hint holds back while it runs");
+        acp_compaction_carried_by(&b, 7);
         observe_acp(&b, 380_000, Some(1_000_000));
         assert!(get(&b).unwrap().compacting, "a reading during the turn is not the answer");
-        assert_eq!(acp_compaction_turn_ended(&b, true), None);
+        assert_eq!(acp_compaction_turn_ended(&b, 7, true), None);
         assert!(!get(&b).unwrap().compacting);
         assert_eq!(held_for(&b), "next", "nothing is said before the next reading");
         observe_acp(&b, 55_000, Some(1_000_000));
@@ -875,7 +890,8 @@ mod tests {
         let b = block();
         observe_acp(&b, 400_000, Some(1_000_000));
         begin_acp_compaction(&b);
-        acp_compaction_turn_ended(&b, true);
+        acp_compaction_carried_by(&b, 7);
+        acp_compaction_turn_ended(&b, 7, true);
         observe_acp(&b, 398_000, Some(1_000_000));
         let note = held_for(&b);
         assert!(note.contains("still 398K tokens (it was 400K)") && note.contains("Agents fresh"), "{note}");
@@ -887,11 +903,39 @@ mod tests {
         let b = block();
         observe_acp(&b, 400_000, Some(1_000_000));
         begin_acp_compaction(&b);
-        let note = acp_compaction_turn_ended(&b, false).expect("an error end");
+        acp_compaction_carried_by(&b, 7);
+        let note = acp_compaction_turn_ended(&b, 7, false).expect("an error end");
         assert!(note.contains("did not run"), "{note}");
         let r = get(&b).unwrap();
         assert!(!r.compacting && r.compactions == 0);
-        assert_eq!(acp_compaction_turn_ended(&b, true), None, "nothing is left to finish");
+        assert_eq!(acp_compaction_turn_ended(&b, 7, true), None, "nothing is left to finish");
+        forget(&b);
+    }
+
+    /// The turn before a compaction can end after the compaction began: its end is not the compaction's (#8943).
+    #[test]
+    fn the_end_of_an_earlier_prompt_does_not_end_the_compaction() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        assert_eq!(acp_compaction_turn_ended(&b, 6, false), None, "before the /compact is written, no prompt carries it");
+        acp_compaction_carried_by(&b, 7);
+        assert_eq!(acp_compaction_turn_ended(&b, 6, false), None, "an earlier prompt's error does not drop it");
+        assert!(get(&b).unwrap().compacting);
+        observe_acp(&b, 390_000, Some(1_000_000));
+        assert_eq!(held_for(&b), "next", "a reading during the compaction is not its answer");
+        assert_eq!(acp_compaction_turn_ended(&b, 7, true), None);
+        observe_acp(&b, 60_000, Some(1_000_000));
+        assert!(held_for(&b).contains("Compacted: 400K to 60K tokens."));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compact_nobody_began_carries_no_compaction() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        acp_compaction_carried_by(&b, 7);
+        assert_eq!(acp_compaction_turn_ended(&b, 7, false), None);
         forget(&b);
     }
 

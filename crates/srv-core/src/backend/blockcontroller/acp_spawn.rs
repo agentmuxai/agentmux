@@ -325,10 +325,11 @@ impl AcpStdoutReader {
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
+            // What the harness can do is not history: its commands count while it replays a session it loads.
+            self.watch_commands(&json);
             if !state.replaying && !state.recovered_error {
                 self.watch_for_loops(&json, &state);
                 self.watch_context(&json);
-                self.watch_commands(&json);
             }
         }
 
@@ -678,7 +679,7 @@ impl AcpStdoutReader {
                     super::super::publish_controller_status(broker, &status);
                 }
                 let clean = json.get("error").is_none();
-                if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, clean) {
+                if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
                 if clean {
@@ -1063,6 +1064,74 @@ mod brake_tests {
             }
             assert_eq!(c.inner.lock().unwrap().announced_commands.as_ref().map(|v| v.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), announced, "{name}");
             assert!(!r.offers_compaction(), "{name} offers no compaction");
+        }
+    }
+
+    /// A harness announces what it can do before it answers `session/load`: those commands count, because a restored agent
+    /// would otherwise refuse `Agents compact` until the harness happened to announce them again (#8943).
+    #[tokio::test]
+    async fn commands_announced_while_a_session_loads_are_kept() {
+        let c = AcpController::new("tab".into(), "acp-load".into(), None, None, None, None);
+        let r = reader_of(&c);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.loading_session = Some("old-sid".into());
+            inner.session_request_id = Some(5);
+        }
+        r.handle_line(announce(&["compact"]));
+        assert!(r.offers_compaction(), "announced during the replay");
+    }
+
+    /// The compaction is the `/compact` prompt's, and only that prompt's end finishes it: an error answering another prompt
+    /// while it runs neither drops it nor ends it (#8943).
+    #[tokio::test]
+    async fn a_compaction_belongs_to_the_prompt_that_carried_it() {
+        let block = format!("acp-compact-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        r.handle_line(usage(400_000));
+        crate::backend::context_reading::begin_acp_compaction(&block);
+        c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap();
+        let (id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "/compact");
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": id + 100, "error": { "code": -32603, "message": "an earlier prompt" } }).to_string());
+        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting), "still compacting");
+        r.handle_line(usage(390_000));
+        r.handle_line(end_turn(id));
+        r.handle_line(usage(60_000));
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+        assert!(message.contains("Compacted: 400K to 60K tokens."), "{message}");
+        crate::backend::context_reading::forget(&block);
+    }
+
+    /// `Agents fresh` forgets the saved session, so the launch that follows asks every harness for `session/new` and not
+    /// `session/resume` of the old one: checked against each harness's recorded `initialize` answer, where the same answer
+    /// with a saved session asks to load or resume it.
+    #[tokio::test]
+    async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session() {
+        let fixtures = [
+            ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl")),
+            ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl")),
+            ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
+            ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl")),
+            ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
+        ];
+        for (name, lines) in fixtures {
+            let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
+            let method_after = |saved: Option<&str>| {
+                let c = AcpController::new("tab".into(), format!("acp-fresh-{name}"), None, None, None, None);
+                let (tx, mut rx) = mpsc::channel(8);
+                {
+                    let mut inner = c.inner.lock().unwrap();
+                    inner.stdin_tx = Some(tx);
+                    inner.init_request_id = Some(1);
+                    inner.resume_session_id = saved.map(str::to_string);
+                }
+                reader_of(&c).handle_line(initialized.to_string());
+                serde_json::from_str::<serde_json::Value>(&rx.try_recv().expect("a session request")).unwrap()["method"].as_str().unwrap().to_string()
+            };
+            assert_eq!(method_after(None), "session/new", "{name}: a fresh start opens a new session");
+            assert_ne!(method_after(Some("old-sid")), "session/new", "{name}: a saved session would be taken back");
         }
     }
 

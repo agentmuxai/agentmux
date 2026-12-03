@@ -50,6 +50,17 @@ fn provider_of(state: &AppState, block_id: &str) -> Option<(String, bool)> {
     Some((provider, container))
 }
 
+/// Which hint rules `block_id`'s agent gets: an ACP harness has its window's sizes and offers compaction only when it
+/// announced it (the same the turn-end note uses), every other agent the settings' own.
+fn hint_kind(block_id: &str) -> context_reading::HintFor {
+    use crate::backend::blockcontroller::acp::AcpController;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id);
+    match ctrl.as_ref().and_then(|c| c.as_any().downcast_ref::<AcpController>()) {
+        Some(acp) => context_reading::HintFor::acp(acp.offers_compaction()),
+        None => context_reading::HintFor::NATIVE,
+    }
+}
+
 /// `POST /api/v1/agent/self/context`
 pub(crate) async fn handle_context_self(
     State(state): State<AppState>,
@@ -73,7 +84,7 @@ pub(crate) async fn handle_context_self(
         "compacting": reading.compacting,
         "calls_since_compaction": reading.calls_since_compaction,
         "last_compaction_ms": reading.last_compaction_ms,
-        "hint": context_reading::hint(&block_id),
+        "hint": context_reading::hint_for(&block_id, hint_kind(&block_id)),
         "note": why_none,
     }))
     .into_response()
@@ -211,6 +222,14 @@ pub(crate) fn switch_message(place: &str, handoff: &str) -> String {
     )
 }
 
+/// `first_message`, naming the session it replaces when the harness had one, so a person can take it back from the harness.
+fn with_previous_session(first_message: String, old: Option<&str>) -> String {
+    match old {
+        Some(id) => format!("{first_message}\n\n(The session before this one had the harness's session id {id}.)"),
+        None => first_message,
+    }
+}
+
 /// Why the pane of a model change can't start a fresh session, or nothing: the test `Agents fresh` applies to its own pane.
 pub(crate) fn fresh_refusal(state: &AppState, block_id: &str) -> Result<(), &'static str> {
     let (provider, container) = provider_of(state, block_id).ok_or("the pane can't be read")?;
@@ -237,23 +256,24 @@ const FRESH_FAILED_NOTE_KEY: &str = "fresh-failed";
 const TURN_RUNNING: &str = "a turn is running";
 const STOP_PENDING: &str = "the agent's process is already stopping or restarting";
 
-/// End `block_id`'s provider session, so the next message starts a new one.
-fn end_session(block_id: &str) -> Result<(), &'static str> {
+/// End `block_id`'s provider session, so the next message starts a new one. An ACP agent's old session id comes back, so
+/// the new session's first message can name it.
+fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
     use crate::backend::blockcontroller::acp::AcpController;
     use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
     use crate::backend::blockcontroller::subprocess::SubprocessController;
     let ctrl = crate::backend::blockcontroller::get_controller(block_id).ok_or("no controller for the pane")?;
     // An ACP pane: the process ends and its saved session id is forgotten, so the handoff opens a new session.
     if let Some(acp) = ctrl.as_any().downcast_ref::<AcpController>() {
-        return acp.start_fresh_session().map(|_| ());
+        return acp.start_fresh_session();
     }
     // A Codex pane: one `exec` per turn, so ending the thread is forgetting its id.
     if let Some(codex) = ctrl.as_any().downcast_ref::<SubprocessController>() {
-        return codex.start_fresh_session().map(|_| ());
+        return codex.start_fresh_session().map(|_| None);
     }
     let p = ctrl.as_any().downcast_ref::<PersistentSubprocessController>().ok_or("the agent's controller can't start fresh")?;
     context_reading::mark_fresh_by_choice(block_id);
-    p.start_fresh_session().map(|_| ()).inspect_err(|_| {
+    p.start_fresh_session().map(|_| None).inspect_err(|_| {
         context_reading::take_fresh_by_choice(block_id);
     })
 }
@@ -261,7 +281,7 @@ fn end_session(block_id: &str) -> Result<(), &'static str> {
 /// Wait for the turn to end, end the session, then send `first_message` as
 /// AgentMux's own turn, which starts the new session.
 async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: String) {
-    let mut ended = Err("the turn didn't end within 30 minutes");
+    let mut ended: Result<Option<String>, &str> = Err("the turn didn't end within 30 minutes");
     // A message queued behind the turn can start the next one between the wait
     // and the stop: wait again, a few times, before giving up.
     for _ in 0..FRESH_ATTEMPTS {
@@ -274,8 +294,8 @@ async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: 
         }
         tokio::time::sleep(TURN_END_POLL).await;
     }
-    if let Err(why) = ended {
-        tracing::warn!(block_id = %block_id, reason = why, "fresh session given up");
+    if let Err(why) = &ended {
+        tracing::warn!(block_id = %block_id, reason = *why, "fresh session given up");
         context_reading::fresh_sent(&block_id, false);
         crate::backend::reactive::held_notes::hold(
             &block_id,
@@ -284,6 +304,11 @@ async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: 
         );
         return;
     }
+    let old_session = ended.ok().flatten();
+    if let Some(old) = &old_session {
+        tracing::info!(block_id = %block_id, old_session = %old, "fresh session: the old session ended, the next message opens a new one");
+    }
+    let first_message = with_previous_session(first_message, old_session.as_deref());
     // The old CLI exits before the handoff spawns the new one.
     let deadline = tokio::time::Instant::now() + EXIT_WAIT;
     while crate::backend::blockcontroller::get_block_controller_status(&block_id)
@@ -386,6 +411,18 @@ async fn compact_when_turn_ends(state: AppState, block_id: String, message: Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_message_names_the_session_it_replaces() {
+        assert_eq!(with_previous_session("hello".to_string(), None), "hello");
+        let m = with_previous_session("hello".to_string(), Some("sess-42"));
+        assert!(m.starts_with("hello") && m.contains("session id sess-42"), "{m}");
+    }
+
+    #[test]
+    fn a_pane_without_an_acp_controller_gets_the_settings_own_hint_rules() {
+        assert_eq!(hint_kind("no-such-block"), context_reading::HintFor::NATIVE);
+    }
 
     #[test]
     fn the_handoff_is_the_new_sessions_first_message_from_agentmux() {
