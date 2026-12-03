@@ -22,6 +22,7 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
+import { WatchedComputersList } from "./watched-computers";
 
 export { ago } from "./devices-section-state";
 
@@ -34,6 +35,13 @@ export const DEVICES_SETTINGS = {
         descriptionKey: "settings.devices.pairedDevices.description",
         section: "devices",
         keywords: ["mobile", "device", "tablet", "pair", "revoke", "viewer", "live feed", "qr code", "send", "message"],
+    }),
+    watchedComputers: settingEntry({
+        id: "devices.watched_computers",
+        labelKey: "settings.devices.watchedComputers.label",
+        descriptionKey: "settings.devices.watchedComputers.description",
+        section: "devices",
+        keywords: ["computer", "remote", "remote pane", "watch", "forget", "unpair", "pair", "swarm"],
     }),
     allowComputers: settingEntry({
         id: "devices.allow_computers",
@@ -103,6 +111,8 @@ export function DevicesSection(): JSX.Element {
                     />
                 }
             />
+            <SectionHeader label={DEVICES_SETTINGS.watchedComputers.label} />
+            <WatchedComputersList id={DEVICES_SETTINGS.watchedComputers.id} description={DEVICES_SETTINGS.watchedComputers.description} />
             <SettingRow
                 settingKey="viewer:shareterminals"
                 id={DEVICES_SETTINGS.shareTerminals.id}
