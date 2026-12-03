@@ -298,10 +298,14 @@ fn the_route_is_listed_under_openrouter_with_what_a_row_needs() {
     assert_eq!(ids, ["openrouter", "bedrock"], "the panel lists routes in catalog order: Bedrock is the second row");
     let route = catalog::route("bedrock").unwrap();
     assert_eq!((route.harness, route.key_label), ("claude", "Bedrock API key"));
-    assert_eq!(route.models.len(), 5);
+    assert_eq!(route.models.len(), 6);
     assert_eq!(route.models[0].id, "amazon.ergo-1.0", "Ergo is first in the list");
-    assert!(route.models.iter().all(|m| m.context == 1_000_000 && m.tools));
-    assert!(route.models[1..].iter().all(|m| m.id.starts_with("anthropic.") && m.images));
+    assert!(route.models.iter().all(|m| m.tools));
+    let claude: Vec<_> = route.models.iter().filter(|m| m.id.starts_with("anthropic.")).collect();
+    assert_eq!(claude.len(), 4);
+    assert!(claude.iter().all(|m| m.context == 1_000_000 && m.images));
+    let last = route.models.last().unwrap();
+    assert_eq!((last.id, last.context, last.images, last.thinking), ("deepseek.v3.2", 164_000, false, false), "DeepSeek V3.2 is the last row");
     assert!(!route.models[0].images, "Ergo reads text only");
     assert!(catalog::validate("claude", "bedrock", "").is_ok(), "the default model is one it serves");
     assert!(catalog::validate("codex", "bedrock", "").unwrap_err().contains("route bedrock serves claude, not codex"));
@@ -405,6 +409,33 @@ async fn ergo_is_asked_in_chat_completions_with_the_bearer_key_and_answers_in_me
     let ergo = catalog::route("bedrock").unwrap().model("amazon.ergo-1.0").unwrap();
     let expected = 600.0 * ergo.price_in / 1e6 + 2000.0 * ergo.price_out / 1e6 + 400.0 * ergo.price_cache_read / 1e6;
     assert!((used.cost_usd - expected).abs() < 1e-9, "{} against {expected}", used.cost_usd);
+}
+
+#[tokio::test]
+async fn deepseek_is_asked_by_its_own_name_with_its_own_limits_and_the_us_profile_does_not_cost_more() {
+    let _upstream = UPSTREAM_IN_USE.lock().await;
+    let state = test_state();
+    set_settings(&state, &[("model:bedrock_profile", "us")]);
+    let seen = bedrock_answering(Some((200, vec![("content-type", "text/event-stream")], CHAT_STREAM))).await;
+    let token = agent_on_bedrock(&state, "bd-deepseek", "deepseek.v3.2", true);
+
+    let body = json!({
+        "model": "claude-haiku-4-5-20251001", "max_tokens": 32000, "stream": true,
+        "messages": [{ "role": "user", "content": "hi" }], "thinking": { "type": "enabled", "budget_tokens": 8000 }
+    });
+    let (status, answer) = call(&state, Some(&token), URI, body).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.path, "/v1/chat/completions");
+    assert_eq!(seen.body["model"], "deepseek.v3.2", "AWS lists no profile for it: the base name goes up whatever the setting says");
+    assert_eq!(seen.body["max_completion_tokens"], 8192, "its answer is at most 8K tokens");
+    assert!(seen.body.get("reasoning_effort").is_none(), "it has no reasoning to set");
+
+    let used = spend::today("bd-deepseek", agentmux_common::time::now_ms());
+    let model = catalog::route("bedrock").unwrap().model("deepseek.v3.2").unwrap();
+    let expected = 600.0 * model.price_in / 1e6 + 2000.0 * model.price_out / 1e6 + 400.0 * model.price_cache_read / 1e6;
+    assert!((used.cost_usd - expected).abs() < 1e-9, "no 1.1 times for a model with no profile: {} against {expected}", used.cost_usd);
 }
 
 #[tokio::test]
@@ -513,7 +544,7 @@ async fn the_models_list_and_the_count_are_answered_by_the_gateway_for_every_mod
         let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/models", json!({})).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         let list: Value = serde_json::from_str(&answer).unwrap();
-        assert_eq!(list["data"].as_array().unwrap().len(), 5, "{answer}");
+        assert_eq!(list["data"].as_array().unwrap().len(), 6, "{answer}");
         let (status, answer) = call(&state, Some(&token), "/api/v1/model/bedrock/v1/messages/count_tokens", json!({ "messages": [{ "role": "user", "content": "How long is this?" }] })).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert!(serde_json::from_str::<Value>(&answer).unwrap()["input_tokens"].as_u64().unwrap() >= 1);

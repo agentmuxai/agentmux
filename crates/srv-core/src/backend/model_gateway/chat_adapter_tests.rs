@@ -263,6 +263,19 @@ fn max_tokens_is_clamped() {
 }
 
 #[test]
+fn a_model_with_rules_of_its_own_is_asked_within_them_and_without_reasoning_it_does_not_have() {
+    let rules = ChatRules { min_output: 1, max_output: 8_192, reasoning_effort: false };
+    let ask = |max: u64| {
+        let body = serde_json::to_vec(&json!({"messages": [user("x")], "max_tokens": max, "thinking": {"type": "enabled", "budget_tokens": 20_000}})).unwrap();
+        let chat = request_to_chat_with(&body, "deepseek.v3.2", "DeepSeek V3.2", rules).unwrap();
+        serde_json::from_slice::<Value>(&chat.body).unwrap()
+    };
+    assert_eq!(ask(64_000)["max_completion_tokens"], 8_192);
+    assert_eq!(ask(512)["max_completion_tokens"], 512, "a small limit is not raised for a model that does not reason first");
+    assert!(ask(512).get("reasoning_effort").is_none());
+}
+
+#[test]
 fn reasoning_effort_follows_the_thinking_budget_and_is_never_none() {
     let effort = |thinking: Option<Value>| {
         let mut request = json!({"messages": [user("x")]});

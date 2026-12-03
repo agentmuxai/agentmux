@@ -9,6 +9,7 @@
 //! (a profile id: `global.` or `us.` before the base name) and the key's header change.
 
 use super::catalog::{Model, Route};
+use super::chat_adapter::ChatRules;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -49,6 +50,31 @@ impl Profile {
             Profile::Global => 1.0,
             Profile::Us => US_PREMIUM,
         }
+    }
+}
+
+/// Whether a model is asked for under the person's profile. DeepSeek's models are served in their own region only: AWS lists no
+/// global or geographic profile for them, so the base name goes up as it is and the profile changes no price.
+pub fn takes_profile(base: &str) -> bool {
+    !base.starts_with("deepseek.")
+}
+
+/// What `model` costs under `profile`, as a multiple of its listed price.
+pub fn price_factor(profile: Profile, model: &Model) -> f64 {
+    if takes_profile(model.id) {
+        profile.price_factor()
+    } else {
+        1.0
+    }
+}
+
+/// What a model asks of its Chat Completions request. DeepSeek V3 answers at most 8,192 tokens and has no reasoning to set; a
+/// model not named here is asked for as Amazon Ergo is.
+pub fn chat_rules(base: &str) -> ChatRules {
+    if base.starts_with("deepseek.") {
+        ChatRules { min_output: 1, max_output: 8_192, reasoning_effort: false }
+    } else {
+        ChatRules::default()
     }
 }
 
@@ -121,7 +147,11 @@ pub fn region(settings: &HashMap<String, Value>) -> String {
 
 /// The id Bedrock is asked for: the catalog's base name under the profile.
 pub fn profile_model(profile: Profile, base: &str) -> String {
-    format!("{}.{base}", profile.prefix())
+    if takes_profile(base) {
+        format!("{}.{base}", profile.prefix())
+    } else {
+        base.to_string()
+    }
 }
 
 /// The request body with its `model` made the profile id of the base name it holds. A body that is not JSON, or names no model,
@@ -266,11 +296,28 @@ mod tests {
     }
 
     #[test]
+    fn deepseek_is_asked_without_a_profile_and_with_its_own_limits() {
+        for profile in [Profile::Global, Profile::Us] {
+            assert_eq!(profile_model(profile, "deepseek.v3.2"), "deepseek.v3.2");
+            let model = catalog::route(ROUTE_ID).unwrap().model("deepseek.v3.2").unwrap();
+            assert_eq!(price_factor(profile, model), 1.0);
+        }
+        let claude = catalog::route(ROUTE_ID).unwrap().model("anthropic.claude-sonnet-5-5").unwrap();
+        assert!((price_factor(Profile::Us, claude) - 1.1).abs() < 1e-9, "a model with a profile still pays for it");
+        let out: Value = serde_json::from_slice(&with_profile_model(br#"{"model":"deepseek.v3.2"}"#, Profile::Us)).unwrap();
+        assert_eq!(out["model"], "deepseek.v3.2");
+        assert_eq!(chat_rules("deepseek.v3.2"), ChatRules { min_output: 1, max_output: 8_192, reasoning_effort: false });
+        assert_eq!(chat_rules("amazon.ergo-1.0"), ChatRules::default());
+    }
+
+    #[test]
     fn a_claude_model_speaks_messages_and_any_other_speaks_chat() {
         let route = catalog::route("bedrock").unwrap();
         let wires: Vec<(&str, Wire)> = route.models.iter().map(|m| (m.id, wire_of(m))).collect();
         assert_eq!(wires[0], ("amazon.ergo-1.0", Wire::Chat));
-        assert!(wires[1..].iter().all(|(id, wire)| id.starts_with("anthropic.") && *wire == Wire::Messages), "{wires:?}");
+        let (claude, others): (Vec<_>, Vec<_>) = wires[1..].iter().partition(|(id, _)| id.starts_with("anthropic."));
+        assert!(claude.iter().all(|(_, wire)| *wire == Wire::Messages), "{wires:?}");
+        assert!(others.iter().all(|(_, wire)| *wire == Wire::Chat), "a model that is not Claude is reached through Chat Completions: {wires:?}");
         assert_eq!(chat_url(route, "eu-west-1"), "https://bedrock-runtime.eu-west-1.amazonaws.com/openai/v1/chat/completions");
     }
 
@@ -280,7 +327,7 @@ mod tests {
         assert_eq!(list["has_more"], false);
         assert_eq!(list["first_id"], "amazon.ergo-1.0");
         assert_eq!(list["data"][0], serde_json::json!({ "type": "model", "id": "amazon.ergo-1.0", "display_name": "Amazon Ergo", "created_at": "2026-01-01T00:00:00Z" }));
-        assert_eq!(list["data"].as_array().unwrap().len(), 5);
+        assert_eq!(list["data"].as_array().unwrap().len(), 6);
     }
 
     const MODEL: &str = "Claude Sonnet 5.5";

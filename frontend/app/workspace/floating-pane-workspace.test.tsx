@@ -712,6 +712,12 @@ describe("FloatingPaneWorkspace: header drag on macOS and Linux (JS-driven)", ()
     });
 
     describe("of a maximized floater", () => {
+        // The restore waits for the window to resize, or 300 ms: a test that leaves it waiting would let that timer fire
+        // after the file's environment is gone, where `window` no longer exists (an unhandled error that failed the nightly).
+        afterEach(() => {
+            window.dispatchEvent(new Event("resize"));
+        });
+
         it("restores it on the first move, then holds the cursor's place on the restored header", async () => {
             h.api.windows.isMaximized.mockResolvedValue(true);
             const { gap } = mount();
