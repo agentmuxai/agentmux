@@ -30,8 +30,10 @@ export interface RemoteDrive {
     stop(): void;
     /** Sends `text` as the person. True when the host took it; false leaves the text with the person, with `error` set. */
     send(text: string): Promise<boolean>;
-    /** What the host's `send` grant said when the feed opened. */
+    /** The host's hello said whether this computer may send: `allowed`, `off`, or something else (unknown). */
     learn(send: string): void;
+    /** The same from the open answer, which is older than any grant heard as a change while it was pending. */
+    learnFromOpen(send: string): void;
 }
 
 /** What the pane sends through, so a test can stand in for srv. */
@@ -52,6 +54,11 @@ export function createRemoteDrive(target: RemoteTarget, rpc: RemoteDriveRpc): Re
     const [error, setError] = createSignal("");
     // The text that last failed and its id: sent again as it was, the host takes it once even if the first reached it.
     let retry: { text: string; id: string } | null = null;
+    let heard = false;
+    const learn = (send: string) => {
+        setGrant(send === "allowed" ? "allowed" : send === "off" ? "off" : "unknown");
+        if (send === "off") setDriving(false);
+    };
     return {
         grant,
         driving,
@@ -84,8 +91,11 @@ export function createRemoteDrive(target: RemoteTarget, rpc: RemoteDriveRpc): Re
             }
         },
         learn(send) {
-            setGrant(send === "allowed" ? "allowed" : send === "off" ? "off" : "unknown");
-            if (send === "off") setDriving(false);
+            heard = true;
+            learn(send);
+        },
+        learnFromOpen(send) {
+            if (!heard) learn(send);
         },
     };
 }

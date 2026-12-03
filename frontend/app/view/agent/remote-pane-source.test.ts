@@ -49,6 +49,9 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
         },
         computers: async () => ({ computers: [{ id: "c1", hostname: "Area54", address: "10.0.0.2:1", paired_ms: 1 }] }),
         send: async () => ({ status: "delivered" }),
+        adoptProvider: async (blockId, provider) => {
+            calls.push(`adopt ${blockId} ${provider}`);
+        },
         close: async (blockId) => {
             calls.push(`close ${blockId}`);
         },
@@ -211,6 +214,22 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(source.drive.grant()).toBe("off");
         srv.tell({ kind: "send", send: "allowed" });
         expect(source.drive.grant()).toBe("allowed");
+    });
+
+    it("keeps a grant the host sent while the open was pending: the answer's is older", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        srv.tell({ kind: "send", send: "off" });
+        await source.open();
+        expect(source.drive.grant()).toBe("off");
+    });
+
+    it("gives the pane the provider its feed names, before its first screen is read", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        expect(srv.calls).toContain("adopt block-1 claude");
+        expect(srv.calls.indexOf("adopt block-1 claude")).toBeGreaterThan(srv.calls.indexOf("open block-1"));
     });
 
     it("says on the banner why a feed could not be opened, and still lets the pane fail its load", async () => {
