@@ -521,18 +521,20 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
                 continue;
             }
             let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-            // Copy under a temporary name and rename on success: a copy cut short never leaves a
+            // Copy under a temporary name and publish on success: a copy cut short never leaves a
             // partial file that the next pass would take for the finished one.
             let tmp = dst.join(format!(".{}.copying-{}", entry.file_name().to_string_lossy(), std::process::id()));
             if let Err(e) = std::fs::copy(entry.path(), &tmp) {
                 let _ = std::fs::remove_file(&tmp);
                 return Err(format!("copy to {}: {e}", to.display()));
             }
-            std::fs::rename(&tmp, &to).map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                format!("rename to {}: {e}", to.display())
-            })?;
-            bytes += size;
+            match publish(&tmp, &to) {
+                Ok(true) => bytes += size,
+                // The running store wrote the same file after the check above: its newer copy
+                // keeps the name and this one is dropped (Codex on #8930).
+                Ok(false) => {}
+                Err(e) => return Err(format!("publish to {}: {e}", to.display())),
+            }
         }
         Ok(bytes)
     }
@@ -541,6 +543,51 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
         return Ok(0);
     }
     copy(&src, &current_data.join("attachments"))
+}
+
+/// Give a finished copy its real name only if nothing has that name, and drop the temporary copy.
+/// Returns whether this copy took the name.
+///
+/// The running attachment store writes under the same folder while cleanup runs (a session's
+/// inline bytes, regenerated metadata), so a file can appear between the caller's `exists` check
+/// and here. A hard link fails atomically on an existing name, where the rename this replaces
+/// would have put the old version's copy over the newer one (Codex on #8930).
+fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(tmp, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || to.exists() => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(false)
+        }
+        // A filesystem without hard links (FAT, some network shares): reserve the name first,
+        // which fails on one that appeared meanwhile, then fill it from the temporary copy.
+        Err(_) => {
+            let mut out = match std::fs::OpenOptions::new().write(true).create_new(true).open(to) {
+                Ok(f) => f,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let _ = std::fs::remove_file(tmp);
+                    return Ok(false);
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(tmp);
+                    return Err(e);
+                }
+            };
+            let filled = std::fs::File::open(tmp)
+                .and_then(|mut src| std::io::copy(&mut src, &mut out))
+                .map(|_| ());
+            drop(out);
+            let _ = std::fs::remove_file(tmp);
+            if let Err(e) = filled {
+                let _ = std::fs::remove_file(to);
+                return Err(e);
+            }
+            Ok(true)
+        }
+    }
 }
 
 /// The outcome of one [`run`].

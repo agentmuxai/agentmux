@@ -358,6 +358,55 @@ fn a_symlinked_attachment_keeps_the_old_folder() {
 }
 
 #[test]
+fn a_file_the_running_version_wrote_is_never_replaced_by_the_old_copy() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.35");
+    for v in ["0.60.26", "0.60.33", "0.60.34", "0.60.35"] {
+        version(&l, v);
+    }
+    let old_attachments = l.versions_root.join("0.60.26").join("data").join("attachments");
+    std::fs::create_dir_all(&old_attachments).unwrap();
+    std::fs::write(old_attachments.join("sessions.json"), br#"{"inline_bytes": 90}"#).unwrap();
+    let running = l.versions_root.join("0.60.35").join("data").join("attachments");
+    std::fs::create_dir_all(&running).unwrap();
+    std::fs::write(running.join("sessions.json"), br#"{"inline_bytes": 1}"#).unwrap();
+
+    let report = remove(&plan(&l, &eager(), SystemTime::now(), &nothing_running()), &l, &eager(), SystemTime::now(), &nothing_running);
+    assert!(report.removed.iter().any(|(d, _)| d.file_name().is_some_and(|n| n == "0.60.26")));
+    assert_eq!(
+        std::fs::read(running.join("sessions.json")).unwrap(),
+        br#"{"inline_bytes": 1}"#,
+        "the running store's newer file keeps the name"
+    );
+}
+
+#[test]
+fn a_publish_keeps_a_destination_that_appeared_after_the_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("img-1.png");
+    let tmp = dir.path().join(".img-1.png.copying-1");
+    std::fs::write(&tmp, b"from the old version").unwrap();
+    // The running store created the same file after the caller's `exists` check.
+    std::fs::write(&to, b"newer, written by the running store").unwrap();
+
+    assert!(!publish(&tmp, &to).unwrap(), "the newer file keeps the name");
+    assert_eq!(std::fs::read(&to).unwrap(), b"newer, written by the running store");
+    assert!(!tmp.exists(), "the temporary copy is gone");
+}
+
+#[test]
+fn a_publish_takes_a_name_only_when_nothing_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let to = dir.path().join("img-1.png");
+    let tmp = dir.path().join(".img-1.png.copying-1");
+    std::fs::write(&tmp, b"the old version's copy").unwrap();
+
+    assert!(publish(&tmp, &to).unwrap());
+    assert_eq!(std::fs::read(&to).unwrap(), b"the old version's copy");
+    assert!(!tmp.exists(), "the temporary copy is gone");
+}
+
+#[test]
 fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever_else_goes() {
     let root = tempfile::tempdir().unwrap();
     let l = layout(root.path(), "0.60.35");
