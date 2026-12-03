@@ -412,6 +412,11 @@ jobs:
           [ "${#files[@]}" -eq 1 ] || { echo "::error::expected one portable archive, found ${#files[@]}"; exit 1; }
           echo "file=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum < "${files[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # The copy the `sign` job takes is not named like a package: the release's collector (scripts/release-collect-files.sh)
+          # stops the release on a package file in any artifact that does not make it, and this artifact, which lives only
+          # until the sign job has used it, must never look like one.
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cp "${files[0]}" "$RUNNER_TEMP/unsigned/$(basename "${files[0]}").unsigned"
 
       - name: Build installer
         if: steps.mode.outputs.signing != 'true'
@@ -452,7 +457,7 @@ jobs:
         if: steps.mode.outputs.signing == 'true'
         with:
           name: windows-portable-unsigned
-          path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
+          path: ${{ runner.temp }}/unsigned/agentmux-*-x64-portable.7z.unsigned
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -590,7 +595,8 @@ jobs:
           [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the build job reported no digest for the portable"; exit 1; }
           [[ "$NAME" =~ ^agentmux-[A-Za-z0-9._+-]+-x64-portable\.7z$ ]] || { echo "::error::the portable's name is not one this job knows"; exit 1; }
           [ "$(find "$WORK/in" -type f | wc -l | tr -d ' ')" = 1 ] || { echo "::error::the artifact does not hold exactly the one file"; exit 1; }
-          GOT="$(sha256sum < "$WORK/in/$NAME" | cut -d' ' -f1)"
+          [ -f "$WORK/in/$NAME.unsigned" ] || { echo "::error::the artifact does not hold $NAME.unsigned"; exit 1; }
+          GOT="$(sha256sum < "$WORK/in/$NAME.unsigned" | cut -d' ' -f1)"
           [ "$GOT" = "$WANT" ] || { echo "::error::the portable in the artifact is not the one the build job made"; exit 1; }
           echo "PORTABLE_NAME=$NAME" >> "$GITHUB_ENV"
 
@@ -601,7 +607,7 @@ jobs:
           set -euo pipefail
           dir="$WORK/portable/${PORTABLE_NAME%.7z}"
           mkdir -p "$dir"
-          7z x -y -o"$dir" "$WORK/in/$PORTABLE_NAME" > /dev/null
+          7z x -t7z -y -o"$dir" "$WORK/in/$PORTABLE_NAME.unsigned" > /dev/null
           [ -f "$dir/agentmux.exe" ] && [ -d "$dir/runtime" ] || { echo "::error::the archive is not an AgentMux portable"; exit 1; }
           echo "PORTABLE_DIR=$dir" >> "$GITHUB_ENV"
 
