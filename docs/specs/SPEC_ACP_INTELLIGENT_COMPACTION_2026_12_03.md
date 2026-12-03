@@ -1,6 +1,6 @@
 # Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent
 
-**Status:** active — approved with the recommendations of section 5; built in three PRs (P1 the reading, the hint and the listings; P2 `Agents compact`; P3 the `Agents fresh` check), the first being #8943; the harness table of section 3 was filled by the probe of 2026-12-03. **Author:** Mirin@narko, 2026-12-03. **Read at:** `origin/main` `c0c8eeb2e2`, and the pinned npm packages of dsh (0.2.2-rc.5) and pi-acp (0.0.35), read as text only (nothing was run).
+**Status:** active — approved with the recommendations of section 5; built in two PRs: the first, #8943, is P1 (the reading, the hint and the listings) and P2 (`Agents compact`) together, because the note names `Agents compact` and must not point an agent at a refused command; the second is P3 (the `Agents fresh` check); the harness table of section 3 was filled by the probe of 2026-12-03. **Author:** Mirin@narko, 2026-12-03. **Read at:** `origin/main` `c0c8eeb2e2`, and the pinned npm packages of dsh (0.2.2-rc.5) and pi-acp (0.0.35), read as text only (nothing was run).
 **Builds on:** `SPEC_AGENT_SELF_COMPACTION_2026_10_23.md` (the reading, the hint, `Agents compact` and `Agents fresh` for Claude and Codex), `SPEC_ACP_CONTROLLER_2026_04_16.md`, `SPEC_BYO_HARNESS_CUSTOM_ACP_MANIFEST_2026_11_12.md`.
 
 Marks: **[code]** read in the repository, **[read]** stated by a harness's own package or docs, **[to test]** not checked; the first real session of the build settles it.
@@ -82,7 +82,7 @@ The leader's held note keeps its two levels, but its sentence no longer says Age
 2. **Thresholds relative to the window for ACP only.** Recommended; Claude's behavior is unchanged (back-compat during the beta).
 3. **No change to `Agents fresh` beyond the per-harness check.**
 4. **No backstop for ACP in the first build.**
-5. **Three PRs:** (P1) the reading, the hint and the listings; (P2) `Agents compact` with before and after; (P3) the `Agents fresh` check across the harnesses and the wording. Each ships on its own and none changes Claude, Codex or containers.
+5. **Two PRs:** (P1 and P2) the reading, the hint, the listings and `Agents compact` with before and after, together, since the note names `Agents compact`; (P3) the `Agents fresh` check across the harnesses and the wording. None changes Claude, Codex or containers.
 
 ## 6. Files touched
 
