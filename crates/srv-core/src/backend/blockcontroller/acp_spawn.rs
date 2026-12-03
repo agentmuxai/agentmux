@@ -508,12 +508,22 @@ impl AcpStdoutReader {
         loaded
     }
 
-    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
-        let provider = self.mstore_clone.as_ref().and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten()).map(|b| {
-            crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&b.meta, "agentProvider", "")).to_string()
-        });
+    /// Record the model a harness's `session/new` or `session/resume` answer names, for the harnesses that report one.
+    /// The pane's provider is read from the store, so this runs only on the few lines that carry `configOptions`.
+    fn observe_harness_model(&self, json: &serde_json::Value) {
+        let provider = self
+            .mstore_clone
+            .as_ref()
+            .and_then(|s| s.get::<crate::backend::obj::Block>(&self.block_id_stdout).ok().flatten())
+            .map(|b| crate::backend::providers::resolve_provider_alias(&crate::backend::obj::meta_get_string(&b.meta, "agentProvider", "")).to_string());
         if let Some(model) = provider.as_deref().and_then(|p| model_the_harness_reports(p, json)) {
             crate::backend::context_reading::observe_acp_model(&self.block_id_stdout, &model);
+        }
+    }
+
+    fn on_session(&self, json: &serde_json::Value, loaded: Option<String>) {
+        if json.pointer("/result/configOptions").is_some() {
+            self.observe_harness_model(json);
         }
         let session = json
             .pointer("/result/sessionId")
