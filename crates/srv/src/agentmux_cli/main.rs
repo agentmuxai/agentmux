@@ -588,6 +588,16 @@ fn become_server(mut cmd: Command, paths: &DataPaths, mut record: ServerState) -
     if state::read(&paths.instance_dir).is_some_and(|s| s.pid == record.pid) {
         state::remove(&paths.instance_dir);
     }
+    if code == agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT {
+        // Another server (a desktop app, another launch) already uses this channel's data folder. Say so
+        // plainly, and exit 0: a service restarts a server that exits non-zero, and this refusal does not
+        // clear until that AgentMux is closed (the same reason `refused_beside_another` exits 0).
+        warn!(
+            "another AgentMux is already using this channel's data folder ({}); not starting a second server. Open that one, or stop it with `agentmux stop`.",
+            paths.data_dir.display()
+        );
+        return 0;
+    }
     code
 }
 

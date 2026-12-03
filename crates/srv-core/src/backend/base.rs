@@ -204,7 +204,18 @@ pub fn ensure_mux_presets_dir() -> Result<(), String> {
 
 // ---- Lock file ----
 
-/// File-based lock for single-instance enforcement.
+/// Why [`MuxLock::acquire_at`] could not take the lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum MuxLockError {
+    /// Another process holds it.
+    Held,
+    /// The file could not be opened or locked for another reason (permissions, a full disk).
+    Failed(String),
+}
+
+/// File-based lock for single-instance enforcement. Exclusive for the life of the process:
+/// a non-blocking `flock` on Unix and a `LockFileEx` on Windows (both released when the handle
+/// closes, including when the holder crashes).
 pub struct MuxLock {
     #[allow(dead_code)]
     file: fs::File,
@@ -213,46 +224,56 @@ pub struct MuxLock {
 impl MuxLock {
     /// Acquire an exclusive lock on the AgentMux lock file.
     /// Returns error if another instance is already running.
-    pub fn acquire() -> Result<Self, String> {
+    pub fn acquire() -> Result<Self, MuxLockError> {
         Self::acquire_at(&get_mux_lock_file())
     }
 
     /// Acquire an exclusive lock on `lock_path` (created if missing).
     #[cfg(unix)]
-    pub fn acquire_at(lock_path: &Path) -> Result<Self, String> {
+    pub fn acquire_at(lock_path: &Path) -> Result<Self, MuxLockError> {
         use std::os::unix::io::AsRawFd;
 
-        ensure_dir(lock_path.parent().unwrap_or(Path::new("/")))?;
+        ensure_dir(lock_path.parent().unwrap_or(Path::new("/"))).map_err(MuxLockError::Failed)?;
 
         let file = fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
             .open(lock_path)
-            .map_err(|e| format!("cannot open lock file {}: {}", lock_path.display(), e))?;
+            .map_err(|e| MuxLockError::Failed(format!("cannot open lock file {}: {}", lock_path.display(), e)))?;
 
         let fd = file.as_raw_fd();
         let result = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
         if result != 0 {
-            return Err("another AgentMux instance is already running".to_string());
+            let err = std::io::Error::last_os_error();
+            return match err.kind() {
+                std::io::ErrorKind::WouldBlock => Err(MuxLockError::Held),
+                _ => Err(MuxLockError::Failed(format!("cannot lock {}: {err}", lock_path.display()))),
+            };
         }
 
         Ok(MuxLock { file })
     }
 
-    /// Non-Unix fallback: just check the file can be created (no exclusion).
+    /// Windows: an exclusive `LockFileEx` on the file, held by the handle for the process's life. This
+    /// used to only check that the file could be opened, so two srvs could share one data folder and
+    /// both write its databases (task #49109); it is the same rule as the Unix `flock`.
     #[cfg(not(unix))]
-    pub fn acquire_at(lock_path: &Path) -> Result<Self, String> {
-        ensure_dir(lock_path.parent().unwrap_or(Path::new("/")))?;
+    pub fn acquire_at(lock_path: &Path) -> Result<Self, MuxLockError> {
+        ensure_dir(lock_path.parent().unwrap_or(Path::new("/"))).map_err(MuxLockError::Failed)?;
 
         let file = fs::OpenOptions::new()
             .create(true)
             .write(true)
-            .truncate(true)
+            .truncate(false)
             .open(lock_path)
-            .map_err(|e| format!("cannot open lock file {}: {}", lock_path.display(), e))?;
+            .map_err(|e| MuxLockError::Failed(format!("cannot open lock file {}: {}", lock_path.display(), e)))?;
 
-        Ok(MuxLock { file })
+        match crate::registry::try_lock_exclusive(&file) {
+            Ok(true) => Ok(MuxLock { file }),
+            Ok(false) => Err(MuxLockError::Held),
+            Err(e) => Err(MuxLockError::Failed(format!("cannot lock {}: {e}", lock_path.display()))),
+        }
     }
 }
 
@@ -262,28 +283,43 @@ pub const SRV_DATA_LOCK_FILE: &str = "srv.lock";
 /// Data-dir locks this process holds, kept for its lifetime.
 static DATA_DIR_LOCKS: std::sync::Mutex<Vec<(PathBuf, MuxLock)>> = std::sync::Mutex::new(Vec::new());
 
+/// Why srv could not take its data-dir lock.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DataDirLockError {
+    /// Another AgentMux server holds this folder's lock: one srv per set of databases.
+    Held { dir: PathBuf, lock: PathBuf },
+    /// The lock file could not be opened or locked (permissions, a full disk).
+    Failed { dir: PathBuf, why: String },
+}
+
+impl std::fmt::Display for DataDirLockError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Held { dir, lock } => write!(f, "another agentmux-srv is already using {} (lock {})", dir.display(), lock.display()),
+            Self::Failed { dir, why } => write!(f, "cannot take the data-dir lock of {}: {why}", dir.display()),
+        }
+    }
+}
+
 /// Take srv's exclusive lock on `data_dir` (`<data_dir>/srv.lock`): one srv per
 /// set of databases, however each was started — launcher, host or `--headless`
 /// (SPEC_SRV_HEADLESS_MODE §3.2; Codex P1 on #3893). Idempotent within a
 /// process, so headless setup can take it early and bootstrap again later.
-/// Advisory `flock` on Unix; not exclusive elsewhere (see `MuxLock`).
-pub fn acquire_data_dir_lock(data_dir: &Path) -> Result<(), String> {
+/// Advisory `flock` on Unix, `LockFileEx` on Windows (see `MuxLock`).
+pub fn acquire_data_dir_lock(data_dir: &Path) -> Result<(), DataDirLockError> {
     let mut held = DATA_DIR_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
     if held.iter().any(|(p, _)| p == data_dir) {
         return Ok(());
     }
     let lock_path = data_dir.join(SRV_DATA_LOCK_FILE);
-    let mut lock = MuxLock::acquire_at(&lock_path).map_err(|_| {
-        format!(
-            "another agentmux-srv is already using {} (lock {})",
-            data_dir.display(),
-            lock_path.display()
-        )
+    let mut lock = MuxLock::acquire_at(&lock_path).map_err(|e| match e {
+        MuxLockError::Held => DataDirLockError::Held { dir: data_dir.to_path_buf(), lock: lock_path.clone() },
+        MuxLockError::Failed(why) => DataDirLockError::Failed { dir: data_dir.to_path_buf(), why },
     })?;
     // Record who holds it, so a launcher that finds the lock held by an srv
     // its own launcher left behind can stop that srv instead of failing to
     // start (crates/launcher/src/stale_srv.rs). Best effort: the lock itself
-    // is the flock, not the contents.
+    // is the lock, not the contents.
     {
         use std::io::{Seek, Write};
         let _ = lock.file.set_len(0);
