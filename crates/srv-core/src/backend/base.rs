@@ -255,9 +255,15 @@ impl MuxLock {
         Ok(MuxLock { file })
     }
 
-    /// Windows: an exclusive `LockFileEx` on the file, held by the handle for the process's life. This
-    /// used to only check that the file could be opened, so two srvs could share one data folder and
-    /// both write its databases (task #49109); it is the same rule as the Unix `flock`.
+    /// Windows: an exclusive `LockFileEx` on a byte range far past the PID `srv.lock` holds, taken by the
+    /// handle for the process's life. This used to only check that the file could be opened, so two srvs
+    /// could share one data folder and both write its databases (task #49109); it is the same rule as the
+    /// Unix `flock`.
+    ///
+    /// The range starts past any PID a reader could care about because a Windows byte-range lock is
+    /// mandatory: locking the bytes that hold the PID would make `srv.lock` unreadable to every other
+    /// process that looks for a live srv there (`old_versions`, `slug_migration`), which used to read it
+    /// while a server ran.
     #[cfg(not(unix))]
     pub fn acquire_at(lock_path: &Path) -> Result<Self, MuxLockError> {
         ensure_dir(lock_path.parent().unwrap_or(Path::new("/"))).map_err(MuxLockError::Failed)?;
@@ -269,13 +275,18 @@ impl MuxLock {
             .open(lock_path)
             .map_err(|e| MuxLockError::Failed(format!("cannot open lock file {}: {}", lock_path.display(), e)))?;
 
-        match crate::registry::try_lock_exclusive(&file) {
+        match crate::registry::try_lock_exclusive_range(&file, LOCK_RANGE_OFFSET, 1) {
             Ok(true) => Ok(MuxLock { file }),
             Ok(false) => Err(MuxLockError::Held),
             Err(e) => Err(MuxLockError::Failed(format!("cannot lock {}: {e}", lock_path.display()))),
         }
     }
 }
+
+/// The byte a Windows lock takes, far past the PID `srv.lock` records at its start (see
+/// [`MuxLock::acquire_at`]). Unix takes the whole file with `flock`, which does not block reads.
+#[cfg(not(unix))]
+const LOCK_RANGE_OFFSET: u64 = u32::MAX as u64;
 
 /// File srv locks in the directory holding its databases.
 pub const SRV_DATA_LOCK_FILE: &str = "srv.lock";
@@ -705,6 +716,19 @@ mod tests {
     fn test_lock_file_path() {
         let lock = get_mux_lock_file();
         assert!(lock.to_string_lossy().ends_with("wave.lock"));
+    }
+
+    /// The data-dir lock, on every platform: held by this process (re-entrant), refusing another handle,
+    /// and — on Windows, where a byte-range lock is mandatory — leaving the recorded PID readable to
+    /// another process, which `old_versions::recorded_srv_pid` and `slug_migration` rely on (task #49109).
+    #[test]
+    fn the_data_dir_lock_refuses_a_second_holder_and_keeps_the_pid_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        acquire_data_dir_lock(dir.path()).expect("the first holder takes it");
+        let lock = dir.path().join(SRV_DATA_LOCK_FILE);
+        let pid = std::fs::read_to_string(&lock).expect("the PID is readable while the lock is held");
+        assert_eq!(pid.trim().parse::<u32>().ok(), Some(std::process::id()));
+        assert_eq!(MuxLock::acquire_at(&lock).err(), Some(MuxLockError::Held), "another handle is refused");
     }
 
     #[test]
