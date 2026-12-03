@@ -12,8 +12,11 @@ import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
-import { createSignal, For, onMount, Show, type JSX } from "solid-js";
+import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { ago } from "./devices-section-state";
+
+/** How often the list is read again while Settings shows it: a computer paired in the Swarm appears without a reopen. */
+const REFRESH_MS = 5_000;
 
 /** What the list reads and does, so a test can stand in for srv. */
 export interface WatchedComputersApi {
@@ -33,10 +36,15 @@ export function createWatchedComputers(api: WatchedComputersApi = srvApi) {
     const [computers, setComputers] = createSignal<RemoteComputerInfo[] | null>(null);
     const [error, setError] = createSignal("");
     const [forgetting, setForgetting] = createSignal("");
+    // The error showing is the list's own, so a read that works takes it away and a forget's failure stays.
+    let loadFailed = false;
     const load = async () => {
         try {
             setComputers(await api.list());
+            if (loadFailed) setError("");
+            loadFailed = false;
         } catch (err) {
+            loadFailed = true;
             setError(t("settings.devices.watched.loadFailed", { message: err instanceof Error ? err.message : String(err) }));
             setComputers((current) => current ?? []);
         }
@@ -89,7 +97,12 @@ function WatchedRow(props: { s: WatchedComputers; computer: RemoteComputerInfo }
 /** The Computers you watch row: what it is, what went wrong, and the table of computers (or that there are none). */
 export function WatchedComputersList(props: { id: string; description: string; api?: WatchedComputersApi }): JSX.Element {
     const s = createWatchedComputers(props.api);
-    onMount(() => void s.load());
+    onMount(() => {
+        void s.load();
+        // srv has no event for a pairing made elsewhere (the Swarm's panel), so the list reads again now and then.
+        const timer = setInterval(() => void s.load(), REFRESH_MS);
+        onCleanup(() => clearInterval(timer));
+    });
     return (
         <div id={`setting-${props.id}`} class="setting-row">
             <div class="setting-devices-description">{props.description}</div>

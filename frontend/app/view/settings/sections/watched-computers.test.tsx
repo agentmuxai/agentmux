@@ -5,11 +5,14 @@
 // again after it; a failure is said in words and the list stays.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import { WatchedComputersList, type WatchedComputersApi } from "./watched-computers";
 
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
 
 const AREA54: RemoteComputerInfo = { id: "c1", hostname: "Area54", address: "10.0.0.2:5000", paired_ms: Date.now() - 5 * 60_000 };
 const STARPOWER: RemoteComputerInfo = { id: "c2", hostname: "starpower", address: "10.0.0.3:5000", paired_ms: Date.now() - 3 * 3600_000 };
@@ -49,6 +52,27 @@ describe("WatchedComputersList", () => {
         await waitFor(() => expect(forgotten).toEqual(["c1"]));
         await waitFor(() => expect(container.textContent).not.toContain("Area54"));
         expect(container.textContent).toContain("starpower");
+    });
+
+    it("reads the list again now and then, so a computer paired elsewhere appears, and a failed read goes when one works", async () => {
+        vi.useFakeTimers();
+        let held: RemoteComputerInfo[] = [];
+        let failing = true;
+        const api: WatchedComputersApi = {
+            list: async () => {
+                if (failing) throw new Error("srv is busy");
+                return [...held];
+            },
+            forget: async () => {},
+        };
+        const { container } = render(() => <WatchedComputersList id="devices.watched_computers" description="About" api={api} />);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(screen.getByRole("alert").textContent).toBe("The computers you watch could not be read: srv is busy");
+        failing = false;
+        held = [AREA54];
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(container.textContent).toContain("Area54");
+        expect(screen.queryByRole("alert")).toBeNull();
     });
 
     it("says in words when a computer could not be forgotten, and keeps it listed", async () => {
