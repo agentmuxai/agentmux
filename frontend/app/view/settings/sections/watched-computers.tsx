@@ -79,7 +79,7 @@ function WatchedRow(props: { s: WatchedComputers; computer: RemoteComputerInfo }
             <td class="setting-devices-name">{computer.hostname}</td>
             <td data-label={t("settings.devices.watched.address")}>{computer.address}</td>
             <td data-label={t("settings.devices.watched.paired")}>{ago(computer.paired_ms, Date.now())}</td>
-            <td>
+            <td class="setting-devices-actions">
                 <Button
                     tone="danger"
                     busy={s.forgetting() === computer.id}
@@ -114,7 +114,7 @@ export function WatchedComputersList(props: { id: string; description: string; a
             <Show when={s.computers()} fallback={<div class="setting-devices-empty">{t("settings.devices.watched.loading")}</div>}>
                 {(list) => (
                     <Show when={list().length > 0} fallback={<div class="setting-devices-empty">{t("settings.devices.watched.empty")}</div>}>
-                        <table class="setting-devices">
+                        <table class="setting-devices setting-devices--watched">
                             <thead>
                                 <tr>
                                     <th>{t("settings.devices.watched.name")}</th>

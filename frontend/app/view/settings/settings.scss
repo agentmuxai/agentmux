@@ -591,6 +591,16 @@
     }
 }
 
+// A cell of a table's buttons (Computers you watch has four columns: its fourth is Forget, not a labelled value).
+.setting-devices-actions {
+    white-space: nowrap;
+}
+
+// Computers you watch: an address has no place to break, so it breaks anywhere rather than leave the pane.
+.setting-devices--watched td {
+    overflow-wrap: anywhere;
+}
+
 .setting-devices-name {
     overflow-wrap: anywhere;
 }
@@ -628,12 +638,12 @@
             grid-column: 1 / -1;
         }
 
-        td:nth-child(n + 2):nth-child(-n + 4)::before {
+        td:nth-child(n + 2):nth-child(-n + 4):not(.setting-devices-actions)::before {
             content: attr(data-label) ": ";
             color: var(--secondary-text-color);
         }
 
-        td:nth-child(4) {
+        td:nth-child(4):not(.setting-devices-actions) {
             display: flex;
             align-items: center;
             gap: var(--space-2);
