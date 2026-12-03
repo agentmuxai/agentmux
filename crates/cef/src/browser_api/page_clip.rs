@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::canvas_clip::Expected;
 use super::cdp::CdpSession;
 use super::page_state::SecretBoxes;
 use super::types::{ScreenshotData, ScreenshotRegion, ScreenshotReq};
@@ -159,7 +160,7 @@ async fn at_the_top(cdp: &mut CdpSession) -> bool {
 }
 
 /// The capture, in the view made for it. The view is put back by the caller.
-async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq, canvas: Option<(i64, &str)>) -> Result<ScreenshotData, String> {
+async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq, canvas: Option<(i64, &str)>, expect: Option<Expected>) -> Result<ScreenshotData, String> {
     let before = metrics(cdp).await?;
     let width = before.client.0;
     let mut height = viewport_height(before.content.1, before.client.1);
@@ -183,6 +184,9 @@ async fn captured(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotR
     let (planned, scale, canvas) = match canvas {
         Some((backend, name)) => {
             let t = super::canvas_clip::target(cdp, backend, name).await?;
+            if expect.is_some_and(|e| !super::canvas_clip::same_in_capture(&e, &t)) {
+                return Err("the canvas is drawn or shaped differently in the layout of a capture (it changes with the viewport), so the picture would not show what a click acts on: nothing was asked".to_string());
+            }
             let r = &t.region;
             let (x, y) = (r.x.max(0.0), r.y.max(0.0));
             let (width, height) = (r.x + r.width - x, r.y + r.height - y);
@@ -258,6 +262,12 @@ fn canvas_node(state: &Arc<AppState>, block_id: &str, name: &str) -> Result<(i64
 /// A screenshot of the whole page or a region of it. Refused while the pane is zoomed (its view is already
 /// emulated: reset the zoom first).
 pub async fn capture(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq) -> Result<ScreenshotData, String> {
+    capture_expecting(state, cdp, req, None).await
+}
+
+/// `capture`, and for a canvas: refused when, in the layout the capture makes, it is not the canvas `expect` says it was in the
+/// pane's own layout.
+pub async fn capture_expecting(state: &Arc<AppState>, cdp: &mut CdpSession, req: &ScreenshotReq, expect: Option<Expected>) -> Result<ScreenshotData, String> {
     if super::zoom::input_scale(cdp.label()) != 1.0 {
         return Err("this pane is zoomed: reset the zoom (Browser zoom reset) before asking for the whole page or a region".to_string());
     }
@@ -271,7 +281,7 @@ pub async fn capture(state: &Arc<AppState>, cdp: &mut CdpSession, req: &Screensh
     }
     let own = metrics(cdp).await?;
     let (scroll, own_height) = (own.scroll, own.client.1);
-    let result = captured(state, cdp, req, canvas.map(|(backend, _, name)| (backend, name))).await;
+    let result = captured(state, cdp, req, canvas.map(|(backend, _, name)| (backend, name)), expect).await;
     // Whatever came of it, the view is the pane's own again, scrolled where it was. The page takes a moment to show
     // its own size once the emulation is cleared, and a scroll before that is held to the taller view.
     let _ = cdp.call("Emulation.clearDeviceMetricsOverride", json!({})).await;

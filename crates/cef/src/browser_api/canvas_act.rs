@@ -262,7 +262,7 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
         let (scroll, client) = view(cdp).await?;
         fits_capture((seen.region.x, seen.region.y, shown.0, shown.1), scroll, client.0)?;
         let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
-        let card = super::page_clip::capture(state, cdp, &shot).await?;
+        let card = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
         // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
         // resizes with the viewport) is not the one the person would approve.
         let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
