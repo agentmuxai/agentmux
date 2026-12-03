@@ -39,17 +39,18 @@ async fn names_in(state: &AppState, pane: &str, within: std::time::Duration) -> 
 
 /// What the pane's file inputs held when a hand-off began, to tell what the person added.
 pub(crate) struct Watch {
-    before: Option<Vec<String>>,
+    /// The names then, and how many frames could not be read then.
+    before: Option<(Vec<String>, usize)>,
 }
 
 impl Watch {
     pub(crate) async fn begin(state: &AppState, pane: &str) -> Self {
-        Self { before: names_in(state, pane, BASELINE_WITHIN).await.ok().map(|(names, _)| names) }
+        Self { before: names_in(state, pane, BASELINE_WITHIN).await.ok() }
     }
 
     /// The sentence for the agent once the person clicked Done: what they attached.
     pub(crate) async fn sentence(&self, state: &AppState, pane: &str) -> String {
-        sentence(self.before.as_deref(), names_in(state, pane, READ_WITHIN).await)
+        sentence(self.before.as_ref().map(|(names, unreadable)| (names.as_slice(), *unreadable)), names_in(state, pane, READ_WITHIN).await)
     }
 }
 
@@ -75,10 +76,14 @@ fn shown(name: &str) -> String {
 }
 
 /// The agent's sentence from what the inputs held before and now.
-fn sentence(before: Option<&[String]>, now: Result<(Vec<String>, usize), String>) -> String {
-    let (Some(before), Ok((now, unreadable))) = (before, now) else {
+fn sentence(before: Option<(&[String], usize)>, now: Result<(Vec<String>, usize), String>) -> String {
+    let (Some((before, unreadable_before)), Ok((now, unreadable))) = (before, now) else {
         return "AgentMux could not check whether a file was attached: look at the page in a snapshot.".to_string();
     };
+    // Names carry no frame, so a frame that could not be read at the start and can now makes the files it held look new.
+    if unreadable_before > unreadable {
+        return "AgentMux could not check whether a file was attached (a frame of the page could not be read when the hand-off began): look at the page in a snapshot.".to_string();
+    }
     let new = added(before, &now);
     let unseen = if unreadable > 0 { format!(" ({unreadable} frame(s) could not be read.)") } else { String::new() };
     if new.is_empty() {
@@ -107,26 +112,36 @@ mod tests {
 
     #[test]
     fn the_agent_is_told_the_names_and_that_it_has_not_the_file() {
-        let s = sentence(Some(&v(&[])), Ok((v(&["a.pdf", "b.png"]), 0)));
+        let s = sentence(Some((&v(&[]), 0)), Ok((v(&["a.pdf", "b.png"]), 0)));
         assert_eq!(s, "The person attached: \"a.pdf\", \"b.png\". You did not receive the file itself.");
     }
 
     #[test]
     fn no_new_file_says_so_and_counts_the_frames_it_could_not_read() {
-        assert_eq!(sentence(Some(&v(&["a.pdf"])), Ok((v(&["a.pdf"]), 0))), "No file was attached to a file input.");
-        assert!(sentence(Some(&v(&[])), Ok((v(&[]), 2))).contains("2 frame(s) could not be read"));
+        assert_eq!(sentence(Some((&v(&["a.pdf"]), 0)), Ok((v(&["a.pdf"]), 0))), "No file was attached to a file input.");
+        assert!(sentence(Some((&v(&[]), 2)), Ok((v(&[]), 2))).contains("2 frame(s) could not be read"));
+    }
+
+    #[test]
+    fn a_frame_unreadable_at_the_start_and_readable_now_is_not_taken_for_new_files() {
+        // The frame's old file shows now, and the start never saw it: it is not an attachment.
+        let s = sentence(Some((&v(&[]), 1)), Ok((v(&["old.pdf"]), 0)));
+        assert!(s.contains("could not check") && !s.contains("old.pdf"), "{s}");
+        // A frame unreadable both times is what it was: the answer stands, with the count.
+        let s = sentence(Some((&v(&["a.pdf"]), 1)), Ok((v(&["a.pdf", "b.pdf"]), 1)));
+        assert!(s.contains("\"b.pdf\"") && s.contains("1 frame(s) could not be read"), "{s}");
     }
 
     #[test]
     fn a_read_that_failed_is_not_taken_for_no_file() {
         assert!(sentence(None, Ok((v(&["a.pdf"]), 0))).contains("could not check"), "no baseline");
-        assert!(sentence(Some(&v(&[])), Err("no host".into())).contains("could not check"), "no answer now");
+        assert!(sentence(Some((&v(&[]), 0)), Err("no host".into())).contains("could not check"), "no answer now");
     }
 
     #[test]
     fn many_names_are_counted_and_odd_characters_are_dropped() {
         let many: Vec<String> = (0..13).map(|i| format!("f{i}.txt")).collect();
-        let s = sentence(Some(&[]), Ok((many, 0)));
+        let s = sentence(Some((&[], 0)), Ok((many, 0)));
         assert!(s.contains("and 3 more") && s.contains("\"f9.txt\"") && !s.contains("f10.txt"), "{s}");
         assert_eq!(shown("a\u{0}\nb.pdf"), "\"ab.pdf\"");
     }

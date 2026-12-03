@@ -46,7 +46,14 @@ fn handoff() -> &'static Mutex<HashSet<String>> {
     H.get_or_init(Default::default)
 }
 
-pub(crate) fn set_handoff(panes: Vec<String>) {
+/// The targets a chooser of `pane` is kept under: the pane itself and each native popup window it opened (a popup's chooser is
+/// kept under the popup's label, `popup_openers` maps a label to its opener).
+fn chooser_targets(pane: &str, popup_openers: &HashMap<String, String>) -> Vec<String> {
+    let popups = popup_openers.iter().filter(|(_, opener)| opener.as_str() == pane).map(|(label, _)| label.clone());
+    std::iter::once(pane.to_string()).chain(popups).collect()
+}
+
+pub(crate) fn set_handoff(state: &crate::state::AppState, panes: Vec<String>) {
     let now: HashSet<String> = panes.into_iter().collect();
     let started: Vec<String> = {
         let mut held = handoff().lock();
@@ -56,8 +63,12 @@ pub(crate) fn set_handoff(panes: Vec<String>) {
     };
     // A chooser the agent's own click left parked is the agent's: once the pane is the person's it is let go, so the
     // person's click opens their own dialog and nothing of the agent's answers into it later.
+    // That goes for the pane's popup windows too: the hand-off names the opener, the chooser is under the popup's label.
+    let openers = state.popup_openers.lock().clone();
     for pane in started {
-        super::chooser_hold::release_held(&pane);
+        for target in chooser_targets(&pane, &openers) {
+            super::chooser_hold::release_held(&target);
+        }
     }
 }
 
@@ -270,6 +281,19 @@ wrap_jsdialog_handler! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handed_off_pane_lets_go_of_the_choosers_of_its_popups_too() {
+        let openers: HashMap<String, String> = [("popup-1", "pane-a"), ("popup-2", "pane-a"), ("popup-3", "pane-b")]
+            .into_iter()
+            .map(|(l, o)| (l.to_string(), o.to_string()))
+            .collect();
+        let mut got = chooser_targets("pane-a", &openers);
+        got.sort();
+        assert_eq!(got, ["pane-a", "popup-1", "popup-2"], "its own and its popups', not another pane's");
+        assert_eq!(chooser_targets("pane-c", &openers), ["pane-c"]);
+    }
+
 
     #[test]
     fn a_flood_is_counted_within_its_window_only() {
