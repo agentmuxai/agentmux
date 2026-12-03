@@ -56,15 +56,15 @@ export interface RemoteChannel {
      *  advertised. Display only. */
     os?: string;
     agents: RemoteAgent[];
+    /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
+     *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
+    paired_computer?: string;
 }
 
 export interface RemoteHost {
     host_id: string;
     display_name: string;
     tier: "host" | "lan" | "cloud";
-    /** The computer this one paired with to watch its agents that this host is (its id), when it is one: set by srv
-     *  from the host's address and name, which the name alone can't give (two machines may share one). */
-    paired_computer?: string;
     channels: RemoteChannel[];
 }
 
@@ -127,7 +127,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
             out.push({
                 key: `${host.host_id}/${ch.channel}`,
                 host: host.display_name,
-                pairedComputer: host.paired_computer,
+                pairedComputer: ch.paired_computer,
                 title: channelsOnHost > 1 ? `${host.display_name} · ${ch.channel}` : host.display_name,
                 badge: BADGES[host.tier] ?? host.tier,
                 tier: host.tier,
