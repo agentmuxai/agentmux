@@ -341,6 +341,22 @@ fn an_old_folders_attachments_are_carried_forward_before_it_is_removed() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symlinked_attachment_keeps_the_old_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.35");
+    for v in ["0.60.26", "0.60.33", "0.60.34", "0.60.35"] {
+        version(&l, v);
+    }
+    let attachments = l.versions_root.join("0.60.26").join("data").join("attachments");
+    std::fs::create_dir_all(&attachments).unwrap();
+    std::os::unix::fs::symlink("/etc/hosts", attachments.join("link.png")).unwrap();
+    let report = remove(&plan(&l, &eager(), SystemTime::now(), &nothing_running()), &l, &eager(), SystemTime::now(), &nothing_running);
+    assert!(l.versions_root.join("0.60.26").is_dir(), "kept: it holds a link we will not follow");
+    assert!(report.skipped.iter().any(|(d, why)| d.file_name().is_some_and(|n| n == "0.60.26") && why.contains("attachments")));
+}
+
 #[test]
 fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever_else_goes() {
     let root = tempfile::tempdir().unwrap();

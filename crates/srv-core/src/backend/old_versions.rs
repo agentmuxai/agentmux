@@ -504,16 +504,34 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
         for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))?.flatten() {
             let file_type = entry.file_type().map_err(|e| format!("type of {}: {e}", entry.path().display()))?;
             if file_type.is_symlink() {
-                continue;
+                // Its target may be outside the version folder; keep the whole folder rather than
+                // drop an attachment an old conversation shows.
+                return Err(format!("{} is a symlink, so it is not carried", entry.path().display()));
             }
             let to = dst.join(entry.file_name());
             if file_type.is_dir() {
                 bytes += copy(&entry.path(), &to)?;
-            } else if !to.exists() {
-                let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                std::fs::copy(entry.path(), &to).map_err(|e| format!("copy to {}: {e}", to.display()))?;
-                bytes += size;
+                continue;
             }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if to.exists() && std::fs::metadata(&to).map(|m| m.len()).ok() == Some(size) {
+                continue;
+            }
+            // Copy under a temporary name and rename on success: a copy cut short never leaves a
+            // partial file that the next pass would take for the finished one.
+            let tmp = dst.join(format!(".{}.copying-{}", entry.file_name().to_string_lossy(), std::process::id()));
+            if let Err(e) = std::fs::copy(entry.path(), &tmp) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("copy to {}: {e}", to.display()));
+            }
+            if to.exists() {
+                let _ = std::fs::remove_file(&to);
+            }
+            std::fs::rename(&tmp, &to).map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                format!("rename to {}: {e}", to.display())
+            })?;
+            bytes += size;
         }
         Ok(bytes)
     }
