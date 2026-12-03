@@ -126,6 +126,43 @@ async fn a_pane_move_that_fails_after_the_layouts_changed_puts_them_back() {
     assert_eq!(everything(&state, &tabs).await, before, "both layouts and every block are as they were");
 }
 
+/// Placed alone in an empty tab, a pinned pane's pin is settled away; putting the move back brings the pane to its own
+/// tab and the pin with it. (A move that fails after the pane is placed is put back by the same `put_pane_back`; the
+/// state it undoes is made here by a move that goes through, since no later step can be made to fail on an empty tab.)
+#[tokio::test]
+async fn putting_back_a_move_into_an_empty_tab_pins_the_pane_again() {
+    let state = test_state();
+    let (ws, tabs, blocks) = seeded(&state).await;
+    let empty = dispatch_apply(&state, Command::CreateTab { workspace_id: ws.clone(), name: "Empty".into() })
+        .await
+        .iter()
+        .find_map(|e| match e {
+            Event::TabCreated { tab_id, .. } => Some(tab_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    pin_block(&state, &ws, &blocks[0]).await.unwrap();
+    let mut all = tabs.clone();
+    all.push(empty.clone());
+    let before = everything(&state, &all).await;
+    let pins_before = state.srv_state.lock().await.workspaces[&ws].pins.clone();
+    let undo = Undo {
+        moved: vec![(blocks[0].clone(), 0)],
+        layouts: [tabs[0].as_str(), empty.as_str()].iter().filter_map(|t| layout_row(&state, t)).collect(),
+        layouts_touched: true,
+        pins: Some((ws.clone(), pins_before)),
+    };
+
+    let stack = vec![blocks[0].clone()];
+    move_pane(&state, (&tabs[0], &empty), (&stack, &blocks[0]), None).await.unwrap();
+    assert!(state.srv_state.lock().await.workspaces[&ws].pins.is_empty(), "alone in the empty tab, its pin was settled away");
+
+    put_pane_back(&state, (&tabs[0], &empty), undo).await;
+    assert_eq!(everything(&state, &all).await, before, "the pane and both layouts are as they were");
+    let pins = state.srv_state.lock().await.workspaces[&ws].pins.clone();
+    assert_eq!(pins.iter().map(|p| p.block_id.clone()).collect::<Vec<_>>(), vec![blocks[0].clone()], "and it is pinned again");
+}
+
 /// The example: pin on Tab 1, unpin on Tab 4. The pane is in Tab 4's tree and in no other tab, and Tab 1 keeps its
 /// other pane.
 #[tokio::test]
