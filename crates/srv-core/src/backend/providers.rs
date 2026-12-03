@@ -532,6 +532,24 @@ pub fn retired_reason(provider_id: &str) -> Option<&'static str> {
     }
 }
 
+/// Why an agent that names `provider_id` cannot start in this build, or `None` when the harness is here. A harness AgentMux
+/// retired gives its own sentence ([`retired_reason`]); any other that is not here (an agent written by a newer AgentMux, or a
+/// harness taken out) says so. Either way the agent is kept with its history, and can be changed to another harness or deleted.
+/// This is the one place a removed harness is said: a harness that is taken out is added to [`retired_reason`], not given a
+/// message of its own.
+pub fn harness_unusable_reason(provider_id: &str) -> Option<String> {
+    if get_provider(provider_id).is_some() {
+        return None;
+    }
+    Some(match retired_reason(provider_id) {
+        Some(why) => why.to_string(),
+        None => format!(
+            "This agent uses the harness '{}', which this version of AgentMux does not have. It is kept as it is, with its history: change it to another harness, or delete it.",
+            provider_id.trim()
+        ),
+    })
+}
+
 /// What a pane that used a retired harness is told, by the output format it was opened with. Panes record that format
 /// at launch (`agentOutputFormat`), so a pane restored from before the harness was removed is recognised without its
 /// definition.

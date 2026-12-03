@@ -215,11 +215,21 @@ pub(super) async fn handle_discovery(State(state): State<AppState>) -> Json<serd
             "local_url": local_url,
             "addressable": reachable,
             "agents": agents,
-            "cross_channel": cross_channel,
+            "cross_channel": cross_channel, "unreadable": unreadable_records(&state),
         },
         "lan": lan,
         "wan": { "local_agents_subscribed": wan_agents },
     }))
+}
+
+/// The agent records on this host that this build cannot read (a newer AgentMux wrote them, or the file is damaged), each with
+/// why: they are on disk and kept exactly as they are, but they are not in `agents`, and an agent that does not appear is a
+/// question nobody can answer. `kind` says which record it is (`definition` or `instance`).
+fn unreadable_records(state: &AppState) -> Vec<serde_json::Value> {
+    let row = |kind: &str, r: crate::registry::UnreadableRecord| json!({ "kind": kind, "id": r.id, "name": r.name, "provider": r.provider, "reason": r.reason });
+    let defs = state.mstore.shared_def_registry().and_then(|d| d.list_unreadable().ok()).unwrap_or_default();
+    let instances = state.mstore.shared_agent_registry().and_then(|r| r.list_unreadable().ok()).unwrap_or_default();
+    defs.into_iter().map(|r| row("definition", r)).chain(instances.into_iter().map(|r| row("instance", r))).collect()
 }
 
 /// The name a host agent is listed under: its row's, else its definition's.
@@ -295,5 +305,24 @@ mod name_tests {
         assert_eq!(listed_name("Loap #3", Some("Loap-3")), "Loap #3", "the row's own name wins");
         assert_eq!(listed_name("", Some("Tansy")), "Tansy");
         assert_eq!(listed_name("", None), "", "no definition either: still empty, not invented");
+    }
+}
+
+#[cfg(test)]
+mod unreadable_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn discovery_lists_the_records_it_cannot_read_with_why_instead_of_leaving_the_agent_out() {
+        let state = crate::server::tests::test_state();
+        let dir = tempfile::tempdir().unwrap();
+        state.mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+        assert!(unreadable_records(&state).is_empty());
+        let newer = json!({ "schema_version": 2, "data": { "id": "nova-id", "name": "Nova", "provider": "claude" } });
+        std::fs::write(dir.path().join("definitions").join("nova-id.json"), serde_json::to_vec_pretty(&newer).unwrap()).unwrap();
+        let listed = unreadable_records(&state);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!((listed[0]["kind"].as_str(), listed[0]["id"].as_str(), listed[0]["name"].as_str()), (Some("definition"), Some("nova-id"), Some("Nova")));
+        assert!(listed[0]["reason"].as_str().unwrap().contains("newer AgentMux"), "{listed:?}");
     }
 }

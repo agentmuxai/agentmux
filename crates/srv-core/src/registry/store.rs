@@ -16,7 +16,8 @@ use serde_json::Value;
 use thiserror::Error;
 
 use super::atomic::{rename_atomic, write_atomic};
-use super::schema::{validate, NamedAgentRecord, ValidationError, MAX_SUPPORTED_SCHEMA};
+use super::schema::{validate, NamedAgentRecord, ValidationError, MAX_SUPPORTED_SCHEMA, MIN_SUPPORTED_SCHEMA};
+use super::unreadable::{self, UnreadableRecord};
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
@@ -375,6 +376,35 @@ impl Registry {
     }
 }
 
+/// Where an instance record keeps what an unreadable one is explained from.
+const INSTANCE_SHAPE: unreadable::Shape = unreadable::Shape {
+    name_key: "instance_name",
+    provider_key: None,
+    version_keys: &["last_launched_by_version", "created_by_version"],
+    min: MIN_SUPPORTED_SCHEMA,
+    max: MAX_SUPPORTED_SCHEMA,
+};
+
+impl Registry {
+    /// The active instance files [`Self::list_active`] leaves out, each with why. Reads only: the files stay as they are.
+    pub fn list_unreadable(&self) -> Result<Vec<UnreadableRecord>, RegistryError> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            if !path.is_file() || super::atomic::is_temp_file(&path) || path.extension().and_then(|s| s.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if let Err(e) = read_and_validate_bytes(&bytes, stem) {
+                out.push(unreadable::explain(&bytes, stem, &INSTANCE_SHAPE, &e.to_string()));
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+}
+
 /// Paths of the `*.json` files under `dir` whose record belongs to
 /// `agent_id` — by file key (instance id) or by `definition_id`. A missing
 /// directory yields nothing (the `retired/` tree is created on open, but a
@@ -427,8 +457,11 @@ fn records_for_agent(
 }
 
 fn read_and_validate(path: &Path, stem: &str) -> Result<NamedAgentRecord, RegistryError> {
-    let bytes = std::fs::read(path)?;
-    let rec: NamedAgentRecord = serde_json::from_slice(&bytes)?;
+    read_and_validate_bytes(&std::fs::read(path)?, stem)
+}
+
+fn read_and_validate_bytes(bytes: &[u8], stem: &str) -> Result<NamedAgentRecord, RegistryError> {
+    let rec: NamedAgentRecord = serde_json::from_slice(bytes)?;
     validate(stem, &rec)?;
     Ok(rec)
 }
