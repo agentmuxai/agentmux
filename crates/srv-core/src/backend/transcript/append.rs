@@ -554,6 +554,20 @@ pub fn resolve_global_output_zone(
     let block = store
         .must_get::<crate::backend::obj::Block>(block_id)
         .ok()?;
+    // Every writer of the pane's transcript asks for the zone first, so this is where a session that writes output again
+    // stops being an archived one: a marker left from an earlier archive would hide its output behind an ARCHIVED badge and
+    // make the pane read the block's own (empty) copy instead of the agent's transcript.
+    let archived = block
+        .meta
+        .get(crate::backend::session_archive::META_SESSION_ARCHIVED_AT)
+        .and_then(|v| v.as_i64())
+        .is_some_and(|v| v > 0);
+    if archived {
+        match crate::backend::session_archive::clear_archive_marker(store, block_id) {
+            Ok(()) => tracing::info!(block_id = %block_id, "session:archived_at cleared: the session is writing output again"),
+            Err(e) => tracing::warn!(block_id = %block_id, error = %e, "could not clear the archive marker of a session that is writing output"),
+        }
+    }
     crate::backend::agent_session::agent_zone_for_block_meta(&block.meta)
 }
 
