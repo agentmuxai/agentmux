@@ -154,8 +154,8 @@ export interface NewerHostNote {
     /** Its channel and platform, when its record gives them. */
     channel: string;
     platform: string | null;
-    /** "needs AgentMux 0.61.2 or newer", or "needs a newer AgentMux" when its record names no version. */
-    text: string;
+    /** The AgentMux version its record says, only when it looks like one; empty when none. */
+    version: string;
     stale: boolean;
     seenAtMs: number;
 }
@@ -177,7 +177,7 @@ export function newerHostNotes(data: SwarmOtherInstances | null | undefined): Ne
             host: host.display_name,
             channel: ch?.channel ?? "",
             platform: platformLabel(ch?.os),
-            text: version ? `needs AgentMux ${version} or newer` : "needs a newer AgentMux",
+            version,
             stale: ch?.stale ?? false,
             seenAtMs: ch?.seen_at_ms ?? 0,
         });

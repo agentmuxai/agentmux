@@ -23,16 +23,16 @@ const data = (hosts: RemoteHost[]): SwarmOtherInstances => ({ hostname: "narko",
 describe("newerHostNotes", () => {
     it("says which AgentMux a computer needs, or just a newer one when its record names none", () => {
         const notes = newerHostNotes(data([newerHost("charlie", "0.61.2"), newerHost("area54", "")]));
-        expect(notes.map((n) => [n.host, n.text])).toEqual([
-            ["area54", "needs a newer AgentMux"],
-            ["charlie", "needs AgentMux 0.61.2 or newer"],
+        expect(notes.map((n) => [n.host, n.version])).toEqual([
+            ["area54", ""],
+            ["charlie", "0.61.2"],
         ]);
         expect(notes[1].platform).toBe("Linux");
     });
 
     it("shows only what a version looks like, since the record is not verified", () => {
         for (const version of ["<b>9</b>", "latest; rm -rf /", "9".repeat(40), " 1.0"]) {
-            expect(newerHostNotes(data([newerHost("x", version)]))[0].text, version).toBe("needs a newer AgentMux");
+            expect(newerHostNotes(data([newerHost("x", version)]))[0].version, version).toBe("");
         }
     });
 
