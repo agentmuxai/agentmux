@@ -547,3 +547,21 @@ async fn a_paid_route_the_offer_names_is_shown_to_the_person_and_kept_only_when_
     assert_eq!(missing_key(&state, Some(&unknown)), None);
     assert_eq!(missing_key(&state, None), None);
 }
+
+#[tokio::test]
+async fn a_refused_offer_leaves_its_row_under_the_move_id_once_it_verified_and_not_before() {
+    let (state, _keep) = with_identity();
+    let caller = source_caller(&state, "rop-r");
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-r-here", "Resident Rho", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    // Refused after it verified (a name that is taken): the row is the move's own, naming the agent.
+    let clash = make_offer(&state, &caller, "uid-r-new", "Resident Rho");
+    assert_eq!(offer(&state, &caller, offer_params(&clash)).await.unwrap_err().code, "name_clash");
+    assert!(steps(&state, &clash.move_id).iter().any(|s| s == "agent.move.refused"), "the refused row reads under the move id");
+    assert_eq!(rows_for(&state, "refused", "Resident Rho"), 1, "and names the agent");
+    // Refused before it verified (an offer that is not an offer): no move to name, so a row under an id of its own.
+    // The audit is one process-wide log other tests write to, so this counts what this call added to the placeholder's rows.
+    let before = rows_for(&state, "refused", "(an agent on its way)");
+    assert!(offer(&state, &caller, json!({ "offer": "not an offer" })).await.is_err());
+    assert!(rows_for(&state, "refused", "(an agent on its way)") > before, "a refusal before it verified still leaves a row");
+}
