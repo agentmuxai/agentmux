@@ -73,6 +73,7 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
         identity: facts.identity,
         status: facts.status,
         pending: facts.pending,
+        send: facts.send,
         connection: facts.connection.as_ref().map(connection).unwrap_or_else(|| connection(&Connection::Connecting)),
     }
 }

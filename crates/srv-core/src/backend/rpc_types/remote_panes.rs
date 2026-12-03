@@ -100,6 +100,10 @@ pub struct RemotePaneOpenResult {
     #[ts(type = "Record<string, unknown> | null")]
     pub pending: serde_json::Value,
     pub connection: RemotePaneConnection,
+    /// Whether the host lets this computer send (drive): `allowed` or `off`, empty until the host has answered. The
+    /// host decides each send again, so this only says what to offer.
+    #[serde(default)]
+    pub send: String,
 }
 
 /// `remotepane.range`: up to `limit` held lines from line `offset` on.

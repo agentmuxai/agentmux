@@ -1,0 +1,88 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+import { Button, TextArea } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { createSignal, Show, type JSX } from "solid-js";
+import type { RemoteDrive } from "./remote-pane-drive";
+
+/**
+ * The composer of a pane over another computer's agent, in place of the local one (whose slash commands, history,
+ * queue and launch flow are all about an agent on this computer). It opens watching: a row says so, with a "Drive"
+ * button, which is the person's own click. Driving shows a text box and Send, and "Stop driving" is one click back.
+ * Enter sends, Shift+Enter is a new line. A message the host did not take stays in the box, with the reason under it.
+ *
+ * `host` and `agent` are fields in this computer's own words, never text the other computer sent; the refusal text is
+ * this computer's own wording of the host's status (`Refusal::send_text`).
+ */
+export function RemoteComposer(props: {
+    drive: RemoteDrive;
+    host: () => string;
+    agent: () => string;
+    /** The feed is live: a send is offered only then. */
+    live: () => boolean;
+}): JSX.Element {
+    const [text, setText] = createSignal("");
+    let box: HTMLTextAreaElement | undefined;
+    const submit = async () => {
+        if (await props.drive.send(text())) {
+            setText("");
+            box?.focus();
+        }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        e.preventDefault();
+        void submit();
+    };
+    return (
+        <div class="agent-remote-composer">
+            <Show
+                when={props.drive.driving()}
+                fallback={
+                    <div class="agent-remote-composer-watch">
+                        <span class="agent-remote-composer-hint">
+                            {props.drive.grant() === "off"
+                                ? t("remoteDrive.off", { host: props.host() })
+                                : t("remoteDrive.watching", { agent: props.agent(), host: props.host() })}
+                        </span>
+                        <Button tone="accent" disabled={props.drive.grant() === "off"} onClick={() => props.drive.start()}>
+                            {t("remoteDrive.drive")}
+                        </Button>
+                    </div>
+                }
+            >
+                <div class="agent-remote-composer-watch">
+                    <span class="agent-remote-composer-hint">{t("remoteDrive.driving", { agent: props.agent(), host: props.host() })}</span>
+                    <Button onClick={() => props.drive.stop()}>{t("remoteDrive.stop")}</Button>
+                </div>
+                <div class="agent-remote-composer-entry">
+                    <TextArea
+                        ref={box}
+                        class="agent-remote-composer-input"
+                        rows={3}
+                        value={text()}
+                        placeholder={t("remoteDrive.placeholder", { agent: props.agent() })}
+                        aria-label={t("remoteDrive.placeholder", { agent: props.agent() })}
+                        disabled={props.drive.sending()}
+                        onInput={(e) => setText(e.currentTarget.value)}
+                        onKeyDown={onKeyDown}
+                    />
+                    <Button
+                        tone="accent"
+                        busy={props.drive.sending()}
+                        disabled={!props.live() || !text().trim()}
+                        onClick={() => submit()}
+                    >
+                        {t("remoteDrive.send")}
+                    </Button>
+                </div>
+                <Show when={props.drive.error()}>
+                    <p class="agent-remote-composer-error" role="alert">
+                        {props.drive.error()}
+                    </p>
+                </Show>
+            </Show>
+        </div>
+    );
+}

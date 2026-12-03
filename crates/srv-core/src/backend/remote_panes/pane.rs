@@ -83,6 +83,8 @@ pub struct Facts {
     pub status: serde_json::Value,
     pub pending: serde_json::Value,
     pub connection: Option<Connection>,
+    /// Whether the host lets this computer send, as its last `hello` said: `allowed`, `off`, or empty before it answered.
+    pub send: String,
 }
 
 /// What to do after one event.
@@ -263,7 +265,8 @@ async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<
     }
     // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
     let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
-    host.hello().await?;
+    let hello = host.hello().await?;
+    pane.facts.lock().send = hello.send;
     let last = if resume { pane.ring.lock().event_id() } else { None };
     host.open_feed(&pane.agent, last.as_deref()).await
 }

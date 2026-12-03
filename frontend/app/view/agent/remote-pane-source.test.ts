@@ -33,6 +33,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
                 status: null,
                 pending: null,
                 connection: { state: opts.connection ?? "live" },
+                send: "allowed",
             } satisfies RemotePaneOpenResult;
         },
         range: async (_t, offset, limit) => {
@@ -47,6 +48,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             return held(ring.from, 0);
         },
         computers: async () => ({ computers: [{ id: "c1", hostname: "Area54", address: "10.0.0.2:1", paired_ms: 1 }] }),
+        send: async () => ({ status: "delivered" }),
         close: async (blockId) => {
             calls.push(`close ${blockId}`);
         },

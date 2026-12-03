@@ -1,0 +1,51 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The composer of a pane over another computer's agent (RemoteComposer.tsx): a row that says whether the person is
+// watching or driving with the button for the other, and, while driving, a text box with Send. It lies inside the
+// pane's zoom, like the composer it replaces.
+.agent-view {
+    .agent-remote-composer {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-2);
+        flex: 0 0 auto;
+        padding: var(--space-2) var(--space-3);
+        border-top: 1px solid var(--border-color);
+    }
+
+    .agent-remote-composer-watch {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-2);
+    }
+
+    .agent-remote-composer-hint {
+        flex: 1 1 12em;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        font-size: var(--text-sm);
+        color: var(--secondary-text-color);
+    }
+
+    .agent-remote-composer-entry {
+        display: flex;
+        align-items: flex-end;
+        gap: var(--space-2);
+    }
+
+    .agent-remote-composer-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        resize: vertical;
+    }
+
+    .agent-remote-composer-error {
+        margin: 0;
+        font-size: var(--text-sm);
+        color: var(--error-text-color);
+        overflow-wrap: anywhere;
+    }
+}
