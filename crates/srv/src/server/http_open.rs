@@ -310,7 +310,10 @@ mod quiet_open_tests {
 }
 ").unwrap_or(rest.len())]
         };
-        assert!(body_of("handle_pane_open").contains("quiet_pane_open(&mut req, "), "pane.open over HTTP");
+        assert!(body_of("open_pane_for").contains("quiet_pane_open(&mut req, "), "pane.open over HTTP");
+        assert!(body_of("handle_pane_open").contains("open_pane_for("), "pane.open reaches it");
+        let view = include_str!("app_api/remote_pane_view.rs");
+        assert!(view.contains("open_pane_for("), "Agents open with a view reaches it");
         assert!(body_of("handle_agent_open").contains("quiet_agent_open(&mut req, "), "agent.open over HTTP");
         let many = include_str!("app_api/agent_open_many.rs");
         let many = &many[many.find("async fn handle_agent_open_many(").expect("the batch handler is gone")..];
