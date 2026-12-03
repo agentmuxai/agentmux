@@ -48,7 +48,10 @@ pub(crate) fn explain_not_done(host: &str, op: &str, answer: &Value) -> Option<S
             let message = answer["result"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default();
             // For a machine too old for this, the message already names both versions.
             let hint = if message.is_empty() { refusal_hint(why) } else if matches!(why, "unknown_op" | "peer_cannot_do_remote_ops") { String::new() } else { refusal_hint(why) };
-            Some(format!("{host} refused {op} ({why}){message}. {hint}").trim_end().to_string())
+            // One full stop: a message that ends with one (the sentence for an older machine does) doesn't get a second.
+            let head = format!("{host} refused {op} ({why}){message}");
+            let head = head.trim_end().trim_end_matches('.');
+            Some(if hint.is_empty() { format!("{head}.") } else { format!("{head}. {hint}") })
         }
         _ => Some(format!("{op} on {host} failed: {}", answer["result"]["error"].as_str().unwrap_or("no reason given"))),
     }
@@ -89,6 +92,7 @@ mod tests {
         let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Area54 runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
         let said = explain_not_done("Area54", "agents.list", &with).unwrap();
         assert!(said.contains("0.60.31") && said.matches("update it to").count() == 1, "{said}");
+        assert!(!said.contains(".."), "{said}");
         // Without one, this machine's version is still named.
         for reason in ["peer_cannot_do_remote_ops", "unknown_op"] {
             let bare = json!({ "status": "refused", "refused_reason": reason, "result": null });
