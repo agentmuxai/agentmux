@@ -42,7 +42,8 @@ fn an_answer_is_ok_or_says_whether_the_peer_is_too_old_not_trusting_or_out_of_re
     assert!(ok.answer.is_some());
     let old = reply_of("old", &json!({ "status": "refused", "refused_reason": "unknown_op", "result": null }));
     assert_eq!(old.state, "needs_upgrade");
-    assert!(old.detail.unwrap().contains("newer version"));
+    let detail = old.detail.unwrap();
+    assert!(detail.contains("update it to AgentMux ") && detail.contains(" or newer"), "{detail}");
     assert_eq!(reply_of("older", &json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops" })).state, "needs_upgrade");
     let trust = reply_of("new", &json!({ "status": "refused", "refused_reason": "needs_certificate" }));
     assert_eq!(trust.state, "refused");

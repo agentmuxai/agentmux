@@ -46,24 +46,28 @@ pub(crate) fn explain_not_done(host: &str, op: &str, answer: &Value) -> Option<S
         Some("refused") => {
             let why = answer["refused_reason"].as_str().unwrap_or("no reason given");
             let message = answer["result"]["message"].as_str().map(|m| format!(": {m}")).unwrap_or_default();
-            Some(format!("{host} refused {op} ({why}){message}. {}", refusal_hint(why)))
+            // For a machine too old for this, the message already names both versions.
+            let hint = if message.is_empty() { refusal_hint(why) } else if matches!(why, "unknown_op" | "peer_cannot_do_remote_ops") { String::new() } else { refusal_hint(why) };
+            Some(format!("{host} refused {op} ({why}){message}. {hint}").trim_end().to_string())
         }
         _ => Some(format!("{op} on {host} failed: {}", answer["result"]["error"].as_str().unwrap_or("no reason given"))),
     }
 }
 
 /// What to do about a refusal the transport itself made.
-fn refusal_hint(reason: &str) -> &'static str {
-    match reason {
+fn refusal_hint(reason: &str) -> String {
+    let hint: &str = match reason {
         "remote_ops_off" => "That machine has turned remote operations off (network:remote_ops in its settings).",
         "unknown_sender" | "unverified_sender" => "That machine does not yet trust this agent's key: ask one of its agents to jekt you once, so each side pins the other, then retry.",
         "bad_signature" | "wrong_audience" | "stale_request" => "Check that both machines' clocks are right and both run a build with remote operations.",
         "needs_certificate" => "That machine holds no certificate from your agent's install. Approve this install on that machine (the instance is listed there), then retry; a first-seen peer is not enough for account data or changes.",
         "install_not_trusted" => "That machine has not approved the install your agent runs on. Approve this instance on that machine, then retry.",
-        "unknown_op" => "That machine's AgentMux does not know this operation: it needs a newer version.",
-        "peer_cannot_do_remote_ops" => "That machine's AgentMux is too old for remote operations.",
+        "unknown_op" | "peer_cannot_do_remote_ops" => {
+            return format!("That machine's AgentMux is too old for this: update it to AgentMux {} or newer.", env!("CARGO_PKG_VERSION"));
+        }
         _ => "",
-    }
+    };
+    hint.to_string()
 }
 
 /// `answer` as text, headed by the machine that gave it.
@@ -77,6 +81,21 @@ pub(crate) fn pretty(host: &str, answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_for_an_older_machine_names_the_version_to_update_to_once() {
+        let own = env!("CARGO_PKG_VERSION");
+        // With the sending machine's sentence (it names both versions), the hint is not said again.
+        let with = json!({ "status": "refused", "refused_reason": "peer_cannot_do_remote_ops", "result": { "message": "Area54 runs AgentMux 0.60.31, which is too old to do remote operations: update it to AgentMux 0.60.53 or newer." } });
+        let said = explain_not_done("Area54", "agents.list", &with).unwrap();
+        assert!(said.contains("0.60.31") && said.matches("update it to").count() == 1, "{said}");
+        // Without one, this machine's version is still named.
+        for reason in ["peer_cannot_do_remote_ops", "unknown_op"] {
+            let bare = json!({ "status": "refused", "refused_reason": reason, "result": null });
+            let said = explain_not_done("Area54", "agents.list", &bare).unwrap();
+            assert!(said.ends_with(&format!("update it to AgentMux {own} or newer.")), "{said}");
+        }
+    }
 
     #[test]
     fn a_blank_host_is_this_machine() {
