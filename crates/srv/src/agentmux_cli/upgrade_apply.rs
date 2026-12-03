@@ -399,25 +399,31 @@ impl Host for RealHost<'_> {
     }
 
     fn stop_server(&self, plan: &Plan) -> Result<(), String> {
-        // The `run` started here that has no record yet (it is preparing its data) is ended through its own handle.
-        let end_launched = || {
-            if let Some(mut child) = self.launched.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                if child.try_wait().ok().flatten().is_none() {
-                    let _ = child.kill();
+        // What was started and may still be preparing its data has no record to be found by, so it is ended where it was
+        // started and whole: the service manager's job (its unit, its launchd job, its task) with everything in it, and the
+        // `run` this helper started with the migration it started in turn. Only then is a server with a record looked at.
+        match plan.starter {
+            Starter::Systemd | Starter::Launchd => {
+                if let Ok(home) = super::user_home() {
+                    let _ = super::service::control(&home, &plan.channel, "stop");
                 }
-                let _ = child.wait();
             }
-        };
+            Starter::Task => {
+                let _ = super::service::end_task(&plan.channel);
+            }
+            Starter::Direct => {}
+        }
+        if let Some(mut child) = self.launched.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            if child.try_wait().ok().flatten().is_none() {
+                kill_tree(child.id());
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
         let Some(record) = super::state::read(&self.paths.instance_dir).filter(|s| super::process::is_server(s.pid)) else {
-            end_launched();
             return Ok(());
         };
-        end_launched();
-        if matches!(plan.starter, Starter::Systemd | Starter::Launchd) {
-            if let Ok(home) = super::user_home() {
-                let _ = super::service::control(&home, &plan.channel, "stop");
-            }
-        } else {
+        if !matches!(plan.starter, Starter::Systemd | Starter::Launchd) {
             super::process::terminate(record.pid);
         }
         if super::wait_gone(record.pid, Duration::from_secs(30)) {
@@ -440,6 +446,32 @@ impl Host for RealHost<'_> {
         agentmux_common::time::now_secs_u64()
     }
 }
+
+/// End a process this helper started and everything it started. It was made a session leader (`process::detach`), so on
+/// macOS and Linux its process group is its own and goes as one; on Windows `taskkill /T` walks the tree.
+#[cfg(unix)]
+fn kill_tree(pid: u32) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    // Never a group of 0 or 1: that would be every process of this one's group, or all of them.
+    if pid > 1 {
+        // SAFETY: a negative id signals the process group of that leader; nothing else is touched.
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+    }
+}
+
+#[cfg(windows)]
+fn kill_tree(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .no_window()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
+fn kill_tree(_pid: u32) {}
 
 /// `agentmux upgrade-apply <plan>`: read, check and carry out the plan, and write its result. Exit 0 only when the new
 /// version answered.
