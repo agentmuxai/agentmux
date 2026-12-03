@@ -395,7 +395,7 @@ fn only_a_completed_last_turn_is_clean() {
     assert!(!fx.turn_clean, "a failed turn gives no hint");
 }
 
-/// A turn can complete before the ack of its `turn/start` arrives: it is clean when the ack ends the last wait (Codex P2 on #8964).
+/// A turn can complete before the ack of its `turn/start` arrives: it is clean when the ack ends the last wait (#8964).
 #[test]
 fn a_turn_completed_before_its_ack_is_still_clean_when_the_ack_ends_the_wait() {
     let mut s = opened(None);
