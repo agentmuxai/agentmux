@@ -1,0 +1,22 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// The move and delete buttons of an agent on a removed harness (RemovedHarnessActions.tsx): in a row, with their confirm
+// panel taking its place below them.
+.removed-harness-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+
+    .ui-confirm-panel {
+        flex: 1 1 100%;
+    }
+
+    &__error {
+        flex: 1 1 100%;
+        font-size: var(--text-xs);
+        color: var(--error-text-color);
+    }
+}

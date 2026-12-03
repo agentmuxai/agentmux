@@ -1541,6 +1541,10 @@
     white-space: nowrap;
 }
 
+.swarm-stopped__removed {
+    padding: 0 10px 6px 36px;
+}
+
 .swarm-stopped__error {
     padding: 0 10px 4px 36px;
     font-size: var(--text-xs);

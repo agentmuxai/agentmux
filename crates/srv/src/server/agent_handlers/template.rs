@@ -324,7 +324,11 @@ pub(crate) fn list_hidden_templates(state: &AppState) -> Result<Vec<AgentDefinit
 
 /// forkagentdefinition → a copy of the source definition under a branch label.
 pub(crate) fn fork_agent_definition(state: &AppState, cmd: CommandForkAgentDefinitionData) -> Result<AgentDefinition, String> {
-    let fork = fork_definition(&state.mstore, &state.id_store, &state.identity_store, &cmd.source_id, &cmd.branch_label)?;
+    // An agent on a removed harness is copied onto an offered one (`template_switch`); any other fork keeps its provider.
+    let fork = match cmd.provider.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(provider) => super::template_switch::switch_removed_harness(&state.mstore, &state.id_store, &state.identity_store, &cmd.source_id, provider)?,
+        None => fork_definition(&state.mstore, &state.id_store, &state.identity_store, &cmd.source_id, &cmd.branch_label)?,
+    };
     state.broker.publish_event::<crate::backend::mps_events::AgentsChanged>(&(), vec![], 0);
     Ok(fork)
 }
