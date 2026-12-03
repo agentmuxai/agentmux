@@ -102,7 +102,12 @@ async fn next_bus_message(
 impl WsConn {
     /// Send one JSON frame. Returns `true` if the send failed.
     async fn send_json(&mut self, value: &serde_json::Value) -> bool {
-        let msg = serde_json::to_string(value).unwrap_or_default();
+        // Serializing one frame is synchronous; the site is entered around it only, never across the
+        // await below (the allocator's site is per thread).
+        let msg = {
+            let _site = crate::backend::mem_census::sites::enter();
+            serde_json::to_string(value).unwrap_or_default()
+        };
         self.socket.send(Message::Text(msg.into())).await.is_err()
     }
 
@@ -333,28 +338,32 @@ async fn handle_ws_connection(mut socket: WebSocket, state: AppState, session: O
 /// WshRouter routes them to handleMuxEvent → updateMuxObject. Shared by both
 /// the priority and background egress lanes.
 async fn forward_event(socket: &mut WebSocket, event: serde_json::Value) -> bool {
-    let msg = if event["eventtype"] == "rpc" {
-        // Already an RPC message (from MPS broker via EventBusBridge)
-        serde_json::to_string(&event).unwrap_or_default()
-    } else {
-        // Raw event bus event — wrap as RPC eventrecv
-        // Re-wraps a raw event-bus event into the frame the renderer reads. It is typed where it
-        // was built (`EventBus::typed_ws_event`); check-untyped-rpc-handlers counts any raw event
-        // built by hand.
-        let mux_event = json!({
-            "event": event["eventtype"],
-            "scopes": [event["oref"]],
-            "data": event["data"],
-        });
-        let wrapped = json!({
-            "eventtype": "rpc",
-            "data": {
-                // untyped-relay: forwards an event built elsewhere, as it was built.
-                "command": "eventrecv",
-                "data": mux_event,
-            },
-        });
-        serde_json::to_string(&wrapped).unwrap_or_default()
+    // Building and serializing the frame is synchronous; the site ends before the send is awaited.
+    let msg = {
+        let _site = crate::backend::mem_census::sites::enter();
+        if event["eventtype"] == "rpc" {
+            // Already an RPC message (from MPS broker via EventBusBridge)
+            serde_json::to_string(&event).unwrap_or_default()
+        } else {
+            // Raw event bus event — wrap as RPC eventrecv
+            // Re-wraps a raw event-bus event into the frame the renderer reads. It is typed where it
+            // was built (`EventBus::typed_ws_event`); check-untyped-rpc-handlers counts any raw event
+            // built by hand.
+            let mux_event = json!({
+                "event": event["eventtype"],
+                "scopes": [event["oref"]],
+                "data": event["data"],
+            });
+            let wrapped = json!({
+                "eventtype": "rpc",
+                "data": {
+                    // untyped-relay: forwards an event built elsewhere, as it was built.
+                    "command": "eventrecv",
+                    "data": mux_event,
+                },
+            });
+            serde_json::to_string(&wrapped).unwrap_or_default()
+        }
     };
     socket.send(Message::Text(msg.into())).await.is_err()
 }

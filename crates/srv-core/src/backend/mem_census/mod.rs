@@ -21,6 +21,7 @@
 
 pub mod alloc;
 pub mod process;
+pub mod sites;
 
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,13 @@ pub const REPORT_EVERY: Duration = Duration::from_secs(300);
 
 /// How many structures the log line names, largest first. `muxspect memory` lists all of them.
 const LOGGED_STRUCTURES: usize = 12;
+
+/// How many allocation sites the log line names, largest rate first.
+const LOGGED_SITES: usize = 5;
+
+/// The previous reading of the allocation sites, so the line reports the rate since the last one.
+/// One reader only (this line); `muxspect memory` shows the totals.
+static SITE_RATES: std::sync::Mutex<sites::Rates> = std::sync::Mutex::new(sites::Rates::new());
 
 /// A JSON object is a B-tree of keys and values. This is the room one entry takes in it besides the
 /// key's text and the value's own content: the key's `String`, the `Value`, and the usual third of a
@@ -67,6 +75,9 @@ pub struct MemReport {
     pub process: process::ProcessFigures,
     /// `None` in a process that does not count its allocations (see [`alloc::counts`]).
     pub heap: Option<alloc::HeapCounts>,
+    /// The bytes of large allocations each named site has made since the process started, largest
+    /// first, then [`sites::UNTAGGED`] for the ones no site was around (see [`sites`]).
+    pub alloc_sites: Vec<sites::SiteTotal>,
     /// Largest first.
     pub structures: Vec<Held>,
     /// The structures' bytes together.
@@ -108,19 +119,27 @@ pub fn collect(broker: &Broker, dock: &DockSnapshotCache) -> MemReport {
         structures.push(watcher.events_census());
     }
     let census_ms = started.elapsed().as_millis() as u64;
-    assemble(crate::backend::sysinfo::uptime_secs(), process::own(), alloc::counts(), structures, census_ms)
+    assemble(
+        crate::backend::sysinfo::uptime_secs(),
+        process::own(),
+        alloc::counts(),
+        sites::totals(),
+        structures,
+        census_ms,
+    )
 }
 
 fn assemble(
     uptime_secs: u64,
     process: process::ProcessFigures,
     heap: Option<alloc::HeapCounts>,
+    alloc_sites: Vec<sites::SiteTotal>,
     mut structures: Vec<Held>,
     census_ms: u64,
 ) -> MemReport {
     structures.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
     let counted_bytes = structures.iter().map(|held| held.bytes).sum();
-    MemReport { uptime_secs, process, heap, structures, counted_bytes, census_ms }
+    MemReport { uptime_secs, process, heap, alloc_sites, structures, counted_bytes, census_ms }
 }
 
 /// Bytes as megabytes with one decimal: `12.3`.
@@ -154,10 +173,36 @@ fn structures_field(structures: &[Held]) -> String {
     parts.join("; ")
 }
 
+/// The allocation sites as one log field, largest rate first: `site=MB/s (count)`. The untagged
+/// remainder is always named last, so a reader can tell how much the named sites miss.
+pub(crate) fn alloc_sites_field(rates: &[sites::SiteRate]) -> String {
+    let mbps = |bytes_per_sec: f64| format!("{:.1}", bytes_per_sec / (1024.0 * 1024.0));
+    let named: Vec<&sites::SiteRate> = rates.iter().filter(|r| r.site != sites::UNTAGGED).collect();
+    let mut parts: Vec<String> = named
+        .iter()
+        .take(LOGGED_SITES)
+        .map(|r| format!("{}={}MB/s ({})", r.site, mbps(r.bytes_per_sec), r.count))
+        .collect();
+    if named.len() > LOGGED_SITES {
+        let rest: f64 = named.iter().skip(LOGGED_SITES).map(|r| r.bytes_per_sec).sum();
+        parts.push(format!("{} more={}MB/s", named.len() - LOGGED_SITES, mbps(rest)));
+    }
+    let untagged = rates.iter().find(|r| r.site == sites::UNTAGGED);
+    parts.push(match untagged {
+        Some(u) => format!("untagged={}MB/s ({})", mbps(u.bytes_per_sec), u.count),
+        None => "untagged=0.0MB/s (0)".to_string(),
+    });
+    parts.join("; ")
+}
+
 /// Write the reading as one log line.
 pub fn log(report: &MemReport) {
     let heap = report.heap.unwrap_or_default();
     let counted = report.heap.is_some();
+    let rates = SITE_RATES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .update(report.uptime_secs, report.alloc_sites.clone());
     tracing::info!(
         target: LOG_TARGET,
         uptime_secs = report.uptime_secs,
@@ -172,6 +217,7 @@ pub fn log(report: &MemReport) {
         large_allocs = heap.large_count,
         large_allocs_total_mb = %mb(heap.large_total_bytes),
         largest_alloc_mb = %mb(heap.largest_bytes),
+        alloc_sites = %alloc_sites_field(&rates),
         structures_mb = %mb(report.counted_bytes),
         structures = %structures_field(&report.structures),
         census_ms = report.census_ms,
@@ -219,11 +265,34 @@ mod tests {
     #[test]
     fn a_report_lists_the_largest_structure_first_and_sums_them() {
         let structures = vec![held("small", 1, 10, 0), held("large", 5, 3000, 2), held("middle", 2, 200, 0)];
-        let report = assemble(7, process::ProcessFigures::default(), None, structures, 3);
+        let report = assemble(7, process::ProcessFigures::default(), None, Vec::new(), structures, 3);
         let names: Vec<&str> = report.structures.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(names, ["large", "middle", "small"]);
         assert_eq!(report.counted_bytes, 3210);
         assert_eq!((report.uptime_secs, report.census_ms), (7, 3));
+    }
+
+    #[test]
+    fn the_log_field_names_the_sites_by_rate_and_always_the_untagged_share() {
+        let mib = 1024.0 * 1024.0;
+        let rate = |site: &str, bps: f64, count: u64| sites::SiteRate { site: site.to_string(), bytes_per_sec: bps, count };
+        let rates = vec![rate("websocket.rs:104", 41.2 * mib, 312), rate("store.rs:430", 2.0 * mib, 9), rate(sites::UNTAGGED, 10.0 * mib, 90)];
+        assert_eq!(
+            alloc_sites_field(&rates),
+            "websocket.rs:104=41.2MB/s (312); store.rs:430=2.0MB/s (9); untagged=10.0MB/s (90)"
+        );
+        assert_eq!(alloc_sites_field(&[]), "untagged=0.0MB/s (0)");
+    }
+
+    #[test]
+    fn the_log_field_sums_the_sites_it_does_not_name() {
+        let mib = 1024.0 * 1024.0;
+        let rates: Vec<sites::SiteRate> = (0..LOGGED_SITES + 2)
+            .map(|i| sites::SiteRate { site: format!("s{i}.rs:1"), bytes_per_sec: mib, count: 1 })
+            .collect();
+        let field = alloc_sites_field(&rates);
+        assert!(field.contains("; 2 more=2.0MB/s;"), "{field}");
+        assert!(field.contains(sites::UNTAGGED), "{field}");
     }
 
     #[test]
