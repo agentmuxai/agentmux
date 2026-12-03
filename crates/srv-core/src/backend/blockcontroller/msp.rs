@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use super::health::TurnActivityTracker;
-use super::msp_session::{MspSession, PromptOutcome};
+use super::msp_session::{CompactAnswer, Effects, MspSession, PromptOutcome};
 use super::{
     agent_runtime_status, core, BlockControllerRuntimeStatus, BlockInputUnion, Controller, BLOCK_CONTROLLER_MSP,
     STATUS_DONE, STATUS_INIT, STATUS_RUNNING,
@@ -66,11 +66,52 @@ pub struct MspController {
     auth_key: String,
 }
 
+impl MspInner {
+    /// A new process's handshake. A fresh start that took the lock after this launch read its resume id has retired it, so
+    /// it is not resumed: the launch cannot undo a fresh start that won the race.
+    fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>) -> String {
+        let resume = resume.filter(|id| !self.retired_sessions.contains(id));
+        self.session.begin(cwd, mcp_servers, resume)
+    }
+}
+
 /// The session a launch resumes: the pane's saved one, unless `Agents fresh` ended it (a message that raced the fresh start
 /// can launch from a pane meta read before the id was cleared).
 fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) -> Option<String> {
     let saved = super::super::obj::meta_get_string(block_meta, core::META_SESSION_ID, "");
     Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
+}
+
+/// What a line from the host changed outside the transcript: the session to persist, and the context: its size (the reading
+/// and the window-relative hint come from it), the answer to the `session/compact` srv sent, and a turn that ended cleanly,
+/// which holds the turn-end hint (a Muse agent has its own compaction).
+fn apply_effects(block_id: &str, fx: &Effects, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) {
+    use crate::backend::context_reading as cr;
+    if let Some(ref sid) = fx.session {
+        tracing::info!(block_id = %block_id, session_id = %sid, "[msp] session open");
+        core::persist_session_id(block_id, sid, mstore, event_bus);
+    }
+    if let Some((used, window)) = fx.usage {
+        cr::observe_acp(block_id, used, window);
+    }
+    let note = |text: String| crate::backend::reactive::held_notes::hold(block_id, cr::COMPACTION_NOTE_KEY, &text);
+    match &fx.compaction {
+        Some((id, CompactAnswer::Accepted)) => {
+            cr::acp_compaction_turn_ended(block_id, *id, true);
+        }
+        Some((_, CompactAnswer::Noop(why))) => {
+            cr::cancel_acp_compaction(block_id);
+            note(format!("[AgentMux] There was nothing to compact ({why}). Your context is unchanged."));
+        }
+        Some((_, CompactAnswer::Refused(why))) => {
+            cr::cancel_acp_compaction(block_id);
+            note(format!("[AgentMux] The compaction did not run: the harness refused it ({why}). Your context is unchanged; Agents fresh starts a new session."));
+        }
+        None => {}
+    }
+    if fx.turn_clean {
+        cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
+    }
 }
 
 /// What the reader, waiter and senders share: enough to publish the turn's
@@ -235,6 +276,21 @@ impl MspController {
         Ok(old)
     }
 
+    /// `/compact`: the host's own `session/compact`, sent between turns (a focus is not part of it). Refused while a turn
+    /// runs or before the session is open, so the caller waits for the turn's end and tries again.
+    fn send_compact(&self) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(tx) = inner.stdin_tx.clone() else {
+            return Err("Muse Code is not running".to_string());
+        };
+        let (id, line) = inner.session.compact().map_err(str::to_string)?;
+        crate::backend::context_reading::acp_compaction_carried_by(&self.block_id, id);
+        tx.try_send(line).map_err(|e| {
+            inner.session.compact_unsent(id);
+            format!("Muse Code stdin send failed: {e}")
+        })
+    }
+
     /// A user message from `agentinput` / `agent.send`, acknowledged as the
     /// other controllers acknowledge theirs.
     pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<(), String> {
@@ -279,7 +335,7 @@ impl MspController {
             inner.stdin_tx = Some(msg_tx.clone());
             inner.stderr_tail.clear();
             Self::set_status(&mut inner, STATUS_RUNNING);
-            let init = inner.session.begin(super::acp::session_cwd(&working_dir), mcp_servers, resume);
+            let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume);
             (inner.generation, init)
         };
         self.health_monitor.set_active_turn(false);
@@ -348,10 +404,7 @@ impl MspController {
                     }
                     fx
                 };
-                if let Some(ref sid) = fx.session {
-                    tracing::info!(block_id = %outlet.block_id, session_id = %sid, "[msp] session open");
-                    core::persist_session_id(&outlet.block_id, sid, &mstore, &event_bus);
-                }
+                apply_effects(&outlet.block_id, &fx, &mstore, &event_bus);
                 if !fx.hide {
                     outlet.write(&line);
                 }
@@ -388,6 +441,7 @@ impl MspController {
                 inner.proc_exit_code = exit_code;
             }
             Self::set_status(&mut inner, STATUS_DONE);
+            crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
             let had_work = inner.session.process_ended();
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
             outlet.set_turn(&inner, false);
@@ -468,6 +522,9 @@ impl Controller for MspController {
             let message = String::from_utf8_lossy(&data).to_string();
             if message.trim().is_empty() {
                 return Ok(());
+            }
+            if super::acp::is_compact_command(&message) {
+                return self.send_compact();
             }
             let mut inner = self.inner.lock().unwrap();
             let Some(tx) = inner.stdin_tx.clone() else {

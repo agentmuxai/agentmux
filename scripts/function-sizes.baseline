@@ -145,7 +145,7 @@
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
-158 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
+156 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from

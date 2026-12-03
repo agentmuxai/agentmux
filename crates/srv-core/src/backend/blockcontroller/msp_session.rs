@@ -31,6 +31,23 @@ pub(super) struct Effects {
     pub session: Option<String>,
     /// The turn started (`true`) or every turn ended (`false`).
     pub turn_active: Option<bool>,
+    /// Every turn ended, the last one completed and not failed or cancelled.
+    pub turn_clean: bool,
+    /// What the session's context holds now (`session/contextUsage`): the tokens used and the window, when it has one.
+    pub usage: Option<(u64, Option<u64>)>,
+    /// The host's answer to a `session/compact` srv sent, by the request's id.
+    pub compaction: Option<(u64, CompactAnswer)>,
+}
+
+/// The host's answer to `session/compact`. A compaction that was admitted runs on its own and says what it left in the
+/// next `session/contextUsage`.
+#[derive(Debug, PartialEq)]
+pub(super) enum CompactAnswer {
+    Accepted,
+    /// Nothing to compact (`no_compactable_history`, ...): a success, with the host's reason.
+    Noop(String),
+    /// Refused (`compaction_unavailable` for a provider that has none, ...): the host's reason.
+    Refused(String),
 }
 
 /// The MSP client of one `muse serve` process.
@@ -56,6 +73,8 @@ pub(super) struct MspSession {
     /// Turns that completed while a `turn/start` was unanswered: its late ack
     /// may name one, which must not count as running again.
     ended_turns: HashSet<String>,
+    /// `session/compact` requests sent and not answered yet.
+    compact_requests: HashSet<u64>,
     /// Commands srv sent on its own (decisions, cancels, interrupts): an
     /// error answering one is logged, not shown.
     quiet: HashSet<u64>,
@@ -78,6 +97,7 @@ impl MspSession {
             turn_requests: HashSet::new(),
             open_turns: HashSet::new(),
             ended_turns: HashSet::new(),
+            compact_requests: HashSet::new(),
             quiet: HashSet::new(),
             decided: HashSet::new(),
         }
@@ -128,6 +148,7 @@ impl MspSession {
         self.turn_requests.clear();
         self.open_turns.clear();
         self.ended_turns.clear();
+        self.compact_requests.clear();
         self.session_id = None;
         had_work
     }
@@ -165,6 +186,23 @@ impl MspSession {
         let reopen = (self.init_id.is_none() && self.session_req.is_none() && self.resume.is_some())
             .then(|| self.session_request(true));
         Ok(PromptOutcome::Queued { reopen })
+    }
+
+    /// `session/compact` for the open session: the request's id and line. `Err` while a turn runs or before the session is
+    /// open, because the host compacts the context a turn is using.
+    pub(super) fn compact(&mut self) -> Result<(u64, String), &'static str> {
+        let Some(sid) = self.session_id.clone() else { return Err("the agent's session is not open yet") };
+        if self.turn_active() {
+            return Err(super::acp::TURN_RUNNING);
+        }
+        let id = self.id();
+        self.compact_requests.insert(id);
+        Ok((id, proto::request(id, "session/compact", proto::compact_params(&sid))))
+    }
+
+    /// A `session/compact` that never reached the host: forgotten.
+    pub(super) fn compact_unsent(&mut self, id: u64) {
+        self.compact_requests.remove(&id);
     }
 
     /// A `turn/start` that never reached the host: forgotten. True when no
@@ -243,6 +281,11 @@ impl MspSession {
                     }
                 }
                 self.settle(fx);
+                fx.turn_clean = fx.turn_active == Some(false) && params.and_then(|p| p.get("terminal")).and_then(Value::as_str) == Some("completed");
+            }
+            "session/contextUsage" if ours(params, &self.session_id) => {
+                let used = params.and_then(|p| p.get("usedTokens")).and_then(Value::as_u64);
+                fx.usage = used.map(|u| (u, params.and_then(|p| p.get("windowTokens")).and_then(Value::as_u64)));
             }
             "session/closed" if ours(params, &self.session_id) => {
                 // Unloaded while idle: the next message loads it again.
@@ -302,6 +345,15 @@ impl MspSession {
                 fx.append.push(proto::TURN_ENDED_BY_SRV.to_string());
             }
             self.settle(fx);
+        } else if self.compact_requests.remove(&id) {
+            fx.hide = true;
+            let reason = |m: &Value| m.pointer("/error/data/reason").and_then(Value::as_str).or_else(|| m.pointer("/error/message").and_then(Value::as_str)).unwrap_or("no reason given").to_string();
+            let answer = match (error, result.and_then(|r| r.get("status")).and_then(Value::as_str)) {
+                (Some(_), _) => CompactAnswer::Refused(reason(msg)),
+                (None, Some("noop")) => CompactAnswer::Noop(result.and_then(|r| r.get("reason")).and_then(Value::as_str).unwrap_or("no reason given").to_string()),
+                (None, _) => CompactAnswer::Accepted,
+            };
+            fx.compaction = Some((id, answer));
         } else if self.quiet.remove(&id) {
             if error.is_some() {
                 tracing::info!(error = %msg, "[msp] a command srv sent was refused");

@@ -57,6 +57,7 @@ fn hint_kind(block_id: &str) -> context_reading::HintFor {
     let ctrl = crate::backend::blockcontroller::get_controller(block_id);
     match ctrl.as_ref().and_then(|c| c.as_any().downcast_ref::<AcpController>()) {
         Some(acp) => context_reading::HintFor::acp(acp.offers_compaction()),
+        None if ctrl.as_ref().is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::msp::MspController>()) => context_reading::HintFor::acp(true),
         None => context_reading::HintFor::NATIVE,
     }
 }
@@ -102,7 +103,8 @@ fn compact_request(provider: &str, container: bool, focus: Option<&str>) -> Resu
         ("codex", false) => Ok("/compact".to_string()),
         _ if speaks_acp(provider) => Err("unsupported: this harness has no compaction AgentMux can start; call Agents fresh with a handoff to start a new session instead"),
         ("gemini", _) => Err("unsupported: Gemini's /compress does not run in the headless mode AgentMux drives it in (it starts the compression without waiting for it and sends the text to the model); call Agents fresh with a handoff to start a new session instead"),
-        ("muse", _) => Err("unsupported: this harness has no compaction AgentMux can start; call Agents fresh with a handoff to start a new session instead"),
+        // Muse Code compacts through its own `session/compact`, which takes no focus; a provider with none refuses it.
+        ("muse", false) => Ok("/compact".to_string()),
         _ => Err("unsupported: only Claude and Codex agents can compact"),
     }
 }
@@ -379,7 +381,8 @@ pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(
 /// agent: the next waiting message starts the moment a turn ends).
 async fn compact_when_turn_ends(state: AppState, block_id: String, message: String, container: bool) {
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
-    let acp = crate::backend::blockcontroller::get_controller(&block_id).is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>());
+    let acp = crate::backend::blockcontroller::get_controller(&block_id)
+        .is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>() || c.as_any().is::<crate::backend::blockcontroller::msp::MspController>());
     let mut outcome = Err(TURN_RUNNING.to_string());
     // A message that starts the next turn between the wait and the send makes an ACP harness refuse `/compact` (it takes
     // it only between turns): wait again, a few times, before giving up.
@@ -450,7 +453,8 @@ mod tests {
         assert!(compact_request("dsh", false, None).is_err_and(|why| why.contains("no compaction AgentMux can start")));
         assert!(compact_request("nonesuch", false, None).is_err_and(|why| why.contains("only Claude and Codex")));
         assert!(compact_request("gemini", false, None).is_err_and(|why| why.contains("/compress") && why.contains("Agents fresh")), "Gemini is told why and what to do instead");
-        assert!(compact_request("muse", false, None).is_err_and(|why| why.contains("Agents fresh")));
+        assert_eq!(compact_request("muse", false, Some("keep: PR #1")), Ok("/compact".to_string()), "Muse compacts with its own command, which takes no focus");
+        assert!(compact_request("muse", true, None).is_err(), "not in a container");
     }
 
     #[test]

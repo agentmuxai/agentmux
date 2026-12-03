@@ -66,6 +66,12 @@ pub(super) fn turn_start_params(session_id: &str, text: &str) -> Value {
     })
 }
 
+/// `session/compact` of the session's current context: the host compacts it on its own and answers `accepted`, or `noop`
+/// (nothing to compact), or refuses (a provider with no compaction).
+pub(super) fn compact_params(session_id: &str) -> Value {
+    json!({ "sessionId": session_id, "commandId": command_id() })
+}
+
 /// `turn/interrupt` of the session's running turn.
 pub(super) fn turn_interrupt_params(session_id: &str) -> Value {
     json!({ "sessionId": session_id, "commandId": command_id() })

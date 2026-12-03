@@ -254,7 +254,7 @@ struct AcpInner {
 pub const TURN_RUNNING: &str = "a turn is running";
 
 /// Whether `text` is AgentMux's own `/compact` (with or without a focus).
-fn is_compact_command(text: &str) -> bool {
+pub(super) fn is_compact_command(text: &str) -> bool {
     text.trim() == "/compact" || text.starts_with("/compact ")
 }
 
