@@ -113,6 +113,12 @@ pub struct RemoteChannel {
     /// the answer to the frontend carries no address or credential.
     #[serde(skip)]
     pub route: Option<PeerRoute>,
+    /// The computer this one paired with to watch its agents (`backend::remote_panes`) that this instance is: its id, set
+    /// for a LAN instance at the paired computer's address, with its name and channel. What a click on the instance's
+    /// agent opens a remote pane through: a pairing is one instance's viewer, so the host as a whole can't say, nor can
+    /// a name (two machines may share one).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paired_computer: Option<String>,
 }
 
 /// A LAN peer's address and the broadcast key it advertised.
@@ -136,11 +142,6 @@ pub struct RemoteHost {
     pub display_name: String,
     /// How it was found: `host` (this machine), later `lan` or `cloud`.
     pub tier: &'static str,
-    /// The computer this one paired with to watch its agents (`backend::remote_panes`) that this host is: its id, set
-    /// for a LAN host at the paired computer's address with its name. What a click on the host's agent opens a remote
-    /// pane through; the name alone can't say (two machines may share one).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub paired_computer: Option<String>,
     /// Sorted by channel name.
     pub channels: Vec<RemoteChannel>,
 }
@@ -152,6 +153,9 @@ pub struct PairedComputer {
     /// Its address (no port), as the pairing link gave it.
     pub host: String,
     pub hostname: String,
+    /// The channel of the instance it paired with, as that instance said at pairing; empty for a pairing made before
+    /// it was kept.
+    pub channel: String,
 }
 
 /// The computers this one paired with to watch their agents.
@@ -159,7 +163,7 @@ pub fn paired_computers() -> Vec<PairedComputer> {
     super::tower::peers::Peers::global()
         .computers()
         .into_iter()
-        .map(|p| PairedComputer { id: p.id, host: p.host, hostname: p.hostname })
+        .map(|p| PairedComputer { id: p.id, host: p.host, hostname: p.hostname, channel: p.channel })
         .collect()
 }
 
@@ -226,6 +230,7 @@ pub fn other_channels(
         .into_iter()
         .map(|(channel, (seen_at_ms, agents))| RemoteChannel {
             route: None,
+            paired_computer: None,
             channel,
             seen_at_ms,
             stale: now_ms.saturating_sub(seen_at_ms) > STALE_AFTER_MS,
@@ -335,6 +340,7 @@ pub fn lan_hosts(
                 instance_key,
                 RemoteChannel {
                     route: Some(PeerRoute { url: super::lan::discovery::peer_base_url(&p.address, p.port), auth_key: p.auth_key.clone() }),
+                    paired_computer: None,
                     channel,
                     seen_at_ms,
                     stale: now_ms.saturating_sub(seen_at_ms) > STALE_AFTER_MS,
@@ -358,12 +364,9 @@ pub fn lan_hosts(
             // Stable for the UI's collapse state, without putting the address
             // in the answer: a short hash of name and address.
             let host_id = format!("lan:{}#{:08x}", display.to_lowercase(), fnv1a32(&key));
-            // The key is `name@address`: the paired computer at that address with that name is this host.
             let address = key.rsplit_once('@').map_or("", |(_, a)| a);
-            let paired_computer = paired
-                .iter()
-                .find(|c| c.host == address && c.hostname.trim().eq_ignore_ascii_case(display.trim()))
-                .map(|c| c.id.clone());
+            let mut channels = channels;
+            mark_paired(&mut channels, address, &display, paired);
             let lower = display.to_lowercase();
             let display_name = if name_count[&lower] > 1 {
                 let n = name_seen.entry(lower).or_default();
@@ -376,11 +379,28 @@ pub fn lan_hosts(
                 host_id,
                 display_name,
                 tier: "lan",
-                paired_computer,
                 channels: label_repeated_channels(channels),
             }
         })
         .collect()
+}
+
+/// Marks the instances of one LAN host (at `address`, named `display`) that are a computer this one paired with. A
+/// pairing is one instance's viewer: the paired computer at that address with that name and channel is that channel's
+/// instance, not the others on the host. A pairing from before its channel was kept is the host's only instance, when
+/// it has one.
+fn mark_paired(channels: &mut BTreeMap<String, RemoteChannel>, address: &str, display: &str, paired: &[PairedComputer]) {
+    let several = channels.len() > 1;
+    for instance in channels.values_mut() {
+        instance.paired_computer = paired
+            .iter()
+            .find(|c| {
+                c.host == address
+                    && c.hostname.trim().eq_ignore_ascii_case(display.trim())
+                    && if c.channel.is_empty() { !several } else { c.channel == instance.channel }
+            })
+            .map(|c| c.id.clone());
+    }
 }
 
 /// How long another channel on this machine gets to say what its agents are
@@ -501,7 +521,6 @@ pub fn snapshot(
             host_id: format!("host:{hostname}"),
             display_name: hostname.to_string(),
             tier: "host",
-            paired_computer: None,
             channels,
         });
     }
@@ -608,11 +627,11 @@ mod tests {
             remote_agent("Parlo", Some("claude:fedcba9876543210")),
             remote_agent("Maricon", None),
         ];
-        let channel = RemoteChannel { channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents, route: None };
+        let channel = RemoteChannel { channel: "stable".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents, route: None, paired_computer: None };
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", paired_computer: None, channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:charlie".into(), display_name: "charlie".into(), tier: "lan", channels: vec![channel] }],
             cloud: None,
         };
         let labels: AccountLabels = [("claude:0123456789abcdef".to_string(), "Work".to_string())].into();
@@ -854,25 +873,47 @@ mod tests {
         assert_eq!(agents, ["A", "B"]);
     }
 
-    /// The paired computer that is a LAN host is found by its address and name, so two machines of one name are told
-    /// apart, and the answer still carries no address.
+    /// A pairing is one instance's viewer: the paired computer is found by address, name and channel, so two machines
+    /// of one name are told apart, a host's other channels are not the paired instance, and the answer carries no address.
     #[test]
-    fn a_lan_host_is_the_paired_computer_at_its_address_with_its_name() {
+    fn a_lan_instance_is_the_paired_computer_at_its_address_with_its_name_and_channel() {
         let peers = [
             peer("ubuntu", "stable", "10.0.0.40", 29700, &["A"], 5),
             peer("ubuntu", "stable", "10.0.0.41", 29700, &["B"], 5),
+            peer("ubuntu", "dev", "10.0.0.41", 29702, &["B2"], 5),
             peer("charlie", "stable", "10.0.0.50", 29700, &["C"], 5),
         ];
         let paired = [
-            PairedComputer { id: "c-41".into(), host: "10.0.0.41".into(), hostname: "Ubuntu".into() },
+            PairedComputer { id: "c-41".into(), host: "10.0.0.41".into(), hostname: "Ubuntu".into(), channel: "dev".into() },
             // Same address as charlie but another name: not that host.
-            PairedComputer { id: "c-wrong".into(), host: "10.0.0.50".into(), hostname: "other".into() },
+            PairedComputer { id: "c-wrong".into(), host: "10.0.0.50".into(), hostname: "other".into(), channel: String::new() },
         ];
         let hosts = lan_hosts(&peers, &HashSet::new(), &paired, NOW);
-        let found: Vec<(&str, Option<&str>)> = hosts.iter().map(|h| (h.display_name.as_str(), h.paired_computer.as_deref())).collect();
-        assert_eq!(found, [("charlie", None), ("ubuntu (1)", None), ("ubuntu (2)", Some("c-41"))]);
+        let found: Vec<(&str, &str, Option<&str>)> = hosts
+            .iter()
+            .flat_map(|h| h.channels.iter().map(move |c| (h.display_name.as_str(), c.channel.as_str(), c.paired_computer.as_deref())))
+            .collect();
+        assert_eq!(
+            found,
+            [("charlie", "stable", None), ("ubuntu (1)", "stable", None), ("ubuntu (2)", "dev", Some("c-41")), ("ubuntu (2)", "stable", None)]
+        );
         let json = serde_json::to_string(&hosts).unwrap();
         assert!(!json.contains("10.0.0.4") && !json.contains("10.0.0.5"), "{json}");
+    }
+
+    /// A pairing from before its channel was kept is the host's one instance, when it has only one.
+    #[test]
+    fn a_pairing_without_a_channel_is_the_only_instance_of_its_host_and_no_other() {
+        let paired = [PairedComputer { id: "old".into(), host: "10.0.0.60".into(), hostname: "solo".into(), channel: String::new() }];
+        let one = lan_hosts(&[peer("solo", "stable", "10.0.0.60", 29700, &["A"], 5)], &HashSet::new(), &paired, NOW);
+        assert_eq!(one[0].channels[0].paired_computer.as_deref(), Some("old"));
+        let two = lan_hosts(
+            &[peer("solo", "stable", "10.0.0.60", 29700, &["A"], 5), peer("solo", "dev", "10.0.0.60", 29702, &["B"], 5)],
+            &HashSet::new(),
+            &paired,
+            NOW,
+        );
+        assert!(two[0].channels.iter().all(|c| c.paired_computer.is_none()));
     }
 
     #[test]
@@ -1281,11 +1322,11 @@ mod tests {
         let entries = [with_uid("Camper", "dev", "uid-camper")];
         let defined: DefinedProviders = [("uid-camper".to_string(), "claude".to_string())].into();
         let agent = remote_agent("Camper", None);
-        let channel = RemoteChannel { channel: "dev".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: vec![agent], route: None };
+        let channel = RemoteChannel { channel: "dev".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: vec![agent], route: None, paired_computer: None };
         let mut snap = SwarmOtherInstancesResult {
             hostname: "narko".into(),
             channel: "stable".into(),
-            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", paired_computer: None, channels: vec![channel] }],
+            hosts: vec![RemoteHost { host_id: "lan:x".into(), display_name: "x".into(), tier: "lan", channels: vec![channel] }],
             cloud: None,
         };
         fill_defined_providers(&mut snap, &entries, &defined);

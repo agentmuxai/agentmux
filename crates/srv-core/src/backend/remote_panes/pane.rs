@@ -601,6 +601,7 @@ mod tests {
             device_id: "d".into(),
             paired_ms: 1,
             computer: true,
+            channel: String::new(),
         };
         crate::backend::tower::peers::test_support::keep(peers, peer);
         let refusal = open(&RemotePane::new("kept", "demo"), peers, true).await.unwrap_err();

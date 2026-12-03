@@ -51,6 +51,10 @@ pub struct Peer {
     /// doesn't list it.
     #[serde(default)]
     pub computer: bool,
+    /// The channel of the instance it paired with, as that instance said at pairing (its reply's `channel`); empty for a
+    /// pairing made before it was kept. What tells one instance of a host that runs several from the others.
+    #[serde(default)]
+    pub channel: String,
 }
 
 impl Peer {
@@ -277,6 +281,8 @@ struct PairReply {
     device_id: String,
     #[serde(default)]
     hostname: String,
+    #[serde(default)]
+    channel: String,
 }
 
 /// Pair with the computer the link names, as `device_name` (this computer), for Tower.
@@ -298,6 +304,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         device_id: String::new(),
         paired_ms: agentmux_common::time::now_ms(),
         computer: key.is_some(),
+        channel: String::new(),
     };
     let mut body = serde_json::json!({ "code": link.code, "device_name": device_name });
     if let Some((_, public)) = &key {
@@ -330,6 +337,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
     let peer = Peer {
         hostname: if reply.hostname.is_empty() { link.hostname } else { reply.hostname },
         device_id: reply.device_id,
+        channel: reply.channel,
         ..probe
     };
     // The keychain writes may wait on the OS asking the user's consent, which
@@ -531,6 +539,7 @@ mod tests {
             device_id: "d1".into(),
             paired_ms: 5,
             computer: false,
+            channel: String::new(),
         };
         peers.put(peer.clone()).unwrap();
         // A pairing to watch a peer's agents is kept beside it, and is not Tower's.
