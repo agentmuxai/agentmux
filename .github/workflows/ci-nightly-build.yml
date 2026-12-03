@@ -255,6 +255,14 @@ jobs:
         with:
           # The two modes build different profiles; one cache each.
           key: ${{ matrix.mode }}
+          # A leg that is red still paid for its compile: the macOS test leg compiled for 3 hours and then failed on
+          # 11-25 and 11-28, saved nothing, and the next night built from nothing again (a warm leg takes 31 minutes,
+          # a cold one 135 to 205). Save on a failed run too.
+          cache-on-failure: true
+          # Only macOS keeps a cache. It is the one leg whose cold build is hours (Linux and Windows finish in about an
+          # hour from nothing), and the repo's Actions cache is at its 10 GB cap: a Linux or Windows entry of a gigabyte
+          # or more would be one the macOS entry is evicted for.
+          save-if: ${{ matrix.os == 'macos-latest' }}
 
       # Compile every crate, incl. agentmux-cef (pays the CEF download + build).
       # Surfaces cross-platform compile/link breaks; packaging is Phase B (#1718).
