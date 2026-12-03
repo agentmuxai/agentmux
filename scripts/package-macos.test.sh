@@ -251,6 +251,13 @@ else
     fi
 fi
 
+# Remote helpers taken from another job are checked where they are put in the app, as the building script checks its own.
+if awk '/PREBUILT_HELPERS:-/ {f=1} f && /check-remote-helpers.sh dist\/remote/ {print "y"; exit} /^else$/ && f {exit}' "$SCRIPT" | grep -q y; then
+    ok "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged"
+else
+    bad "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged" "no check-remote-helpers.sh call after the unpack"
+fi
+
 # The broker counts one grant of each entry per run: exactly one job asks for each, and it is the one that needs it.
 job_of() { # <entry> -> the job whose steps ask for it
     awk -v e="entry: $1" '/^  [a-z]+:$/ {job=$1} index($0, e) {print job}' "$WORKFLOW" | tr -d ':' | tr '\n' ' ' | sed 's/ *$//'

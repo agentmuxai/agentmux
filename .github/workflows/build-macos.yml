@@ -550,9 +550,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: clippy, rustfmt
-      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
-      - uses: Swatinem/rust-cache@v2
-        if: github.ref_type != 'tag'
+      # No build cache here: this job compiles nothing (the pieces were built by their own jobs).
 
       # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
       # so they come from the revision this workflow file is at, not from the tree being built.

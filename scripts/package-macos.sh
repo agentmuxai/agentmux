@@ -396,6 +396,9 @@ ln -s "../../../Helpers/AgentMux Shell Wrapper.app/Contents/MacOS/agentmux-bashw
 # in both (helper_install::packaged_paths).
 if [ -n "${PREBUILT_HELPERS:-}" ]; then
     unpack "$PREBUILT_HELPERS"
+    # What the building script checks at its end, here again on this machine: all four present, the right format, this
+    # commit's version and protocol, and the Intel one run under Rosetta (the job that built them has no Rosetta).
+    bash scripts/check-remote-helpers.sh dist/remote
 else
     bash scripts/build-remote-helpers.sh dist/remote
 fi
