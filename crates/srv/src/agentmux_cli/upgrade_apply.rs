@@ -296,15 +296,24 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
         log("the server did not leave; nothing was changed");
         return report(Outcome::Failed, Some("the server did not stop in time, so nothing was changed".to_string()), host);
     }
-    let upgrade_dir = plan.base.join(UPGRADE_DIR);
-    if let Err(e) = write_text(&upgrade_dir.join(PREVIOUS_FILE), &plan.from) {
+    let previous_path = plan.base.join(UPGRADE_DIR).join(PREVIOUS_FILE);
+    let before = std::fs::read_to_string(&previous_path).ok();
+    if let Err(e) = write_text(&previous_path, &plan.from) {
         log(&format!("could not record the previous version: {e}"));
     }
+    // An upgrade that is undone leaves the record as it was, so an explicit rollback can still go back past it.
+    let restore_previous = || {
+        let _ = match &before {
+            Some(text) => write_text(&previous_path, text),
+            None => std::fs::remove_file(&previous_path),
+        };
+    };
     log(&format!("switching current to {}", plan.to));
     if let Err(e) = switch_current(&plan.base, &plan.to) {
         // The server is stopped and `current` was not moved (or not whole): start what is there again.
         log(&format!("could not switch: {e}"));
         let _ = switch_current(&plan.base, &plan.from);
+        restore_previous();
         let _ = host.restart(plan);
         return report(Outcome::Failed, Some(format!("could not switch to {}: {e}; {} was started again", plan.to, plan.from)), host);
     }
@@ -328,6 +337,7 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
         log(&format!("could not switch back: {e}"));
         return report(Outcome::Failed, Some(format!("{why}; and {} could not be put back: {e}", plan.from)), host);
     }
+    restore_previous();
     let back = host.restart(plan).is_ok()
         && wait_until(host, waits.old_start, waits.poll, || host.serving(plan).as_deref() == Some(plan.from.as_str()));
     if back {
@@ -342,6 +352,15 @@ pub fn apply(plan: &Plan, host: &dyn Host, waits: &Waits, log: &mut dyn FnMut(&s
 /// The real [`Host`]: the process table, the service manager and the server's own `/health`.
 pub struct RealHost<'a> {
     pub paths: &'a agentmux_common::DataPaths,
+    /// The `run` this helper started itself (a server started by hand), which is still preparing its data before it has
+    /// a record to be found by.
+    pub launched: std::sync::Mutex<Option<std::process::Child>>,
+}
+
+impl<'a> RealHost<'a> {
+    pub fn new(paths: &'a agentmux_common::DataPaths) -> Self {
+        RealHost { paths, launched: std::sync::Mutex::new(None) }
+    }
 }
 
 impl Host for RealHost<'_> {
@@ -358,25 +377,42 @@ impl Host for RealHost<'_> {
             Starter::Direct => {
                 // The program that `current` leads to now, not this one: this helper is the old version.
                 let program = plan.base.join("current").join("bin").join(program_name());
+                // Started as `start` starts it (`run`, detached, its output in the server's log), and not through `start`,
+                // which gives up after two minutes while a new version is still preparing its data: how long to wait is
+                // `apply`'s to say.
+                let out = super::state::open_log(&self.paths.instance_dir).map_err(|e| format!("cannot open the log: {e}"))?;
+                let err = out.try_clone().map_err(|e| e.to_string())?;
                 let mut cmd = std::process::Command::new(program);
                 cmd.args(["--channel", &plan.channel]);
                 if let Some(home) = &plan.home {
                     cmd.arg("--home").arg(home);
                 }
-                cmd.args(["start", "--port", &plan.web_port.to_string()]).no_window();
-                let status = cmd.status().map_err(|e| format!("cannot run it: {e}"))?;
-                // `start` gives up waiting after two minutes and says so with a failure, though the server it started is
-                // still preparing its data; a server that is there is launched, and `apply` waits for it to answer. Only
-                // a `start` that left no server behind did not start.
-                if status.success() || super::running(self.paths).is_some() { Ok(()) } else { Err(format!("`start` ended with {status} and no server is running")) }
+                cmd.args(["run", "--port", &plan.web_port.to_string()]).no_window();
+                cmd.stdin(std::process::Stdio::null()).stdout(out).stderr(err);
+                super::process::detach(&mut cmd);
+                super::process::keep_std_handles_private();
+                let child = cmd.spawn().map_err(|e| format!("cannot run it: {e}"))?;
+                *self.launched.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+                Ok(())
             }
         }
     }
 
     fn stop_server(&self, plan: &Plan) -> Result<(), String> {
+        // The `run` started here that has no record yet (it is preparing its data) is ended through its own handle.
+        let end_launched = || {
+            if let Some(mut child) = self.launched.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                if child.try_wait().ok().flatten().is_none() {
+                    let _ = child.kill();
+                }
+                let _ = child.wait();
+            }
+        };
         let Some(record) = super::state::read(&self.paths.instance_dir).filter(|s| super::process::is_server(s.pid)) else {
+            end_launched();
             return Ok(());
         };
+        end_launched();
         if matches!(plan.starter, Starter::Systemd | Starter::Launchd) {
             if let Ok(home) = super::user_home() {
                 let _ = super::service::control(&home, &plan.channel, "stop");
@@ -439,7 +475,7 @@ fn run_plan(paths: &agentmux_common::DataPaths, plan: &Plan, plan_path: &Path) -
     if let Err(why) = check_plan(&plan, super::VERSION, &program, plan_path) {
         return finish(Report { outcome: Outcome::Failed, from: plan.from.clone(), to: plan.to.clone(), reason: Some(format!("the plan was refused: {why}")), finished_unix: agentmux_common::time::now_secs_u64() });
     }
-    let host = RealHost { paths };
+    let host = RealHost::new(paths);
     let mut log = |line: &str| eprintln!("{} upgrade-apply: {line}", agentmux_common::time::now_secs_u64());
     finish(apply(plan, &host, &Waits::REAL, &mut log))
 }
@@ -765,6 +801,29 @@ mod tests {
             std::os::unix::fs::symlink(base.join("0.60.55"), base.join("0.60.57")).unwrap();
             assert!(check_plan(&plan(&base, "0.60.54", "0.60.57"), "0.60.54", &program, &plan_path).unwrap_err().contains("not a plain folder"));
         }
+    }
+
+    #[test]
+    fn an_upgrade_that_is_undone_keeps_the_record_of_the_version_before_it() {
+        // A to B worked, then B to C did not answer: the record still says A, so an explicit rollback can go back past B.
+        let (_dir, base) = install(&["0.60.53", "0.60.54", "0.60.55"], "0.60.54");
+        std::fs::write(base.join(UPGRADE_DIR).join(PREVIOUS_FILE), "0.60.53").unwrap();
+        let host = Fake::new(&base, &["0.60.54"]);
+        let report = apply(&plan(&base, "0.60.54", "0.60.55"), &host, &WAITS, &mut quiet());
+        assert_eq!(report.outcome, Outcome::RolledBack);
+        assert_eq!(std::fs::read_to_string(base.join(UPGRADE_DIR).join(PREVIOUS_FILE)).unwrap(), "0.60.53");
+        let program = base.join("0.60.54").join("bin").join(program_name());
+        let mut back = plan(&base, "0.60.54", "0.60.53");
+        back.rollback = true;
+        assert_eq!(check_plan(&back, "0.60.54", &program, &base.join(UPGRADE_DIR).join(PLAN_FILE)), Ok(()));
+        // With no record before, an undone upgrade leaves none.
+        let (_dir2, base2) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        apply(&plan(&base2, "0.60.54", "0.60.55"), &Fake::new(&base2, &["0.60.54"]), &WAITS, &mut quiet());
+        assert!(!base2.join(UPGRADE_DIR).join(PREVIOUS_FILE).exists());
+        // A good one records the version it left.
+        let (_dir3, base3) = install(&["0.60.54", "0.60.55"], "0.60.54");
+        apply(&plan(&base3, "0.60.54", "0.60.55"), &Fake::new(&base3, &["0.60.55"]), &WAITS, &mut quiet());
+        assert_eq!(std::fs::read_to_string(base3.join(UPGRADE_DIR).join(PREVIOUS_FILE)).unwrap(), "0.60.54");
     }
 
     #[test]
