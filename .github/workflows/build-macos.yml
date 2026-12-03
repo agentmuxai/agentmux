@@ -198,24 +198,313 @@ jobs:
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  build:
-    name: macOS arm64 — build the unsigned app
+  # ── The pieces ──────────────────────────────────────────────────────────────
+  # The unsigned app used to be built by one job, one piece after the other: 130 minutes for v0.60.52 (the server 107 of
+  # them, the host 16, the remote helpers 5, the frontend 2). The hosted runner has 3 CPUs and 7 GB, and the server's
+  # link (one thread of fat LTO) leaves two CPUs idle but needs most of the memory, so the pieces cannot share a runner:
+  # a run that built the host beside the link took twice as long. Each piece now has a runner of its own and the `build`
+  # job below puts the app together from them (scripts/package-macos.sh --only, PREBUILT_*). The files are the same:
+  # the same commit, the same channel, the same scripts.
+
+  srv:
+    name: macOS arm64 — build the server
     needs: gate
     runs-on: macos-latest   # Apple Silicon arm64 (M-series)
-    # The step took 93 min for v0.60.21, 103 for v0.60.22 and 133 for v0.60.23: the srv release
-    # build alone is 85 to 103 min (most of it the final LTO link, which prints nothing).
-    # It is not steady: on the same runner image the step took 24 to 28 min for v0.60.43 and v0.60.47,
-    # 169 min for v0.60.46 and 210 min for v0.60.48. The time is all in the srv build: the full-LTO
-    # link peaks at about 6 to 8 GB resident, and the hosted runner has about 7 GB, so when the VM
-    # is short of memory the link swaps for hours (the log's memory lines: 0.0 to 0.1 GB free, 1 to
-    # 4 GB of swap, rustc held to 2 GB). The limit leaves room for a slow runner, with a margin over the
-    # worst run seen, and still fails before GitHub's 6-hour (360 min) limit for a hosted job.
+    # The server's release build took 93 min for v0.60.21, 103 for v0.60.22 and 133 for v0.60.23: most of it the final
+    # LTO link, which prints nothing. It is not steady: on the same runner image it took 24 to 28 min for v0.60.43 and
+    # v0.60.47, 169 min for v0.60.46 and 210 min for v0.60.48, and 63 and 107 min for the same code on two runners in
+    # December. The link peaks at about 2 GB now but the runner has 7 GB of which the system keeps most; when the VM is
+    # short of memory the link swaps for hours (the log's memory lines: 0.0 to 0.1 GB free, 1 to 4 GB of swap). The
+    # limit leaves room for a slow runner, with a margin over the worst run seen, and still fails before GitHub's
+    # 6-hour (360 min) limit for a hosted job.
     timeout-minutes: 330
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    permissions:
+      contents: read
+      # Only for the actions broker below (the Google client secret). The one job that asks for it.
+      id-token: write
+    env:
+      OUT: ${{ github.workspace }}/artifacts
+
+    steps:
+      # AgentMux's own Google OAuth client secret. An installed-app client secret is
+      # shipped inside every build by design, so it is no stored secret of this
+      # repository: the broker hands it to this release build (tag push, nightly,
+      # dispatch, on main's copy of this file only), and it goes to the one step that
+      # compiles the server, below. Without it the build says Google sign-in isn't
+      # available. The broker counts one grant of this entry per run: no other job asks for it.
+      - name: Ask the actions broker for the Google client secret
+        id: google_grant
+        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
+        with:
+          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
+          entry: ci-google-macos
+          mode: grant
+
+      - name: Read the Google client secret from the grant
+        id: google
+        shell: bash
+        env:
+          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
+        run: |
+          set -euo pipefail
+          # The broker masked every value it returned; this moves the secret to an
+          # output for the build step only. A grant without it fails the job: a
+          # release build must not go on without Google sign-in.
+          value="$(jq -r '.build_secrets.AGENTMUX_GOOGLE_CLIENT_SECRET // empty' "$GRANT_FILE")"
+          [ -n "$value" ]
+          echo "::add-mask::$value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
+      - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
+
+      # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
+      # so they come from the revision this workflow file is at, not from the tree being built.
+      - name: Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+
+      # The release pinned in scripts/go-task.pins, hash-checked, with retries; not Homebrew's formula.
+      - name: Install go-task
+        run: |
+          bash .ci-helper/scripts/ci-install-go-task.sh "$RUNNER_TEMP/go-task"
+          export PATH="$RUNNER_TEMP/go-task:$PATH"
+          bash .ci-helper/scripts/ci-require-tools.sh task
+
+      # Printing what this runner has lets a slow run be read against it: the build's own memory lines show what the
+      # link used, this shows what the VM had. Reading only; it cannot fail the job.
+      - name: Record this runner's size
+        shell: bash
+        run: |
+          echo "cpus: $(sysctl -n hw.ncpu 2> /dev/null || echo '?'), memory: $(( $(sysctl -n hw.memsize 2> /dev/null || echo 0) / 1073741824 )) GB, swap: $(sysctl -n vm.swapusage 2> /dev/null || echo '?')"
+
+      # RELEASE_CHANNEL=stable is REQUIRED here: the channel is baked into the server at compile time (see the build job).
+      - name: Build the server (RELEASE_CHANNEL=stable)
+        env:
+          AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+        run: |
+          mkdir -p "$OUT"
+          # The server's release build ends in a link of many minutes that prints nothing. A line every
+          # five minutes with the busiest process tells a slow link from a hang.
+          ( while sleep 300; do echo "still running, $((SECONDS / 60)) min into this step; busiest process: $(ps -Ao pcpu=,etime=,comm= -r | head -1)"; done ) &
+          HEARTBEAT=$!
+          trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
+          RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --only srv "$OUT"
+
+      # Artifacts are found by name in the run, and any job of the run could put another file under that name before
+      # `build` takes it. The digest goes by job output, which no other job can set: `build` checks the file against it.
+      - name: Name the digest of the srv piece
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(shasum -a 256 < "$OUT/macos-srv.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the srv piece for the build job
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-piece-srv
+          path: ${{ env.OUT }}/macos-srv.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+  host:
+    name: macOS arm64 — build the frontend and the host
+    needs: gate
+    runs-on: macos-latest
+    # About 20 minutes; the limit is for a slow runner.
+    timeout-minutes: 120
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    permissions:
+      contents: read
+    env:
+      OUT: ${{ github.workspace }}/artifacts
+
+    steps:
+      - name: Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
+      - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
+
+      # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
+      # so they come from the revision this workflow file is at, not from the tree being built.
+      - name: Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+
+      - name: Install frontend dependencies
+        run: npm install
+
+      # The release pinned in scripts/go-task.pins, hash-checked, with retries; not Homebrew's formula.
+      - name: Install go-task
+        run: |
+          bash .ci-helper/scripts/ci-install-go-task.sh "$RUNNER_TEMP/go-task"
+          export PATH="$RUNNER_TEMP/go-task:$PATH"
+          bash .ci-helper/scripts/ci-require-tools.sh task
+
+      # The frontend, the CEF host, the launcher, agentmux-mcp and agentmux-bashwrap. Holds no secret: none of them
+      # is built with one.
+      - name: Build the frontend and the host (RELEASE_CHANNEL=stable)
+        run: |
+          mkdir -p "$OUT"
+          RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --only host "$OUT"
+
+      # Artifacts are found by name in the run, and any job of the run could put another file under that name before
+      # `build` takes it. The digest goes by job output, which no other job can set: `build` checks the file against it.
+      - name: Name the digest of the host piece
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(shasum -a 256 < "$OUT/macos-host.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the host piece for the build job
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-piece-host
+          path: ${{ env.OUT }}/macos-host.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+  helpers:
+    name: macOS arm64 — build the remote helpers
+    needs: gate
+    runs-on: macos-latest
+    # About 8 minutes; the limit is for a slow runner.
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
+    permissions:
+      contents: read
+    env:
+      OUT: ${{ github.workspace }}/artifacts
+
+    steps:
+      - name: Checkout agentmux source (the commit the gate checked)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.gate.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+      # A release (a tag run) keeps no build cache and takes none: it builds from what it downloads.
+      - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
+
+      # The ref above can be older than the CI helper scripts (a tag rebuilt by hand, a dispatch for an old SHA),
+      # so they come from the revision this workflow file is at, not from the tree being built.
+      - name: Fetch the CI helpers from the workflow revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-apt.sh
+            scripts/ci-install-go-task.sh
+            scripts/ci-require-tools.sh
+            scripts/go-task.pins
+          sparse-checkout-cone-mode: false
+
+      # Every package carries agentmux-remote for all four SSH host platforms
+      # (scripts/build-remote-helpers.sh; spec
+      # SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §9.1).
+      # cargo-zigbuild cross-builds all four from this runner; setup-python gives
+      # a pip that installs zig without touching the system Python.
+      - name: Install zig and cargo-zigbuild (remote helpers)
+        uses: agentmuxai/agentmux/.github/actions/install-remote-helper-toolchain@main
+
+      - name: Build the remote helpers
+        run: |
+          mkdir -p "$OUT"
+          REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable bash scripts/package-macos.sh --only helpers "$OUT"
+
+      # Artifacts are found by name in the run, and any job of the run could put another file under that name before
+      # `build` takes it. The digest goes by job output, which no other job can set: `build` checks the file against it.
+      - name: Name the digest of the helpers piece
+        id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "sha256=$(shasum -a 256 < "$OUT/macos-helpers.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the helpers piece for the build job
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-piece-helpers
+          path: ${{ env.OUT }}/macos-helpers.tar
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 1
+
+  build:
+    name: macOS arm64 — build the unsigned app
+    needs: [gate, srv, host, helpers]
+    runs-on: macos-latest   # Apple Silicon arm64 (M-series)
+    # Puts the app together from the pieces above: the frontend and host, the server and the remote helpers, taken back
+    # from their jobs, then the CEF framework, the bundle and the checks. About 8 minutes (the server's compile, which
+    # was most of this job, is the `srv` job now).
+    timeout-minutes: 60
     outputs:
       app_sha256: ${{ steps.zip.outputs.sha256 }}
     permissions:
       contents: read
-      # Only for the actions broker below (the CEF framework token and the Google client secret).
+      # Only for the actions broker below (the CEF framework token). The one job that asks for it.
       id-token: write
     env:
       OUT: ${{ github.workspace }}/artifacts
@@ -247,35 +536,6 @@ jobs:
           [ -n "$token" ]
           echo "::add-mask::$token"
           echo "token=$token" >> "$GITHUB_OUTPUT"
-
-      # AgentMux's own Google OAuth client secret. An installed-app client secret is
-      # shipped inside every build by design, so it is no stored secret of this
-      # repository: the broker hands it to this release build (tag push, nightly,
-      # dispatch, on main's copy of this file only), and it goes to the one step that
-      # compiles the app, below. Without it the build says Google sign-in isn't
-      # available.
-      - name: Ask the actions broker for the Google client secret
-        id: google_grant
-        uses: agentmuxai/agentmux/.github/actions/actions-broker@main
-        with:
-          broker-url: ${{ secrets.ACTIONS_BROKER_URL }}
-          entry: ci-google-macos
-          mode: grant
-
-      - name: Read the Google client secret from the grant
-        id: google
-        shell: bash
-        env:
-          GRANT_FILE: ${{ steps.google_grant.outputs.grant-file }}
-        run: |
-          set -euo pipefail
-          # The broker masked every value it returned; this moves the secret to an
-          # output for the build step only. A grant without it fails the job: a
-          # release build must not go on without Google sign-in.
-          value="$(jq -r '.build_secrets.AGENTMUX_GOOGLE_CLIENT_SECRET // empty' "$GRANT_FILE")"
-          [ -n "$value" ]
-          echo "::add-mask::$value"
-          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
@@ -367,27 +627,46 @@ jobs:
         run: echo "AGENTMUX_CEF_RUNTIME_DIR_DARWIN=$CEF_RUNTIME_DIR_DARWIN" >> "$GITHUB_ENV"
 
       # ── Remote helpers ─────────────────────────────────────────────────────
-      # Every package carries agentmux-remote for all four SSH host platforms
-      # (scripts/build-remote-helpers.sh, called by the packager; spec
-      # SPEC_REMOTE_TERMINALS_AND_DURABLE_SESSIONS_2026_10_02.md §9.1).
-      # cargo-zigbuild cross-builds all four from this runner; setup-python gives
-      # a pip that installs zig without touching the system Python.
-      - name: Install zig and cargo-zigbuild (remote helpers)
-        uses: agentmuxai/agentmux/.github/actions/install-remote-helper-toolchain@main
-
+      # Built in the `helpers` job; this job only checks them (scripts/check-remote-helpers.sh, run by the packager).
       - name: Install Rosetta (runs the other-architecture remote helper)
         shell: bash
         run: |
           # Rosetta runs the Intel helper in check-remote-helpers.sh.
           softwareupdate --install-rosetta --agree-to-license || true
 
-      # The step below is 20 to 210 minutes depending on the runner's memory (see timeout-minutes above).
-      # Printing what this runner has lets the next slow run be read against it: the build's own memory
-      # lines show what the link used, this shows what the VM had. Reading only; it cannot fail the job.
-      - name: Record this runner's size
+      # ── The pieces ─────────────────────────────────────────────────────────
+      # Each is the file its own job made: its digest came by job output, which no other job of the run can set, and
+      # nothing reads the file before it is checked. The tar is then unpacked by the packager into the repo tree.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-piece-srv
+          path: ${{ runner.temp }}/pieces
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-piece-host
+          path: ${{ runner.temp }}/pieces
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: macos-piece-helpers
+          path: ${{ runner.temp }}/pieces
+
+      - name: Each piece is the one its job made
         shell: bash
+        env:
+          WANT_SRV: ${{ needs.srv.outputs.sha256 }}
+          WANT_HOST: ${{ needs.host.outputs.sha256 }}
+          WANT_HELPERS: ${{ needs.helpers.outputs.sha256 }}
         run: |
-          echo "cpus: $(sysctl -n hw.ncpu 2> /dev/null || echo '?'), memory: $(( $(sysctl -n hw.memsize 2> /dev/null || echo 0) / 1073741824 )) GB, swap: $(sysctl -n vm.swapusage 2> /dev/null || echo '?')"
+          set -euo pipefail
+          for piece in srv host helpers; do
+            want_var="WANT_$(printf '%s' "$piece" | tr '[:lower:]' '[:upper:]')"
+            want="${!want_var}"
+            [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the $piece job reported no digest for its piece"; exit 1; }
+            file="$RUNNER_TEMP/pieces/macos-$piece.tar"
+            [ "$(find "$RUNNER_TEMP/pieces" -type f -name "macos-$piece.tar" | wc -l | tr -d ' ')" = 1 ] || { echo "::error::the $piece artifact does not hold exactly its one file"; exit 1; }
+            got="$(shasum -a 256 < "$file" | cut -d' ' -f1)"
+            [ "$got" = "$want" ] || { echo "::error::the $piece piece in the artifact is not the one its job made"; exit 1; }
+          done
 
       # ── Build and assemble the UNSIGNED app ────────────────────────────────
       # RELEASE_CHANNEL=stable is REQUIRED here as of
@@ -397,19 +676,16 @@ jobs:
       # from the user's real (stable) data dir. Matches build-linux.yml, which
       # calls its script directly with the same override for the same reason.
       # Nothing here signs: there is no certificate and no keychain in this job.
-      - name: Build and assemble the unsigned app (RELEASE_CHANNEL=stable)
+      - name: Assemble the unsigned app (RELEASE_CHANNEL=stable)
         env:
-          AGENTMUX_GOOGLE_CLIENT_SECRET: ${{ steps.google.outputs.value }}
+          PREBUILT_SRV: ${{ runner.temp }}/pieces/macos-srv.tar
+          PREBUILT_HOST: ${{ runner.temp }}/pieces/macos-host.tar
+          PREBUILT_HELPERS: ${{ runner.temp }}/pieces/macos-helpers.tar
           # What this build must produce, as a literal: scripts/verify-app-identity-darwin.sh fails on any other id,
           # even if the channel variable above were lost.
           AGENTMUX_EXPECT_BUNDLE_ID: ai.agentmux.stable
         run: |
           mkdir -p "$OUT"
-          # The srv release build ends in a link of many minutes that prints nothing. A line every
-          # five minutes with the busiest process tells a slow link from a hang.
-          ( while sleep 300; do echo "still running, $((SECONDS / 60)) min into this step; busiest process: $(ps -Ao pcpu=,etime=,comm= -r | head -1)"; done ) &
-          HEARTBEAT=$!
-          trap 'kill "$HEARTBEAT" 2>/dev/null || true' EXIT
           # STRIP_MAPS=1 takes the frontend's source maps out of the app (~53 MB) and packs them into
           # AgentMux_<version>_macos-frontend-maps.tar.xz in $OUT, which is uploaded below as its own artifact.
           STRIP_MAPS=1 REQUIRE_REMOTE_HELPERS=1 RELEASE_CHANNEL=stable AGENTMUX_STABLE_BUNDLE_ID=1 bash scripts/package-macos.sh --unsigned-app "$OUT"

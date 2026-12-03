@@ -14,6 +14,14 @@
 #                scripts/sign-macos-app.sh, notarizes and staples it
 #                (scripts/notarize-macos.sh) and makes the DMG
 #                (scripts/make-macos-dmg.sh), all taken from the workflow's own revision.
+#   --only srv|host|helpers
+#                Build one piece and stop, packed as <output-dir>/macos-<piece>.tar (paths relative to the repo root).
+#                The release workflow builds the pieces on their own runners, side by side, and the assembling run
+#                takes them back through PREBUILT_SRV, PREBUILT_HOST and PREBUILT_HELPERS (the tar's path each), which
+#                skip that piece's build. Why: one runner has 7 GB and the srv link alone uses most of it, so the pieces
+#                cannot share one (a run that built them side by side took twice as long). srv = the server;
+#                host = the frontend, the CEF host, the launcher, agentmux-mcp and agentmux-bashwrap; helpers = the
+#                remote helpers for the four SSH host platforms. Without these, the script builds everything itself.
 #   output-dir   Where the DMG lands (default ~/Desktop).
 #
 # Self-contained orchestrator — runs the FULL build pipeline itself
@@ -97,12 +105,17 @@ cd "$REPO_ROOT"
 
 FRESH=0
 UNSIGNED_APP=0
+ONLY=""
 OUTDIR=""
-for arg in "$@"; do
+while [ $# -gt 0 ]; do
+    arg="$1"; shift
     case "$arg" in
         --fresh) FRESH=1 ;;
         --unsigned-app) UNSIGNED_APP=1 ;;
-        --*) echo "ERROR: unknown flag $arg (supported: --fresh, --unsigned-app)" >&2; exit 1 ;;
+        --only)
+            ONLY="${1:-}"; shift || true
+            case "$ONLY" in srv|host|helpers) ;; *) echo "ERROR: --only takes srv, host or helpers" >&2; exit 1 ;; esac ;;
+        --*) echo "ERROR: unknown flag $arg (supported: --fresh, --unsigned-app, --only srv|host|helpers)" >&2; exit 1 ;;
         *) OUTDIR="$arg" ;;
     esac
 done
@@ -166,19 +179,63 @@ if [ -z "${RELEASE_CHANNEL:-}" ]; then
     export AGENTMUX_BUILD_LABEL="$LABEL"
 fi
 
+# One piece built by itself (--only), or taken back from the run that built it (PREBUILT_*): see the usage above.
+pack() {  # <tar name> <repo-relative path>...
+    local out="$OUTDIR/$1"; shift
+    mkdir -p "$OUTDIR"
+    tar -cf "$out" "$@"
+    echo "==> packed $out ($(du -h "$out" | cut -f1))"
+}
+unpack() {  # <tar path>: restores the piece's files where the packaging below looks for them
+    [ -f "$1" ] || { echo "❌ a prebuilt piece is missing: $1" >&2; exit 1; }
+    tar -xf "$1"
+    echo "==> unpacked $1"
+}
+case "$ONLY" in
+    srv)
+        # A memory line about every 30 seconds while srv builds, so a slow link can be read against memory pressure.
+        . "$REPO_ROOT/scripts/mem-sampler.sh"
+        mem_sampler_start
+        task build:backend
+        mem_sampler_stop
+        pack macos-srv.tar "dist/bin/agentmux-srv-${VERSION}-darwin.${ARCH}"
+        exit 0 ;;
+    host)
+        task build:frontend
+        task build:host
+        pack macos-host.tar dist/frontend dist/cef/agentmux-cef dist/cef/agentmux-launcher target/release/agentmux-mcp target/release/agentmux-bashwrap
+        exit 0 ;;
+    helpers)
+        bash scripts/build-remote-helpers.sh dist/remote
+        pack macos-helpers.tar dist/remote
+        exit 0 ;;
+esac
+
 # Time each phase and print the table on exit (and into the job summary in CI).
 . "$REPO_ROOT/scripts/phase-times.sh"
 # A memory line about every 30 seconds while srv builds; stopped right after it, before anything is signed.
 . "$REPO_ROOT/scripts/mem-sampler.sh"
 
-task build:frontend
-phase_done "frontend"
-mem_sampler_start
-task build:backend
-mem_sampler_stop
-phase_done "srv (cargo build --release)"
-task build:host
-phase_done "host"
+if [ -n "${PREBUILT_HOST:-}" ]; then
+    unpack "$PREBUILT_HOST"
+    phase_done "frontend and host (prebuilt)"
+else
+    task build:frontend
+    phase_done "frontend"
+fi
+if [ -n "${PREBUILT_SRV:-}" ]; then
+    unpack "$PREBUILT_SRV"
+    phase_done "srv (prebuilt)"
+else
+    mem_sampler_start
+    task build:backend
+    mem_sampler_stop
+    phase_done "srv (cargo build --release)"
+fi
+if [ -z "${PREBUILT_HOST:-}" ]; then
+    task build:host
+    phase_done "host"
+fi
 task copy:schema
 task bundle
 phase_done "schema and CEF bundle"
@@ -337,7 +394,11 @@ ln -s "../../../Helpers/AgentMux Shell Wrapper.app/Contents/MacOS/agentmux-bashw
 # under Contents/MacOS breaks the seal (see the frontend note below), so they go
 # under Contents/Resources/remote, where they are sealed as resources. srv looks
 # in both (helper_install::packaged_paths).
-bash scripts/build-remote-helpers.sh dist/remote
+if [ -n "${PREBUILT_HELPERS:-}" ]; then
+    unpack "$PREBUILT_HELPERS"
+else
+    bash scripts/build-remote-helpers.sh dist/remote
+fi
 if [ -d dist/remote ]; then
     for d in dist/remote/*/; do
         t="$(basename "$d")"
