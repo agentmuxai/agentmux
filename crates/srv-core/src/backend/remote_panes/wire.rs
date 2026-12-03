@@ -52,6 +52,7 @@ pub fn change(c: &Change) -> RemotePaneChange {
         Change::Status(data) => RemotePaneChange { data: Some(data.clone()), ..kind("status") },
         Change::Pending(data) => RemotePaneChange { data: Some(data.clone()), ..kind("pending") },
         Change::Connection(c) => RemotePaneChange { connection: Some(connection(c)), ..kind("connection") },
+        Change::Send(send) => RemotePaneChange { send: Some(send.clone()), ..kind("send") },
     }
 }
 
@@ -73,6 +74,7 @@ pub fn opened(pane: &RemotePane, tail: usize) -> RemotePaneOpenResult {
         identity: facts.identity,
         status: facts.status,
         pending: facts.pending,
+        send: facts.send,
         connection: facts.connection.as_ref().map(connection).unwrap_or_else(|| connection(&Connection::Connecting)),
     }
 }
@@ -99,5 +101,6 @@ mod tests {
             serde_json::json!({ "kind": "connection", "connection": { "state": "ended", "reason": "unpaired", "message": "Pair again." } })
         );
         assert_eq!(json(Change::Connection(Connection::Live)), serde_json::json!({ "kind": "connection", "connection": { "state": "live" } }));
+        assert_eq!(json(Change::Send("off".into())), serde_json::json!({ "kind": "send", "send": "off" }));
     }
 }

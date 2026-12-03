@@ -4,6 +4,6 @@ import type { RemotePaneConnection } from "./RemotePaneConnection";
 /**
  * One change of a remote pane (`remotepane:<computer>:<agent>`). `kind` says which fields are set:
  * `snapshot` (`from_line`, `next_line`: the held lines were replaced), `append` (`line`, `count`), `older`
- * (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`.
+ * (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`, `send` (`send`: what the host's hello said of this computer sending).
  */
-export type RemotePaneChange = { kind: string, from_line?: number, next_line?: number, line?: number, count?: number, reason?: string, data?: Record<string, unknown>, connection?: RemotePaneConnection, };
+export type RemotePaneChange = { kind: string, from_line?: number, next_line?: number, line?: number, count?: number, reason?: string, data?: Record<string, unknown>, connection?: RemotePaneConnection, send?: string, };

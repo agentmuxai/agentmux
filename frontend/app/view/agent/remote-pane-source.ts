@@ -27,6 +27,7 @@ import type { RemotePaneChange } from "@/types/rpc/RemotePaneChange";
 import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
 import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
 import { stringToBase64 } from "@/util/util";
+import { createRemoteDrive, type RemoteDrive, type RemoteDriveRpc } from "./remote-pane-drive";
 import type { CursorReadResult, TranscriptFileEvent } from "./transcript-cursor";
 
 /** Longest `open` waits for a connecting feed's first snapshot before the pane opens on what it has. */
@@ -35,7 +36,7 @@ export const FIRST_SNAPSHOT_WAIT_MS = 10_000;
 const SNAPSHOT_TAIL_LINES = 2_000;
 
 /** What the pane reads through, so a test can stand in for srv. */
-export interface RemotePaneRpc {
+export interface RemotePaneRpc extends RemoteDriveRpc {
     open(blockId: string, target: RemoteTarget): Promise<RemotePaneOpenResult>;
     range(target: RemoteTarget, offset: number, limit: number): Promise<RemotePaneLines>;
     older(target: RemoteTarget): Promise<RemotePaneLines>;
@@ -56,6 +57,9 @@ const srvRpc: RemotePaneRpc = {
     older: (t) => RpcApi.RemotePaneOlderCommand(TabRpcClient, { computer: t.computer, agent: t.agent }, { timeout: 30_000 }),
     close: (blockId) => RpcApi.RemotePaneCloseCommand(TabRpcClient, { block_id: blockId }),
     computers: () => RpcApi.RemotePaneComputersCommand(TabRpcClient),
+    // The host answers a send at once (it takes it or refuses it), so no long wait.
+    send: (t, message, messageId) =>
+        RpcApi.RemotePaneSendCommand(TabRpcClient, { computer: t.computer, agent: t.agent, message, message_id: messageId }, { timeout: 20_000 }),
     onChange: (t, fn) => onMuxEvent(remotePaneEvent(t), fn),
 };
 
@@ -81,6 +85,8 @@ export interface RemotePaneSource {
     readonly connection: Accessor<RemotePaneConnection>;
     /** The other computer's name as it was paired, or its id until that is known. */
     readonly hostname: Accessor<string>;
+    /** Watching or driving: the person's own click turns driving on (remote-pane-drive.ts). */
+    readonly drive: RemoteDrive;
     /** The pane closed: its feed is let go. */
     dispose(): void;
 }
@@ -152,9 +158,12 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
     const stream = `r:${target.computer}:${target.agent}`;
     const listeners = new Set<(change: RemotePaneChange) => void>();
     const banner = createBannerState(target, rpc);
+    const drive = createRemoteDrive(target, rpc);
     // Changes are heard from the start, so a snapshot that lands while `open` is answered is not missed.
     const stopChanges = rpc.onChange(target, (change) => {
         banner.hear(change);
+        // The host's hello answers after the open does, and again at each reconnect.
+        if (change.kind === "send" && change.send !== undefined) drive.learn(change.send);
         for (const listener of [...listeners]) listener(change);
     });
     let firstScreen: Promise<RemotePage> | null = null;
@@ -190,7 +199,10 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
             if (!disposed) banner.failed(err);
             throw err;
         });
-        if (!disposed) banner.opened(opened.connection);
+        if (!disposed) {
+            banner.opened(opened.connection);
+            drive.learn(opened.send);
+        }
         let page = pageOf(opened.lines);
         if (!page.gen && opened.connection.state !== "ended") {
             const first = await snapshot;
@@ -226,6 +238,7 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         subject,
         connection: banner.connection,
         hostname: banner.hostname,
+        drive,
         dispose() {
             if (disposed) return;
             disposed = true;

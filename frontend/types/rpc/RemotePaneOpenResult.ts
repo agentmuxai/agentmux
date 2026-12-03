@@ -10,4 +10,9 @@ export type RemotePaneOpenResult = {
 /**
  * `remotepane:<computer>:<agent>`: a `RemotePaneChange` per change.
  */
-event: string, lines: RemotePaneLines, provider: string, identity: Record<string, unknown> | null, status: Record<string, unknown> | null, pending: Record<string, unknown> | null, connection: RemotePaneConnection, };
+event: string, lines: RemotePaneLines, provider: string, identity: Record<string, unknown> | null, status: Record<string, unknown> | null, pending: Record<string, unknown> | null, connection: RemotePaneConnection, 
+/**
+ * Whether the host lets this computer send (drive): `allowed` or `off`, empty until the host has answered. The
+ * host decides each send again, so this only says what to offer.
+ */
+send: string, };
