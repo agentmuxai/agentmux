@@ -62,10 +62,6 @@ pub(super) fn infer_provider_from_model(model: &str) -> String {
         "gemini".to_string()
     } else if m.starts_with("codex") {
         "codex".to_string()
-    } else if m.starts_with("qwen") {
-        "qwen".to_string()
-    } else if m.starts_with("kimi") {
-        "kimi".to_string()
     } else {
         // Unknown prefix — return as-is; get_provider will reject it with
         // a "cannot infer provider" error so callers know to set provider explicitly.
@@ -495,7 +491,7 @@ fn resolve_define_provider(cmd: &CommandAgentDefineData) -> Result<String, Strin
     if !cmd.provider.is_empty() {
         if providers::get_provider(&cmd.provider).is_none() {
             return Err(format!(
-                "agent.define: unknown provider '{}'; valid: claude, codex, gemini, qwen, kimi, openclaw, pi, copilot",
+                "agent.define: unknown provider '{}'; valid: claude, codex, gemini, pi, copilot",
                 cmd.provider
             ));
         }

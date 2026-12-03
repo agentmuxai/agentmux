@@ -261,9 +261,9 @@ export function permissionModeText(
         return { label: m.menuLabel, note: m.note };
     }
     if (providerId !== "claude") {
-        // Gemini, Kimi and Qwen get `--yolo` for every non-default mode and Codex
-        // gets no permission flag at all (buildRuntimeArgs.ts), and none of their
-        // CLIs were observed: no promise either way.
+        // Gemini gets `--yolo` for every non-default mode and Codex
+        // gets no permission flag at all (buildRuntimeArgs.ts), and neither
+        // CLI was observed: no promise either way.
         const names: Record<PermissionMode, string> = {
             bypass: "Bypass (no prompts)",
             auto: "Auto",

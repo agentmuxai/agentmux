@@ -63,62 +63,8 @@ pub struct DownloadSpec {
     pub assets: &'static [Asset],
 }
 
-/// Hashes are the `digest` GitHub lists for each release asset (the files were
-/// also downloaded and hashed on 2026-11-25, all five). Linux uses the
-/// static `musl` builds. goose.exe is not code-signed, so the hash is the only
-/// check on Windows.
-pub static SPECS: &[DownloadSpec] = &[DownloadSpec {
-    provider_id: "goose",
-    version: "1.60.2",
-    url_prefix: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/",
-    assets: &[
-        Asset {
-            os: "windows",
-            arch: "x86_64",
-            url: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-x86_64-pc-windows-msvc.zip",
-            sha256: "5b838ab498f7a6b121fab621b99d39a480458c373f16be7f7ce7869e9bc54888",
-            size: 54_449_330,
-            archive: Archive::Zip,
-            exe_in_archive: "goose-package/goose.exe",
-        },
-        Asset {
-            os: "macos",
-            arch: "aarch64",
-            url: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-aarch64-apple-darwin.tar.gz",
-            sha256: "3a317d80997f40bba4c6bd9edbe9a3381e88badea7ff5064fe9d757512006511",
-            size: 57_962_161,
-            archive: Archive::TarGz,
-            exe_in_archive: "goose",
-        },
-        Asset {
-            os: "macos",
-            arch: "x86_64",
-            url: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-x86_64-apple-darwin.tar.gz",
-            sha256: "82d9f11c2ee6d4021a05a9471c5112ebc67dc77519d77cce0cc12953affe3ed1",
-            size: 60_190_037,
-            archive: Archive::TarGz,
-            exe_in_archive: "goose",
-        },
-        Asset {
-            os: "linux",
-            arch: "x86_64",
-            url: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-x86_64-unknown-linux-musl.tar.gz",
-            sha256: "20844fb828b43090bdf1c6f5931028695922843884e4f01083175dbdba0bd99f",
-            size: 51_651_514,
-            archive: Archive::TarGz,
-            exe_in_archive: "goose",
-        },
-        Asset {
-            os: "linux",
-            arch: "aarch64",
-            url: "https://github.com/aaif-goose/goose/releases/download/v1.60.2/goose-aarch64-unknown-linux-musl.tar.gz",
-            sha256: "7445e977a9465189000d92c227c906d55833a6892f5999aadc97f0c6b0d15604",
-            size: 50_227_467,
-            archive: Archive::TarGz,
-            exe_in_archive: "goose",
-        },
-    ],
-},
+/// Grok and Muse Code are pinned below: each asset carries the hash taken for it.
+pub static SPECS: &[DownloadSpec] = &[
 // xAI publishes no checksum for Grok, so these were taken once on 2026-11-25
 // from x.ai itself and are the pin: a changed file fails the install. The Windows
 // builds are Authenticode-signed (X.AI LLC). The installer's extras
@@ -259,7 +205,7 @@ pub fn download_spec(provider_id: &str) -> Option<&'static DownloadSpec> {
 }
 
 impl DownloadSpec {
-    /// The asset for this machine, or None (goose has no Windows arm64 build).
+    /// The asset for this machine, or None (Grok and Muse have no build for every platform).
     pub fn asset_for_host(&self) -> Option<&'static Asset> {
         self.asset_for(std::env::consts::OS, std::env::consts::ARCH)
     }
@@ -330,17 +276,14 @@ impl std::fmt::Display for DownloadError {
     }
 }
 
-/// Whether AgentMux installs `provider_id` itself without npm: a release
-/// download (goose) or a hash-locked Python venv through uv (Aider, Kimi).
+/// Whether AgentMux installs `provider_id` itself without npm: a pinned release download.
 pub fn is_managed_install(provider_id: &str) -> bool {
-    download_spec(provider_id).is_some() || crate::backend::cli_uv::uv_spec(provider_id).is_some()
+    download_spec(provider_id).is_some()
 }
 
 /// The pin a managed install of `provider_id` is keyed by.
 fn managed_version(provider_id: &str) -> Option<&'static str> {
-    download_spec(provider_id)
-        .map(|s| s.version)
-        .or_else(|| crate::backend::cli_uv::uv_spec(provider_id).map(|s| s.version))
+    download_spec(provider_id).map(|s| s.version)
 }
 
 /// Install `provider_id`'s pinned copy, **async**: take the cross-instance
@@ -381,9 +324,6 @@ pub async fn install_managed_into(
     on_line: &(dyn Fn(&'static str, &str) + Sync),
     cancel: &AtomicBool,
 ) -> Result<InstallOutcome, DownloadError> {
-    if let Some(spec) = crate::backend::cli_uv::uv_spec(provider_id) {
-        return crate::backend::cli_uv::install_into(paths, spec, cli_command, on_line, cancel).await;
-    }
     let spec = download_spec(provider_id).ok_or_else(|| DownloadError::NoSource(provider_id.to_string()))?;
     install_into(paths, spec, cli_command, on_line, cancel).await
 }

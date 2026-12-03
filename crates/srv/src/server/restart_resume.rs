@@ -303,8 +303,8 @@ fn candidates_with(state: &AppState, running_at_exit: &HashSet<String>) -> Vec<C
                 skip("it already has a controller");
                 return None;
             }
-            if super::controller_backstop::runs_in_a_terminal_view(&block) {
-                skip("a terminal view starts it");
+            if let Some(why) = super::controller_backstop::starts_no_controller(&block) {
+                skip(why);
                 return None;
             }
             if super::controller_backstop::failed_on_its_account(&block) {

@@ -157,22 +157,22 @@ describe("GlobalBundleViewModel system/ordinary split", () => {
 
         const groups = model.filenameGroupsAtom();
         const byFilename = Object.fromEntries(groups.map((g) => [g.filename, g.providerNames]));
-        expect(byFilename["CLAUDE.md"].sort()).toEqual(["Claude Code", "Mux Code"].sort());
+        expect(byFilename["CLAUDE.md"].sort()).toEqual(["Claude Code"]);
         expect(byFilename["GEMINI.md"].sort()).toEqual(["Gemini CLI"]);
         expect(byFilename["AGENTS.md"].sort()).toEqual(
-            ["Codex CLI", "GitHub Copilot CLI", "OpenClaw", "Pi", "Kilo Code CLI", "Cline CLI", "OpenCode", "goose", "Grok Build", "DeepSeek Harness", "Aider", "Crush", "Muse Code"].sort()
+            ["Codex CLI", "GitHub Copilot CLI", "Pi", "OpenCode", "Grok Build", "DeepSeek Harness", "Muse Code"].sort()
         );
-        expect(byFilename["QWEN.md"]).toEqual(["Qwen Code"]);
-        // Kimi has no confirmed native file — it must not appear in any group.
+        // A harness removed from the catalog must not appear in any group.
+        expect(byFilename["QWEN.md"]).toBeUndefined();
         expect(groups.some((g) => g.providerNames.includes("Kimi Code CLI"))).toBe(false);
     });
 
-    test("noFileProvidersAtom contains exactly Kimi", async () => {
+    test("noFileProvidersAtom is empty: every catalog provider has a startup file", async () => {
         const { GlobalBundleViewModel } = await import("./global-bundle-model");
         const model = new GlobalBundleViewModel();
         await model.refresh();
 
-        expect(model.noFileProvidersAtom()).toEqual(["Kimi Code CLI"]);
+        expect(model.noFileProvidersAtom()).toEqual([]);
     });
 
     // docs/specs/SPEC_SURFACE_CLAUDE_GLOBAL_CONFIG_2026_08_24.md §4.

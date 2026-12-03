@@ -46,9 +46,7 @@ describe("prereq-check", () => {
     // package: older Node installs it fine and then fails at launch.
     it("pins each provider's Node minimum to its package's engines", () => {
         const node = (id: string) => PROVIDERS[id]?.systemPrereqs?.find((p) => p.tool === "node");
-        expect(node("openclaw")?.minVersion).toBe("24.16.0");
         expect(node("claude")?.minVersion).toBe("22.0.0");
-        expect(node("qwen")?.minVersion).toBe("22.0.0");
         expect(node("gemini")?.minVersion).toBe("20.0.0");
         expect(node("pi")?.minVersion).toBe("22.19.0");
         // Codex declares Node 16+, older than any Node npm still supports.

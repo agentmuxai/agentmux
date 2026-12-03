@@ -468,11 +468,14 @@ async fn runtime_for_turn(deps: &AgentTurnDeps, block_id: &str) -> Result<crate:
 }
 
 /// A pane opened with a harness AgentMux no longer offers runs no more turns: it is told why, in the pane, and nothing starts.
-/// The pane records the output format it was opened with, so a pane that was running before the harness was removed (or
-/// restored from a layout saved before) is recognised without its agent definition.
+/// The pane records the provider and the output format it was opened with, so a pane that was running before the harness
+/// was removed (or restored from a layout saved before) is recognised without its agent definition. Every turn path asks
+/// this first: subprocess, persistent, app-server and ACP alike.
 pub(super) fn refuse_retired_harness(deps: &AgentTurnDeps, block_id: &str, meta: &crate::backend::obj::MetaMapType) -> Result<(), String> {
+    let provider = crate::backend::obj::meta_get_string(meta, "agentProvider", "");
     let format = crate::backend::obj::meta_get_string(meta, "agentOutputFormat", "");
-    match crate::backend::providers::retired_reason_for_output_format(&format) {
+    let reason = crate::backend::providers::retired_reason(&provider).or_else(|| crate::backend::providers::retired_reason_for_output_format(&format));
+    match reason {
         Some(why) => {
             surface_refusal(deps, block_id, why);
             Err(why.to_string())
@@ -488,7 +491,6 @@ pub(super) async fn dispatch_subprocess(
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
     let Turn { deps, block, block_id, base, mut env_vars, session_id_field, message, message_id, joins_turn, record, .. } = turn;
-    refuse_retired_harness(deps, block_id, &block.meta)?;
     let SpawnBase { cli_command, cli_args, working_dir } = base;
     let AgentTurnDeps { mstore, container_manager, broker, filestore_gate, .. } = deps.clone();
     let resume_flag =

@@ -64,7 +64,7 @@ pub fn claude_token_expiry_ms(dir: &str) -> Option<i64> {
 /// it does not read a file for.
 pub fn sign_in_file(provider: &str, dir: &Path) -> Option<std::path::PathBuf> {
     match provider {
-        "claude" | "openclaw" => Some(dir.join(".credentials.json")),
+        "claude" => Some(dir.join(".credentials.json")),
         "codex" => Some(dir.join("auth.json")),
         _ => super::cli_sign_in_files::credential_path(provider, dir),
     }
@@ -153,9 +153,6 @@ fn probe_login_file(provider: &str, dir: &Path, now_ms: i64) -> Option<OAuthProb
 ///   (Anthropic's documented format — see
 ///   `docs/specs/agentmux-isolated-auth.md` §1.6).
 /// - `codex` — `<dir>/auth.json`, see [`probe_codex_auth`].
-/// - `openclaw` — `<dir>/.credentials.json`. Exact field layout
-///   undocumented; falls through to the Claude parser as a best-effort,
-///   and a file without a parseable expiry counts as `Valid`.
 ///
 /// **Returns** `Some(status)` on a definitive read, `None` when probing
 /// isn't supported for the provider (so the caller skips status
@@ -174,7 +171,7 @@ fn probe_login_file(provider: &str, dir: &Path, now_ms: i64) -> Option<OAuthProb
 /// `NeedsReauth` here would be a standing false positive on every working
 /// macOS Claude account. `None` is returned instead (status left alone) —
 /// see the `None` variant's doc above for why that's the honest answer
-/// when this probe genuinely can't tell. `codex`/`openclaw` are not
+/// when this probe genuinely can't tell. `codex` is not
 /// covered by this carve-out: their macOS credential-storage behavior
 /// hasn't been verified, so their existing file-probe semantics are
 /// unchanged.
@@ -188,13 +185,10 @@ pub fn probe_oauth_status(
         // `.credentials.json`; reading the latter marked every working
         // Codex account needs_reauth at its first spawn.
         "codex" | "grok" | "muse" => return probe_login_file(provider, Path::new(dir), now_ms),
-        // Claude Code + openclaw write to `<config_dir>/.credentials.json`
-        // per `docs/specs/provider-auth-isolation.md` (the agentmux-managed
-        // dir is what CLAUDE_CONFIG_DIR / OPENCLAW_HOME point at).
-        // openclaw's token field-layout is not publicly documented; the
-        // parser below treats unrecognised shapes as `Valid` so we don't
-        // false-positive a Reconnect on a working session.
-        "claude" | "openclaw" => Path::new(dir).join(".credentials.json"),
+        // Claude Code writes to `<config_dir>/.credentials.json` per
+        // `docs/specs/provider-auth-isolation.md` (the agentmux-managed
+        // dir is what CLAUDE_CONFIG_DIR points at).
+        "claude" => Path::new(dir).join(".credentials.json"),
         _ => return None,
     };
 
@@ -292,7 +286,7 @@ pub fn probe_oauth_status(
             // Shape doesn't expose an expiry we can parse. Treat the
             // file's existence as `Valid` rather than guess — false
             // `needs_reauth` would force the user to reconnect a
-            // working session. codex / openclaw fall here today.
+            // working session. codex falls here today.
             tracing::debug!(
                 target: "identity",
                 provider,
@@ -512,21 +506,6 @@ mod tests {
         assert_eq!(r, Some(OAuthProbeStatus::NeedsReauth));
     }
 
-    #[test]
-    fn probe_oauth_status_openclaw_unknown_shape_is_valid_best_effort() {
-        // openclaw's token-file layout isn't publicly documented; our
-        // parser falls through to "Valid" when the file exists but lacks
-        // any parseable expiry. Better than false `needs_reauth` on a
-        // working session. (Codex's is known: `auth.json`, tested above.)
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(
-            tmp.path().join(".credentials.json"),
-            r#"{"some":"opaque-openclaw-blob"}"#,
-        )
-        .unwrap();
-        let r = probe_oauth_status("openclaw", tmp.path().to_str().unwrap(), 0);
-        assert_eq!(r, Some(OAuthProbeStatus::Valid));
-    }
     /// A refresh that two CLIs raced for can leave a file with no tokens in it (#6080). It has no
     /// expiry to parse, which used to read as `Valid` and showed nothing until a spawn failed.
     #[test]

@@ -32,31 +32,7 @@ ListBundlesCommand
     by-provider: by provider: {}
     buttons: Validate | Cancel | Save
     helps: 5
-multi-vendor provider: muxcode
--- a provider with several vendors
-  showing: detail
-  back: "Bundles"
-  form: New Bundle
-    input bundle-view-input value="Kit" required ph="e.g. Claude-coder"
-    input bundle-view-input value="A kit" ph="Short label shown in the launch picker"
-    select bundle-view-input value="muxcode"
-    select bundle-view-input value="ollama"
-    textarea bundle-view-textarea value="" ph="System prompt. The agent's soul."
-    by-provider: by provider: {}
-    buttons: Validate | Cancel | Save
-    helps: 6
--- the second vendor
-  showing: detail
-  back: "Bundles"
-  form: New Bundle
-    input bundle-view-input value="Kit" required ph="e.g. Claude-coder"
-    input bundle-view-input value="A kit" ph="Short label shown in the launch picker"
-    select bundle-view-input value="muxcode"
-    select bundle-view-input value="anthropic"
-    textarea bundle-view-textarea value="" ph="System prompt. The agent's soul."
-    by-provider: by provider: {}
-    buttons: Validate | Cancel | Save
-    helps: 6
+multi-vendor provider: -
 -- any provider again
   showing: detail
   back: "Bundles"

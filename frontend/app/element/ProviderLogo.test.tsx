@@ -7,16 +7,6 @@ import { ProviderLogo } from "./ProviderLogo";
 
 afterEach(() => cleanup());
 
-describe("ProviderLogo for Mux Code", () => {
-    it("draws the four blocks cropped to their own box, so they fill the 1em box like the other logos", () => {
-        const { container } = render(() => <ProviderLogo provider="muxcode" />);
-        const svg = container.querySelector("svg");
-        expect(svg?.getAttribute("viewBox")).toBe("64 64 384 384");
-        expect(svg?.getAttribute("width")).toBe("1em");
-        expect(svg?.querySelectorAll("rect")).toHaveLength(4);
-    });
-});
-
 describe("ProviderLogo for a route's model vendors", () => {
     for (const vendor of ["openrouter", "xai", "ollama", "meta"]) {
         it(`draws ${vendor}'s own mark, not a letter`, () => {

@@ -191,11 +191,6 @@ describe("launchAgentDefinition", () => {
         await expect(out).toMatchFileSnapshot(snap("container"));
     });
 
-    it("a terminal-tier harness becomes a terminal and is not resynced", async () => {
-        const out = await launch(def({ provider: "aider", name: "Ada", slug: "ada" } as Partial<AgentDefinition>));
-        await expect(out).toMatchFileSnapshot(snap("terminal-tier"));
-    });
-
     it("a vendor override, a literal ~ working directory, a user folder kept verbatim and no saved colour", async () => {
         answers.GetAllAgentContentCommand = [];
         const a = await launch(def({ model_vendor_base_url: "https://proxy.example/v1", working_directory: "/work/mine" } as Partial<AgentDefinition>));
@@ -249,18 +244,6 @@ describe("launchAgentDefinition", () => {
         };
         out.push(await launch(def(), { instanceName: "K", agentType: "host", environment: "local", accountId: ACCOUNT, bundleId: "" }));
         await expect(out.join("----\n")).toMatchFileSnapshot(snap("failures"));
-    });
-
-    it("a terminal-tier harness cannot run in a container", async () => {
-        const out = await launch(def({ provider: "aider" } as Partial<AgentDefinition>), {
-            instanceName: "Ada c",
-            agentType: "container",
-            environment: "docker",
-            accountId: "",
-            bundleId: "",
-        });
-        expect(JSON.parse(out).ok).toBe(false);
-        await expect(out).toMatchFileSnapshot(snap("terminal-in-container"));
     });
 });
 

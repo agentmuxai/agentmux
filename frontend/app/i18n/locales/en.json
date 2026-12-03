@@ -2435,7 +2435,6 @@
     "connectors.line.openai": "ChatGPT sign-in, or an API key",
     "connectors.line.anthropic": "Claude, by browser sign-in or an API key",
     "connectors.line.xai": "Grok Build signs in inside the agent",
-    "connectors.line.kimi": "Kimi Code signs in inside the agent",
     "connectors.line.slack": "Read and send Slack messages",
     "connectors.line.custom": "Any service that takes a bearer token",
     "connectors.state.connected": "Connected",

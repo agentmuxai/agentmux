@@ -300,7 +300,7 @@ pub(super) async fn reuse_existing_pane(
 }
 
 /// The tab `agent.open` works in, or the agent's existing pane when it has one (`Err`: nothing more to
-/// do). A start of a terminal-tier CLI (aider, crush) is refused: its term view starts it, and a start
+/// do). A start of a terminal-tier CLI is refused: its term view starts it, and a start
 /// has none. A start needs no tab to run an agent that already has a block, so with no tab left it only
 /// reuses that block; a first block still needs a tab.
 pub(super) async fn tab_or_reuse(

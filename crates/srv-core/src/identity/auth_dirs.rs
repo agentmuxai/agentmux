@@ -90,7 +90,7 @@ pub(crate) fn link_history_if_isolated(
 ///   - the provider is registered in the CLI provider registry AND
 ///   - the provider declares an `auth_config_dir_env_var` (oauth-class
 ///     providers per `identity::resolver::provider_class` — claude / codex /
-///     openclaw / gemini / copilot as of
+///     gemini / copilot as of
 ///     REPORT_AUTH_ARCHITECTURE_STATE_AND_RETHINK_2026_07_21.md §2.5/§6) AND
 ///   - `DataPaths::from_env()` resolves AND
 ///   - `create_dir_all` succeeds.
@@ -113,9 +113,9 @@ pub fn compute_and_ensure_bundle_dir(
     let bundle_id = into_bundle_id.filter(|s| !s.is_empty())?;
     // Gate on provider_class so api-key-class providers (which have a
     // registry entry with a non-empty `auth_config_dir_env_var` —
-    // e.g. kimi's `KIMI_SHARE_DIR`) never go through the per-bundle
+    // e.g. pi's) never go through the per-bundle
     // OAuth-dir path. Only providers `provider_class` classifies as
-    // OAuth-class (claude / codex / openclaw / gemini / copilot) get the
+    // OAuth-class (claude / codex / gemini / copilot) get the
     // per-bundle override — see that function's own doc comment for the
     // current, authoritative set.
     match crate::identity::resolver::provider_class(provider_id) {
@@ -239,7 +239,7 @@ pub fn compute_and_ensure_account_dir(
 
     // Same provider_class gate as the bundle path — only providers
     // `provider_class` classifies as OAuth-class (claude / codex /
-    // openclaw / gemini / copilot as of
+    // gemini / copilot as of
     // REPORT_AUTH_ARCHITECTURE_STATE_AND_RETHINK_2026_07_21.md §2.5/§6)
     // get a per-account isolation dir.
     match crate::identity::resolver::provider_class(provider_id) {
@@ -529,9 +529,9 @@ mod tests {
         // gets minted/reused, only the isolation dir is conditional).
         let mstore = Store::open_in_memory().unwrap();
         let mut env = std::collections::HashMap::new();
-        let (account_id, dir) = compute_and_ensure_account_dir(&mstore, "", "kimi", &mut env);
+        let (account_id, dir) = compute_and_ensure_account_dir(&mstore, "", "pi", &mut env);
         assert!(!account_id.is_empty());
         assert!(dir.is_none(), "api-key provider class must skip the OAuth dir path");
-        assert!(env.get("KIMI_SHARE_DIR").is_none());
+        assert!(env.is_empty());
     }
 }

@@ -99,7 +99,7 @@ describe("Connectors as cards", () => {
         await ready();
         expect(connectedNames()).toEqual(["AgentMux Cloud", "GitHub", "AWS", "Anthropic"]);
         expect(availableNames()).toEqual(["Gmail", "Calendar", "Drive", "OpenAI", "Slack", "Custom"]);
-        expect(ownPaneNames()).toEqual(["xAI", "Moonshot"]);
+        expect(ownPaneNames()).toEqual(["xAI"]);
         expect(screen.getByText("Agents that sign in inside their own pane")).toBeTruthy();
     });
 
@@ -583,7 +583,7 @@ describe("with nothing connected", () => {
         expect(availableNames()).toEqual([
             "AgentMux Cloud", "GitHub", "Gmail", "Calendar", "Drive", "AWS", "OpenAI", "Anthropic", "Slack", "Custom",
         ]);
-        expect(ownPaneNames()).toEqual(["xAI", "Moonshot"]);
+        expect(ownPaneNames()).toEqual(["xAI"]);
         expect(document.querySelector('[aria-label="Connected"]')).toBeNull();
     });
 });
@@ -595,7 +595,7 @@ describe("Gmail, Calendar and Drive (§4.10)", () => {
         await waitFor(() => expect(connectedNames()).toContain("Gmail"));
         expect(connectedNames()).toEqual(["AgentMux Cloud", "GitHub", "Gmail", "AWS", "Anthropic"]);
         expect(availableNames()).toEqual(["Calendar", "Drive", "OpenAI", "Slack", "Custom"]);
-        expect(ownPaneNames()).toEqual(["xAI", "Moonshot"]);
+        expect(ownPaneNames()).toEqual(["xAI"]);
         expect(screen.getByRole("button", { name: "Connect another Gmail account" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Connect Calendar" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Connect Drive" })).toBeTruthy();
