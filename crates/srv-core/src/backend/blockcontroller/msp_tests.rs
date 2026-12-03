@@ -9,7 +9,7 @@
 use serde_json::{json, Map, Value};
 
 use super::super::msp_protocol::TURN_ENDED_BY_SRV;
-use super::super::msp_session::{Effects, MspSession, PromptOutcome};
+use super::super::msp_session::{CompactAnswer, Effects, MspSession, PromptOutcome};
 use super::*;
 
 fn parse(line: &str) -> Value {
@@ -364,6 +364,71 @@ async fn a_real_muse_serve_runs_a_turn_on_its_echo_provider() {
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
 
+fn on_usage(s: &mut MspSession, session: &str, used: u64, window: Option<u64>) -> Effects {
+    let mut params = json!({"sessionId": session, "pressure": "normal", "usedTokens": used, "viewCursor": "v4:x:1"});
+    if let Some(w) = window {
+        params["windowTokens"] = json!(w);
+    }
+    s.on_message(&json!({"jsonrpc": "2.0", "method": "session/contextUsage", "params": params}))
+}
+
+/// The host's `session/contextUsage` for the open session is the reading; another session's (a subagent's) is not.
+#[test]
+fn the_context_usage_of_the_open_session_is_the_reading() {
+    let mut s = opened(None);
+    assert_eq!(on_usage(&mut s, "s1", 130_000, Some(256_000)).usage, Some((130_000, Some(256_000))));
+    assert_eq!(on_usage(&mut s, "s1", 140_000, None).usage, Some((140_000, None)), "no window: none invented");
+    assert_eq!(on_usage(&mut s, "child", 5_000, Some(256_000)).usage, None, "another session's size is not this agent's");
+}
+
+/// A turn that completed holds the turn-end hint; one that failed or was cancelled does not, and neither does a turn
+/// that ends while another is still running.
+#[test]
+fn only_a_completed_last_turn_is_clean() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "work");
+    ack(&mut s, id, "t1", "started");
+    assert!(completed(&mut s, "t1").turn_clean);
+    let (id, _) = send(&mut s, "more");
+    ack(&mut s, id, "t2", "started");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {"sessionId": "s1", "turnId": "t2", "terminal": "failed"}}));
+    assert!(!fx.turn_clean, "a failed turn gives no hint");
+}
+
+/// A turn can complete before the ack of its `turn/start` arrives: it is clean when the ack ends the last wait (#8964).
+#[test]
+fn a_turn_completed_before_its_ack_is_still_clean_when_the_ack_ends_the_wait() {
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "work");
+    let early = completed(&mut s, "t1");
+    assert_eq!((early.turn_active, early.turn_clean), (None, false), "the start is not acknowledged yet: the turn is not over");
+    let fx = ack(&mut s, id, "t1", "started");
+    assert_eq!((fx.turn_active, fx.turn_clean), (Some(false), true));
+}
+
+/// `session/compact` goes out between turns only, and each answer is told apart: admitted, nothing to compact, refused.
+#[test]
+fn a_compaction_is_sent_between_turns_and_each_answer_is_told_apart() {
+    let mut s = opened(None);
+    let (id, line) = s.compact().unwrap();
+    assert_eq!(parse(&line)["method"], "session/compact");
+    assert_eq!(parse(&line)["params"]["sessionId"], "s1");
+    assert!(parse(&line)["params"]["commandId"].as_str().is_some(), "an idempotency handle");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id, "result": {"commandId": "c", "status": "accepted"}}));
+    assert_eq!(fx.compaction, Some((id, CompactAnswer::Accepted)));
+    assert!(fx.hide, "srv's own command is not shown in the pane");
+    let (id, _) = s.compact().unwrap();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id, "result": {"commandId": "c", "status": "noop", "reason": "no_compactable_history"}}));
+    assert_eq!(fx.compaction, Some((id, CompactAnswer::Noop("no_compactable_history".into()))));
+    let (id, _) = s.compact().unwrap();
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32030, "message": "rejected", "data": {"kind": "commandRejected", "reason": "compaction_unavailable"}}}));
+    assert_eq!(fx.compaction, Some((id, CompactAnswer::Refused("compaction_unavailable".into()))));
+    let (turn_id, _) = send(&mut s, "work");
+    assert_eq!(s.compact(), Err("a turn is running"));
+    s.prompt_unsent(turn_id);
+    assert_eq!(MspSession::new().compact(), Err("the agent's session is not open yet"));
+}
+
 /// `Agents fresh` against a real `muse serve` on its `echo` provider (`MUSE_BIN` set, as above): after the fresh start the
 /// next message opens a new session, not the old one.
 #[tokio::test]
@@ -394,6 +459,22 @@ async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
 
+/// A session the host unloaded while idle is loaded again for a compaction that finds it closed, once: the retry then finds
+/// it open.
+#[test]
+fn a_compaction_that_finds_the_session_unloaded_reopens_it_once() {
+    let mut s = opened(None);
+    s.on_message(&json!({"jsonrpc": "2.0", "method": "session/closed", "params": {"sessionId": "s1"}}));
+    assert_eq!(s.compact(), Err("the agent's session is not open yet"));
+    let line = s.reopen().expect("a session/resume");
+    assert_eq!(parse(&line)["method"], "session/resume");
+    assert_eq!(parse(&line)["params"]["sessionId"], "s1");
+    assert_eq!(s.reopen(), None, "it is being opened: not asked again");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&line), "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(s.compact().is_ok(), "the retry finds it open");
+}
+
 /// A session the host unloaded while idle, or one still being resumed, is the one a fresh start must end: its id comes
 /// back and is retired though no session is open.
 #[test]
@@ -409,6 +490,21 @@ fn a_fresh_start_ends_the_session_waiting_to_be_resumed() {
     assert_eq!(c.inner.lock().unwrap().retired_sessions, vec!["s1".to_string()]);
 }
 
+/// A launch that read its resume id before a fresh start retired it does not resume it when it installs its session.
+#[test]
+fn a_launch_that_lost_the_race_to_a_fresh_start_does_not_resume() {
+    let c = controller();
+    let mut inner = c.inner.lock().unwrap();
+    inner.retired_sessions.push("old".to_string());
+    let mut method_after_handshake = |resume: &str| {
+        let init = inner.begin_session("C:/agents/m".into(), Map::new(), Some(resume.to_string()));
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        parse(&fx.send[1])["method"].as_str().unwrap().to_string()
+    };
+    assert_eq!(method_after_handshake("old"), "session/start", "the ended session is not resumed");
+    assert_eq!(method_after_handshake("other"), "session/resume", "one that was not ended still is");
+}
+
 /// A launch built from a pane meta that still holds the id `Agents fresh` ended starts a new session, not that one.
 #[test]
 fn a_launch_from_a_stale_pane_meta_does_not_resume_a_session_that_was_ended() {
@@ -418,6 +514,42 @@ fn a_launch_from_a_stale_pane_meta_does_not_resume_a_session_that_was_ended() {
     assert_eq!(resume_id(&meta, &[]), Some("s1".to_string()));
     assert_eq!(resume_id(&meta, &["s1".to_string()]), None, "the id was retired by a fresh start");
     assert_eq!(resume_id(&meta, &["older".to_string()]), Some("s1".to_string()));
+}
+
+/// `/compact` against a real `muse serve` on its `echo` provider (`MUSE_BIN` set): the provider has no compaction, so the
+/// host refuses `session/compact` (`compaction_unavailable`); the agent is told in a held note and the pane shows nothing.
+#[tokio::test]
+async fn a_real_muse_serve_refusing_a_compaction_tells_the_agent() {
+    let Ok(bin) = std::env::var("MUSE_BIN") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("cmd".into(), json!(bin));
+    meta.insert("cmd:args".into(), json!(["serve", "--provider", "echo", "--no-session-log"]));
+    meta.insert("cmd:cwd".into(), json!(dir.path().to_string_lossy()));
+    meta.insert(
+        "cmd:env".into(),
+        json!({"XDG_CONFIG_HOME": home("cfg"), "XDG_DATA_HOME": home("data"), "MUSE_NO_AUTO_UPDATE": "1", "TBH_DISABLE_TELEMETRY": "1"}),
+    );
+    let block = format!("msp-compact-{}", uuid::Uuid::new_v4());
+    let c = MspController::new(block.clone(), None, None, None, None);
+    Controller::start(&c, meta, None, false).unwrap();
+    c.send_message("hello".into(), None).unwrap();
+    assert!(idle_after(&c).await, "the turn ended");
+    crate::backend::context_reading::begin_acp_compaction(&block);
+    c.send_message("/compact".into(), None).unwrap();
+    let mut note = String::new();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        note = crate::backend::reactive::held_notes::attach(&block, "next").0;
+        if note != "next" {
+            break;
+        }
+    }
+    assert!(note.contains("did not run") && note.contains("compaction_unavailable"), "{note}");
+    assert!(!crate::backend::context_reading::get(&block).is_some_and(|r| r.compacting));
+    Controller::stop(&c, true, STATUS_DONE).unwrap();
+    crate::backend::context_reading::forget(&block);
 }
 
 /// `Agents fresh` on a Muse pane: between turns the session id is forgotten and the process closed, so the launch that
