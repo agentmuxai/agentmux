@@ -132,6 +132,18 @@ pub fn start() -> Result<AppUpdateStatus, String> {
     let (Some(version), Some(asset)) = (status.latest.clone(), status.asset.clone()) else {
         return Err("no newer release is known yet".into());
     };
+    // The one rule, again here: an offer can be stale (a release pulled, a channel changed, a
+    // staged status read again later), and a downgrade is a person's explicit rollback, which
+    // this updater does not do (task #49105).
+    if !check::is_newer(&version, &status.current) {
+        tracing::info!(
+            offered = %version,
+            running = %status.current,
+            "update: {version} is not newer than {}; not downloading it",
+            status.current
+        );
+        return Err(format!("{version} isn't newer than {}; there is nothing to download", status.current));
+    }
     // Older than the release upgrades from: the same reason the check gives, naming the version to install first.
     if let (true, Some(floor)) = (status.state == "available", status.install_first.as_deref()) {
         return Err(check::install_first_message(&status.current, &version, floor));

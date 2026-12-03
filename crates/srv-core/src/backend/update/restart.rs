@@ -238,6 +238,19 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
     if !matches!(d.state.as_str(), "ready" | "waiting") {
         return Err("the new version isn't ready yet".into());
     }
+    // A ready download of an older or equal version (a stale status, or a release pulled between
+    // the check and this click) is not a restart into a new version: only a person's explicit
+    // rollback replaces an install with an older one, and it is not this button (task #49105).
+    if !crate::backend::update::check::is_newer(&d.version, &status.current) {
+        tracing::info!(
+            offered = %d.version,
+            running = %status.current,
+            "update: {} is not newer than {}; not restarting into it",
+            d.version,
+            status.current
+        );
+        return Err(format!("{} isn't newer than {}; not restarting into it", d.version, status.current));
+    }
     // A portable's new folder, a setup.exe install's installer, or an
     // AppImage's next one.
     if let Some(folder) = d.folder.as_deref().map(PathBuf::from) {
@@ -622,6 +635,18 @@ mod tests {
         assert!(ran);
         *run_lock() += 1; // a Cancel, or a newer start
         assert!(!if_current(run_id, || panic!("a stale run changed the state")));
+    }
+
+    #[test]
+    fn a_staged_release_that_is_not_newer_than_this_install_is_not_restarted_into() {
+        // A stale status, or a release pulled between the check and the click: ready, but not new.
+        for (current, latest) in [("0.59.28", "0.59.27"), ("0.59.27", "0.59.27")] {
+            let mut s = status(Some(download("ready", None)));
+            s.current = current.into();
+            s.latest = Some(latest.into());
+            let err = staged(&s).unwrap_err();
+            assert!(err.contains("isn't newer than"), "{latest} vs {current}: {err}");
+        }
     }
 
     #[test]
