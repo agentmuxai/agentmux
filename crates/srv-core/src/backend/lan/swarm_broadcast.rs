@@ -117,18 +117,35 @@ pub async fn send(http: &reqwest::Client, route: &PeerRoute, req: &InjectionRequ
     if status.is_success() && body.get("success").and_then(|v| v.as_bool()) == Some(true) {
         return Ok(());
     }
-    let reason = body
-        .get("error")
-        .and_then(|v| v.as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("that machine answered {status}"));
-    Err(reason)
+    Err(refusal_words(status.as_u16(), body.get("error").and_then(|v| v.as_str())))
+}
+
+/// What a peer's refusal of a send says: its own reason when it gave one. A machine too old to have the route says
+/// nothing (a bare 404 or 405): then which version to update it to.
+fn refusal_words(status: u16, reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => reason.to_string(),
+        None if matches!(status, 404 | 405) => {
+            format!("that machine's AgentMux is too old to take this: update it to AgentMux {} or newer", crate::backend::remote_panes::host::own_version())
+        }
+        None => format!("that machine answered {status}"),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::backend::swarm_remote::RemoteChannel;
+
+    #[test]
+    fn a_machine_too_old_for_the_route_is_told_which_version_to_update_to() {
+        let own = crate::backend::remote_panes::host::own_version();
+        for status in [404, 405] {
+            assert_eq!(refusal_words(status, None), format!("that machine's AgentMux is too old to take this: update it to AgentMux {own} or newer"));
+        }
+        assert_eq!(refusal_words(404, Some("no such agent")), "no such agent", "a reason the machine gave is kept");
+        assert_eq!(refusal_words(502, None), "that machine answered 502");
+    }
 
     #[test]
     fn the_sender_id_is_a_valid_agent_id_and_stable() {
@@ -155,6 +172,7 @@ mod tests {
         RemoteHost {
             host_id: "lan:area54#1".into(),
             display_name: "Area54".into(),
+            needs_newer: None,
             tier,
             channels: vec![RemoteChannel {
                 channel: channel.into(),

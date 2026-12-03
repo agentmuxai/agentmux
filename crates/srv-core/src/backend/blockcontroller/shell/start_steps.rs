@@ -149,7 +149,7 @@ impl ShellController {
         // fresh agent CLI process gets started, and previously had no protection
         // at all. Reuse the same pure decision + reserve lookup here, gated on
         // `is_agent` so plain shell/cmd panes are unaffected — only a new
-        // claude/codex/gemini/qwen process is refused under commit pressure.
+        // claude/codex/gemini process is refused under commit pressure.
         // See SPEC_WIN10_PAGEFILE_OOM_CRASH_2026_06_29.md, PR #1853.
         if let Err(e) = crate::agents::runner::admit_spawn(
             crate::backend::sysinfo::available_commit_gb(),
@@ -238,7 +238,7 @@ impl ShellController {
 pub(super) fn is_agent_pane(cmd_str: &str, has_agent_id: bool) -> bool {
     let cmd = cmd_str.to_lowercase();
     has_agent_id
-        || ["claude", "codex", "gemini", "qwen"]
+        || ["claude", "codex", "gemini"]
             .iter()
             .any(|name| cmd.contains(name))
 }

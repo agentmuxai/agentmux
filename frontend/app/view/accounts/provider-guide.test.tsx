@@ -179,15 +179,6 @@ describe("the tiles that have no sign-in to run", () => {
         expect(guideFor("xai")?.options.map((o) => o.kind)).toEqual(["inside"]);
     });
 
-    it("gives Moonshot text only: Kimi Code's sign-in, and no key form until a key is seen reaching the CLI", () => {
-        const kimi = SERVICE_CATALOG.find((t) => t.id === "kimi");
-        expect(kimi?.displayName).toBe("Moonshot");
-        expect(kimi?.authModes).toEqual([]);
-        expect(kimi?.signIn).toBeUndefined();
-        expect(guideFor("kimi")?.options.map((o) => o.kind)).toEqual(["inside"]);
-        expect(optionForMode(guideFor("kimi"), "key")).toBeUndefined();
-    });
-
     it("puts Copilot under GitHub as text, with no sign-in of its own", () => {
         const github = guideFor("github");
         expect(github?.options.map((o) => o.kind)).toEqual(["inside"]);
@@ -244,19 +235,15 @@ describe("OtherAgentsSection", () => {
         expect(screen.getByText(`Other agents (${OTHER_AGENTS.length})`)).toBeTruthy();
         expect(screen.getByText("Muse Code")).toBeTruthy();
         expect(screen.getByText("Asks you to sign in with your browser or an API key the first time it runs.")).toBeTruthy();
-        const row = container.querySelector('[data-agent="goose"]') as HTMLElement;
+        const row = container.querySelector('[data-agent="opencode"]') as HTMLElement;
         (row.querySelector("button") as HTMLButtonElement).click();
-        expect(openLink).toHaveBeenCalledWith(PROVIDERS["goose"].docsUrl);
+        expect(openLink).toHaveBeenCalledWith(PROVIDERS["opencode"].docsUrl);
     });
 
-    it("gives OpenRouter's key to Qwen Code and DeepSeek's to its harness", () => {
+    it("gives DeepSeek's key to its harness", () => {
         const { container } = render(() => <OtherAgentsSection />);
         const keyButton = (row: HTMLElement, label: string) =>
             Array.from(row.querySelectorAll("button")).find((b) => b.textContent === label) as HTMLButtonElement;
-        const qwen = container.querySelector('[data-agent="qwen"]') as HTMLElement;
-        keyButton(qwen, "OpenRouter key").click();
-        expect(openLink).toHaveBeenCalledWith("https://openrouter.ai/keys");
-        expect(qwen.textContent).toContain("sk-or-v1-");
         const dsh = container.querySelector('[data-agent="dsh"]') as HTMLElement;
         keyButton(dsh, "DeepSeek key").click();
         expect(openLink).toHaveBeenCalledWith("https://platform.deepseek.com/api_keys");
@@ -264,7 +251,7 @@ describe("OtherAgentsSection", () => {
 
     it("draws no key for an agent that has none", () => {
         const { container } = render(() => <OtherAgentsSection />);
-        expect(container.querySelector('[data-agent="aider"] .accounts-other-key')).toBeNull();
+        expect(container.querySelector('[data-agent="pi"] .accounts-other-key')).toBeNull();
     });
 });
 
@@ -275,16 +262,6 @@ describe("the tile guides draw", () => {
         expect(screen.getByText("Grok Build signs in inside the agent")).toBeTruthy();
         screen.getByRole("button", { name: "Grok Build docs" }).click();
         expect(openLink).toHaveBeenCalledWith("https://docs.x.ai/build/overview");
-    });
-
-    it("Kimi Code's own sign-in in plain view, with the platform docs", () => {
-        const { container } = render(() => <ProviderGuideInside guide={guideFor("kimi")!} />);
-        expect(container.querySelector("details")).toBeNull();
-        expect(screen.getByText("Kimi Code signs in inside the agent")).toBeTruthy();
-        expect(screen.getByText(/open a Kimi agent and run \/login/)).toBeTruthy();
-        expect(screen.getByText(/a Kimi Code login is for interactive use. For unattended work, use an API key/)).toBeTruthy();
-        screen.getByRole("button", { name: "Kimi API Platform docs" }).click();
-        expect(openLink).toHaveBeenCalledWith("https://platform.kimi.ai/docs/overview");
     });
 
     it("Copilot's plans under GitHub, with nothing to pick between", () => {

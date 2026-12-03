@@ -4,7 +4,7 @@
 import type { ProviderDefinition, SystemPrereq } from "./types";
 
 /** Shared git prereq — claude-code calls `git` from session-start
- *  (issue anthropics/claude-code#29898), and openclaw uses git for
+ *  (issue anthropics/claude-code#29898), and other CLIs use git for
  *  project context. Curated install URLs per platform. */
 const GIT_PREREQ: SystemPrereq = {
     tool: "git",
@@ -21,8 +21,7 @@ const GIT_PREREQ: SystemPrereq = {
     },
 };
 
-/** Shared Node.js prereq. Every provider below except kimi (pip-based) and
- *  the native-binary ones (goose, grok, muse) is
+/** Shared Node.js prereq. Every provider below except the native-binary ones (grok, muse) is
  *  installed via `npm install <npmPackage>` (the new-agent panel's Install step ->
  *  install.start -> `Command::new("npm.cmd"/"npm")`, agentmux-srv's
  *  install_handlers.rs) — on a machine with no Node.js/npm, that spawn
@@ -233,46 +232,6 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
             { value: "gpt-5.6-luna", label: "GPT-5.6-Luna", description: "Older, fast and efficient" },
         ],
     },
-    // muxcode — AgentMux's first-party agentic coding CLI.
-    // Supports local GGUF inference via llama-server, Anthropic, OpenAI, and
-    // OpenAI-compatible backends. Emits claude-stream-json NDJSON output.
-    // npm: @agentmuxai/muxcode
-    muxcode: {
-        id: "muxcode",
-        tier: "preview",
-        displayName: "Mux Code",
-        cliCommand: "muxcode",
-        defaultArgs: [],
-        // muxcode emits NDJSON unconditionally — no --output-format flag.
-        styledArgs: ["run", "-p"],
-        outputFormat: "raw",
-        styledOutputFormat: "claude-stream-json",
-        authType: "api-key",
-        // `auth status` exits 0 when any backend is ready (API key env var or
-        // local GGUF model installed), exits 1 when nothing is configured.
-        // Avoids the false-positive that `--version` would cause.
-        authCheckCommand: ["auth", "status"],
-        // `auth login` pulls a default local model when no backend is configured.
-        authLoginCommand: ["auth", "login"],
-        npmPackage: "@agentmuxai/muxcode",
-        // The first version published to npm (0.1.0 never was). Mirrors
-        // srv's providers.rs; every pinned version must be published first.
-        pinnedVersion: "0.8.0",
-        docsUrl: "https://github.com/agentmuxai/muxcode",
-        windowsInstallCommand: "npm install -g @agentmuxai/muxcode",
-        unixInstallCommand: "npm install -g @agentmuxai/muxcode",
-        icon: "brain",
-        authConfigDirEnvVar: "MUXCODE_CONFIG_DIR",
-        authDirName: "muxcode",
-        supportedVendors: ["ollama", "anthropic", "openai"],
-        startupInstructionsFilename: "CLAUDE.md",
-        launchArgs: ["run", "-p"],
-        resumeFlag: "--resume",
-        sessionIdField: "session_id",
-        controllerType: "subprocess",
-        // The package's `engines`: Node 24.18.1 or later.
-        systemPrereqs: [{ ...NODE_PREREQ, minVersion: "24.18.1" }, NPM_PREREQ],
-    },
     gemini: {
         id: "gemini",
         tier: "first_class",
@@ -305,148 +264,9 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // Node 20+: `engines` of @google/gemini-cli.
         systemPrereqs: [{ ...NODE_PREREQ, minVersion: "20.0.0" }, NPM_PREREQ],
     },
-    // Qwen Code — Alibaba's open-source coding agent, a fork of Gemini CLI.
-    // Its stream-json is NOT Gemini's: it emits Claude Code's frame shape
-    // (system/assistant/user/result; verified on 0.24.0), read by the Claude
-    // translator as "qwen-stream-json". Its usage counts cached tokens inside
-    // input_tokens, so the context meter doesn't read it. Backend is OpenAI-compatible: set
-    // OPENAI_BASE_URL=https://openrouter.ai/api/v1 + OPENAI_API_KEY (+ OPENAI_MODEL)
-    // to run any OpenRouter model. The Qwen OAuth free tier was retired
-    // (2026-04-15), so this is treated as api-key.
-    // Auth: the intended path is an env-injected key from the agent's account
-    // (OPENAI_API_KEY/OPENROUTER_API_KEY), not an interactive CLI login. We use
-    // the Gemini-parent `auth status`/`auth` convention for the check/login:
-    // `auth status` fails-closed (prompts for auth) rather than reporting a
-    // false positive the way `--version` would (checkcliauth treats any
-    // non-JSON zero exit as authenticated — cli_handlers.rs). A deeper fix
-    // would validate the bound env key directly in the api-key flow.
-    qwen: {
-        id: "qwen",
-        tier: "first_class",
-        displayName: "Qwen Code",
-        cliCommand: "qwen",
-        defaultArgs: [],
-        styledArgs: ["--output-format", "stream-json", "--include-partial-messages", "--yolo", "-p", ""],
-        outputFormat: "raw",
-        styledOutputFormat: "qwen-stream-json",
-        authType: "api-key",
-        authCheckCommand: ["auth", "status"],
-        authLoginCommand: ["auth"],
-        npmPackage: "@qwen-code/qwen-code",
-        pinnedVersion: "0.28.4",
-        docsUrl: "https://qwenlm.github.io/qwen-code-docs",
-        windowsInstallCommand: "npm install -g @qwen-code/qwen-code",
-        unixInstallCommand: "npm install -g @qwen-code/qwen-code",
-        icon: "feather",
-        authConfigDirEnvVar: "QWEN_HOME",
-        authDirName: "qwen",
-        supportedVendors: ["openrouter"],
-        startupInstructionsFilename: "QWEN.md",
-        launchArgs: ["--output-format", "stream-json", "--include-partial-messages", "--yolo", "-p", ""],
-        resumeFlag: null,
-        sessionIdField: "session_id",
-        controllerType: "subprocess",
-        // Node 22+: `engines` of @qwen-code/qwen-code.
-        systemPrereqs: [{ ...NODE_PREREQ, minVersion: "22.0.0" }, NPM_PREREQ],
-    },
-    // OpenClaw — model-agnostic personal AI assistant from openclaw.ai.
-    // We launch its `openclaw acp` bridge: speaks ACP over stdio (our
-    // side) and forwards turns to OpenClaw's local Gateway daemon over
-    // WebSocket (its side). The Gateway is OpenClaw's own daemon
-    // (`openclaw gateway --port 18789`) and MUST be running before
-    // the bridge can establish a session — onboarding via
-    // `openclaw onboard` covers that on first install.
-    //
-    // OpenClaw is model-agnostic — the backing LLM brain is selected
-    // by the user inside OpenClaw's own config (defaults to Pi; users
-    // can wire Claude, Codex/OpenAI, Gemini, or local models via
-    // `openclaw models auth login --provider <provider>`).
-    openclaw: {
-        id: "openclaw",
-        tier: "preview",
-        displayName: "OpenClaw",
-        cliCommand: "openclaw",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "acp",
-        styledOutputFormat: "acp",
-        // OAuth-via-subcommand. `openclaw models auth login --provider
-        // openai-codex` runs OpenAI's "Sign in with ChatGPT" flow and
-        // writes the resulting profile under ~/.openclaw/. OpenClaw then
-        // uses that profile to spawn Codex's app-server as the agent's
-        // backing brain (per docs.openclaw.ai/plugins/codex-harness +
-        // SPEC_OPENCLAW_AGENT_2026_05_17.md §4).
-        //
-        // Future Phase: add more provider options ("Login with Claude",
-        // "Login with Gemini", ...) and let the user pick which brain
-        // before the OAuth subcommand runs.
-        authType: "oauth",
-        // `doctor` is a health/repair command — exits 0 even when no
-        // openai-codex auth profile is registered, which would let
-        // AgentMux skip the OAuth login and launch `openclaw acp`
-        // unauthenticated. List the profiles for the specific provider
-        // instead; exits non-zero when none are configured.
-        authCheckCommand: ["models", "auth", "list", "--provider", "openai-codex"],
-        // `cliCommand: "openclaw"` is prefixed by the spawn layer — keep
-        // only the args here. Kimi's `["login"]` is the convention.
-        authLoginCommand: ["models", "auth", "login", "--provider", "openai-codex"],
-        npmPackage: "openclaw",
-        pinnedVersion: "2026.11.10",
-        docsUrl: "https://docs.openclaw.ai",
-        windowsInstallCommand: "npm install -g openclaw",
-        unixInstallCommand: "npm install -g openclaw",
-        icon: "shrimp",
-        authConfigDirEnvVar: "OPENCLAW_HOME",
-        authDirName: "openclaw",
-        supportedVendors: ["openai", "anthropic", "google"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: ["acp"],
-        resumeFlag: null,
-        sessionIdField: "sessionId",
-        controllerType: "acp",
-        requiresLoginTty: true,
-        // Same git dependency as Claude Code — OpenClaw uses git for
-        // project-context features when invoking the Codex harness.
-        // Node 24.16+: OpenClaw's preinstall and the CLI itself refuse older
-        // Node ("node:sqlite truncates TEXT at embedded NUL", nodejs/node#61954),
-        // checked at 2026.9.4, 2026.9.7 and 2026.9.8.
-        systemPrereqs: [GIT_PREREQ, { ...NODE_PREREQ, minVersion: "24.16.0" }, NPM_PREREQ],
-    },
-    // Kimi Code CLI — Moonshot AI's coding agent.
-    // Python-based CLI (not npm). Supports stream-json output and OpenAI-style tool calls.
-    kimi: {
-        id: "kimi",
-        tier: "first_class",
-        displayName: "Kimi Code CLI",
-        cliCommand: "kimi",
-        defaultArgs: [],
-        styledArgs: ["--print", "--output-format", "stream-json", "--yolo"],
-        outputFormat: "raw",
-        styledOutputFormat: "kimi-stream-json",
-        authType: "api-key",
-        authCheckCommand: ["info"],
-        authLoginCommand: ["login"],
-        npmPackage: "",
-        managedInstall: true,
-        pinnedVersion: "1.52.0",
-        docsUrl: "https://moonshotai.github.io/kimi-cli/",
-        windowsInstallCommand: "pip install kimi-cli",
-        unixInstallCommand: "pip install kimi-cli",
-        icon: "moon",
-        unsetEnv: [],
-        authConfigDirEnvVar: "KIMI_SHARE_DIR",
-        authDirName: "kimi",
-        supportedVendors: ["moonshot"],
-        // No `-p ""`: kimi 1.37 rejects an empty prompt before reading stdin;
-        // without -p, --print reads the prompt from stdin.
-        launchArgs: ["--print", "--output-format", "stream-json", "--yolo"],
-        resumeFlag: null,
-        sessionIdField: "session_id",
-        controllerType: "subprocess",
-    },
     // GitHub Copilot CLI — Microsoft's coding agent.
     // Runs in ACP mode (`--acp` flag) so the existing ACP controller
-    // can drive it the same way it drives Pi and OpenClaw. The CLI's
+    // can drive it the same way it drives Pi. The CLI's
     // `-p`/`--prompt` non-interactive mode doesn't accept stdin for
     // the prompt yet (github/copilot-cli#96, #1046), so ACP is the
     // only path that composes with our existing subprocess+stdin
@@ -480,9 +300,9 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         controllerType: "acp",
         systemPrereqs: [NODE_PREREQ, NPM_PREREQ],
     },
-    // Pi — the lightweight coding agent that powers OpenClaw.
+    // Pi — the lightweight coding agent.
     // Standalone CLI, no gateway required. Pure coding agent with read/write/bash/edit tools.
-    // Ideal when users want a fast, self-contained coding agent without the full OpenClaw stack.
+    // Ideal when users want a fast, self-contained coding agent.
     pi: {
         id: "pi",
         tier: "preview",
@@ -529,75 +349,6 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // needs 20+).
         systemPrereqs: [{ ...NODE_PREREQ, minVersion: "22.19.0" }, NPM_PREREQ],
     },
-    kilo: {
-        id: "kilo",
-        tier: "preview",
-        displayName: "Kilo Code CLI",
-        // `kilo acp`: ACP over stdio. Mirrors crates/srv-core/src/backend/providers/kilo.rs.
-        cliCommand: "kilo",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "acp",
-        styledOutputFormat: "acp",
-        // Runs signed out on Kilo Gateway's free models and keeps its own sign-in
-        // (`kilo auth login`), so there is nothing to bind and no check to gate a
-        // launch on: an empty check reads as "unknown" and the launch goes ahead.
-        authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: ["auth","login"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        npmPackage: "@kilocode/cli",
-        pinnedVersion: "7.8.32",
-        docsUrl: "https://kilo.ai/docs/cli",
-        windowsInstallCommand: "npm install -g @kilocode/cli",
-        unixInstallCommand: "npm install -g @kilocode/cli",
-        icon: "terminal",
-        authConfigDirEnvVar: "XDG_DATA_HOME",
-        authDirName: "kilo",
-        authExtraEnv: { KILO_DISABLE_AUTOUPDATE: "1", KILO_DISABLE_CLAUDE_CODE_PROMPT: "1" },
-        supportedVendors: ["kilo"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: ["acp"],
-        resumeFlag: null,
-        sessionIdField: "sessionId",
-        controllerType: "acp",
-        systemPrereqs: [NODE_PREREQ, NPM_PREREQ],
-    },
-    cline: {
-        id: "cline",
-        tier: "preview",
-        displayName: "Cline CLI",
-        // `cline --acp`: ACP over stdio. Mirrors crates/srv-core/src/backend/providers/cline.rs.
-        cliCommand: "cline",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "acp",
-        styledOutputFormat: "acp",
-        // Cline has no status command; signed out, its `session/new` fails with
-        // "Authentication required", which the pane shows. Login is `cline auth`.
-        authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: ["auth"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        npmPackage: "cline",
-        pinnedVersion: "3.0.75",
-        docsUrl: "https://docs.cline.bot/cli/cli-reference",
-        windowsInstallCommand: "npm install -g cline",
-        unixInstallCommand: "npm install -g cline",
-        icon: "terminal",
-        authConfigDirEnvVar: "CLINE_DIR",
-        authDirName: "cline",
-        authExtraEnv: { CLINE_NO_AUTO_UPDATE: "1" },
-        supportedVendors: ["cline"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: ["--acp"],
-        resumeFlag: null,
-        sessionIdField: "sessionId",
-        controllerType: "acp",
-        systemPrereqs: [NODE_PREREQ, NPM_PREREQ],
-    },
     opencode: {
         id: "opencode",
         tier: "preview",
@@ -633,44 +384,6 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         sessionIdField: "sessionId",
         controllerType: "acp",
         systemPrereqs: [NODE_PREREQ, NPM_PREREQ],
-    },
-    goose: {
-        id: "goose",
-        tier: "preview",
-        displayName: "goose",
-        // `goose acp`: ACP over stdio. Not on npm: AgentMux downloads the pinned
-        // release itself (managedInstall); the install command below is for a copy the
-        // person installs on their own. Mirrors crates/srv-core/src/backend/providers/goose.rs.
-        cliCommand: "goose",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "acp",
-        styledOutputFormat: "acp",
-        // goose has no sign-in of its own: `goose configure` picks a model provider
-        // and key. Until then its `session/new` fails naming GOOSE_PROVIDER, which
-        // the pane shows. No status command, so no check.
-        authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: ["configure"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        npmPackage: "",
-        managedInstall: true,
-        pinnedVersion: "1.60.2",
-        versionSource: { kind: "github-release", repo: "aaif-goose/goose" },
-        docsUrl: "https://goose-docs.ai/docs/getting-started/installation",
-        windowsInstallCommand: "irm https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1 | iex",
-        unixInstallCommand: "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
-        icon: "terminal",
-        authConfigDirEnvVar: "GOOSE_PATH_ROOT",
-        authDirName: "goose",
-        authExtraEnv: { GOOSE_DISABLE_KEYRING: "1", GOOSE_TELEMETRY_OFF: "1" },
-        supportedVendors: ["goose"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: ["acp"],
-        resumeFlag: null,
-        sessionIdField: "sessionId",
-        controllerType: "acp",
     },
     grok: {
         id: "grok",
@@ -763,76 +476,6 @@ export const PROVIDERS: Record<string, ProviderDefinition> = {
         // refuses to restart an already-installed dsh agent on an older Node.
         systemPrereqs: [{ ...NODE_PREREQ, minVersion: "24.9.0" }, NPM_PREREQ],
     },
-    aider: {
-        id: "aider",
-        tier: "preview",
-        displayName: "Aider",
-        // Terminal tier: Aider's own UI in a terminal pane. Not on npm: AgentMux
-        // installs the pinned release itself (managedInstall), through uv. Mirrors crates/srv-core/src/backend/providers/aider.rs.
-        cliCommand: "aider",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "raw",
-        styledOutputFormat: "raw",
-        // No sign-in of its own: Aider takes the model provider's key from the
-        // environment (OPENAI_API_KEY, ANTHROPIC_API_KEY, …). No check, no login.
-        authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: [],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        npmPackage: "",
-        managedInstall: true,
-        pinnedVersion: "0.86.2",
-        versionSource: { kind: "pypi", package: "aider-chat" },
-        docsUrl: "https://aider.chat/docs/install.html",
-        windowsInstallCommand: "irm https://aider.chat/install.ps1 | iex",
-        unixInstallCommand: "curl -LsSf https://aider.chat/install.sh | sh",
-        icon: "terminal",
-        authConfigDirEnvVar: "",
-        authDirName: "aider",
-        supportedVendors: ["aider"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: ["--read","AGENTS.md","--analytics-disable","--no-check-update","--no-show-release-notes","--no-gitignore"],
-        resumeFlag: null,
-        sessionIdField: "",
-        controllerType: "terminal",
-    },
-    crush: {
-        id: "crush",
-        tier: "preview",
-        displayName: "Crush",
-        // Terminal tier: Crush's own UI in a terminal pane (no ACP in this version).
-        // Installed from Charm's own npm package, never bundled (its license).
-        // Mirrors crates/srv-core/src/backend/providers/crush.rs.
-        cliCommand: "crush",
-        defaultArgs: [],
-        styledArgs: [],
-        outputFormat: "raw",
-        styledOutputFormat: "raw",
-        // Crush keeps its own sign-ins and keys (`crush login`, or set in its UI).
-        authType: "cli-managed",
-        authCheckCommand: [],
-        authLoginCommand: ["login"],
-        requiresLoginTty: true,
-        headlessLoginUrlUnsupported: true,
-        npmPackage: "@charmland/crush",
-        pinnedVersion: "0.102.0",
-        docsUrl: "https://github.com/charmbracelet/crush",
-        windowsInstallCommand: "npm install -g @charmland/crush",
-        unixInstallCommand: "npm install -g @charmland/crush",
-        icon: "terminal",
-        authConfigDirEnvVar: "CRUSH_GLOBAL_DATA",
-        authDirName: "crush",
-        authExtraEnv: { CRUSH_DISABLE_METRICS: "1", DO_NOT_TRACK: "1", CRUSH_DISABLE_PROVIDER_AUTO_UPDATE: "1" },
-        supportedVendors: ["crush"],
-        startupInstructionsFilename: "AGENTS.md",
-        launchArgs: [],
-        resumeFlag: null,
-        sessionIdField: "",
-        controllerType: "terminal",
-        systemPrereqs: [NODE_PREREQ, NPM_PREREQ],
-    },
     muse: {
         id: "muse",
         tier: "first_class",
@@ -881,28 +524,14 @@ const PROVIDER_ALIASES: Record<string, string> = {
     "claude_code": "claude",
     "codex-cli": "codex",
     "gemini-cli": "gemini",
-    "qwen-code": "qwen",
-    "qwen3-coder": "qwen",
-    "kimi-cli": "kimi",
-    "kimi_code": "kimi",
-    "openclaw-cli": "openclaw",
-    "open-claw": "openclaw",
     "copilot-cli": "copilot",
     "github-copilot": "copilot",
     "copilot_cli": "copilot",
-    "mux-code": "muxcode",
-    "mux_code": "muxcode",
-    "kilocode": "kilo",
-    "kilo-code": "kilo",
-    "cline-cli": "cline",
     "opencode-ai": "opencode",
     "open-code": "opencode",
-    "goose-cli": "goose",
     "grok-build": "grok",
     "grok-cli": "grok",
     "deepseek-harness": "dsh",
-    "aider-chat": "aider",
-    "crush-cli": "crush",
     "muse-code": "muse",
 };
 

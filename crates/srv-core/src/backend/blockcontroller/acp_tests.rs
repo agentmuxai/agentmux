@@ -93,7 +93,7 @@ fn an_acp_spawn_env_keeps_cmd_env_and_carries_the_rows_identity() {
     use crate::backend::storage::agents::test_agent_def;
     let store =
         std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
-    let mut def = test_agent_def("uid-acp", "AcpAgent", "openclaw", "agent", 1, "");
+    let mut def = test_agent_def("uid-acp", "AcpAgent", "opencode", "agent", 1, "");
     store.agent_def_insert(&mut def).unwrap();
     let mut meta = super::super::super::obj::MetaMapType::new();
     meta.insert("agentId".to_string(), serde_json::json!("uid-acp"));
@@ -526,54 +526,79 @@ async fn send_input_rolls_back_turn_active_when_enqueue_fails() {
     assert!(!published.turn_active, "the latest published status must reflect the rollback (turn_active: false)");
 }
 
-/// Regression for codex P2 on PR #2338 (twenty-sixth re-review): a
-/// mid-turn steering send (turn already genuinely active from an
-/// EARLIER successful send) whose OWN enqueue then fails must not roll
-/// back and clobber that still-active turn — the FIRST prompt's id
-/// must remain outstanding.
-///
-/// Also covers reagent P1 (twenty-eighth re-review) and codex P2
-/// (twenty-ninth/thirtieth re-reviews): the failed second prompt's id
-/// must NOT remain in the outstanding set either (it was never really
-/// sent) — outstanding_prompt_ids's set-based tracking (superseding
-/// the single latest/previous-id fields those rounds patched
-/// incrementally) makes both of these hold simultaneously without any
-/// special-cased rollback logic: removing the failed id and checking
-/// emptiness is the ONLY rule, and it's correct regardless of send/
-/// response ordering.
+/// A message sent during a turn waits for the turn's end (an ACP agent takes one prompt at a time), so it neither
+/// reaches the agent's stdin nor disturbs the turn in flight: the first prompt stays the only one outstanding, and the
+/// turn stays active (#49083).
 #[tokio::test]
-async fn send_input_does_not_roll_back_an_already_active_turn_on_a_failed_steering_send() {
+async fn a_message_sent_during_a_turn_does_not_disturb_the_turn_in_flight() {
     let c = controller();
-    let (tx, _rx) = mpsc::channel::<String>(8);
+    let (tx, mut rx) = mpsc::channel::<String>(8);
     {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("s1".to_string());
     }
 
-    // First send succeeds — turn is now genuinely active.
     assert!(c.send_input(BlockInputUnion::data(b"first".to_vec()), None).is_ok());
     assert!(c.health_monitor.is_active_turn());
     let outstanding_after_first: Vec<u64> = c.outstanding_prompt_ids.lock().unwrap().iter().copied().collect();
     assert_eq!(outstanding_after_first.len(), 1, "exactly the first prompt's id must be outstanding");
-    let first_prompt_id = outstanding_after_first[0];
+    assert!(rx.try_recv().is_ok(), "the first prompt went to the agent");
 
-    // Swap in a closed channel so the SECOND (steering) send's own
-    // enqueue fails.
-    let (tx2, rx2) = mpsc::channel::<String>(8);
-    drop(rx2);
-    c.inner.lock().unwrap().stdin_tx = Some(tx2);
+    assert!(c.send_input(BlockInputUnion::data(b"second".to_vec()), None).is_ok());
+    assert!(rx.try_recv().is_err(), "the second waits: the agent refuses a prompt while one is in flight");
+    assert!(c.health_monitor.is_active_turn());
+    assert_eq!(c.outstanding_prompt_ids.lock().unwrap().len(), 1, "only the prompt in flight is outstanding");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
+}
 
-    let res = c.send_input(BlockInputUnion::data(b"second".to_vec()), None);
-    assert!(res.is_err(), "the steering send's own enqueue should fail, got {res:?}");
-    assert!(c.health_monitor.is_active_turn(), "the turn genuinely active from the FIRST send must not be rolled back by the second send's own failure");
+/// A message sent while the process is gone joins what was queued for its next start; it never replaces it.
+#[tokio::test]
+async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacing_it() {
+    let c = controller();
+    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
+    let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
+    assert!(err.contains("queued for next start"), "{err}");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
+}
 
-    let outstanding_after_failure = c.outstanding_prompt_ids.lock().unwrap().clone();
-    assert_eq!(
-        outstanding_after_failure,
-        HashSet::from([first_prompt_id]),
-        "only the still-in-flight FIRST prompt's id must remain outstanding — the failed second one must not linger"
-    );
+/// `/compact` is taken between turns only: during one it is refused (the sender waits and tries again), never queued, where
+/// it would join other text and stop being a command.
+#[tokio::test]
+async fn a_compact_command_during_a_turn_is_refused_not_queued() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
+    assert!(rx.try_recv().is_ok());
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, TURN_RUNNING);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing was queued");
+    assert!(rx.try_recv().is_err());
+}
+
+/// `/compact` before the session is open is refused, not queued: it would sit behind the startup text as plain prompt text.
+#[tokio::test]
+async fn a_compact_command_before_the_session_is_open_is_refused_not_queued() {
+    let c = controller();
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    c.inner.lock().unwrap().stdin_tx = Some(tx);
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert!(err.contains("not open yet"), "{err}");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+}
+
+/// `/compact` goes alone as a command even when text waited for the turn that ended: the text goes after it.
+#[tokio::test]
+async fn a_compact_command_is_sent_alone_and_what_waited_goes_after_it() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string());
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"/compact focus on the PR".to_vec())).unwrap(), SendOutcome::Sent);
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(sent["params"]["prompt"][0]["text"], "/compact focus on the PR");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
 }
 
 #[test]

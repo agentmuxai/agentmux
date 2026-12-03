@@ -375,9 +375,9 @@ pub(super) async fn open_agent_inner(
 
     // 2. Resolve provider
     // A harness AgentMux no longer offers: the agent stays, with its history, and says why it does not start.
-    let provider = providers::get_provider(&agent.provider).ok_or_else(|| match providers::retired_reason(&agent.provider) {
-        Some(why) => format!("INVALID_PROVIDER: {why}"),
-        None => format!("INVALID_PROVIDER: unknown provider '{}'", agent.provider),
+    let provider = providers::get_provider(&agent.provider).ok_or_else(|| {
+        let why = providers::harness_unusable_reason(&agent.provider).unwrap_or_else(|| format!("unknown provider '{}'", agent.provider));
+        format!("INVALID_PROVIDER: {why}")
     })?;
 
     // 3-4. The tab, and the agent's own block when it has one: its pane in this tab, a

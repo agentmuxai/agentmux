@@ -282,6 +282,19 @@ pub fn merge_settings_into_current(
     current
 }
 
+/// Puts `new_keys` into the settings map: a key set to null is removed (unset), any other value is written as it was sent. A
+/// key that is not in `new_keys` is left exactly as it is, a null the person or a newer AgentMux wrote included: only what this
+/// call names is changed.
+pub(crate) fn apply_new_keys(current: &mut serde_json::Map<String, serde_json::Value>, new_keys: &serde_json::Map<String, serde_json::Value>) {
+    for (key, value) in new_keys {
+        if value.is_null() {
+            current.remove(key);
+        } else {
+            current.insert(key.clone(), value.clone());
+        }
+    }
+}
+
 /// Merge a flat map of settings keys into `settings.json` on disk.
 /// Existing keys not present in `new_keys` are preserved.
 /// The fs watcher will detect the write (~300ms) and broadcast the updated config.
@@ -294,11 +307,7 @@ pub fn merge_settings_to_disk(new_keys: serde_json::Map<String, serde_json::Valu
 
     // A file that cannot be read is left as it is: replacing it with the template plus these keys
     // would throw away everything else the person had set.
-    agentmux_common::settings_file::update(&settings_path, wconfig::SETTINGS_TEMPLATE, |current| {
-        current.extend(new_keys.clone());
-        // Remove keys explicitly set to null (deletion semantics)
-        current.retain(|_, v| !v.is_null());
-    })
+    agentmux_common::settings_file::update(&settings_path, wconfig::SETTINGS_TEMPLATE, |current| apply_new_keys(current, &new_keys))
     .map_err(|e| format!("settings.json was not changed: {e}"))?;
 
     tracing::info!(path = %settings_path.display(), "settings.json updated via setconfig");
@@ -400,6 +409,28 @@ pub fn broadcast_full_config(config_watcher: &Arc<ConfigState>, event_bus: &Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A setting changed through `setconfig` leaves every other line of the file as it was: a key an older or newer AgentMux
+    /// wrote, a null that is the person's own, a known key holding a value of the wrong type. Only the keys the call names change.
+    #[test]
+    fn a_setconfig_keeps_every_key_it_does_not_name_even_a_null_or_a_wrong_typed_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(wconfig::SETTINGS_FILE);
+        std::fs::write(
+            &path,
+            r#"{ "future:key": null, "future:nested": { "a": [1, { "b": 2 }] }, "widget:pinned": "not a list", "term:fontsize": 12, "gone": 1 }"#,
+        )
+        .unwrap();
+        let sent: serde_json::Map<String, serde_json::Value> = serde_json::from_value(serde_json::json!({ "term:fontsize": 14, "gone": null, "added": true })).unwrap();
+        agentmux_common::settings_file::update(&path, wconfig::SETTINGS_TEMPLATE, |current| apply_new_keys(current, &sent)).unwrap();
+        let after: serde_json::Value = agentmux_common::settings_file::parse(&std::fs::read(&path).unwrap()).map(|l| serde_json::Value::Object(l.values)).unwrap();
+        assert_eq!(after["term:fontsize"], serde_json::json!(14), "the key it names changes");
+        assert_eq!(after["added"], serde_json::json!(true));
+        assert!(after.get("gone").is_none(), "a key it sets to null is unset");
+        assert_eq!(after.get("future:key"), Some(&serde_json::Value::Null), "a null it did not name is kept");
+        assert_eq!(after["future:nested"], serde_json::json!({ "a": [1, { "b": 2 }] }), "an unknown key is kept as it was");
+        assert_eq!(after["widget:pinned"], serde_json::json!("not a list"), "a wrong-typed value of a known key is kept, not reset");
+    }
+
 
     /// End-to-end regression for the migration onto `FsWatchPool`: a real
     /// on-disk settings.json change is detected via the shared pool,

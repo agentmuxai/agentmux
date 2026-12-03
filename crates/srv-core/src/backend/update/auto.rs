@@ -128,6 +128,17 @@ pub(crate) fn wants_download(status: &AppUpdateStatus, tries: &mut DownloadTries
     if status.state != "available" || !status.can_download {
         return false;
     }
+    // A release at or below this build is not an upgrade, whatever a status says: this background
+    // path downloads by itself, so it holds the rule too (task #49105).
+    if !crate::backend::update::check::is_newer(version, &status.current) {
+        tracing::info!(
+            offered = %version,
+            running = %status.current,
+            "update: not downloading {version}; it isn't newer than {}",
+            status.current
+        );
+        return false;
+    }
     if let Some(d) = &status.download {
         // Under way, staged, or asked to restart: not ours to start again.
         if d.version == version && d.state != "failed" {
@@ -259,6 +270,15 @@ mod tests {
         let mut unchecked = offered("0.60.2");
         unchecked.latest = None;
         assert!(!wants_download(&unchecked, &mut tries));
+    }
+
+    #[test]
+    fn an_older_or_equal_release_is_never_downloaded_by_itself() {
+        for latest in ["0.60.0", "0.60.1"] {
+            let mut tries = DownloadTries::default();
+            let s = offered(latest);
+            assert!(!wants_download(&s, &mut tries), "{latest} vs {}", s.current);
+        }
     }
 
     #[test]

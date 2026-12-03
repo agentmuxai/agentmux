@@ -4,7 +4,7 @@
 use crate::data_env_tests::DataEnv;
 
 /// The strict order: a copy on PATH is never "found" (a launch would not run
-/// it), for an npm provider (claude) or any other (goose), unless the person
+/// it), for an npm provider (claude) or any other (grok), unless the person
 /// listed the provider in `cli:usepath`; then it is, as their own copy.
 #[tokio::test]
 async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
@@ -12,9 +12,9 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     // No managed installs: an empty AgentMux home.
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("AGENTMUX_HOME_OVERRIDE", home.path());
-    // `claude` (npm-managed) and `goose` (no npm package; AgentMux's own copy is absent here) both on PATH, first.
+    // `claude` (npm-managed) and `grok` (no npm package; AgentMux's own copy is absent here) both on PATH, first.
     let bin = tempfile::tempdir().unwrap();
-    for cli in ["claude", "goose"] {
+    for cli in ["claude", "grok"] {
         let file = if cfg!(windows) { bin.path().join(format!("{cli}.cmd")) } else { bin.path().join(cli) };
         std::fs::write(&file, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
         #[cfg(unix)]
@@ -29,23 +29,23 @@ async fn locate_provider_cli_uses_a_copy_on_path_only_when_the_person_asked() {
     std::env::set_var("PATH", std::env::join_paths(dirs).unwrap());
 
     let claude_off = super::locate_provider_cli_with("claude", false).await;
-    let goose_off = super::locate_provider_cli_with("goose", false).await;
+    let grok_off = super::locate_provider_cli_with("grok", false).await;
     let claude_on = super::locate_provider_cli_with("claude", true).await;
-    let goose = super::locate_provider_cli_with("goose", true).await;
+    let grok = super::locate_provider_cli_with("grok", true).await;
     let unknown = super::locate_provider_cli_with("no-such-provider", true).await;
 
     std::env::set_var("PATH", old_path);
     std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
 
-    assert_eq!((claude_off, goose_off), (None, None), "a copy on PATH is not the one a launch runs");
+    assert_eq!((claude_off, grok_off), (None, None), "a copy on PATH is not the one a launch runs");
     assert_eq!(claude_on.expect("listed: claude on PATH is found").source, super::CliSource::SystemPath);
-    let goose = goose.expect("listed: goose on PATH is found");
-    assert_eq!(goose.source, super::CliSource::SystemPath);
+    let grok = grok.expect("listed: grok on PATH is found");
+    assert_eq!(grok.source, super::CliSource::SystemPath);
     // The same folder, whichever way each side spells it. `where` returns the long form of a
     // path even when PATH holds the 8.3 short one (GitHub's Windows runners put TEMP under
     // `C:\Users\RUNNER~1`), so comparing the strings fails the nightly while both name one file.
-    let found = std::fs::canonicalize(std::path::Path::new(&goose.path).parent().unwrap()).unwrap();
-    assert_eq!(found, std::fs::canonicalize(bin.path()).unwrap(), "{}", goose.path);
+    let found = std::fs::canonicalize(std::path::Path::new(&grok.path).parent().unwrap()).unwrap();
+    assert_eq!(found, std::fs::canonicalize(bin.path()).unwrap(), "{}", grok.path);
     assert_eq!(unknown, None);
 }
 
@@ -105,10 +105,10 @@ use super::*;
 
 fn resolve_cmd(block_id: &str, notice_block_id: Option<&str>) -> CommandResolveCliData {
     CommandResolveCliData {
-        provider_id: "qwen".to_string(),
-        cli_command: "qwen".to_string(),
-        npm_package: "@qwen-code/qwen-code".to_string(),
-        pinned_version: "0.24.0".to_string(),
+        provider_id: "dsh".to_string(),
+        cli_command: "dsh".to_string(),
+        npm_package: "@deepseek-ai/dsh".to_string(),
+        pinned_version: "0.1.0".to_string(),
         windows_install_command: String::new(),
         unix_install_command: String::new(),
         block_id: block_id.to_string(),

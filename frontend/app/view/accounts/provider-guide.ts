@@ -74,10 +74,6 @@ const COPILOT_SIGN_IN = "https://docs.github.com/en/copilot/how-tos/copilot-cli/
 const GROK_AUTH =
     "https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md";
 const GROK_DOCS = "https://docs.x.ai/build/overview";
-const KIMI_PLATFORM = "https://platform.kimi.ai/docs/overview";
-const KIMI_CODE_PROVIDERS = "https://moonshotai.github.io/kimi-code/en/configuration/providers";
-const OPENROUTER_AUTH = "https://openrouter.ai/docs/api-reference/authentication";
-const OPENROUTER_FAQ = "https://openrouter.ai/docs/faq";
 const DEEPSEEK_DOCS = "https://api-docs.deepseek.com";
 const DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing";
 
@@ -220,19 +216,6 @@ export const PROVIDER_GUIDES: ProviderGuide[] = [
         ],
         pointers: [{ label: "Grok Build docs", url: read2(GROK_DOCS, GROK_DOCS) }],
     },
-    {
-        brand: "kimi",
-        options: [
-            {
-                kind: "inside",
-                title: "Kimi Code signs in inside the agent",
-                what: read2("Kimi Code has its own sign-in: open a Kimi agent and run /login.", KIMI_CODE_PROVIDERS),
-                drives: ["Kimi Code CLI"],
-                pickWhen: "You work in the pane yourself: a Kimi Code login is for interactive use. For unattended work, use an API key.",
-            },
-        ],
-        pointers: [{ label: "Kimi API Platform docs", url: read2(KIMI_PLATFORM, KIMI_PLATFORM) }],
-    },
 ];
 
 /** A key an agent that is not one of the tiles asks for, and the vendor page that makes one. */
@@ -254,15 +237,6 @@ export interface OtherAgent {
     key?: AgentKeyPointer;
 }
 
-const OPENROUTER_KEY: AgentKeyPointer = {
-    label: "OpenRouter key",
-    createAt: read2("https://openrouter.ai/keys", OPENROUTER_AUTH),
-    notes: [
-        read2("A key starts sk-or-v1- and can have a credit limit.", OPENROUTER_AUTH),
-        read2("Usage is paid from your OpenRouter credits.", OPENROUTER_FAQ),
-    ],
-};
-
 const DEEPSEEK_KEY: AgentKeyPointer = {
     label: "DeepSeek key",
     createAt: read2("https://platform.deepseek.com/api_keys", DEEPSEEK_DOCS),
@@ -277,14 +251,6 @@ export const OTHER_AGENTS: OtherAgent[] = [
         line: read2("Asks you to sign in with your browser or an API key the first time it runs.", "https://dev.meta.ai/docs/muse-code"),
     },
     {
-        id: "qwen",
-        line: read2(
-            "Opens an /auth menu with its sign-in options the first time it runs.",
-            "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"
-        ),
-        key: OPENROUTER_KEY,
-    },
-    {
         id: "dsh",
         line: read2("Run dsh web to open its web interface.", "https://github.com/deepseek-ai/deepseek-harness"),
         key: DEEPSEEK_KEY,
@@ -294,34 +260,8 @@ export const OTHER_AGENTS: OtherAgent[] = [
         line: read2("Run /login inside Pi to connect a subscription or an API key.", "https://github.com/badlogic/pi-mono"),
     },
     {
-        id: "kilo",
-        line: read2(
-            "Run kilo, then /connect to add your first provider's credentials.",
-            "https://kilo.ai/docs/code-with-ai/platforms/cli"
-        ),
-    },
-    {
-        id: "cline",
-        line: read2("Run cline auth for an interactive setup.", "https://docs.cline.bot/cli/cli-reference"),
-    },
-    {
         id: "opencode",
         line: read2("Use /connect inside OpenCode to add a provider.", "https://opencode.ai/docs/"),
-    },
-    {
-        id: "goose",
-        line: read2("Asks you to set up a provider the first time you use it.", "https://goose-docs.ai/docs/getting-started/installation"),
-    },
-    {
-        id: "aider",
-        line: read2(
-            "Takes keys from the command line, environment variables, a .env file or its YAML config.",
-            "https://aider.chat/docs/config/api-keys.html"
-        ),
-    },
-    {
-        id: "crush",
-        line: read2("Press ctrl+l to pick a model, then paste your API key.", "https://github.com/charmbracelet/crush"),
     },
 ];
 

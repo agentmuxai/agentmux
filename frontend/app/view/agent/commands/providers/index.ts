@@ -10,7 +10,6 @@
 import type { SlashCommand } from "../types";
 import { btwCommand } from "./btw";
 import { CLAUDE_COMMANDS } from "./claude";
-import { OPENCLAW_COMMANDS } from "./openclaw";
 
 export const SLASH_COMMANDS_BY_PROVIDER: Record<string, SlashCommand[]> = {
     claude: CLAUDE_COMMANDS,
@@ -18,5 +17,4 @@ export const SLASH_COMMANDS_BY_PROVIDER: Record<string, SlashCommand[]> = {
     // command, so it runs on these CLIs too (side_question.rs "Providers").
     codex: [btwCommand],
     gemini: [btwCommand],
-    openclaw: OPENCLAW_COMMANDS,
 };

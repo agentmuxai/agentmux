@@ -11,8 +11,9 @@
 use super::agent_state::AgentState;
 use super::lan::discovery::LanInstance;
 use super::runtime_adapter::RuntimeKind;
-use super::swarm_remote::{fnv1a32, RemoteAgent, RemoteChannel, RemoteHost, SwarmOtherInstancesResult};
+use super::swarm_remote::{fnv1a32, NeedsNewer, RemoteAgent, RemoteChannel, RemoteHost, SwarmOtherInstancesResult};
 use crate::muxbus::cloud_installs::{CloudInstall, CloudView};
+use crate::muxbus::cloud_installs::NewerInstall;
 use crate::muxbus::install_presence::InstallPresence;
 
 /// A record not heard from for this long is shown as stale: three missed beats of the one-minute publisher.
@@ -35,6 +36,42 @@ pub fn add_cloud(snapshot: &mut SwarmOtherInstancesResult, view: Option<&CloudVi
     }
     let hosts = cloud_hosts(&view.installs, own_wan_id, &snapshot.hostname, &here, lan, now_ms);
     snapshot.hosts.extend(hosts);
+    let newer = newer_hosts(&view.newer, own_wan_id, &snapshot.hostname, &here, lan, now_ms);
+    snapshot.hosts.extend(newer);
+}
+
+/// The computers whose presence records are of a format this build cannot read, each as one host with no agents that says what it
+/// needs: shown, not missing. Left out when it is this install, another channel of this machine, a LAN peer (which lists it in
+/// full), or past [`HIDE_AFTER_MS`]. Nothing about it is verified, so nothing but its name, channel and platform is shown.
+pub fn newer_hosts(newer: &[NewerInstall], own_wan_id: Option<&str>, hostname: &str, channels_here: &[String], lan: &[LanInstance], now_ms: u64) -> Vec<RemoteHost> {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    let mut hosts: Vec<RemoteHost> = newer
+        .iter()
+        .filter(|n| own_wan_id != Some(n.instance_id.as_str()) && now_ms.saturating_sub(n.seen_at_ms) <= HIDE_AFTER_MS)
+        .filter(|n| !(same(&n.hostname, hostname) && channels_here.iter().any(|ch| same(ch, &n.channel))))
+        .filter(|n| !lan.iter().any(|p| same(&p.hostname, &n.hostname) && same(&p.channel, &n.channel)))
+        .map(|n| newer_host_of(n, now_ms))
+        .collect();
+    hosts.sort_by(|a, b| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()));
+    hosts
+}
+
+fn newer_host_of(n: &NewerInstall, now_ms: u64) -> RemoteHost {
+    RemoteHost {
+        host_id: format!("cloud:{}#{:08x}", n.hostname.to_lowercase(), fnv1a32(&n.instance_id)),
+        display_name: n.hostname.clone(),
+        needs_newer: Some(NeedsNewer { version: n.app_version.clone() }),
+        tier: "cloud",
+        channels: vec![RemoteChannel {
+            channel: n.channel.clone(),
+            seen_at_ms: n.seen_at_ms,
+            stale: now_ms.saturating_sub(n.seen_at_ms) > STALE_AFTER_MS,
+            os: n.os.clone(),
+            agents: Vec::new(),
+            route: None,
+            paired_computer: None,
+        }],
+    }
 }
 
 /// The hosts for `installs`, leaving out what is listed elsewhere: this install's own record, another channel of
@@ -130,6 +167,7 @@ fn host_of(install: &CloudInstall, now_ms: u64) -> RemoteHost {
         // A short hash of the install's id keeps two installs of one name apart without putting the id in the answer.
         host_id: format!("cloud:{}#{:08x}", record.hostname.to_lowercase(), fnv1a32(&record.instance_id)),
         display_name: record.hostname.clone(),
+        needs_newer: None,
         tier: "cloud",
         channels: vec![RemoteChannel {
             channel: record.channel.clone(),

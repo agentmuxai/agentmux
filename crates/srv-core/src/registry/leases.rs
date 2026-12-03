@@ -678,6 +678,48 @@ pub(crate) fn try_lock_exclusive(file: &std::fs::File) -> std::io::Result<bool> 
     }
 }
 
+/// Non-blocking exclusive lock on `len` bytes of `file` at `offset`: for a file other processes read
+/// while it is held. A Windows byte-range lock is mandatory, so locking the bytes that hold data would
+/// hide them from those readers; a range far past the data leaves them readable. Unix `flock` has no
+/// ranges and is advisory (a read is never blocked), so there it takes the whole-file lock.
+/// `Ok(false)` when another holder has the range.
+#[cfg(unix)]
+pub(crate) fn try_lock_exclusive_range(file: &std::fs::File, _offset: u64, _len: u32) -> std::io::Result<bool> {
+    try_lock_exclusive(file)
+}
+
+#[cfg(windows)]
+pub(crate) fn try_lock_exclusive_range(file: &std::fs::File, offset: u64, len: u32) -> std::io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+
+    let handle = file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.Anonymous.Anonymous.Offset = (offset & 0xffff_ffff) as u32;
+    overlapped.Anonymous.Anonymous.OffsetHigh = (offset >> 32) as u32;
+    let ok = unsafe {
+        LockFileEx(
+            handle,
+            LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+            0,
+            len,
+            0,
+            &mut overlapped,
+        )
+    };
+    if ok != 0 {
+        return Ok(true);
+    }
+    let err = std::io::Error::last_os_error();
+    if err.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32) {
+        Ok(false)
+    } else {
+        Err(err)
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn try_lock_exclusive(file: &std::fs::File) -> std::io::Result<bool> {
     use std::os::windows::io::AsRawHandle;

@@ -154,7 +154,7 @@ async fn run_install(run: InstallRun, job: InstallJob, mut cancel_rx: tokio::syn
             Err(error) => return run.fail(error),
         }
     }
-    // A release download or a uv venv, not an npm package (`backend::cli_download`, `backend::cli_uv`).
+    // A release download, not an npm package (`backend::cli_download`).
     if crate::backend::cli_download::is_managed_install(&run.provider_id) {
         let res = run_download_install(&run.provider_id, &job.cli_command, &run.broker, (&run.session_id, &run.scope), &mut cancel_rx).await;
         run.emit_done(res.is_ok(), res.err());

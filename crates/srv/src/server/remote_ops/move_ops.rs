@@ -130,17 +130,20 @@ fn clash(state: &AppState, summary: &OfferSummary, source_install: &str) -> Opti
     elsewhere.then(|| format!("another computer on the network already hosts an agent named {}", summary.agent_name))
 }
 
-/// An offer that is refused is a row too: who sent it and why it was not taken (a refusal before the offer verifies has no move to name).
+/// An offer that is refused is a row too: who sent it and why it was not taken. A refusal after the offer verified is under the
+/// move id and names the agent, so it reads next to the source rows; one before it has no move to name, so its id is its own.
 pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
-    let answer = receive(state, caller, params).await;
+    let mut verified = None;
+    let answer = receive(state, caller, params, &mut verified).await;
     if let Err(refusal) = &answer {
-        let id = uuid::Uuid::new_v4().to_string();
-        super::move_audit::row(state, "refused", &caller.actor(), "(an agent on its way)", &id, Some(&refusal.message), &format!("an offer from {}", caller.machine));
+        let (id, agent) = verified.unwrap_or_else(|| (uuid::Uuid::new_v4().to_string(), "(an agent on its way)".to_string()));
+        super::move_audit::row(state, "refused", &caller.actor(), &agent, &id, Some(&refusal.message), &format!("an offer from {}", caller.machine));
     }
     answer
 }
 
-async fn receive(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
+/// `verified` is set to the move id and the agent name once the offer has verified, for the row of a refusal after that.
+async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verified: &mut Option<(String, String)>) -> RemoteResult {
     let req: OfferReq = parse("agent.move.offer", params)?;
     let who = counterpart(caller)?;
     let staging = staging(state)?;
@@ -150,6 +153,7 @@ async fn receive(state: &AppState, caller: &RemoteCaller, params: Value) -> Remo
     if summary.source_install != who.source_install {
         return Err(RemoteRefusal::new("bad_offer", "the offer is signed for another source than the one asking"));
     }
+    *verified = Some((summary.move_id.clone(), summary.agent_name.clone()));
     // The move belongs to the agent that signs its operations. An offer an agent of the same install picked up cannot be
     // filed as that agent's own: the source named who sends it.
     if !summary.operator.eq_ignore_ascii_case(&who.requester) {

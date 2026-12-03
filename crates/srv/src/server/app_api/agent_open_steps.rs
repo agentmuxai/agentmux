@@ -11,7 +11,17 @@ use super::agent_open::{record_agent_open_launch, require_local_agent_row, resol
 pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
     let agents = state.mstore.agent_def_list()
         .map_err(|e| format!("agent.open: {e}"))?;
-    let mut agent = select_openable_agent(&agents, agent_ref)?.clone();
+    // An agent whose record this build cannot read has no row here to select: it is found by its id or name and refused with why,
+    // not reported as not found.
+    let mut agent = match select_openable_agent(&agents, agent_ref) {
+        Ok(found) => found.clone(),
+        Err(not_found) => return Err(unreadable_refusal(state, agent_ref).unwrap_or(not_found)),
+    };
+    // A definition a newer AgentMux wrote (or a damaged one) is not started from the older copy this channel may still hold: the
+    // agent is kept as its record has it, and the reason is what the person is told.
+    if let Some(why) = state.mstore.agent_def_unreadable_reason(&agent.id) {
+        return Err(unreadable_text(&agent.name, &why));
+    }
 
     // Settle `agent.provider` once through the shared resolver
     // (the agent's own, or its bundle's when it has none; see
@@ -20,6 +30,22 @@ pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<A
     // the `id_store`, never `mstore`.
     agent.provider = state.id_store.resolve_effective_provider_id(&agent);
     Ok(agent)
+}
+
+/// What a start of an agent whose record this build cannot read is told.
+fn unreadable_text(name: &str, why: &str) -> String {
+    format!("DEFINITION_UNREADABLE: {name} cannot be used by this version of AgentMux: {why}. It is kept exactly as it is, and can be deleted.")
+}
+
+/// The refusal for `agent_ref` (an id or a name) when it names a record this build cannot read, else `None`.
+fn unreadable_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
+    let wanted = agent_ref.trim();
+    state
+        .mstore
+        .agent_def_unreadable_stand_ins()
+        .into_iter()
+        .find(|d| d.id == wanted || (!d.name.is_empty() && d.name.eq_ignore_ascii_case(wanted)))
+        .map(|d| unreadable_text(&d.name, &d.description))
 }
 
 /// Takes the start's marker off `extra_meta` (it is not block meta): whether it is a start with no pane.

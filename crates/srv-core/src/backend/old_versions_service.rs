@@ -3,13 +3,13 @@
 
 //! Runs the old-version cleanup (`old_versions.rs`) once a day.
 //!
-//! Every srv looks at its own channel's version folders and logs what it found. It removes them
-//! only on a host whose settings say `oldversions:clean: true`; until then the plan is the report
+//! Every srv looks at its own channel's version folders and logs what it found. It removes them by
+//! default; a host whose settings say `oldversions:clean: false` only gets the plan as the report
 //! (the log line, and `GET /agentmux/old-versions`). Like the build-cache cleanup it runs only in
 //! an srv started by its launcher on the real home, never in a dev, headless or test instance.
-//! The exception is a hosted workspace's srv: every pin move there adds a version folder to the
-//! person's volume, so it removes by default (a setting of `false` still wins), two minutes after
-//! start, and only when this version carried the previous one's data forward.
+//! A pass removes nothing unless this version carried the previous one's data forward, so a start
+//! that lost its data keeps every older folder. A hosted workspace's srv runs it two minutes after
+//! start rather than twenty; the same rules apply.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -83,7 +83,7 @@ fn pass(config: &ConfigState, hosted: bool) {
         return;
     };
     let policy = policy(config, hosted);
-    if hosted && policy.clean && !start_is_confirmed(&layout) {
+    if policy.clean && !start_is_confirmed(&layout) {
         tracing::info!("old versions: this version did not carry its data forward; nothing is removed");
         return;
     }

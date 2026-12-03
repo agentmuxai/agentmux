@@ -14,7 +14,7 @@ import { getCliCatalogEntry } from "@/app/view/agent/defaults/cli-catalog";
 import { getProviderAccess, PROVIDER_ACCESS } from "@/app/view/agent/defaults/provider-access";
 import { PROVIDERS } from "./catalog";
 import { getProvider } from "./index";
-import { retiredProviderFormat, retiredProviderReason } from "./retired-providers";
+import { retiredProviderFormat, retiredProviderReason, withoutErrorCode } from "./retired-providers";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../../..");
 const old = ["antigravity", "agy", "antigravity-cli", "antigravity_cli", "Antigravity", " AGY "];
@@ -60,5 +60,10 @@ describe("a harness AgentMux no longer offers", () => {
         const said = rust.match(/const RETIRED_ANTIGRAVITY: &str = "([^"]*)";/)?.[1];
         expect(said, "RETIRED_ANTIGRAVITY in providers.rs").toBeTruthy();
         expect(retiredProviderReason("antigravity")).toBe(said);
+    });
+
+    it("reads a refusal without the code srv puts in front", () => {
+        expect(withoutErrorCode("INVALID_PROVIDER: Kimi is no longer available in AgentMux.")).toBe("Kimi is no longer available in AgentMux.");
+        expect(withoutErrorCode("Start one, or run this agent on this computer instead.")).toBe("Start one, or run this agent on this computer instead.");
     });
 });

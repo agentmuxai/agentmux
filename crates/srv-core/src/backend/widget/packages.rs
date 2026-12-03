@@ -417,17 +417,20 @@ fn yes() -> bool {
 
 pub type Approvals = BTreeMap<String, Approval>;
 
+/// The approvals that read, each on its own: one this build cannot read (a kind a newer AgentMux wrote) is left out of the answer,
+/// not the whole file, and [`write_approvals`] keeps it on disk as it was.
 pub fn read_approvals(path: &Path) -> Approvals {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    crate::backend::json_keep::read_entries(path)
 }
 
+/// Writes `approvals`, and keeps every approval already on disk that this build cannot read, exactly as it was.
 pub fn write_approvals(path: &Path, approvals: &Approvals) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(approvals).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::backend::json_keep::write_entries(path, approvals)
+}
+
+/// [`write_approvals`] for an uninstall: the approval of `removed` is dropped from the file even when this build cannot read it.
+pub fn write_approvals_removing(path: &Path, approvals: &Approvals, removed: &str) -> Result<(), String> {
+    crate::backend::json_keep::write_entries_removing(path, approvals, &[removed])
 }
 
 // ── What the frontend sees (spec §8.1) ──────────────────────────────────────
@@ -946,10 +949,11 @@ impl WidgetPackages {
     /// route): its next signed package pins it again.
     pub fn forget_publisher(&self, publisher: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
-        if inner.pins.remove(publisher).is_none() {
+        // A key this build cannot read is not in the map but is on disk, and is forgotten too.
+        if inner.pins.remove(publisher).is_none() && !crate::backend::json_keep::has_record(&self.pins_path, publisher) {
             return Err(format!("no key is kept for {publisher:?}"));
         }
-        sig::write_pins(&self.pins_path, &inner.pins)
+        sig::write_pins_removing(&self.pins_path, &inner.pins, publisher)
     }
 
     pub fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), String> {
@@ -964,7 +968,7 @@ impl WidgetPackages {
     pub fn forget(&self, id: &str) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.approvals.remove(id);
-        write_approvals(&self.approvals_path, &inner.approvals)
+        write_approvals_removing(&self.approvals_path, &inner.approvals, id)
     }
 
     pub fn package_dir(&self, id: &str) -> Option<(PathBuf, bool)> {

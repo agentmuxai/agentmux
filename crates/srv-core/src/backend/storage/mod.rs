@@ -43,6 +43,8 @@ pub mod spend_day;
 pub mod conversation_trust_grants;
 pub mod cron;
 pub mod def_registry_mirror;
+#[cfg(test)]
+mod def_upgrade_tests;
 pub mod error;
 pub mod filestore;
 pub mod history;
@@ -92,6 +94,7 @@ pub mod work_waste;
 pub mod work_pr_match;
 pub mod work_prs;
 pub mod work_queue;
+pub mod work_schema;
 
 pub use agent_bundles::{agent_picked_bundles, format_agent_bundle_block, join_startup_blocks};
 pub use agent_native_memory_versions::{NativeMemoryVersion, NativeMemoryVersionSummary};

@@ -27,17 +27,22 @@ pub mod def_store;
 pub mod leases;
 /// Blocking, exclusive, cross-process file lock (flock / LockFileEx), also
 /// used by `backend::cli_install` to serialize installs into the shared CLI dir.
-pub(crate) use leases::{lock_exclusive, try_lock_exclusive};
+pub(crate) use leases::{lock_exclusive, try_lock_exclusive, try_lock_exclusive_range};
 pub mod migrate;
 pub mod paths;
 pub mod schema;
 pub mod shared_guard;
 pub mod store;
+pub mod unreadable;
 pub mod work_store;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub(crate) mod upgrade_shapes_tests;
+
+pub use unreadable::UnreadableRecord;
 pub use migrate::{
     backfill_source_bases_once, enumerate_objects_dbs, migrate_from_sqlite_once, MigrateStats,
     SourceBackfillStats,

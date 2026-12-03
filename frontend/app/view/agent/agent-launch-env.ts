@@ -23,8 +23,8 @@ import { effortFromFlags, modelFromFlags, modelTakesEffort, permissionModeFromFl
 /**
  * Check that Node.js and npm are available for a provider installed via
  * `npm install <npmPackage>` (the new-agent panel's Install step -> install.start ->
- * agentmux-srv's install_handlers.rs) — every provider except kimi
- * (pip-based, `npmPackage: ""`).
+ * agentmux-srv's install_handlers.rs) — every provider except the native-binary ones
+ * (grok, muse: `npmPackage: ""`).
  *
  * Asks srv (`resolve.prereqs`), the process that actually runs npm, with the
  * PATH it runs npm with (reconstructed from the user's login shell, so
@@ -38,7 +38,7 @@ import { effortFromFlags, modelFromFlags, modelTakesEffort, permissionModeFromFl
  * command; this is the launch-time check (e.g. Node removed after install).
  */
 export async function checkNodejsForProvider(provider: Pick<ProviderDefinition, "id" | "npmPackage">): Promise<string | null> {
-    if (!provider.npmPackage) return null; // not npm-installed (e.g. kimi, via pip)
+    if (!provider.npmPackage) return null; // not npm-installed (e.g. grok, muse: a downloaded binary)
     try {
         const { results } = await RpcApi.ResolvePrereqsCommand(TabRpcClient, { tools: ["node", "npm"] });
         const found = (tool: string) => results?.find((r) => r.tool === tool)?.found ?? false;

@@ -193,7 +193,7 @@ describe("buildRuntimeArgs", () => {
         });
 
         it("leaves another provider's own --effort alone (muxreview P2 on #4161): only Claude rejects it on Haiku", () => {
-            for (const id of ["codex", "gemini", "kimi", "qwen"]) {
+            for (const id of ["codex", "gemini"]) {
                 const p = getProvider(id)!;
                 const out = buildPaneArgs(p, "host", cfg({ model: "haiku" }), "--effort high --add-dir /tmp");
                 expect(out, id).toContain("--effort");
@@ -224,26 +224,6 @@ describe("buildRuntimeArgs", () => {
                 cfg({ permissionMode: "default" }),
                 "gemini",
             );
-            expect(out).not.toContain("--yolo");
-        });
-    });
-
-    describe("qwen (Gemini-CLI fork — same --yolo permission model)", () => {
-        // qwen's real launchArgs include --yolo; PERMISSION_STRIP removes it,
-        // then a non-default mode must re-add it (the regression this guards —
-        // without "qwen" in the branch it fell through to Claude-style flags).
-        const QWEN_BASE = ["--output-format", "stream-json", "--yolo", "-p", ""];
-
-        it("strips then re-adds --yolo for a non-default mode; no Claude bypass flag / no --model leak", () => {
-            const out = buildRuntimeArgs(QWEN_BASE, cfg(), "qwen");
-            expect(out).toContain("--yolo");
-            expect(out).not.toContain("--dangerously-skip-permissions");
-            expect(out).not.toContain("--model");
-            expect(out).not.toContain("sonnet");
-        });
-
-        it("no --yolo when the permission mode is default", () => {
-            const out = buildRuntimeArgs(QWEN_BASE, cfg({ permissionMode: "default" }), "qwen");
             expect(out).not.toContain("--yolo");
         });
     });
@@ -307,7 +287,7 @@ describe("buildRuntimeArgs — ACP, MSP and terminal-tier agents", () => {
     // Permission is asked inside ACP (session/request_permission) or MSP
     // (approval/request), or in a terminal-tier CLI's own UI, so the launch
     // args stay exactly the catalog's in every mode.
-    for (const id of ["copilot", "openclaw", "pi", "kilo", "cline", "opencode", "goose", "grok", "dsh", "aider", "crush", "muse"]) {
+    for (const id of ["copilot", "pi", "opencode", "grok", "dsh", "muse"]) {
         it(`${id}: no permission, model or effort flag in any mode`, () => {
             const base = getProvider(id)!.launchArgs;
             for (const permissionMode of ["default", "auto", "acceptEdits", "plan", "bypass"] as const) {

@@ -64,10 +64,21 @@ fn read_recent(path: &Path) -> RecentFile {
 }
 
 fn write_recent(config_home: &Path, file: &RecentFile) -> std::io::Result<()> {
+    use crate::backend::json_keep::{carry_unknown_keys, carry_unknown_keys_in_list, read_old, set_aside_if_unreadable};
     let path = recent_path(config_home);
     std::fs::create_dir_all(config_home)?;
+    // A file this build cannot read is copied aside before it is replaced; a key a newer AgentMux wrote, in the file or on an
+    // entry, is carried over from it.
+    set_aside_if_unreadable::<RecentFile>(&path);
+    let mut out = serde_json::to_value(file).unwrap_or_default();
+    if let Some(old) = read_old(&path) {
+        carry_unknown_keys(&old, &mut out, &["recent"]);
+        if let (Some(before), Some(now)) = (old.get("recent"), out.get_mut("recent")) {
+            carry_unknown_keys_in_list(before, now, "name", &["name", "first_used_ms", "last_used_ms"]);
+        }
+    }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(file).unwrap_or_default())?;
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&out).unwrap_or_default())?;
     std::fs::rename(&tmp, &path)
 }
 

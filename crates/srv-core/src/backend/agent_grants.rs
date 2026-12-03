@@ -31,10 +31,21 @@ pub enum Topic {
     Memory,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The file as it is: each grant is kept as the JSON it was, so one this build does not know (a topic a newer AgentMux added) is
+/// written back with the rest, and so is any other key of the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct Grants {
     #[serde(default)]
-    always: Vec<Grant>,
+    always: Vec<serde_json::Value>,
+    #[serde(flatten)]
+    other: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Grants {
+    /// The grants this build understands.
+    fn known(&self) -> impl Iterator<Item = Grant> + '_ {
+        self.always.iter().filter_map(|v| serde_json::from_value::<Grant>(v.clone()).ok())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,8 +61,18 @@ fn path_in(config_home: &Path) -> PathBuf {
     config_home.join(FILE_NAME)
 }
 
-fn read(path: &Path) -> Grants {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+/// The file's grants: none when it is not there, and `None` when it is there and cannot be read, which is left as it is (a
+/// save over it would throw away every grant it holds).
+fn read(path: &Path) -> Option<Grants> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).ok(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Grants::default()),
+        Err(_) => None,
+    }
+}
+
+fn unreadable() -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, "agent-grants.json cannot be read, so it is left as it is")
 }
 
 fn write(config_home: &Path, grants: &Grants) -> std::io::Result<()> {
@@ -65,27 +86,28 @@ fn write(config_home: &Path, grants: &Grants) -> std::io::Result<()> {
 /// Whether the person said "always" to `topic` for `agent`.
 pub fn allowed_in(config_home: &Path, topic: Topic, agent: &str) -> bool {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    read(&path_in(config_home)).always.iter().any(|g| g.topic == topic && g.agent.eq_ignore_ascii_case(agent))
+    read(&path_in(config_home)).is_some_and(|g| g.known().any(|g| g.topic == topic && g.agent.eq_ignore_ascii_case(agent)))
 }
 
 /// Remember "always" to `topic` for `agent`.
 pub fn allow_in(config_home: &Path, topic: Topic, agent: &str) -> std::io::Result<()> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut grants = read(&path_in(config_home));
+    let mut grants = read(&path_in(config_home)).ok_or_else(unreadable)?;
     let grant = Grant { topic, agent: agent.to_ascii_lowercase() };
-    if grants.always.contains(&grant) {
+    if grants.known().any(|g| g == grant) {
         return Ok(());
     }
-    grants.always.push(grant);
+    grants.always.push(serde_json::to_value(&grant).unwrap_or_default());
     write(config_home, &grants)
 }
 
 /// Forget it: the agent gets the card again. `false` if there was no such grant.
 pub fn revoke_in(config_home: &Path, topic: Topic, agent: &str) -> std::io::Result<bool> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut grants = read(&path_in(config_home));
+    let mut grants = read(&path_in(config_home)).ok_or_else(unreadable)?;
     let before = grants.always.len();
-    grants.always.retain(|g| !(g.topic == topic && g.agent.eq_ignore_ascii_case(agent)));
+    // Only a grant this build reads and that matches goes; one it does not know stays.
+    grants.always.retain(|v| !serde_json::from_value::<Grant>(v.clone()).is_ok_and(|g| g.topic == topic && g.agent.eq_ignore_ascii_case(agent)));
     if grants.always.len() == before {
         return Ok(false);
     }
@@ -96,7 +118,7 @@ pub fn revoke_in(config_home: &Path, topic: Topic, agent: &str) -> std::io::Resu
 /// Every agent let do `topic`.
 pub fn all_in(config_home: &Path, topic: Topic) -> Vec<String> {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    read(&path_in(config_home)).always.into_iter().filter(|g| g.topic == topic).map(|g| g.agent).collect()
+    read(&path_in(config_home)).map(|g| g.known().filter(|g| g.topic == topic).map(|g| g.agent).collect()).unwrap_or_default()
 }
 
 /// This instance's config dir; in tests one temporary dir for the whole run, so no test writes the real one.
@@ -146,6 +168,37 @@ mod tests {
         assert!(!allowed_in(home, Topic::Spawn, "agentx"), "another agent asks");
         assert_eq!(std::fs::read_to_string(home.join(FILE_NAME)).unwrap().matches("korp").count(), 1, "stored once");
         assert_eq!(all_in(home, Topic::Spawn), vec!["korp".to_string()]);
+    }
+
+    #[test]
+    fn a_grant_for_a_topic_this_build_does_not_know_and_any_other_key_survive_a_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::write(
+            home.join(FILE_NAME),
+            r#"{ "always": [ { "topic": "browser", "agent": "korp", "scope": "all" }, { "topic": "spawn", "agent": "agentx" } ], "added_later": { "x": 1 } }"#,
+        )
+        .unwrap();
+        assert!(allowed_in(home, Topic::Spawn, "agentx"));
+        allow_in(home, Topic::Google, "korp").unwrap();
+        assert!(revoke_in(home, Topic::Spawn, "agentx").unwrap());
+        let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(home.join(FILE_NAME)).unwrap()).unwrap();
+        assert_eq!(after["added_later"], serde_json::json!({ "x": 1 }), "a key this build does not know is kept");
+        let kept = after["always"].as_array().unwrap();
+        assert!(kept.contains(&serde_json::json!({ "topic": "browser", "agent": "korp", "scope": "all" })), "a grant of an unknown topic is kept as it was: {kept:?}");
+        assert!(kept.contains(&serde_json::json!({ "topic": "google", "agent": "korp" })));
+        assert_eq!(kept.len(), 2, "the revoked one is gone: {kept:?}");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced_by_a_save_and_grants_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        std::fs::write(home.join(FILE_NAME), "{ \"always\": [ { \"topic\": \"spawn\", ").unwrap();
+        assert!(!allowed_in(home, Topic::Spawn, "korp"), "an unreadable file grants nothing");
+        assert!(allow_in(home, Topic::Spawn, "korp").is_err());
+        assert!(revoke_in(home, Topic::Spawn, "korp").is_err());
+        assert_eq!(std::fs::read_to_string(home.join(FILE_NAME)).unwrap(), "{ \"always\": [ { \"topic\": \"spawn\", ", "left as it was");
     }
 
     #[test]

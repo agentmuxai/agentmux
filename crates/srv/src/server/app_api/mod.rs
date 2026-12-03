@@ -176,6 +176,7 @@ pub(crate) mod folder_overlap;
 pub(crate) mod folder_overlap_ask;
 pub(crate) mod pin_ask;
 pub(crate) mod agent_quit;
+pub(crate) mod remote_pane_view;
 pub(crate) mod remote_panes;
 pub(crate) mod tower_pane;
 mod gpu_panel;

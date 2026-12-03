@@ -9,9 +9,8 @@
 1508 crates/cef/src/lib.rs
 1606 crates/cef/src/state/mod.rs
 2033 crates/cef/src/ui_tasks/window.rs
-1848 crates/common/src/jekt_sign.rs
 1867 crates/launcher/src/saga/mod.rs
-3229 crates/srv-core/src/backend/agent_config.rs
+3209 crates/srv-core/src/backend/agent_config.rs
 1531 crates/srv-core/src/backend/blockcontroller/app_server.rs
 2644 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs
 1598 crates/srv-core/src/backend/blockcontroller/persistent/mod.rs
@@ -19,7 +18,7 @@
 1774 crates/srv-core/src/backend/fs_ops/host_jobs.rs
 2291 crates/srv-core/src/backend/history/index.rs
 1820 crates/srv-core/src/backend/history/mod.rs
-3199 crates/srv-core/src/backend/lan/discovery.rs
+3198 crates/srv-core/src/backend/lan/discovery.rs
 2507 crates/srv-core/src/identity/resolver/inject.rs
 2150 crates/srv-core/src/muxbus/cloud_subscriber.rs
 2085 crates/srv-core/src/persist_subscriber.rs

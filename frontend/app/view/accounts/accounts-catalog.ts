@@ -71,9 +71,6 @@ export const SERVICE_CATALOG: ServiceTile[] = [
     },
     // xAI: Grok Build signs in inside the agent, so the tile is text only (no way to connect from here).
     { id: "xai", displayName: "xAI", authModes: [], keyKind: "api_key", blurb: "Grok Build" },
-    // Moonshot: text only. Kimi Code signs in inside the agent; a key form waits until a Kimi key is seen
-    // reaching the CLI (spec §9, decision 2). Its id is `kimi`, the id srv's key class and the Kimi agent use.
-    { id: "kimi", displayName: "Moonshot", authModes: [], keyKind: "api_key", blurb: "Kimi Code" },
     { id: "slack", displayName: "Slack", authModes: ["oauth"], keyKind: "api_key", blurb: "Messaging" },
     { id: "custom", displayName: "Custom", authModes: ["key"], keyKind: "api_key", blurb: "Any bearer token" },
 ];

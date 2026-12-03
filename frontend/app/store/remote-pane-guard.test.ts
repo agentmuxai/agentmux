@@ -21,7 +21,7 @@ afterEach(() => markRemotePane(REMOTE, false));
 describe("remote pane guard (SPEC_REMOTE_PANES §7.1)", () => {
     it("lists exactly the calls a remote pane may make", () => {
         expect([...REMOTE_PANE_CALLS].sort()).toEqual(
-            ["getmeta", "remotepane.close", "remotepane.older", "remotepane.open", "remotepane.range", "setmeta"].sort(),
+            ["getmeta", "remotepane.close", "remotepane.older", "remotepane.open", "remotepane.range", "remotepane.send", "setmeta"].sort(),
         );
     });
 

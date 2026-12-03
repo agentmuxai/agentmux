@@ -22,29 +22,7 @@ use serde::Serialize;
 use super::store::Store;
 use super::StoreError;
 
-/// The tables, created with the board's (`work_board::SCHEMA`), with no schema version bump.
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_rounds (
-        work_id TEXT NOT NULL,
-        kind    TEXT NOT NULL,
-        key     TEXT NOT NULL,
-        at      INTEGER NOT NULL,
-        PRIMARY KEY (work_id, kind, key)
-    );
-    CREATE TABLE IF NOT EXISTS db_work_weight (
-        work_id TEXT NOT NULL,
-        tool    TEXT NOT NULL,
-        calls   INTEGER NOT NULL DEFAULT 0,
-        total   INTEGER NOT NULL DEFAULT 0,
-        largest INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (work_id, tool)
-    );
-    CREATE TABLE IF NOT EXISTS db_work_waste (
-        work_id TEXT NOT NULL,
-        name    TEXT NOT NULL,
-        n       INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (work_id, name)
-    );";
+/// The tables are created and migrated by [`super::work_schema`] (versioned, ordered steps).
 
 /// The kinds of round.
 pub mod round {

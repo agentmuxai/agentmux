@@ -19,6 +19,10 @@
 //! - the machine's processes could be read at all. A scan that fails keeps everything: a guard that
 //!   cannot see must not approve.
 //!
+//! Before a version folder goes, its `data/attachments` (the images and files old conversations
+//! show) are copied into the running version's attachments store, so no old image vanishes; a
+//! copy that cannot finish keeps the folder.
+//!
 //! A removal renames the folder first, which Windows refuses while any file in it is open, and only
 //! then deletes it, so a crash leaves a `*.removing-<pid>` folder the next pass finishes. Portable
 //! folders (`agentmux-<v>-x64-portable`) are the user's: they are listed, and removed only when
@@ -55,7 +59,10 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Self { clean: false, keep_previous: 1, idle: Duration::from_secs(24 * 3600), portables: false }
+        // Packaged installs remove by default: the operator asked for the 24 GB of old version
+        // folders to go. Every guard below still decides what is safe, and `oldversions:clean:
+        // false` turns removal off.
+        Self { clean: true, keep_previous: 1, idle: Duration::from_secs(24 * 3600), portables: false }
     }
 }
 
@@ -65,10 +72,11 @@ impl Policy {
         Self::from_extra_for(extra, false)
     }
 
-    /// [`from_extra`](Self::from_extra), where a hosted workspace removes by default: its volume is the person's and
-    /// every pin move adds a folder to it. An explicit `oldversions:clean` still wins.
-    pub fn from_extra_for(extra: &HashMap<String, serde_json::Value>, hosted: bool) -> Self {
-        let d = Self { clean: hosted, ..Self::default() };
+    /// [`from_extra`](Self::from_extra). Removal is on by default for every packaged install;
+    /// `hosted` is kept for callers and no longer changes that default. An explicit
+    /// `oldversions:clean` still wins.
+    pub fn from_extra_for(extra: &HashMap<String, serde_json::Value>, _hosted: bool) -> Self {
+        let d = Self::default();
         let num = |key: &str| extra.get(key).and_then(|v| v.as_f64()).filter(|n| n.is_finite() && *n >= 0.0);
         Self {
             clean: extra.get(KEY_CLEAN).and_then(|v| v.as_bool()).unwrap_or(d.clean),
@@ -442,8 +450,9 @@ pub struct Report {
 
 /// Removes what [`plan`] found, asking again for each folder at the last moment: a process may
 /// have started in it since.
-pub fn remove(plan: &Plan, policy: &Policy, now: SystemTime, in_use: &dyn Fn() -> InUse) -> Report {
+pub fn remove(plan: &Plan, layout: &Layout, policy: &Policy, now: SystemTime, in_use: &dyn Fn() -> InUse) -> Report {
     let mut report = Report::default();
+    let current_data = layout.versions_root.join(&layout.running).join("data");
     for c in &plan.removable {
         // A portable's leftover counts as a portable: the user's, so only when turned on.
         if c.kind == Kind::Portable && !policy.portables {
@@ -457,6 +466,14 @@ pub fn remove(plan: &Plan, policy: &Policy, now: SystemTime, in_use: &dyn Fn() -
         if let Some(why) = in_use_reason(&c.dir, policy, now, &in_use()) {
             report.skipped.push((c.dir.clone(), format!("{why:?}: in use now")));
             continue;
+        }
+        // Images and files an old conversation shows live in that version's attachments store;
+        // carry them into the running version before the folder goes, so no old image vanishes.
+        if c.kind == Kind::VersionData {
+            if let Err(e) = carry_attachments(&c.dir, &current_data) {
+                report.skipped.push((c.dir.clone(), format!("could not carry its attachments forward: {e}")));
+                continue;
+            }
         }
         let target = if c.dir.file_name().is_some_and(|n| n.to_string_lossy().contains(".removing-")) {
             c.dir.clone()
@@ -478,6 +495,85 @@ pub fn remove(plan: &Plan, policy: &Policy, now: SystemTime, in_use: &dyn Fn() -
     report
 }
 
+/// Copy an old version's `data/attachments` into the running version's, keeping what is already
+/// there. A file, directory or link that cannot be read stops the copy: the caller then keeps the
+/// old folder rather than lose something an old conversation shows. Returns the bytes copied.
+fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, String> {
+    fn copy(src: &Path, dst: &Path) -> Result<u64, String> {
+        std::fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
+        let mut bytes = 0;
+        for entry in std::fs::read_dir(src).map_err(|e| format!("read {}: {e}", src.display()))? {
+            let entry = entry.map_err(|e| format!("entry of {}: {e}", src.display()))?;
+            let file_type = entry.file_type().map_err(|e| format!("type of {}: {e}", entry.path().display()))?;
+            if file_type.is_symlink() {
+                // Its target may be outside the version folder; keep the whole folder rather than
+                // drop an attachment an old conversation shows.
+                return Err(format!("{} is a symlink, so it is not carried", entry.path().display()));
+            }
+            let to = dst.join(entry.file_name());
+            if file_type.is_dir() {
+                bytes += copy(&entry.path(), &to)?;
+                continue;
+            }
+            // A file already in the running version's store is the newer one (derived metadata and
+            // session files are mutable): leave it untouched.
+            if to.exists() {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            // Copy under a temporary name and publish on success: a copy cut short never leaves a
+            // partial file that the next pass would take for the finished one.
+            let tmp = dst.join(format!(".{}.copying-{}", entry.file_name().to_string_lossy(), std::process::id()));
+            if let Err(e) = std::fs::copy(entry.path(), &tmp) {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(format!("copy to {}: {e}", to.display()));
+            }
+            match publish(&tmp, &to) {
+                Ok(true) => bytes += size,
+                // The running store wrote the same file after the check above: its newer copy
+                // keeps the name and this one is dropped (#8930).
+                Ok(false) => {}
+                Err(e) => return Err(format!("publish to {}: {e}", to.display())),
+            }
+        }
+        Ok(bytes)
+    }
+    let src = from_version.join("data").join("attachments");
+    if !src.is_dir() {
+        return Ok(0);
+    }
+    copy(&src, &current_data.join("attachments"))
+}
+
+/// Give a finished copy its real name only if nothing has that name, and drop the temporary copy.
+/// Returns whether this copy took the name, or the error that kept the old folder.
+///
+/// The running attachment store writes under the same folder while cleanup runs (a session's
+/// inline bytes, regenerated metadata), so a file can appear between the caller's `exists` check
+/// and here. A hard link fails atomically on an existing name, where the rename this replaces
+/// would have put the old version's copy over the newer one (#8930, #8937).
+///
+/// A filesystem without hard links (FAT, some network shares) is an error, not a reason to write
+/// the real name in place: a crash mid-copy would leave a partial file that the next pass takes
+/// for the finished one, and then removes the old folder holding the complete original. The
+/// caller keeps that folder instead.
+fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
+    match std::fs::hard_link(tmp, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || to.exists() => {
+            let _ = std::fs::remove_file(tmp);
+            Ok(false)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(tmp);
+            Err(e)
+        }
+    }
+}
+
 /// The outcome of one [`run`].
 #[derive(Debug, Serialize)]
 pub struct Run {
@@ -497,7 +593,7 @@ pub fn run(layout: &Layout, policy: &Policy, dry_run: bool, only: Option<&[Strin
     if let Some(only) = only {
         plan.removable.retain(|c| only.iter().any(|d| Path::new(d) == c.dir));
     }
-    let report = (!dry_run).then(|| remove(&plan, policy, now, &InUse::scan));
+    let report = (!dry_run).then(|| remove(&plan, layout, policy, now, &InUse::scan));
     Run { plan, report, scan_ok }
 }
 

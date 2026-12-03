@@ -91,10 +91,12 @@ pub(super) struct PendingInj {
 
 /// The sender's declared tier as the relay carries it. The tier is not part
 /// of the signed material, so only `sensitive` is taken: a carried tier can
-/// mark a message sensitive, never lower it below the default `coord`. The
-/// handler's trust rules apply on top as for any jekt.
+/// mark a message sensitive, never lower it below the default `coord`. A tier
+/// this build does not know (a newer AgentMux's) is read as sensitive, the
+/// most careful. The handler's trust rules apply on top as for any jekt.
 fn declared_tier(raw: Option<&str>) -> Option<crate::backend::reactive::types::JektTier> {
-    (raw == Some("sensitive")).then_some(crate::backend::reactive::types::JektTier::Sensitive)
+    use crate::backend::reactive::types::JektTier;
+    raw.and_then(JektTier::from_wire).filter(|t| *t == JektTier::Sensitive)
 }
 
 /// What is noted when a relay message arrives: it is remembered (a bare "got it" back is refused), and,

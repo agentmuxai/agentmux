@@ -318,7 +318,7 @@ pub fn export_bundle(bundle: &Bundle, skills: &[Skill]) -> BundleExport {
         "version": "0.1.0",
         "description": bundle.description,
         "components": Value::Object(components),
-        "metadata": {},
+        "metadata": { "agentmuxVersion": env!("CARGO_PKG_VERSION") }, // what a build too old for a later format tells the person
     });
     if !suggested_for.is_empty() {
         manifest["suggestedFor"] = Value::Object(suggested_for);

@@ -122,7 +122,7 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
                             host={remote().hostname}
                             agent={() => remote().target.agent}
                             state={() => remote().connection().state as RemoteConnectionState}
-                            driving={() => false}
+                            driving={remote().drive.driving}
                             message={() => remote().connection().message}
                         />
                     )}
@@ -375,12 +375,12 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
             <AgentViewPopoverHost controls={shown.viewControls} rootEl={() => late.root} />
 
             <AgentComposerRegion
-                commands={commands}
-                offline={failure.offline}
+                commands={commands} offline={failure.offline}
                 model={model}
                 agentName={found.agentName}
                 onTyping={() => late.scrollToBottom?.("typing")}
                 isComposerEmptyRef={(fn) => (late.composerIsEmpty = fn)}
+                remote={v.feed.remote}
             />
         </>
     );

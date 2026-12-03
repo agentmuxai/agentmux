@@ -21,20 +21,7 @@ use super::store::Store;
 use super::work_board::BoardTask;
 use super::StoreError;
 
-/// The table, created with the board's (`work_board::SCHEMA`).
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_prs (
-        work_id     TEXT PRIMARY KEY,
-        merged_at   INTEGER,
-        released_in TEXT NOT NULL DEFAULT '',
-        released_at INTEGER,
-        updated_at  INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS db_work_docs (
-        work_id    TEXT PRIMARY KEY,
-        path       TEXT NOT NULL,
-        updated_at INTEGER NOT NULL DEFAULT 0
-    );";
+/// The tables are created and migrated by [`super::work_schema`] (versioned, ordered steps).
 
 /// Task ids per lookup query, well under SQLite's bound-parameter limit.
 const IDS_PER_QUERY: usize = 500;

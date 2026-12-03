@@ -116,9 +116,9 @@
 105 crates/launcher/src/splash_mac.rs::Splash::run_until_dismissed
 189 crates/launcher/src/splash_mac.rs::build_window_with
 109 crates/launcher/src/splash_mac.rs::flatten_rows
-238 crates/launcher/src/srv_spawner.rs::spawn_srv_once
-858 crates/launcher/src/supervisor/unix.rs::run_unix
-1278 crates/launcher/src/supervisor/windows.rs::run_windows
+229 crates/launcher/src/srv_spawner.rs::spawn_srv_once
+852 crates/launcher/src/supervisor/unix.rs::run_unix
+1273 crates/launcher/src/supervisor/windows.rs::run_windows
 161 crates/launcher/src/tray/windows.rs::run
 102 crates/launcher/src/wrr/mod.rs::apply_hwnd_destroyed
 175 crates/launcher/src/wrr/mod.rs::apply_hwnd_opened
@@ -140,13 +140,12 @@
 300 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::migrate_promote_template_sessions_v1
 186 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::move_zone
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
-128 crates/srv-core/src/backend/blockcontroller/acp.rs::AcpController::send_input
 105 crates/srv-core/src/backend/blockcontroller/app_server_controller.rs::AppServerController::spawn_event_loop
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
 115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
-158 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
+156 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
 188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
@@ -207,7 +206,7 @@
 154 crates/srv-core/src/broker/state.rs::update
 106 crates/srv-core/src/identity/auth_dirs.rs::compute_and_ensure_account_dir
 134 crates/srv-core/src/identity/oauth_client.rs::start_code_flow
-125 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
+122 crates/srv-core/src/identity/resolver/oauth_probe.rs::probe_oauth_status
 148 crates/srv-core/src/migrations/m0022_identity_store_links_backfill.rs::M0022IdentityStoreLinksBackfill::up
 105 crates/srv-core/src/migrations/m0025_agents_launch_state_backfill.rs::backfill_launch_state
 146 crates/srv-core/src/migrations/m0031_carry_skills_and_mcp_servers_to_identity_store.rs::carry_mcp_servers
@@ -281,7 +280,7 @@
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
 119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
-122 frontend/app/element/ProviderLogo.tsx::ProviderLogo
+110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
 111 frontend/app/element/anchored-popover.tsx::AnchoredPopover
 126 frontend/app/element/flyoutmenu.tsx::FlyoutMenu
 160 frontend/app/element/install/install-session.ts::createInstallSession

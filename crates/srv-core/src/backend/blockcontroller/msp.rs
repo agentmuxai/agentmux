@@ -19,7 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use super::health::TurnActivityTracker;
-use super::msp_session::{MspSession, PromptOutcome};
+use super::msp_session::{CompactAnswer, Effects, MspSession, PromptOutcome};
 use super::{
     agent_runtime_status, core, BlockControllerRuntimeStatus, BlockInputUnion, Controller, BLOCK_CONTROLLER_MSP,
     STATUS_DONE, STATUS_INIT, STATUS_RUNNING,
@@ -47,6 +47,8 @@ struct MspInner {
     generation: u64,
     session: MspSession,
     stderr_tail: VecDeque<String>,
+    /// Sessions `Agents fresh` ended: a launch built from a pane meta read before the id was cleared must not resume one.
+    retired_sessions: Vec<String>,
 }
 
 /// Drives one `muse serve` process for an agent pane.
@@ -62,6 +64,54 @@ pub struct MspController {
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (see the ACP controller).
     auth_key: String,
+}
+
+impl MspInner {
+    /// A new process's handshake. A fresh start that took the lock after this launch read its resume id has retired it, so
+    /// it is not resumed: the launch cannot undo a fresh start that won the race.
+    fn begin_session(&mut self, cwd: String, mcp_servers: serde_json::Map<String, serde_json::Value>, resume: Option<String>) -> String {
+        let resume = resume.filter(|id| !self.retired_sessions.contains(id));
+        self.session.begin(cwd, mcp_servers, resume)
+    }
+}
+
+/// The session a launch resumes: the pane's saved one, unless `Agents fresh` ended it (a message that raced the fresh start
+/// can launch from a pane meta read before the id was cleared).
+fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) -> Option<String> {
+    let saved = super::super::obj::meta_get_string(block_meta, core::META_SESSION_ID, "");
+    Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
+}
+
+/// What a line from the host changed outside the transcript: the session to persist, and the context: its size (the reading
+/// and the window-relative hint come from it), the answer to the `session/compact` srv sent, and a turn that ended cleanly,
+/// which holds the turn-end hint (a Muse agent has its own compaction).
+fn apply_effects(block_id: &str, fx: &Effects, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) {
+    use crate::backend::context_reading as cr;
+    if let Some(ref sid) = fx.session {
+        tracing::info!(block_id = %block_id, session_id = %sid, "[msp] session open");
+        core::persist_session_id(block_id, sid, mstore, event_bus);
+    }
+    if let Some((used, window)) = fx.usage {
+        cr::observe_acp(block_id, used, window);
+    }
+    let note = |text: String| crate::backend::reactive::held_notes::hold(block_id, cr::COMPACTION_NOTE_KEY, &text);
+    match &fx.compaction {
+        Some((id, CompactAnswer::Accepted)) => {
+            cr::acp_compaction_turn_ended(block_id, *id, true);
+        }
+        Some((_, CompactAnswer::Noop(why))) => {
+            cr::cancel_acp_compaction(block_id);
+            note(format!("[AgentMux] There was nothing to compact ({why}). Your context is unchanged."));
+        }
+        Some((_, CompactAnswer::Refused(why))) => {
+            cr::cancel_acp_compaction(block_id);
+            note(format!("[AgentMux] The compaction did not run: the harness refused it ({why}). Your context is unchanged; Agents fresh starts a new session."));
+        }
+        None => {}
+    }
+    if fx.turn_clean {
+        cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
+    }
 }
 
 /// What the reader, waiter and senders share: enough to publish the turn's
@@ -131,6 +181,7 @@ impl MspController {
                 generation: 0,
                 session: MspSession::new(),
                 stderr_tail: VecDeque::new(),
+                retired_sessions: Vec::new(),
             })),
             broker,
             event_bus,
@@ -193,6 +244,62 @@ impl MspController {
         Controller::start(self, block_meta, None, false)
     }
 
+    /// The session id saved in the pane's meta: what the next launch would resume.
+    fn saved_session_id(&self) -> Option<String> {
+        let block = self.mstore.as_ref()?.get::<super::super::obj::Block>(&self.block_id).ok()??;
+        Some(super::super::obj::meta_get_string(&block.meta, core::META_SESSION_ID, "")).filter(|s| !s.is_empty())
+    }
+
+    /// Ends the agent's session so the next message opens a new one (`Agents fresh`): the process is stopped and the pane's
+    /// saved session id forgotten, so the launch that follows sends `session/start` and not `session/resume`. Only between
+    /// turns; the check, the end of the session and the closing of stdin are one lock hold, so a message either started its
+    /// turn first (refused; the caller waits and tries again) or finds the agent not running and starts it. Returns the old
+    /// session id.
+    pub fn start_fresh_session(&self) -> Result<Option<String>, &'static str> {
+        let (old, kill_tx) = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.session.turn_active() || self.health_monitor.is_active_turn() {
+                return Err("a turn is running");
+            }
+            let old = inner.session.forget_session().or_else(|| self.saved_session_id());
+            inner.retired_sessions.extend(old.clone());
+            inner.stdin_tx = None;
+            Self::set_status(&mut inner, STATUS_DONE);
+            (old, inner.kill_tx.take())
+        };
+        core::persist_session_id(&self.block_id, "", &self.mstore, &self.event_bus);
+        if let Some(tx) = kill_tx {
+            let _ = tx.send(true);
+        }
+        self.health_monitor.set_active_turn(false);
+        self.publish_status();
+        Ok(old)
+    }
+
+    /// `/compact`: the host's own `session/compact`, sent between turns (a focus is not part of it). Refused while a turn
+    /// runs or before the session is open, so the caller waits for the turn's end and tries again.
+    fn send_compact(&self) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(tx) = inner.stdin_tx.clone() else {
+            return Err("Muse Code is not running".to_string());
+        };
+        let (id, line) = match inner.session.compact() {
+            Ok(sent) => sent,
+            Err(why) => {
+                // A session the host unloaded while idle is loaded again, so the retry finds it open.
+                if let Some(reopen) = inner.session.reopen() {
+                    let _ = tx.try_send(reopen);
+                }
+                return Err(why.to_string());
+            }
+        };
+        crate::backend::context_reading::acp_compaction_carried_by(&self.block_id, id);
+        tx.try_send(line).map_err(|e| {
+            inner.session.compact_unsent(id);
+            format!("Muse Code stdin send failed: {e}")
+        })
+    }
+
     /// A user message from `agentinput` / `agent.send`, acknowledged as the
     /// other controllers acknowledge theirs.
     pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<(), String> {
@@ -237,7 +344,7 @@ impl MspController {
             inner.stdin_tx = Some(msg_tx.clone());
             inner.stderr_tail.clear();
             Self::set_status(&mut inner, STATUS_RUNNING);
-            let init = inner.session.begin(super::acp::session_cwd(&working_dir), mcp_servers, resume);
+            let init = inner.begin_session(super::acp::session_cwd(&working_dir), mcp_servers, resume);
             (inner.generation, init)
         };
         self.health_monitor.set_active_turn(false);
@@ -306,10 +413,7 @@ impl MspController {
                     }
                     fx
                 };
-                if let Some(ref sid) = fx.session {
-                    tracing::info!(block_id = %outlet.block_id, session_id = %sid, "[msp] session open");
-                    core::persist_session_id(&outlet.block_id, sid, &mstore, &event_bus);
-                }
+                apply_effects(&outlet.block_id, &fx, &mstore, &event_bus);
                 if !fx.hide {
                     outlet.write(&line);
                 }
@@ -346,6 +450,7 @@ impl MspController {
                 inner.proc_exit_code = exit_code;
             }
             Self::set_status(&mut inner, STATUS_DONE);
+            crate::backend::context_reading::cancel_acp_compaction(&outlet.block_id);
             let had_work = inner.session.process_ended();
             let tail: Vec<String> = inner.stderr_tail.iter().cloned().collect();
             outlet.set_turn(&inner, false);
@@ -384,7 +489,7 @@ impl Controller for MspController {
         }
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
-        let resume = Some(meta_get_string(&block_meta, core::META_SESSION_ID, "")).filter(|s| !s.is_empty());
+        let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
         let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.auth_key);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),
@@ -426,6 +531,9 @@ impl Controller for MspController {
             let message = String::from_utf8_lossy(&data).to_string();
             if message.trim().is_empty() {
                 return Ok(());
+            }
+            if super::acp::is_compact_command(&message) {
+                return self.send_compact();
             }
             let mut inner = self.inner.lock().unwrap();
             let Some(tx) = inner.stdin_tx.clone() else {

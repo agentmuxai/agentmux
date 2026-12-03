@@ -278,6 +278,8 @@ impl RuntimeAdapter for ContainerAdapter {
         ctrl.remember_adapter(Arc::new(self.clone()));
         if let Some(launch) = &self.launch {
             ctrl.set_container_startup(launch.startup.clone());
+            // A container worker's brief can beat the pane's Session Context block: the block goes first.
+            ctrl.expect_session_context();
         }
     }
 

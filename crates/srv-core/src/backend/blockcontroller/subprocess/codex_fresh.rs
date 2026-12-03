@@ -1,10 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `Agents fresh` for a Codex pane (`docs/specs/SPEC_AGENT_SELF_COMPACTION_2026_10_23.md` §3.3).
+//! `Agents fresh` for a Codex or Gemini pane (`docs/specs/SPEC_AGENT_SELF_COMPACTION_2026_10_23.md` §3.3).
 //!
-//! A Codex pane runs one `codex exec` per turn and resumes its thread by id,
-//! so ending the thread is forgetting the id: the next turn starts a new one.
+//! A Codex pane runs one `codex exec` per turn and resumes its thread by id, and a Gemini pane one `gemini -p` per turn
+//! that resumes with `-r <id>` only when there is an id: so ending the thread is forgetting the id, and the next turn
+//! starts a new one.
 //! Three places hold the id, and all three must let go in one step:
 //!
 //! - the controller's `session_id` (cleared here, under `inner`);

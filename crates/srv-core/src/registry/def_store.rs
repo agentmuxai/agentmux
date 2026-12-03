@@ -24,7 +24,8 @@ use thiserror::Error;
 
 use super::atomic::{rename_atomic, write_atomic};
 use super::def_slug_index::{SlugEntry, SlugIndex};
-use super::def_schema::{validate, AgentSeat, DefValidationError, Handover, DefinitionRecord, DEF_MAX_SUPPORTED_SCHEMA};
+use super::def_schema::{validate, AgentSeat, DefValidationError, Handover, DefinitionRecord, DEF_MAX_SUPPORTED_SCHEMA, DEF_MIN_SUPPORTED_SCHEMA};
+use super::unreadable::{self, UnreadableRecord};
 
 #[derive(Debug, Error)]
 pub enum DefStoreError {
@@ -245,6 +246,29 @@ impl DefinitionStore {
         Ok(out)
     }
 
+    /// The active definition files [`Self::list_active`] leaves out, each with why (a newer AgentMux wrote it, it is damaged, it
+    /// is incomplete). Reads only: the files stay as they are, so a build that can read them reads them back unchanged.
+    pub fn list_unreadable(&self) -> Result<Vec<UnreadableRecord>, DefStoreError> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            let Some(stem) = record_stem(&path) else { continue };
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if let Err(e) = parse_and_validate(&bytes, stem) {
+                out.push(unreadable::explain(&bytes, stem, &DEF_SHAPE, &e.to_string()));
+            }
+        }
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    /// Why the active definition `id` cannot be used by this build, or `None` when it is absent or reads fine.
+    pub fn unreadable_reason(&self, id: &str) -> Option<String> {
+        let bytes = std::fs::read(self.active_path(id)).ok()?;
+        let e = parse_and_validate(&bytes, id).err()?;
+        Some(unreadable::explain(&bytes, id, &DEF_SHAPE, &e.to_string()).reason)
+    }
+
     /// Every valid active record's slug and former slugs, by id: what
     /// [`Self::list_active`] would give, without reading a file that hasn't
     /// changed since the last call (`def_slug_index`). For lookups that run
@@ -430,6 +454,23 @@ pub fn record_bytes(value: &Value) -> Result<Vec<u8>, serde_json::Error> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     Ok(bytes)
+}
+
+/// Where a definition record keeps what an unreadable one is explained from.
+const DEF_SHAPE: unreadable::Shape = unreadable::Shape {
+    name_key: "name",
+    provider_key: Some("provider"),
+    version_keys: &[],
+    min: DEF_MIN_SUPPORTED_SCHEMA,
+    max: DEF_MAX_SUPPORTED_SCHEMA,
+};
+
+/// The id a record file stands for: its name without `.json`; `None` for a directory, a write temp file or anything else.
+fn record_stem(path: &Path) -> Option<&str> {
+    if !path.is_file() || super::atomic::is_temp_file(path) || path.extension().and_then(|s| s.to_str()) != Some("json") {
+        return None;
+    }
+    path.file_stem().and_then(|s| s.to_str())
 }
 
 fn read_and_validate(path: &Path, stem: &str) -> Result<DefinitionRecord, DefStoreError> {

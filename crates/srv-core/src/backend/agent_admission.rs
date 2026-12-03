@@ -971,9 +971,10 @@ pub async fn request_release(holder: &HolderEndpoint, uid: &str, agent: &str) ->
     match resp.status() {
         s if s.is_success() => Ok(()),
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED => Err(format!(
-            "The AgentMux instance running {agent} (channel {}) is too old to hand it over. \
-             Close {agent} there, then try again.",
-            holder.channel
+            "The AgentMux instance running {agent} (channel {}) is too old to hand it over: update it to AgentMux {} or newer, \
+             or close {agent} there, then try again.",
+            holder.channel,
+            crate::backend::remote_panes::host::own_version()
         )),
         s => {
             let body = resp.text().await.unwrap_or_default();

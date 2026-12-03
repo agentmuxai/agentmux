@@ -100,6 +100,10 @@ pub struct RemotePaneOpenResult {
     #[ts(type = "Record<string, unknown> | null")]
     pub pending: serde_json::Value,
     pub connection: RemotePaneConnection,
+    /// Whether the host lets this computer send (drive): `allowed` or `off`, empty until the host has answered. The
+    /// host decides each send again, so this only says what to offer.
+    #[serde(default)]
+    pub send: String,
 }
 
 /// `remotepane.range`: up to `limit` held lines from line `offset` on.
@@ -148,7 +152,7 @@ pub struct RemotePaneCloseReq {
 
 /// One change of a remote pane (`remotepane:<computer>:<agent>`). `kind` says which fields are set:
 /// `snapshot` (`from_line`, `next_line`: the held lines were replaced), `append` (`line`, `count`), `older`
-/// (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`.
+/// (`from_line`: older lines were read back), `reset` (`reason`), `status` and `pending` (`data`), `connection`, `send` (`send`: what the host's hello said of this computer sending).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RemotePaneChange {
@@ -174,4 +178,7 @@ pub struct RemotePaneChange {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub connection: Option<RemotePaneConnection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub send: Option<String>,
 }

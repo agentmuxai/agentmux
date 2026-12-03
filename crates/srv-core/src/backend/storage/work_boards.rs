@@ -33,67 +33,13 @@ pub const DELETE_COUNTDOWN_MS: i64 = 15_000;
 /// What `board: "all"` names, so no board may take it as a slug.
 pub const ALL: &str = "all";
 
-/// The tables, created with the board's (`work_board::SCHEMA`) by [`apply_schema`].
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_boards (
-        id                TEXT PRIMARY KEY,
-        slug              TEXT NOT NULL UNIQUE,
-        name              TEXT NOT NULL,
-        tier              TEXT NOT NULL DEFAULT 'local',
-        readable          INTEGER NOT NULL DEFAULT 1,
-        agents            TEXT NOT NULL DEFAULT '',
-        is_default        INTEGER NOT NULL DEFAULT 0,
-        archived          INTEGER NOT NULL DEFAULT 0,
-        next_num          INTEGER NOT NULL DEFAULT 1,
-        aliases           TEXT NOT NULL DEFAULT '',
-        pending_delete_at INTEGER,
-        created_by        TEXT NOT NULL DEFAULT '',
-        created_at        INTEGER NOT NULL DEFAULT 0,
-        updated_at        INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS db_board_events (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        board_id    TEXT NOT NULL,
-        at          INTEGER NOT NULL,
-        actor       TEXT NOT NULL DEFAULT '',
-        actor_kind  TEXT NOT NULL DEFAULT '',
-        kind        TEXT NOT NULL,
-        body        TEXT NOT NULL DEFAULT '',
-        detail      TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_ids_board_events_board ON db_board_events(board_id, at);";
-
 /// How many lines of a board's own history are kept; the oldest go as new ones come.
 pub const BOARD_EVENTS_KEPT: i64 = 50;
 
-/// Columns added to a boards table that older builds created: the stages (JSON text, empty for the
-/// default set) and the counter that goes up with each change of them.
-const BOARD_COLUMNS: [&str; 2] = [
-    "ALTER TABLE db_boards ADD COLUMN stages TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE db_boards ADD COLUMN stages_rev INTEGER NOT NULL DEFAULT 0",
-];
-
-/// Columns added to a cards table that older builds created.
-const CARD_COLUMNS: [&str; 2] = [
-    "ALTER TABLE db_work_cards ADD COLUMN board_id TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE db_work_cards ADD COLUMN board_num INTEGER NOT NULL DEFAULT 0",
-];
-
-/// Create the Kanban's tables, add the board columns, and (once) turn today's board into "Main".
-/// Run on every open of the identity store, with no schema version bump (see `work_claims::SCHEMA`).
-pub(crate) fn apply_schema(conn: &Connection) -> Result<(), StoreError> {
-    conn.execute_batch(super::work_board::SCHEMA)?;
-    conn.execute_batch(super::work_spend::SCHEMA)?;
-    conn.execute_batch(super::work_waste::SCHEMA)?;
-    super::migrations::apply_additive_columns(conn, super::work_spend::CALL_COLUMNS)?;
-    conn.execute_batch(SCHEMA)?;
-    super::migrations::apply_additive_columns(conn, BOARD_COLUMNS)?;
-    super::migrations::apply_additive_columns(conn, CARD_COLUMNS)?;
-    conn.execute_batch(
-        "CREATE UNIQUE INDEX IF NOT EXISTS idx_ids_work_cards_board_num
-             ON db_work_cards(board_id, board_num) WHERE board_id <> '';
-         CREATE INDEX IF NOT EXISTS idx_ids_work_cards_board ON db_work_cards(board_id);",
-    )?;
+/// Seed the Main board, and give every card an older build left unboarded its number there.
+/// Run on every open of the identity store, after [`super::work_schema::apply`] made the tables;
+/// the tables themselves are that module's (frozen steps, one version).
+pub(crate) fn seed_main(conn: &Connection) -> Result<(), StoreError> {
     // Seeding Main is what marks the migration done: only then does every existing card keep its
     // number. A card an older build adds later is numbered from Main's counter instead
     // (`number_unboarded`), so it can't collide with a number handed out since.

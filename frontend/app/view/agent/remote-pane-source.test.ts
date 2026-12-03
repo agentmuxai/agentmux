@@ -33,6 +33,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
                 status: null,
                 pending: null,
                 connection: { state: opts.connection ?? "live" },
+                send: "allowed",
             } satisfies RemotePaneOpenResult;
         },
         range: async (_t, offset, limit) => {
@@ -47,6 +48,10 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             return held(ring.from, 0);
         },
         computers: async () => ({ computers: [{ id: "c1", hostname: "Area54", address: "10.0.0.2:1", paired_ms: 1 }] }),
+        send: async () => ({ status: "delivered" }),
+        adoptProvider: async (blockId, provider) => {
+            calls.push(`adopt ${blockId} ${provider}`);
+        },
         close: async (blockId) => {
             calls.push(`close ${blockId}`);
         },
@@ -142,6 +147,23 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         ]);
     });
 
+    it("starts over when the first snapshot after opening is of another transcript than the opening history", async () => {
+        const srv = fakeSrv({ lines: ["a", "b"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        const events: TranscriptFileEvent[] = [];
+        source.subject.subscribe((ev) => events.push(ev));
+        // The feed's next word is a snapshot of generation g2: the pane's g1 history is not part of it.
+        srv.ring.gen = "g2";
+        srv.ring.lines.splice(0, 2, "new");
+        srv.tell({ kind: "snapshot", from_line: 0, next_line: 1 });
+        await flush();
+        expect(events.map((e) => [e.fileop, decode(e)])).toEqual([
+            ["truncate", ""],
+            ["append", "new\n"],
+        ]);
+    });
+
     it("reads a gap only from what srv holds", async () => {
         const srv = fakeSrv({ from: 10, lines: ["k", "l", "m"] });
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
@@ -197,6 +219,34 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(source.hostname()).toBe("Area54");
         srv.tell({ kind: "connection", connection: { state: "ended", reason: "unpaired", message: "gone" } });
         expect(source.connection()).toEqual({ state: "ended", reason: "unpaired", message: "gone" });
+    });
+
+    it("learns what the host lets this computer do from its open answer, and again when its hello says so", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(source.drive.grant()).toBe("unknown");
+        await source.open();
+        expect(source.drive.grant()).toBe("allowed");
+        srv.tell({ kind: "send", send: "off" });
+        expect(source.drive.grant()).toBe("off");
+        srv.tell({ kind: "send", send: "allowed" });
+        expect(source.drive.grant()).toBe("allowed");
+    });
+
+    it("keeps a grant the host sent while the open was pending: the answer's is older", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        srv.tell({ kind: "send", send: "off" });
+        await source.open();
+        expect(source.drive.grant()).toBe("off");
+    });
+
+    it("gives the pane the provider its feed names, before its first screen is read", async () => {
+        const srv = fakeSrv({ lines: ["a"] });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await source.open();
+        expect(srv.calls).toContain("adopt block-1 claude");
+        expect(srv.calls.indexOf("adopt block-1 claude")).toBeGreaterThan(srv.calls.indexOf("open block-1"));
     });
 
     it("says on the banner why a feed could not be opened, and still lets the pane fail its load", async () => {

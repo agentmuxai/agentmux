@@ -1013,6 +1013,11 @@ pub struct CommandForkAgentDefinitionData {
     /// When empty, the handler auto-generates "Name #N".
     #[serde(default)]
     pub branch_label: String,
+    /// Set only for an agent on a removed harness: the copy is made on this harness, which AgentMux offers, and is
+    /// named `Name (harness)`. Omitted for every other fork, which keeps its source's provider.
+    #[serde(default)]
+    #[ts(optional)]
+    pub provider: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

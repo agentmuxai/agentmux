@@ -14,13 +14,17 @@
 
 .PARAMETER PortableDir  Portable folder to package. Default: newest on the Desktop.
 .PARAMETER OutputDir    Where to write the setup .exe. Default: the Desktop.
+.PARAMETER Version      The version to build, when package.json next to this script is not the one of the portable (the release
+                  workflow runs this script from its own revision, which can be newer than the commit that was built).
+                  Default: package.json's.
 
 .EXAMPLE  pwsh -File scripts/package-installer.ps1
 .EXAMPLE  pwsh -File scripts/package-installer.ps1 -PortableDir C:\path\to\portable
 #>
 param(
   [string]$PortableDir = "",
-  [string]$OutputDir   = ""
+  [string]$OutputDir   = "",
+  [string]$Version     = ""
 )
 $ErrorActionPreference = "Stop"
 $repo    = Split-Path -Parent $PSScriptRoot
@@ -44,7 +48,7 @@ if (-not $iscc) {
 Write-Host "  iscc     : $iscc"
 
 # ── version (from package.json) ──────────────────────────────────────────────
-$version = (Get-Content -Raw (Join-Path $repo "package.json") | ConvertFrom-Json).version
+$version = if ($Version) { $Version } else { (Get-Content -Raw (Join-Path $repo "package.json") | ConvertFrom-Json).version }
 Write-Host "  version  : $version"
 
 # ── resolve portable dir ─────────────────────────────────────────────────────

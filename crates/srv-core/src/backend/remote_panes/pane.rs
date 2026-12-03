@@ -20,7 +20,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-use super::host::{Host, Refusal};
+use super::host::{self, outdated_text, Host, Refusal};
 use super::ring::{Ring, SseEvent, SseParser, RING_BYTES};
 use crate::backend::tower::peers::Peers;
 
@@ -58,6 +58,8 @@ pub enum Change {
     Status(serde_json::Value),
     Pending(serde_json::Value),
     Connection(Connection),
+    /// The host's `hello` answered (at each open, so again after a reconnect): whether it lets this computer send.
+    Send(String),
 }
 
 /// Told every change of every pane: its computer, its agent and the change (srv publishes it to the window).
@@ -83,6 +85,8 @@ pub struct Facts {
     pub status: serde_json::Value,
     pub pending: serde_json::Value,
     pub connection: Option<Connection>,
+    /// Whether the host lets this computer send, as its last `hello` said: `allowed`, `off`, or empty before it answered.
+    pub send: String,
 }
 
 /// What to do after one event.
@@ -119,7 +123,10 @@ impl RemotePane {
             return Ok(0);
         }
         let host = Host::connect(peers, &self.peer_id).await?;
-        let page = host.history(&self.agent, &format!("{gen}:{before}"), OLDER_PAGE).await.map_err(|r| why(&r))?;
+        let page = host.history(&self.agent, &format!("{gen}:{before}"), OLDER_PAGE).await.map_err(|r| match r {
+            Refusal::Outdated { host_version } => outdated_text(&host.peer.hostname, &host_version, "show older lines"),
+            r => why(&r, &host.peer.hostname),
+        })?;
         let lines: Vec<String> = page["lines"].as_array().map(|a| a.iter().filter_map(|l| l.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let (added, from_line) = {
             let mut ring = self.ring.lock();
@@ -213,28 +220,45 @@ impl RemotePane {
     }
 }
 
-/// What a refusal ends the feed with, or `None` when it is worth trying again.
-fn ending(refusal: &Refusal) -> Option<Connection> {
+/// What a refusal ends the feed with, or `None` when it is worth trying again. `host` is the computer's name (empty
+/// when unknown).
+fn ending(refusal: &Refusal, host: &str) -> Option<Connection> {
+    let name = if host.is_empty() { "That computer" } else { host };
     let (reason, message) = match refusal {
         Refusal::Unreachable(_) => return None,
-        Refusal::Outdated => ("outdated".to_string(), "That computer's AgentMux is too old to show its agents here: update it.".to_string()),
+        Refusal::Outdated { host_version } => ("outdated".to_string(), outdated_text(host, host_version, "show its agents here")),
+        Refusal::Newer { host_version } => ("newer".to_string(), host::newer_text(host, host_version)),
         Refusal::Refused { status: 401, reason, error } if reason == "forgotten" => (reason.clone(), error.clone()),
         Refusal::Refused { status: 401, .. } => ("unpaired".into(), "That computer no longer accepts this one (it was unpaired there). Pair again.".into()),
         Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
-            let reason = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
-            (reason.to_string(), error.clone())
+            let code = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
+            // A host that gave no words gets this computer's: never a banner with nothing in it.
+            let message = if !error.is_empty() {
+                error.clone()
+            } else if *status == 404 {
+                format!("{name} doesn't show that agent any more: it was closed or hidden there.")
+            } else {
+                format!("{name} refused to show that agent.")
+            };
+            (code.to_string(), message)
         }
         Refusal::Refused { .. } => return None,
     };
     Some(Connection::Ended { reason, message })
 }
 
-fn why(refusal: &Refusal) -> String {
+fn why(refusal: &Refusal, host: &str) -> String {
     match refusal {
         Refusal::Unreachable(why) => why.clone(),
         Refusal::Refused { status, error, .. } => format!("{status} {error}"),
-        Refusal::Outdated => "outdated".into(),
+        Refusal::Outdated { host_version } => outdated_text(host, host_version, "show its agents here"),
+        Refusal::Newer { host_version } => host::newer_text(host, host_version),
     }
+}
+
+/// The name of the computer paired as `peer_id` (empty when it isn't paired any more).
+fn host_name(peers: &Peers, peer_id: &str) -> String {
+    peers.computers().into_iter().find(|p| p.id == peer_id).map(|p| p.hostname).unwrap_or_default()
 }
 
 /// The first wait before trying a host again.
@@ -263,7 +287,9 @@ async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<
     }
     // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
     let host = Host::connect(peers, &pane.peer_id).await.map_err(Refusal::Unreachable)?;
-    host.hello().await?;
+    let hello = host.hello().await?;
+    pane.facts.lock().send = hello.send.clone();
+    pane.tell(Change::Send(hello.send));
     let last = if resume { pane.ring.lock().event_id() } else { None };
     host.open_feed(&pane.agent, last.as_deref()).await
 }
@@ -332,11 +358,12 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
                 }
             }
             Err(refusal) => {
-                if let Some(end) = ending(&refusal) {
+                let name = host_name(peers, &pane.peer_id);
+                if let Some(end) = ending(&refusal, &name) {
                     pane.tell(Change::Connection(end));
                     return;
                 }
-                (why(&refusal), false)
+                (why(&refusal, &name), false)
             }
         };
         pane.tell(Change::Connection(Connection::Reconnecting { why }));
@@ -517,16 +544,18 @@ mod tests {
 
     #[test]
     fn a_refusal_ends_the_feed_and_an_unreachable_host_is_tried_again() {
-        assert_eq!(ending(&Refusal::Unreachable("down".into())), None);
-        assert_eq!(ending(&Refusal::Refused { status: 503, reason: String::new(), error: String::new() }), None);
-        let ended = |r: Refusal| match ending(&r) {
+        assert_eq!(ending(&Refusal::Unreachable("down".into()), "studio"), None);
+        assert_eq!(ending(&Refusal::Refused { status: 503, reason: String::new(), error: String::new() }, "studio"), None);
+        let ended = |r: Refusal| match ending(&r, "studio") {
             Some(Connection::Ended { reason, .. }) => reason,
             other => panic!("{other:?}"),
         };
         assert_eq!(ended(Refusal::Refused { status: 401, reason: "revoked".into(), error: String::new() }), "unpaired");
         assert_eq!(ended(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "off".into() }), "computers_off");
         assert_eq!(ended(Refusal::Refused { status: 404, reason: String::new(), error: String::new() }), "not_found");
-        assert_eq!(ended(Refusal::Outdated), "outdated");
+        assert_eq!(ended(Refusal::Outdated { host_version: String::new() }), "outdated");
+        assert_eq!(ended(Refusal::Newer { host_version: "0.99.1".into() }), "newer");
+        assert!(matches!(ending(&Refusal::Newer { host_version: "0.99.1".into() }, "studio"), Some(Connection::Ended { message, .. }) if message.contains("studio") && message.contains("0.99.1")));
         assert_eq!(ended(Refusal::Refused { status: 401, reason: "forgotten".into(), error: "pair again".into() }), "forgotten");
     }
 
@@ -586,7 +615,7 @@ mod tests {
         let (peers, _) = crate::backend::tower::peers::test_support::peers_in(dir.path());
         let pane = RemotePane::new("gone", "demo");
         let refusal = open(&pane, peers, true).await.unwrap_err();
-        assert!(matches!(ending(&refusal), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Pair again")));
+        assert!(matches!(ending(&refusal, ""), Some(Connection::Ended { ref reason, ref message }) if reason == "forgotten" && message.contains("Pair again")));
 
         // Kept on disk, but with no secrets to read (a keychain that refuses): not the end of it.
         let peer = crate::backend::tower::peers::Peer {
@@ -603,6 +632,27 @@ mod tests {
         crate::backend::tower::peers::test_support::keep(peers, peer);
         let refusal = open(&RemotePane::new("kept", "demo"), peers, true).await.unwrap_err();
         assert!(matches!(refusal, Refusal::Unreachable(_)), "{refusal:?}");
-        assert_eq!(ending(&refusal), None);
+        assert_eq!(ending(&refusal, "studio"), None);
+    }
+
+    /// The banner always has words, in this computer's voice, and an older computer is told which version to update to.
+    #[test]
+    fn a_refusal_with_no_words_still_ends_the_feed_with_some_and_an_older_computer_names_the_version() {
+        let words = |r: Refusal| match ending(&r, "studio") {
+            Some(Connection::Ended { message, .. }) => message,
+            other => panic!("{other:?}"),
+        };
+        let bare_404 = words(Refusal::Refused { status: 404, reason: String::new(), error: String::new() });
+        assert!(bare_404.contains("studio") && bare_404.contains("closed or hidden"), "{bare_404}");
+        let bare_403 = words(Refusal::Refused { status: 403, reason: String::new(), error: String::new() });
+        assert!(bare_403.contains("studio") && bare_403.contains("refused"), "{bare_403}");
+        assert_eq!(words(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "it is off".into() }), "it is off");
+
+        let own = host::own_version();
+        let old = words(Refusal::Outdated { host_version: "0.60.1".into() });
+        assert_eq!(old, format!("studio runs AgentMux 0.60.1, which is too old to show its agents here: update it to AgentMux {own} or newer."));
+        let unknown = words(Refusal::Outdated { host_version: String::new() });
+        assert!(unknown.contains(&format!("update it to AgentMux {own} or newer")), "{unknown}");
+        assert_eq!(why(&Refusal::Outdated { host_version: "0.60.1".into() }, "studio"), old);
     }
 }

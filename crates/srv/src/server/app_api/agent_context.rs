@@ -24,6 +24,8 @@ use crate::server::state::AppState;
 /// The longest a self-compaction waits for the caller's turn to end.
 const TURN_END_WAIT: Duration = Duration::from_secs(30 * 60);
 const TURN_END_POLL: Duration = Duration::from_millis(250);
+/// How long a compaction waits for an ACP or Muse agent's session to open between tries.
+const SESSION_WAIT: Duration = Duration::from_secs(2);
 /// The most focus text sent with `/compact`.
 pub(crate) const FOCUS_MAX_CHARS: usize = 2_000;
 
@@ -50,6 +52,18 @@ fn provider_of(state: &AppState, block_id: &str) -> Option<(String, bool)> {
     Some((provider, container))
 }
 
+/// Which hint rules `block_id`'s agent gets: an ACP harness has its window's sizes and offers compaction only when it
+/// announced it (the same the turn-end note uses), every other agent the settings' own.
+fn hint_kind(block_id: &str) -> context_reading::HintFor {
+    use crate::backend::blockcontroller::acp::AcpController;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id);
+    match ctrl.as_ref().and_then(|c| c.as_any().downcast_ref::<AcpController>()) {
+        Some(acp) => context_reading::HintFor::acp(acp.offers_compaction()),
+        None if ctrl.as_ref().is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::msp::MspController>()) => context_reading::HintFor::acp(true),
+        None => context_reading::HintFor::NATIVE,
+    }
+}
+
 /// `POST /api/v1/agent/self/context`
 pub(crate) async fn handle_context_self(
     State(state): State<AppState>,
@@ -62,7 +76,7 @@ pub(crate) async fn handle_context_self(
     let provider = provider_of(&state, &block_id).map(|(p, _)| p);
     let reading = context_reading::get(&block_id).unwrap_or_default();
     let why_none = reading.tokens.is_none().then_some(
-        "no reading yet: srv reads it from the agent's calls (Claude) or after each turn (Codex)",
+        "no reading yet: srv reads it from the agent's calls (Claude), after each turn (Codex) or from its usage updates (an ACP harness)",
     );
     Json(json!({
         "provider": provider,
@@ -73,7 +87,7 @@ pub(crate) async fn handle_context_self(
         "compacting": reading.compacting,
         "calls_since_compaction": reading.calls_since_compaction,
         "last_compaction_ms": reading.last_compaction_ms,
-        "hint": context_reading::hint(&block_id),
+        "hint": context_reading::hint_for(&block_id, hint_kind(&block_id)),
         "note": why_none,
     }))
     .into_response()
@@ -90,8 +104,21 @@ fn compact_request(provider: &str, container: bool, focus: Option<&str>) -> Resu
         ("codex", true) => Err("unsupported: a Codex agent in a container can't compact yet"),
         ("codex", false) => Ok("/compact".to_string()),
         _ if speaks_acp(provider) => Err("unsupported: this harness has no compaction AgentMux can start; call Agents fresh with a handoff to start a new session instead"),
+        ("gemini", _) => Err("unsupported: Gemini's /compress does not run in the headless mode AgentMux drives it in (it starts the compression without waiting for it and sends the text to the model); call Agents fresh with a handoff to start a new session instead"),
+        // Muse Code compacts through its own `session/compact`, which takes no focus; a provider with none refuses it.
+        ("muse", false) => Ok("/compact".to_string()),
         _ => Err("unsupported: only Claude and Codex agents can compact"),
     }
+}
+
+/// The message that compacts the ACP agent in `block_id`, by what its harness announced: `/compact` with the focus when the
+/// command takes one, alone when it doesn't, a refusal when the harness announced no compaction command. `None` when the
+/// pane is not an ACP agent.
+fn acp_compact_message(block_id: &str, focus: Option<&str>) -> Option<Result<String, &'static str>> {
+    use crate::backend::blockcontroller::acp::AcpController;
+    let ctrl = crate::backend::blockcontroller::get_controller(block_id)?;
+    let acp = ctrl.as_any().downcast_ref::<AcpController>()?;
+    Some(acp.compaction_request().map(|takes_input| if takes_input { compact_message(focus) } else { "/compact".to_string() }))
 }
 
 /// Whether `provider` is an Agent Client Protocol harness (dsh, Gemini, Copilot, ...): every one can open a new session.
@@ -106,8 +133,9 @@ fn fresh_supported(provider: &str, container: bool) -> Result<(), &'static str> 
     match (provider, container) {
         ("claude" | "codex", _) => Ok(()),
         (_, true) => Err("unsupported in containers: only Claude and Codex agents can start fresh there"),
+        ("gemini" | "muse", false) => Ok(()),
         _ if speaks_acp(provider) => Ok(()),
-        _ => Err("unsupported: only Claude, Codex and ACP agents can start fresh"),
+        _ => Err("unsupported: only Claude, Codex, Gemini, Muse and ACP agents can start fresh"),
     }
 }
 
@@ -125,15 +153,15 @@ pub(crate) async fn handle_compact_self(
     let Some((provider, container)) = provider_of(&state, &block_id) else {
         return refused("the pane can't be read");
     };
-    let message = match compact_request(&provider, container, req.focus.as_deref()) {
+    let message = match acp_compact_message(&block_id, req.focus.as_deref()).unwrap_or_else(|| compact_request(&provider, container, req.focus.as_deref())) {
         Ok(message) => message,
         Err(why) => return refused(why),
     };
     if let Err(why) = context_reading::schedule_compact(&block_id, agentmux_common::time::now_ms_u64()) {
-        return refused(why);
+        return refused(&why);
     }
-    let focus_note = (provider == "codex" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
-        .then_some("Codex takes no focus: it compacts with its own prompt");
+    let focus_note = (message == "/compact" && req.focus.as_deref().is_some_and(|f| !f.trim().is_empty()))
+        .then_some("this harness takes no focus: it compacts with its own prompt");
     tracing::info!(block_id = %block_id, provider = %provider, tokens = context_reading::tokens_now(&block_id), focus_chars = req.focus.as_deref().map_or(0, str::len), "self-compaction scheduled");
     tokio::spawn(compact_when_turn_ends(state, block_id, message, container));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends", "note": focus_note })).into_response()
@@ -170,7 +198,7 @@ pub(crate) async fn handle_fresh_self(
         return refused(why);
     }
     if let Err(why) = context_reading::schedule_compact(&block_id, agentmux_common::time::now_ms_u64()) {
-        return refused(why);
+        return refused(&why);
     }
     tracing::info!(block_id = %block_id, provider = %provider, handoff_chars = handoff.len(), "fresh session scheduled");
     tokio::spawn(fresh_when_turn_ends(state, block_id, handoff_message(&handoff)));
@@ -201,6 +229,14 @@ pub(crate) fn switch_message(place: &str, handoff: &str) -> String {
     )
 }
 
+/// `first_message`, naming the session it replaces when the harness had one, so a person can take it back from the harness.
+fn with_previous_session(first_message: String, old: Option<&str>) -> String {
+    match old {
+        Some(id) => format!("{first_message}\n\n(The session before this one had the harness's session id {id}.)"),
+        None => first_message,
+    }
+}
+
 /// Why the pane of a model change can't start a fresh session, or nothing: the test `Agents fresh` applies to its own pane.
 pub(crate) fn fresh_refusal(state: &AppState, block_id: &str) -> Result<(), &'static str> {
     let (provider, container) = provider_of(state, block_id).ok_or("the pane can't be read")?;
@@ -227,23 +263,29 @@ const FRESH_FAILED_NOTE_KEY: &str = "fresh-failed";
 const TURN_RUNNING: &str = "a turn is running";
 const STOP_PENDING: &str = "the agent's process is already stopping or restarting";
 
-/// End `block_id`'s provider session, so the next message starts a new one.
-fn end_session(block_id: &str) -> Result<(), &'static str> {
+/// End `block_id`'s provider session, so the next message starts a new one. An ACP agent's old session id comes back, so
+/// the new session's first message can name it.
+fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
     use crate::backend::blockcontroller::acp::AcpController;
+    use crate::backend::blockcontroller::msp::MspController;
     use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
     use crate::backend::blockcontroller::subprocess::SubprocessController;
     let ctrl = crate::backend::blockcontroller::get_controller(block_id).ok_or("no controller for the pane")?;
     // An ACP pane: the process ends and its saved session id is forgotten, so the handoff opens a new session.
     if let Some(acp) = ctrl.as_any().downcast_ref::<AcpController>() {
-        return acp.start_fresh_session().map(|_| ());
+        return acp.start_fresh_session();
     }
-    // A Codex pane: one `exec` per turn, so ending the thread is forgetting its id.
+    // A Muse pane: the process ends and its saved session id is forgotten, as for an ACP one.
+    if let Some(muse) = ctrl.as_any().downcast_ref::<MspController>() {
+        return muse.start_fresh_session();
+    }
+    // A Codex or Gemini pane: one process per turn, so ending the thread is forgetting its id.
     if let Some(codex) = ctrl.as_any().downcast_ref::<SubprocessController>() {
-        return codex.start_fresh_session().map(|_| ());
+        return codex.start_fresh_session().map(|_| None);
     }
     let p = ctrl.as_any().downcast_ref::<PersistentSubprocessController>().ok_or("the agent's controller can't start fresh")?;
     context_reading::mark_fresh_by_choice(block_id);
-    p.start_fresh_session().map(|_| ()).inspect_err(|_| {
+    p.start_fresh_session().map(|_| None).inspect_err(|_| {
         context_reading::take_fresh_by_choice(block_id);
     })
 }
@@ -251,7 +293,7 @@ fn end_session(block_id: &str) -> Result<(), &'static str> {
 /// Wait for the turn to end, end the session, then send `first_message` as
 /// AgentMux's own turn, which starts the new session.
 async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: String) {
-    let mut ended = Err("the turn didn't end within 30 minutes");
+    let mut ended: Result<Option<String>, &str> = Err("the turn didn't end within 30 minutes");
     // A message queued behind the turn can start the next one between the wait
     // and the stop: wait again, a few times, before giving up.
     for _ in 0..FRESH_ATTEMPTS {
@@ -264,8 +306,8 @@ async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: 
         }
         tokio::time::sleep(TURN_END_POLL).await;
     }
-    if let Err(why) = ended {
-        tracing::warn!(block_id = %block_id, reason = why, "fresh session given up");
+    if let Err(why) = &ended {
+        tracing::warn!(block_id = %block_id, reason = *why, "fresh session given up");
         context_reading::fresh_sent(&block_id, false);
         crate::backend::reactive::held_notes::hold(
             &block_id,
@@ -274,6 +316,11 @@ async fn fresh_when_turn_ends(state: AppState, block_id: String, first_message: 
         );
         return;
     }
+    let old_session = ended.ok().flatten();
+    if let Some(old) = &old_session {
+        tracing::info!(block_id = %block_id, old_session = %old, "fresh session: the old session ended, the next message opens a new one");
+    }
+    let first_message = with_previous_session(first_message, old_session.as_deref());
     // The old CLI exits before the handoff spawns the new one.
     let deadline = tokio::time::Instant::now() + EXIT_WAIT;
     while crate::backend::blockcontroller::get_block_controller_status(&block_id)
@@ -321,12 +368,19 @@ pub(crate) fn compact_message(focus: Option<&str>) -> String {
 
 /// srv's own compaction of a route agent whose context is far over its budget: the compaction `Agents compact` schedules,
 /// without a focus (the harness's summarizer decides what to keep). `Err(why)` when it can't be sent now.
-pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(), &'static str> {
+pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(), String> {
     let (provider, container) = provider_of(state, block_id).ok_or("the pane can't be read")?;
     let message = compact_request(&provider, container, None)?;
     context_reading::schedule_compact(block_id, agentmux_common::time::now_ms_u64())?;
     tokio::runtime::Handle::current().spawn(compact_when_turn_ends(state.clone(), block_id.to_string(), message, container));
     Ok(())
+}
+
+/// Whether an ACP or Muse agent's refusal of `/compact` is one a short wait can cure: a turn that started in the gap, or a
+/// session that is not open yet.
+fn waits_to_retry(refusal: &str) -> bool {
+    use crate::backend::blockcontroller::acp::{SESSION_NOT_OPEN, TURN_RUNNING};
+    refusal.contains(TURN_RUNNING) || refusal.contains(SESSION_NOT_OPEN)
 }
 
 /// Send `message` as AgentMux's own turn once `block_id`'s turn has ended. A container agent's turn is not waited for: it
@@ -335,32 +389,77 @@ pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(
 /// take as long as the queue stays full, and the compaction would then go behind it (the queue is never empty for a busy
 /// agent: the next waiting message starts the moment a turn ends).
 async fn compact_when_turn_ends(state: AppState, block_id: String, message: String, container: bool) {
-    if !container && !wait_for_turn_end(&block_id).await {
-        tracing::warn!(block_id = %block_id, "self-compaction given up: the turn didn't end within 30 minutes");
-        context_reading::compact_sent(&block_id, false);
-        return;
-    }
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
-    let outcome = crate::server::agent_handlers::run_agent_turn(
-        &deps,
-        block_id.clone(),
-        message,
-        None,
-        crate::server::agent_handlers::TurnRegistration::Register,
-        crate::backend::message_origin::MessageOrigin::system(),
-        Vec::new(),
-    )
-    .await;
+    let acp = crate::backend::blockcontroller::get_controller(&block_id)
+        .is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>() || c.as_any().is::<crate::backend::blockcontroller::msp::MspController>());
+    let mut outcome = Err(TURN_RUNNING.to_string());
+    // A message that starts the next turn between the wait and the send makes an ACP harness refuse `/compact` (it takes
+    // it only between turns): wait again, a few times, before giving up.
+    for _ in 0..FRESH_ATTEMPTS {
+        if !container && !wait_for_turn_end(&block_id).await {
+            tracing::warn!(block_id = %block_id, "self-compaction given up: the turn didn't end within 30 minutes");
+            context_reading::compact_sent(&block_id, false);
+            return;
+        }
+        if acp {
+            context_reading::begin_acp_compaction(&block_id);
+        }
+        outcome = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            message.clone(),
+            None,
+            crate::server::agent_handlers::TurnRegistration::Register,
+            crate::backend::message_origin::MessageOrigin::system(),
+            Vec::new(),
+        )
+        .await;
+        if acp && outcome.is_err() {
+            context_reading::cancel_acp_compaction(&block_id);
+        }
+        let refused = outcome.as_ref().err().map(ToString::to_string).unwrap_or_default();
+        if !(acp && waits_to_retry(&refused)) {
+            break;
+        }
+        // Before the session opens there is no turn to wait for: give it a moment.
+        tokio::time::sleep(SESSION_WAIT).await;
+    }
     context_reading::compact_sent(&block_id, outcome.is_ok());
     match outcome {
         Ok(()) => tracing::info!(block_id = %block_id, tokens = context_reading::tokens_now(&block_id), "self-compaction sent"),
-        Err(e) => tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent"),
+        Err(e) => {
+            tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent");
+            if acp {
+                let note = format!("[AgentMux] The compaction could not be sent ({e}). Your context is unchanged; Agents fresh starts a new session.");
+                crate::backend::reactive::held_notes::hold(&block_id, context_reading::COMPACTION_NOTE_KEY, &note);
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_compaction_refused_for_a_running_turn_or_a_session_not_yet_open_is_tried_again() {
+        assert!(waits_to_retry("a turn is running"));
+        assert!(waits_to_retry("the agent's session is not open yet"));
+        assert!(!waits_to_retry("the agent couldn't open a session"));
+        assert!(!waits_to_retry(""));
+    }
+
+    #[test]
+    fn the_first_message_names_the_session_it_replaces() {
+        assert_eq!(with_previous_session("hello".to_string(), None), "hello");
+        let m = with_previous_session("hello".to_string(), Some("sess-42"));
+        assert!(m.starts_with("hello") && m.contains("session id sess-42"), "{m}");
+    }
+
+    #[test]
+    fn a_pane_without_an_acp_controller_gets_the_settings_own_hint_rules() {
+        assert_eq!(hint_kind("no-such-block"), context_reading::HintFor::NATIVE);
+    }
 
     #[test]
     fn the_handoff_is_the_new_sessions_first_message_from_agentmux() {
@@ -379,6 +478,17 @@ mod tests {
         assert!(compact_request("copilot", false, None).is_err_and(|why| why.contains("Agents fresh")), "an ACP harness is told what to do instead");
         assert!(compact_request("dsh", false, None).is_err_and(|why| why.contains("no compaction AgentMux can start")));
         assert!(compact_request("nonesuch", false, None).is_err_and(|why| why.contains("only Claude and Codex")));
+        assert!(compact_request("gemini", false, None).is_err_and(|why| why.contains("/compress") && why.contains("Agents fresh")), "Gemini is told why and what to do instead");
+        assert_eq!(compact_request("muse", false, Some("keep: PR #1")), Ok("/compact".to_string()), "Muse compacts with its own command, which takes no focus");
+        assert!(compact_request("muse", true, None).is_err(), "not in a container");
+    }
+
+    #[test]
+    fn gemini_and_muse_start_fresh_on_the_host_and_not_in_a_container() {
+        for provider in ["gemini", "muse"] {
+            assert_eq!(fresh_supported(provider, false), Ok(()), "{provider}");
+            assert!(fresh_supported(provider, true).is_err_and(|why| why.contains("containers")), "{provider}");
+        }
     }
 
     #[test]

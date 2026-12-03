@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use super::act::{describe_markup, fail, page_now, page_url, ActData, ActReq};
 use super::canvas_clip;
 use super::cdp::CdpSession;
+use super::nav_settle::NavWatch;
 use super::ref_tables::RefTable;
 use super::types::{ApiResponse, ScreenshotReq};
 use crate::state::AppState;
@@ -261,7 +262,7 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
         let (scroll, client) = view(cdp).await?;
         fits_capture((seen.region.x, seen.region.y, shown.0, shown.1), scroll, client.0)?;
         let shot = ScreenshotReq { block_id: req.block_id.clone(), format: None, quality: None, whole_viewport: None, full_page: None, region: None, canvas: Some(req.ref_.clone()), scale: Some(card_scale(shown)) };
-        let card = super::page_clip::capture(state, cdp, &shot).await?;
+        let card = super::page_clip::capture_expecting(state, cdp, &shot, Some(canvas_clip::Expected { drawn, shown })).await?;
         // The capture lays the page out at its full height for a moment: a canvas that does not come back as it was (it
         // resizes with the viewport) is not the one the person would approve.
         let then = canvas_clip::target(cdp, backend, &req.ref_).await?;
@@ -273,8 +274,14 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
     if !req.approved_as.as_ref().is_some_and(|a| same_ask(a, &ask)) {
         return Err("the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now".to_string());
     }
+    // A click in a canvas can start a navigation (a link the page draws): watch for one before the mouse events, and read the
+    // page once it has loaded, as a click on an element does, not while it is still the old one.
+    let nav = NavWatch::start(cdp).await;
     make(cdp, backend, &req.ref_, g, drawn).await?;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    match nav {
+        Some(nav) => nav.settle().await,
+        None => tokio::time::sleep(Duration::from_millis(200)).await,
+    }
     let page = page_now(cdp, &table.url).await;
     Ok((json!({ "canvas": g.what() }), None, page))
 }

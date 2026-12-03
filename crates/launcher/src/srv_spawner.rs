@@ -97,6 +97,10 @@ pub enum SrvSpawnError {
     /// handles it itself; it reaches a caller only if srv still asks after a
     /// prepare, which `spawn_srv` turns into `MigrationFailed`.
     NeedsPrepare(String),
+    /// Another srv already holds this data folder's `srv.lock`, and this one exited before starting
+    /// (`DATA_DIR_HELD_EXIT`): a desktop app opened while a headless server runs on the same channel, or
+    /// two servers started at once. The supervisor says so plainly instead of letting the splash fail.
+    DataDirHeld,
 }
 
 impl std::fmt::Display for SrvSpawnError {
@@ -114,8 +118,25 @@ impl std::fmt::Display for SrvSpawnError {
             }
             Self::MigrationFailed(s) => write!(f, "database migration failed: {}", s),
             Self::NeedsPrepare(s) => write!(f, "srv's data needs preparing: {}", s),
+            Self::DataDirHeld => write!(f, "another AgentMux server is already using this data folder"),
         }
     }
+}
+
+/// Title for the fatal dialog both supervisors show on `DataDirHeld`.
+pub const DATA_DIR_HELD_DIALOG_TITLE: &str = "AgentMux is already running";
+
+/// Body for that dialog: another server (a headless one, or another launch) holds this channel's data
+/// folder, and this one cannot start beside it. Kept here so Windows and Unix say the same words.
+pub fn data_dir_held_dialog_body(data_dir: &std::path::Path) -> String {
+    format!(
+        "AgentMux is already running for this channel on this computer, so this copy stopped.\n\n\
+         Its data folder is:\n{}\n\n\
+         If AgentMux has a window open, use that one. If it is running without a window, open it in your \
+         browser with `agentmux open`, or stop it with `agentmux stop` and then open AgentMux again. Only \
+         one AgentMux can use a data folder at a time.",
+        data_dir.display()
+    )
 }
 
 /// Title for the fatal dialog both supervisors show on `MigrationFailed`.
@@ -592,16 +613,7 @@ async fn spawn_srv_once(
             );
             Err(SrvSpawnError::NeedsPrepare(reason))
         }
-        EstartWait::Ready(None) => {
-            let _ = child.start_kill();
-            sink.stage_end(
-                "backend",
-                srv_t.elapsed().as_millis() as u64,
-                crate::startup_events::StartupStatus::Error,
-                None,
-            );
-            Err(SrvSpawnError::EstartChannelClosed)
-        }
+        EstartWait::Ready(None) => Err(closed_before_ready(&mut child, &sink, srv_t.elapsed()).await),
         EstartWait::Ready(Some(result)) => {
             sink.stage_end(
                 "backend",
@@ -611,6 +623,62 @@ async fn spawn_srv_once(
             );
             Ok((result, child))
         }
+    }
+}
+
+/// The error for an srv that exited before ESTART: another server holding this data folder has its own
+/// code, so the supervisor can say that plainly; anything else is the generic closed channel.
+fn failure_before_ready(code: Option<i32>) -> SrvSpawnError {
+    if code == Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT) {
+        SrvSpawnError::DataDirHeld
+    } else {
+        SrvSpawnError::EstartChannelClosed
+    }
+}
+
+/// Reap an srv that closed its ESTART channel before becoming ready, and say which refusal it was: a
+/// server already holding the data folder exits with `DATA_DIR_HELD_EXIT`, so the supervisor can show
+/// that plainly instead of a bare failed start.
+async fn closed_before_ready(
+    child: &mut tokio::process::Child,
+    sink: &crate::startup_events::StartupEventSink,
+    elapsed: std::time::Duration,
+) -> SrvSpawnError {
+    let code = match tokio::time::timeout(std::time::Duration::from_secs(2), child.wait()).await {
+        Ok(Ok(status)) => status.code(),
+        _ => {
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            None
+        }
+    };
+    let error = failure_before_ready(code);
+    let held = matches!(error, SrvSpawnError::DataDirHeld);
+    sink.stage_end(
+        "backend",
+        elapsed.as_millis() as u64,
+        crate::startup_events::StartupStatus::Error,
+        Some(if held { "another server holds this data folder".to_string() } else { "backend exited before it was ready".to_string() }),
+    );
+    error
+}
+
+/// Show the person why an srv spawn failed, in plain words, for the failures the launcher can explain:
+/// a migration that could not run, or another server already holding this channel's data folder. Other
+/// errors are the caller's to log, as before. Kept here so Windows and Unix say the same words.
+pub fn show_spawn_failure(e: &SrvSpawnError, data_dir: &std::path::Path) {
+    match e {
+        SrvSpawnError::MigrationFailed(reason) => {
+            // On Windows the launcher has no console in release, so the dialog is the only thing the
+            // person sees; on Unix `show_fatal_dialog` prints today. Same helper either way.
+            crate::show_fatal_dialog(MIGRATION_FAILED_DIALOG_TITLE, &migration_failed_dialog_body(reason));
+        }
+        SrvSpawnError::DataDirHeld => {
+            // Another server (a headless one, or another launch) holds this channel's data folder:
+            // say so plainly rather than let the splash end on a failed start (task #49109).
+            crate::show_fatal_dialog(DATA_DIR_HELD_DIALOG_TITLE, &data_dir_held_dialog_body(data_dir));
+        }
+        _ => {}
     }
 }
 
@@ -719,5 +787,28 @@ mod migration_failed_tests {
         let reason = agentmux_common::srv_stderr::parse_migration_failed_line(&line).expect("tagged line");
         assert_eq!(reason, "mark applied 0011: readonly db");
         assert!(!line.starts_with("AGENTMUXSRV-MIGRATING"), "must not be swallowed by the MIGRATING branch");
+    }
+
+    #[test]
+    fn an_srv_refused_because_another_holds_the_data_folder_is_told_apart_from_a_closed_channel() {
+        assert!(matches!(
+            failure_before_ready(Some(agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT)),
+            SrvSpawnError::DataDirHeld
+        ));
+        for code in [None, Some(1), Some(agentmux_common::srv_stderr::SHARED_FOLDER_HELD_EXIT)] {
+            assert!(matches!(failure_before_ready(code), SrvSpawnError::EstartChannelClosed), "{code:?}");
+        }
+        assert_eq!(SrvSpawnError::DataDirHeld.to_string(), "another AgentMux server is already using this data folder");
+    }
+
+    #[test]
+    fn the_second_servers_dialog_says_which_folder_and_what_to_do_and_never_interrupted() {
+        let body = data_dir_held_dialog_body(std::path::Path::new("/home/person/.agentmux/channels/stable/versions/0.60.53/data"));
+        assert!(body.contains("already running for this channel"), "{body}");
+        assert!(body.contains("0.60.53"), "names the folder: {body}");
+        assert!(body.contains("`agentmux open`") && body.contains("`agentmux stop`"), "{body}");
+        assert!(body.contains("Only one AgentMux can use a data folder at a time"), "{body}");
+        assert!(!body.to_lowercase().contains("interrupted"), "not the splash's bare word: {body}");
+        assert!(!body.contains("delete"), "never tell the person to delete the lock file: {body}");
     }
 }

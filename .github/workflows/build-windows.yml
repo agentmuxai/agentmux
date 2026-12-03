@@ -15,6 +15,16 @@ name: build-windows
 #                        agentmuxai/cef is requested per run (entry ci-cef-windows,
 #                        proved by this job's OIDC token), replacing CEF_RUNTIME_TOKEN
 #   (release upload uses GITHUB_TOKEN with contents:write — no extra PAT needed)
+#
+# Signing. A release (a tag run) signs what it ships with the company's Azure Artifact Signing, in the `sign` job:
+# `build` makes the portable unsigned and says its digest; `sign` (the only job with the `release-signing` environment,
+# which only v* tags may deploy to, and the only one that asks for an Azure token) checks it, signs the binaries in it,
+# packs the portable again, builds the installer from the signed folder and signs that. It runs only scripts from the
+# revision of this file, never from the commit that was built, and opens no Azure session until the portable has been
+# unpacked. The identifiers (tenant, client, endpoint, account, profile) are variables of that environment, not of this
+# repository's files. The Microsoft Store signs the MSIX itself, so it is left as built.
+# A nightly or a dispatch builds unsigned, as before. `sign_test` (a dispatch on main) signs without releasing anything:
+# for trying the signing path before a tag does.
 
 on:
   workflow_dispatch:
@@ -31,6 +41,11 @@ on:
         description: "agentmuxai/cef release tag for the codec-enabled CEF runtime (blank = the pin in scripts/cef-build/cef-runtime-pins.sh)"
         required: false
         default: ""
+      sign_test:
+        description: "Sign the build with the company's certificate and check the signatures, releasing nothing (a run on main only; needs main allowed in the release-signing environment)"
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [build-windows]
     # client_payload: { ref: "vX.Y.Z", release_tag: "vX.Y.Z", cef_runtime_tag: "" }
@@ -66,6 +81,12 @@ jobs:
   build:
     name: Windows x86_64 — portable + installer + MSIX
     runs-on: windows-latest
+    outputs:
+      signing: ${{ steps.mode.outputs.signing }}
+      sha: ${{ steps.mode.outputs.sha }}
+      version: ${{ steps.mode.outputs.version }}
+      portable_sha256: ${{ steps.portable.outputs.sha256 }}
+      portable_file: ${{ steps.portable.outputs.file }}
     env:
       OUT: ${{ github.workspace }}/artifacts
       CEF_RUNTIME_DIR_WINDOWS: ${{ github.workspace }}/cef-runtime-windows
@@ -161,6 +182,32 @@ jobs:
               echo "::error::a run on '$RUN_REF' does not build here: only main and release tags do"; exit 1
             fi
           fi
+
+      # Whether this run is signed, and the facts the `sign` job checks against. After the gate: a tag run is the gated
+      # release commit; a sign test is a dispatch on main, whose commit the gate proved is on main.
+      - name: Say what this run builds, and whether it is signed
+        id: mode
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT: ${{ github.event_name }}
+          RUN_REF: ${{ github.ref }}
+          SIGN_TEST: ${{ inputs.sign_test }}
+          RELEASE_TAG: ${{ steps.in.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          signing=false
+          if [ "$REF_TYPE" = "tag" ]; then
+            signing=true
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$RUN_REF" = "refs/heads/main" ] && [ "$SIGN_TEST" = "true" ]; then
+            signing=true
+          fi
+          if [ "$signing" = "true" ] && [ -n "$RELEASE_TAG" ]; then
+            echo "::error::a signed build is published by release-core.yml, not by an upload from here: leave release-tag blank"; exit 1
+          fi
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
 
       # Replaces CEF_RUNTIME_TOKEN, a long-lived PAT, with an installation
       # token that expires in an hour. The broker gives this job a token that can
@@ -353,7 +400,21 @@ jobs:
           mkdir -p "$OUT"
           REQUIRE_REMOTE_HELPERS=1 STRIP_MAPS=1 RELEASE_CHANNEL=stable bash scripts/package.sh "$OUT"
 
+      # A signed run builds the installer in `sign`, from the signed portable; the portable archive made here goes there.
+      - name: Name the digest of the unsigned portable
+        id: portable
+        if: steps.mode.outputs.signing == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$OUT"/agentmux-*-x64-portable.7z)
+          [ "${#files[@]}" -eq 1 ] || { echo "::error::expected one portable archive, found ${#files[@]}"; exit 1; }
+          echo "file=$(basename "${files[0]}")" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum < "${files[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Build installer
+        if: steps.mode.outputs.signing != 'true'
         shell: pwsh
         run: |
           $portableDir = Get-ChildItem "$env:OUT" -Directory -Filter "agentmux-*-x64-portable" |
@@ -379,13 +440,25 @@ jobs:
 
       # ── Upload to GitHub Actions artifacts (always) ────────────────────────
       - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.signing != 'true'
         with:
           name: windows-portable
           path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
           if-no-files-found: error
           retention-days: 7
 
+      # The unsigned portable of a signed run: for the `sign` job, which makes `windows-portable` and `windows-installer`.
       - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.signing == 'true'
+        with:
+          name: windows-portable-unsigned
+          path: ${{ env.OUT }}/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.signing != 'true'
         with:
           name: windows-installer
           path: ${{ env.OUT }}/AgentMux-*-x64-setup.exe
@@ -410,7 +483,7 @@ jobs:
 
       # ── Upload to GitHub Release (when release-tag is set) ─────────────────
       - name: Upload artifacts to GitHub Release
-        if: steps.in.outputs.release_tag != ''
+        if: steps.in.outputs.release_tag != '' && steps.mode.outputs.signing != 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -422,3 +495,209 @@ jobs:
             "$OUT"/msix/AgentMux_*_x64.msix \
             "$OUT"/AgentMux_*_windows-frontend-maps.tar.xz \
             --repo agentmuxai/agentmux --clobber
+
+  # ── Signing ───────────────────────────────────────────────────────────────────────────────────────────────────────
+  # The only job with the `release-signing` environment (v* tags only, plus main for one sign test at a time) and the
+  # only one that asks Azure for a token. What it unpacks is data: nothing from the archive is run, and the scripts it
+  # runs come from the revision of this file. No Azure session exists until the portable is unpacked and listed.
+  sign:
+    name: Windows x86_64 — sign, installer
+    needs: build
+    if: ${{ needs.build.outputs.signing == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write   # the one job that exchanges it, with Azure: the broker's grants are `build`'s
+    env:
+      WORK: ${{ github.workspace }}/sign-work
+      SIGNER: AgentMux Corp
+
+    steps:
+      # `build` decided this run is signed; this job checks it again from what it can see itself.
+      - name: The run is a release tag, or a sign test on main
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          EVENT: ${{ github.event_name }}
+          RUN_REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.sha }}
+          BUILT_SHA: ${{ needs.build.outputs.sha }}
+          SIGN_TEST: ${{ inputs.sign_test }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then
+            [ "$BUILT_SHA" = "$RUN_SHA" ] || { echo "::error::the build was of $BUILT_SHA, not the tagged commit $RUN_SHA"; exit 1; }
+          else
+            [ "$EVENT" = "workflow_dispatch" ] && [ "$RUN_REF" = "refs/heads/main" ] && [ "$SIGN_TEST" = "true" ] \
+              || { echo "::error::only a release tag, or a sign test on main, signs"; exit 1; }
+          fi
+
+      # In a called workflow `github.workflow_sha` is the caller's revision (a release's tagged commit: the built one). The
+      # revision of THIS file is in the identity token the job can ask for, as build-macos.yml's sign job does. Checked
+      # before anything is fetched from it: the file is main's, the subject is this environment, the ref is main or a v* tag.
+      - name: The identity token names build-windows.yml on main
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          CLAIMS=$(echo "$TOKEN" | jq -R 'split(".")[1] | @base64d | fromjson')
+          WANT="${GITHUB_REPOSITORY}/.github/workflows/build-windows.yml@refs/heads/main"
+          GOT=$(echo "$CLAIMS" | jq -r .job_workflow_ref)
+          SUB=$(echo "$CLAIMS" | jq -r .sub)
+          REF=$(echo "$CLAIMS" | jq -r .ref)
+          SHA=$(echo "$CLAIMS" | jq -r .job_workflow_sha)
+          [ "$GOT" = "$WANT" ] || { echo "::error::the identity token's job_workflow_ref is '$GOT', not '$WANT': is the caller using build-windows.yml@main?"; exit 1; }
+          [ "$SUB" = "repo:${GITHUB_REPOSITORY}:environment:release-signing" ] || { echo "::error::the identity token's sub is '$SUB', not this environment's"; exit 1; }
+          case "$REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "::error::the identity token's ref is '$REF': only main and v* tags sign"; exit 1 ;;
+          esac
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the identity token has no workflow revision"; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      # The scripts and the installer's definition come from the revision of this file, not from the built commit.
+      - name: Fetch the signing scripts from the workflow revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci-require-tools.sh
+            scripts/package-installer.ps1
+            scripts/windows-signing.ps1
+            packaging/windows
+            crates/cef/resources/win/agentmux.ico
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-portable-unsigned
+          path: ${{ env.WORK }}/in
+
+      # The archive is the one `build` made: its digest came by job output, which no other job of the run can set.
+      - name: The portable is the one the build job made
+        shell: bash
+        env:
+          WANT: ${{ needs.build.outputs.portable_sha256 }}
+          NAME: ${{ needs.build.outputs.portable_file }}
+        run: |
+          set -euo pipefail
+          [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the build job reported no digest for the portable"; exit 1; }
+          [[ "$NAME" =~ ^agentmux-[A-Za-z0-9._+-]+-x64-portable\.7z$ ]] || { echo "::error::the portable's name is not one this job knows"; exit 1; }
+          [ "$(find "$WORK/in" -type f | wc -l | tr -d ' ')" = 1 ] || { echo "::error::the artifact does not hold exactly the one file"; exit 1; }
+          GOT="$(sha256sum < "$WORK/in/$NAME" | cut -d' ' -f1)"
+          [ "$GOT" = "$WANT" ] || { echo "::error::the portable in the artifact is not the one the build job made"; exit 1; }
+          echo "PORTABLE_NAME=$NAME" >> "$GITHUB_ENV"
+
+      # 7-Zip does not write outside the folder it extracts into. Nothing in it is run.
+      - name: Unpack the portable
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$WORK/portable/${PORTABLE_NAME%.7z}"
+          mkdir -p "$dir"
+          7z x -y -o"$dir" "$WORK/in/$PORTABLE_NAME" > /dev/null
+          [ -f "$dir/agentmux.exe" ] && [ -d "$dir/runtime" ] || { echo "::error::the archive is not an AgentMux portable"; exit 1; }
+          echo "PORTABLE_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: List the files to sign
+        id: list
+        shell: pwsh
+        run: |
+          $list = Join-Path $env:WORK "to-sign.txt"
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action list -Dir $env:PORTABLE_DIR -ListFile $list
+          $files = (Get-Content -LiteralPath $list -Raw).TrimEnd()
+          $delim = "LIST_" + [guid]::NewGuid().ToString("N")
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "files<<$delim`n$files`n$delim" -Encoding utf8
+          "LIST_FILE=$list" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+
+      # From here on this job holds an Azure session. Everything it runs is the Azure actions and the revision's scripts.
+      - name: Sign in to Azure (OIDC, no secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Sign the binaries
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ steps.list.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      - name: Every file is signed by us, valid and timestamped
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action verify -Dir $env:PORTABLE_DIR -ListFile $env:LIST_FILE -Subject $env:SIGNER
+
+      # The same archive as `build` makes (scripts/package-portable.sh), from the signed folder.
+      - name: Pack the signed portable
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/out"
+          (cd "$PORTABLE_DIR" && 7z a -t7z -m0=lzma2 -mx=9 -ms=on -mmt=on "$WORK/out/$PORTABLE_NAME" . > /dev/null)
+          7z t "$WORK/out/$PORTABLE_NAME" > /dev/null
+
+      - name: Check Inno Setup
+        shell: bash
+        run: |
+          if ! bash .ci-helper/scripts/ci-require-tools.sh iscc > /dev/null 2>&1; then
+            choco install innosetup -y || echo "::warning::choco could not install innosetup; the check below decides"
+          fi
+          bash .ci-helper/scripts/ci-require-tools.sh iscc
+
+      # The version is the one `build` read from the built commit's package.json: this revision's own may be newer.
+      - name: Build the installer from the signed portable
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\package-installer.ps1" -PortableDir $env:PORTABLE_DIR -OutputDir (Join-Path $env:WORK "out") -Version $env:VERSION
+          $setup = Join-Path $env:WORK "out\AgentMux-$env:VERSION-x64-setup.exe"
+          if (-not (Test-Path -LiteralPath $setup)) { throw "no installer: $setup" }
+          "SETUP_FILE=$setup" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+
+      - name: Sign the installer
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ env.SETUP_FILE }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      - name: The installer is signed by us, valid and timestamped
+        shell: pwsh
+        run: |
+          $one = Join-Path $env:WORK "installer.txt"
+          Set-Content -LiteralPath $one -Value $env:SETUP_FILE -Encoding utf8
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action verify -Dir (Join-Path $env:WORK "out") -ListFile $one -Subject $env:SIGNER
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-portable
+          path: ${{ env.WORK }}/out/agentmux-*-x64-portable.7z
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-installer
+          path: ${{ env.WORK }}/out/AgentMux-*-x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7

@@ -21,33 +21,7 @@ use super::work_board::{BoardTask, EVENTS_RETENTION_MS};
 use super::work_queue::work_state;
 use super::StoreError;
 
-/// The tables, created with the board's (`work_board::SCHEMA`), with no schema version bump.
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_media (
-        id              INTEGER PRIMARY KEY AUTOINCREMENT,
-        work_id         TEXT NOT NULL,
-        sha256          TEXT NOT NULL,
-        name            TEXT NOT NULL,
-        kind            TEXT NOT NULL,
-        mime            TEXT NOT NULL DEFAULT '',
-        size            INTEGER NOT NULL DEFAULT 0,
-        caption         TEXT NOT NULL DEFAULT '',
-        attached_by     TEXT NOT NULL DEFAULT '',
-        attached_by_uid TEXT NOT NULL DEFAULT '',
-        attempt         INTEGER NOT NULL DEFAULT 0,
-        at              INTEGER NOT NULL,
-        removed_at      INTEGER,
-        removed_by      TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_ids_work_media_work ON db_work_media(work_id);
-    CREATE INDEX IF NOT EXISTS idx_ids_work_media_sha ON db_work_media(sha256);
-    CREATE TABLE IF NOT EXISTS db_work_ui (
-        work_id         TEXT PRIMARY KEY,
-        ui_change       INTEGER NOT NULL DEFAULT 0,
-        no_media_reason TEXT NOT NULL DEFAULT '',
-        reason_attempt  INTEGER NOT NULL DEFAULT 0,
-        updated_at      INTEGER NOT NULL DEFAULT 0
-    );";
+/// The tables are created and migrated by [`super::work_schema`] (versioned, ordered steps).
 
 /// Files on one task, and their total size (what is not removed).
 pub const MAX_FILES_PER_TASK: i64 = 30;

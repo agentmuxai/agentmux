@@ -74,9 +74,13 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
                 );
             }
             // For `move` the host is where the agent goes, not where the action runs: it is srv's to ask that computer.
+            if act.action == "open" && wants_view(&args) && remote_op::host_arg(&args).is_none() {
+                anyhow::bail!("Agents open: view shows another computer's agent, so it needs host (the computer's name as Agents list shows it)");
+            }
             if let Some(host) = remote_op::host_arg(&args).filter(|_| act.action != "move") {
                 let result = match act.action {
                     "list" | "status" => agents_hosts::across(cx, &args, act.action == "status", &host).await,
+                    "open" if wants_view(&args) => open_view(cx, &args, &host).await,
                     _ => remote_agents(cx, act.action, &args, &host).await,
                 };
                 let result = result.map_err(|e| anyhow::anyhow!(public_params(&format!("{e:#}"), act.rename)));
@@ -133,6 +137,25 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         }
         _ => Err(not_in_family()),
     }
+}
+
+/// `open` with `view: true`: show another computer's agent in a pane on this window, watching only.
+fn wants_view(args: &Value) -> bool {
+    args.get("view").and_then(Value::as_bool) == Some(true)
+}
+
+/// `Agents open` with `host` and `view: true`: srv puts a watching pane over `agent` of the paired computer `host` on
+/// this agent's own window (`/api/v1/agent/open_view`). Nothing runs on the other computer as a result, and the pane can't be
+/// made to drive: only its person's click in the pane does that.
+async fn open_view(cx: &ToolCtx<'_>, args: &Value, host: &str) -> Result<String> {
+    require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
+    // The public `agent` is `agent_id` by now (`ACTS` renames it for `OpenAgent`).
+    let agent = str_arg(args, "agent_id").ok_or_else(|| anyhow::anyhow!("missing required parameter: agent"))?;
+    let mut result = cx.post_json("/api/v1/agent/open_view", &json!({ "host": host, "agent": agent, "block_id": cx.block_id }), "agent open view").await?;
+    if let Some(body) = result.as_object_mut() {
+        body.insert("note".into(), json!("a watching view of the other computer's agent; only its person can turn on driving"));
+    }
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 
 /// `start`, `open`, `stop`, `set_seat`, `rename`, `env_get` or `env_set` on another machine (`host`): srv signs the request

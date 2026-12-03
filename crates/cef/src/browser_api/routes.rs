@@ -902,7 +902,7 @@ pub async fn owned_panes(
         owned.extend(req.panes);
         super::zoom::clear_unowned(&state, &owned, &req.handoff);
     }
-    crate::client::jsdialog::set_handoff(req.handoff);
+    crate::client::jsdialog::set_handoff(&state, req.handoff);
     crate::client::agent_downloads::set_workdirs(req.download_workdirs);
     crate::client::allowed_origins::replace_lists_confirmed(&state.site_limits, req.allowed, &req.unlimited);
     // A pane whose question is over reports its attempts again.

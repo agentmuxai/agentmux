@@ -70,7 +70,6 @@ impl CliInstall {
     /// Files the install script reads from `/tmp`, written before it runs.
     pub fn uploads(&self) -> Vec<Upload> {
         match self.source {
-            Source::Uv => cli_release::uv_uploads(&self.provider_id),
             Source::Npm | Source::Download => Vec::new(),
         }
     }
@@ -114,7 +113,6 @@ impl CliInstall {
         let routed = match self.source {
             Source::Npm => None,
             Source::Download => cli_release::download_argv(CONTAINER_CLI_DIR, &marker, &self.command, &self.provider_id, limits),
-            Source::Uv => cli_release::uv_argv(CONTAINER_CLI_DIR, &marker, &self.command, &self.provider_id, limits),
         };
         if let Some(argv) = routed {
             return argv;

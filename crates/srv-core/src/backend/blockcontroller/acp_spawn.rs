@@ -249,6 +249,8 @@ impl AcpController {
                     // instance's lifetime. reagentx P1 on PR #2338
                     // (thirty-third re-review).
                     outstanding_prompt_ids_wait.lock().unwrap().clear();
+                    // A compaction in progress died with the process: nothing will end its turn.
+                    crate::backend::context_reading::cancel_acp_compaction(&block_id_wait);
 
                     if let Some(ref broker) = broker_wait {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, -1, false);
@@ -276,6 +278,8 @@ impl AcpController {
                     // See the matching comment in the kill_rx branch above —
                     // same reasoning applies to a natural process exit.
                     outstanding_prompt_ids_wait.lock().unwrap().clear();
+                    // A compaction in progress died with the process: nothing will end its turn.
+                    crate::backend::context_reading::cancel_acp_compaction(&block_id_wait);
 
                     if let Some(ref broker) = broker_wait {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, exit_code, false);
@@ -321,6 +325,8 @@ impl AcpStdoutReader {
             let loaded = self.advance_handshake(&json, &mut state);
             self.on_session(&json, loaded);
             self.on_prompt_resolved(&json, &mut state);
+            // What the harness can do is not history: its commands count while it replays a session it loads.
+            self.watch_commands(&json);
             if !state.replaying && !state.recovered_error {
                 self.watch_for_loops(&json, &state);
                 self.watch_context(&json);
@@ -363,11 +369,31 @@ impl AcpStdoutReader {
         tx.try_send(cancel.to_string()).is_ok()
     }
 
+    /// The commands the agent announces (`available_commands_update`): compaction is offered when `compact` is one.
+    fn watch_commands(&self, json: &serde_json::Value) {
+        let Some(update) = json.pointer("/params/update").filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("available_commands_update")) else { return };
+        let commands = update.get("availableCommands").and_then(|c| c.as_array()).map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let name = c.get("name").and_then(|n| n.as_str())?.trim_start_matches('/').to_string();
+                    Some(AnnouncedCommand { name, takes_input: c.get("input").is_some_and(|i| !i.is_null()) })
+                })
+                .collect::<Vec<_>>()
+        });
+        self.inner_clone.lock().unwrap().announced_commands = Some(commands.unwrap_or_default());
+    }
+
+    /// Whether this agent offers compaction: it has announced a `compact` command.
+    fn offers_compaction(&self) -> bool {
+        self.inner_clone.lock().unwrap().announced_commands.as_ref().is_some_and(|cmds| cmds.iter().any(|c| c.name == "compact"))
+    }
+
     /// The agent's `usage_update` says how much its conversation holds. An ACP harness has no knob AgentMux can set for
     /// it, so its leader is told, held and never waking it, when it passes a level.
     fn watch_context(&self, json: &serde_json::Value) {
         let Some(update) = json.pointer("/params/update").filter(|u| u.get("sessionUpdate").and_then(|k| k.as_str()) == Some("usage_update")) else { return };
         let Some(used) = update.get("used").and_then(|u| u.as_u64()) else { return };
+        crate::backend::context_reading::observe_acp(&self.block_id_stdout, used, update.get("size").and_then(|s| s.as_u64()));
         let level = CONTEXT_NOTICES.iter().filter(|at| used >= **at).count();
         {
             let mut brakes = self.watch.lock().unwrap();
@@ -382,7 +408,7 @@ impl AcpStdoutReader {
             let Some(agent) = crate::identity::resolver::block_agent_id(&mstore, &block_id) else { return };
             let name = mstore.agent_def_get(&agent).ok().flatten().map(|d| d.name).unwrap_or_else(|| agent.clone());
             let window = size.map(|s| format!(" of its {}K window", s / 1000)).unwrap_or_default();
-            let note = format!("{name}'s conversation holds {}K tokens{window}; every call reads all of it, and AgentMux has no context budget for this harness.", used / 1000);
+            let note = format!("{name}'s conversation holds {}K tokens{window}; every call reads all of it. The agent is told at its turn ends.", used / 1000);
             crate::backend::worker_notes::tell_leader_held(&mstore, &agent, &note, &format!("acp-context-{block_id}"));
         });
     }
@@ -549,6 +575,12 @@ impl AcpStdoutReader {
             if let Some(ref tx) = inner.stdin_tx {
                 if tx.try_send(req).is_err() {
                     tracing::warn!(block_id = %self.block_id_stdout, "[acp] session/prompt send failed — channel full or closed");
+                    // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
+                    // or the next start sends it.
+                    inner.pending_prompt = Some(match inner.pending_prompt.take() {
+                        Some(later) => format!("{prompt}\n\n{later}"),
+                        None => prompt,
+                    });
                     // Mirror send_input's enqueue-failure
                     // rollback: this prompt was never
                     // really sent, so it must not be
@@ -646,7 +678,32 @@ impl AcpStdoutReader {
                     };
                     super::super::publish_controller_status(broker, &status);
                 }
+                let clean = json.get("error").is_none();
+                if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
+                    crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
+                }
+                if clean {
+                    crate::backend::context_reading::hold_hint_for_kind(&self.block_id_stdout, crate::backend::context_reading::HintFor::acp(self.offers_compaction()));
+                }
+                self.flush_queued_prompt();
             }
+        }
+    }
+
+    /// The turn is over: send the messages that arrived during it (`AcpController::submit_input` queues them in
+    /// `pending_prompt`) as the next prompt. Left queued when the process is gone: the next start sends it.
+    fn flush_queued_prompt(&self) {
+        let mut inner = self.inner_clone.lock().unwrap();
+        if inner.pending_prompt.is_none() || inner.stdin_tx.is_none() {
+            return;
+        }
+        // A message that arrived after the turn ended started the next one and took the queue with it; if another
+        // prompt is in flight now, what is queued waits for that turn's end.
+        if !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty() {
+            return;
+        }
+        if let Some(sid) = inner.session_id.clone() {
+            self.flush_pending_prompt(&mut inner, &sid);
         }
     }
 
@@ -687,15 +744,8 @@ mod brake_tests {
     use super::*;
     use serde_json::json;
 
-    fn reader() -> (AcpStdoutReader, mpsc::Receiver<String>) {
-        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
-        let (tx, rx) = mpsc::channel(32);
-        {
-            let mut inner = c.inner.lock().unwrap();
-            inner.stdin_tx = Some(tx);
-            inner.session_id = Some("sess-1".into());
-        }
-        let reader = AcpStdoutReader {
+    fn reader_of(c: &AcpController) -> AcpStdoutReader {
+        AcpStdoutReader {
             block_id_stdout: "brake-block".into(),
             broker_clone: None,
             filestore_clone: None,
@@ -707,8 +757,18 @@ mod brake_tests {
             event_bus_clone: None,
             global_output_zone: None,
             watch: Default::default(),
-        };
-        (reader, rx)
+        }
+    }
+
+    fn reader() -> (AcpStdoutReader, mpsc::Receiver<String>) {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        (reader_of(&c), rx)
     }
 
     fn failing_round(r: &AcpStdoutReader, n: usize) {
@@ -775,5 +835,318 @@ mod brake_tests {
             failing_round(&r, n);
         }
         assert!(rx.try_recv().is_err(), "an earlier conversation's failures are history, not a loop");
+    }
+
+    fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
+        let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().expect("a session/prompt")).unwrap();
+        assert_eq!(sent["method"], "session/prompt");
+        (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
+    }
+
+    /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
+    /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
+    #[tokio::test]
+    async fn a_message_sent_during_a_turn_waits_for_its_end_and_goes_then_as_the_next_prompt() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap(), SendOutcome::Sent);
+        let (first_id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "first");
+
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap(), SendOutcome::Deferred, "the answer says it waits");
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"third".to_vec())).unwrap(), SendOutcome::Deferred);
+        assert!(rx.try_recv().is_err(), "nothing is sent while the first prompt is in flight");
+
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+        let (next_id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "second\n\nthird", "what arrived during the turn goes as one prompt");
+        assert_ne!(next_id, first_id);
+        assert!(c.health_monitor.is_active_turn(), "the queued prompt starts the next turn");
+        assert_eq!(*c.outstanding_prompt_ids.lock().unwrap(), HashSet::from([next_id]));
+        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": next_id, "result": { "stopReason": "end_turn" } }).to_string());
+        assert!(rx.try_recv().is_err(), "nothing more is waiting");
+        assert!(!c.health_monitor.is_active_turn());
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"after".to_vec())).unwrap(), SendOutcome::Sent, "an idle agent gets it at once");
+    }
+
+    /// The turn ends by an error (the agent refused the prompt): a message queued behind it still goes.
+    #[tokio::test]
+    async fn a_message_queued_behind_a_turn_that_ends_in_an_error_still_goes() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "error": { "code": -32000, "message": "model error" } }).to_string());
+        assert_eq!(prompt_sent(&mut rx).1, "second");
+    }
+
+    /// The process is gone when the turn ends: the message stays queued for the next start, which sends it.
+    #[tokio::test]
+    async fn a_queued_message_stays_queued_when_the_process_is_gone_at_the_turns_end() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+        c.inner.lock().unwrap().stdin_tx = None;
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("second"));
+        assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
+        assert!(!c.health_monitor.is_active_turn());
+    }
+
+    /// A message that arrives after the turn ended, before the queue was flushed, goes first with what waited, in one
+    /// prompt; the flush then finds a turn in flight and sends nothing (a second prompt would be refused).
+    #[tokio::test]
+    async fn a_message_between_the_turns_end_and_the_flush_takes_the_queue_with_it() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+        }
+        let r = reader_of(&c);
+        c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+        let (first_id, _) = prompt_sent(&mut rx);
+        c.submit_input(BlockInputUnion::data(b"queued".to_vec())).unwrap();
+        // The reader has emptied the outstanding set and not yet flushed.
+        c.outstanding_prompt_ids.lock().unwrap().remove(&first_id);
+        assert_eq!(c.submit_input(BlockInputUnion::data(b"late".to_vec())).unwrap(), SendOutcome::Sent);
+        assert_eq!(prompt_sent(&mut rx).1, "queued\n\nlate");
+        r.flush_queued_prompt();
+        assert!(rx.try_recv().is_err(), "nothing is sent while that prompt is in flight");
+        assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+    }
+
+    /// The flush leaves the queue alone while a prompt is in flight.
+    #[tokio::test]
+    async fn the_flush_waits_while_a_prompt_is_in_flight() {
+        let c = AcpController::new("tab".into(), "brake-block".into(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(32);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.session_id = Some("sess-1".into());
+            inner.pending_prompt = Some("queued".into());
+        }
+        c.outstanding_prompt_ids.lock().unwrap().insert(9);
+        reader_of(&c).flush_queued_prompt();
+        assert!(rx.try_recv().is_err());
+        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
+    }
+
+    fn controller_in_session(block: &str) -> (AcpController, mpsc::Receiver<String>) {
+        let c = AcpController::new("tab".into(), block.into(), None, None, None, None);
+        let (tx, rx) = mpsc::channel(32);
+        c.set_session_for_test(tx, "sess-1");
+        (c, rx)
+    }
+
+    fn reader_for(c: &AcpController, block: &str) -> AcpStdoutReader {
+        let mut r = reader_of(c);
+        r.block_id_stdout = block.into();
+        r
+    }
+
+    fn usage(used: u64) -> String {
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "usage_update", "used": used, "size": 256_000 } } }).to_string()
+    }
+
+    fn end_turn(id: u64) -> String {
+        json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } }).to_string()
+    }
+
+    fn announce(names: &[&str]) -> String {
+        let cmds: Vec<_> = names.iter().map(|n| json!({ "name": n, "description": "x" })).collect();
+        json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": cmds } } }).to_string()
+    }
+
+    /// The agent's usage feeds the reading, and the turn's clean end holds the note naming what its harness can do.
+    #[tokio::test]
+    async fn a_turn_end_over_the_hint_size_holds_the_note_for_what_the_harness_offers() {
+        for (names, expect_compact) in [(vec!["init", "review"], false), (vec!["init", "compact"], true)] {
+            let block = format!("acp-hint-{}", uuid::Uuid::new_v4());
+            let (c, mut rx) = controller_in_session(&block);
+            let r = reader_for(&c, &block);
+            r.handle_line(announce(&names));
+            c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+            let (id, _) = prompt_sent(&mut rx);
+            r.handle_line(usage(130_000));
+            assert_eq!(crate::backend::context_reading::get(&block).and_then(|x| x.tokens), Some(130_000));
+            r.handle_line(end_turn(id));
+            let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+            assert!(message.contains("Your context is 130K of 256K tokens."), "{message}");
+            assert_eq!(message.contains("Agents compact"), expect_compact, "{message}");
+            crate::backend::context_reading::forget(&block);
+        }
+    }
+
+    /// A turn that ends in an error gives no hint.
+    #[tokio::test]
+    async fn a_turn_that_ends_in_an_error_holds_no_note() {
+        let block = format!("acp-hint-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        c.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+        let (id, _) = prompt_sent(&mut rx);
+        r.handle_line(usage(130_000));
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "model error" } }).to_string());
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+        assert_eq!(message, "next");
+        crate::backend::context_reading::forget(&block);
+    }
+
+    /// A new process has announced nothing yet: the commands of the old one don't count for it.
+    #[tokio::test]
+    async fn the_announced_commands_are_forgotten_when_the_agent_starts_again() {
+        let block = format!("acp-cmds-{}", uuid::Uuid::new_v4());
+        let (c, _rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        r.handle_line(announce(&["/compact"]));
+        assert!(r.offers_compaction(), "a leading slash is not part of the name");
+        c.inner.lock().unwrap().announced_commands = None;
+        assert!(!r.offers_compaction());
+    }
+
+    /// The flush cannot enqueue (the writer has gone): what was queued stays queued for the next start.
+    #[tokio::test]
+    async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
+        let block = format!("acp-flush-{}", uuid::Uuid::new_v4());
+        let (c, rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        c.inner.lock().unwrap().pending_prompt = Some("queued".into());
+        drop(rx);
+        r.flush_queued_prompt();
+        assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
+        assert!(c.outstanding_prompt_ids.lock().unwrap().is_empty());
+        assert!(!c.health_monitor.is_active_turn());
+    }
+
+    /// What each pinned harness announced in a recorded signed-out probe, and so whether AgentMux offers its agents
+    /// compaction: only OpenCode answers `session/new` signed out, with commands that do not include `compact`; the
+    /// others announce nothing there (dsh) or need a sign-in first (Pi, Copilot, Grok), so nothing is offered yet.
+    #[tokio::test]
+    async fn the_recorded_harness_answers_say_what_each_announces() {
+        let fixtures: [(&str, &str, Option<Vec<&str>>); 5] = [
+            ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl"), None),
+            ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl"), None),
+            ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl"), None),
+            ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl"), None),
+            ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl"), Some(vec!["customize-opencode", "init", "review"])),
+        ];
+        for (name, lines, announced) in fixtures {
+            let c = AcpController::new("tab".into(), format!("acp-fixture-{name}"), None, None, None, None);
+            let r = reader_of(&c);
+            for line in lines.lines() {
+                r.handle_line(line.to_string());
+            }
+            assert_eq!(c.inner.lock().unwrap().announced_commands.as_ref().map(|v| v.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()), announced, "{name}");
+            assert!(!r.offers_compaction(), "{name} offers no compaction");
+        }
+    }
+
+    /// A harness announces what it can do before it answers `session/load`: those commands count, because a restored agent
+    /// would otherwise refuse `Agents compact` until the harness happened to announce them again (#8943).
+    #[tokio::test]
+    async fn commands_announced_while_a_session_loads_are_kept() {
+        let c = AcpController::new("tab".into(), "acp-load".into(), None, None, None, None);
+        let r = reader_of(&c);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.loading_session = Some("old-sid".into());
+            inner.session_request_id = Some(5);
+        }
+        r.handle_line(announce(&["compact"]));
+        assert!(r.offers_compaction(), "announced during the replay");
+    }
+
+    /// The compaction is the `/compact` prompt's, and only that prompt's end finishes it: an error answering another prompt
+    /// while it runs neither drops it nor ends it (#8943).
+    #[tokio::test]
+    async fn a_compaction_belongs_to_the_prompt_that_carried_it() {
+        let block = format!("acp-compact-{}", uuid::Uuid::new_v4());
+        let (c, mut rx) = controller_in_session(&block);
+        let r = reader_for(&c, &block);
+        r.handle_line(usage(400_000));
+        crate::backend::context_reading::begin_acp_compaction(&block);
+        c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap();
+        let (id, text) = prompt_sent(&mut rx);
+        assert_eq!(text, "/compact");
+        r.handle_line(json!({ "jsonrpc": "2.0", "id": id + 100, "error": { "code": -32603, "message": "an earlier prompt" } }).to_string());
+        assert!(crate::backend::context_reading::get(&block).is_some_and(|x| x.compacting), "still compacting");
+        r.handle_line(usage(390_000));
+        r.handle_line(end_turn(id));
+        r.handle_line(usage(60_000));
+        let (message, _held) = crate::backend::reactive::held_notes::attach(&block, "next");
+        assert!(message.contains("Compacted: 400K to 60K tokens."), "{message}");
+        crate::backend::context_reading::forget(&block);
+    }
+
+    /// `Agents fresh` forgets the saved session, so the launch that follows asks every harness for `session/new` and not
+    /// `session/resume` of the old one: checked against each harness's recorded `initialize` answer, where the same answer
+    /// with a saved session asks to load or resume it.
+    #[tokio::test]
+    async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session() {
+        let fixtures = [
+            ("dsh", include_str!("acp_fixtures/dsh-0.2.2-rc.5-signed-out.jsonl")),
+            ("pi", include_str!("acp_fixtures/pi-acp-0.0.35-signed-out.jsonl")),
+            ("grok", include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl")),
+            ("copilot", include_str!("acp_fixtures/copilot-1.0.115-signed-out.jsonl")),
+            ("opencode", include_str!("acp_fixtures/opencode-1.19.6-signed-out.jsonl")),
+        ];
+        for (name, lines) in fixtures {
+            let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
+            let method_after = |saved: Option<&str>| {
+                let c = AcpController::new("tab".into(), format!("acp-fresh-{name}"), None, None, None, None);
+                let (tx, mut rx) = mpsc::channel(8);
+                {
+                    let mut inner = c.inner.lock().unwrap();
+                    inner.stdin_tx = Some(tx);
+                    inner.init_request_id = Some(1);
+                    inner.resume_session_id = saved.map(str::to_string);
+                }
+                reader_of(&c).handle_line(initialized.to_string());
+                serde_json::from_str::<serde_json::Value>(&rx.try_recv().expect("a session request")).unwrap()["method"].as_str().unwrap().to_string()
+            };
+            assert_eq!(method_after(None), "session/new", "{name}: a fresh start opens a new session");
+            assert_ne!(method_after(Some("old-sid")), "session/new", "{name}: a saved session would be taken back");
+        }
+    }
+
+    /// `Agents compact` is offered by what the harness announced: a `compact` with an input hint takes a focus, one
+    /// without takes none, and a harness that announced no `compact` is refused with what to do instead.
+    #[tokio::test]
+    async fn the_compaction_request_follows_what_the_harness_announced() {
+        let c = AcpController::new("tab".into(), "acp-request".into(), None, None, None, None);
+        let r = reader_of(&c);
+        assert!(c.compaction_request().unwrap_err().contains("Agents fresh"), "nothing announced yet");
+        r.handle_line(announce(&["init", "review"]));
+        assert!(c.compaction_request().unwrap_err().contains("announced no compaction command"));
+        r.handle_line(announce(&["compact"]));
+        assert_eq!(c.compaction_request(), Ok(false));
+        r.handle_line(json!({ "jsonrpc": "2.0", "method": "session/update", "params": { "update": { "sessionUpdate": "available_commands_update", "availableCommands": [{ "name": "compact", "description": "x", "input": { "hint": "instructions" } }] } } }).to_string());
+        assert_eq!(c.compaction_request(), Ok(true));
     }
 }

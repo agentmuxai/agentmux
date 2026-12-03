@@ -158,4 +158,19 @@ describe("StoppedAgents", () => {
         expect(container.querySelectorAll(".swarm-nopane .swarm-stopped__row").length).toBe(2);
         expect(container.querySelectorAll('[aria-label="Stopped agents"] .swarm-stopped__count')[0].textContent).toBe("1");
     });
+
+    it("offers an agent on a removed harness a move and a delete, and says why it was refused without the code", async () => {
+        const gone: AgentRuntime = { ...agent("k"), provider: "kimi" };
+        const why = "INVALID_PROVIDER: Kimi is no longer available in AgentMux: it was removed in this version. Change this agent to another harness, or delete it.";
+        const { container, getByRole, getByTestId, queryByTestId } = render(() => (
+            <StoppedAgents agents={() => [agent("a"), gone]} hasLive={() => false} onOpen={async () => why} onStart={() => {}} />
+        ));
+        expect(container.querySelectorAll("[data-testid=removed-harness-actions]").length, "only the removed harness's agent").toBe(1);
+        fireEvent.click(getByRole("button", { name: "Open Agent k" }));
+        await vi.waitFor(() => expect(container.querySelector(".swarm-stopped__error")).toBeTruthy());
+        expect(container.querySelector(".swarm-stopped__error")!.textContent).toBe(why.replace("INVALID_PROVIDER: ", ""));
+        expect(getByTestId("removed-harness-move")).toBeTruthy();
+        expect(getByTestId("removed-harness-delete")).toBeTruthy();
+        expect(queryByTestId("removed-harness-confirm")).toBeNull();
+    });
 });

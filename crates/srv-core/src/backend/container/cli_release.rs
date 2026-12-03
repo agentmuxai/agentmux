@@ -1,20 +1,17 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The container route for the agent CLIs that are not on npm: goose, grok and muse (a pinned release
-//! file) and aider and kimi (a pinned `uv` and a hash-locked wheel set). The same registries as the host's own copy
-//! (`backend::cli_download::SPECS`, `backend::cli_uv::UV_SPECS`) give the URL, the SHA-256 and the size, so one pin
+//! The container route for the agent CLIs that are not on npm: grok and muse (a pinned release file). The same
+//! registry as the host's own copy (`backend::cli_download::SPECS`) gives the URL, the SHA-256 and the size, so one pin
 //! covers both. No vendor script is run, and nothing a caller sends decides what is fetched: the script gets its
 //! values from the registry as positional parameters, never spliced into the script text.
 //!
 //! The install lands in the per-agent volume (`/home/agent/.agentmux/cli`) beside the npm installs and ends with the
-//! same completion marker: `bin/<command>` for a release file, `venv/bin/<command>` for a Python tool.
+//! same completion marker: `bin/<command>` for a release file.
 //! SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md, PR 5d.
 
-use std::time::Duration;
 
 use crate::backend::cli_download::{self, Archive, Asset, DownloadSpec};
-use crate::backend::cli_uv::{self, UvSpec};
 use crate::backend::container::cli::InstallLimits;
 
 /// How a CLI gets into the container.
@@ -24,8 +21,6 @@ pub enum Source {
     Npm,
     /// One pinned file from the vendor, checked against a SHA-256 in the registry.
     Download,
-    /// A pinned `uv` and a hash-locked set of wheels.
-    Uv,
 }
 
 /// A file the install script reads, written into the container's `/tmp` before it runs.
@@ -36,23 +31,18 @@ pub struct Upload {
 }
 
 impl Source {
-    /// The time limits of one install. A download is one file; a Python install fetches an interpreter and then
-    /// the wheels (the host allows 20 minutes a step).
+    /// The time limits of one install. A download is one file.
     pub fn limits(self) -> InstallLimits {
         match self {
             Source::Npm | Source::Download => InstallLimits::default(),
-            Source::Uv => InstallLimits { run: Duration::from_secs(2700), script: Duration::from_secs(1200) },
         }
     }
 }
 
 /// The registry entry for a provider's non-npm route, if it has one that can run in a Linux container.
 pub fn source_for(provider_id: &str) -> Option<(Source, &'static str)> {
-    if let Some(spec) = cli_download::download_spec(provider_id) {
-        return has_linux(spec.assets).then_some((Source::Download, spec.version));
-    }
-    let spec = cli_uv::uv_spec(provider_id)?;
-    has_linux(cli_uv::UV.assets).then_some((Source::Uv, spec.version))
+    let spec = cli_download::download_spec(provider_id)?;
+    has_linux(spec.assets).then_some((Source::Download, spec.version))
 }
 
 fn has_linux(assets: &[Asset]) -> bool {
@@ -105,33 +95,7 @@ pub fn download_argv(dir: &str, marker: &str, command: &str, provider_id: &str, 
     Some(argv)
 }
 
-/// The names of the two files [`uv_argv`] reads from `/tmp`.
-pub fn uv_upload_names(provider_id: &str) -> (String, String) {
-    (format!("agentmux-lock-{provider_id}.txt"), format!("agentmux-tools-{provider_id}.txt"))
-}
-
-/// What the Python install reads: the hash-locked requirements and, for a package built from its sdist, the build
-/// tools' entries of that lock.
-pub fn uv_uploads(provider_id: &str) -> Vec<Upload> {
-    let Some(spec) = cli_uv::uv_spec(provider_id) else { return Vec::new() };
-    let (lock, tools) = uv_upload_names(provider_id);
-    vec![
-        Upload { name: lock, bytes: spec.lock.as_bytes().to_vec() },
-        Upload { name: tools, bytes: cli_uv::build_tools_lock(spec).into_bytes() },
-    ]
-}
-
-/// argv that installs a Python tool with the pinned `uv`. `None` when the provider has no entry in the uv registry.
-pub fn uv_argv(dir: &str, marker: &str, command: &str, provider_id: &str, limits: InstallLimits) -> Option<Vec<String>> {
-    let spec: &UvSpec = cli_uv::uv_spec(provider_id)?;
-    let (lock, tools) = uv_upload_names(provider_id);
-    let mut argv = head(UV_SCRIPT.as_str(), dir, marker, command, limits);
-    argv.extend([spec.python.to_string(), format!("/tmp/{lock}"), format!("/tmp/{tools}"), spec.build_from_sdist.join(" ")]);
-    argv.extend(asset_params(cli_uv::UV.assets));
-    Some(argv)
-}
-
-/// The steps both scripts share. `$1` install dir, `$2` marker, `$3` command, `$4` seconds one network step may
+/// The steps of the script. `$1` install dir, `$2` marker, `$3` command, `$4` seconds one network step may
 /// run; the rest is the script's own.
 const COMMON: &str = r#"set -eu
 DIR="$1"; MARKER="$2"; BIN="$3"; LIMIT="$4"; shift 4
@@ -188,39 +152,8 @@ rm -rf "$DIR/bin"
 mv "$STAGE/bin" "$DIR/bin"
 : > "$DIR/$MARKER""#;
 
-/// `$1` Python version, `$2` hash-locked requirements, `$3` the build tools' lock entries, `$4` packages built from
-/// their sdist (space separated, may be empty), then six parameters per Linux asset of `uv`.
-///
-/// The venv is made where it will live (its scripts name its own path), so a failed attempt removes it, and an
-/// older pin's marker goes first: "marker present" always means "complete".
-const UV_BODY: &str = r#"PYTHON="$1"; LOCK="$2"; TOOLS="$3"; SDIST="$4"; shift 4
-pick "$@"
-rm -f "$DIR"/.installed-*
-rm -rf "$STAGE" "$DIR/venv" "$DIR/python" "$DIR/python-bin" "$DIR/.uv-cache"
-mkdir -p "$STAGE"
-trap 'rc=$?; rm -rf "$STAGE" "$DIR/.uv-cache" "$LOCK" "$TOOLS"; [ -f "$DIR/$MARKER" ] || rm -rf "$DIR/venv" "$DIR/python" "$DIR/python-bin"; exit $rc' EXIT
-fetch "$URL" "$SHA" "$SIZE" "$STAGE/uv.download"
-unpack "$KIND" "$STAGE/uv.download" "$EXE" "$STAGE/uv"
-export UV_CACHE_DIR="$DIR/.uv-cache" UV_PYTHON_INSTALL_DIR="$DIR/python" UV_PYTHON_BIN_DIR="$DIR/python-bin" \
-    UV_NO_MODIFY_PATH=1 UV_PYTHON_DOWNLOADS=automatic UV_NO_PROGRESS=1 NO_COLOR=1
-unset UV_INDEX_URL UV_DEFAULT_INDEX UV_EXTRA_INDEX_URL UV_INDEX UV_FIND_LINKS UV_PYTHON UV_PROJECT_ENVIRONMENT \
-    UV_REQUIRE_HASHES VIRTUAL_ENV PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_FIND_LINKS
-UV="$STAGE/uv"
-timeout -k 15 "$LIMIT" "$UV" venv --managed-python --python "$PYTHON" --no-config "$DIR/venv"
-set -- pip install --no-config --python "$DIR/venv/bin/python" --default-index https://pypi.org/simple \
-    --require-hashes --only-binary :all: --no-deps
-if [ -n "$SDIST" ]; then
-    timeout -k 15 "$LIMIT" "$UV" "$@" -r "$TOOLS"
-    for p in $SDIST; do set -- "$@" --no-binary "$p"; done
-    set -- "$@" --no-build-isolation
-fi
-timeout -k 15 "$LIMIT" "$UV" "$@" -r "$LOCK"
-"$DIR/venv/bin/$BIN" --version >/dev/null
-: > "$DIR/$MARKER""#;
-
-/// The two scripts, assembled once.
+/// The script, assembled once.
 pub static DOWNLOAD_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{COMMON}{DOWNLOAD_BODY}"));
-pub static UV_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{COMMON}{UV_BODY}"));
 
 #[cfg(test)]
 #[path = "cli_release_tests.rs"]

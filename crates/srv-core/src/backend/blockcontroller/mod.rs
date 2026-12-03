@@ -812,7 +812,8 @@ pub enum AgentDelivery {
 ///   `{type:"user",…}` line on the live stdin, mid-turn included. It is queued
 ///   only while the process is starting up, restarting or stopping.
 /// - **ACP** agents receive the message as a `session/prompt` (the ACP controller's
-///   `send_input` already wraps raw input that way).
+///   `send_input` already wraps raw input that way). They take one prompt at a time, so a message
+///   that arrives mid-turn is queued and sent when the turn ends ([`AgentDelivery::StructuredDeferred`]).
 /// - **App Server** (Codex) agents have no PTY either: the message is queued/dispatched
 ///   as a `turn/start` request via [`app_server_controller::AppServerController::send_message`].
 /// - Everything else (shell/term PTY agents, one-shot subprocess agents) is reported
@@ -870,9 +871,12 @@ pub fn deliver_agent_message_from(
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
-        agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
         held.delivered();
-        return Ok(AgentDelivery::Structured);
+        return Ok(match outcome {
+            SendOutcome::Sent => AgentDelivery::Structured,
+            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+        });
     }
 
     if let Some(app_server_ctrl) = ctrl
@@ -1010,6 +1014,12 @@ pub fn resync_controller(
 
     if is_closing(block_id) {
         return Err(format!("resync_controller: block {block_id} is closing"));
+    }
+
+    // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
+    let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
+    if let Some(why) = super::providers::retired_reason(&provider) {
+        return Err(why.to_string());
     }
 
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;

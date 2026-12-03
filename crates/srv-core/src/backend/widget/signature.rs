@@ -189,17 +189,19 @@ pub fn describe(id: &str, signer: Option<&str>, pins: &Pins) -> WidgetSignatureI
     WidgetSignatureInfo { state, publisher, fingerprint: signer.map(fingerprint), pinned: pinned.map(|p| fingerprint(p)) }
 }
 
+/// The pins that read, each on its own; one this build cannot read is kept on disk by [`write_pins`].
 pub fn read_pins(path: &Path) -> Pins {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    crate::backend::json_keep::read_entries(path)
 }
 
+/// Writes `pins`, and keeps every pin already on disk that this build cannot read, exactly as it was.
 pub fn write_pins(path: &Path, pins: &Pins) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(pins).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    crate::backend::json_keep::write_entries(path, pins)
+}
+
+/// [`write_pins`] for forgetting `removed`: dropped from the file even when this build cannot read it.
+pub fn write_pins_removing(path: &Path, pins: &Pins, removed: &str) -> Result<(), String> {
+    crate::backend::json_keep::write_entries_removing(path, pins, &[removed])
 }
 
 #[cfg(any(test, feature = "test-support"))]

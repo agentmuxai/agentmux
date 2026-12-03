@@ -42,7 +42,7 @@ describe("connector order", () => {
     it("lists every connector in the catalog's order with the text-only agents last, when nothing is connected", () => {
         const entries = connectorEntries([], null);
         expect(entries.map((e) => e.key)).toEqual([
-            "agentmux", "github", "gmail", "calendar", "drive", "aws", "openai", "anthropic", "slack", "custom", "xai", "kimi",
+            "agentmux", "github", "gmail", "calendar", "drive", "aws", "openai", "anthropic", "slack", "custom", "xai",
         ]);
         expect(entries.every((e) => !e.connected && e.state === null)).toBe(true);
     });
@@ -56,7 +56,7 @@ describe("connector order", () => {
 
     it("is the same order however many accounts there are (the order is data, never the pane's width)", () => {
         const some = connectorEntries([google("g1", "me@example.com", ["gmail"])], null).map((e) => e.key);
-        expect(some).toEqual(["gmail", "agentmux", "github", "calendar", "drive", "aws", "openai", "anthropic", "slack", "custom", "xai", "kimi"]);
+        expect(some).toEqual(["gmail", "agentmux", "github", "calendar", "drive", "aws", "openai", "anthropic", "slack", "custom", "xai"]);
     });
 });
 
@@ -70,7 +70,6 @@ describe("a connector that is not connected", () => {
     it("offers How to connect, not a button that does nothing, for an agent that signs in inside its own pane", () => {
         const entries = connectorEntries([], null);
         expect(byKey(entries, "xai").control).toBe("howto");
-        expect(byKey(entries, "kimi").control).toBe("howto");
         expect(byKey(entries, "xai").textOnly).toBe(true);
     });
 });
@@ -148,7 +147,6 @@ describe("Connect stays (§4.10)", () => {
     it("is not on the agents that sign in inside their own pane", () => {
         const entries = connectorEntries([], null);
         expect(byKey(entries, "xai").canAdd).toBe(false);
-        expect(byKey(entries, "kimi").canAdd).toBe(false);
     });
 });
 
