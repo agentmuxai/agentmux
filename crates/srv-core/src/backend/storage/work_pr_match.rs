@@ -25,21 +25,7 @@ use super::store::Store;
 use super::work_card_prs::github_repo;
 use super::StoreError;
 
-/// The table, created with the board's (`work_board::SCHEMA`).
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_pr_unmatched (
-        repo       TEXT NOT NULL,
-        number     INTEGER NOT NULL,
-        state      TEXT NOT NULL DEFAULT 'open',
-        agent_id   TEXT NOT NULL DEFAULT '',
-        task_ref   TEXT NOT NULL DEFAULT '',
-        why        TEXT NOT NULL DEFAULT '',
-        head       TEXT NOT NULL DEFAULT '',
-        updated_at INTEGER NOT NULL DEFAULT 0,
-        first_seen INTEGER NOT NULL DEFAULT 0,
-        last_seen  INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (repo, number)
-    );";
+/// The table is created and migrated by [`super::work_schema`] (versioned, ordered steps).
 
 /// How long a task still counts as the agent's after it was last theirs.
 pub const HELD_WINDOW_MS: i64 = 14 * 24 * 60 * 60 * 1000;

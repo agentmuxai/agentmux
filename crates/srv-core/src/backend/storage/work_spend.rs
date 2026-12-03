@@ -17,47 +17,8 @@ use super::store::Store;
 use super::StoreError;
 use crate::backend::usage_of::Buckets;
 
-/// The tables, created with the board's (`work_board::SCHEMA`), with no schema version bump.
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_spend (
-        work_id        TEXT NOT NULL,
-        stage          TEXT NOT NULL,
-        agent          TEXT NOT NULL,
-        host           TEXT NOT NULL,
-        provider       TEXT NOT NULL,
-        model          TEXT NOT NULL,
-        cause          TEXT NOT NULL,
-        basis          TEXT NOT NULL,
-        calls          INTEGER NOT NULL DEFAULT 0,
-        uncached_input INTEGER NOT NULL DEFAULT 0,
-        cache_read     INTEGER NOT NULL DEFAULT 0,
-        cache_write_5m INTEGER NOT NULL DEFAULT 0,
-        cache_write_1h INTEGER NOT NULL DEFAULT 0,
-        output         INTEGER NOT NULL DEFAULT 0,
-        reasoning      INTEGER NOT NULL DEFAULT 0,
-        first_at       INTEGER NOT NULL,
-        last_at        INTEGER NOT NULL,
-        PRIMARY KEY (work_id, stage, agent, host, provider, model, cause, basis)
-    );
-    CREATE TABLE IF NOT EXISTS db_work_spend_calls (
-        zone TEXT NOT NULL,
-        id   TEXT NOT NULL,
-        at   INTEGER NOT NULL,
-        PRIMARY KEY (zone, id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_ids_work_spend_calls_at ON db_work_spend_calls(at);
-    CREATE TABLE IF NOT EXISTS db_work_closed (
-        work_id TEXT PRIMARY KEY,
-        how     TEXT NOT NULL,
-        at      INTEGER NOT NULL
-    );";
-
-/// Columns of the calls table that its first build did not have: where a call was counted (a [`SpendKey`]) and what
-/// has been counted for it, so a call that grows after many others arrived still adds its growth to the same row.
-pub(crate) const CALL_COLUMNS: [&str; 2] = [
-    "ALTER TABLE db_work_spend_calls ADD COLUMN key TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE db_work_spend_calls ADD COLUMN counted TEXT NOT NULL DEFAULT ''",
-];
+/// The tables are created and migrated by [`super::work_schema`] (versioned, ordered steps), which
+/// also adds the columns a later release wrote.
 
 /// How long a counted call is remembered, so a transcript replayed from far back still adds nothing.
 const CALLS_KEPT_MS: i64 = 90 * 24 * 3600 * 1000;

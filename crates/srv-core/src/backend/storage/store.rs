@@ -202,15 +202,10 @@ impl Store {
         conn.execute_batch(super::work_claims::SCHEMA)?;
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
-        super::work_boards::apply_schema(&conn)?;
+        super::work_schema::apply(&conn)?;
+        super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
-        conn.execute_batch(super::work_deps::SCHEMA)?;
-        conn.execute_batch(super::work_prs::SCHEMA)?;
-        conn.execute_batch(super::work_card_prs::SCHEMA)?;
-        super::migrations::apply_additive_columns(&conn, super::work_card_prs::COLUMNS)?;
-        conn.execute_batch(super::work_pr_match::SCHEMA)?;
-        conn.execute_batch(super::work_media::SCHEMA)?;
         Ok(conn.execute_batch(super::google_grants::SCHEMA)?)
     }
 
@@ -277,17 +272,15 @@ impl Store {
              PRAGMA temp_store=MEMORY;",
         )?;
         check_schema_compat(&conn, IDENTITY_STORE_SCHEMA_VERSION, "identity-store.db")?;
+        // The Kanban's tables have their own version in the same file: refuse a newer shape before
+        // anything here writes (see work_schema's module doc for why it is not this store's number).
+        super::work_schema::check_before_open(&conn)?;
         run_identity_store_schema(&conn)?;
         conn.execute_batch(super::work_claims::SCHEMA)?;
         conn.execute_batch(super::coord_posts::SCHEMA)?;
         conn.execute_batch(super::bulletins::SCHEMA)?;
-        super::work_boards::apply_schema(&conn)?;
-        conn.execute_batch(super::work_deps::SCHEMA)?;
-        conn.execute_batch(super::work_prs::SCHEMA)?;
-        conn.execute_batch(super::work_card_prs::SCHEMA)?;
-        super::migrations::apply_additive_columns(&conn, super::work_card_prs::COLUMNS)?;
-        conn.execute_batch(super::work_pr_match::SCHEMA)?;
-        conn.execute_batch(super::work_media::SCHEMA)?;
+        super::work_schema::apply(&conn)?;
+        super::work_boards::seed_main(&conn)?;
         super::job_runs::apply_schema(&conn)?;
         super::dreams::apply_schema(&conn)?;
         conn.execute_batch(super::google_grants::SCHEMA)?;
