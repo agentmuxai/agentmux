@@ -202,8 +202,18 @@ pub struct CommandSessionRestoreData {
 #[serde(rename_all = "snake_case")]
 pub struct SessionRestoreResult {
     pub block_id: String,
+    /// Bytes written back; 0 when `outcome` is `kept_live`.
     #[ts(type = "number")]
     pub restored_bytes: u64,
+    /// `restored`: the archive is now the pane's transcript. `kept_live`: the pane has output newer than the archive,
+    /// nothing was replaced, and the stale archive marker was cleared.
+    pub outcome: String,
+    /// Lines of the archive that was written back (`restored`), or lines of the transcript that was kept (`kept_live`).
+    #[ts(type = "number")]
+    pub lines: u64,
+    /// When the archive was made, in milliseconds since the epoch; 0 when the pane carried no date for it.
+    #[ts(type = "number")]
+    pub archived_at_ms: i64,
 }
 
 /// Request for session:export — read session output and return as base64 JSONL.
