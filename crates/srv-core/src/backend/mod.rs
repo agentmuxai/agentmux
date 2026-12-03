@@ -7,6 +7,7 @@ pub mod open_here_mark;
 pub mod agent_route;
 pub mod session_snapshot;
 pub mod agent_grants;
+pub mod json_keep;
 pub mod agent_line;
 pub mod agent_seat;
 pub mod agent_availability;
