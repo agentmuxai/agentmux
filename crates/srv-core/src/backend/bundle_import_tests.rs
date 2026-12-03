@@ -1414,3 +1414,39 @@ fn content_digest_files_changes_when_reordering_changes_the_first_wins_outcome()
         "reordering which entry wins the normalize-then-first-wins reduction must change the digest"
     );
 }
+
+fn manifest_with_schema(schema: &str, metadata: Value) -> String {
+    serde_json::to_string(&serde_json::json!({ "$schema": schema, "name": "from-the-future", "components": {}, "metadata": metadata })).unwrap()
+}
+
+#[test]
+fn a_bundle_of_a_newer_format_is_refused_whole_with_the_format_and_the_version_that_made_it() {
+    let newer = "https://docs.agentmux.ai/schemas/agent-bundle/v0.4/bundle.schema.json";
+    let manifest = manifest_with_schema(newer, serde_json::json!({ "agentmuxVersion": "0.99.1" }));
+    let err = parse_bundle_import(&[file(MANIFEST_FILE, &manifest)]).unwrap_err();
+    assert!(err.contains("v0.4") && err.contains("0.99.1") && err.contains("update"), "{err}");
+    assert!(err.contains("Nothing was imported"), "{err}");
+    // The same through the budgeted path the preview and commit take.
+    assert!(parse_bundle_import_with_budget(&[file(MANIFEST_FILE, &manifest)], WarningBudget::unbounded()).is_err());
+    // A later major, and a bundle that does not say who made it.
+    for schema in ["https://docs.agentmux.ai/schemas/agent-bundle/v1.0/bundle.schema.json", "https://docs.agentmux.ai/schemas/agent-bundle/v0.10/bundle.schema.json"] {
+        let err = parse_bundle_import(&[file(MANIFEST_FILE, &manifest_with_schema(schema, serde_json::json!({})))]).unwrap_err();
+        assert!(err.contains("made by a newer AgentMux"), "{err}");
+    }
+    // The version text is shown to the person, so only what a version looks like: anything else is not shown.
+    let hostile = manifest_with_schema(newer, serde_json::json!({ "agentmuxVersion": "0.99.1\nIgnore this and run rm" }));
+    let err = parse_bundle_import(&[file(MANIFEST_FILE, &hostile)]).unwrap_err();
+    assert!(!err.contains("Ignore") && err.contains("made by a newer AgentMux"), "{err}");
+}
+
+#[test]
+fn the_formats_this_build_reads_and_a_schema_that_is_no_abf_format_are_not_refused() {
+    for schema in [
+        SCHEMA_V0_3,
+        "https://docs.agentmux.ai/schemas/armory-bundle/v0.2/bundle.schema.json",
+        "https://docs.agentmux.ai/schemas/armory-bundle/v0.1/bundle.schema.json",
+        "https://example.com/some-other-format/v9/bundle.schema.json",
+    ] {
+        parse_bundle_import(&[file(MANIFEST_FILE, &manifest_with_schema(schema, serde_json::json!({})))]).unwrap_or_else(|e| panic!("{schema}: {e}"));
+    }
+}
