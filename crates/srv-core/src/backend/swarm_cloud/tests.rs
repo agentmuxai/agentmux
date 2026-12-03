@@ -131,8 +131,7 @@ fn another_channel_the_registry_lists_is_not_a_cloud_machine() {
         host_id: "host:narko".into(),
         display_name: "narko".into(),
         tier: "host",
-        paired_computer: None,
-        channels: vec![RemoteChannel { channel: "dev-fix".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(), route: None }],
+        channels: vec![RemoteChannel { channel: "dev-fix".into(), seen_at_ms: NOW, stale: false, os: String::new(), agents: Vec::new(), route: None, paired_computer: None }],
     });
     let installs = vec![install(7, "narko", "dev-fix", PRESENCE_VERSION_LINES, 0), install(8, "narko", "unlisted", PRESENCE_VERSION_LINES, 0)];
     add_cloud(&mut snap, Some(&CloudView { installs, state: CloudState::Ok }), None, &[], NOW);

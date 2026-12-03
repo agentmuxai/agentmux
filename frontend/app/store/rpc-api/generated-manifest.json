@@ -749,6 +749,10 @@
             "method": "RemotePaneRangeCommand"
         },
         {
+            "command": "remotepane.send",
+            "method": "RemotePaneSendCommand"
+        },
+        {
             "command": "gettoolstatus",
             "method": "GetToolStatusCommand",
             "send": "{}"
