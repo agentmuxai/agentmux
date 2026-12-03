@@ -560,8 +560,8 @@ async fn a_refused_offer_leaves_its_row_under_the_move_id_once_it_verified_and_n
     assert!(steps(&state, &clash.move_id).iter().any(|s| s == "agent.move.refused"), "the refused row reads under the move id");
     assert_eq!(rows_for(&state, "refused", "Resident Rho"), 1, "and names the agent");
     // Refused before it verified (an offer that is not an offer): no move to name, so a row under an id of its own.
-    let before = state.reactive_handler.get_audit_log(usize::MAX).len();
+    // The audit is one process-wide log other tests write to, so this counts what this call added to the placeholder's rows.
+    let before = rows_for(&state, "refused", "(an agent on its way)");
     assert!(offer(&state, &caller, json!({ "offer": "not an offer" })).await.is_err());
-    assert_eq!(rows_for(&state, "refused", "(an agent on its way)"), 1);
-    assert!(state.reactive_handler.get_audit_log(usize::MAX).len() > before);
+    assert!(rows_for(&state, "refused", "(an agent on its way)") > before, "a refusal before it verified still leaves a row");
 }
