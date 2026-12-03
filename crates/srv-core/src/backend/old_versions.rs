@@ -546,12 +546,17 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
 }
 
 /// Give a finished copy its real name only if nothing has that name, and drop the temporary copy.
-/// Returns whether this copy took the name.
+/// Returns whether this copy took the name, or the error that kept the old folder.
 ///
 /// The running attachment store writes under the same folder while cleanup runs (a session's
 /// inline bytes, regenerated metadata), so a file can appear between the caller's `exists` check
 /// and here. A hard link fails atomically on an existing name, where the rename this replaces
-/// would have put the old version's copy over the newer one (#8930).
+/// would have put the old version's copy over the newer one (#8930, #8937).
+///
+/// A filesystem without hard links (FAT, some network shares) is an error, not a reason to write
+/// the real name in place: a crash mid-copy would leave a partial file that the next pass takes
+/// for the finished one, and then removes the old folder holding the complete original. The
+/// caller keeps that folder instead.
 fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
     match std::fs::hard_link(tmp, to) {
         Ok(()) => {
@@ -562,30 +567,9 @@ fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
             let _ = std::fs::remove_file(tmp);
             Ok(false)
         }
-        // A filesystem without hard links (FAT, some network shares): reserve the name first,
-        // which fails on one that appeared meanwhile, then fill it from the temporary copy.
-        Err(_) => {
-            let mut out = match std::fs::OpenOptions::new().write(true).create_new(true).open(to) {
-                Ok(f) => f,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let _ = std::fs::remove_file(tmp);
-                    return Ok(false);
-                }
-                Err(e) => {
-                    let _ = std::fs::remove_file(tmp);
-                    return Err(e);
-                }
-            };
-            let filled = std::fs::File::open(tmp)
-                .and_then(|mut src| std::io::copy(&mut src, &mut out))
-                .map(|_| ());
-            drop(out);
+        Err(e) => {
             let _ = std::fs::remove_file(tmp);
-            if let Err(e) = filled {
-                let _ = std::fs::remove_file(to);
-                return Err(e);
-            }
-            Ok(true)
+            Err(e)
         }
     }
 }

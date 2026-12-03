@@ -407,6 +407,19 @@ fn a_publish_takes_a_name_only_when_nothing_has_it() {
 }
 
 #[test]
+fn a_publish_that_cannot_take_the_name_leaves_neither_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join(".img-1.png.copying-1");
+    std::fs::write(&tmp, b"the old version's copy").unwrap();
+    let to = dir.path().join("missing").join("img-1.png");
+
+    let err = publish(&tmp, &to).err().expect("no parent folder, so the link fails");
+    assert!(!tmp.exists(), "the temporary copy is gone");
+    assert!(!to.exists(), "nothing was written under the real name");
+    assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
 fn a_hosted_pass_leaves_the_running_version_and_the_one_it_carried_from_whatever_else_goes() {
     let root = tempfile::tempdir().unwrap();
     let l = layout(root.path(), "0.60.35");
