@@ -232,6 +232,8 @@ impl SubprocessController {
         // What a queued message runs with (its own args were taken into `base_cmd`), kept for a replacement
         // controller to run the queue with (replace.rs).
         self.remember_container_context(&cm, &container_name, &base_cmd);
+        // A fresh agent's first turn starts with its Session Context block (first_turn_hold.rs).
+        let Some(config) = self.hold_for_session_context(config) else { return Ok(()) };
         if !self.take_run_lock_for_turn() {
             self.queue_behind_running_process(config, "container exec busy");
             return Ok(());

@@ -1092,3 +1092,87 @@ async fn a_result_that_carries_a_failure_is_left_to_the_exit_to_classify() {
         wait_done(&ctrl).await;
     }
 }
+
+const SESSION_CONTEXT: &str = "# Session Context
+## Identity
+- **Name:** Mirin";
+
+fn from_the_pane(message: &str) -> SubprocessSpawnConfig {
+    SubprocessSpawnConfig { message_id: Some("m-1".into()), ..config(message) }
+}
+
+#[tokio::test]
+async fn a_brief_that_comes_before_the_session_context_block_runs_after_it() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.expect_session_context();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("the brief")).unwrap();
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst), "the brief waits: no turn has started");
+    assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1);
+    // The pane's startup sequence arrives, typed through the pane's send (it carries a message id).
+    ctrl.spawn_container_turn(cm, name, cli(), from_the_pane(SESSION_CONTEXT)).unwrap();
+
+    wait_for("both turns", || fake.execs(Kind::Turn).len() == 2 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, [SESSION_CONTEXT, "the brief"], "the agent's first turn is its session context");
+    assert_eq!(&fake.execs(Kind::Turn)[1].0[5..], ["claude", "-p", "--resume", "sid-one"], "the brief follows in the same session");
+}
+
+#[tokio::test]
+async fn a_brief_whose_session_context_block_never_comes_runs_after_the_wait() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.expect_session_context();
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("the brief")).unwrap();
+    assert!(!ctrl.run_lock.load(Ordering::SeqCst) && fake.uploads().is_empty(), "it waits first");
+
+    wait_for("the brief to run", || fake.execs(Kind::Turn).len() == 1 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let texts: Vec<String> = fake.uploads().into_iter().map(|u| u.3).collect();
+    assert_eq!(texts, ["the brief"]);
+    assert!(ctrl.inner.lock().unwrap().pending_messages.is_empty());
+}
+
+#[tokio::test]
+async fn a_message_typed_in_the_pane_never_waits_for_the_session_context_block() {
+    let fake = FakeDocker::start().await;
+    let (ctrl, ended) = {
+        fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+        let ctrl = controller(&unique("blk"), None);
+        ctrl.expect_session_context();
+        ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), from_the_pane("hello")).unwrap();
+        assert!(ctrl.run_lock.load(Ordering::SeqCst), "it runs at once");
+        let ended = wait_done(&ctrl).await;
+        (ctrl, ended)
+    };
+    assert_eq!(ended, (STATUS_DONE.to_string(), 0));
+    // The wait is over for good: a later message from elsewhere runs at once.
+    fake.script(vec![Turn::says(&[RESULT_OK], 0)]);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("later")).unwrap();
+    assert!(ctrl.run_lock.load(Ordering::SeqCst));
+    wait_done(&ctrl).await;
+}
+
+#[tokio::test]
+async fn a_controller_nobody_asked_to_wait_runs_the_first_message_at_once() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("the brief")).unwrap();
+    assert!(ctrl.run_lock.load(Ordering::SeqCst));
+    wait_done(&ctrl).await;
+}
+
+#[tokio::test]
+async fn a_message_for_a_session_that_already_exists_does_not_wait() {
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[RESULT_OK], 0)]);
+    let ctrl = controller(&unique("blk"), None);
+    ctrl.expect_session_context();
+    let resumed = SubprocessSpawnConfig { session_id: Some("sid-old".into()), ..config("the brief") };
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), resumed).unwrap();
+    assert!(ctrl.run_lock.load(Ordering::SeqCst));
+    wait_done(&ctrl).await;
+}

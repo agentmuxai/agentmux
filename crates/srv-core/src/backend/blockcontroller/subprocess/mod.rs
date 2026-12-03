@@ -62,6 +62,7 @@ pub mod codex_mcp;
 pub mod codex_fresh;
 pub mod gemini_mcp;
 pub mod container_spawn;
+mod first_turn_hold;
 pub mod host_spawn;
 pub(crate) mod replace;
 pub use replace::forget_left_for_replacement;
@@ -191,6 +192,8 @@ struct SubprocessControllerInner {
     /// a queued message or a stale `agent:sessionid` that still names one must
     /// not resume it.
     retired_sessions: Vec<String>,
+    /// A fresh container agent waiting for its Session Context block before its first turn (first_turn_hold.rs).
+    session_context_gate: first_turn_hold::SessionContextGate,
 }
 
 /// SubprocessController manages per-turn subprocess lifecycle for agent blocks.
@@ -302,6 +305,7 @@ impl SubprocessController {
                 held_after_stop: held,
                 queued_for_replacement: VecDeque::new(),
                 retired_sessions: Vec::new(),
+                session_context_gate: Default::default(),
             })),
             broker,
             event_bus,

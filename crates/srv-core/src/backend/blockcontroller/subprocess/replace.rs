@@ -34,9 +34,9 @@ const OLD_TURN_EXIT_WAIT: Duration = Duration::from_secs(10);
 /// into that command when it was queued, so the queue is run with it again, not through the adapter.
 #[derive(Clone)]
 pub(super) struct ContainerContext {
-    cm: crate::backend::container::ContainerManager,
-    container_name: String,
-    base_cmd: Vec<String>,
+    pub(super) cm: crate::backend::container::ContainerManager,
+    pub(super) container_name: String,
+    pub(super) base_cmd: Vec<String>,
 }
 
 /// What one replaced controller leaves for the next one of its block.
