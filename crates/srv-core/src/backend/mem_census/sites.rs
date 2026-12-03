@@ -203,12 +203,18 @@ impl Rates {
             Some((at, previous)) if uptime_secs > at => (uptime_secs - at, previous),
             _ => (uptime_secs.max(1), Vec::new()),
         };
-        let before: std::collections::HashMap<&str, u64> = previous.iter().map(|t| (t.site.as_str(), t.bytes)).collect();
+        let before: std::collections::HashMap<&str, (u64, u64)> =
+            previous.iter().map(|t| (t.site.as_str(), (t.bytes, t.count))).collect();
         let mut out: Vec<SiteRate> = totals
             .iter()
             .map(|t| {
-                let delta = t.bytes.saturating_sub(before.get(t.site.as_str()).copied().unwrap_or(0));
-                SiteRate { site: t.site.clone(), bytes_per_sec: delta as f64 / elapsed as f64, count: t.count }
+                let (was_bytes, was_count) = before.get(t.site.as_str()).copied().unwrap_or((0, 0));
+                let bytes = t.bytes.saturating_sub(was_bytes);
+                SiteRate {
+                    site: t.site.clone(),
+                    bytes_per_sec: bytes as f64 / elapsed as f64,
+                    count: t.count.saturating_sub(was_count),
+                }
             })
             .collect();
         out.sort_by(|a, b| b.bytes_per_sec.total_cmp(&a.bytes_per_sec).then_with(|| a.site.cmp(&b.site)));
@@ -241,8 +247,10 @@ mod tests {
         let mut rates = Rates::new();
         let first = rates.update(10, vec![SiteTotal { site: "a.rs:1".into(), bytes: 1000, count: 1 }]);
         assert!((first[0].bytes_per_sec - 100.0).abs() < 0.001, "{first:?}");
+        assert_eq!(first[0].count, 1, "the first reading has no earlier one to subtract");
         let second = rates.update(20, vec![SiteTotal { site: "a.rs:1".into(), bytes: 3000, count: 3 }]);
         assert!((second[0].bytes_per_sec - 200.0).abs() < 0.001, "{second:?}");
+        assert_eq!(second[0].count, 2, "the count is the interval's too, not the process's total");
     }
 
     #[test]
