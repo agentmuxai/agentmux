@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use super::act::{describe_markup, fail, page_now, page_url, ActData, ActReq};
 use super::canvas_clip;
 use super::cdp::CdpSession;
+use super::nav_settle::NavWatch;
 use super::ref_tables::RefTable;
 use super::types::{ApiResponse, ScreenshotReq};
 use crate::state::AppState;
@@ -273,8 +274,14 @@ async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, back
     if !req.approved_as.as_ref().is_some_and(|a| same_ask(a, &ask)) {
         return Err("the canvas changed while the person was reading the approval, so nothing was done; ask again to show them what it is now".to_string());
     }
+    // A click in a canvas can start a navigation (a link the page draws): watch for one before the mouse events, and read the
+    // page once it has loaded, as a click on an element does, not while it is still the old one.
+    let nav = NavWatch::start(cdp).await;
     make(cdp, backend, &req.ref_, g, drawn).await?;
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    match nav {
+        Some(nav) => nav.settle().await,
+        None => tokio::time::sleep(Duration::from_millis(200)).await,
+    }
     let page = page_now(cdp, &table.url).await;
     Ok((json!({ "canvas": g.what() }), None, page))
 }
