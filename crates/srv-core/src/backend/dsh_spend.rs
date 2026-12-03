@@ -120,9 +120,13 @@ pub fn day_of(log: &SessionLog, now_ms: i64) -> Spend {
     sum
 }
 
-/// The same folder written two ways (`C:\a\b`, `c:/a/b/`) compares equal.
+/// The same folder written two ways (`C:\a\b`, `C:/a/b/`) compares equal. Case counts only where the filesystem keeps it:
+/// on Linux `/work/Foo` and `/work/foo` are two folders.
 fn same_folder(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let norm = |s: &str| {
+        let s = s.replace('\\', "/").trim_end_matches('/').to_string();
+        if cfg!(any(windows, target_os = "macos")) { s.to_ascii_lowercase() } else { s }
+    };
     !a.is_empty() && norm(a) == norm(b)
 }
 
@@ -166,7 +170,9 @@ fn read_one(path: &Path, modified: SystemTime, len: u64, now_ms: i64) -> Option<
         }
     }
     let read = std::fs::File::open(path).and_then(zstd::decode_all).ok().map(|bytes| parse_log(&String::from_utf8_lossy(&bytes)));
-    let Some(log) = read else { return seen().lock().unwrap().get(path).map(|s| (s.3.clone(), s.4.clone())) };
+    // A log that cannot be decoded now (it is being written) keeps what was read of it, but only for the same day: a day
+    // read yesterday is not today's.
+    let Some(log) = read else { return seen().lock().unwrap().get(path).filter(|s| s.2 == day).map(|s| (s.3.clone(), s.4.clone())) };
     let spend = day_of(&log, now_ms);
     seen().lock().unwrap().insert(path.to_path_buf(), (modified, len, day, log.cwd.clone(), spend.clone()));
     Some((log.cwd, spend))

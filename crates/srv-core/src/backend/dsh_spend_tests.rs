@@ -79,10 +79,10 @@ fn only_the_calls_of_the_utc_day_count() {
 #[test]
 fn an_agent_sums_the_logs_of_its_own_folder_and_none_of_another() {
     let home = tempfile::tempdir().unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let now = agentmux_common::time::now_ms();
     let call = |n| call_row(now, "deepseek-v4-flash", n, 10, 0);
     write_log(home.path(), "--a--", "one", &[session_row("C:\\w\\mine"), call(100)]);
-    write_log(home.path(), "--a--", "two", &[session_row("c:/w/mine/"), call(200)]);
+    write_log(home.path(), "--a--", "two", &[session_row("C:/w/mine/"), call(200)]);
     write_log(home.path(), "--b--", "three", &[session_row("C:\\w\\other"), call(5_000)]);
     let mine = today(home.path(), "C:/w/mine", now);
     assert_eq!((mine.requests, mine.tokens.input, mine.tokens.output), (2, 300, 20), "both of its sessions, written either way");
@@ -93,7 +93,7 @@ fn an_agent_sums_the_logs_of_its_own_folder_and_none_of_another() {
 #[test]
 fn reading_a_log_again_counts_nothing_twice() {
     let home = tempfile::tempdir().unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let now = agentmux_common::time::now_ms();
     write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 100, 10, 0)]);
     let first = today(home.path(), "/w/mine", now);
     assert_eq!(today(home.path(), "/w/mine", now), first);
@@ -107,6 +107,27 @@ fn a_folder_with_no_sessions_or_an_unreadable_log_is_a_day_of_nothing() {
     let dir = home.path().join("sessions").join("--a--").join("bad");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("session.v4.jsonl.zstd"), b"not zstd").unwrap();
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let now = agentmux_common::time::now_ms();
     assert_eq!(today(home.path(), "/w/mine", now).requests, 0);
+}
+
+#[test]
+fn a_folder_matches_with_either_slash_and_case_only_where_the_filesystem_ignores_it() {
+    assert!(same_folder("C:\\w\\mine", "C:/w/mine/"));
+    assert!(!same_folder("", ""));
+    assert_eq!(same_folder("/work/Foo", "/work/foo"), cfg!(any(windows, target_os = "macos")));
+}
+
+#[test]
+fn a_log_that_cannot_be_read_today_does_not_give_back_yesterdays_day() {
+    let home = tempfile::tempdir().unwrap();
+    let now = agentmux_common::time::now_ms();
+    write_log(home.path(), "--a--", "one", &[session_row("/w/mine"), call_row(now, "deepseek-v4-flash", 100, 10, 0)]);
+    let path = home.path().join("sessions/--a--/one/session.v4.jsonl.zstd");
+    let meta = std::fs::metadata(&path).unwrap();
+    let yesterday = now - DAY_MS;
+    seen().lock().unwrap().insert(path.clone(), (meta.modified().unwrap() - std::time::Duration::from_secs(1), 0, yesterday.div_euclid(DAY_MS), Some("/w/mine".into()), Spend { requests: 9, ..Default::default() }));
+    std::fs::write(&path, b"being written").unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    assert!(read_one(&path, modified, 13, now).is_none(), "the cached day is yesterday's");
 }
