@@ -182,10 +182,13 @@ impl MspSession {
             Some(earlier) => format!("{earlier}\n\n{text}"),
             None => text.to_string(),
         });
-        // The host unloaded the session (`session/closed`): load it again.
-        let reopen = (self.init_id.is_none() && self.session_req.is_none() && self.resume.is_some())
-            .then(|| self.session_request(true));
-        Ok(PromptOutcome::Queued { reopen })
+        Ok(PromptOutcome::Queued { reopen: self.reopen() })
+    }
+
+    /// The `session/resume` that loads the session again after the host unloaded it while idle (`session/closed`), unless it
+    /// is being opened already.
+    pub(super) fn reopen(&mut self) -> Option<String> {
+        (self.init_id.is_none() && self.session_req.is_none() && self.resume.is_some()).then(|| self.session_request(true))
     }
 
     /// `session/compact` for the open session: the request's id and line. `Err` while a turn runs or before the session is

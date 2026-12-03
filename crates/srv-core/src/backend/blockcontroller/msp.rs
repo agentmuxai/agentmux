@@ -283,7 +283,16 @@ impl MspController {
         let Some(tx) = inner.stdin_tx.clone() else {
             return Err("Muse Code is not running".to_string());
         };
-        let (id, line) = inner.session.compact().map_err(str::to_string)?;
+        let (id, line) = match inner.session.compact() {
+            Ok(sent) => sent,
+            Err(why) => {
+                // A session the host unloaded while idle is loaded again, so the retry finds it open.
+                if let Some(reopen) = inner.session.reopen() {
+                    let _ = tx.try_send(reopen);
+                }
+                return Err(why.to_string());
+            }
+        };
         crate::backend::context_reading::acp_compaction_carried_by(&self.block_id, id);
         tx.try_send(line).map_err(|e| {
             inner.session.compact_unsent(id);

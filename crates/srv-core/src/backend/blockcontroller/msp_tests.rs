@@ -448,6 +448,22 @@ async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
 
+/// A session the host unloaded while idle is loaded again for a compaction that finds it closed, once: the retry then finds
+/// it open.
+#[test]
+fn a_compaction_that_finds_the_session_unloaded_reopens_it_once() {
+    let mut s = opened(None);
+    s.on_message(&json!({"jsonrpc": "2.0", "method": "session/closed", "params": {"sessionId": "s1"}}));
+    assert_eq!(s.compact(), Err("the agent's session is not open yet"));
+    let line = s.reopen().expect("a session/resume");
+    assert_eq!(parse(&line)["method"], "session/resume");
+    assert_eq!(parse(&line)["params"]["sessionId"], "s1");
+    assert_eq!(s.reopen(), None, "it is being opened: not asked again");
+    let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&line), "result": {"session": {"sessionId": "s1"}}}));
+    assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(s.compact().is_ok(), "the retry finds it open");
+}
+
 /// A session the host unloaded while idle, or one still being resumed, is the one a fresh start must end: its id comes
 /// back and is retired though no session is open.
 #[test]
