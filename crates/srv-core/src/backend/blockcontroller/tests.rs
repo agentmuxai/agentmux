@@ -544,3 +544,24 @@ fn a_missing_controller_is_still_an_error_not_a_silent_pty_fallback() {
         .expect_err("an unregistered block has nowhere to deliver to");
     assert!(err.contains("no controller for block"), "got {err:?}");
 }
+
+/// An ACP agent takes one prompt at a time: a message that reaches it during a turn is answered as queued (the sender is
+/// told QUEUED, not Delivered) and goes at the turn's end (#49083).
+#[test]
+fn a_message_to_an_acp_agent_during_its_turn_is_answered_as_queued() {
+    let block_id = "block-jekt-acp-mid-turn";
+    let ctrl = Arc::new(acp::AcpController::new("tab-jekt".to_string(), block_id.to_string(), None, None, None, None));
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(8);
+    ctrl.set_session_for_test(tx, "sess-1");
+    register_controller(block_id, ctrl);
+
+    let first = deliver_agent_message(block_id, "first").expect("running agent");
+    assert!(matches!(first, AgentDelivery::Structured), "an idle agent gets it now: {first:?}");
+    assert!(rx.try_recv().is_ok(), "and it is sent as a prompt");
+
+    let second = deliver_agent_message(block_id, "second").expect("running agent");
+    assert!(matches!(second, AgentDelivery::StructuredDeferred), "a turn is in flight: {second:?}");
+    assert!(rx.try_recv().is_err(), "so it is not sent yet");
+
+    remove_controller_entry_only(block_id);
+}

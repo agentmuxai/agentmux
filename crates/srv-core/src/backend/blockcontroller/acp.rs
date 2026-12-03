@@ -33,7 +33,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use super::{
-    agent_runtime_status, BlockControllerRuntimeStatus, BlockInputUnion, Controller, STATUS_DONE,
+    agent_runtime_status, BlockControllerRuntimeStatus, BlockInputUnion, Controller, SendOutcome, STATUS_DONE,
     STATUS_INIT, STATUS_RUNNING,
 };
 use super::core;
@@ -465,16 +465,16 @@ impl AcpController {
     /// A user message from `agentinput` / `agent.send` (`run_agent_turn`):
     /// sent as `session/prompt`, then acknowledged the way the other
     /// controllers acknowledge theirs, so the pane stops showing it as pending.
-    pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<(), String> {
+    pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<SendOutcome, String> {
         self.send_message_from(message, message_id, None)
     }
 
     /// [`send_message`](Self::send_message), saying where the message came from. ACP puts the user's
     /// words in no frame of its own, so srv stores them as a user record with that origin
     /// (`prompt_record`) once the agent has them; with no `record` nothing is stored.
-    pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<(), String> {
+    pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         let words = record.map(|_| message.clone());
-        Controller::send_input(self, BlockInputUnion::data(message.into_bytes()), None)?;
+        let outcome = self.submit_input(BlockInputUnion::data(message.into_bytes()))?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }
@@ -482,7 +482,167 @@ impl AcpController {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, message_id.is_some(), record);
         }
+        Ok(outcome)
+    }
+
+    /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
+    /// start (`Deferred`: no session yet) or for the turn in flight to end.
+    fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
+        if let Some(data) = input.input_data {
+            // Raw input from the frontend — treat as a user message.
+            // The frontend sends the user prompt as UTF-8 bytes.
+            let message = String::from_utf8_lossy(&data).to_string();
+            if message.trim().is_empty() {
+                return Ok(SendOutcome::Sent);
+            }
+
+            if !self.is_running() {
+                // Process not running — stash as pending so start() picks it up.
+                let mut inner = self.inner.lock().unwrap();
+                inner.pending_prompt = Some(message);
+                return Err("ACP process not running — message queued for next start()".to_string());
+            }
+
+            // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which
+            // checks for an idle turn under this lock, either sees the turn as active and refuses, or runs first and
+            // leaves no session here, so the message below waits for the next launch (#47458).
+            let (session_id, prompt_id) = {
+                let mut inner = self.inner.lock().unwrap();
+                match inner.session_id.clone() {
+                    Some(sid) => {
+                        // A turn is in flight: an ACP agent takes one prompt at a time (dsh refuses a second with
+                        // "a prompt is already in flight", and the message is lost), so the message waits for the
+                        // turn's end (`flush_queued_prompt`). Checked with the outstanding set locked, so the turn
+                        // cannot end between this check and the queueing and strand the message.
+                        {
+                            let outstanding = self.outstanding_prompt_ids.lock().unwrap();
+                            if !outstanding.is_empty() {
+                                inner.pending_prompt = Some(match inner.pending_prompt.take() {
+                                    Some(earlier) => format!("{earlier}\n\n{message}"),
+                                    None => message,
+                                });
+                                return Ok(SendOutcome::Deferred);
+                            }
+                        }
+                        // Not built via make_request: the id must be captured so it can be tracked as outstanding
+                        // (see outstanding_prompt_ids's doc comment). Inserted before the turn is marked active
+                        // and before the enqueue below, so the prompt's answer always finds both.
+                        let prompt_id = self.next_id();
+                        self.outstanding_prompt_ids.lock().unwrap().insert(prompt_id);
+                        // `mark_turn_active_returning_was_active` (not the plain `set_active_turn(true)`) is atomic
+                        // across the read-and-write, so a mid-turn steering send racing this one can't both observe
+                        // "was idle" (see persistent/input.rs's identical guard). Established before the stdin
+                        // enqueue, not after: a fast-responding agent can have the stdout reader observe and
+                        // publish the resulting `stopReason` on another worker before this thread would otherwise
+                        // reach the mark (#2338).
+                        self.health_monitor.mark_turn_active_returning_was_active();
+                        (sid, prompt_id)
+                    }
+                    None if inner.session_failed => {
+                        return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
+                    }
+                    None => {
+                        // The handshake hasn't opened the session yet (the
+                        // startup message is sent right after launch): queue
+                        // it; the stdout reader sends it once the session
+                        // exists. Sent with no session id, the agent would
+                        // reject it and the message would be lost.
+                        inner.pending_prompt = Some(match inner.pending_prompt.take() {
+                            Some(earlier) => format!("{earlier}\n\n{message}"),
+                            None => message,
+                        });
+                        return Ok(SendOutcome::Deferred);
+                    }
+                }
+            };
+            let req = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": prompt_id,
+                "method": "session/prompt",
+                "params": prompt_params(&session_id, &message),
+            }).to_string();
+            // Publish the turn_active flip, mirroring persistent/queue.rs's
+            // send_message and persistent/input.rs's send_user_message
+            // (which both call self.publish_status() right after the same
+            // atomic turn-active mark). Without this,
+            // wasTurnActive === false left over from an EARLIER turn's
+            // end-of-turn publish (or the initial spawn publish) is
+            // indistinguishable from genuine current idleness — a `/login`
+            // that defers a controller refresh during THIS turn, followed
+            // by a premature frontend Done transition, would see
+            // isBackendTurnConfirmedIdle() read true from that stale
+            // signal and force-restart the controller, killing the
+            // actually-active turn (#2338).
+            self.publish_status();
+
+            self.write_prompt(prompt_id, req)?;
+        }
+
+        if let Some(sig) = input.sig_name {
+            if sig == "SIGTERM" || sig == "SIGINT" {
+                return self.stop(true, STATUS_DONE).map(|()| SendOutcome::Sent);
+            }
+        }
+
+        Ok(SendOutcome::Sent)
+    }
+
+    /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
+    /// outstanding set again and the turn is over unless another prompt is still in flight.
+    fn write_prompt(&self, prompt_id: u64, req: String) -> Result<(), String> {
+        let send_result = {
+            let inner = self.inner.lock().unwrap();
+            if let Some(ref tx) = inner.stdin_tx {
+                tx.try_send(req)
+                    .map_err(|e| format!("ACP stdin send failed: {e}"))
+            } else {
+                // stdin_tx can vanish between the is_running() check
+                // above and this re-lock — e.g. a concurrent stop() or
+                // controller resync clearing it in between. Treating
+                // this as success (the old behavior) silently lost the
+                // message (never actually enqueued anywhere) while
+                // still marking the turn active and leaving prompt_id
+                // permanently outstanding — nothing will ever resolve
+                // it. Handling it identically to a try_send failure
+                // reuses the existing rollback below. codex P1 on
+                // PR #2338 (thirty-fourth re-review).
+                Err("ACP process not running — stdin sender vanished after the initial check".to_string())
+            }
+        };
+        if let Err(e) = send_result {
+            // try_send can fail (channel full, or the stdin writer task
+            // already exited because the process died) — no turn
+            // actually starts for THIS prompt. Remove it from the
+            // outstanding set (it was never really sent) and only
+            // declare the turn over if NOTHING else is left outstanding
+            // — a turn ALREADY active from an earlier successful send
+            // (mid-turn steering) must not be clobbered by this failed
+            // one. This single emptiness check replaces what used to be
+            // two separate, easy-to-desync mechanisms: a `was_active`-
+            // conditioned rollback, and a latest/previous-id
+            // compare-and-swap that could still strand turn_active
+            // under out-of-order responses (codex P2 on PR #2338,
+            // twenty-seventh through thirtieth re-reviews).
+            let now_empty = {
+                let mut outstanding = self.outstanding_prompt_ids.lock().unwrap();
+                outstanding.remove(&prompt_id);
+                outstanding.is_empty()
+            };
+            if now_empty {
+                self.health_monitor.set_active_turn(false);
+                self.publish_status();
+            }
+            return Err(e);
+        }
         Ok(())
+    }
+
+    /// A running agent with an open session, for tests of the paths above it.
+    #[cfg(test)]
+    pub(super) fn set_session_for_test(&self, stdin: mpsc::Sender<String>, session_id: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.stdin_tx = Some(stdin);
+        inner.session_id = Some(session_id.to_string());
     }
 
     /// The env this block's ACP process is spawned with: `cmd:env` (either
@@ -616,132 +776,7 @@ impl Controller for AcpController {
     }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
-        if let Some(data) = input.input_data {
-            // Raw input from the frontend — treat as a user message.
-            // The frontend sends the user prompt as UTF-8 bytes.
-            let message = String::from_utf8_lossy(&data).to_string();
-            if message.trim().is_empty() {
-                return Ok(());
-            }
-
-            if !self.is_running() {
-                // Process not running — stash as pending so start() picks it up.
-                let mut inner = self.inner.lock().unwrap();
-                inner.pending_prompt = Some(message);
-                return Err("ACP process not running — message queued for next start()".to_string());
-            }
-
-            // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which
-            // checks for an idle turn under this lock, either sees the turn as active and refuses, or runs first and
-            // leaves no session here, so the message below waits for the next launch (#47458).
-            let (session_id, prompt_id) = {
-                let mut inner = self.inner.lock().unwrap();
-                match inner.session_id.clone() {
-                    Some(sid) => {
-                        // Not built via make_request: the id must be captured so it can be tracked as outstanding
-                        // (see outstanding_prompt_ids's doc comment). Inserted before the turn is marked active
-                        // and before the enqueue below, so the prompt's answer always finds both.
-                        let prompt_id = self.next_id();
-                        self.outstanding_prompt_ids.lock().unwrap().insert(prompt_id);
-                        // `mark_turn_active_returning_was_active` (not the plain `set_active_turn(true)`) is atomic
-                        // across the read-and-write, so a mid-turn steering send racing this one can't both observe
-                        // "was idle" (see persistent/input.rs's identical guard). Established before the stdin
-                        // enqueue, not after: a fast-responding agent can have the stdout reader observe and
-                        // publish the resulting `stopReason` on another worker before this thread would otherwise
-                        // reach the mark (#2338).
-                        self.health_monitor.mark_turn_active_returning_was_active();
-                        (sid, prompt_id)
-                    }
-                    None if inner.session_failed => {
-                        return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
-                    }
-                    None => {
-                        // The handshake hasn't opened the session yet (the
-                        // startup message is sent right after launch): queue
-                        // it; the stdout reader sends it once the session
-                        // exists. Sent with no session id, the agent would
-                        // reject it and the message would be lost.
-                        inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                            Some(earlier) => format!("{earlier}\n\n{message}"),
-                            None => message,
-                        });
-                        return Ok(());
-                    }
-                }
-            };
-            let req = serde_json::json!({
-                "jsonrpc": "2.0",
-                "id": prompt_id,
-                "method": "session/prompt",
-                "params": prompt_params(&session_id, &message),
-            }).to_string();
-            // Publish the turn_active flip, mirroring persistent/queue.rs's
-            // send_message and persistent/input.rs's send_user_message
-            // (which both call self.publish_status() right after the same
-            // atomic turn-active mark). Without this,
-            // wasTurnActive === false left over from an EARLIER turn's
-            // end-of-turn publish (or the initial spawn publish) is
-            // indistinguishable from genuine current idleness — a `/login`
-            // that defers a controller refresh during THIS turn, followed
-            // by a premature frontend Done transition, would see
-            // isBackendTurnConfirmedIdle() read true from that stale
-            // signal and force-restart the controller, killing the
-            // actually-active turn (#2338).
-            self.publish_status();
-
-            let send_result = {
-                let inner = self.inner.lock().unwrap();
-                if let Some(ref tx) = inner.stdin_tx {
-                    tx.try_send(req)
-                        .map_err(|e| format!("ACP stdin send failed: {e}"))
-                } else {
-                    // stdin_tx can vanish between the is_running() check
-                    // above and this re-lock — e.g. a concurrent stop() or
-                    // controller resync clearing it in between. Treating
-                    // this as success (the old behavior) silently lost the
-                    // message (never actually enqueued anywhere) while
-                    // still marking the turn active and leaving prompt_id
-                    // permanently outstanding — nothing will ever resolve
-                    // it. Handling it identically to a try_send failure
-                    // reuses the existing rollback below. codex P1 on
-                    // PR #2338 (thirty-fourth re-review).
-                    Err("ACP process not running — stdin sender vanished after the initial check".to_string())
-                }
-            };
-            if let Err(e) = send_result {
-                // try_send can fail (channel full, or the stdin writer task
-                // already exited because the process died) — no turn
-                // actually starts for THIS prompt. Remove it from the
-                // outstanding set (it was never really sent) and only
-                // declare the turn over if NOTHING else is left outstanding
-                // — a turn ALREADY active from an earlier successful send
-                // (mid-turn steering) must not be clobbered by this failed
-                // one. This single emptiness check replaces what used to be
-                // two separate, easy-to-desync mechanisms: a `was_active`-
-                // conditioned rollback, and a latest/previous-id
-                // compare-and-swap that could still strand turn_active
-                // under out-of-order responses (codex P2 on PR #2338,
-                // twenty-seventh through thirtieth re-reviews).
-                let now_empty = {
-                    let mut outstanding = self.outstanding_prompt_ids.lock().unwrap();
-                    outstanding.remove(&prompt_id);
-                    outstanding.is_empty()
-                };
-                if now_empty {
-                    self.health_monitor.set_active_turn(false);
-                    self.publish_status();
-                }
-                return Err(e);
-            }
-        }
-
-        if let Some(sig) = input.sig_name {
-            if sig == "SIGTERM" || sig == "SIGINT" {
-                return self.stop(true, STATUS_DONE);
-            }
-        }
-
-        Ok(())
+        self.submit_input(input).map(|_| ())
     }
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {
