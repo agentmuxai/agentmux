@@ -23,6 +23,9 @@ fn store() -> (tempfile::TempDir, Arc<FileStore>) {
 #[test]
 fn a_read_completes_while_the_writer_holds_its_connection() {
     let (_dir, fs) = store();
+    // `stat` is the pane-history path's first call; with the cache cold it must read from the
+    // database, and it must do that on a pooled reader (#49143).
+    fs.forget_cached(ZONE, &["output"]);
     let held = fs.lock_conn();
     let reader = {
         let fs = fs.clone();
@@ -31,7 +34,8 @@ fn a_read_completes_while_the_writer_holds_its_connection() {
             let size = fs.read_snapshot(|snap| Ok(snap.file(ZONE, "output")?.map(|f| f.size))).unwrap();
             let state = fs.line_state(ZONE, "output").unwrap().unwrap();
             let bytes = fs.read_bytes_db(ZONE, "output", 0, 8).unwrap();
-            (started.elapsed(), size, state.size, bytes)
+            let stat = fs.stat(ZONE, "output").unwrap().map(|f| f.size);
+            (started.elapsed(), size, state.size, bytes, stat)
         })
     };
     // Give a mutex-bound read every chance to block before releasing.
@@ -41,11 +45,12 @@ fn a_read_completes_while_the_writer_holds_its_connection() {
     }
     assert!(reader.is_finished(), "the read waited for the writer's mutex");
     drop(held);
-    let (took, size, state_size, bytes) = reader.join().unwrap();
+    let (took, size, state_size, bytes, stat) = reader.join().unwrap();
     assert!(took < Duration::from_secs(1), "read took {took:?}");
     assert_eq!(size, Some(16));
     assert_eq!(state_size, 16);
     assert_eq!(bytes, b"{\"a\":1}\n");
+    assert_eq!(stat, Some(16), "stat read the file's metadata off the writer's mutex");
 }
 
 /// A reader sees every write committed before it starts.

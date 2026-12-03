@@ -295,6 +295,22 @@ fn a_leftover_half_built_file_from_a_crash_is_discarded() {
 }
 
 #[test]
+fn a_pass_records_its_swap_hold_and_stays_under_the_hold_budget() {
+    let fs = store(&old_transcript(3));
+    let opts = quick();
+    let reports = migrate_all(&fs, "agent:", &opts, &never());
+    assert!(reports.iter().all(|r| matches!(r.outcome, Outcome::Swapped { .. })), "{reports:?}");
+    let s = super::super::migrate_run::summarize(&reports, false, opts.hold_budget_ms);
+    assert_eq!(s.swapped, 1);
+    assert!(s.swap_bytes > 0, "the swap reports the bytes it moved");
+    assert_eq!(
+        s.swap_holds_over_budget, 0,
+        "one pass over a small zone held the writer {:?} ms (budget {} ms): {:?}",
+        s.swap_hold_max_ms, s.hold_budget_ms, s.over_budget_zones
+    );
+}
+
+#[test]
 fn a_zone_without_a_transcript_and_one_with_nothing_to_drop_are_left_alone() {
     let fs = Arc::new(FileStore::open_in_memory().unwrap());
     assert_eq!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Empty);
