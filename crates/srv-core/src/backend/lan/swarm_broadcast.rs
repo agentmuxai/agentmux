@@ -156,7 +156,6 @@ mod tests {
             host_id: "lan:area54#1".into(),
             display_name: "Area54".into(),
             tier,
-            paired_computer: None,
             channels: vec![RemoteChannel {
                 channel: channel.into(),
                 seen_at_ms: 1,
@@ -164,6 +163,7 @@ mod tests {
                 os: String::new(),
                 agents: vec![],
                 route: Some(PeerRoute { url: "http://192.0.2.7:29700".into(), auth_key: "k".into() }),
+                paired_computer: None,
             }],
         }
     }

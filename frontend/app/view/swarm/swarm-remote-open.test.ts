@@ -46,18 +46,19 @@ describe("a remote row in the Swarm", () => {
         expect(isOpenable(row({ tier: "cloud" }))).toBe(false);
     });
 
-    it("carries the paired computer srv says its host is, and nothing else links a row to one", () => {
+    it("carries the paired computer srv says its instance is, and nothing else links a row to one", () => {
         const data: SwarmOtherInstances = {
             hostname: "narko",
             channel: "stable",
             hosts: [
                 { host_id: "lan:ubuntu#1", display_name: "ubuntu (1)", tier: "lan", channels: [{ channel: "stable", seen_at_ms: 1, stale: false, agents: [{ name: "A", block_id: "" }] }] },
-                { host_id: "lan:ubuntu#2", display_name: "ubuntu (2)", tier: "lan", paired_computer: "c-41", channels: [{ channel: "stable", seen_at_ms: 1, stale: false, agents: [{ name: "B", block_id: "" }] }] },
+                { host_id: "lan:ubuntu#2", display_name: "ubuntu (2)", tier: "lan", channels: [{ channel: "dev", seen_at_ms: 1, stale: false, paired_computer: "c-41", agents: [{ name: "B", block_id: "" }] }, { channel: "stable", seen_at_ms: 1, stale: false, agents: [{ name: "B2", block_id: "" }] }] },
             ],
         };
         expect(remoteSections(data).map((s) => [s.host, s.pairedComputer])).toEqual([
             ["ubuntu (1)", undefined],
             ["ubuntu (2)", "c-41"],
+            ["ubuntu (2)", undefined],
         ]);
     });
 
