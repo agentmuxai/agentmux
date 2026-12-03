@@ -370,6 +370,8 @@ fn keep_once(
 fn note_duplicate(answer: &mut serde_json::Value, target: &str, first: Option<String>) {
     let Some(first) = first else { return };
     let error = answer["error"].as_str().unwrap_or_default().to_string();
+    // The id to follow is the held one: the resend was never stored.
+    answer["request_id"] = json!(first);
     answer["duplicate_of"] = json!(first);
     answer["error"] = json!(format!("the same message to {target} is already held ({first}) and is not held twice; {error}"));
 }

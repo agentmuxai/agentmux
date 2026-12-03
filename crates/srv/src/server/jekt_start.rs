@@ -210,14 +210,9 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         slot.wait_until(agentmux_common::time::now_ms_u64().saturating_add(secs * 1000));
     }
     tokio::spawn(async move {
-        let _slot = slot;
+        let slot = slot;
         if let Some(secs) = wait {
-            tokio::time::sleep(Duration::from_secs(secs)).await;
-            if state.reactive_handler.has_uid_registration(&uid) {
-                return; // started meanwhile, by a person or another message: nothing to spend a start on
-            }
-            if let Err(e) = super::start_rate::allow(&state, &sender) {
-                tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it after waiting, the message stays held: {e}");
+            if !wait_for_budget(&state, &slot, &uid, &sender, secs).await {
                 return;
             }
         }
@@ -227,6 +222,29 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         }
     });
     wait.map_or(HeldStart::Starting, HeldStart::Later)
+}
+
+/// Most times a start waits for its sender's budget: several stopped agents messaged by one sender share it and wake
+/// together, so each takes the places that have freed up and the rest wait for the next.
+const MAX_BUDGET_WAITS: usize = 8;
+
+/// Sleep `secs`, then take a place in the sender's budget, waiting again when the places went to other starts.
+/// `false` when the agent registered meanwhile (a person or another message started it, so there is nothing to start)
+/// or the budget never came; the message stays held then, and the log says why.
+async fn wait_for_budget(state: &AppState, slot: &StartSlot, uid: &str, sender: &str, mut secs: u64) -> bool {
+    for _ in 0..MAX_BUDGET_WAITS {
+        slot.wait_until(agentmux_common::time::now_ms_u64().saturating_add(secs * 1000));
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        if state.reactive_handler.has_uid_registration(uid) {
+            return false;
+        }
+        match super::start_rate::allow_timed(state, sender) {
+            Ok(()) => return true,
+            Err(refused) => secs = refused.retry_in_secs.saturating_add(1),
+        }
+    }
+    tracing::warn!(target_uid = %uid, "message for a stopped agent: its sender's starts stayed used up, so it was not started, and the message stays held");
+    false
 }
 
 /// Deliver a Job or cron fire. With the setting on, a target that is an agent of this instance and runs

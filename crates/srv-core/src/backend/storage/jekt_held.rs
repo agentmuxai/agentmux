@@ -233,6 +233,7 @@ impl Store {
                 "SELECT request_id FROM db_jekt_held
                   WHERE target_uid = ?1 AND source_agent = ?2 AND audit_source_uid = ?3
                     AND message = ?4 AND files_json = ?5 AND request_id != ?6
+                    AND attempts = 0 AND hold_reason = ''
                   ORDER BY sent_at_ms LIMIT 1",
                 params![held.target_uid, held.source_agent, held.audit_source_uid, held.message, held.files_json, held.request_id],
                 |r| r.get(0),
@@ -437,8 +438,12 @@ mod tests {
         assert_eq!(s.jekt_held_find_same(&held("r3", "uid-other", 200)).unwrap(), None, "another target is another message");
         assert_eq!(s.jekt_held_find_same(&HeldJekt { message: "different".into(), ..held("r4", "uid-y", 200) }).unwrap(), None);
         assert_eq!(s.jekt_held_find_same(&HeldJekt { source_agent: "someone".into(), ..held("r5", "uid-y", 200) }).unwrap(), None);
+        s.jekt_held_record_failure("r1", "boom").unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "a row already tried is not what a resend repeats");
         s.jekt_held_delete("r1").unwrap();
         assert_eq!(s.jekt_held_find_same(&held("r2", "uid-y", 200)).unwrap(), None, "once delivered, the same text is new again");
+        s.jekt_held_insert(&HeldJekt { hold_reason: "idle".into(), ..held("r6", "uid-y", 100) }).unwrap();
+        assert_eq!(s.jekt_held_find_same(&held("r7", "uid-y", 200)).unwrap(), None, "a cold hold is another kind of wait");
     }
 
     #[test]

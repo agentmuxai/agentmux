@@ -222,6 +222,7 @@ async fn the_same_message_resent_while_held_is_held_once() {
 
     assert!(first.get("duplicate_of").is_none(), "{first}");
     assert_eq!(again["duplicate_of"], "req-1", "{again}");
+    assert_eq!(again["request_id"], "req-1", "the id to follow is the held one: {again}");
     assert!(again["error"].as_str().unwrap().contains("not held twice"), "{again}");
     assert!(other_words.get("duplicate_of").is_none() && other_sender.get("duplicate_of").is_none());
     let ids: Vec<String> = state.mstore.jekt_held_for_target("ag-dup", 10).unwrap().into_iter().map(|r| r.request_id).collect();
