@@ -132,6 +132,13 @@ fn routed() -> &'static Mutex<HashSet<String>> {
     ROUTED.get_or_init(Default::default)
 }
 
+/// The model an agent's last response was served by, with the window the catalog gives it: what a `result` frame's own
+/// per-model figures are put right by.
+fn last_models() -> &'static Mutex<HashMap<String, (String, u32)>> {
+    static LAST: OnceLock<Mutex<HashMap<String, (String, u32)>>> = OnceLock::new();
+    LAST.get_or_init(Default::default)
+}
+
 /// The cumulative provider total last put on a `result` frame, per agent: what
 /// a frame's turn-scoped `cost_usd` is measured from.
 fn last_totals() -> &'static Mutex<HashMap<String, f64>> {
@@ -145,6 +152,7 @@ pub fn reset_session(agent: &str) {
     sessions().lock().unwrap().remove(agent);
     last_totals().lock().unwrap().remove(agent);
     routed().lock().unwrap().remove(agent);
+    last_models().lock().unwrap().remove(agent);
 }
 
 /// The provider-reported spend for `agent` since [`reset_session`], or `None`
@@ -186,6 +194,7 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
     if on_route {
         *sessions().lock().unwrap().entry(agent.to_string()).or_insert(0.0) += actual.unwrap_or(cost);
     }
+    last_models().lock().unwrap().insert(agent.to_string(), (model.id.to_string(), model.context));
     let mut table = table().lock().unwrap();
     let day_now = day(now_ms);
     // This agent's old days go; another agent's are dropped when it records, and `today` never reads them.
@@ -210,13 +219,14 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
 /// frame's value to its running total. `None` when the line is not a `result`
 /// frame, reports no total, or the agent is not on a route (none of its
 /// responses carried a charge).
-pub fn rewrite_result_total(line: &str, agent: &str) -> Option<String> {
-    let real = session_usd(agent)?;
+pub fn rewrite_result_total(line: &str, agent: &str, on_route: bool) -> Option<String> {
+    // An agent on a route that no response has settled for yet has spent nothing: the harness's own figure is no stand-in.
+    let real = session_usd(agent).or(on_route.then_some(0.0))?;
     let mut frame: serde_json::Value = serde_json::from_str(line).ok()?;
     if frame.get("type").and_then(serde_json::Value::as_str) != Some("result") {
         return None;
     }
-    frame.get("total_cost_usd")?.as_f64()?;
+    let harness_total = frame.get("total_cost_usd")?.as_f64()?;
     frame["total_cost_usd"] = serde_json::json!(real);
     // `total_cost_usd` is the session total (the turn ledger takes its rise);
     // `cost_usd` is turn-scoped — the pane ADDS each frame's value, so it must
@@ -225,7 +235,30 @@ pub fn rewrite_result_total(line: &str, agent: &str) -> Option<String> {
     if frame.get("cost_usd").is_some() {
         frame["cost_usd"] = serde_json::json!((real - previous).max(0.0));
     }
+    let model = last_models().lock().unwrap().get(agent).cloned();
+    put_model_usage_right(&mut frame, harness_total, real, model.as_ref().map(|(id, window)| (id.as_str(), *window)));
     Some(frame.to_string())
+}
+
+/// `frame`'s `modelUsage` entries, which the harness fills in from its own price table and its own idea of each model's window:
+/// each entry's `costUSD` becomes its share of the provider's total (the harness's own split of its own figure, scaled to it),
+/// and the served model's `contextWindow` is the catalog's when the harness reports a larger one. Nothing is read from them
+/// here, but they are stored with the frame and shown wherever the frame is.
+fn put_model_usage_right(frame: &mut serde_json::Value, harness_total: f64, real: f64, served: Option<(&str, u32)>) {
+    let Some(usage) = frame.get_mut("modelUsage").and_then(serde_json::Value::as_object_mut) else { return };
+    for (key, entry) in usage.iter_mut() {
+        let Some(entry) = entry.as_object_mut() else { continue };
+        if let Some(cost) = entry.get("costUSD").and_then(serde_json::Value::as_f64) {
+            let share = if harness_total > 0.0 { cost / harness_total } else { 0.0 };
+            entry.insert("costUSD".to_string(), serde_json::json!(real * share));
+        }
+        let Some((id, window)) = served else { continue };
+        let is_served = |m: Option<&str>| m.is_some_and(|m| m.trim_end_matches("[1m]") == id);
+        let too_big = entry.get("contextWindow").and_then(serde_json::Value::as_u64).is_some_and(|w| w > u64::from(window));
+        if too_big && (is_served(Some(key)) || is_served(entry.get("canonicalModel").and_then(serde_json::Value::as_str))) {
+            entry.insert("contextWindow".to_string(), serde_json::json!(window));
+        }
+    }
 }
 
 /// The agent's use so far today, over every route it used.
@@ -370,21 +403,47 @@ mod tests {
         let used = TokenCounts { input: 1_000_000, ..Default::default() };
         record("spend-rewrite", "openrouter", model, &used, Some(0.0042), 1_000);
         let line = r#"{"type":"result","total_cost_usd":97.41,"cost_usd":97.41,"num_turns":1}"#;
-        let out = rewrite_result_total(line, "spend-rewrite").expect("rewritten");
+        let out = rewrite_result_total(line, "spend-rewrite", false).expect("rewritten");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["total_cost_usd"].as_f64(), Some(0.0042));
         assert_eq!(v["cost_usd"].as_f64(), Some(0.0042), "the first frame's turn cost is the whole total");
         // A second turn: the total is cumulative, the turn figure is the rise.
         record("spend-rewrite", "openrouter", model, &used, Some(0.0058), 2_000);
-        let out = rewrite_result_total(line, "spend-rewrite").expect("rewritten");
+        let out = rewrite_result_total(line, "spend-rewrite", false).expect("rewritten");
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         let total = v["total_cost_usd"].as_f64().unwrap();
         assert!((total - 0.01).abs() < 1e-12, "{total}");
         let turn = v["cost_usd"].as_f64().unwrap();
         assert!((turn - 0.0058).abs() < 1e-12, "never the cumulative total: {turn}");
         assert_eq!(v["num_turns"].as_u64(), Some(1), "the rest of the frame is untouched");
-        assert!(rewrite_result_total(r#"{"type":"assistant"}"#, "spend-rewrite").is_none(), "not a result frame");
-        assert!(rewrite_result_total(line, "spend-estimate-only").is_none(), "no provider charge: unchanged");
+        assert!(rewrite_result_total(r#"{"type":"assistant"}"#, "spend-rewrite", false).is_none(), "not a result frame");
+        assert!(rewrite_result_total(line, "spend-estimate-only", false).is_none(), "no provider charge: unchanged");
+    }
+
+    /// The Bedrock case: the harness prices an id it does not know (and assumes 200K for it), and every figure it puts in the
+    /// frame is its own. What the pane, the ledger and the audit read is the gateway's count.
+    #[test]
+    fn the_harnesss_per_model_figures_are_the_gateways_too() {
+        let model = catalog::route("bedrock").unwrap().model("deepseek.v3.2").unwrap();
+        let used = TokenCounts { input: 1_000_000, ..Default::default() };
+        record("spend-usage", "bedrock", model, &used, Some(0.21), 1_000);
+        let line = r#"{"type":"result","total_cost_usd":1.31,"modelUsage":{"deepseek.v3.2":{"costUSD":1.0,"contextWindow":200000},"deepseek.v3.2[1m]":{"costUSD":0.31,"contextWindow":200000},"other":{"costUSD":0,"contextWindow":200000}}}"#;
+        let out = rewrite_result_total(line, "spend-usage", true).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert!((v["total_cost_usd"].as_f64().unwrap() - 0.21).abs() < 1e-12);
+        let sum: f64 = ["deepseek.v3.2", "deepseek.v3.2[1m]", "other"].iter().map(|k| v["modelUsage"][k]["costUSD"].as_f64().unwrap()).sum();
+        assert!((sum - 0.21).abs() < 1e-9, "the entries add up to the gateway's figure, not the harness's: {sum}");
+        assert_eq!(v["modelUsage"]["deepseek.v3.2"]["contextWindow"].as_u64(), Some(164_000), "the catalog's window, not the harness's 200K");
+        assert_eq!(v["modelUsage"]["deepseek.v3.2[1m]"]["contextWindow"].as_u64(), Some(164_000));
+        assert_eq!(v["modelUsage"]["other"]["contextWindow"].as_u64(), Some(200_000), "a model that is not the route's is left");
+    }
+
+    #[test]
+    fn a_route_agent_no_response_has_settled_for_shows_no_cost_of_the_harnesss() {
+        let line = r#"{"type":"result","total_cost_usd":1.31,"modelUsage":{"m":{"costUSD":1.31}}}"#;
+        assert!(rewrite_result_total(line, "spend-no-response", false).is_none(), "not on a route: the harness's figure stands");
+        let v: serde_json::Value = serde_json::from_str(&rewrite_result_total(line, "spend-no-response", true).unwrap()).unwrap();
+        assert_eq!((v["total_cost_usd"].as_f64(), v["modelUsage"]["m"]["costUSD"].as_f64()), (Some(0.0), Some(0.0)));
     }
 
     #[test]

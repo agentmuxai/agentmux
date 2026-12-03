@@ -51,6 +51,10 @@ pub struct ContextReading {
     /// Tokens in context at the last main-agent call.
     pub tokens: Option<u64>,
     pub window: Option<u64>,
+    /// The window the route catalog gives the model of a route agent, when the model is one of a route's. The harness
+    /// assumes 200K for a model id it does not know, so its own figure (`window`) is not the one to size the hint by.
+    #[serde(skip)]
+    pub catalog_window: Option<u64>,
     /// Where the CLI compacts on its own, when it said.
     pub auto_compact_at: Option<u64>,
     /// A compaction is running now.
@@ -97,6 +101,13 @@ struct AcpCompaction {
     /// the turn before it that resolves in the gap between the two.
     carrier: Option<u64>,
     turn_over: bool,
+}
+
+impl ContextReading {
+    /// The window to judge the context by: the route catalog's for a route agent, else what the harness reported.
+    pub fn window_in_use(&self) -> Option<u64> {
+        self.catalog_window.or(self.window)
+    }
 }
 
 static BY_BLOCK: LazyLock<parking_lot::Mutex<HashMap<String, ContextReading>>> = LazyLock::new(Default::default);
@@ -218,6 +229,7 @@ pub fn observe_claude_frame(block_id: &str, frame: &Value) {
         r.tokens = Some(tokens);
         r.observed_ms = Some(agentmux_common::time::now_ms_u64());
         if model.is_some() {
+            r.catalog_window = model.as_deref().and_then(crate::backend::model_gateway::catalog::window_of_model);
             r.model = model;
         }
         if tokens < HINT_REARM_BELOW {
@@ -328,7 +340,8 @@ pub fn hint_for(block_id: &str, kind: HintFor) -> &'static str {
     }
     get(block_id).map_or("none", |mut r| {
         r.task_boundary &= kind.fresh_allowed;
-        let sizes = if kind.window_scaled { window_scaled(r.window, hint_at(), fresh_hint_at()) } else { (hint_at(), fresh_hint_at(), HINT_REARM_BELOW) };
+        let scaled = kind.window_scaled || r.catalog_window.is_some();
+        let sizes = if scaled { window_scaled(r.window_in_use(), hint_at(), fresh_hint_at()) } else { (hint_at(), fresh_hint_at(), HINT_REARM_BELOW) };
         hint_of_at(&r, sizes, agentmux_common::time::now_ms_u64())
     })
 }
@@ -476,7 +489,7 @@ pub fn take_hint_for_kind(block_id: &str, kind: HintFor) -> Option<String> {
             r.hinted = true;
         }
         let k = |n: u64| format!("{}K", n / 1000);
-        let of = r.window.map(|w| format!(" of {}", k(w))).unwrap_or_default();
+        let of = r.window_in_use().map(|w| format!(" of {}", k(w))).unwrap_or_default();
         let size = format!("Your context is {}{of} tokens.", k(r.tokens.unwrap_or(0)));
         Some(hint_text(&size, verdict, kind.compact_offered))
     })
@@ -839,6 +852,31 @@ mod tests {
         assert_eq!(plain, "after", "nothing held again at the same size");
         held.delivered();
         forget(&b);
+    }
+
+    /// A route agent's reply names the route's model: the hint is sized by the catalog's window (DeepSeek V3.2's 164K), not by
+    /// the settings' 1M-window sizes or the 200K the harness assumes for an id it does not know.
+    #[test]
+    fn a_route_agents_hint_is_sized_by_the_catalog_window() {
+        let route_call = |id: &str, model: &str, tokens: u64| {
+            let mut c = call(id, tokens);
+            c["message"]["model"] = json!(model);
+            c
+        };
+        let (plain, route) = (block(), block());
+        observe_claude_frame(&plain, &call("m1", 70_000));
+        observe_claude_frame(&route, &route_call("m1", "deepseek.v3.2", 70_000));
+        let r = get(&route).unwrap();
+        assert_eq!((r.catalog_window, r.window_in_use()), (Some(164_000), Some(164_000)));
+        assert_eq!(get(&plain).unwrap().catalog_window, None, "a model that is no route's has none");
+        // 40% of 164K is 65.6K: 70K is past it, and only the route agent is told.
+        let compact_hint = |b: &str| hint_for(b, HintFor::NATIVE);
+        assert_eq!(compact_hint(&plain), "none", "the settings' sizes assume a 1M window");
+        assert_ne!(compact_hint(&route), "none");
+        let note = take_hint_for_kind(&route, HintFor::NATIVE).unwrap();
+        assert!(note.contains("of 164K"), "{note}");
+        forget(&plain);
+        forget(&route);
     }
 
     #[test]
