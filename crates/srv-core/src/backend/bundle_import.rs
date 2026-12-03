@@ -632,12 +632,21 @@ pub fn abf_format_version(manifest: &Value) -> Option<&'static str> {
     }
 }
 
-/// The `(major, minor)` of an ABF `$schema` URL of the form `.../<family>/v<major>.<minor>/...`.
+/// The `(major, minor)` of an ABF `$schema` URL of the form `.../<family>/v<major>[.<minor>[...]]...`, read leniently: a
+/// missing minor is 0, a patch part or a suffix (`-beta`) is ignored, and the segment may end the URL. `None` when no digits
+/// follow the `v`.
 fn schema_version_of(schema: &str, family: &str) -> Option<(u32, u32)> {
-    let rest = schema.split(&format!("/{family}/v")).nth(1)?;
-    let (version, _) = rest.split_once('/')?;
-    let (major, minor) = version.split_once('.')?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
+    let segment = schema.split(&format!("/{family}/v")).nth(1)?.split('/').next()?;
+    let digits = |s: &str| -> (Option<u32>, usize) {
+        let n = s.chars().take_while(|c| c.is_ascii_digit()).count();
+        (s[..n].parse().ok(), n)
+    };
+    let (major, used) = digits(segment);
+    let minor = match segment[used..].strip_prefix('.') {
+        Some(rest) => digits(rest).0.unwrap_or(0),
+        None => 0,
+    };
+    Some((major?, minor))
 }
 
 /// The plain refusal for a manifest whose `$schema` names an ABF format newer than this build reads, or `None` (a format this
