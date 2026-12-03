@@ -46,6 +46,7 @@ function fakeSrv(opts: { gen?: string; from?: number; lines?: string[]; connecti
             ring.from -= page.length;
             return held(ring.from, 0);
         },
+        computers: async () => ({ computers: [{ id: "c1", hostname: "Area54", address: "10.0.0.2:1", paired_ms: 1 }] }),
         close: async (blockId) => {
             calls.push(`close ${blockId}`);
         },
@@ -183,6 +184,19 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         await flush();
         await flush();
         expect(delivered.join("")).toBe("l2\nl3\n");
+    });
+
+    it("tells the banner how the feed stands, and whose computer it is", async () => {
+        const srv = fakeSrv({ lines: ["a"], connection: "reconnecting" });
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        expect(source.connection().state).toBe("connecting");
+        expect(source.hostname()).toBe("c1");
+        await source.open();
+        await flush();
+        expect(source.connection().state).toBe("reconnecting");
+        expect(source.hostname()).toBe("Area54");
+        srv.tell({ kind: "connection", connection: { state: "ended", reason: "unpaired", message: "gone" } });
+        expect(source.connection()).toEqual({ state: "ended", reason: "unpaired", message: "gone" });
     });
 
     it("lets the feed go when the pane closes", async () => {

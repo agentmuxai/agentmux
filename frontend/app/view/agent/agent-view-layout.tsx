@@ -46,6 +46,7 @@ import { openOrFocusHistoryTab } from "./open-history-tab";
 import { countImages } from "./components/runtime-dropup-routes";
 import { AgentTopBand } from "./top-band/AgentTopBand";
 import { BeingViewedStrip } from "./BeingViewedStrip";
+import { RemotePaneBanner, type RemoteConnectionState } from "./RemotePaneBanner";
 import { ShutdownOverlay } from "./shutdown/ShutdownOverlay";
 import { isForcedRow } from "./virtualization/verbosity";
 import { createSearchPaint, SearchPaintContext } from "./search/search-paint";
@@ -113,6 +114,19 @@ export function AgentViewLayout({ v }: { v: AgentViewParts }): JSX.Element {
             {/* The conversation and, beside it, the Messages panel (a sibling of the zoomed column, so the
                 transcript's bottom panels stay direct children of it). */}
             <MessagesPanelContext.Provider value={messages}>
+                {/* A pane over another computer's agent says so across its top, and nothing can hide it (RemotePaneBanner.tsx).
+                    It opens watch-only: driving is a separate, deliberate step. */}
+                <Show when={feed.remote}>
+                    {(remote) => (
+                        <RemotePaneBanner
+                            host={remote().hostname}
+                            agent={() => remote().target.agent}
+                            state={() => remote().connection().state as RemoteConnectionState}
+                            driving={() => false}
+                            message={() => remote().connection().message}
+                        />
+                    )}
+                </Show>
                 {/* Who on another computer or a phone is watching or driving this agent: a row of its own, above
                     the band, which nothing can hide (BeingViewedStrip.tsx). */}
                 <BeingViewedStrip blockId={model.blockId} isContainer={found.meta.isContainer} />
