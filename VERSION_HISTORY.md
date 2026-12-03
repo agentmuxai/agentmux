@@ -1,5 +1,47 @@
 # AgentMux Version History
 
+## 0.60.54 — 2026-12-03
+
+- The window can send a message to an agent on a paired computer, signed as this computer; the host decides whether it may drive (remote panes)
+- Move audit: a destination's refused row for a verified offer is kept under the move id
+- Move audit: the source's trail ends with a refused or stopped row when the destination refuses the offer or a step stops the move
+- A remote pane has a Drive button: one click lets you type to the agent on the other computer, one click goes back to watching
+- A message sent to an ACP agent during its turn waits for the turn's end and is answered QUEUED, instead of being refused by the agent and lost
+- fix(upgrade): remove old version folders by default and carry their attachments forward
+- Agents open with host and view: true shows another computer's agent in a watching pane on your own window
+- fix(browser): a click in a canvas that starts a navigation waits for the page to load before reporting where it is
+- A container worker's first turn starts with its Session Context block: a brief that arrives first waits for it (up to 30 seconds)
+- An agent record this version cannot read (a newer AgentMux wrote it) is listed with why, kept exactly as it is, and refused at start with the reason, instead of silently hidden
+- Settings has a Computers you watch list with Forget, beside Paired devices
+- fix(oldversions): publish carried attachments without replacing a newer file
+- fix(browser): the approval card for a canvas click is refused when the canvas is laid out differently in the capture than in the pane
+- Cline, Goose, Aider, OpenClaw, Crush, Kilo, Kimi, MuxCode and Qwen Code are no longer offered as harnesses; agents already on one still load and say it was removed
+- A remote pane keeps the host's send grant when it was heard before the open answer, and takes its transcript format from its feed
+- A container agent can open a view of an agent on a paired computer (Agents open with host and view), as a native agent can
+- docs(release): step 7 says the tap's bump.yml opens the bump pull request, and what to check when its provenance run fails to start
+- An ACP agent is told when its context is large and what it can do about it: its usage feeds the reading, and its turn end holds the compact or fresh note by what the harness announces
+- fix(agents): a message waiting for a container agent's Session Context block is queued as the wait starts, and an interrupt holds it instead of the timer starting it
+- Settings and config files keep every key this version does not know when they save: a setconfig no longer deletes every null in settings.json, and widget approvals, publisher pins, agent grants, recent connections, helper hosts and browser profiles keep what they cannot read
+- fix(browser): a hand-off's answer does not count a frame's old files as attached when the frame could not be read at the start, and a handed-off pane lets go of its popups' kept file choosers
+- Agents compact works for an ACP agent whose harness announced a compaction command: /compact goes at the end of its turn, with the focus where the command takes one, and the agent is told the size before and after
+- fix(storage): the Kanban's tables get a schema version and ordered upgrade steps
+- A remote agent's pane keeps its place across reconnects, and starts over when the feed turns out to be another conversation
+- Uninstalling a widget, or forgetting a publisher key, now removes the record even when this version cannot read it (#49097)
+- A bundle made in a newer Agent Bundle Format than this AgentMux reads is refused whole with the format and the version that made it (#49098)
+- A remote pane or send to an older LAN computer now says which AgentMux version it runs and which to update to, and a missing route is no longer read as a vanished agent
+- fix(jekt): release builds refuse the development signing key when verifying signatures
+- Remote operations, handing an agent over, sending files and Swarm sends to an older LAN computer now say which AgentMux version to update to
+- An ACP agent's Agents context hint matches its turn-end note, a restored ACP agent keeps its announced commands, a compaction is tied to its own prompt, and Agents fresh names the session it replaces
+- A computer whose remote panes use a newer protocol than this one reads is refused with the version to update to, not read as this one (#49098)
+- Agents fresh and Agents compact are no longer held by the 50-call count for an ACP agent past its fresh-start point, and a refusal says when it will be allowed
+- fix(update): never offer, download or install an older or equal version
+- An agent on a removed harness can be moved to another harness or deleted from its notice, and the New Agent grid no longer lists templates of removed harnesses
+- A refusal from an older LAN computer no longer ends with two full stops in the MuxAPI tools' text
+- Tests: agent registry records and agent definitions of every released shape since 0.55.0 load, save and reload with nothing lost (#49106)
+- fix(srv): one server per data folder on Windows too, with a plain message for the second
+- Agents fresh works for Gemini and Muse agents, and Agents compact says why Gemini and Muse can't compact
+- A jekt, a presence record or a LAN discovery probe from a newer AgentMux is handled plainly: an unknown tier is sensitive, an unknown signature is never verified, a newer computer shows as needing a newer AgentMux (#49111)
+
 ## 0.60.53 — 2026-12-02
 
 - Layout rectangles: srv and the page each read every pane's place in a tab from the layout tree, and agree on shared test vectors (groundwork for the pin; nothing changes on screen)
