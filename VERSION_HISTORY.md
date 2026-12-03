@@ -1,5 +1,45 @@
 # AgentMux Version History
 
+## 0.60.53 — 2026-12-02
+
+- Layout rectangles: srv and the page each read every pane's place in a tab from the layout tree, and agree on shared test vectors (groundwork for the pin; nothing changes on screen)
+- A container agent's turns run on the model its picker chose, not the one stored when the pane was launched (#49047)
+- The macOS DMG step tries hdiutil again when it fails for a reason that clears (a busy volume, a resource temporarily unavailable), forces the detach on the last try, and still fails when the last try does
+- The agent pane's model chip shows the model the last reply came from, and flags a mismatch with the selection; Agents list says an agent differs from its definition when its replies come from another model
+- Amazon Bedrock is a model route beside OpenRouter for the Claude models Bedrock serves: a Bedrock list under OpenRouter's in the model panel, a Bedrock API key in the Vault, a region and a global or US profile in Settings, and a daily cap of its own
+- Amazon Ergo runs through the Bedrock route: the gateway translates Claude Code's Messages requests into Chat Completions for it and its answers back, with the output and reasoning rules it needs, and answers the models list and token count itself
+- fix(window): a title-bar control press never starts a window drag on Windows
+- The Kanban board, its section bar, select options and linked text update in place on a refresh instead of being built again
+- fix(remote-panes): remotepane.open returns the full broker event name
+- The command palette no longer makes the whole window inert when it opens, which took the browser hundreds of milliseconds to restyle
+- A modal that leaves the page live keeps the caret itself, so a pane behind cannot take typing from the command palette
+- Window and tab modals no longer make the page inert when they open and close, which restyled the whole window each time
+- A dialog over one tab no longer pulls focus out of the tab bar (renaming a tab while a viewer is open)
+- A pinned agent pane keeps its place in the conversation when you switch window tabs, instead of dropping to the top until its next output
+- A container agent's model chip shows the model its last reply came from and flags a mismatch, as a host agent's does
+- Pinning a pane: srv can now work out the frame (the pane's rectangle and the free space around it) from a layout tree; nothing uses it yet, no visible change
+- A streaming tool's output pane writes only its new lines on each flush, not every line it shows
+- A pinned pane's other tabs now count as pinned too: whoami reports pinned for them, and zoom treats the whole stack as on screen in other tabs
+- The Swarm's agent icon now shows the harness with the model's maker as a small badge, the same mark as the agent's pane tab
+- A tool block expanding or collapsing in a busy agent pane no longer recalculates the style of thousands of elements (a modal style rule matched every class change)
+- A container agent's model chip shows a reply's model as soon as it arrives, even while a background command keeps the exec running
+- Unpinning a pane into another tab no longer leaves it half moved when a step fails: the blocks and both layouts are put back
+- A remote pane reads another computer's agent conversation, live and its older history, through the same transcript path as a local pane
+- fix(import): place a rolled-back memory file again on retry
+- Bedrock's local token estimate counts the numbers in a tool's input
+- A local agent pane no longer shows a "runs on <computer>" chip in its header
+- A host agent's model chip shows its first reply's model right away, not at the next turn
+- Bedrock route lists DeepSeek V3.2 beside Amazon Ergo and the Claude models
+- A pane that shows an agent on another computer carries a red "Remote · <computer>" band across its top, with the feed's state, which nothing hides (remote panes)
+- fix(upgrade): remove the installer an upgrade used once the new version is healthy
+- A failed unpin of a pinned pane into an empty tab leaves the pane pinned in its own tab
+- A remote pane's feed is let go when its pane, tab or workspace is deleted, even if the window never said so (remote panes)
+- Clicking another computer's agent in the Swarm opens a watching pane when this computer is paired with it, or asks for the pairing code in the row when it is not (remote panes)
+- Two timing tests (audit_live burst, lease renewal) no longer fail on a busy runner
+- A remote pane whose feed can't be opened says so on its Remote band, with the reason, instead of staying on connecting (remote panes)
+- Agents import: say which harnesses are given the arrival note and conversation, and warn on the ones that are not
+- A remote pane opened from the Swarm goes to the channel of the host that was paired, not to every channel of that computer (remote panes)
+
 ## 0.60.52 — 2026-12-02
 
 - 0.60.51 was never published: this release carries every change listed under 0.60.51 below, as well as the two that follow
