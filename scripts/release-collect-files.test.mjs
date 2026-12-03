@@ -79,6 +79,22 @@ describe("release-collect-files.sh", () => {
         expect(r.files).not.toContain(bad.split("/").at(-1));
     });
 
+    // The Windows signing job's intermediate: the unsigned portable of a signed run is an artifact of its own, which the release's
+    // download takes with every other. It carries no package's name, so it is not taken and does not stop the release (it did,
+    // on v0.60.55, when it was a .7z); a package file in it is still one in an artifact that does not make it.
+    it("does not stop on the unsigned portable the Windows signing job consumes, and does not take it", () => {
+        const r = run(tree([...GOOD, "windows-portable-unsigned/agentmux-0.1.0-x64-portable.7z.unsigned"]));
+        expect(r.status, r.text).toBe(0);
+        expect(r.files).toEqual(GOOD.map((f) => f.split("/")[1]).sort());
+    });
+
+    it("still stops on a package file in that artifact", () => {
+        const bad = "windows-portable-unsigned/agentmux-0.1.0-x64-portable.7z";
+        const r = run(tree([...GOOD, bad]));
+        expect(r.status, r.text).toBe(1);
+        expect(r.text).toContain(`::error::a release package file came in an artifact that does not make it: ${bad}`);
+    });
+
     it("names every bad file, not only the first", () => {
         const r = run(tree([...GOOD, "a/one.exe", "b/two.msix"]));
         expect(r.status).toBe(1);
