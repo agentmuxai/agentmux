@@ -23,8 +23,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         source_agent: non_empty(&row.source_agent),
         request_id: Some(row.request_id.clone()),
         priority: non_empty(&row.priority),
-        jekt_tier: non_empty(&row.jekt_tier)
-            .and_then(|t| serde_json::from_value::<JektTier>(serde_json::Value::String(t)).ok()),
+        jekt_tier: JektTier::from_wire(&row.jekt_tier),
         // Never raised: a message from another machine keeps the tier and proof it was accepted with.
         delivery_tier: Some(if matches!(row.delivery_tier.as_str(), "lan" | "wan") { row.delivery_tier.clone() } else { "host".to_string() }),
         ..Default::default()
