@@ -209,6 +209,17 @@ describe("remote pane source (SPEC_REMOTE_PANES phase 2)", () => {
         expect(source.connection()).toEqual({ state: "ended", reason: "unavailable", message: "That computer is not paired any more. Pair again." });
     });
 
+    it("keeps a newer change of the feed when the open that was pending then fails", async () => {
+        const srv = fakeSrv();
+        srv.rpc.open = async () => {
+            srv.tell({ kind: "connection", connection: { state: "live" } });
+            throw new Error("timed out");
+        };
+        const source = createRemotePaneSource("block-1", TARGET, srv.rpc);
+        await expect(source.open()).rejects.toThrow("timed out");
+        expect(source.connection().state).toBe("live");
+    });
+
     it("lets the feed go when the pane closes", async () => {
         const srv = fakeSrv();
         const source = createRemotePaneSource("block-1", TARGET, srv.rpc);

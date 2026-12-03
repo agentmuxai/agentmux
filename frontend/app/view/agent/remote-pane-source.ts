@@ -140,6 +140,8 @@ function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
         },
         /** srv could not open the feed (this computer is no longer paired, or srv is not answering): it says why, here. */
         failed(err: unknown) {
+            // A change heard while `open` was pending is the feed's own word, newer than a refused or timed-out answer.
+            if (heard) return;
             setConnection({ state: "ended", reason: "unavailable", message: err instanceof Error ? err.message : String(err) });
         },
     };
