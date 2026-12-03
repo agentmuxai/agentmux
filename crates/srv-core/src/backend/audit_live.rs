@@ -62,15 +62,25 @@ mod tests {
         let seen = Arc::clone(&events);
         let tx = spawn(move || { seen.fetch_add(1, Ordering::SeqCst); }, Duration::from_millis(40)).unwrap();
 
+        // Wait for the event the thread owes, however late a loaded machine runs it (a fixed sleep missed it on a
+        // busy macOS runner), then give a second one time to show up wrongly: the count must stay as it is.
+        let settles_at = |n: usize| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while events.load(Ordering::SeqCst) < n {
+                assert!(std::time::Instant::now() < deadline, "no event number {n}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            events.load(Ordering::SeqCst)
+        };
+
         for _ in 0..25 {
             tx.send(()).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(events.load(Ordering::SeqCst), 1);
+        assert_eq!(settles_at(1), 1, "the burst is one event");
 
         tx.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        assert_eq!(events.load(Ordering::SeqCst), 2);
+        assert_eq!(settles_at(2), 2, "a later poke is another");
     }
 
     #[test]
