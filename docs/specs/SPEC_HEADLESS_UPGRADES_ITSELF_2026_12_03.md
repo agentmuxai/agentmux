@@ -1,6 +1,6 @@
 # Spec: AgentMux Headless upgrades itself, from its web page and from `agentmux update`, the way the desktop does (task #2793; build #2794)
 
-Status: draft for review, 2026-12-03. Written against agentmux `main` at `0b41a45061`. Code only after approval. Security review: AgentY (section 7).
+**Status:** active — approved 2026-12-03 with all six decisions of section 0 as recommended; U1 is PR #8979. Written against agentmux `main` at `0b41a45061`. Security review of section 7: AgentY.
 
 ## 0. Decisions, with a recommendation each
 
