@@ -1378,6 +1378,29 @@
     @include mixins.truncate;
 }
 
+// A computer this build cannot read because a newer AgentMux wrote it: one muted line, never an agent row.
+.swarm-needs-newer {
+    flex: none;
+    padding: var(--space-2) 10px;
+    border-top: 1px solid var(--border-color);
+}
+
+.swarm-needs-newer__row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: 2px 0;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+.swarm-needs-newer__name {
+    font-weight: 600;
+    color: var(--main-text-color);
+    overflow-wrap: anywhere;
+}
+
 .swarm-remote-seen {
     flex-shrink: 0;
     font-size: var(--text-2xs);
