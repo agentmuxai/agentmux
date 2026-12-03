@@ -19,6 +19,9 @@ interface ClosingState {
     /** Node id → how many tabs the pane being closed holds. */
     nodes: Accessor<ReadonlyMap<string, number>>;
     setNodes(next: ReadonlyMap<string, number>): void;
+    /** Node id → when its exit began (`performance.now()`): a pane that is leaving the layout, not only asking to. */
+    leaving: Accessor<ReadonlyMap<string, number>>;
+    setLeaving(next: ReadonlyMap<string, number>): void;
     /** Block ids whose own tab is closing while the pane stays. */
     blocks: Accessor<ReadonlySet<string>>;
     setBlocks(next: ReadonlySet<string>): void;
@@ -31,7 +34,15 @@ function stateOf(model: LayoutModel): ClosingState {
     if (!state) {
         const [nodes, setNodes] = createSignal<ReadonlyMap<string, number>>(new Map());
         const [blocks, setBlocks] = createSignal<ReadonlySet<string>>(new Set());
-        state = { nodes, setNodes: (next) => setNodes(() => next), blocks, setBlocks: (next) => setBlocks(() => next) };
+        const [leaving, setLeaving] = createSignal<ReadonlyMap<string, number>>(new Map());
+        state = {
+            nodes,
+            setNodes: (next) => setNodes(() => next),
+            blocks,
+            setBlocks: (next) => setBlocks(() => next),
+            leaving,
+            setLeaving: (next) => setLeaving(() => next),
+        };
         states.set(model, state);
     }
     return state;
@@ -50,6 +61,36 @@ export function endClosing(model: LayoutModel, nodeId: string): void {
     const next = new Map(state.nodes());
     next.delete(nodeId);
     state.setNodes(next);
+}
+
+/**
+ * The pane is leaving: the close has passed its guards and nothing can keep the pane any more, so its own exit
+ * (a fade, `.tile-leaving`) begins in this frame, and the layout change that takes it out of the tree follows
+ * once that frame is drawn. Not set while a prompt or a shutdown holds the pane.
+ */
+export function beginLeaving(model: LayoutModel, nodeId: string): void {
+    const state = stateOf(model);
+    state.setLeaving(new Map(state.leaving()).set(nodeId, performance.now()));
+}
+
+/** The pane is no longer leaving: it is gone from the layout, or the change did not take it out. */
+export function endLeaving(model: LayoutModel, nodeId: string): void {
+    const state = states.get(model);
+    if (!state?.leaving().has(nodeId)) return;
+    const next = new Map(state.leaving());
+    next.delete(nodeId);
+    state.setLeaving(next);
+}
+
+/** Whether the pane's own exit is under way. Reactive. */
+export function isLeaving(model: LayoutModel, nodeId: string): boolean {
+    return stateOf(model).leaving().has(nodeId);
+}
+
+/** How long the pane's exit has been going, in ms, or 0 when it is not leaving. Not reactive. */
+export function leavingForMs(model: LayoutModel, nodeId: string): number {
+    const since = states.get(model)?.leaving().get(nodeId);
+    return since == null ? 0 : Math.max(0, performance.now() - since);
 }
 
 /** How many tabs the closing pane holds, or 0 when it is not closing. Reactive. */

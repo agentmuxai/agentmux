@@ -13,6 +13,7 @@ import { createSignal } from "solid-js";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { findNode, newLayoutNode } from "@/layout/lib/layoutNode";
 import { paneControlHandlers } from "@/layout/lib/controls/paneControls";
+import { isLeaving } from "@/layout/lib/layoutClosing";
 import { LayoutTreeActionType, LayoutTreeInsertNodeAction } from "@/layout/lib/types";
 import type { SignalAtom } from "@/util/util";
 
@@ -196,7 +197,7 @@ describe("pane controls: the click paints first", () => {
         expect(intentCall.mock.calls.length).toBeGreaterThanOrEqual(1);
     });
 
-    it("Close takes the pane out of the layout in the click; srv is asked after the frame, after the layout's own send", async () => {
+    it("Close starts the pane's own exit in the click; the layout change follows the frame, and srv after it, after the layout's own send", async () => {
         const model = createLayoutModel();
         const { a: nodeId } = twoPanes(model);
         await afterTheFrame();
@@ -210,18 +211,43 @@ describe("pane controls: the click paints first", () => {
         });
         model.beforeNodeDelete = vi.fn(async () => true);
 
+        const watch = watchLayoutReads();
         paneControlHandlers(model, nodeId).onClose();
         await Promise.resolve();
         await Promise.resolve();
         await Promise.resolve();
+        watch.stop();
 
-        expect(findNode(model.treeState.rootNode, nodeId)).toBeUndefined(); // gone in the click's own task and microtasks
+        // The click's own task and microtasks: the exit has begun (what the tile's fade reads), the click read no layout
+        // from the page, and nothing else has happened yet: the pane is still in the tree, nothing was sent.
+        expect(isLeaving(model, nodeId)).toBe(true);
+        expect(watch.reads.count).toBe(0);
+        expect(findNode(model.treeState.rootNode, nodeId)).toBeDefined();
         expect(model.onNodeDelete).not.toHaveBeenCalled();
         expect(order).toEqual([]);
 
         await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)).toBeUndefined(); // gone after the frame that showed the exit
         expect(model.onNodeDelete).toHaveBeenCalledTimes(1);
         expect(order).toEqual(["intent", "closePane"]);
+        expect(isLeaving(model, nodeId)).toBe(false); // and the exit is over with the close
+    });
+
+    it("a close the person declines never starts the exit", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        model.onNodeDelete = vi.fn(async () => {});
+        model.beforeNodeDelete = vi.fn(async () => false);
+
+        paneControlHandlers(model, nodeId).onClose();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(isLeaving(model, nodeId)).toBe(false);
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)).toBeDefined();
+        expect(model.onNodeDelete).not.toHaveBeenCalled();
     });
 
     it("a close that srv refuses is reported and does not stop the controls after it", async () => {

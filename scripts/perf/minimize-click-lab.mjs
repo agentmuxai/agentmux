@@ -66,17 +66,27 @@ export const PROBE = `(() => {
     const onDown = (e) => { if (downAt === null) downAt = e.timeStamp; };
     window.addEventListener("pointerdown", onDown, true);
     let changedAt = null;
+    // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity under 1), or its
+    // frame ghost is up, or it is gone. For a close this is where the animation starts; changedAt is the layout's.
+    let animAt = null;
+    const animStarted = () => {
+      const el = document.querySelector(sel);
+      if (!el) return true;
+      const tile = el.closest(".tile-node") || el;
+      return parseFloat(getComputedStyle(tile).opacity) < 0.99 || !!document.querySelector(".tile-ghost");
+    };
     let live = true;
     const tick = (t) => {
       if (!live) return;
       frames.push(t);
       const h = heightOf();
       if (changedAt === null && downAt !== null && (h === null || (before !== null && Math.abs(h - before) > 40))) changedAt = t;
+      if (animAt === null && downAt !== null && animStarted()) animAt = t;
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
     lab.stop = () => { live = false; obs.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
-    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, before, after: heightOf() }; };
+    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: heightOf() }; };
     return before !== null;
   };
   return true;
@@ -96,6 +106,10 @@ export function summarizeClick(raw) {
     presentation: click ? Math.round(click.start + click.dur - click.procEnd) : null,
     clickMs: click ? Math.round(click.dur) : null,
     changedAfter: raw.changedAt != null && t0 != null ? Math.round(raw.changedAt - t0) : null,
+    // From the press to the first frame in which the pane is visibly leaving (a close's fade, or its ghost).
+    animAfter: raw.animAt != null && t0 != null ? Math.round(raw.animAt - t0) : null,
+    // From the press to its release (the click event): how much of the wait is the person's own finger.
+    pressMs: click && raw.downAt != null ? Math.round(click.start - raw.downAt) : null,
     longTaskCount: tasks.length,
     longTaskMs: Math.round(tasks.reduce((a, t) => a + t.ms, 0)),
     worstFrameMs: gaps.length ? Math.round(Math.max(...gaps)) : null,
@@ -196,6 +210,8 @@ export function tableOf(results) {
         presentation: per("presentation"),
         clickMs: per("clickMs"),
         changedAfter: per("changedAfter"),
+        animAfter: per("animAfter"),
+        pressMs: per("pressMs"),
         longTaskMs: per("longTaskMs"),
         worstFrameMs: per("worstFrameMs"),
       });

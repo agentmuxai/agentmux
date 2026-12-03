@@ -624,6 +624,9 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
         return enters() && !!pass && (pass.gliding || (pass.fading?.includes(props.node.id) ?? false));
     });
     const waiting = createMemo(() => enters() && !entering());
+    // The pane's own exit (a close that has passed its guards): it fades from the click's frame, on opacity alone,
+    // and the layout change that takes it out of the tree follows once that frame is drawn (layoutClosing.ts).
+    const leaves = () => nodeModel.isLeaving?.() ?? false;
     const tileStyle = createMemo<JSX.CSSProperties>(() => {
         const entry = reflow();
         const reduce = shouldReduceMotion("transition");
@@ -633,9 +636,13 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
             ...(tileTransform() as JSX.CSSProperties),
             ...(shown && reflowEdges(shown)),
             visibility: isRevealGated() ? "hidden" : undefined,
-            opacity: waiting() ? 0 : reduce ? undefined : isRevealGated() ? 0 : 1,
+            opacity: leaves() || waiting() ? 0 : reduce ? undefined : isRevealGated() ? 0 : 1,
             // No transition out of the wait: the fade is the animation's, and the two would both run.
-            transition: reduce || enters() ? undefined : `opacity var(--duration-quick) ${EASE_OUT}`,
+            transition: leaves()
+                ? `opacity var(${reduce ? "--duration-fast" : "--duration-base"}) ease-in`
+                : reduce || enters()
+                  ? undefined
+                  : `opacity var(--duration-quick) ${EASE_OUT}`,
             "animation-duration": entering() && reduce ? "var(--duration-fast)" : undefined,
         };
         if (!entry) return style;
@@ -767,6 +774,8 @@ function displayNode(platform: TileLayoutPlatform, props: DisplayNodeProps): JSX
                 "tab-tear-off-offered": tabTearOffOffered(),
                 "tile-hidden": magnifyActive(),
                 "tile-minimized": nodeModel.isMinimized(),
+                // Its close has passed the guards: the pane fades from this frame (opacity only), and the layout change follows.
+                "tile-leaving": nodeModel.isLeaving?.() ?? false,
                 // On its way to its chip: its content stays drawn under the closing clip until the glide ends.
                 "tile-minimizing": nodeModel.isMinimized() && (props.layoutModel.settlingPass()?.minimizing?.includes(props.node.id) ?? false),
                 "tile-resize-skip": skipsLayout(),

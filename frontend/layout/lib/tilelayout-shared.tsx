@@ -24,6 +24,7 @@ import { Dynamic } from "solid-js/web";
 import { Key } from "@/util/keyed";
 import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
+import { leavingForMs } from "./layoutClosing";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
@@ -124,7 +125,12 @@ export function ClosedPaneGhosts(props: { layoutModel: LayoutModel }) {
                 {(ghost) => (
                     <div
                         class="tile-ghost"
-                        style={{ ...(setTransform(ghost().rect) as JSX.CSSProperties), "animation-duration": duration() }}
+                        style={{
+                            ...(setTransform(ghost().rect) as JSX.CSSProperties),
+                            "animation-duration": duration(),
+                            // A pane that began its exit in its click carries on from where that fade has got to.
+                            "animation-delay": `-${Math.round(leavingForMs(props.layoutModel, ghost().id))}ms`,
+                        }}
                     >
                         <div class="tile-ghost-frame" />
                     </div>

@@ -17,9 +17,9 @@ import { setTransform } from "./utils";
 import type { LayoutModel } from "./layoutModel";
 import { clearLeafRevealGate } from "@/app/store/tab-reveal";
 import { sendViewIntent } from "./layoutIntents";
-import { askBeforeClose, beginClosing, endClosing } from "./layoutClosing";
+import { askBeforeClose, beginClosing, beginLeaving, endClosing, endLeaving } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
-import { controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
+import { controlFramePainted, controlPaintPassed, deferToAfterPaint } from "./controls/controlPath";
 
 /**
  * Toggle magnification of a given node.
@@ -141,6 +141,7 @@ export async function closeNode(model: LayoutModel, nodeId: string, opts?: { con
         closing.delete(nodeId);
         // Gone, or kept: either way the pane is not closing any more.
         endClosing(model, nodeId);
+        endLeaving(model, nodeId);
     }
 }
 
@@ -189,7 +190,17 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
         closingData = current.data;
     }
 
-    // A control's close: the pane leaves in this task, and the send and the caret move wait for the paint.
+    // A control's close: the pane's own exit (a fade, on opacity alone) starts in the click's frame, the guards
+    // having passed; the layout change that takes it out of the tree, and everything after it, waits for that frame
+    // to be drawn (the operator's rule: anything other than the animation can happen after it starts).
+    if (opts?.paintFirst && nodeId !== model.magnifiedNodeId) {
+        beginLeaving(model, nodeId);
+        trace.mark("exit");
+        await controlFramePainted();
+        // Gone meanwhile (a push from the backend, another close): nothing left to take out.
+        if (!findNode(model.treeState.rootNode, nodeId)) return;
+    }
+    // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
     if (nodeId === model.magnifiedNodeId) {
         // Not focused: focusing the pane about to be deleted only to lose the

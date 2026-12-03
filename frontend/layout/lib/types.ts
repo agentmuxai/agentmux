@@ -500,6 +500,8 @@ export interface NodeModel {
     isMinimized: Accessor<boolean>;
     /** The pane's close was clicked and has not finished (`layoutClosing.ts`). */
     isClosing?: Accessor<boolean>;
+    /** The pane's close has passed its guards and its own exit (a fade) is under way (`layoutClosing.ts` `beginLeaving`). */
+    isLeaving?: Accessor<boolean>;
     /** How many tabs the closing pane holds (0 when it is not closing); the header says "Closing 5 tabs…". */
     closingTabs?: Accessor<number>;
     /**

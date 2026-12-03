@@ -8,7 +8,7 @@ import type { Properties as CSSProperties } from "csstype";
 import { createMemo, createRoot, createSignal } from "solid-js";
 import { LayoutNode, LayoutNodeAdditionalProps, NodeModel } from "./types";
 import type { LayoutModel } from "./layoutModel";
-import { closingTabs } from "./layoutClosing";
+import { closingTabs, isLeaving } from "./layoutClosing";
 import { paneControlHandlers } from "./controls/paneControls";
 
 /**
@@ -141,12 +141,10 @@ export function getNodeModel(model: LayoutModel, node: LayoutNode): NodeModel {
                 isSplitterDragging: model.isSplitterDragging,
                 isSplitterHeld: createMemo(() => model.splitterHeldNodeIds?.()?.has(nodeid) ?? true),
                 isMagnified: createMemo(() => model.localTreeStateAtom().magnifiedNodeId === nodeid),
-                isMinimized: createMemo(() => {
-                    const minimizedIds = model.minimizedNodeIds();
-                    return minimizedIds.has(nodeid);
-                }),
+                isMinimized: createMemo(() => model.minimizedNodeIds().has(nodeid)),
                 closingTabs: createMemo(() => closingTabs(model, nodeid)),
                 isClosing: createMemo(() => closingTabs(model, nodeid) > 0),
+                isLeaving: createMemo(() => isLeaving(model, nodeid)),
                 canMinimize: createMemo(() => {
                     const minimizedIds = model.minimizedNodeIds();
                     // Restoring is always allowed; minimizing requires at
