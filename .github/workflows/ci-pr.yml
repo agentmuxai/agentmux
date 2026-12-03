@@ -481,8 +481,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # A queue group's cache would only evict a PR's.
-          save-if: ${{ github.event_name != 'merge_group' }}
+          # Only a push to main saves. A PR (and a queue group) restores main's cache and writes none: it would be a
+          # copy of what main saves a few minutes after the merge, and the repository's Actions cache is capped at
+          # 10 GB, where every copy evicts the least recently used entry, and the nightly's, read once a day, is that.
+          # Every job below that also runs on a push to main does the same; the `cef-crate` job is the one that does not.
+          save-if: ${{ github.event_name == 'push' }}
 
       # CEF-free crates only — see the workflow header comment for why
       # agentmux-cef is excluded. Still compiles `#[cfg(test)]` code for
@@ -647,6 +650,9 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A push to main saves; a PR restores (as in the `rust` job).
+          save-if: ${{ github.event_name == 'push' }}
       # Keep this crate list identical to the `rust` job's.
       - name: cargo check --tests (CEF-free crates)
         run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats
@@ -707,6 +713,8 @@ jobs:
           # While tests fail the job is red; without this the cache would never
           # be saved and every run would build cold (~10 min).
           cache-on-failure: true
+          # A push to main saves; a PR restores (as in the `rust` job).
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       # The same crate list as the `rust` job's.
@@ -810,6 +818,8 @@ jobs:
           # As above: the old matrix leg's key, so main's warm cache is found.
           shared-key: host-rust-windows
           cache-on-failure: true
+          # A push to main saves; a PR restores (as in the `rust` job).
+          save-if: ${{ github.event_name == 'push' }}
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       - name: cargo nextest (CEF-free crates but srv)
@@ -853,6 +863,11 @@ jobs:
       - name: Check the build tools are on PATH
         run: bash scripts/ci-require-tools.sh ninja cmake
       - uses: Swatinem/rust-cache@v2
+        with:
+          # This job never runs on a push to main (the nightly owns the crate's tests there), so there is no main cache
+          # for it to restore: a PR run writes the one a later PR of the crate can read, but a queue group's copy would
+          # only be another gigabyte to evict.
+          save-if: ${{ github.event_name == 'pull_request' }}
       - name: cargo test -p agentmux-cef
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
