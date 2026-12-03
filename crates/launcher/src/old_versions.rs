@@ -92,15 +92,6 @@ pub fn prune(runtime_dir: &Path, running: &str, keep: usize) -> Pruned {
     done
 }
 
-/// A folder's size, recursively; 0 when it cannot be read.
-fn dir_size(dir: &Path) -> u64 {
-    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    entries
-        .filter_map(|e| e.ok())
-        .map(|e| e.metadata().map(|m| if m.is_dir() { dir_size(&e.path()) } else { m.len() }).unwrap_or(0))
-        .sum()
-}
-
 /// What removing the installers did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct InstallersRemoved {
@@ -108,24 +99,39 @@ pub struct InstallersRemoved {
     pub bytes: u64,
 }
 
-/// Remove `version_dir`'s `data/updates/<running>`: the installer that upgraded to the running
-/// version, and the folder it was installed from. Returns the bytes it held.
-fn remove_installer(version_dir: &Path, running: &str) -> u64 {
+/// Remove the installer file that upgraded to `running` from `version_dir`'s
+/// `data/updates/<running>/`, never the whole folder: before the download layout was fixed, an
+/// upgrade unpacked the new app *inside* that folder, so the running install can live there.
+/// Returns the bytes removed.
+fn remove_installer(version_dir: &Path, running: &str, exe_dir: &Path) -> u64 {
     let updates = version_dir.join("data").join("updates");
     let installer_dir = updates.join(running);
-    let bytes = dir_size(&installer_dir);
-    if std::fs::remove_dir_all(&installer_dir).is_ok() {
-        let _ = std::fs::remove_dir(&updates);
-        return bytes;
+    if !installer_dir.is_dir() || exe_dir.starts_with(&installer_dir) {
+        return 0;
     }
-    0
+    let wanted = format!("agentmux-{running}-x64-setup.exe");
+    let mut bytes = 0;
+    if let Ok(entries) = std::fs::read_dir(&installer_dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            if !entry.file_name().to_string_lossy().eq_ignore_ascii_case(&wanted) {
+                continue;
+            }
+            let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            if std::fs::remove_file(entry.path()).is_ok() {
+                bytes += size;
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(&installer_dir);
+    let _ = std::fs::remove_dir(&updates);
+    bytes
 }
 
 /// Remove the installer that upgraded to `running`, wherever an older version's data folder holds
 /// it. The folders themselves are left to the guarded `oldversions` cleanup (srv-core), which has
 /// the process scan, idle window and the user's `oldversions:clean` opt-in; this only takes the
 /// installer, now that the new version is up.
-pub fn prune_installers(versions_root: &Path, running: &str) -> InstallersRemoved {
+pub fn prune_installers(versions_root: &Path, running: &str, exe_dir: &Path) -> InstallersRemoved {
     let mut done = InstallersRemoved::default();
     // Only the canonical `<channel>/versions` layout; a dev build's data folder is not one.
     if versions_root.file_name().and_then(|n| n.to_str()) != Some("versions") {
@@ -139,7 +145,7 @@ pub fn prune_installers(versions_root: &Path, running: &str) -> InstallersRemove
         }
         let Some(version) = parse_version(&entry.file_name().to_string_lossy()) else { continue };
         if version < running_v {
-            let bytes = remove_installer(&entry.path(), running);
+            let bytes = remove_installer(&entry.path(), running, exe_dir);
             if bytes > 0 {
                 done.removed += 1;
                 done.bytes += bytes;
@@ -168,7 +174,7 @@ pub fn prune_when_healthy(exe_dir: PathBuf, runtime_dir: PathBuf, running: &'sta
         }
         if let Some(data_dir) = data_dir {
             let Some(versions_root) = data_dir.parent().and_then(|v| v.parent()) else { return };
-            let done = prune_installers(versions_root, running);
+            let done = prune_installers(versions_root, running, &exe_dir);
             if done.removed > 0 {
                 crate::logging::log(&format!(
                     "upgrade installer: removed {} ({} MB)",
@@ -311,7 +317,14 @@ mod tests {
     }
 
     fn versions_root(names: &[&str]) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("amux-versions-{}-{}", std::process::id(), names.join("-")));
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let base = std::env::temp_dir().join(format!(
+            "amux-versions-{}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed),
+            names.join("-")
+        ));
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("versions");
         std::fs::create_dir_all(&dir).unwrap();
@@ -327,7 +340,7 @@ mod tests {
         let updates = root.join("0.60.51").join("data").join("updates").join("0.60.52");
         std::fs::create_dir_all(&updates).unwrap();
         std::fs::write(updates.join("AgentMux-0.60.52-x64-setup.exe"), b"installer").unwrap();
-        let done = prune_installers(&root, "0.60.52");
+        let done = prune_installers(&root, "0.60.52", &std::env::temp_dir().join("amux-running"));
         assert!(root.join("0.60.51").is_dir(), "the way back stays");
         assert!(!root.join("0.60.51").join("data").join("updates").join("0.60.52").exists(), "the installer is gone");
         assert_eq!(done, InstallersRemoved { removed: 1, bytes: 9 });
@@ -340,10 +353,27 @@ mod tests {
         let installer = root.join("0.60.52").join("data").join("updates").join("0.60.52");
         std::fs::create_dir_all(&installer).unwrap();
         std::fs::write(installer.join("AgentMux-0.60.52-x64-setup.exe"), b"x").unwrap();
-        let done = prune_installers(&root, "0.60.52");
+        let done = prune_installers(&root, "0.60.52", &std::env::temp_dir().join("amux-running"));
         assert_eq!(done.removed, 0, "the running version's own folder is not an older one");
         assert!(installer.exists());
         assert!(root.join("corp-read").is_dir());
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn an_installer_folder_that_holds_the_running_install_is_kept() {
+        let root = versions_root(&["0.60.51", "0.60.52"]);
+        let installer_dir = root.join("0.60.51").join("data").join("updates").join("0.60.52");
+        std::fs::create_dir_all(installer_dir.join("runtime")).unwrap();
+        std::fs::write(installer_dir.join("AgentMux-0.60.52-x64-setup.exe"), b"installer").unwrap();
+        std::fs::write(installer_dir.join("runtime").join("agentmux.exe"), b"running").unwrap();
+        // An older portable/AppImage upgrade unpacked the app inside this folder; the running
+        // exe dir is under it, so nothing there may be removed.
+        let exe_dir = installer_dir.join("runtime");
+        let done = prune_installers(&root, "0.60.52", &exe_dir);
+        assert_eq!(done, InstallersRemoved::default());
+        assert!(installer_dir.join("AgentMux-0.60.52-x64-setup.exe").exists());
+        assert!(exe_dir.join("agentmux.exe").exists());
         let _ = std::fs::remove_dir_all(root.parent().unwrap());
     }
 
@@ -354,7 +384,7 @@ mod tests {
         let installer = dir.join("0.60.51").join("data").join("updates").join("0.60.52");
         std::fs::create_dir_all(&installer).unwrap();
         std::fs::write(installer.join("AgentMux-0.60.52-x64-setup.exe"), b"installer").unwrap();
-        assert_eq!(prune_installers(&dir, "0.60.52"), InstallersRemoved::default());
+        assert_eq!(prune_installers(&dir, "0.60.52", &std::env::temp_dir().join("amux-running")), InstallersRemoved::default());
         assert!(installer.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
