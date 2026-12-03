@@ -144,21 +144,16 @@ pub(super) fn status_of(
         }
     };
     let read = state_block(live, block.map(|b| b.oid.as_str()), controller);
-    let availability = stop_is_not_an_error(availability_of_block(mstore, read, now_ms), wanted, controller);
+    let availability = stop_is_not_an_error(availability_of_block(mstore, read, now_ms), wanted);
     AgentStatus { availability, pane, wanted, api, controller }
 }
 
 /// An agent whose block records a stop (the idle lifecycle, `Agents stop`, a person's shut down) is `stopped`
 /// even when its process ended with a non-zero exit code: the stop is a forced kill, which exits that way. `error`
-/// is for a process that ended when nothing asked it to. And with no controller left, a stop leaves nothing for a sign-in
-/// failure it was left with, a registration it has not dropped, or "between turns" to speak for: it is `stopped`, whatever a
-/// stored failure or a stale registration says (an agent signed out, or idle, that `Agents stop` could not move).
-fn stop_is_not_an_error(availability: Availability, wanted: Wanted, controller: bool) -> Availability {
+/// is for a process that ended when nothing asked it to.
+fn stop_is_not_an_error(availability: Availability, wanted: Wanted) -> Availability {
     match (availability, wanted) {
         (Availability::NotRunning { exited_with_error: true }, Wanted::Stopped) => Availability::NotRunning { exited_with_error: false },
-        (Availability::SignedOut { .. } | Availability::Idle { .. } | Availability::Unknown, Wanted::Stopped) if !controller => {
-            Availability::NotRunning { exited_with_error: false }
-        }
         _ => availability,
     }
 }
@@ -526,36 +521,17 @@ mod tests {
     fn a_stop_that_was_asked_for_is_not_an_error_even_when_the_kill_exits_non_zero() {
         let crashed = Availability::NotRunning { exited_with_error: true };
         let stopped = Availability::NotRunning { exited_with_error: false };
-        assert_eq!(stop_is_not_an_error(crashed, Wanted::Stopped, false), stopped, "the idle lifecycle's forced kill is a stop");
-        assert_eq!(stop_is_not_an_error(crashed, Wanted::Running, false), crashed, "an exit nobody asked for stays an error");
-        assert_eq!(stop_is_not_an_error(crashed, Wanted::Unset, false), crashed);
-        assert_eq!(stop_is_not_an_error(stopped, Wanted::Stopped, false), stopped);
+        assert_eq!(stop_is_not_an_error(crashed, Wanted::Stopped), stopped, "the idle lifecycle's forced kill is a stop");
+        assert_eq!(stop_is_not_an_error(crashed, Wanted::Running), crashed, "an exit nobody asked for stays an error");
+        assert_eq!(stop_is_not_an_error(crashed, Wanted::Unset), crashed);
+        assert_eq!(stop_is_not_an_error(stopped, Wanted::Stopped), stopped);
         let idle = Availability::Idle { quiet_for_ms: None };
-        assert_eq!(stop_is_not_an_error(idle, Wanted::Stopped, true), idle, "a controller still holds it: not rewritten");
-    }
-
-    /// Posy and Sully (signed out, parked) and Dexter (idle, parked) did not stop: `Agents stop` set them wanted stopped, and the
-    /// row went on saying `signed_out` or `idle`, so `delete` refused them as running.
-    #[test]
-    fn an_agent_wanted_stopped_with_no_controller_is_stopped_whatever_a_stored_sign_in_failure_or_registration_says() {
-        let stopped = Availability::NotRunning { exited_with_error: false };
-        for left_over in [Availability::SignedOut { since_ms: 1 }, Availability::Idle { quiet_for_ms: None }, Availability::Unknown] {
-            assert_eq!(stop_is_not_an_error(left_over, Wanted::Stopped, false), stopped, "{left_over:?}");
-            assert_eq!(stop_is_not_an_error(left_over, Wanted::Running, false), left_over, "{left_over:?}: wanted running, it is what it says");
-            assert_eq!(stop_is_not_an_error(left_over, Wanted::Unset, false), left_over, "{left_over:?}: nothing asked for a stop");
-        }
-        let (state, _, _, desired) = crate::server::agent_runtime::runtime_of(&status(
-            stop_is_not_an_error(Availability::SignedOut { since_ms: 1 }, Wanted::Stopped, false),
-            Pane::Parked,
-            Wanted::Stopped,
-            Reach::NotTracked,
-        ));
-        assert_eq!((state, desired), (crate::backend::agent_runtime_state::AgentRuntimeState::Stopped, crate::backend::agent_runtime_state::AgentDesiredState::Stopped), "so a delete finds it stopped");
+        assert_eq!(stop_is_not_an_error(idle, Wanted::Stopped), idle, "only the error exit is rewritten");
     }
 
     #[test]
     fn agents_list_and_the_availability_view_both_call_an_asked_for_stop_stopped() {
-        let av = stop_is_not_an_error(Availability::NotRunning { exited_with_error: true }, Wanted::Stopped, false);
+        let av = stop_is_not_an_error(Availability::NotRunning { exited_with_error: true }, Wanted::Stopped);
         let v = describe_status(&status(av, Pane::NotInWindow, Wanted::Stopped, Reach::NotTracked), Some(AFTER));
         assert_eq!(v["state"].as_str(), Some("stopped"));
         let (state, _, _, desired) = crate::server::agent_runtime::runtime_of(&status(av, Pane::NotInWindow, Wanted::Stopped, Reach::NotTracked));
