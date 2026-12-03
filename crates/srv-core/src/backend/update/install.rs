@@ -47,13 +47,37 @@ pub enum InstallKind {
     LinuxPortable { root: PathBuf },
     /// A `.deb` (`debian`: dpkg owns it) or `.rpm` install.
     LinuxPackage { debian: bool },
+    /// AgentMux Headless from the install command: `<base>/<version>/bin/` with a `current` link in `base`, in the
+    /// person's own folders (`docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` §6.1).
+    HeadlessUser { base: PathBuf, manager: HeadlessManager },
+    /// The same layout under `%ProgramFiles%` (the Windows service): only an administrator writes it.
+    HeadlessService { base: PathBuf },
+    /// A headless server in a container: the image is the version.
+    Container,
+    /// A headless server anywhere else (a package, a `cargo run`, a build tree).
+    HeadlessOther,
     Unknown,
+}
+
+/// How a Headless install is started, which is how the upgrade restarts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeadlessManager {
+    Systemd,
+    Launchd,
+    /// The Windows logon task.
+    Task,
+    /// Started by hand (`agentmux start`): no service definition was found.
+    Direct,
 }
 
 impl InstallKind {
     /// The name the UI sees.
     pub fn label(&self) -> &'static str {
         match self {
+            Self::HeadlessUser { .. } => "headless-user",
+            Self::HeadlessService { .. } => "headless-service",
+            Self::Container => "container",
+            Self::HeadlessOther => "headless-other",
             Self::WindowsPortable { .. } => "windows-portable",
             Self::WindowsSetup => "windows-setup",
             Self::WindowsStore => "windows-store",
@@ -78,6 +102,9 @@ impl InstallKind {
         match self {
             Self::MacApp { blocked, .. } => blocked.is_none(),
             Self::LinuxPackage { .. } => package_helper,
+            // The Headless user install can upgrade itself, but srv stages and applies it only from U2 on
+            // (`SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md` §10): until then it shows the notice and the release page.
+            Self::HeadlessUser { .. } => false,
             _ => matches!(
                 self,
                 Self::WindowsPortable { .. } | Self::WindowsSetup | Self::LinuxPortable { .. } | Self::LinuxAppImage
@@ -90,6 +117,11 @@ impl InstallKind {
     pub fn blocked_reason(&self) -> Option<&str> {
         match self {
             Self::MacApp { blocked, .. } => blocked.as_deref(),
+            Self::HeadlessService { .. } => Some(
+                "it runs as a Windows service, which only an administrator can upgrade: run `agentmux update` in an administrator terminal",
+            ),
+            Self::Container => Some("it runs in a container, so the image is the version: pull the new image and recreate the container"),
+            Self::HeadlessOther => Some("it isn't in the folder the install command makes, so it can't replace itself: run the install command again"),
             _ => None,
         }
     }
@@ -97,6 +129,14 @@ impl InstallKind {
     /// The release file that upgrades this kind to `version` on `arch`
     /// (`std::env::consts::ARCH`), as `.github/workflows/build-*.yml` name them.
     pub fn asset_name(&self, version: &str, arch: &str) -> Option<String> {
+        self.asset_name_on(version, std::env::consts::OS, arch)
+    }
+
+    /// [`Self::asset_name`] for the operating system `os` (`std::env::consts::OS`), so a test can pin it.
+    pub fn asset_name_on(&self, version: &str, os: &str, arch: &str) -> Option<String> {
+        if matches!(self, Self::HeadlessUser { .. } | Self::HeadlessService { .. }) {
+            return headless_package(version, os, arch);
+        }
         let x64 = arch == "x86_64";
         match self {
             Self::WindowsPortable { .. } if x64 => Some(format!("agentmux-{version}-x64-portable.7z")),
@@ -108,6 +148,95 @@ impl InstallKind {
             Self::LinuxPackage { debian: false } if x64 => Some(format!("AgentMux-{version}-1.x86_64.rpm")),
             _ => None,
         }
+    }
+}
+
+/// The Headless package for this system as the install command names it (`agentmux-headless-<v>-<os>-<arch>`): `.tar.gz`
+/// on Linux and macOS (`x64` or `arm64`), and `-windows-x64.zip`, the only Windows package.
+fn headless_package(version: &str, os: &str, arch: &str) -> Option<String> {
+    let arch = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    match os {
+        "linux" | "macos" => Some(format!("agentmux-headless-{version}-{os}-{arch}.tar.gz")),
+        "windows" if arch == "x64" => Some(format!("agentmux-headless-{version}-windows-x64.zip")),
+        _ => None,
+    }
+}
+
+/// The folder the install command made (`~/.agentmux/headless`, or `%LOCALAPPDATA%\AgentMux\Headless`; `Headless` or
+/// `Headless-<channel>` under `%ProgramFiles%\AgentMux` for the Windows service), found from where srv is:
+/// `<base>/<version>/bin/agentmux-srv` beside `bin/agentmux` and `web/index.html`, with a `current` link (on Windows a
+/// junction) in `<base>`. `None` for a program anywhere else, so nothing is moved that the command did not make.
+/// The same shape `agentmux uninstall` finds (`agentmux_cli::uninstall::install_of`).
+fn headless_base_of(exe: &Path, os: &str) -> Option<PathBuf> {
+    let bin = exe.parent()?;
+    if bin.file_name()? != "bin" {
+        return None;
+    }
+    let version_dir = bin.parent()?;
+    let program = if os == "windows" { "agentmux.exe" } else { "agentmux" };
+    if !bin.join(program).is_file() || !version_dir.join("web").join("index.html").is_file() {
+        return None;
+    }
+    let base = version_dir.parent()?;
+    let (name, above) = (base.file_name()?.to_str()?, base.parent()?.file_name()?.to_str()?);
+    let layout = if os == "windows" {
+        above.eq_ignore_ascii_case("AgentMux") && (name.eq_ignore_ascii_case("Headless") || name.to_ascii_lowercase().starts_with("headless-"))
+    } else {
+        matches!(name, "headless" | "server") && above == ".agentmux"
+    };
+    (layout && base.join("current").symlink_metadata().is_ok()).then(|| base.to_path_buf())
+}
+
+/// Whether `base` is the Windows service's folder, under `%ProgramFiles%` (`Program Files` or `Program Files (x86)`),
+/// where only an administrator writes.
+fn is_program_files(base: &Path) -> bool {
+    base.to_string_lossy().replace('\\', "/").to_ascii_lowercase().contains("/program files")
+}
+
+/// The default channel's name in a service definition (`agentmux_cli::DEFAULT_CHANNEL`).
+const HEADLESS_CHANNEL: &str = "headless";
+
+/// How the Headless install of `channel` for the person at `home` is started: by the service definition `agentmux setup`
+/// wrote (`agentmux_cli::service::file_path`), else by hand.
+fn headless_manager(os: &str, home: &Path, channel: &str) -> HeadlessManager {
+    let plain = channel == HEADLESS_CHANNEL;
+    let (manager, file) = match os {
+        "linux" => {
+            let unit = if plain { "agentmux.service".to_string() } else { format!("agentmux-{channel}.service") };
+            (HeadlessManager::Systemd, home.join(".config").join("systemd").join("user").join(unit))
+        }
+        "macos" => {
+            let label = if plain { "ai.agentmux.server".to_string() } else { format!("ai.agentmux.server.{channel}") };
+            (HeadlessManager::Launchd, home.join("Library").join("LaunchAgents").join(format!("{label}.plist")))
+        }
+        "windows" => {
+            let task = if plain { "AgentMux Headless".to_string() } else { format!("AgentMux Headless ({channel})") };
+            (HeadlessManager::Task, home.join(".agentmux").join("headless-tasks").join(format!("{task}.xml")))
+        }
+        _ => return HeadlessManager::Direct,
+    };
+    if file.is_file() { manager } else { HeadlessManager::Direct }
+}
+
+/// Whether this headless srv runs in a container: the hint in the environment, or the runtime's own marker at the root of
+/// a Linux file system.
+fn in_container(os: &str, hint: bool, marker: impl Fn(&str) -> bool) -> bool {
+    hint || (os == "linux" && ["/.dockerenv", "/run/.containerenv"].iter().any(|m| marker(m)))
+}
+
+/// The kind for a headless srv at `exe`: an install made by the install command (a service under `%ProgramFiles%`
+/// or the person's own), else a container, else some other place. The install command's layout comes first: the
+/// Headless package in a container (a test harness, a distribution box) still moves its own `current` link.
+fn detect_headless(exe: &Path, os: &str, home: &Path, channel: &str, container: bool) -> InstallKind {
+    match headless_base_of(exe, os) {
+        Some(base) if os == "windows" && is_program_files(&base) => InstallKind::HeadlessService { base },
+        Some(base) => InstallKind::HeadlessUser { manager: headless_manager(os, home, channel), base },
+        None if container => InstallKind::Container,
+        None => InstallKind::HeadlessOther,
     }
 }
 
@@ -251,6 +380,13 @@ fn owned_by_dpkg(exe: &Path, file_list: &Path) -> bool {
 /// How the running AgentMux was installed.
 pub fn detect() -> InstallKind {
     let Ok(exe) = std::env::current_exe() else { return InstallKind::Unknown };
+    // A server started headless has its own kinds; the desktop's srv never is.
+    if crate::backend::startup_mode::headless() {
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
+        let hint = std::env::var_os("AGENTMUX_CONTAINER").is_some_and(|v| !v.is_empty());
+        let container = in_container(std::env::consts::OS, hint, |m| Path::new(m).exists());
+        return detect_headless(&exe, std::env::consts::OS, &home, &crate::backend::reactive::registry::local_channel_id(), container);
+    }
     detect_at(
         &exe,
         std::env::consts::OS,
@@ -349,6 +485,130 @@ mod tests {
         assert!(p.can_download());
         assert!(InstallKind::WindowsSetup.can_download());
         assert!(!InstallKind::WindowsStore.can_download());
+    }
+
+    /// A Headless install laid out like the package: `<root>/<version>/{bin/agentmux,bin/agentmux-srv,web/index.html}` and a
+    /// `current` entry in `<root>`; returns the path of srv.
+    fn headless_install(root: &Path, program: &str, srv: &str) -> PathBuf {
+        let version = root.join("0.60.54");
+        std::fs::create_dir_all(version.join("bin")).unwrap();
+        std::fs::create_dir_all(version.join("web")).unwrap();
+        std::fs::write(version.join("bin").join(program), b"").unwrap();
+        std::fs::write(version.join("bin").join(srv), b"").unwrap();
+        std::fs::write(version.join("web").join("index.html"), b"").unwrap();
+        // A plain file stands for the link: only its presence is asked.
+        std::fs::write(root.join("current"), b"").unwrap();
+        version.join("bin").join(srv)
+    }
+
+    #[test]
+    fn the_install_commands_folder_is_a_headless_user_install_and_its_manager_is_read_from_the_definition() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".agentmux").join("headless");
+        let exe = headless_install(&root, "agentmux", "agentmux-srv");
+        let direct = detect_headless(&exe, "linux", home.path(), "headless", false);
+        assert_eq!(direct, InstallKind::HeadlessUser { base: root.clone(), manager: HeadlessManager::Direct });
+        // The unit `agentmux setup --service` writes, for the default channel and for another.
+        let units = home.path().join(".config").join("systemd").join("user");
+        std::fs::create_dir_all(&units).unwrap();
+        std::fs::write(units.join("agentmux.service"), b"").unwrap();
+        assert_eq!(detect_headless(&exe, "linux", home.path(), "headless", false), InstallKind::HeadlessUser { base: root.clone(), manager: HeadlessManager::Systemd });
+        assert_eq!(detect_headless(&exe, "linux", home.path(), "work", false), InstallKind::HeadlessUser { base: root.clone(), manager: HeadlessManager::Direct });
+        std::fs::write(units.join("agentmux-work.service"), b"").unwrap();
+        assert!(matches!(detect_headless(&exe, "linux", home.path(), "work", false), InstallKind::HeadlessUser { manager: HeadlessManager::Systemd, .. }));
+        // macOS reads the plist, never the unit.
+        let agents = home.path().join("Library").join("LaunchAgents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("ai.agentmux.server.plist"), b"").unwrap();
+        assert!(matches!(detect_headless(&exe, "macos", home.path(), "headless", false), InstallKind::HeadlessUser { manager: HeadlessManager::Launchd, .. }));
+        // The kind is what the UI shows, and for now a user install shows the notice only.
+        let kind = detect_headless(&exe, "linux", home.path(), "headless", false);
+        assert_eq!(kind.label(), "headless-user");
+        assert!(!kind.can_download() && kind.blocked_reason().is_none());
+    }
+
+    #[test]
+    fn a_headless_program_must_sit_in_the_package_layout_under_a_named_folder() {
+        let home = tempfile::tempdir().unwrap();
+        // Right shape, wrong folder name: not the install command's.
+        let elsewhere = home.path().join("tools").join("agentmux");
+        let exe = headless_install(&elsewhere, "agentmux", "agentmux-srv");
+        assert_eq!(detect_headless(&exe, "linux", home.path(), "headless", false), InstallKind::HeadlessOther);
+        // The right folder without `current` (an unpacked copy), or without the web files.
+        let root = home.path().join(".agentmux").join("headless");
+        let exe = headless_install(&root, "agentmux", "agentmux-srv");
+        std::fs::remove_file(root.join("current")).unwrap();
+        assert_eq!(detect_headless(&exe, "linux", home.path(), "headless", false), InstallKind::HeadlessOther);
+        std::fs::write(root.join("current"), b"").unwrap();
+        std::fs::remove_file(root.join("0.60.54").join("web").join("index.html")).unwrap();
+        assert_eq!(detect_headless(&exe, "linux", home.path(), "headless", false), InstallKind::HeadlessOther);
+        // A desktop-shaped path is no Headless install.
+        let desktop = Path::new("/opt/AgentMux/agentmux-srv");
+        assert_eq!(detect_headless(desktop, "linux", home.path(), "headless", false), InstallKind::HeadlessOther);
+    }
+
+    #[test]
+    fn the_windows_service_folder_is_told_from_the_persons_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("AppData").join("Local").join("AgentMux").join("Headless");
+        let exe = headless_install(&own, "agentmux.exe", "agentmux-srv.exe");
+        assert!(matches!(detect_headless(&exe, "windows", dir.path(), "headless", false), InstallKind::HeadlessUser { manager: HeadlessManager::Direct, .. }));
+        let service = dir.path().join("Program Files").join("AgentMux").join("Headless");
+        let exe = headless_install(&service, "agentmux.exe", "agentmux-srv.exe");
+        let kind = detect_headless(&exe, "windows", dir.path(), "headless", false);
+        assert_eq!(kind, InstallKind::HeadlessService { base: service });
+        assert_eq!(kind.label(), "headless-service");
+        assert!(!kind.can_download());
+        assert!(kind.blocked_reason().unwrap().contains("administrator"));
+        // A channel's service folder is `Headless-<channel>`.
+        let other = dir.path().join("Program Files (x86)").join("AgentMux").join("Headless-work");
+        let exe = headless_install(&other, "agentmux.exe", "agentmux-srv.exe");
+        assert!(matches!(detect_headless(&exe, "windows", dir.path(), "work", false), InstallKind::HeadlessService { .. }));
+    }
+
+    #[test]
+    fn a_headless_server_outside_the_layout_is_a_container_or_another_place_and_says_what_to_do() {
+        let home = tempfile::tempdir().unwrap();
+        let image = Path::new("/usr/local/bin/agentmux-srv");
+        let container = detect_headless(image, "linux", home.path(), "headless", true);
+        assert_eq!((container.clone(), container.label()), (InstallKind::Container, "container"));
+        assert!(container.blocked_reason().unwrap().contains("pull the new image"));
+        let other = detect_headless(image, "linux", home.path(), "headless", false);
+        assert!(other.blocked_reason().unwrap().contains("install command"));
+        assert!(!container.can_download() && !other.can_download());
+        // The package layout wins over a container: the harness's install moves its own `current` link.
+        let root = home.path().join(".agentmux").join("headless");
+        let exe = headless_install(&root, "agentmux", "agentmux-srv");
+        assert!(matches!(detect_headless(&exe, "linux", home.path(), "headless", true), InstallKind::HeadlessUser { .. }));
+    }
+
+    #[test]
+    fn a_container_is_the_hint_or_the_runtimes_marker_on_linux() {
+        assert!(in_container("linux", true, |_| false));
+        assert!(in_container("linux", false, |m| m == "/.dockerenv"));
+        assert!(in_container("linux", false, |m| m == "/run/.containerenv"));
+        assert!(!in_container("linux", false, |_| false));
+        // The markers are Linux's; another system's `/.dockerenv` means nothing.
+        assert!(!in_container("macos", false, |_| true));
+    }
+
+    #[test]
+    fn the_headless_package_is_the_one_the_manifest_names_for_this_system() {
+        let user = InstallKind::HeadlessUser { base: PathBuf::new(), manager: HeadlessManager::Direct };
+        let service = InstallKind::HeadlessService { base: PathBuf::new() };
+        for kind in [&user, &service] {
+            assert_eq!(kind.asset_name_on("0.60.55", "linux", "x86_64").as_deref(), Some("agentmux-headless-0.60.55-linux-x64.tar.gz"));
+            assert_eq!(kind.asset_name_on("0.60.55", "linux", "aarch64").as_deref(), Some("agentmux-headless-0.60.55-linux-arm64.tar.gz"));
+            assert_eq!(kind.asset_name_on("0.60.55", "macos", "aarch64").as_deref(), Some("agentmux-headless-0.60.55-macos-arm64.tar.gz"));
+            assert_eq!(kind.asset_name_on("0.60.55", "windows", "x86_64").as_deref(), Some("agentmux-headless-0.60.55-windows-x64.zip"));
+            // No Windows arm64 package, and no package for an architecture the install command does not know.
+            assert_eq!(kind.asset_name_on("0.60.55", "windows", "aarch64"), None);
+            assert_eq!(kind.asset_name_on("0.60.55", "linux", "riscv64"), None);
+        }
+        // The kinds that never upgrade in the app name no file; the desktop's kinds are unchanged.
+        assert_eq!(InstallKind::Container.asset_name_on("0.60.55", "linux", "x86_64"), None);
+        assert_eq!(InstallKind::HeadlessOther.asset_name_on("0.60.55", "linux", "x86_64"), None);
+        assert_eq!(InstallKind::WindowsSetup.asset_name_on("0.60.55", "windows", "x86_64").as_deref(), Some("AgentMux-0.60.55-x64-setup.exe"));
     }
 
     const NESTED: &str = "AgentMux.app/Contents/Helpers/AgentMux Server.app/Contents/MacOS/srv";
