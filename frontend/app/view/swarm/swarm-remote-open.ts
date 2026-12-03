@@ -5,9 +5,10 @@
  * What a click on another computer's agent in the Swarm does
  * (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §6): if this computer is
  * paired with the agent's host, a remote pane opens in the current tab, watching; if not, the row asks for the
- * pairing code the host shows, and opens the pane once this computer has paired.
+ * pairing link the host shows, and opens the pane once this computer has paired.
  */
 
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { openRemotePane } from "@/app/view/agent/open-remote-pane";
@@ -32,10 +33,14 @@ export function isOpenable(row: RemoteRow): boolean {
     return row.section.tier === "lan" && !row.section.stale && !!row.section.host;
 }
 
-/** The computer this one paired with whose name is `host` (names compare without case). */
-export function pairedComputerFor(host: string, computers: readonly RemoteComputerInfo[]): RemoteComputerInfo | undefined {
+/**
+ * The computers this one paired with whose name is `host` (names compare without case). A row carries the host's
+ * name and nothing that is also a paired computer's id, so the name is what links them: more than one match is
+ * not guessed at (`openRemoteRow` refuses it).
+ */
+export function pairedComputersNamed(host: string, computers: readonly RemoteComputerInfo[]): RemoteComputerInfo[] {
     const want = host.trim().toLowerCase();
-    return computers.find((c) => c.hostname.trim().toLowerCase() === want);
+    return computers.filter((c) => c.hostname.trim().toLowerCase() === want);
 }
 
 export type RemoteOpenOutcome = { kind: "opened" } | { kind: "unpaired" };
@@ -46,13 +51,14 @@ function openFor(row: RemoteRow, computer: RemoteComputerInfo, deps: RemoteOpenD
 
 /** A click or Enter on the row: opens the pane when paired, else says the row needs pairing first. */
 export async function openRemoteRow(row: RemoteRow, deps: RemoteOpenDeps = realOpenDeps): Promise<RemoteOpenOutcome> {
-    const computer = pairedComputerFor(row.section.host, await deps.computers());
-    if (!computer) return { kind: "unpaired" };
-    await openFor(row, computer, deps);
+    const named = pairedComputersNamed(row.section.host, await deps.computers());
+    if (named.length > 1) throw new Error(t("swarm.remote.ambiguous", { host: row.section.host }));
+    if (named.length === 0) return { kind: "unpaired" };
+    await openFor(row, named[0], deps);
     return { kind: "opened" };
 }
 
-/** The pairing code (or link) the host showed, entered at the row: pairs with that host, then opens the pane. */
+/** The pairing link the host showed, pasted at the row: pairs with that host, then opens the pane. */
 export async function pairAndOpenRemoteRow(row: RemoteRow, link: string, deps: RemoteOpenDeps = realOpenDeps): Promise<void> {
     const computer = await deps.pair(link.trim());
     await openFor(row, computer, deps);

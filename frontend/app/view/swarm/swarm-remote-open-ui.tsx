@@ -15,7 +15,7 @@ import { isOpenable, openRemoteRow, pairAndOpenRemoteRow, realOpenDeps, type Rem
 
 export interface RemoteOpenState {
     openable: Accessor<boolean>;
-    /** The row is asking for the host's pairing code. */
+    /** The row is asking for the host's pairing link. */
     pairing: Accessor<boolean>;
     busy: Accessor<boolean>;
     error: Accessor<string>;
@@ -82,7 +82,7 @@ export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; c
     );
 }
 
-/** Under the row: what to do on the host, and where to enter the code it shows. */
+/** Under the row: what to do on the host, and where to paste the link it shows. */
 export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }): JSX.Element {
     let input: HTMLInputElement | undefined;
     const submit = (e: Event) => {

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { remotePaneBlockDef } from "@/app/view/agent/open-remote-pane";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import type { RemoteRow } from "./swarm-remote";
-import { isOpenable, openRemoteRow, pairAndOpenRemoteRow, pairedComputerFor, type RemoteOpenDeps } from "./swarm-remote-open";
+import { isOpenable, openRemoteRow, pairAndOpenRemoteRow, pairedComputersNamed, type RemoteOpenDeps } from "./swarm-remote-open";
 
 const AREA54: RemoteComputerInfo = { id: "c-area54", hostname: "Area54", address: "10.0.0.2:7000", paired_ms: 1 };
 
@@ -37,8 +37,8 @@ describe("a remote row in the Swarm", () => {
     });
 
     it("finds the paired computer by its name, whatever the case", () => {
-        expect(pairedComputerFor("AREA54 ", [AREA54])?.id).toBe("c-area54");
-        expect(pairedComputerFor("charlie", [AREA54])).toBeUndefined();
+        expect(pairedComputersNamed("AREA54 ", [AREA54]).map((c) => c.id)).toEqual(["c-area54"]);
+        expect(pairedComputersNamed("charlie", [AREA54])).toEqual([]);
     });
 
     it("opens a pane for the agent when this computer is paired with its host", async () => {
@@ -47,13 +47,19 @@ describe("a remote row in the Swarm", () => {
         expect(opened).toEqual([["c-area54", "Posa", { agentName: "Posa", provider: "claude" }]]);
     });
 
-    it("asks for the pairing code when it is not paired, and opens nothing", async () => {
+    it("does not guess between two paired computers of one name", async () => {
+        const { d, opened } = deps([AREA54, { ...AREA54, id: "c-other" }]);
+        await expect(openRemoteRow(row(), d)).rejects.toThrow(/More than one paired computer/);
+        expect(opened).toEqual([]);
+    });
+
+    it("asks for the pairing link when it is not paired, and opens nothing", async () => {
         const { d, opened } = deps([]);
         expect(await openRemoteRow(row(), d)).toEqual({ kind: "unpaired" });
         expect(opened).toEqual([]);
     });
 
-    it("pairs with the code that was entered, then opens the pane on the computer it paired with", async () => {
+    it("pairs with the link that was pasted, then opens the pane on the computer it paired with", async () => {
         const { d, opened } = deps([]);
         await pairAndOpenRemoteRow(row(), "  amx-pair://code  ", d);
         expect(d.pair).toHaveBeenCalledWith("amx-pair://code");
