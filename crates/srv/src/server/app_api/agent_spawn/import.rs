@@ -212,6 +212,12 @@ fn make_plan(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Option<&
     if state.global_transcript_store.is_none() {
         warnings.push("this computer has no history store, so the conversation is not placed".to_string());
     }
+    if !gets_arrival_note(&definition.harness) {
+        warnings.push(format!(
+            "it runs on {}: only a Claude agent is given {NOTE_FILE} and {CONVERSATION_FILE} when it starts, so this agent will not read them itself; they are placed in its Personal Memory for a person or another agent to read, and its history is kept as it is",
+            definition.harness
+        ));
+    }
     if !definition.parent_id.is_empty() {
         warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
     }
@@ -405,6 +411,12 @@ fn definition_of(plan: &Plan) -> AgentDefinition {
     .expect("a definition from allowlisted, checked fields")
 }
 
+/// Whether an agent of `harness` is given its arrival note and readable conversation when it starts: Personal Memory is read into
+/// a Claude agent's start only (a placement rule for each other harness is later work, spec section 7).
+fn gets_arrival_note(harness: &str) -> bool {
+    harness.eq_ignore_ascii_case("claude")
+}
+
 fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> serde_json::Value {
     let sum = |v: &[(String, u64)]| v.iter().map(|(_, n)| n).sum::<u64>();
     let mut warnings = plan.warnings.clone();
@@ -438,7 +450,13 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         out["conversations_placed"] = json!(e.sessions_placed);
         out["route"] = json!(e.route.map(|(r, m)| format!("{r}/{m}")));
         out["seat"] = json!(e.seat);
-        out["next"] = json!("It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory.");
+        let told = gets_arrival_note(&plan.definition.harness);
+        out["arrival_note_given_to_agent"] = json!(told);
+        out["next"] = json!(if told {
+            "It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory."
+        } else {
+            "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
+        });
     }
     out
 }
