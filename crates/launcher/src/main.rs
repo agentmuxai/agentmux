@@ -490,11 +490,11 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         }
     }
 
+    prune_old_versions_soon(exe_dir, &runtime_dir);
+
     #[cfg(target_os = "windows")]
     {
         let _ = startup_sink;
-        // The old versions' files a setup.exe install keeps beside this one's, once this one has stayed up.
-        old_versions::prune_when_healthy(exe_dir.to_path_buf(), runtime_dir.clone(), agentmux_common::srv_binary::VERSION);
         supervisor::run_windows(exe_dir, &real_exe, &args).await;
     }
 
@@ -508,6 +508,20 @@ async fn launcher_main(startup_sink: Option<startup_events::StartupEventSink>) {
         // `task dev:standalone` (host invoked directly, no launcher).
         supervisor::run_unix(exe_dir, &real_exe, &args, startup_sink).await;
     }
+}
+
+/// Start the post-upgrade cleanup: the old `runtime\` files and the old per-version data folders,
+/// on its own thread so startup is never held up.
+fn prune_old_versions_soon(exe_dir: &std::path::Path, runtime_dir: &std::path::Path) {
+    let data_dir = crate::data_dir::resolve_paths(exe_dir, agentmux_common::srv_binary::VERSION)
+        .ok()
+        .map(|p| p.data_dir);
+    old_versions::prune_when_healthy(
+        exe_dir.to_path_buf(),
+        runtime_dir.to_path_buf(),
+        agentmux_common::srv_binary::VERSION,
+        data_dir,
+    );
 }
 
 /// Show a modal error dialog before the launcher exits. Used for
