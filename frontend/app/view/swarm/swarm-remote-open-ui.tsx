@@ -6,6 +6,8 @@
  * is not paired with that host yet (swarm-remote-open.ts). The panel is part of the row, not a modal over the window.
  */
 
+import { tip } from "@/app/element/tip";
+import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
@@ -66,15 +68,16 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
 export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; children: JSX.Element }): JSX.Element {
     return (
         <Show when={props.open.openable()} fallback={props.children}>
-            <button
-                type="button"
+            <Button
+                variant="link"
+                opens
                 class="swarm-remote-agent-open"
-                title={t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host })}
+                {...tip(t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host }))}
                 disabled={props.open.busy()}
-                onClick={() => void props.open.activate()}
+                onClick={() => props.open.activate()}
             >
                 {props.children}
-            </button>
+            </Button>
         </Show>
     );
 }
@@ -92,22 +95,22 @@ export function RemotePairPanel(props: { row: RemoteRow; open: RemoteOpenState }
                 <Show when={props.open.pairing()}>
                     <p class="swarm-remote-pair-hint">{t("swarm.remote.pairHint", { host: props.row.section.host })}</p>
                     <div class="swarm-remote-pair-entry">
-                        <input
+                        <TextInput
                             ref={input}
+                            detached
                             class="swarm-remote-pair-input"
-                            type="text"
                             autocomplete="off"
                             spellcheck={false}
                             placeholder={t("swarm.remote.pairPlaceholder")}
                             aria-label={t("swarm.remote.pairPlaceholder")}
                             disabled={props.open.busy()}
                         />
-                        <button type="submit" class="swarm-remote-pair-go" disabled={props.open.busy()}>
+                        <Button type="submit" tone="accent" busy={props.open.busy()}>
                             {props.open.busy() ? t("swarm.remote.pairing") : t("swarm.remote.pairButton")}
-                        </button>
-                        <button type="button" class="swarm-remote-pair-cancel" onClick={() => props.open.cancel()}>
+                        </Button>
+                        <Button type="button" onClick={() => props.open.cancel()}>
                             {t("swarm.remote.cancel")}
-                        </button>
+                        </Button>
                     </div>
                 </Show>
                 <Show when={props.open.error()}>

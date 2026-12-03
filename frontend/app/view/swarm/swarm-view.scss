@@ -1401,22 +1401,10 @@
     @include mixins.truncate;
 }
 
-// The name of an agent that can be opened is a button that looks as the name did: it opens a pane that watches it.
+// The name of an agent that can be opened is a link-style button: it opens a pane that watches it.
 .swarm-remote-agent-open {
-    all: unset;
-    cursor: pointer;
     max-width: 100%;
     @include mixins.truncate;
-    &:hover {
-        text-decoration: underline;
-    }
-    &:focus-visible {
-        outline: 2px solid var(--accent-color);
-        outline-offset: 2px;
-    }
-    &:disabled {
-        cursor: progress;
-    }
 }
 
 // Under the row: where to enter the code the host shows (swarm-remote-open-ui.tsx). Part of the row, not a modal.
