@@ -384,6 +384,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "remotepane.open",
     "remotepane.pair",
     "remotepane.range",
+    "remotepane.send",
     "remotesetconfig",
     "remoteslist",
     "remotesshlocate",

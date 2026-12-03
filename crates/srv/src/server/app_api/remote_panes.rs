@@ -123,10 +123,13 @@ pub(crate) async fn send(panes: &Panes, req: &RemotePaneSendReq) -> Result<Remot
     if req.message.trim().is_empty() {
         return Err("There is nothing to send.".into());
     }
+    if uuid::Uuid::parse_str(&req.message_id).is_err() {
+        return Err("That message has no valid id: try sending it again.".into());
+    }
     let host = host::Host::connect(panes.peers(), &req.computer).await?;
     let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok().filter(|u| !u.is_empty());
     match host.send(&req.agent, &req.message, &req.message_id, user.as_deref()).await {
-        Ok((_, body)) => Ok(RemotePaneSendResult { status: body["status"].as_str().unwrap_or("accepted").to_string() }),
+        Ok((_, body)) => Ok(RemotePaneSendResult { status: body["state"].as_str().unwrap_or("accepted").to_string() }),
         Err(refusal) => Err(refusal.send_text(&host.peer.hostname)),
     }
 }
