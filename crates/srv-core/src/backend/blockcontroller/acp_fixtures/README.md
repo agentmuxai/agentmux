@@ -1,0 +1,1 @@
+Recorded answers of ACP harnesses, read-only probes (`initialize`, `session/new`, no prompt) with a scrubbed environment and no sign-in. One agent line per row, as the harness wrote it. `acp_spawn.rs` feeds them to the reader and checks what each announces; a harness that needs a sign-in answers `session/new` with an error, so its commands are unknown until a signed-in session.

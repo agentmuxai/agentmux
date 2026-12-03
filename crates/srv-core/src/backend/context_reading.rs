@@ -81,6 +81,16 @@ pub struct ContextReading {
     pub fresh_by_choice: bool,
     #[serde(skip)]
     last_message_id: Option<String>,
+    /// An ACP agent's compaction in progress: see [`begin_acp_compaction`].
+    #[serde(skip)]
+    acp_compaction: Option<AcpCompaction>,
+}
+
+/// What an ACP agent's context held when AgentMux sent it `/compact`, and whether the turn that carried it has ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct AcpCompaction {
+    before: u64,
+    turn_over: bool,
 }
 
 static BY_BLOCK: LazyLock<parking_lot::Mutex<HashMap<String, ContextReading>>> = LazyLock::new(Default::default);
@@ -246,6 +256,11 @@ pub fn clear_task_boundary(block_id: &str) {
 /// when this turn finished a task, else `compact` from `hint_at` tokens;
 /// otherwise `none`.
 pub fn hint_of(r: &ContextReading, hint_at: u64, fresh_at: u64, now_ms: u64) -> &'static str {
+    hint_of_at(r, (hint_at, fresh_at, HINT_REARM_BELOW), now_ms)
+}
+
+/// [`hint_of`] with the three sizes given: the compact hint's, the fresh hint's and the re-arm point.
+fn hint_of_at(r: &ContextReading, (hint_at, fresh_at, rearm_below): (u64, u64, u64), now_ms: u64) -> &'static str {
     let Some(tokens) = r.tokens else { return "none" };
     if r.compacting || r.compact_scheduled || refusal_reason(r, now_ms).is_some() {
         return "none";
@@ -253,26 +268,62 @@ pub fn hint_of(r: &ContextReading, hint_at: u64, fresh_at: u64, now_ms: u64) -> 
     if r.task_boundary && tokens >= fresh_at {
         return "fresh";
     }
-    if tokens < HINT_REARM_BELOW || tokens < hint_at {
+    if tokens < rearm_below || tokens < hint_at {
         return "none";
     }
     "compact"
 }
 
-/// The hint for `block_id` now, by the live settings (`none` when they're off).
-pub fn hint(block_id: &str) -> &'static str {
-    hint_for(block_id, true)
+/// The hint's sizes for a harness whose window is `window`: the settings' sizes assume a 1M window, so a smaller one
+/// gets them as shares of it (compact hint from 40%, fresh hint from 15%, re-arm below 25%) when those are lower.
+pub fn window_scaled(window: Option<u64>, hint_at: u64, fresh_at: u64) -> (u64, u64, u64) {
+    match window.filter(|w| *w > 0) {
+        Some(w) => (hint_at.min(w / 100 * 40), fresh_at.min(w / 100 * 15), HINT_REARM_BELOW.min(w / 100 * 25)),
+        None => (hint_at, fresh_at, HINT_REARM_BELOW),
+    }
 }
 
-/// [`hint`] for an agent that may not be able to start a fresh session (`fresh_allowed` false, as in a
-/// container): a finished task then counts for nothing, so only the compact hint can come.
-fn hint_for(block_id: &str, fresh_allowed: bool) -> &'static str {
+/// What a turn-end hint is worked out and worded for: the kind of agent it goes to.
+#[derive(Debug, Clone, Copy)]
+pub struct HintFor {
+    /// The agent can start a fresh session (`Agents fresh`).
+    pub fresh_allowed: bool,
+    /// The sizes are shares of the harness's window (an ACP harness) and not the settings' own.
+    pub window_scaled: bool,
+    /// The agent can compact (`Agents compact`); when it can't, the note names `Agents fresh` alone.
+    pub compact_offered: bool,
+}
+
+impl HintFor {
+    /// A Claude or Codex agent: the settings' sizes, both actions.
+    pub const NATIVE: Self = Self { fresh_allowed: true, window_scaled: false, compact_offered: true };
+
+    /// An agent that has no fresh session to start (a container's).
+    pub fn without_fresh() -> Self {
+        Self { fresh_allowed: false, ..Self::NATIVE }
+    }
+
+    /// An ACP harness, which compacts only when it announced a compaction command.
+    pub fn acp(compact_offered: bool) -> Self {
+        Self { fresh_allowed: true, window_scaled: true, compact_offered }
+    }
+}
+
+/// The hint for `block_id` now, by the live settings (`none` when they're off).
+pub fn hint(block_id: &str) -> &'static str {
+    hint_for(block_id, HintFor::NATIVE)
+}
+
+/// [`hint`] for an agent of `kind`: one that may not be able to start a fresh session has a finished task count for
+/// nothing, so only the compact hint can come.
+fn hint_for(block_id: &str, kind: HintFor) -> &'static str {
     if !hints_on() {
         return "none";
     }
     get(block_id).map_or("none", |mut r| {
-        r.task_boundary &= fresh_allowed;
-        hint_of(&r, hint_at(), fresh_hint_at(), agentmux_common::time::now_ms_u64())
+        r.task_boundary &= kind.fresh_allowed;
+        let sizes = if kind.window_scaled { window_scaled(r.window, hint_at(), fresh_hint_at()) } else { (hint_at(), fresh_hint_at(), HINT_REARM_BELOW) };
+        hint_of_at(&r, sizes, agentmux_common::time::now_ms_u64())
     })
 }
 
@@ -391,7 +442,12 @@ pub fn take_turn_end_hint(block_id: &str) -> Option<String> {
 /// [`take_turn_end_hint`] for an agent that can't start a fresh session when `fresh_allowed` is false
 /// (`Agents fresh` is refused in a container): it is never told to, and gets the compact wording alone.
 pub fn take_turn_end_hint_for(block_id: &str, fresh_allowed: bool) -> Option<String> {
-    let verdict = hint_for(block_id, fresh_allowed);
+    take_hint_for_kind(block_id, HintFor { fresh_allowed, ..HintFor::NATIVE })
+}
+
+/// [`take_turn_end_hint_for`] for an agent of any `kind`.
+pub fn take_hint_for_kind(block_id: &str, kind: HintFor) -> Option<String> {
+    let verdict = hint_for(block_id, kind);
     with(block_id, |r| {
         r.task_boundary = false;
         if verdict == "none" || (verdict == "compact" && r.hinted) {
@@ -404,29 +460,126 @@ pub fn take_turn_end_hint_for(block_id: &str, fresh_allowed: bool) -> Option<Str
         let k = |n: u64| format!("{}K", n / 1000);
         let of = r.window.map(|w| format!(" of {}", k(w))).unwrap_or_default();
         let size = format!("Your context is {}{of} tokens.", k(r.tokens.unwrap_or(0)));
-        Some(if verdict == "fresh" {
-            format!(
-                "[AgentMux] {size} You finished a task: if your next work is unrelated, start fresh with \
-                 Agents fresh and a handoff (task number, spec or file paths, open PRs, decisions, the next step); \
-                 if it continues this work, compact instead (Agents compact). Either runs when this turn ends."
-            )
-        } else {
-            format!(
-                "[AgentMux] {size} If your next work continues this task, compact now: \
-                 Agents compact, with a focus saying what to keep (PR and task numbers, files you're editing, \
-                 decisions, the next step); it runs when this turn ends."
-            )
-        })
+        Some(hint_text(&size, verdict, kind.compact_offered))
     })
+}
+
+/// The note: `size` says how full the context is, `verdict` is `fresh` or `compact`, and a harness that offers no compaction
+/// is told `Agents fresh` alone, so it is never pointed at an action that would be refused.
+fn hint_text(size: &str, verdict: &str, compact_offered: bool) -> String {
+    match (verdict, compact_offered) {
+        ("fresh", true) => format!(
+            "[AgentMux] {size} You finished a task: if your next work is unrelated, start fresh with \
+             Agents fresh and a handoff (task number, spec or file paths, open PRs, decisions, the next step); \
+             if it continues this work, compact instead (Agents compact). Either runs when this turn ends."
+        ),
+        ("fresh", false) => format!(
+            "[AgentMux] {size} You finished a task: if your next work is unrelated, start fresh with \
+             Agents fresh and a handoff (task number, spec or file paths, open PRs, decisions, the next step); \
+             it runs when this turn ends. Your harness has no compaction AgentMux can start."
+        ),
+        (_, true) => format!(
+            "[AgentMux] {size} If your next work continues this task, compact now: \
+             Agents compact, with a focus saying what to keep (PR and task numbers, files you're editing, \
+             decisions, the next step); it runs when this turn ends."
+        ),
+        (_, false) => format!(
+            "[AgentMux] {size} Your harness has no compaction AgentMux can start, so every call re-reads all of it: \
+             at a good stopping point, start fresh with Agents fresh and a handoff (task number, spec or file paths, \
+             open PRs, decisions, the next step); it runs when this turn ends."
+        ),
+    }
 }
 
 /// At the end of a turn that ended well: take the hint and hold it, so it rides the agent's next message.
 /// The persistent controller's reader and a container's turn both end a turn this way; `fresh_allowed` is
 /// whether the agent can start a fresh session.
 pub fn hold_turn_end_hint(block_id: &str, fresh_allowed: bool) {
-    if let Some(note) = take_turn_end_hint_for(block_id, fresh_allowed) {
+    hold_hint_for_kind(block_id, HintFor { fresh_allowed, ..HintFor::NATIVE });
+}
+
+/// [`hold_turn_end_hint`] for an agent of any `kind` (an ACP harness's turn end).
+pub fn hold_hint_for_kind(block_id: &str, kind: HintFor) {
+    if let Some(note) = take_hint_for_kind(block_id, kind) {
         crate::backend::reactive::held_notes::hold(block_id, HINT_NOTE_KEY, &note);
     }
+}
+
+/// The key the result of an ACP agent's compaction is held under.
+pub const COMPACTION_NOTE_KEY: &str = "compaction-result";
+
+/// An ACP harness's `usage_update`: `used` tokens in the conversation of a `window`-token context. Each one is a call.
+/// The first one after a compaction's turn is the size the compaction left, and says so in a note for the agent.
+pub fn observe_acp(block_id: &str, used: u64, window: Option<u64>) {
+    let note = with(block_id, |r| {
+        r.calls_since_compaction += 1;
+        r.tokens = Some(used);
+        r.window = window.filter(|w| *w > 0).or(r.window);
+        r.observed_ms = Some(agentmux_common::time::now_ms_u64());
+        if used < window_scaled(r.window, hint_at(), fresh_hint_at()).2 {
+            r.hinted = false;
+        }
+        finish_acp_compaction(r)
+    });
+    if let Some(note) = note {
+        crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
+        crate::backend::reactive::held_notes::hold(block_id, COMPACTION_NOTE_KEY, &note);
+    }
+}
+
+/// `/compact` is about to be sent to an ACP agent: remember the size it holds. The answer is the first `usage_update` after
+/// the turn that carries it, because a reading during it may be of the summarizing call.
+pub fn begin_acp_compaction(block_id: &str) {
+    with(block_id, |r| {
+        r.compacting = true;
+        r.acp_compaction = Some(AcpCompaction { before: r.tokens.unwrap_or(0), turn_over: false });
+    });
+}
+
+/// `/compact` could not be sent to an ACP agent.
+pub fn cancel_acp_compaction(block_id: &str) {
+    with(block_id, |r| {
+        r.compacting = false;
+        r.acp_compaction = None;
+    });
+}
+
+/// The turn of an ACP agent ended, `ok` or by an error. When it carried a compaction: `Some(note)` if it did not run (an
+/// error), else the compaction waits for the next reading of the size.
+pub fn acp_compaction_turn_ended(block_id: &str, ok: bool) -> Option<String> {
+    with(block_id, |r| {
+        let carried = r.acp_compaction.as_mut()?;
+        r.compacting = false;
+        if ok {
+            carried.turn_over = true;
+            return None;
+        }
+        r.acp_compaction = None;
+        Some("[AgentMux] The compaction did not run: the harness answered with an error. Your context is unchanged.".to_string())
+    })
+}
+
+/// A reading after a compaction's turn: the compaction is done. The note says what it left.
+fn finish_acp_compaction(r: &mut ContextReading) -> Option<String> {
+    if !r.acp_compaction.is_some_and(|c| c.turn_over) {
+        return None;
+    }
+    let before = r.acp_compaction.take()?.before;
+    r.compactions += 1;
+    r.last_compaction_ms = Some(agentmux_common::time::now_ms_u64());
+    r.calls_since_compaction = 0;
+    let after = r.tokens.unwrap_or(0);
+    let k = |n: u64| format!("{}K", n / 1000);
+    Some(match before {
+        0 => format!("[AgentMux] Compacted: your context is now {} tokens.", k(after)),
+        // Under nine tenths of what it was: a few thousand tokens off a 400K context is no compaction.
+        b if after.saturating_mul(10) < b.saturating_mul(9) => format!("[AgentMux] Compacted: {} to {} tokens.", k(b), k(after)),
+        b => format!(
+            "[AgentMux] The compaction ran, but your context is still {} tokens (it was {}): if your next work is unrelated, start fresh with Agents fresh and a handoff.",
+            k(after),
+            k(b)
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -644,6 +797,113 @@ mod tests {
         observe_codex(&b, 94_399, Some(258_400), Some("gpt-6-astra".into()));
         let r = get(&b).unwrap();
         assert_eq!((r.tokens, r.window, r.calls_since_compaction), (Some(94_399), Some(258_400), 1));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_smaller_window_gets_the_hint_sizes_as_shares_of_it() {
+        assert_eq!(window_scaled(Some(1_000_000), 400_000, 150_000), (400_000, 150_000, 250_000), "the settings' own sizes fit a 1M window");
+        assert_eq!(window_scaled(Some(256_000), 400_000, 150_000), (102_400, 38_400, 64_000));
+        assert_eq!(window_scaled(Some(128_000), 400_000, 150_000), (51_200, 19_200, 32_000));
+        assert_eq!(window_scaled(None, 400_000, 150_000), (400_000, 150_000, 250_000), "no window known: the settings");
+        assert_eq!(window_scaled(Some(256_000), 50_000, 20_000), (50_000, 20_000, 64_000), "a setting lower than the share stays");
+    }
+
+    #[test]
+    fn an_acp_agent_on_a_256k_window_is_hinted_from_40_percent_and_told_what_works() {
+        let b = block();
+        observe_acp(&b, 90_000, Some(256_000));
+        assert_eq!(take_hint_for_kind(&b, HintFor::acp(true)), None, "under 40% of the window");
+        observe_acp(&b, 110_000, Some(256_000));
+        let note = take_hint_for_kind(&b, HintFor::acp(true)).expect("over 40%");
+        assert!(note.starts_with("[AgentMux] Your context is 110K of 256K tokens.") && note.contains("Agents compact"), "{note}");
+        assert_eq!(take_hint_for_kind(&b, HintFor::acp(true)), None, "once per crossing");
+        observe_acp(&b, 20_000, Some(256_000));
+        observe_acp(&b, 120_000, Some(256_000));
+        assert!(take_hint_for_kind(&b, HintFor::acp(true)).is_some(), "again after dropping below 25% of the window");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_harness_with_no_compaction_is_told_agents_fresh_alone() {
+        let b = block();
+        observe_acp(&b, 600_000, Some(1_000_000));
+        let note = take_hint_for_kind(&b, HintFor::acp(false)).expect("over 40%");
+        assert!(note.contains("Agents fresh") && !note.contains("Agents compact"), "{note}");
+        note_task_boundary(&b);
+        observe_acp(&b, 300_000, Some(1_000_000));
+        let fresh = take_hint_for_kind(&b, HintFor::acp(false)).expect("a finished task at 300K");
+        assert!(fresh.contains("Agents fresh") && !fresh.contains("Agents compact"), "{fresh}");
+        forget(&b);
+    }
+
+    #[test]
+    fn the_acp_reading_counts_calls_and_keeps_the_last_window() {
+        let b = block();
+        observe_acp(&b, 10_000, Some(200_000));
+        observe_acp(&b, 12_000, None);
+        let r = get(&b).unwrap();
+        assert_eq!((r.tokens, r.window, r.calls_since_compaction), (Some(12_000), Some(200_000), 2));
+        forget(&b);
+    }
+
+    fn held_for(block: &str) -> String {
+        let (message, _held) = crate::backend::reactive::held_notes::attach(block, "next");
+        message
+    }
+
+    #[test]
+    fn an_acp_compaction_says_what_it_left_at_the_first_reading_after_its_turn() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        assert!(get(&b).unwrap().compacting, "the hint holds back while it runs");
+        observe_acp(&b, 380_000, Some(1_000_000));
+        assert!(get(&b).unwrap().compacting, "a reading during the turn is not the answer");
+        assert_eq!(acp_compaction_turn_ended(&b, true), None);
+        assert!(!get(&b).unwrap().compacting);
+        assert_eq!(held_for(&b), "next", "nothing is said before the next reading");
+        observe_acp(&b, 55_000, Some(1_000_000));
+        assert!(held_for(&b).contains("Compacted: 400K to 55K tokens."));
+        let r = get(&b).unwrap();
+        assert_eq!((r.compactions, r.calls_since_compaction, r.compacting), (1, 0, false));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_that_leaves_the_size_says_so_and_names_fresh() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        acp_compaction_turn_ended(&b, true);
+        observe_acp(&b, 398_000, Some(1_000_000));
+        let note = held_for(&b);
+        assert!(note.contains("still 398K tokens (it was 400K)") && note.contains("Agents fresh"), "{note}");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_whose_turn_ended_in_an_error_says_it_did_not_run() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        let note = acp_compaction_turn_ended(&b, false).expect("an error end");
+        assert!(note.contains("did not run"), "{note}");
+        let r = get(&b).unwrap();
+        assert!(!r.compacting && r.compactions == 0);
+        assert_eq!(acp_compaction_turn_ended(&b, true), None, "nothing is left to finish");
+        forget(&b);
+    }
+
+    #[test]
+    fn a_compaction_that_could_not_be_sent_is_dropped() {
+        let b = block();
+        observe_acp(&b, 400_000, Some(1_000_000));
+        begin_acp_compaction(&b);
+        cancel_acp_compaction(&b);
+        observe_acp(&b, 410_000, Some(1_000_000));
+        assert_eq!(held_for(&b), "next");
+        assert_eq!(get(&b).unwrap().compactions, 0);
         forget(&b);
     }
 }
