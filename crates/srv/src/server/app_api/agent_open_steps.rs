@@ -12,6 +12,11 @@ pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<A
     let agents = state.mstore.agent_def_list()
         .map_err(|e| format!("agent.open: {e}"))?;
     let mut agent = select_openable_agent(&agents, agent_ref)?.clone();
+    // A definition a newer AgentMux wrote (or a damaged one) is not started from the older copy this channel may still hold: the
+    // agent is kept as its record has it, and the reason is what the person is told.
+    if let Some(why) = state.mstore.agent_def_unreadable_reason(&agent.id) {
+        return Err(format!("DEFINITION_UNREADABLE: {} cannot be used by this version of AgentMux: {why}. It is kept exactly as it is, and can be deleted.", agent.name));
+    }
 
     // Settle `agent.provider` once through the shared resolver
     // (the agent's own, or its bundle's when it has none; see

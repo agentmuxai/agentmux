@@ -301,7 +301,7 @@ struct PickerSources {
 }
 
 fn load_sources(deps: &RecentSessionsDeps, degraded: &mut DegradedSources) -> PickerSources {
-    let defs = deps.mstore.agent_def_list().unwrap_or_else(|e| {
+    let mut defs = deps.mstore.agent_def_list().unwrap_or_else(|e| {
         tracing::warn!(
             error = %e,
             "listrecentsessions: agent_def_list failed — degrading to empty \
@@ -310,6 +310,10 @@ fn load_sources(deps: &RecentSessionsDeps, degraded: &mut DegradedSources) -> Pi
         degraded.push("agent_defs");
         Vec::new()
     });
+    // An agent whose definition this build cannot read still has its name here, so its row is not "(missing definition)": a
+    // start says why it cannot be opened.
+    let known: HashSet<String> = defs.iter().map(|d| d.id.clone()).collect();
+    defs.extend(deps.mstore.agent_def_unreadable_stand_ins().into_iter().filter(|d| !known.contains(&d.id)));
     // Identity names resolve off the direct agent<->account links (db_agent_identity_links, db_accounts), bulk
     // fetched once and grouped by agent rather than queried per row.
     let links = deps.identity_store.agent_identity_list_all().unwrap_or_else(|e| {

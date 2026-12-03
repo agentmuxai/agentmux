@@ -140,3 +140,48 @@ async fn filling_a_pane_that_is_missing_or_not_an_empty_agent_pane_is_refused() 
 fn a_block_with_no_controller_has_status_init() {
     assert_eq!(launch_status("no-such-block-open"), "init");
 }
+
+/// A state whose shared definition store is a folder of its own.
+fn state_with_shared_definitions() -> (AppState, tempfile::TempDir) {
+    let state = crate::server::tests::test_state();
+    let dir = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap()));
+    (state, dir)
+}
+
+#[tokio::test]
+async fn an_agent_whose_shared_record_a_newer_agentmux_wrote_is_not_opened_from_the_older_copy_here_and_is_left_as_it_is() {
+    let (state, dir) = state_with_shared_definitions();
+    let mut def = test_agent_def("nova-id", "Nova", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert!(pick_openable_agent(&state, "nova-id").is_ok(), "it opens while its record is one this build reads");
+    let path = dir.path().join("definitions").join("nova-id.json");
+    let newer = serde_json::to_vec_pretty(&json!({ "schema_version": 2, "data": { "id": "nova-id", "name": "Nova", "provider": "claude", "added_later": [1, 2] } })).unwrap();
+    std::fs::write(&path, &newer).unwrap();
+    let refused = pick_openable_agent(&state, "nova-id").unwrap_err();
+    assert!(refused.starts_with("DEFINITION_UNREADABLE:") && refused.contains("Nova") && refused.contains("newer AgentMux"), "{refused}");
+    assert!(refused.contains("can be deleted"), "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), newer, "byte for byte, the field this build has never seen included");
+}
+
+#[tokio::test]
+async fn an_agent_with_no_row_here_whose_record_cannot_be_read_still_has_a_name_and_a_reason() {
+    let (state, dir) = state_with_shared_definitions();
+    let newer = json!({ "schema_version": 3, "data": { "id": "far-id", "name": "Faraway", "provider": "codex" } });
+    std::fs::write(dir.path().join("definitions").join("far-id.json"), serde_json::to_vec_pretty(&newer).unwrap()).unwrap();
+    let stand_ins = state.mstore.agent_def_unreadable_stand_ins();
+    assert_eq!(stand_ins.len(), 1, "{stand_ins:?}");
+    assert_eq!((stand_ins[0].id.as_str(), stand_ins[0].name.as_str(), stand_ins[0].provider.as_str()), ("far-id", "Faraway", "codex"));
+    assert!(stand_ins[0].description.contains("newer AgentMux"), "{}", stand_ins[0].description);
+    assert_eq!((stand_ins[0].auto_start, stand_ins[0].restart_on_crash), (0, 0), "a stand-in never starts by itself");
+    assert!(state.mstore.agent_def_list().unwrap().iter().all(|d| d.id != "far-id"), "it is not in the list that starts and edits agents");
+}
+
+#[test]
+fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_is_not() {
+    assert_eq!(providers::harness_unusable_reason("claude"), None);
+    let unknown = providers::harness_unusable_reason("a-harness-from-the-future").unwrap();
+    assert!(unknown.contains("a-harness-from-the-future") && unknown.contains("does not have") && unknown.contains("delete it"), "{unknown}");
+    let retired = providers::harness_unusable_reason("antigravity").unwrap();
+    assert!(retired.contains("no longer available"), "a harness AgentMux retired keeps its own sentence: {retired}");
+}
