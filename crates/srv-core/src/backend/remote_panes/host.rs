@@ -172,6 +172,8 @@ mod send_text_tests {
         let old = Refusal::Outdated { host_version: "0.60.31".into() };
         assert_eq!(super::told_apart(gone, Err(old.clone())), old);
         assert_eq!(super::told_apart(refused(405, "", ""), Err(old.clone())), old);
+        let newer = Refusal::Newer { host_version: "0.99.1".into() };
+        assert_eq!(super::told_apart(refused(404, "", ""), Err(newer.clone())), newer, "a newer host's moved route is not 'the agent is gone'");
         assert!(old.send_text("Area54").contains("0.60.31"));
     }
 
@@ -200,11 +202,11 @@ mod send_text_tests {
     }
 }
 
-/// A 404 or 405 `refusal`, given what the host's `hello` answered: an older computer when `hello` says so, else the
+/// A 404 or 405 `refusal`, given what the host's `hello` answered: an older or a newer computer when `hello` says so, else the
 /// refusal as it was (the agent is gone).
 fn told_apart(refusal: Refusal, hello: Result<Hello, Refusal>) -> Refusal {
     match hello {
-        Err(outdated @ Refusal::Outdated { .. }) => outdated,
+        Err(other @ (Refusal::Outdated { .. } | Refusal::Newer { .. })) => other,
         _ => refusal,
     }
 }
