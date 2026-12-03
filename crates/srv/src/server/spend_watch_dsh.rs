@@ -22,9 +22,16 @@ fn home_and_folder(state: &AppState, def_id: &str) -> Option<(String, String)> {
     worker_notes::live_panes_of(&state.mstore, def_id).into_iter().find_map(|block_id| {
         let block = state.mstore.get::<obj::Block>(&block_id).ok().flatten()?;
         let home = block.meta.get("cmd:env")?.get("DSH_HOME")?.as_str()?.to_string();
-        let folder = obj::meta_get_string(&block.meta, "cmd:cwd", "");
-        (!home.is_empty() && !folder.is_empty()).then_some((home, folder))
+        let folder = folder_of(&obj::meta_get_string(&block.meta, "cmd:cwd", ""))?;
+        (!home.is_empty()).then_some((home, folder))
     })
+}
+
+/// The folder the harness's session runs in, which its log names: the pane's working directory as the launch resolves it
+/// (`~` expanded, a relative one taken from the server's own). `None` when the pane has none, since the launch's fallback
+/// folder is not one the pane names.
+pub(super) fn folder_of(cmd_cwd: &str) -> Option<String> {
+    (!cmd_cwd.is_empty()).then(|| crate::backend::blockcontroller::acp::session_cwd(cmd_cwd))
 }
 
 /// Brings the agent's day up to what its logs say, then acts on where that stands against its cap.
@@ -54,4 +61,18 @@ pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefi
     spend::set_alerted(&def.slug, level, now);
     let grant = Grant { agent: def.slug.clone(), def_id: def.id.clone(), route: dsh_spend::ROUTE.to_string(), account: String::new(), peer: None };
     spend_watch::alert(state, &grant, level, &Hit { scope: Scope::Agent, cap, spent }, now);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panes_home_relative_folder_is_the_absolute_one_its_sessions_are_logged_under() {
+        let folder = folder_of("~/.agentmux/agents/a-1").expect("the pane names a folder");
+        assert!(!folder.starts_with('~') && std::path::Path::new(&folder).is_absolute(), "{folder}");
+        assert!(folder.replace('\\', "/").ends_with("/.agentmux/agents/a-1"));
+        assert_eq!(folder_of(&folder).as_deref(), Some(folder.as_str()), "an absolute folder stays as it is");
+        assert_eq!(folder_of(""), None);
+    }
 }
