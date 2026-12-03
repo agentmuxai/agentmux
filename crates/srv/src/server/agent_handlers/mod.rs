@@ -15,6 +15,7 @@ mod history;
 pub(crate) mod rename;
 mod template;
 mod template_create;
+mod template_switch;
 mod template_image;
 mod fork_history;
 pub(crate) mod fork_slugs;

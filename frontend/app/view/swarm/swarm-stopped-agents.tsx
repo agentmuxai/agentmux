@@ -12,6 +12,8 @@ import { Button } from "@/app/element/ui/Button";
 import { MOS } from "@/app/store/global";
 import { hasProcess } from "@/app/store/agent-runtime";
 import { AgentRuntimeChip } from "@/app/view/agent/components/AgentRuntimeChip";
+import { RemovedHarnessActions } from "@/app/view/agent/components/RemovedHarnessActions";
+import { retiredProviderReason, withoutErrorCode } from "@/app/view/agent/providers/retired-providers";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createMemo, createSignal, For, Show, type Accessor, type JSX } from "solid-js";
 import { LOCAL_PROVIDER_UNKNOWN, SwarmProviderIcon } from "./swarm-provider-icon";
@@ -108,9 +110,14 @@ function NoPaneRow(props: { agent: AgentRuntime; runner: Runner; onOpen: Action;
             <Show when={runner.refused()[agent().agent_id]}>
                 {(why) => (
                     <div class="swarm-stopped__error" role="alert">
-                        {why()}
+                        {retiredProviderReason(agent().provider) ? withoutErrorCode(why()) : why()}
                     </div>
                 )}
+            </Show>
+            <Show when={retiredProviderReason(agent().provider)}>
+                <div class="swarm-stopped__removed">
+                    <RemovedHarnessActions agentId={agent().agent_id} name={agent().name} />
+                </div>
             </Show>
         </>
     );
