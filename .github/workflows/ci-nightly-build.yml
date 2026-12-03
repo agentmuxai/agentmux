@@ -109,7 +109,10 @@ jobs:
     # tests unrun (11-16, 11-17 and 11-18). The Windows and Ubuntu test legs ran the whole workspace in 54 to
     # 58 min on 11-16 and 11-17, and Windows was cut at 60 min inside the agentmux-cef step on 11-18. A leg that
     # is cut saves no cache either, so the next night is as slow. Still a hang bound (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 240 || 90 }}
+    # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
+    # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
+    # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && 240 || 120 }}
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -290,7 +293,7 @@ jobs:
       # scripts/workflow-nightly-cache-save.test.mjs keeps the sum under the job's limit.
       - name: cargo test --workspace
         if: matrix.mode == 'test'
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 170 || 85 }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 170 || 100 }}
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -323,7 +326,7 @@ jobs:
       # A separate suite, so it runs even when the workspace step above failed.
       - name: cargo test -p agentmux-cef --features test-authfile
         if: ${{ !cancelled() && matrix.mode == 'test' }}
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 85 }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 25 || 60 }}
         run: cargo test -p agentmux-cef --features test-authfile --no-fail-fast -- --test-threads=1
 
       # Superset invariant (protocol §3). Needs a Rust toolchain and a built
