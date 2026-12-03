@@ -679,6 +679,7 @@ pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
 pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
 pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";
 pub const COMMAND_REMOTE_PANE_CLOSE: &str = "remotepane.close";
+pub const COMMAND_REMOTE_PANE_SEND: &str = "remotepane.send";
 // A window's page tells the record what it holds (backend::record), every five minutes. The window's,
 // not an agent API.
 pub const COMMAND_RECORD_PAGE: &str = "record.page";

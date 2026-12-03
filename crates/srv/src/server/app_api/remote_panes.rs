@@ -106,11 +106,29 @@ fn register_reads(engine: &Arc<WshRpcEngine>, panes: &'static Panes) {
         let from = pane.ring.lock().from_line();
         Ok(wire::lines(&pane, from, 0))
     });
+    engine.register_typed(COMMAND_REMOTE_PANE_SEND, move |req: RemotePaneSendReq, ctx| async move {
+        the_windows(&ctx)?;
+        send(panes, &req).await
+    });
     engine.register_typed(COMMAND_REMOTE_PANE_CLOSE, move |req: RemotePaneCloseReq, ctx| async move {
         the_windows(&ctx)?;
         panes.close_for(&req.block_id);
         Ok(())
     });
+}
+
+/// `remotepane.send`: the person's message to the remote agent, signed as this computer and named for the person at
+/// this window (their claim, which the host records as such). The host decides whether this computer may drive.
+pub(crate) async fn send(panes: &Panes, req: &RemotePaneSendReq) -> Result<RemotePaneSendResult, String> {
+    if req.message.trim().is_empty() {
+        return Err("There is nothing to send.".into());
+    }
+    let host = host::Host::connect(panes.peers(), &req.computer).await?;
+    let user = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).ok().filter(|u| !u.is_empty());
+    match host.send(&req.agent, &req.message, &req.message_id, user.as_deref()).await {
+        Ok((_, body)) => Ok(RemotePaneSendResult { status: body["status"].as_str().unwrap_or("accepted").to_string() }),
+        Err(refusal) => Err(refusal.send_text(&host.peer.hostname)),
+    }
 }
 
 /// `remotepane.open`: the pane `block_id` shows the agent; what is held of it now.

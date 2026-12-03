@@ -7328,6 +7328,25 @@
     }
   },
   {
+    "command": "remotepane.send",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneSendReq",
+    "requestName": "RemotePaneSendReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneSendReq"
+      ],
+      "name": "RemotePaneSendReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneSendResult",
+    "responseName": "RemotePaneSendResult",
+    "responseTs": {
+      "imports": [
+        "RemotePaneSendResult"
+      ],
+      "name": "RemotePaneSendResult"
+    }
+  },
+  {
     "command": "remotesetconfig",
     "request": "agentmux_srv_core::backend::rpc_types::remotes::CommandRemoteSetConfigData",
     "requestName": "CommandRemoteSetConfigData",
