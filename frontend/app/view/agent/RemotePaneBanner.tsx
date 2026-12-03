@@ -56,7 +56,7 @@ export function RemotePaneBanner(props: {
                 <span class="agent-remote-banner-state">{stateWord()}</span>
             </div>
             <Show when={props.message?.()}>
-                <div class="agent-remote-banner-message" aria-hidden="true">
+                <div class="agent-remote-banner-message">
                     {props.message!()}
                 </div>
             </Show>

@@ -12,6 +12,10 @@
         // In `.agent-view`, like the strip under it: the chrome's zoom applies as it is.
         zoom: var(--zoomfactor);
         flex: 0 0 auto;
+        // Over the pane's loading cover, which fills `.agent-view` while the feed connects: the band says whose
+        // computer this is, and how the feed stands, from the first moment.
+        position: relative;
+        z-index: calc(var(--z-over-content) + 1);
         padding: var(--space-1) var(--space-2);
         font-size: var(--text-sm);
         font-weight: 600;

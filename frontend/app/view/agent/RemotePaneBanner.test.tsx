@@ -59,6 +59,8 @@ describe("RemotePaneBanner", () => {
     it("shows this computer's own words about why a feed ended, and nothing when there are none", () => {
         const { container } = mount("ended", false, "Access ended by Area54");
         expect(container.querySelector(".agent-remote-banner-message")!.textContent).toBe("Access ended by Area54");
+        // The reason and what to do are in the accessibility tree, not hidden with the visible title line.
+        expect(container.querySelector(".agent-remote-banner-message")!.closest("[aria-hidden=true]")).toBeNull();
         cleanup();
         const none = mount("ended");
         expect(none.container.querySelector(".agent-remote-banner-message")).toBeNull();
