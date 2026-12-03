@@ -359,7 +359,7 @@ function shellsPart(tabId: string, clickedAt: number): string {
  * task is told apart: time before the page could draw (`first-frame`) from the gap to the frame after it. The `[tab-switch]` line's `frames` runs to two frames after the backend's answer, which a tab
  * already shown does not wait for. A separate line, because a cold tab's swap comes after that one is written.
  */
-function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq: number): void {
+function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, gated: boolean, seq: number): void {
     const painted = () =>
         requestAnimationFrame(() => {
             // The first frame's callback: how long until the page could draw at all, against the frame after it.
@@ -370,10 +370,10 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 // A cold tab is on screen once the backend has committed it: a gate lifted earlier (the answer was
                 // slow, the hold timed out) is not its reveal, so wait for the next lift, for a while: a switch the
                 // backend refuses never commits, and says so instead of waiting for ever.
-                const uncommitted = cold && current && activeTabId() !== tabId;
+                const uncommitted = gated && current && activeTabId() !== tabId;
                 // Nor is a gate the committed tab's commit raised again (a slow answer: the hold timed out first, then
                 // `scheduleRevealLift` held the tab once more): the tab is still hidden behind it.
-                const hidden = cold && current && !uncommitted && tabSwitching();
+                const hidden = gated && current && !uncommitted && tabSwitching();
                 if ((uncommitted || hidden) && end - clickedAt < SWAP_WAIT_CAP_MS) return whenGateLifted(painted);
                 const longest = longestTaskStartedBetween(clickedAt, end);
                 console.info(
@@ -381,7 +381,7 @@ function logSwapWhenPainted(tabId: string, clickedAt: number, cold: boolean, seq
                 );
             });
         });
-    if (cold) whenGateLifted(painted);
+    if (gated) whenGateLifted(painted);
     else painted();
 }
 
@@ -450,10 +450,14 @@ export async function setActiveTab(tabId: string): Promise<void> {
     // Not for a tab already shown while inactive tabs are kept laid out: it
     // has no catch-up for the gate to hide (ANALYSIS_WINDOW_TAB_SWITCH_
     // SMOOTHNESS_2026_09_24.md §6.4, measured on #3686).
-    const gated = !(keepInactiveTabsLaidOut() && tabWasShown(tabId));
+    // With tabs kept laid out the destination, shown before or after its first time, is displayed from the intent
+    // (workspace.tsx) as its pane shells with their bodies following in turns (block/mount-turns.ts), so there is nothing
+    // half-built to hide; only the old hiding mode still gates it. `cold` is a tab not shown yet, for the log.
+    const cold = !(keepInactiveTabsLaidOut() && tabWasShown(tabId));
+    const gated = !keepInactiveTabsLaidOut();
     if (gated) guardStep("the reveal gate", guard, () => holdRevealGate(tabId));
     const logDirty = snapshotDirty(clickedAt);
-    logSwapWhenPainted(tabId, clickedAt, gated, mySeq);
+    logSwapWhenPainted(tabId, clickedAt, cold, gated, mySeq);
     const cancelIntent = showSwitchIntent(tabId, (write) => guardStep("the switch intent", guard, write));
     let rpcMs = -1;
     try {
