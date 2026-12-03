@@ -531,7 +531,7 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
             match publish(&tmp, &to) {
                 Ok(true) => bytes += size,
                 // The running store wrote the same file after the check above: its newer copy
-                // keeps the name and this one is dropped (Codex on #8930).
+                // keeps the name and this one is dropped (#8930).
                 Ok(false) => {}
                 Err(e) => return Err(format!("publish to {}: {e}", to.display())),
             }
@@ -551,7 +551,7 @@ fn carry_attachments(from_version: &Path, current_data: &Path) -> Result<u64, St
 /// The running attachment store writes under the same folder while cleanup runs (a session's
 /// inline bytes, regenerated metadata), so a file can appear between the caller's `exists` check
 /// and here. A hard link fails atomically on an existing name, where the rename this replaces
-/// would have put the old version's copy over the newer one (Codex on #8930).
+/// would have put the old version's copy over the newer one (#8930).
 fn publish(tmp: &Path, to: &Path) -> std::io::Result<bool> {
     match std::fs::hard_link(tmp, to) {
         Ok(()) => {
