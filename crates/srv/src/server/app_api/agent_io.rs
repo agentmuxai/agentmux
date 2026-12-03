@@ -125,6 +125,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                     &statuses,
                     &lan_peers,
                     &own_addrs,
+                    &crate::backend::swarm_remote::paired_computers(),
                     &hostname,
                     &own_channel,
                     &own_url,

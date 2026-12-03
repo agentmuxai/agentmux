@@ -11,7 +11,7 @@ import { Button, TextInput } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { createSignal, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
-import { isOpenable, openRemoteRow, pairAndOpenRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
+import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
 
 export interface RemoteOpenState {
     openable: Accessor<boolean>;
@@ -54,8 +54,10 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
         pair: (code) =>
             run(async () => {
                 if (!code.trim()) return;
-                await pairAndOpenRemoteRow(row(), code, deps);
+                const computer = await pairRemoteRow(code, deps);
+                // The link is spent: the panel closes at once, so a failed open is retried from the row, not by pasting it again.
                 setPairing(false);
+                await openRemoteComputer(row(), computer.id, deps);
             }),
         cancel: () => {
             setPairing(false);

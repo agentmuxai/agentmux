@@ -1405,6 +1405,10 @@
 .swarm-remote-agent-open {
     max-width: 100%;
     @include mixins.truncate;
+    // The name's box is the button's box and clips what is outside it: its focus ring is drawn inside.
+    &:focus-visible {
+        @include mixins.focus-ring-inset(2px);
+    }
 }
 
 // Under the row: where to enter the code the host shows (swarm-remote-open-ui.tsx). Part of the row, not a modal.
@@ -1424,7 +1428,7 @@
     color: var(--secondary-text-color);
 }
 .swarm-remote-pair-error {
-    color: var(--error-color);
+    color: var(--error-text-color);
 }
 .swarm-remote-pair-entry {
     display: flex;

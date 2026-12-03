@@ -354,6 +354,7 @@ pub(crate) async fn fleet_broadcast_impl(
         crate::backend::swarm_remote::lan_hosts(
             &state.lan_discovery.get_instances(),
             &crate::backend::lan::listeners::cached_local_addresses(),
+            &[],
             agentmux_common::time::now_ms_u64(),
         )
     } else {
