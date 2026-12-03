@@ -131,7 +131,8 @@ pub(crate) async fn handle_agent_open_view(
         ..Default::default()
     };
     // The same route as any pane an agent opens: its placement, its tab, no focus taken, and the person told.
-    crate::server::http_open::handle_pane_open(State(state), grant, caller, Json(cmd)).await.into_response()
+    // A container agent's open takes this route too: the meta is srv's own, so its snapshot step (for files) is not asked.
+    crate::server::http_open::open_pane_for(state, grant, caller, cmd, true).await
 }
 
 #[cfg(test)]
@@ -192,5 +193,28 @@ mod tests {
         assert_eq!(claude["agentOutputFormat"], json!("claude-stream-json"));
         // A provider this build doesn't know is not guessed at.
         assert!(!view_meta("c1", "X", Some("no-such-provider")).contains_key("agentOutputFormat"));
+    }
+
+    /// A container agent holds a grant, which sends a file open through a snapshot step that refuses every view but
+    /// the file ones. A view srv built itself from a paired computer is not a file: it skips that step.
+    #[tokio::test]
+    async fn a_container_agent_may_open_a_view_srv_built_but_not_one_it_wrote() {
+        use crate::server::http_open::open_pane_for;
+        let grant = || {
+            Some(axum::Extension(crate::backend::container::credential::ContainerGrant {
+                block_id: "no-such-block".into(),
+                agent_token: None,
+            }))
+        };
+        let view = || crate::backend::rpc_types::CommandPaneOpenData {
+            view: "agent".to_string(),
+            meta: Some(view_meta("c1", "Korp", None)),
+            ..Default::default()
+        };
+        let state = crate::server::tests::test_state();
+        let written = open_pane_for(state.clone(), grant(), None, view(), false).await;
+        assert_eq!(written.status(), StatusCode::FORBIDDEN, "a request the container wrote still goes through the snapshot step");
+        let built = open_pane_for(state, grant(), None, view(), true).await;
+        assert_ne!(built.status(), StatusCode::FORBIDDEN, "the view srv built is not turned away as a file open");
     }
 }
