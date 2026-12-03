@@ -27,7 +27,7 @@ pub mod def_store;
 pub mod leases;
 /// Blocking, exclusive, cross-process file lock (flock / LockFileEx), also
 /// used by `backend::cli_install` to serialize installs into the shared CLI dir.
-pub(crate) use leases::{lock_exclusive, try_lock_exclusive};
+pub(crate) use leases::{lock_exclusive, try_lock_exclusive, try_lock_exclusive_range};
 pub mod migrate;
 pub mod paths;
 pub mod schema;

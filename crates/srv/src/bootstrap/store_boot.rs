@@ -30,12 +30,18 @@ pub(super) fn prepare_data_dir(config: &config::Config, version: &str) {
         std::process::exit(1);
     });
     // One srv per set of databases, however it was started (headless already
-    // took this in `headless::prepare_env`; that makes this a no-op).
-    base::acquire_data_dir_lock(&base::get_mux_data_dir()).unwrap_or_else(|e| {
+    // took this in `headless::prepare_env`; that makes this a no-op). A second srv exits with the code
+    // the launcher reads, so the person is told another AgentMux already runs here rather than seeing
+    // a bare failed start (task #49109).
+    if let Err(e) = base::acquire_data_dir_lock(&base::get_mux_data_dir()) {
         tracing::error!("{e}");
         eprintln!("agentmux-srv: {e}");
-        std::process::exit(1);
-    });
+        let code = match &e {
+            base::DataDirLockError::Held { .. } => agentmux_common::srv_stderr::DATA_DIR_HELD_EXIT,
+            base::DataDirLockError::Failed { .. } => 1,
+        };
+        std::process::exit(code);
+    }
     base::ensure_mux_db_dir().unwrap_or_else(|e| {
         tracing::error!("Failed to ensure db dir: {}", e);
         std::process::exit(1);

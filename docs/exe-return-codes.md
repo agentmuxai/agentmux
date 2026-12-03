@@ -26,11 +26,13 @@ This table is not a small fixed enum — on Windows, `supervisor/windows.rs` can
 
 | Exit Code | Description |
 |-----------|-------------|
-| **0** | Clean shutdown — server exited normally. This includes: version/help flag requested, signal-based shutdown (SIGTERM/SIGINT), lock file indicates another instance is running, or graceful stop via internal command |
-| **1** | Fatal startup error — server failed to start. Causes include: lock file creation failure, database migration failure, HTTP/WebSocket server bind failure, or other unrecoverable initialization error |
+| **0** | Clean shutdown — server exited normally. This includes: version/help flag requested, signal-based shutdown (SIGTERM/SIGINT), or graceful stop via internal command |
+| **1** | Fatal startup error — server failed to start. Causes include: the data folder's `srv.lock` could not be opened or locked, database migration failure, HTTP/WebSocket server bind failure, or other unrecoverable initialization error |
 | **2** | CLI usage error (unknown flag, bad value) — clap default. Not an AgentMux code; listed so `migrate --verify` scripts do not mistake it for a data finding. |
 | **3** | `migrate --verify` only: at least one APPLIED migration failed its post-condition check (a mismatch, or the check itself errored — including a tracking table that could not be read). Distinct from 1 (a migration run failed) and from clap 2. [`docs/specs/SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md`](specs/SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md) Phase 1b. |
 | **4** | Started by the launcher (`AGENTMUX_SUPERVISOR_PREPARES=1`) on data that needs `agentmux-srv migrate --prepare` (a previous version to copy forward, or pending migrations), found read-only before anything was written. srv writes `AGENTMUXSRV-NEEDS-PREPARE reason:<why>` first; the launcher runs the prepare step and starts srv again. |
+| **5** | Another AgentMux of a different version holds the shared folder and this version's data needs preparing first (`SHARED_FOLDER_HELD_EXIT`): the headless CLI records it as blocked and does not start the server. |
+| **6** | Another srv already holds this data folder's `srv.lock` (`DATA_DIR_HELD_EXIT`): one srv per set of databases, whether it was started by the desktop app, `agentmux start`/`run`, or a service. The launcher says so plainly instead of failing the start, and does not retry (the refusal clears when that server closes). |
 
 A failed data migration exits 1 **without** emitting `AGENTMUXSRV-ESTART`; srv first writes a single `AGENTMUXSRV-MIGRATION-FAILED error:<reason>` line to stderr so the launcher / CEF host can surface the reason immediately ([`crates/common/src/srv_stderr.rs`](../crates/common/src/srv_stderr.rs)). Before 2026-09-06 a migration failure was logged as a warning and the server started anyway — [`docs/specs/SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md`](specs/SPEC_MIGRATION_SYSTEM_HARDENING_2026_08_03.md) Phase 1.
 
