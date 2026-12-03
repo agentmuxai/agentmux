@@ -78,6 +78,16 @@ describe("createRemoteDrive", () => {
         expect(sent[2].id).not.toBe(sent[0].id);
     });
 
+    it("takes the open answer's grant only when the host has not said it since", () => {
+        const heardFirst = setup().drive;
+        heardFirst.learn("off");
+        heardFirst.learnFromOpen("allowed");
+        expect(heardFirst.grant()).toBe("off");
+        const openOnly = setup().drive;
+        openOnly.learnFromOpen("allowed");
+        expect(openOnly.grant()).toBe("allowed");
+    });
+
     it("sends nothing for an empty message", async () => {
         const { drive, sent } = setup();
         drive.learn("allowed");

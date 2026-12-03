@@ -18,6 +18,8 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
+import { setBlockMeta } from "@/app/store/block-meta";
+import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteTarget } from "@/app/store/remote-pane-guard";
@@ -27,6 +29,7 @@ import type { RemotePaneChange } from "@/types/rpc/RemotePaneChange";
 import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
 import type { RemotePaneOpenResult } from "@/types/rpc/RemotePaneOpenResult";
 import { stringToBase64 } from "@/util/util";
+import { remoteProviderMeta } from "./open-remote-pane";
 import { createRemoteDrive, type RemoteDrive, type RemoteDriveRpc } from "./remote-pane-drive";
 import type { CursorReadResult, TranscriptFileEvent } from "./transcript-cursor";
 
@@ -42,6 +45,8 @@ export interface RemotePaneRpc extends RemoteDriveRpc {
     older(target: RemoteTarget): Promise<RemotePaneLines>;
     close(blockId: string): Promise<void>;
     computers(): Promise<RemoteComputersResult>;
+    /** The pane's block has no provider yet (it was opened without one): give it the one the feed named, and its format. */
+    adoptProvider(blockId: string, provider: string): Promise<void>;
     onChange(target: RemoteTarget, fn: (change: RemotePaneChange) => void): () => void;
 }
 
@@ -57,6 +62,10 @@ const srvRpc: RemotePaneRpc = {
     older: (t) => RpcApi.RemotePaneOlderCommand(TabRpcClient, { computer: t.computer, agent: t.agent }, { timeout: 30_000 }),
     close: (blockId) => RpcApi.RemotePaneCloseCommand(TabRpcClient, { block_id: blockId }),
     computers: () => RpcApi.RemotePaneComputersCommand(TabRpcClient),
+    adoptProvider: async (blockId, provider) => {
+        if (getBlockMetaKeyAtom(blockId, "agentProvider")()) return;
+        await setBlockMeta(blockId, remoteProviderMeta(provider));
+    },
     // The host answers a send at once (it takes it or refuses it), so no long wait.
     send: (t, message, messageId) =>
         RpcApi.RemotePaneSendCommand(TabRpcClient, { computer: t.computer, agent: t.agent, message, message_id: messageId }, { timeout: 20_000 }),
@@ -201,7 +210,9 @@ export function createRemotePaneSource(blockId: string, target: RemoteTarget, rp
         });
         if (!disposed) {
             banner.opened(opened.connection);
-            drive.learn(opened.send);
+            drive.learnFromOpen(opened.send);
+            // A pane opened without a provider reads the feed's, before its first screen is parsed.
+            if (opened.provider) await rpc.adoptProvider(blockId, opened.provider).catch(() => {});
         }
         let page = pageOf(opened.lines);
         if (!page.gen && opened.connection.state !== "ended") {

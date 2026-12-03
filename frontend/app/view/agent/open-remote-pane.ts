@@ -15,10 +15,16 @@ import { createBlock } from "@/app/store/block-layout-actions";
 import { getProvider } from "./providers";
 import { retiredProviderFormat } from "./providers/retired-providers";
 
+/** The meta that says how to read a remote agent's transcript: its provider and that provider's output format. */
+export function remoteProviderMeta(provider: string | undefined): Record<string, string> {
+    if (!provider) return {};
+    const format = getProvider(provider)?.styledOutputFormat ?? retiredProviderFormat(provider);
+    return { agentProvider: provider, ...(format ? { agentOutputFormat: format } : {}) };
+}
+
 /** The block a remote pane opens with: its view, the agent it shows, and how to read its transcript. */
 export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: string; provider?: string } = {}): BlockDef {
     const { provider } = opts;
-    const format = provider ? (getProvider(provider)?.styledOutputFormat ?? retiredProviderFormat(provider)) : undefined;
     return {
         meta: {
             view: "agent",
@@ -26,8 +32,7 @@ export function remotePaneBlockDef(target: RemoteTarget, opts: { agentName?: str
             [REMOTE_COMPUTER_KEY]: target.computer,
             [REMOTE_AGENT_KEY]: target.agent,
             agentName: opts.agentName ?? target.agent,
-            ...(provider ? { agentProvider: provider } : {}),
-            ...(format ? { agentOutputFormat: format } : {}),
+            ...remoteProviderMeta(provider),
         },
     } as BlockDef;
 }
