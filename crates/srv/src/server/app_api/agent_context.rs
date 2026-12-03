@@ -345,30 +345,38 @@ pub(crate) fn compact_for_backstop(state: &AppState, block_id: &str) -> Result<(
 /// take as long as the queue stays full, and the compaction would then go behind it (the queue is never empty for a busy
 /// agent: the next waiting message starts the moment a turn ends).
 async fn compact_when_turn_ends(state: AppState, block_id: String, message: String, container: bool) {
-    if !container && !wait_for_turn_end(&block_id).await {
-        tracing::warn!(block_id = %block_id, "self-compaction given up: the turn didn't end within 30 minutes");
-        context_reading::compact_sent(&block_id, false);
-        return;
-    }
     let deps = crate::server::agent_handlers::AgentTurnDeps::from_state(&state);
     let acp = crate::backend::blockcontroller::get_controller(&block_id).is_some_and(|c| c.as_any().is::<crate::backend::blockcontroller::acp::AcpController>());
-    if acp {
-        context_reading::begin_acp_compaction(&block_id);
+    let mut outcome = Err(TURN_RUNNING.to_string());
+    // A message that starts the next turn between the wait and the send makes an ACP harness refuse `/compact` (it takes
+    // it only between turns): wait again, a few times, before giving up.
+    for _ in 0..FRESH_ATTEMPTS {
+        if !container && !wait_for_turn_end(&block_id).await {
+            tracing::warn!(block_id = %block_id, "self-compaction given up: the turn didn't end within 30 minutes");
+            context_reading::compact_sent(&block_id, false);
+            return;
+        }
+        if acp {
+            context_reading::begin_acp_compaction(&block_id);
+        }
+        outcome = crate::server::agent_handlers::run_agent_turn(
+            &deps,
+            block_id.clone(),
+            message.clone(),
+            None,
+            crate::server::agent_handlers::TurnRegistration::Register,
+            crate::backend::message_origin::MessageOrigin::system(),
+            Vec::new(),
+        )
+        .await;
+        if acp && outcome.is_err() {
+            context_reading::cancel_acp_compaction(&block_id);
+        }
+        if !(acp && outcome.as_ref().err().is_some_and(|e| e.to_string().contains(crate::backend::blockcontroller::acp::TURN_RUNNING))) {
+            break;
+        }
     }
-    let outcome = crate::server::agent_handlers::run_agent_turn(
-        &deps,
-        block_id.clone(),
-        message,
-        None,
-        crate::server::agent_handlers::TurnRegistration::Register,
-        crate::backend::message_origin::MessageOrigin::system(),
-        Vec::new(),
-    )
-    .await;
     context_reading::compact_sent(&block_id, outcome.is_ok());
-    if acp && outcome.is_err() {
-        context_reading::cancel_acp_compaction(&block_id);
-    }
     match outcome {
         Ok(()) => tracing::info!(block_id = %block_id, tokens = context_reading::tokens_now(&block_id), "self-compaction sent"),
         Err(e) => tracing::warn!(block_id = %block_id, error = %e, "self-compaction could not be sent"),

@@ -562,6 +562,34 @@ async fn a_message_while_the_process_is_gone_joins_the_queue_instead_of_replacin
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier\n\nlater"));
 }
 
+/// `/compact` is taken between turns only: during one it is refused (the sender waits and tries again), never queued, where
+/// it would join other text and stop being a command.
+#[tokio::test]
+async fn a_compact_command_during_a_turn_is_refused_not_queued() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.send_input(BlockInputUnion::data(b"work".to_vec()), None).unwrap();
+    assert!(rx.try_recv().is_ok());
+    let err = c.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap_err();
+    assert_eq!(err, TURN_RUNNING);
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none(), "nothing was queued");
+    assert!(rx.try_recv().is_err());
+}
+
+/// `/compact` goes alone as a command even when text waited for the turn that ended: the text goes after it.
+#[tokio::test]
+async fn a_compact_command_is_sent_alone_and_what_waited_goes_after_it() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    c.set_session_for_test(tx, "s1");
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string());
+    assert_eq!(c.submit_input(BlockInputUnion::data(b"/compact focus on the PR".to_vec())).unwrap(), SendOutcome::Sent);
+    let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+    assert_eq!(sent["params"]["prompt"][0]["text"], "/compact focus on the PR");
+    assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
+}
+
 #[test]
 fn a_session_request_carries_the_agents_mcp_servers() {
     let servers = [serde_json::json!({ "name": "agentmux", "command": "C:/AgentMux/agentmux-mcp.exe", "args": [], "env": [] })];

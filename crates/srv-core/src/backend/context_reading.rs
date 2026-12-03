@@ -572,7 +572,8 @@ fn finish_acp_compaction(r: &mut ContextReading) -> Option<String> {
     let k = |n: u64| format!("{}K", n / 1000);
     Some(match before {
         0 => format!("[AgentMux] Compacted: your context is now {} tokens.", k(after)),
-        b if after < b => format!("[AgentMux] Compacted: {} to {} tokens.", k(b), k(after)),
+        // Under nine tenths of what it was: a few thousand tokens off a 400K context is no compaction.
+        b if after.saturating_mul(10) < b.saturating_mul(9) => format!("[AgentMux] Compacted: {} to {} tokens.", k(b), k(after)),
         b => format!(
             "[AgentMux] The compaction ran, but your context is still {} tokens (it was {}): if your next work is unrelated, start fresh with Agents fresh and a handoff.",
             k(after),

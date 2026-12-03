@@ -249,6 +249,8 @@ impl AcpController {
                     // instance's lifetime. reagentx P1 on PR #2338
                     // (thirty-third re-review).
                     outstanding_prompt_ids_wait.lock().unwrap().clear();
+                    // A compaction in progress died with the process: nothing will end its turn.
+                    crate::backend::context_reading::cancel_acp_compaction(&block_id_wait);
 
                     if let Some(ref broker) = broker_wait {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, -1, false);
@@ -276,6 +278,8 @@ impl AcpController {
                     // See the matching comment in the kill_rx branch above —
                     // same reasoning applies to a natural process exit.
                     outstanding_prompt_ids_wait.lock().unwrap().clear();
+                    // A compaction in progress died with the process: nothing will end its turn.
+                    crate::backend::context_reading::cancel_acp_compaction(&block_id_wait);
 
                     if let Some(ref broker) = broker_wait {
                         let status = agent_runtime_status(&block_id_wait, 0, STATUS_DONE, exit_code, false);

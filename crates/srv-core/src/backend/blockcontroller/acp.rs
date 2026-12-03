@@ -249,6 +249,15 @@ struct AcpInner {
     mcp_env: HashMap<String, String>,
 }
 
+/// What `submit_input` says to a slash command that arrives while a turn is running: a harness takes `/compact` only
+/// between turns, and queued behind other text it would no longer be a command. The caller waits for the turn's end.
+pub const TURN_RUNNING: &str = "a turn is running";
+
+/// Whether `text` is AgentMux's own `/compact` (with or without a focus).
+fn is_compact_command(text: &str) -> bool {
+    text.trim() == "/compact" || text.starts_with("/compact ")
+}
+
 /// A command the agent announced (`available_commands_update`): its name without a leading slash, and whether it takes
 /// text after it (the announcement carries an `input` hint).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -544,6 +553,9 @@ impl AcpController {
                         {
                             let outstanding = self.outstanding_prompt_ids.lock().unwrap();
                             if !outstanding.is_empty() {
+                                if is_compact_command(&message) {
+                                    return Err(TURN_RUNNING.to_string());
+                                }
                                 inner.queue(message);
                                 return Ok(SendOutcome::Deferred);
                             }
@@ -562,7 +574,8 @@ impl AcpController {
                         self.health_monitor.mark_turn_active_returning_was_active();
                         // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
                         // sent apart, the queued text would be a second prompt while this one is in flight.
-                        let message = inner.joined_with_queue(message);
+                        // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
+                        let message = if is_compact_command(&message) { message } else { inner.joined_with_queue(message) };
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
