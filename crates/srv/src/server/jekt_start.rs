@@ -80,6 +80,11 @@ async fn start_once(state: &AppState, uid: &str, sender_key: &str) -> Result<(),
         return Ok(());
     };
     super::start_rate::allow(state, sender_key)?;
+    launch(state, uid).await
+}
+
+/// The start itself, once the sender's budget has been spent and the agent's slot is held.
+async fn launch(state: &AppState, uid: &str) -> Result<(), String> {
     let block_id = super::app_api::agent_attach::start_agent(state, uid).await?;
     make_addressable(state, uid, &block_id, 0);
     Ok(())
@@ -123,6 +128,9 @@ fn sender_key(req: &InjectionRequest) -> String {
 pub(super) enum HeldStart {
     /// A start was launched; the sender is told so, and does not send the message again.
     Starting,
+    /// The sender's starts for this minute are spent, so the start waits for its budget and then goes ahead by
+    /// itself: the sender is told in how many seconds, and does not send the message again.
+    Later(u64),
     /// A limit would refuse the start (the reason, as `agent_lifecycle::start_blocked` gives it), so none
     /// was launched; the sender is told why, not that it is starting.
     Blocked(String),
@@ -135,6 +143,7 @@ impl HeldStart {
     pub(super) fn not_running_text(&self, target: &str) -> String {
         match self {
             Self::Starting => format!("agent {target} is not running — starting it, the message is delivered as soon as it is up (held for up to 24 h if the start fails)"),
+            Self::Later(secs) => format!("agent {target} is not running — it starts in about {secs}s, once the sender's starts for this minute free up, and the message is delivered as soon as it is up (held for up to 24 h if the start fails)"),
             Self::Blocked(why) => format!("agent {target} is not running and was not started — held for up to 24 h, delivered when it starts. {why}"),
             Self::No => format!("agent {target} is not running — held for delivery on this AgentMux instance for up to 24 h"),
         }
@@ -144,6 +153,7 @@ impl HeldStart {
     pub(super) fn annotate(&self, answer: &mut serde_json::Value) {
         match self {
             Self::Starting => answer["starting"] = serde_json::json!(true),
+            Self::Later(secs) => answer["starts_in_s"] = serde_json::json!(secs),
             Self::Blocked(why) => answer["start_blocked"] = serde_json::json!(why),
             Self::No => {}
         }
@@ -161,15 +171,35 @@ pub(super) fn start_for_held(state: &AppState, req: &InjectionRequest, target_ui
         tracing::info!(target_uid = %target_uid, "message for a stopped agent: not starting it, the message stays held: {why}");
         return HeldStart::Blocked(why);
     }
+    // A start of this agent already in flight (or it just registered): the message follows it, and a burst of
+    // messages makes one start.
+    let Some(slot) = StartSlot::claim(target_uid) else { return HeldStart::Starting };
+    if state.reactive_handler.has_uid_registration(target_uid) {
+        return HeldStart::Starting;
+    }
     let (state, uid) = (state.clone(), target_uid.to_string());
     let sender = sender_key(req);
+    // The sender's budget is spent here, before the answer, so the answer says what will happen: a refused
+    // start used to be found only in the background, after the sender had been told it was starting.
+    let wait = match super::start_rate::allow_timed(&state, &sender) {
+        Ok(()) => None,
+        Err(refused) => Some(refused.retry_in_secs),
+    };
     tokio::spawn(async move {
-        match start_once(&state, &uid, &sender).await {
+        let _slot = slot;
+        if let Some(secs) = wait {
+            tokio::time::sleep(Duration::from_secs(secs.saturating_add(1))).await;
+            if let Err(e) = super::start_rate::allow(&state, &sender) {
+                tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it after waiting, the message stays held: {e}");
+                return;
+            }
+        }
+        match launch(&state, &uid).await {
             Ok(()) => tracing::info!(target_uid = %uid, "message for a stopped agent: started it, the held message follows"),
             Err(e) => tracing::warn!(target_uid = %uid, "message for a stopped agent: could not start it, the message stays held: {e}"),
         }
     });
-    HeldStart::Starting
+    wait.map_or(HeldStart::Starting, |secs| HeldStart::Later(secs.saturating_add(1)))
 }
 
 /// Deliver a Job or cron fire. With the setting on, a target that is an agent of this instance and runs
