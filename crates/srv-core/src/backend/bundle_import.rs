@@ -632,6 +632,45 @@ pub fn abf_format_version(manifest: &Value) -> Option<&'static str> {
     }
 }
 
+/// The `(major, minor)` of an ABF `$schema` URL of the form `.../<family>/v<major>[.<minor>[...]]...`, read leniently: a
+/// missing minor is 0, a patch part or a suffix (`-beta`) is ignored, and the segment may end the URL. `None` when no digits
+/// follow the `v`.
+fn schema_version_of(schema: &str, family: &str) -> Option<(u32, u32)> {
+    let segment = schema.split(&format!("/{family}/v")).nth(1)?.split('/').next()?;
+    let digits = |s: &str| -> (Option<u32>, usize) {
+        let n = s.chars().take_while(|c| c.is_ascii_digit()).count();
+        (s[..n].parse().ok(), n)
+    };
+    let (major, used) = digits(segment);
+    let minor = match segment[used..].strip_prefix('.') {
+        Some(rest) => digits(rest).0.unwrap_or(0),
+        None => 0,
+    };
+    Some((major?, minor))
+}
+
+/// The plain refusal for a manifest whose `$schema` names an ABF format newer than this build reads, or `None` (a format this
+/// build reads, or a `$schema` that names no ABF format: those keep the warning in `warn_on_schema`). It names the format
+/// and, when the bundle says which AgentMux made it (`metadata.agentmuxVersion`), that version. Such a bundle is refused whole:
+/// a newer format can change what a component means, and importing what this build can make sense of would be a half import.
+pub fn newer_abf_refusal(manifest: &Value, manifest_name: &str) -> Option<String> {
+    let schema = manifest.get("$schema")?.as_str()?;
+    let known = (0, 3);
+    let (major, minor) = schema_version_of(schema, "agent-bundle").or_else(|| schema_version_of(schema, "armory-bundle"))?;
+    if (major, minor) <= known {
+        return None;
+    }
+    // The version text is shown to the person: only what a version looks like.
+    let made_by = manifest
+        .pointer("/metadata/agentmuxVersion")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '+'));
+    Some(match made_by {
+        Some(v) => format!("{manifest_name}: this bundle is Agent Bundle Format v{major}.{minor}, made by AgentMux {v}, and this AgentMux reads up to v0.3: update to AgentMux {v} or newer to import it. Nothing was imported."),
+        None => format!("{manifest_name}: this bundle is Agent Bundle Format v{major}.{minor}, made by a newer AgentMux, and this AgentMux reads up to v0.3: update AgentMux to import it. Nothing was imported."),
+    })
+}
+
 /// Parse and validate a bundle's files into [`ParsedBundleImport`].
 /// Structural failures (no manifest, `bundle.json` or `armory.json`, or a
 /// malformed one) reject the whole import — `Err` — since there is nothing safe to partially write.
@@ -662,6 +701,9 @@ pub fn parse_bundle_import_with_budget(
     let by_path = dedup_files_by_path(files, &mut warnings);
 
     let (manifest_name, manifest) = parse_steps::read_manifest(&by_path, &mut warnings)?;
+    if let Some(refusal) = newer_abf_refusal(&manifest, manifest_name) {
+        return Err(refusal);
+    }
     let header = parse_steps::manifest_header(&manifest, manifest_name, &mut warnings);
     parse_steps::warn_on_schema(&manifest, manifest_name, &mut warnings);
     let components = manifest.get("components").and_then(|v| v.as_object());
