@@ -22,7 +22,7 @@ export function NeedsNewerNotes(props: { data: Accessor<SwarmOtherInstances | nu
             <div class="swarm-needs-newer" role="list" aria-label={t("swarm.needsNewer.list")}>
                 <For each={notes()}>
                     {(note) => (
-                        <div class="swarm-needs-newer__row" classList={{ "swarm-needs-newer__row--stale": note.stale }} role="listitem">
+                        <div class="swarm-needs-newer__row" role="listitem">
                             <span class="swarm-needs-newer__name">{note.host}</span>
                             <span>{note.version ? t("swarm.needsNewer.version", { version: note.version }) : t("swarm.needsNewer.unknown")}</span>
                             <Show when={note.channel}>

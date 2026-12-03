@@ -1393,10 +1393,6 @@
     padding: 2px 0;
     font-size: var(--text-xs);
     color: var(--secondary-text-color);
-
-    &--stale {
-        opacity: 0.6;
-    }
 }
 
 .swarm-needs-newer__name {

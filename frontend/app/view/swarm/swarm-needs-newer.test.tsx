@@ -67,12 +67,10 @@ describe("NeedsNewerNotes", () => {
         expect(empty.container.querySelector(".swarm-needs-newer")).toBeNull();
     });
 
-    it("marks a computer last seen a while ago as stale, with when", () => {
+    it("says when a computer last seen a while ago was seen, without dimming the line (it is already muted text)", () => {
         const stale = newerHost("old", "0.61.2", { channels: [{ channel: "stable", seen_at_ms: Date.now() - 120_000, stale: true, os: "linux", agents: [] }] });
         const { container } = render(() => <NeedsNewerNotes data={() => data([stale])} />);
-        const row = container.querySelector(".swarm-needs-newer__row--stale");
-        expect(row).not.toBeNull();
-        expect(row?.textContent).toContain("seen 2m ago");
+        expect(container.querySelector(".swarm-needs-newer__row")?.textContent).toContain("seen 2m ago");
     });
 
     it("shows a hostile name as text, not markup", () => {
