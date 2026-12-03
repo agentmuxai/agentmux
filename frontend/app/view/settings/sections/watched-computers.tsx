@@ -13,6 +13,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
+import { createStore, reconcile } from "solid-js/store";
 import { ago } from "./devices-section-state";
 
 /** How often the list is read again while Settings shows it: a computer paired in the Swarm appears without a reopen. */
@@ -33,7 +34,11 @@ const srvApi: WatchedComputersApi = {
 
 /** The list of watched computers, loaded once and again after each forget. */
 export function createWatchedComputers(api: WatchedComputersApi = srvApi) {
-    const [computers, setComputers] = createSignal<RemoteComputerInfo[] | null>(null);
+    // A store, reconciled by id: a read that finds the same computers keeps their rows, and the Forget button a
+    // keyboard user is on, instead of making new ones every few seconds.
+    const [held, setHeld] = createStore<{ list: RemoteComputerInfo[] | null }>({ list: null });
+    const computers = () => held.list;
+    const setComputers = (next: RemoteComputerInfo[]) => setHeld("list", reconcile(next, { key: "id" }));
     const [error, setError] = createSignal("");
     const [forgetting, setForgetting] = createSignal("");
     // The error showing is the list's own, so a read that works takes it away and a forget's failure stays.
@@ -46,7 +51,7 @@ export function createWatchedComputers(api: WatchedComputersApi = srvApi) {
         } catch (err) {
             loadFailed = true;
             setError(t("settings.devices.watched.loadFailed", { message: err instanceof Error ? err.message : String(err) }));
-            setComputers((current) => current ?? []);
+            if (held.list === null) setComputers([]);
         }
     };
     return {

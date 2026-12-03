@@ -75,6 +75,19 @@ describe("WatchedComputersList", () => {
         expect(screen.queryByRole("alert")).toBeNull();
     });
 
+    it("keeps a row, and the Forget button a keyboard user is on, when a read finds the same computers", async () => {
+        vi.useFakeTimers();
+        // Each read gives new objects, as an RPC answer does.
+        const api: WatchedComputersApi = { list: async () => [{ ...AREA54 }, { ...STARPOWER }], forget: async () => {} };
+        render(() => <WatchedComputersList id="devices.watched_computers" description="About" api={api} />);
+        await vi.advanceTimersByTimeAsync(0);
+        const forget = screen.getByRole("button", { name: "Forget Area54" });
+        forget.focus();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(screen.getByRole("button", { name: "Forget Area54" })).toBe(forget);
+        expect(document.activeElement).toBe(forget);
+    });
+
     it("says in words when a computer could not be forgotten, and keeps it listed", async () => {
         const { container } = mount([AREA54], { forgetError: "srv is not answering" });
         fireEvent.click(await screen.findByRole("button", { name: "Forget Area54" }));
