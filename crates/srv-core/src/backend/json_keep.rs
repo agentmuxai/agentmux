@@ -43,6 +43,11 @@ pub fn read_entries<T: DeserializeOwned>(path: &Path) -> BTreeMap<String, T> {
     raw.into_iter().filter_map(|(k, v)| serde_json::from_value::<T>(v).ok().map(|t| (k, t))).collect()
 }
 
+/// Whether the file holds a record under `key`, readable by this build or not.
+pub fn has_record(path: &Path, key: &str) -> bool {
+    read_raw_object(path).is_some_and(|map| map.contains_key(key))
+}
+
 fn read_raw_object(path: &Path) -> Option<serde_json::Map<String, Value>> {
     match serde_json::from_slice::<Value>(&std::fs::read(path).ok()?).ok()? {
         Value::Object(map) => Some(map),
@@ -54,6 +59,12 @@ fn read_raw_object(path: &Path) -> Option<serde_json::Map<String, Value>> {
 /// `entries` because they never loaded, so the caller did not choose to drop them), exactly as they are. A file that is not an
 /// object of records is copied aside first. Written to a temp file and renamed.
 pub fn write_entries<T: Serialize + DeserializeOwned>(path: &Path, entries: &BTreeMap<String, T>) -> Result<(), String> {
+    write_entries_removing(path, entries, &[])
+}
+
+/// [`write_entries`] for a save that deletes records on purpose: each key of `removed` is dropped from the file even when this
+/// build cannot read its record (an uninstall must revoke what it names, not leave it for a later build to find).
+pub fn write_entries_removing<T: Serialize + DeserializeOwned>(path: &Path, entries: &BTreeMap<String, T>, removed: &[&str]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -61,7 +72,7 @@ pub fn write_entries<T: Serialize + DeserializeOwned>(path: &Path, entries: &BTr
     match read_raw_object(path) {
         Some(on_disk) => {
             for (key, value) in on_disk {
-                if !entries.contains_key(&key) && serde_json::from_value::<T>(value.clone()).is_err() {
+                if !entries.contains_key(&key) && !removed.contains(&key.as_str()) && serde_json::from_value::<T>(value.clone()).is_err() {
                     out.insert(key, value);
                 }
             }

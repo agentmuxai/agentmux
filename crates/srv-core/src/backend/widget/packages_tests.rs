@@ -412,3 +412,22 @@ fn a_container_install_reads_only_files_inside_its_workspace() {
         assert!(open_within(&swapped.join("index.html"), Some(&ws.canonicalize().unwrap())).is_err());
     }
 }
+
+#[test]
+fn uninstalling_or_forgetting_a_record_this_build_cannot_read_revokes_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    let approvals = data.join("widget-approvals.json");
+    let pins = data.join("widget-publishers.json");
+    std::fs::write(&approvals, br#"{ "acme.new": { "hash": "h", "kind": "from-the-future" }, "acme.keep": { "hash": "k", "kind": "from-the-future" } }"#).unwrap();
+    std::fs::write(&pins, br#"{ "acme": { "key": "from a newer build" }, "other": { "key": "also newer" } }"#).unwrap();
+    let svc = service(tmp.path());
+    svc.forget("acme.new").unwrap();
+    svc.forget_publisher("acme").unwrap();
+    let approvals: serde_json::Value = serde_json::from_slice(&std::fs::read(&approvals).unwrap()).unwrap();
+    let pins: serde_json::Value = serde_json::from_slice(&std::fs::read(&pins).unwrap()).unwrap();
+    assert!(approvals.get("acme.new").is_none() && approvals.get("acme.keep").is_some());
+    assert!(pins.get("acme").is_none() && pins.get("other").is_some());
+    assert!(svc.forget_publisher("nobody").is_err());
+}
