@@ -364,22 +364,9 @@ pub fn lan_hosts(
             // Stable for the UI's collapse state, without putting the address
             // in the answer: a short hash of name and address.
             let host_id = format!("lan:{}#{:08x}", display.to_lowercase(), fnv1a32(&key));
-            // The key is `name@address`. A pairing is one instance's viewer: the paired computer at that address with
-            // that name and channel is that channel's instance, not the others on the host. A pairing from before its
-            // channel was kept is that host's only instance, when it has one.
             let address = key.rsplit_once('@').map_or("", |(_, a)| a);
             let mut channels = channels;
-            let several = channels.len() > 1;
-            for instance in channels.values_mut() {
-                instance.paired_computer = paired
-                    .iter()
-                    .find(|c| {
-                        c.host == address
-                            && c.hostname.trim().eq_ignore_ascii_case(display.trim())
-                            && if c.channel.is_empty() { !several } else { c.channel == instance.channel }
-                    })
-                    .map(|c| c.id.clone());
-            }
+            mark_paired(&mut channels, address, &display, paired);
             let lower = display.to_lowercase();
             let display_name = if name_count[&lower] > 1 {
                 let n = name_seen.entry(lower).or_default();
@@ -396,6 +383,24 @@ pub fn lan_hosts(
             }
         })
         .collect()
+}
+
+/// Marks the instances of one LAN host (at `address`, named `display`) that are a computer this one paired with. A
+/// pairing is one instance's viewer: the paired computer at that address with that name and channel is that channel's
+/// instance, not the others on the host. A pairing from before its channel was kept is the host's only instance, when
+/// it has one.
+fn mark_paired(channels: &mut BTreeMap<String, RemoteChannel>, address: &str, display: &str, paired: &[PairedComputer]) {
+    let several = channels.len() > 1;
+    for instance in channels.values_mut() {
+        instance.paired_computer = paired
+            .iter()
+            .find(|c| {
+                c.host == address
+                    && c.hostname.trim().eq_ignore_ascii_case(display.trim())
+                    && if c.channel.is_empty() { !several } else { c.channel == instance.channel }
+            })
+            .map(|c| c.id.clone());
+    }
 }
 
 /// How long another channel on this machine gets to say what its agents are
