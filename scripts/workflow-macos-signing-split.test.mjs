@@ -73,12 +73,14 @@ function permissionsOf(job) {
     return perms;
 }
 
-const JOBS = ["gate", "build", "sign", "publish"];
+const JOBS = ["gate", "srv", "host", "helpers", "build", "sign", "publish"];
+// The jobs that build one piece of the app each (srv, the frontend and host, the remote helpers), which `build` puts together.
+const PIECES = ["srv", "host", "helpers"];
 // Anything that is, or reads, an Apple signing credential or the keychain that holds one.
 const CREDENTIAL = /configure-aws-credentials|APPLE_|apple-signing\.json|\bsecurity (create|import|unlock|default|find)-|notarytool|codesign|KEYCHAIN/;
 
 describe("build-macos.yml jobs", () => {
-    it("has the four jobs and no other", () => {
+    it("has the seven jobs and no other", () => {
         const names = [...source.matchAll(/^ {2}([A-Za-z0-9_-]+):\s*$/gm)].map((m) => m[1]);
         // `inputs:` under workflow_call is at the same indent: keep only the keys that are jobs.
         expect(names.filter((n) => jobText(n).includes("runs-on:"))).toEqual(JOBS);
@@ -89,27 +91,37 @@ describe("build-macos.yml jobs", () => {
         for (const job of JOBS) expect(Object.keys(permissionsOf(job)).length).toBeGreaterThan(0);
     });
 
-    it("lets only `build` (the broker) and `sign` ask for an identity token", () => {
-        expect(permissionsOf("gate")["id-token"]).toBeUndefined();
-        expect(permissionsOf("publish")["id-token"]).toBeUndefined();
-        expect(permissionsOf("build")["id-token"]).toBe("write");
-        expect(permissionsOf("sign")["id-token"]).toBe("write");
+    it("lets only `srv` and `build` (the broker) and `sign` ask for an identity token", () => {
+        for (const job of ["gate", "host", "helpers", "publish"]) expect(permissionsOf(job)["id-token"]).toBeUndefined();
+        for (const job of ["srv", "build", "sign"]) expect(permissionsOf(job)["id-token"]).toBe("write");
+    });
+
+    it("asks the broker for each grant in one job: the Google secret in `srv` (or `build`, for a ref from before the pieces), the CEF token in `build`", () => {
+        const asks = (entry) => JOBS.filter((job) => jobText(job).includes(`entry: ${entry}`));
+        expect(asks("ci-google-macos")).toEqual(["srv", "build"]);
+        expect(asks("ci-cef-macos")).toEqual(["build"]);
+        // `build` asks for the Google secret only when `srv` does not run: never both in one run.
+        const buildGoogle = stepsOf("build").filter((s) => /ci-google-macos|steps\.google_grant/.test(s));
+        expect(buildGoogle.length).toBeGreaterThan(0);
+        for (const step of buildGoogle) expect(step).toMatch(/if: needs\.gate\.outputs\.pieces != 'true'/);
+        for (const job of PIECES) expect(jobText(job)).toMatch(/^ {4}if: needs\.gate\.outputs\.pieces == 'true'\s*$/m);
     });
 
     it("gives contents:write to `publish` alone", () => {
-        for (const job of ["gate", "build", "sign"]) expect(permissionsOf(job).contents).toBe("read");
+        for (const job of ["gate", ...PIECES, "build", "sign"]) expect(permissionsOf(job).contents).toBe("read");
         expect(permissionsOf("publish")).toEqual({ contents: "write" });
     });
 
     it("puts only `sign` in the apple-signing environment", () => {
         expect(jobText("sign")).toMatch(/^ {4}environment: apple-signing\s*$/m);
-        for (const job of ["gate", "build", "publish"]) expect(jobText(job)).not.toMatch(/^ {4}environment:/m);
+        for (const job of ["gate", ...PIECES, "build", "publish"]) expect(jobText(job)).not.toMatch(/^ {4}environment:/m);
     });
 });
 
 describe("the gate", () => {
-    it("is the first job: build and sign wait for it, and nothing in it asks the broker or the Apple role", () => {
-        expect(jobText("build")).toMatch(/^ {4}needs: gate\s*$/m);
+    it("is the first job: the pieces, build and sign wait for it, and nothing in it asks the broker or the Apple role", () => {
+        for (const job of PIECES) expect(jobText(job)).toMatch(/^ {4}needs: gate\s*$/m);
+        expect(jobText("build")).toMatch(/^ {4}needs: \[gate, srv, host, helpers\]\s*$/m);
         expect(jobText("sign")).toMatch(/^ {4}needs: \[gate, build\]\s*$/m);
         expect(code(jobText("gate"))).not.toMatch(/actions-broker|configure-aws-credentials|ACTIONS_ID_TOKEN/);
     });
@@ -122,10 +134,12 @@ describe("the gate", () => {
         expect(pin).toBeGreaterThan(gate);
     });
 
-    it("passes the verified commit on, and the build checks out that commit, not the ref", () => {
+    it("passes the verified commit on, and each building job checks out that commit, not the ref", () => {
         expect(jobText("gate")).toMatch(/sha: \$\{\{ steps\.pin\.outputs\.sha \}\}/);
-        const checkout = stepsOf("build").find((s) => /uses: actions\/checkout@v4/.test(s) && !/path: \.ci-helper/.test(s));
-        expect(checkout).toMatch(/ref: \$\{\{ needs\.gate\.outputs\.sha \}\}/);
+        for (const job of [...PIECES, "build"]) {
+            const checkout = stepsOf(job).find((s) => /uses: actions\/checkout@v4/.test(s) && !/path: \.ci-helper/.test(s));
+            expect(checkout, job).toMatch(/ref: \$\{\{ needs\.gate\.outputs\.sha \}\}/);
+        }
     });
 
     it("reads hand-given inputs through env, never by interpolation into a script", () => {
@@ -136,6 +150,33 @@ describe("the gate", () => {
                 const script = code(run[1].split(/\n {8}[a-z-]+:/)[0]);
                 expect(script, `${job}: a run script interpolates an input`).not.toMatch(/\$\{\{\s*(inputs|github\.event\.client_payload)\./);
             }
+        }
+    });
+});
+
+describe("the piece jobs hold no signing credential, and no secret but the server's Google client secret", () => {
+    it.each(PIECES)("%s has no Apple secret, no AWS role, no keychain, no signing, no notarization", (job) => {
+        expect(code(jobText(job))).not.toMatch(CREDENTIAL);
+    });
+
+    it("`host` and `helpers` ask the broker for nothing and write no build cache", () => {
+        for (const job of ["host", "helpers"]) {
+            expect(code(jobText(job))).not.toMatch(/actions-broker|id-token|rust-cache|actions\/cache/);
+        }
+    });
+
+    it("hands each piece on by a digest the building job names and `build` checks before it unpacks anything", () => {
+        for (const job of PIECES) {
+            expect(jobText(job)).toMatch(/^ {6}sha256: \$\{\{ steps\.digest\.outputs\.sha256 \}\}\s*$/m);
+        }
+        const steps = stepsOf("build");
+        const check = steps.findIndex((s) => /name: Each piece is the one its job made/.test(s));
+        const assemble = steps.findIndex((s) => /name: Assemble the unsigned app/.test(s));
+        expect(check).toBeGreaterThan(-1);
+        expect(assemble).toBeGreaterThan(check);
+        for (const piece of ["SRV", "HOST", "HELPERS"]) {
+            expect(steps[check]).toContain(`WANT_${piece}: \${{ needs.${piece.toLowerCase()}.outputs.sha256 }}`);
+            expect(steps[assemble]).toContain(`PREBUILT_${piece}:`);
         }
     });
 });

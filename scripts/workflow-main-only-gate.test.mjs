@@ -103,7 +103,11 @@ describe("build-macos.yml", () => {
         expect(steps.filter(isGate)).toHaveLength(1);
         expect(steps.filter((s) => runsCheckoutCode(s))).toHaveLength(0);
         expect(steps.some(isBroker)).toBe(false);
-        expect(source).toMatch(/^ {2}build:[\s\S]*?^ {4}needs: gate\s*$/m);
+        // The jobs that build wait for it: each piece on it alone, the build job on it and on the three pieces.
+        for (const job of ["srv", "host", "helpers"]) {
+            expect(source).toMatch(new RegExp(`^ {2}${job}:[\\s\\S]*?^ {4}needs: gate\\s*$`, "m"));
+        }
+        expect(source).toMatch(/^ {2}build:[\s\S]*?^ {4}needs: \[gate, srv, host, helpers\]\s*$/m);
     });
 });
 

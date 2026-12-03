@@ -215,5 +215,72 @@ else
     bad "the release workflow sets AGENTMUX_EXPECT_BUNDLE_ID in the build and signing steps" "found $n, wanted 2"
 fi
 
+# ── The pieces: --only, PREBUILT_*, and which release job asks the broker for what ───────────────────────────────────
+# A piece is built by itself (--only), packed as a tar of repo-relative paths, and taken back by the assembling run.
+if out="$(bash "$SCRIPT" --only bogus "$TMP/x" 2>&1)"; then
+    bad "--only refuses a piece it does not know" "it ran"
+elif printf '%s' "$out" | grep -q -- '--only takes srv, host or helpers'; then
+    ok "--only refuses a piece it does not know"
+else
+    bad "--only refuses a piece it does not know" "$out"
+fi
+
+FNS="$TMP/pieces-fns.sh"
+awk '/^pack\(\) \{/,/^\}/ {print} /^unpack\(\) \{/,/^\}/ {print}' "$SCRIPT" > "$FNS"
+if [ "$(grep -c '^pack() {\|^unpack() {' "$FNS")" != 2 ]; then
+    bad "pack and unpack are found in the script" "did the functions change shape?"
+else
+    src="$TMP/src"; dst="$TMP/dst"; mkdir -p "$src/dist/bin" "$src/target/release" "$dst"
+    printf 'srv' > "$src/dist/bin/agentmux-srv-1.0.0-darwin.arm64"; chmod 755 "$src/dist/bin/agentmux-srv-1.0.0-darwin.arm64"
+    printf 'mcp' > "$src/target/release/agentmux-mcp"
+    (cd "$src" && OUTDIR="$TMP/out" && . "$FNS" && pack macos-t.tar dist/bin/agentmux-srv-1.0.0-darwin.arm64 target/release/agentmux-mcp) > /dev/null 2>&1
+    (cd "$dst" && . "$FNS" && unpack "$TMP/out/macos-t.tar") > /dev/null 2>&1
+    # The mode is compared with the source's own: a file system that keeps no execute bit (Windows) gives the same on both sides.
+    isx() { if [ -x "$1" ]; then echo x; else echo -; fi; }
+    if [ "$(cat "$dst/dist/bin/agentmux-srv-1.0.0-darwin.arm64" 2> /dev/null)" = srv ] \
+        && [ "$(isx "$dst/dist/bin/agentmux-srv-1.0.0-darwin.arm64")" = "$(isx "$src/dist/bin/agentmux-srv-1.0.0-darwin.arm64")" ] \
+        && [ "$(cat "$dst/target/release/agentmux-mcp" 2> /dev/null)" = mcp ]; then
+        ok "a packed piece comes back where the packaging looks for it, with its mode"
+    else
+        bad "a packed piece comes back where the packaging looks for it, with its mode" "$(find "$dst" -type f 2>&1 | head -5)"
+    fi
+    if (cd "$dst" && . "$FNS" && unpack "$TMP/out/not-there.tar") > /dev/null 2>&1; then
+        bad "a prebuilt piece that is missing stops the build" "it went on"
+    else
+        ok "a prebuilt piece that is missing stops the build"
+    fi
+fi
+
+# Remote helpers taken from another job are checked where they are put in the app, as the building script checks its own.
+if awk '/PREBUILT_HELPERS:-/ {f=1} f && /check-remote-helpers.sh dist\/remote/ {print "y"; exit} /^else$/ && f {exit}' "$SCRIPT" | grep -q y; then
+    ok "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged"
+else
+    bad "prebuilt remote helpers are checked (versions, formats, Rosetta run) before they are packaged" "no check-remote-helpers.sh call after the unpack"
+fi
+
+# The broker counts one grant of each entry per run: exactly one job asks for each, and it is the one that needs it.
+job_of() { # <entry> -> the job whose steps ask for it
+    awk -v e="entry: $1" '/^  [a-z]+:$/ {job=$1} index($0, e) {print job}' "$WORKFLOW" | tr -d ':' | tr '\n' ' ' | sed 's/ *$//'
+}
+# The Google secret: the srv job, or the build job when the ref predates the pieces (then the srv job is skipped): never both.
+if [ "$(job_of ci-google-macos)" = "srv build" ] && [ "$(job_of ci-cef-macos)" = "build" ]     && [ "$(grep -c "^    if: needs.gate.outputs.pieces == 'true'$" "$WORKFLOW")" = 3 ]     && awk '/^  build:/ {f=1} f && /entry: ci-google-macos/ {print p} {p=$0}' "$WORKFLOW" | head -1 | grep -q .     && [ "$(awk '/^  build:/ {f=1} f && /Ask the actions broker for the Google client secret/ {g=1} g && /if: needs.gate.outputs.pieces != .true./ {print "y"; exit}' "$WORKFLOW")" = y ]; then
+    ok "the Google secret is asked for by one of the srv and build jobs (never both) and the CEF token by the build job alone"
+else
+    bad "the Google secret is asked for by one of the srv and build jobs (never both) and the CEF token by the build job alone" "google: '$(job_of ci-google-macos)', cef: '$(job_of ci-cef-macos)'"
+fi
+# A ref from before the pieces is built whole by the build job: its packager is told by the gate, and the piece jobs wait for that.
+if grep -q "pieces: \${{ steps.pin.outputs.pieces }}" "$WORKFLOW" && grep -q "grep -q -- '--only srv' scripts/package-macos.sh" "$WORKFLOW"; then
+    ok "the gate says whether the commit's packager knows the pieces"
+else
+    bad "the gate says whether the commit's packager knows the pieces" "no pieces output, or no check of the packager"
+fi
+if grep -q '^    needs: \[gate, srv, host, helpers\]$' "$WORKFLOW" \
+    && [ "$(grep -c 'PREBUILT_\(SRV\|HOST\|HELPERS\): ' "$WORKFLOW")" = 3 ] \
+    && [ "$(grep -c '^ *WANT_\(SRV\|HOST\|HELPERS\): \${{ needs\.' "$WORKFLOW")" = 3 ]; then
+    ok "the build job waits for the three pieces and checks each against its job's digest"
+else
+    bad "the build job waits for the three pieces and checks each against its job's digest" "needs, PREBUILT_ or WANT_ lines changed"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
