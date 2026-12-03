@@ -15,7 +15,7 @@
 
 use std::time::Duration;
 
-use super::{SubprocessController, SubprocessSpawnConfig};
+use super::{SubprocessController, SubprocessControllerInner, SubprocessSpawnConfig};
 
 /// How long a message waits for the Session Context block before it runs without it.
 #[cfg(not(test))]
@@ -45,6 +45,19 @@ pub(super) fn is_session_context(message: &str) -> bool {
     message.trim_start().starts_with(SESSION_CONTEXT_HEAD)
 }
 
+/// An interrupt (or a stop) while a message waits for the Session Context block: the wait is over and what waited is
+/// held, as a stop holds what is queued behind a turn, to run behind the next turn that is accepted. Without it the timer
+/// would start the message after the interrupt was accepted.
+pub(super) fn cancel_wait(inner: &mut SubprocessControllerInner, block_id: &str) {
+    if inner.session_context_gate != SessionContextGate::Waiting {
+        return;
+    }
+    inner.session_context_gate = SessionContextGate::Closed;
+    tracing::info!(block_id = %block_id, held = inner.pending_messages.len(), "interrupted while waiting for the Session Context block: the message is held, not run");
+    let queued = std::mem::take(&mut inner.pending_messages);
+    inner.held_after_stop.extend(queued);
+}
+
 impl SubprocessController {
     /// The adapter of a container agent says its first turn should start with the Session Context block.
     /// Repeated calls (one per accepted message) change nothing once the wait is over.
@@ -61,7 +74,9 @@ impl SubprocessController {
         // A message the pane typed (it carries the pane's id) is the person's: never delayed.
         let waits = config.message_id.is_none() && !is_session_context(&config.message);
         let ctrl = self.self_ref.lock().unwrap().as_ref().and_then(std::sync::Weak::upgrade);
-        let arm_timer = {
+        // The gate and the queue change under one lock: a gate that says a message waits, with the queue still empty, would
+        // let the block's turn run and finish in between, and the message would be queued behind nothing.
+        let (arm_timer, queued) = {
             let mut inner = self.inner.lock().unwrap();
             match inner.session_context_gate {
                 SessionContextGate::Off | SessionContextGate::Closed => return Some(config),
@@ -77,9 +92,9 @@ impl SubprocessController {
             }
             let first = inner.session_context_gate == SessionContextGate::Open;
             inner.session_context_gate = SessionContextGate::Waiting;
-            first
+            (first, self.insert_queued(&mut inner, config, "waiting for the Session Context block"))
         };
-        self.queue_behind_running_process(config, "waiting for the Session Context block");
+        self.emit_message_queued(queued.0.as_deref(), queued.1);
         if let (true, Some(ctrl)) = (arm_timer, ctrl) {
             tokio::spawn(async move {
                 tokio::time::sleep(WAIT).await;
