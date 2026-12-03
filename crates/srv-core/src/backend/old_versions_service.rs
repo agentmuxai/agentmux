@@ -3,8 +3,8 @@
 
 //! Runs the old-version cleanup (`old_versions.rs`) once a day.
 //!
-//! Every srv looks at its own channel's version folders and logs what it found. It removes them
-//! only on a host whose settings say `oldversions:clean: true`; until then the plan is the report
+//! Every srv looks at its own channel's version folders and logs what it found. It removes them by
+//! default; a host whose settings say `oldversions:clean: false` only gets the plan as the report
 //! (the log line, and `GET /agentmux/old-versions`). Like the build-cache cleanup it runs only in
 //! an srv started by its launcher on the real home, never in a dev, headless or test instance.
 //! The exception is a hosted workspace's srv: every pin move there adds a version folder to the

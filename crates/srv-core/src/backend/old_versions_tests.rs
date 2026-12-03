@@ -137,7 +137,7 @@ fn when_the_processes_cannot_be_read_nothing_is_removable() {
     let p = plan(&l, &eager(), SystemTime::now(), &blind);
     assert!(p.removable.is_empty());
     assert_eq!(kept_as(&p, "0.60.1"), Some(Keep::ScanFailed));
-    let report = remove(&p, &eager(), SystemTime::now(), &|| InUse { procs: None });
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { procs: None });
     assert!(report.removed.is_empty() && root.path().join("versions/0.60.1").is_dir());
 }
 
@@ -220,7 +220,7 @@ fn removal_deletes_the_folders_and_only_those_while_a_dry_run_deletes_nothing() 
     assert_eq!(removable(&p), ["0.60.1", "0.60.2"]);
     assert!(l.versions_root.join("0.60.1").is_dir(), "planning removed nothing");
 
-    let report = remove(&p, &eager(), SystemTime::now(), &nothing_running);
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &nothing_running);
     assert_eq!(names(&report.removed.iter().map(|(d, _)| d.clone()).collect::<Vec<_>>()), ["0.60.1", "0.60.2"]);
     assert!(report.skipped.is_empty(), "{:?}", report.skipped);
     let left = names(&std::fs::read_dir(&l.versions_root).unwrap().flatten().map(|e| e.path()).collect::<Vec<_>>());
@@ -236,7 +236,7 @@ fn removal_asks_again_and_skips_what_has_started_being_used_since_the_plan() {
     }
     let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
     let started = format!("{}/data", l.versions_root.join("0.60.2").display());
-    let report = remove(&p, &eager(), SystemTime::now(), &|| InUse { procs: Some(vec![proc(9, "agentmux-srv.exe", &[&started])]) });
+    let report = remove(&p, &l, &eager(), SystemTime::now(), &|| InUse { procs: Some(vec![proc(9, "agentmux-srv.exe", &[&started])]) });
     assert_eq!(report.removed.len(), 1);
     assert!(l.versions_root.join("0.60.2").is_dir(), "in use since the plan: kept");
     assert!(!l.versions_root.join("0.60.1").exists());
@@ -253,7 +253,7 @@ fn a_folder_left_half_removed_is_finished_on_the_next_pass() {
     let p = plan(&l, &eager(), SystemTime::now(), &nothing_running());
     assert_eq!(p.removable.len(), 1);
     assert_eq!(p.removable[0].kind, Kind::VersionData);
-    remove(&p, &eager(), SystemTime::now(), &nothing_running);
+    remove(&p, &l, &eager(), SystemTime::now(), &nothing_running);
     assert!(!leftover.exists());
 }
 
@@ -279,10 +279,10 @@ fn only_a_folder_a_removal_renamed_counts_as_a_leftover_and_a_portable_one_follo
     assert_eq!(p.removable.iter().map(|c| c.dir.clone()).collect::<Vec<_>>(), [half_portable.clone()]);
     assert_eq!(p.removable[0].kind, Kind::Portable);
 
-    let off = remove(&p, &eager(), SystemTime::now(), &nothing_running);
+    let off = remove(&p, &l, &eager(), SystemTime::now(), &nothing_running);
     assert!(off.removed.is_empty() && half_portable.is_dir(), "portable cleanup is off by default");
     let on = Policy { portables: true, ..eager() };
-    remove(&p, &on, SystemTime::now(), &nothing_running);
+    remove(&p, &l, &on, SystemTime::now(), &nothing_running);
     assert!(!half_portable.exists());
     assert!(stranger.is_dir() && near_miss.is_dir() && no_pid.is_dir() && odd.is_dir(), "nothing else was touched");
 }
@@ -308,16 +308,37 @@ fn run_with_dry_run_reports_and_removes_nothing_and_only_limits_a_removal_to_wha
 }
 
 #[test]
-fn a_hosted_workspace_removes_by_default_and_a_setting_of_false_still_wins() {
+fn packaged_installs_remove_by_default_and_a_setting_of_false_still_wins() {
     let none = HashMap::new();
-    assert!(!Policy::from_extra(&none).clean, "a desktop only reports until asked");
-    assert!(!Policy::from_extra_for(&none, false).clean);
-    assert!(Policy::from_extra_for(&none, true).clean, "a hosted volume is the person's: every pin move adds a folder");
+    assert!(Policy::from_extra(&none).clean, "a packaged install removes by default");
+    assert!(Policy::from_extra_for(&none, false).clean);
+    assert!(Policy::from_extra_for(&none, true).clean, "a hosted volume does too");
     let off = HashMap::from([(KEY_CLEAN.to_string(), serde_json::json!(false))]);
-    assert!(!Policy::from_extra_for(&off, true).clean);
+    assert!(!Policy::from_extra_for(&off, true).clean, "the explicit opt-out wins");
+    assert!(!Policy::from_extra(&off).clean);
     let keep_two = HashMap::from([(KEY_KEEP_PREVIOUS.to_string(), serde_json::json!(2))]);
-    let hosted = Policy::from_extra_for(&keep_two, true);
-    assert_eq!((hosted.keep_previous, hosted.idle, hosted.portables), (2, Duration::from_secs(24 * 3600), false), "only `clean` differs");
+    let p = Policy::from_extra_for(&keep_two, true);
+    assert_eq!((p.keep_previous, p.idle, p.portables), (2, Duration::from_secs(24 * 3600), false));
+}
+
+#[test]
+fn an_old_folders_attachments_are_carried_forward_before_it_is_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let l = layout(root.path(), "0.60.35");
+    for v in ["0.60.26", "0.60.33", "0.60.34", "0.60.35"] {
+        version(&l, v);
+    }
+    let old_attachments = l.versions_root.join("0.60.26").join("data").join("attachments");
+    std::fs::create_dir_all(&old_attachments).unwrap();
+    std::fs::write(old_attachments.join("img-1.png"), b"png").unwrap();
+    let report = remove(&plan(&l, &eager(), SystemTime::now(), &nothing_running()), &l, &eager(), SystemTime::now(), &nothing_running);
+    assert!(report.removed.iter().any(|(d, _)| d.file_name().is_some_and(|n| n == "0.60.26")));
+    assert!(!l.versions_root.join("0.60.26").exists());
+    assert_eq!(
+        std::fs::read(l.versions_root.join("0.60.35").join("data").join("attachments").join("img-1.png")).unwrap(),
+        b"png",
+        "the old conversation's image is now in the running version"
+    );
 }
 
 #[test]
@@ -367,10 +388,10 @@ fn only_portables_the_updater_unpacked_for_this_channel_are_candidates_and_only_
     assert_eq!(p.kept.iter().find(|(d, _)| *d == by_hand).map(|k| k.1), Some(Keep::NotOurs));
     assert!(p.kept.iter().all(|(d, _)| d.file_name().unwrap() != "Documents"), "unrelated folders are not even listed");
 
-    let off = remove(&p, &eager(), SystemTime::now(), &nothing_running);
+    let off = remove(&p, &l, &eager(), SystemTime::now(), &nothing_running);
     assert!(off.removed.is_empty() && old.is_dir(), "portable cleanup is off by default");
     let on = Policy { portables: true, ..eager() };
-    let report = remove(&p, &on, SystemTime::now(), &nothing_running);
+    let report = remove(&p, &l, &on, SystemTime::now(), &nothing_running);
     assert_eq!(report.removed.len(), 1);
     assert!(!old.exists() && rollback.is_dir() && running.is_dir() && other_channel.is_dir() && by_hand.is_dir());
 }
@@ -400,7 +421,7 @@ fn the_policy_reads_the_settings_and_never_keeps_fewer_than_one_previous_version
     assert_eq!(p.keep_previous, 1, "zero would delete the way back");
     assert_eq!(p.idle, Duration::from_secs(7200));
     assert_eq!(Policy::from_extra(&HashMap::new()), Policy::default());
-    assert!(!Policy::default().clean, "reporting only until a host turns cleaning on");
+    assert!(Policy::default().clean, "packaged installs remove by default");
     let bad: HashMap<String, serde_json::Value> = serde_json::from_str(r#"{"oldversions:keep_previous": "many", "oldversions:idle_hours": -3}"#).unwrap();
     assert_eq!(Policy::from_extra(&bad), Policy::default());
 }
