@@ -1,6 +1,6 @@
 # Report: typing at the display floor
 
-Status: written. Research, with measurement labs on a test machine (one null candidate, and the source of the per-stage figures below).
+**Status:** analysis — research with measurement labs on a test machine (one null candidate, and the source of the per-stage figures below); its first fix (the window's overscan) shipped with it.
 Author: Hollis@narko. Date: 2026-12-03. Basis: `origin/main` at `5ac7b4737`; a 35-minute typing log of a real session (1,957 composer keys) and the same method on three earlier releases; four stored lab traces; one alternating lab run (24,000 keys, 100 keys per second, 20 streaming panes, a real 4K 60 Hz display) whose raw trace carries Chromium's own per-stage input latency events. Nothing was run on the machine the log came from.
 
 The requirement, in our words: a keystroke should show on screen as soon as the display allows, with no key arriving late; say how close that is today, what is left to gain, and what a 10 ms target would take.
