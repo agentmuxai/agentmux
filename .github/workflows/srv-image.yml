@@ -39,6 +39,36 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # The release build ends in fat LTO in one codegen unit, so the last rustc of agentmux-srv is memory-hungry: on the
+      # 16 GB hosted runner the arm64 leg's rustc was killed (signal 9) 22 to 31 minutes in on 11-23, 11-29, 11-30 and
+      # 12-02, and passed on other nights with the same inputs. Extra swap gives that step room. The same step, for the same
+      # reason, is in ci-nightly-build.yml (the nightly's ubuntu test leg was killed the same way).
+      - name: Free disk and add swap
+        run: |
+          avail() { df -m --output=avail "$1" | tail -1 | tr -d ' '; }
+          echo "free before: / $(avail /) MB, /mnt $(avail /mnt 2>/dev/null || echo none) MB"
+          if [ "$(avail /)" -lt 40000 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            echo "free after removing dotnet, android, ghc, CodeQL: / $(avail /) MB"
+          fi
+          swapfile=/extra.swap
+          gb=12
+          if mountpoint -q /mnt && [ "$(avail /mnt)" -ge 13000 ]; then
+            swapfile=/mnt/extra.swap
+          else
+            gb=$(( ($(avail /) - 25000) / 1024 ))
+            [ "$gb" -gt 12 ] && gb=12
+          fi
+          if [ "$gb" -ge 2 ]; then
+            sudo fallocate -l "${gb}G" "$swapfile"
+            sudo chmod 600 "$swapfile"
+            sudo mkswap "$swapfile"
+            sudo swapon "$swapfile"
+          else
+            echo "::warning::not enough free disk for extra swap ($gb GB); continuing without it"
+          fi
+          free -m
+
       - name: Set up QEMU (runs the arm64 image)
         if: matrix.platform == 'linux/arm64'
         uses: docker/setup-qemu-action@v3
