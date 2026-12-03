@@ -30,6 +30,8 @@ export const REMOTE_PANE_CALLS: ReadonlySet<string> = new Set([
     "remotepane.range",
     "remotepane.older",
     "remotepane.close",
+    // A person's message, from the pane's own composer once they have clicked Drive (remote-pane-drive.ts).
+    "remotepane.send",
     // The pane's own block: its zoom, its scroll and its other view state, kept on this computer.
     "setmeta",
     "getmeta",
