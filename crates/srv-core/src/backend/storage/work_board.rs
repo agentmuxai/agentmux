@@ -32,41 +32,8 @@ use super::work_boards::{
 };
 use super::StoreError;
 
-/// The tables, created on every open of the identity store, with no schema
-/// version bump (see `work_claims::SCHEMA`).
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_cards (
-        num               INTEGER PRIMARY KEY AUTOINCREMENT,
-        work_id           TEXT NOT NULL UNIQUE,
-        repo              TEXT NOT NULL DEFAULT '',
-        branch            TEXT NOT NULL DEFAULT '',
-        pr_url            TEXT NOT NULL DEFAULT '',
-        rank              REAL,
-        review_required   INTEGER NOT NULL DEFAULT 0,
-        checklist         TEXT NOT NULL DEFAULT '',
-        question          TEXT NOT NULL DEFAULT '',
-        note              TEXT NOT NULL DEFAULT '',
-        requested_by      TEXT NOT NULL DEFAULT '',
-        requested_by_kind TEXT NOT NULL DEFAULT '',
-        request_text      TEXT NOT NULL DEFAULT '',
-        filed_by          TEXT NOT NULL DEFAULT '',
-        last_reminded_at  INTEGER,
-        updated_at        INTEGER NOT NULL DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS db_work_events (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        work_id     TEXT NOT NULL,
-        at          INTEGER NOT NULL,
-        actor       TEXT NOT NULL DEFAULT '',
-        actor_kind  TEXT NOT NULL DEFAULT '',
-        kind        TEXT NOT NULL,
-        from_state  TEXT NOT NULL DEFAULT '',
-        to_state    TEXT NOT NULL DEFAULT '',
-        body        TEXT NOT NULL DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_ids_work_events_work ON db_work_events(work_id, at);
-    CREATE INDEX IF NOT EXISTS idx_ids_work_events_actor ON db_work_events(actor COLLATE NOCASE, kind, at);
-    CREATE INDEX IF NOT EXISTS idx_ids_work_events_kind ON db_work_events(kind, at);";
+/// The cards' and their history's tables are created and migrated by [`super::work_schema`]
+/// (versioned, ordered steps), with the rest of the Kanban's.
 
 /// How long a finished task's history is kept after it last changed.
 pub const EVENTS_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;

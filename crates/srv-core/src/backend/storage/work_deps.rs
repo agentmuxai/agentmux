@@ -28,14 +28,7 @@ use super::work_board::BoardTask;
 use super::work_queue::{insert_item, work_state, WorkItem};
 use super::StoreError;
 
-/// The table, created with the board's (`work_board::SCHEMA`).
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_deps (
-        work_id   TEXT NOT NULL,
-        after_id  TEXT NOT NULL,
-        PRIMARY KEY (work_id, after_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_ids_work_deps_after ON db_work_deps(after_id);";
+/// The table is created and migrated by [`super::work_schema`] (versioned, ordered steps).
 
 /// Whether the task aliased `q` waits on one that isn't finished, for the
 /// queries that hand tasks out (claim, the agent's waiting tasks).
