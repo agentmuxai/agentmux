@@ -13,16 +13,11 @@ import anthropicSvg from "@lobehub/icons-static-svg/icons/anthropic.svg?raw";
 import codexColorSvg from "@lobehub/icons-static-svg/icons/codex-color.svg?raw";
 import geminiColorSvg from "@lobehub/icons-static-svg/icons/gemini-color.svg?raw";
 import copilotColorSvg from "@lobehub/icons-static-svg/icons/copilot-color.svg?raw";
-import openclawColorSvg from "@lobehub/icons-static-svg/icons/openclaw-color.svg?raw";
 import openaiSvg from "@lobehub/icons-static-svg/icons/openai.svg?raw";
-import kimiSvg from "@lobehub/icons-static-svg/icons/kimi.svg?raw";
 import moonshotSvg from "@lobehub/icons-static-svg/icons/moonshot.svg?raw";
 import githubSvg from "@lobehub/icons-static-svg/icons/github.svg?raw";
 import awsSvg from "@lobehub/icons-static-svg/icons/aws-color.svg?raw";
-import kilocodeSvg from "@lobehub/icons-static-svg/icons/kilocode.svg?raw";
-import clineSvg from "@lobehub/icons-static-svg/icons/cline.svg?raw";
 import opencodeSvg from "@lobehub/icons-static-svg/icons/opencode.svg?raw";
-import gooseSvg from "@lobehub/icons-static-svg/icons/goose.svg?raw";
 import grokSvg from "@lobehub/icons-static-svg/icons/grok.svg?raw";
 import deepseekColorSvg from "@lobehub/icons-static-svg/icons/deepseek-color.svg?raw";
 import qwenColorSvg from "@lobehub/icons-static-svg/icons/qwen-color.svg?raw";
@@ -36,25 +31,16 @@ import ollamaSvg from "@lobehub/icons-static-svg/icons/ollama.svg?raw";
 import metaColorSvg from "@lobehub/icons-static-svg/icons/meta-color.svg?raw";
 import plandexUrl from "@/app/element/icons/plandex.png?url";
 import piUrl from "@/app/element/icons/pi.svg?url";
-import aiderUrl from "@/app/element/icons/aider.svg?url";
-import markSvg from "@/app/asset/logo-mark.svg?raw";
 import agentmuxIconUrl from "@/app/asset/agentmux-icon.png?url";
 import type { JSX } from "solid-js";
 import { uniquifySvgIds } from "@/util/svg-ids";
 
 // Inlined SVGs need unique ids per copy: see uniquifySvgIds (@/util/svg-ids).
 
-// Mux Code wears AgentMux's own mark, the four blocks. The source SVG has a viewBox only, and its blocks
-// sit inside a margin (64..448 of 512) that the lobehub icons don't have, so crop the viewBox to the blocks
-// and give it the 1em size the wrapper's font-size drives.
-const MUX_CODE_MARK = markSvg
-    .replace("viewBox=\"0 0 512 512\"", "viewBox=\"64 64 384 384\"")
-    .replace("<svg ", '<svg width="1em" height="1em" ');
-
 // Company marks: DeepSeek's (also the mark of its harness) and the makers of the models a route serves, which the
 // pane header's model badge shows.
-// Model vendors a route can resolve to (a Qwen Code agent on a route answers
-// as "openrouter", not "qwen"). The mono marks (xAI, Ollama) inherit the
+// Model vendors a route can resolve to (an agent on a route answers
+// as "openrouter", not the maker). The mono marks (xAI, Ollama) inherit the
 // theme's text color.
 const MAKER_MARKS = new Map<string, string>([
     ["dsh", deepseekColorSvg],
@@ -99,14 +85,9 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         if (p === "gemini") return { html: geminiColorSvg };
         if (p === "github") return { html: githubSvg };
         if (p === "copilot" || p === "githubcopilot" || p === "github-copilot") return { html: copilotColorSvg };
-        if (p === "kimi") return { html: kimiSvg };
         if (p === "moonshot") return { html: moonshotSvg };
-        if (p === "openclaw") return { html: openclawColorSvg };
         if (p === "aws") return { html: awsSvg };
-        if (p === "kilo") return { html: kilocodeSvg };
-        if (p === "cline") return { html: clineSvg };
         if (p === "opencode") return { html: opencodeSvg };
-        if (p === "goose") return { html: gooseSvg };
         if (p === "grok") return { html: grokSvg };
         const mark = markFor(p, (props.size ?? 24) <= 12);
         if (mark) return { html: mark };
@@ -117,13 +98,6 @@ export const ProviderLogo = (props: ProviderLogoProps): JSX.Element => {
         // (MIT, earendil-works/pi). It has no width/height, so it renders as
         // an <img> at the requested size, like Plandex's PNG.
         if (p === "pi") return { png: piUrl };
-        // Aider's own logo (aider.chat/assets/logo.svg, Apache-2.0). Crush and
-        // Muse Code keep the letter mark: Charm's license grants no use of its
-        // marks, and Muse has no mark of its own to use.
-        if (p === "aider") return { png: aiderUrl };
-
-        if (p === "muxcode" || p === "mux-code" || p === "mux_code") return { html: MUX_CODE_MARK };
-
         // AgentMux's own brand mark — the app's block-tile icon (same mark as
         // the taskbar/favicon icon, assets/linux/icons/hicolor/*/apps/agentmux.png).
         if (p === "agentmux") return { png: agentmuxIconUrl };

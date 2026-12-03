@@ -450,7 +450,7 @@ mod tests {
         let (data, bound, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         add_for_test(bound.path(), "agentmux-rule-c", "/workspace");
         with_data_home(data.path(), || {
-            for provider in ["codex", "gemini", "kimi", "muxcode", "opencode"] {
+            for provider in ["codex", "gemini", "opencode"] {
                 assert_eq!(turn_refusal(&pane("host", provider, bound.path())).as_deref(), Some(TURN_REFUSAL), "{provider}");
                 assert_eq!(turn_refusal(&pane("host", provider, own.path())), None, "{provider} in a folder of its own");
                 assert_eq!(turn_refusal(&pane("container", provider, bound.path())), None, "{provider} in the container");

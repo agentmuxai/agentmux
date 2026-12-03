@@ -48,10 +48,10 @@ const count = (args: string[], flag: string) => args.filter((a) => a === flag).l
 
 /** Providers whose rebuilt args gain `--dangerously-skip-permissions` although
  *  their catalog args never declared it. `buildRuntimeArgs` special-cases
- *  kimi/gemini/qwen (`--yolo`), codex (baked in) and ACP agents (permission is
- *  in the protocol); muxcode, a Claude-compatible CLI, still falls into the
+ *  gemini (`--yolo`), codex (baked in) and ACP agents (permission is
+ *  in the protocol); no provider is left that still falls into the
  *  Claude branch. Report §4 G1. */
-const KNOWN_STRAY_BYPASS_FLAG = new Set(["muxcode"]);
+const KNOWN_STRAY_BYPASS_FLAG = new Set<string>([]);
 
 /** Providers whose catalog `--yolo` is stripped and not restored. Report §4 G1. */
 const KNOWN_YOLO_DROPPED = new Set<string>([]);

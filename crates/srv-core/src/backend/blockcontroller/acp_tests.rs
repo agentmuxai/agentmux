@@ -93,7 +93,7 @@ fn an_acp_spawn_env_keeps_cmd_env_and_carries_the_rows_identity() {
     use crate::backend::storage::agents::test_agent_def;
     let store =
         std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
-    let mut def = test_agent_def("uid-acp", "AcpAgent", "openclaw", "agent", 1, "");
+    let mut def = test_agent_def("uid-acp", "AcpAgent", "opencode", "agent", 1, "");
     store.agent_def_insert(&mut def).unwrap();
     let mut meta = super::super::super::obj::MetaMapType::new();
     meta.insert("agentId".to_string(), serde_json::json!("uid-acp"));

@@ -197,7 +197,7 @@ describe("what each row asks for", () => {
             cliCommand: "claude",
             npmPackage: "@anthropic-ai/claude-code",
         });
-        expect(byId.kimi).toEqual({ providerId: "kimi", cliCommand: "kimi", npmPackage: undefined });
+        expect(byId.grok).toEqual({ providerId: "grok", cliCommand: "grok", npmPackage: undefined });
         expect(h.invalidateInstallCheck).not.toHaveBeenCalled();
     });
 
@@ -415,10 +415,10 @@ describe("a signal from the install check", () => {
         expect(h.checkProviderInstalled.mock.calls[0][0].providerId).toBe("claude");
         h.checkProviderInstalled.mockClear();
         h.invalidated!(null);
-        await waitFor(() => expect(h.checkProviderInstalled.mock.calls.length).toBeGreaterThan(10));
+        await waitFor(() => expect(h.checkProviderInstalled.mock.calls.length).toBeGreaterThan(5));
         h.checkProviderInstalled.mockClear();
         h.invalidated!(undefined);
-        await waitFor(() => expect(h.checkProviderInstalled.mock.calls.length).toBeGreaterThan(10));
+        await waitFor(() => expect(h.checkProviderInstalled.mock.calls.length).toBeGreaterThan(5));
         expect(h.rpc.ResolveCliCommand).not.toHaveBeenCalled();
     });
 
@@ -442,7 +442,7 @@ describe("the latest versions", () => {
         expect(opts).toEqual({ timeout: 15000 });
         const ids = req.packages.map((p: { id: string }) => p.id);
         expect(ids).toContain("claude");
-        expect(ids).not.toContain("kimi");
+        expect(ids).not.toContain("grok");
         expect(ids).not.toContain("git");
         expect(req.packages).toContainEqual({ id: "claude", package: "@anthropic-ai/claude-code" });
         expect(req.packages.every((p: { package: string }) => p.package)).toBe(true);
@@ -534,13 +534,13 @@ describe("the latest versions", () => {
     });
 
     it("does not give a tool without a package a latest version", async () => {
-        h.installed.goose = { installed: true, version: "1.60.2" };
+        h.installed.grok = { installed: true, version: "1.0.92" };
         h.installed.claude = { installed: true, version: "2.1.321" };
-        h.versions = { goose: "9.9.9", claude: "3.0.0" };
+        h.versions = { grok: "9.9.9", claude: "3.0.0" };
         await mount();
         await waitFor(() => expect(card("claude").textContent).toContain("upstream 3.0.0"));
-        expect(card("goose").textContent).not.toContain("9.9.9");
-        expect(card("goose").textContent).toContain("up to date");
+        expect(card("grok").textContent).not.toContain("9.9.9");
+        expect(card("grok").textContent).toContain("up to date");
     });
 
     it("keeps a latest version a later check does not mention", async () => {
@@ -623,23 +623,23 @@ describe("installing and removing AgentMux's own copy of an agent CLI", () => {
         fireEvent.click(card("claude"));
         expect((await screen.findByTestId("provider-install")).textContent).toBe("claude -> 2.1.321");
         fireEvent.click(card("claude"));
-        fireEvent.click(card("goose"));
-        expect((await screen.findByTestId("provider-install")).textContent).toMatch(/^goose -> \d/);
+        fireEvent.click(card("grok"));
+        expect((await screen.findByTestId("provider-install")).textContent).toMatch(/^grok -> \d/);
         expect(screen.queryByTestId("provider-uninstall")).toBeNull();
     });
 
     it("offers Uninstall, not Install, for AgentMux's own copy", async () => {
-        h.installed.goose = { installed: true, version: "1.60.2", source: "local_install" };
+        h.installed.grok = { installed: true, version: "1.60.2", source: "local_install" };
         await mount();
-        fireEvent.click(card("goose"));
-        expect((await screen.findByTestId("provider-uninstall")).textContent).toBe("goose");
+        fireEvent.click(card("grok"));
+        expect((await screen.findByTestId("provider-uninstall")).textContent).toBe("grok");
         expect(screen.queryByTestId("provider-install")).toBeNull();
     });
 
     it("offers neither for the copy the person chose to run from their PATH", async () => {
-        h.installed.goose = { installed: true, version: "1.60.2", source: "system_path" };
+        h.installed.grok = { installed: true, version: "1.60.2", source: "system_path" };
         await mount();
-        fireEvent.click(card("goose"));
+        fireEvent.click(card("grok"));
         await screen.findByText("Use the CLI on my PATH");
         expect(screen.queryByTestId("provider-uninstall")).toBeNull();
         expect(screen.queryByTestId("provider-install")).toBeNull();
@@ -647,7 +647,7 @@ describe("installing and removing AgentMux's own copy of an agent CLI", () => {
 
     it("says a missing copy is AgentMux's own, and that a copy on PATH is not used unless asked", async () => {
         await mount();
-        fireEvent.click(card("goose"));
+        fireEvent.click(card("grok"));
         expect(
             await screen.findByText(/AgentMux's own copy of .* is not installed\. A copy on your PATH is not used unless "Use the CLI on my PATH" is on\./)
         ).toBeInTheDocument();
@@ -710,7 +710,7 @@ describe("a card's actions and details", () => {
         open(card("claude"));
         await screen.findByText(/AgentMux's own copy of .* is not installed/);
         expect(screen.queryByText("Install command")).toBeNull();
-        // Installed by AgentMux itself (goose, Aider, Kimi, Grok, Muse): no installer command to copy.
+        // Installed by AgentMux itself (Grok, Muse): no installer command to copy.
         open(card("grok"));
         expect(screen.queryByText("curl -fsSL https://x.ai/cli/install.sh | bash")).toBeNull();
     });

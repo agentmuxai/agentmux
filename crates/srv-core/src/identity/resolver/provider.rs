@@ -38,7 +38,7 @@ pub enum ProviderClass {
 /// `resolve_provider_alias` only knows the CLI-tool registry (claude/codex/
 /// gemini/etc.) — it returns `""` as a sentinel for anything outside that
 /// registry, which includes the api-key-class service identifiers below
-/// ("github"/"anthropic"/"openai"/"kimi"/"aws" — a completely different
+/// ("github"/"anthropic"/"openai"/"aws" — a completely different
 /// namespace, not CLI tools). Only substitute the resolved value when it's
 /// non-empty; otherwise keep matching on the original id so that namespace
 /// is untouched.
@@ -58,9 +58,6 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
         "openai" => Some(ProviderClass::ApiKey {
             env_vars: &["OPENAI_API_KEY"],
         }),
-        "kimi" => Some(ProviderClass::ApiKey {
-            env_vars: &["MOONSHOT_API_KEY"],
-        }),
         "aws" => Some(ProviderClass::ApiKey {
             env_vars: &["AWS_ACCESS_KEY_ID"],
         }),
@@ -72,7 +69,7 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
         // source of truth per CLI for which env var redirects its
         // config / auth directory. The match arm enumerates which
         // providers we currently treat as OAuth-class for identity
-        // bundles. Originally just claude / codex / openclaw (spec
+        // bundles. Originally just claude / codex (spec
         // §4.3) — grok and muse came last (they have no status command:
         // `cli_sign_in_files` reads their login file); gemini and copilot were added later
         // (REPORT_AUTH_ARCHITECTURE_STATE_AND_RETHINK_2026_07_21.md
@@ -87,7 +84,7 @@ pub fn provider_class(provider: &str) -> Option<ProviderClass> {
         // `oauth_class_matches_frontend_authtype_oauth_set` below,
         // which pins this set staying in sync with the frontend going
         // forward so this doesn't silently drift again.
-        "claude" | "codex" | "openclaw" | "gemini" | "copilot" | "grok" | "muse" => {
+        "claude" | "codex" | "gemini" | "copilot" | "grok" | "muse" => {
             crate::backend::providers::get_provider(provider).map(|cfg| {
                 ProviderClass::OAuth {
                     config_dir_env_var: cfg.auth_config_dir_env_var,
@@ -116,10 +113,6 @@ mod tests {
         assert_eq!(
             provider_class("codex"),
             Some(ProviderClass::OAuth { config_dir_env_var: "CODEX_HOME" }),
-        );
-        assert_eq!(
-            provider_class("openclaw"),
-            Some(ProviderClass::OAuth { config_dir_env_var: "OPENCLAW_HOME" }),
         );
         assert_eq!(
             provider_class("gemini"),
@@ -155,9 +148,9 @@ mod tests {
         // mirror of the frontend table — if you add a new `authType:
         // "oauth"` provider there, update FRONTEND_OAUTH_TYPED here too, in
         // the SAME change, not as a follow-up.
-        const FRONTEND_OAUTH_TYPED: &[&str] = &["claude", "codex", "gemini", "openclaw", "copilot", "grok", "muse"];
+        const FRONTEND_OAUTH_TYPED: &[&str] = &["claude", "codex", "gemini", "copilot", "grok", "muse"];
         const ALL_KNOWN_PROVIDERS: &[&str] = &[
-            "claude", "codex", "muxcode", "gemini", "qwen", "openclaw", "kimi", "copilot", "pi", "kilo", "cline", "opencode", "goose", "grok", "dsh", "aider", "crush", "muse",
+            "claude", "codex", "gemini", "copilot", "pi", "opencode", "grok", "dsh", "muse",
         ];
         for p in ALL_KNOWN_PROVIDERS {
             let is_oauth_class = matches!(provider_class(p), Some(ProviderClass::OAuth { .. }));
@@ -187,11 +180,7 @@ mod tests {
         assert_eq!(provider_class("claude-code"), provider_class("claude"));
         assert_eq!(provider_class("claude_code"), provider_class("claude"));
         assert_eq!(provider_class("codex-cli"), provider_class("codex"));
-        assert_eq!(provider_class("openclaw-cli"), provider_class("openclaw"));
-        assert_eq!(provider_class("open-claw"), provider_class("openclaw"));
-        // Api-key-class aliases must resolve identically too — this isn't
-        // gated on oauth-class providers specifically.
-        assert_eq!(provider_class("kimi-cli"), provider_class("kimi"));
+        assert_eq!(provider_class("grok-cli"), provider_class("grok"));
         // A truly unknown id must still classify as None, not panic or
         // silently match something via an empty-string fallback.
         assert_eq!(provider_class("totally-unknown-provider-xyz"), None);

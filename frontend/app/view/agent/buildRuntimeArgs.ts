@@ -127,8 +127,8 @@ export function buildRuntimeArgs(
     const controllerType = providerId ? getProvider(providerId)?.controllerType : undefined;
     if (controllerType === "acp" || controllerType === "msp" || controllerType === "terminal") {
         // No flag for any mode: ACP and MSP ask in the protocol, a terminal-tier CLI in its own UI.
-    } else if (providerId === "kimi" || providerId === "gemini" || providerId === "qwen") {
-        // Kimi, Gemini, and Qwen (a Gemini-CLI fork) only support --yolo
+    } else if (providerId === "gemini") {
+        // Gemini only supports --yolo
         // (bypass) vs no flag (default) — not --permission-mode / --dangerously-skip-permissions
         if (config.permissionMode !== "default") {
             args.push("--yolo");

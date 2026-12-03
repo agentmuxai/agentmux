@@ -1016,6 +1016,12 @@ pub fn resync_controller(
         return Err(format!("resync_controller: block {block_id} is closing"));
     }
 
+    // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
+    let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
+    if let Some(why) = super::providers::retired_reason(&provider) {
+        return Err(why.to_string());
+    }
+
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
 
     tracing::info!(

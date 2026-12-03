@@ -22,16 +22,14 @@ describe("door card captions: billing by sign-in class", () => {
     });
 
     it("the key doors say the key is the bill", () => {
-        expect(billing("kimi")).toBe("Your Moonshot key");
-        expect(billing("qwen")).toBe("Your own key");
         expect(billing("gemini")).toBe("Your Gemini key");
     });
 
     it("only the three plan doors use the word plan, and no harness without a claim has a billing line", () => {
-        const ids = ["claude", "codex", "gemini", "qwen", "kimi", "pi", "openclaw", "copilot", "kilo", "cline", "opencode", "goose", "grok", "dsh", "aider", "crush", "muse", "muxcode"];
+        const ids = ["claude", "codex", "gemini", "pi", "copilot", "opencode", "grok", "dsh", "muse"];
         expect(ids.filter((id) => billing(id)?.toLowerCase().includes("plan")).sort()).toEqual(["claude", "codex", "copilot"]);
         // The preview harnesses carry none.
-        expect(ids.filter((id) => !billing(id)).sort()).toEqual(["aider", "cline", "crush", "dsh", "goose", "kilo", "muxcode", "openclaw", "opencode", "pi"]);
+        expect(ids.filter((id) => !billing(id)).sort()).toEqual(["dsh", "opencode", "pi"]);
     });
 
     it("the caption leads with the billing words and the blurb is left as it was", () => {

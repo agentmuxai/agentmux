@@ -59,7 +59,7 @@ describe("paneIconInput", () => {
     });
 
     it("resolves a provider alias, and a quick launch agent id as the provider", () => {
-        expect(paneIconInput({ agentProvider: "kimi-cli" }, [])?.harness).toBe("kimi");
+        expect(paneIconInput({ agentProvider: "codex-cli" }, [])?.harness).toBe("codex");
         expect(paneIconInput({ agentId: "codex" }, [])?.harness).toBe("codex");
     });
 });

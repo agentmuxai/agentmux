@@ -6,7 +6,7 @@
 export type ResolvePrereqsReq = { tools: Array<string>, 
 /**
  * Tools from `tools` whose version should also be read, for prereqs with
- * a minimum version (e.g. OpenClaw needs Node 24.16+). Only these are
+ * a minimum version (e.g. a CLI that needs a recent Node). Only these are
  * executed (`<resolved path> --version`); every other tool stays a
  * path-only lookup. Names not also in `tools` are ignored.
  */

@@ -1569,12 +1569,12 @@ mod tests {
             icon: "✦".to_string(),
             // Not oauth-class — the layer-3 gate only applies to providers
             // `provider_class` classifies as OAuth-class (claude / codex /
-            // openclaw / gemini / copilot as of
+            // gemini / copilot as of
             // REPORT_AUTH_ARCHITECTURE_STATE_AND_RETHINK_2026_07_21.md
             // §2.5/§6), so a non-oauth def here keeps this test focused on
             // the api-key round trip below without a claude account fixture
             // it doesn't otherwise need.
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),
@@ -1661,7 +1661,7 @@ mod tests {
             icon: "✦".to_string(),
             // Not oauth-class (§4.3) — see the identical note in
             // inject_full_round_trip_plaintext_dev above.
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),
@@ -1730,7 +1730,7 @@ mod tests {
             // links path itself, which is a distinct concern from the
             // layer-3 oauth gate (covered separately by the spawn_blocked_*
             // tests below).
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),
@@ -1797,7 +1797,7 @@ mod tests {
             icon: "✦".to_string(),
             // Not oauth-class (§4.3) — same rationale as
             // inject_no_direct_links_injects_nothing above.
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),
@@ -1875,7 +1875,7 @@ mod tests {
             // Not oauth-class (§4.3) — this test targets partial-success
             // skip behavior across api-key bindings, unrelated to the
             // layer-3 oauth gate.
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),
@@ -1956,7 +1956,7 @@ mod tests {
             icon: "✦".to_string(),
             // Not oauth-class (§4.3) — this test targets the unknown-
             // provider skip path, unrelated to the layer-3 oauth gate.
-            provider: "kimi".to_string(),
+            provider: "openai".to_string(),
             description: String::new(),
             working_directory: String::new(),
             shell: String::new(),

@@ -190,6 +190,7 @@ pub async fn run_agent_turn_joining(
         .get(&block_id)
         .map_err(|e| format!("agentinput: load block: {e}"))?
         .ok_or_else(|| format!("block {} not found", block_id))?;
+    steps::refuse_retired_harness(deps, &block_id, &block.meta)?;
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;
