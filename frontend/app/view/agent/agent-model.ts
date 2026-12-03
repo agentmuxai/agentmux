@@ -10,9 +10,6 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { atoms, getApi, lanInstancesAtom, MOS } from "@/app/store/global";
 import { getHostName } from "@/app/store/misc-utils";
 import { computerChoices } from "./components/my-agents-move";
-import { computerChipName } from "./components/my-agents-computer";
-import { runsOnChip } from "./agent-runs-on-chip";
-import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { agentModels } from "./agent-models";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
@@ -210,7 +207,9 @@ export class AgentViewModel {
         // Removed from the pane header 2026-09-20 (user request, part of the
         // pane-color unification pass) — generation itself is untouched since
         // swarm-model.ts also reads term:ambient_summary for the Swarm view.
-        this.viewText = () => this.runsOnChip();
+        // No computer chip here: a local pane does not say which computer it is on, and a pane that shows an
+        // agent running on another computer says so with its own banner.
+        this.viewText = () => [];
         this.setViewName = async (name: string) => {
             if (!name.trim()) return;
             await this.ctx.setMeta({ agentName: name.trim() });
@@ -623,20 +622,6 @@ export class AgentViewModel {
      * replaced an earlier, wrong attempt that opened a new top-level
      * window tab instead). The items themselves are in agent-body-menu.ts.
      */
-    /** The header's "runs on <computer>" chip (agent-runs-on-chip.ts): only for a live agent pane once another computer is on the LAN. */
-    private runsOnChip(): HeaderElem[] {
-        const meta = this.blockAtom()?.meta;
-        const agentId = meta?.["agentId"] as string | undefined;
-        if (!agentId || meta?.[HISTORY_TAB_FOR_META_KEY]) return [];
-        const agentName = (meta?.["agentName"] as string | undefined) || agentId;
-        return runsOnChip({
-            computer: computerChipName(lanInstancesAtom(), getHostName()),
-            moved: sharedAgentRuntime().rowOfBlock(this.blockId)?.handover != null,
-            movable: this.agentDefinitions().some((a) => a.id === agentId),
-            openMove: () => this._openModal?.({ kind: "agent-move", agentId, agentName }),
-        });
-    }
-
     getBodyContextMenuItems(): ContextMenuItem[] {
         const meta = this.blockAtom()?.meta;
         const agentId = meta?.["agentId"] as string | undefined;
