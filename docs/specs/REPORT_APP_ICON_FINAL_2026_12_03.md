@@ -1,6 +1,8 @@
 # REPORT: the AgentMux app icon, final decisions (#49133, #49136)
 
-Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The operator's decisions, in their words where they gave them: drop the black tile and put the blocks on a transparent background stretched to the edges; "solid outline, like 14 and 54 on the first image"; macOS "14, 24, 64 on the 2nd image" (the bare mark with the outline, no template tile); "for mobile icons 8 is nice" and later "mobile phone screens look good".
+**Status:** implemented (the icon build in #8975)
+
+Date: 2026-12-03. Author: Loap@narko. Built on origin/main `0b41a45061`. The requirements, as decided: drop the black tile and put the blocks on a transparent background stretched to the edges; give them a thin solid outline (the plain solid-outline variants of the preview sheet); use the same bare outlined mark for macOS (no template tile); use the pale-lavender style (style 8) for the phone icons, which was checked on phone-screen mock-ups.
 
 ## 1. Every surface, in its final form
 
