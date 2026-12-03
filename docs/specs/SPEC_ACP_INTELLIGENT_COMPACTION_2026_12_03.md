@@ -1,0 +1,100 @@
+# Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent
+
+**Status:** active — approved with the recommendations of section 5; built in three PRs (P1 the reading, the hint and the listings; P2 `Agents compact`; P3 the `Agents fresh` check), the first being #8943; the harness table of section 3 was filled by the probe of 2026-12-03. **Author:** Mirin@narko, 2026-12-03. **Read at:** `origin/main` `c0c8eeb2e2`, and the pinned npm packages of dsh (0.2.2-rc.5) and pi-acp (0.0.35), read as text only (nothing was run).
+**Builds on:** `SPEC_AGENT_SELF_COMPACTION_2026_10_23.md` (the reading, the hint, `Agents compact` and `Agents fresh` for Claude and Codex), `SPEC_ACP_CONTROLLER_2026_04_16.md`, `SPEC_BYO_HARNESS_CUSTOM_ACP_MANIFEST_2026_11_12.md`.
+
+Marks: **[code]** read in the repository, **[read]** stated by a harness's own package or docs, **[to test]** not checked; the first real session of the build settles it.
+
+## 1. What is asked (requirements)
+
+1. An agent on an ACP harness is told when its context is large and what it can do, as a Claude agent is: one `[AgentMux]` note at the end of a turn, with the same re-arm rules.
+2. `Agents compact` works for an ACP agent through the harness's own compaction, at the end of a turn, and reports the size before and after.
+3. `Agents fresh` works for an ACP agent: a new session that starts on the handoff.
+4. The size AgentMux reads shows in `Agents context` and `Agents list` for ACP agents, and the note to the agent's leader keeps working.
+5. Nothing changes for Claude, Codex or container agents.
+
+## 2. What exists today [code]
+
+| Piece | Claude and Codex | ACP harness |
+|---|---|---|
+| The reading (`context_reading.rs`) | fed from the stream (`observe_claude_frame`) or the session file (`observe_codex`) | **not fed**: `Agents context` says "no reading yet" |
+| Turn-end hint (`take_turn_end_hint_for`, held under `compact-hint`) | held at a clean turn end (`persistent/stdout_reader.rs`, `container_spawn_steps.rs`) | **never given** |
+| `Agents compact` (`agent_context.rs::compact_request`) | sends `/compact [focus]` (Claude) or `/compact` (Codex) as the next turn | refused: "this harness has no compaction AgentMux can start" |
+| `Agents fresh` | ends the session, sends the handoff as the new session's first message | **already allowed** (`fresh_supported`, `AcpController::start_fresh_session` ends the process and forgets the saved session id) |
+| Leader's note (`acp_spawn.rs::watch_context`) | not used | told at 300K and 600K from `usage_update`, held, never waking the agent; says AgentMux has no context budget |
+
+A requester's brief said `Agents fresh` is refused for ACP; on current main it is not, so the work for it is a check, not a build. `compact_when_turn_ends` already waits for the turn's end and sends the message as AgentMux's own turn; the turn-end wait matters for ACP because a harness that takes one prompt at a time refuses a second (fixed separately, a message that arrives mid-turn now queues, PR #8933).
+
+## 3. What each harness offers
+
+The harnesses left after the beta harness removal are Copilot, dsh, Grok, OpenCode and Pi, plus any harness a person adds with a custom ACP manifest. A table that AgentMux keeps by hand goes stale with each pin, so the spec's rule is that **the harness says it**: ACP agents announce their slash commands in an `available_commands_update` notification after `session/new` (`acp-translator.ts` already reads it for the pane). Compaction is offered when that list names a command `compact` (an `/compact` the harness runs when it arrives as a prompt's text).
+
+| Harness (pin) | Announces `compact` | `Agents fresh` | Facts |
+|---|---|---|---|
+| Pi via pi-acp (0.0.35) | **yes** [read] | yes [code] | `/compact [instructions]` runs pi's compaction with optional instructions; pi-acp builds its command list with `compact` in it. `session/new` needs an API key or sign-in, so the list could not be observed signed out. Automatic compaction is announced in the stream. Right after a compaction pi may not have a trustworthy token count, so the client keeps the previous value until the next response |
+| dsh (0.2.2-rc.5) | **no** [probed] | **yes** [live: a dsh agent's context went from 607K to 79K tokens through it] | `session/new` works signed out and announces no commands. `/compact` sent as prompt text goes to the model (the answer was an error about the missing API key), so it is not a command over ACP; its compaction command package works in its own terminal and automatically under pressure. It offers `session/resume`, no `session/load` |
+| OpenCode (1.19.6) | **no** [probed] | yes [code] | `session/new` works signed out; the list is `customize-opencode`, `init`, `review` |
+| Copilot (1.0.115) | unknown [probed to sign-in] | yes [code] | `initialize` works; `session/new` answers "Authentication required" signed out. Offers `loadSession` |
+| Grok (1.0.92) | unknown [probed to sign-in] | yes [code] | the same: `initialize` works, `session/new` needs a Grok sign-in. Offers `loadSession` and `session/resume` |
+| Claude Code | yes (`/compact [focus]`) [code] | yes [code] | outside ACP; unchanged |
+| Codex | yes (`/compact`, no focus) [code] | yes [code] | outside ACP; unchanged |
+| Gemini (one process per turn) | no [code] | no [code] | refused with the reason: neither a persistent session nor ACP |
+| Muse (MSP) | no [code] | no [code] | refused with the reason |
+| custom manifest | by what it announces | yes [code] | no hand table |
+
+[probed] means observed by the read-only probe of `initialize` and `session/new` with a scrubbed environment, no prompt (dsh was also given one `/compact` prompt, answered by an API-key error before any model call); recorded as fixtures. [live] was seen on a running agent. A signed-in session of Copilot, Grok and Pi settles their [unknown] and [read] cells; because the decision is made from what the harness announces at run time, none of the design waits on it, and until a harness has announced, the agent gets the fresh-only wording.
+
+## 4. Design
+
+### 4.1 The reading
+
+`usage_update` carries `used` (tokens in the conversation) and `size` (the window). `watch_context` already reads both. It also calls a new `context_reading::observe_acp(block_id, used, size)`, which sets `tokens` and `window` and counts the call (as `observe_codex` does). `auto_compact_at` stays empty: a harness's own automatic compaction point is not known. A reading is not trusted for a hint right after a compaction until a `usage_update` arrives after the compaction's turn (Pi's note above).
+
+### 4.2 The hint
+
+At a clean turn end (`on_prompt_resolved`, the turn over and not by an error) the controller calls `hold_turn_end_hint(block_id, true)`. The note rides the agent's next message on the held-notes path, exactly as Claude's does.
+
+- **Thresholds are relative to the window for ACP.** The Claude defaults (hint 400K, fresh 150K, re-arm 250K) assume a 1M window; a 256K harness would never reach them. For an ACP agent the hint comes at the smaller of the setting and 40% of the window, the fresh hint at the smaller of the setting and 15%, the re-arm point at the smaller of 250K and 25%. Claude's thresholds stay as they are.
+- **The wording names what works.** When the harness offers compaction: the existing sentence (compact, with a focus; or fresh after a finished task). When it does not: only `Agents fresh` with a handoff, and the sentence says compaction is not available for this harness, so the agent is never told to run a refused command.
+- The settings `agent:compacthints`, `agent:compacthintat`, `agent:freshhintat` apply as for Claude; the rate limits (50 calls, 10 minutes) apply.
+
+### 4.3 `Agents compact`
+
+`compact_request` for an ACP provider returns `/compact` plus the focus when the harness's own command list has `compact` and the harness takes arguments (Pi); `/compact` alone for one that takes none (the focus is dropped and the answer says so, as it does for Codex); a refusal naming the reason when the harness did not announce compaction ("this harness announced no compaction command; use Agents fresh"). It is sent by `compact_when_turn_ends`, never mid-turn, and the reading's `compacting` flag is set until that turn ends.
+
+**Before and after.** The tokens at the request are kept; the first `usage_update` after the compaction's turn is the "after". srv logs both and holds one note for the agent's next turn: "[AgentMux] Compacted: 512K to 61K tokens." If the after is not smaller, the note says the compaction did not shrink the context and the agent should start fresh.
+
+### 4.4 `Agents fresh`
+
+Works today. The build checks, per harness, that after `start_fresh_session` the next message opens a new session (`session/new`, not `session/resume` of the old id) and that the old session id is logged and named in the first note, so a person can take the old session back. A harness that cannot is refused with the reason.
+
+### 4.5 The leader's note and the listings
+
+The leader's held note keeps its two levels, but its sentence no longer says AgentMux has no budget for the harness; it says whether the agent was told to compact or start fresh. `Agents context` and the live facts behind `Agents list` read `context_reading`, so they show an ACP agent's size as soon as it is fed; `Agents context` stops saying "no reading yet" once one has arrived.
+
+### 4.6 Not in the first build: the backstop
+
+`agent:compactbackstopat` (srv compacts a container agent over 600K without being asked) is not extended to ACP agents: harnesses compact on their own under pressure (dsh, Pi), and a forced `/compact` the harness refuses mid-task is worse than the hint. Decision 4 below.
+
+## 5. Decisions (recommended answer first)
+
+1. **Offer compaction by what the harness announces, not by a table.** Recommended. The alternative, a table per provider, goes stale at each pin and cannot cover custom manifests.
+2. **Thresholds relative to the window for ACP only.** Recommended; Claude's behavior is unchanged (back-compat during the beta).
+3. **No change to `Agents fresh` beyond the per-harness check.**
+4. **No backstop for ACP in the first build.**
+5. **Three PRs:** (P1) the reading, the hint and the listings; (P2) `Agents compact` with before and after; (P3) the `Agents fresh` check across the harnesses and the wording. Each ships on its own and none changes Claude, Codex or containers.
+
+## 6. Files touched
+
+`crates/srv-core/src/backend/context_reading.rs` (`observe_acp`, the window-relative thresholds, the wording by capability); `blockcontroller/acp_spawn.rs` (`watch_context` feeds the reading; the clean turn end holds the hint; the announced commands are kept); `blockcontroller/acp.rs` (the commands state); `crates/srv/src/server/app_api/agent_context.rs` (`compact_request`, the refusal text, before and after); the tool text for `Agents compact` in `crates/mcp/src/tool_schemas.rs`; tests next to each.
+
+## 7. Testing
+
+- Unit: `observe_acp`; the thresholds for a 128K, 256K and 1M window; the wording with and without a compaction command; the hint not given within the re-arm rules.
+- A fake ACP agent driven by recorded transcripts (one per harness, from the probe in section 3): `usage_update` feeds the reading; a clean turn end holds the note; `Agents compact` sends `/compact` after the turn ends and not during it (with the queue of #8933); the after size reaches the note; a harness without the command is refused with the reason.
+- One real check on a dsh agent, a feature test and not a lab: it needs a running dsh agent past the hint size and the operator's yes, and settles whether `/compact` sent as prompt text compacts over ACP.
+
+## 8. Open questions
+
+- dsh does not take `/compact` as prompt text over ACP. Its compaction runs under token pressure on its own (the point it triggers at is not in its docs); a 600K context of 1M was reached without it. Asking its maintainers for an ACP command is outside this build.
+- Copilot, Grok and Pi: confirm the announced list on a signed-in session at the build's first real run.

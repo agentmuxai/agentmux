@@ -62,7 +62,7 @@ pub(crate) async fn handle_context_self(
     let provider = provider_of(&state, &block_id).map(|(p, _)| p);
     let reading = context_reading::get(&block_id).unwrap_or_default();
     let why_none = reading.tokens.is_none().then_some(
-        "no reading yet: srv reads it from the agent's calls (Claude) or after each turn (Codex)",
+        "no reading yet: srv reads it from the agent's calls (Claude), after each turn (Codex) or from its usage updates (an ACP harness)",
     );
     Json(json!({
         "provider": provider,

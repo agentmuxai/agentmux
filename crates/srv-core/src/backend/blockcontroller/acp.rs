@@ -218,6 +218,9 @@ struct AcpInner {
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
     pending_prompt: Option<String>,
+    /// The commands the agent announced after `session/new` (`available_commands_update`), by name; `None` until it has.
+    /// An agent offers compaction when `compact` is among them.
+    announced_commands: Option<Vec<String>>,
     /// ACP v1 handshake: the `initialize` request, whose result decides
     /// between `session/new` and `session/load`.
     init_request_id: Option<u64>,
@@ -323,6 +326,7 @@ impl AcpController {
                 stdin_tx: None,
                 kill_tx: None,
                 pending_prompt: None,
+                announced_commands: None,
                 init_request_id: None,
                 session_request_id: None,
                 loading_session: None,
@@ -728,6 +732,7 @@ impl Controller for AcpController {
             inner.session_request_id = None;
             inner.loading_session = None;
             inner.session_failed = false;
+            inner.announced_commands = None;
         }
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680).
