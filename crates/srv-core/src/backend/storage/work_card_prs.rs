@@ -26,36 +26,8 @@ use super::work_board::BoardTask;
 use super::work_queue::work_state;
 use super::StoreError;
 
-/// The table, created with the board's (`work_board::SCHEMA`).
-pub(crate) const SCHEMA: &str = "
-    CREATE TABLE IF NOT EXISTS db_work_card_prs (
-        work_id    TEXT NOT NULL,
-        repo       TEXT NOT NULL,
-        number     INTEGER NOT NULL,
-        state      TEXT NOT NULL DEFAULT 'open',
-        head       TEXT NOT NULL DEFAULT '',
-        reviews    TEXT NOT NULL DEFAULT '{}',
-        checks     TEXT NOT NULL DEFAULT 'none',
-        opened_at  INTEGER,
-        merged_at  INTEGER,
-        updated_at INTEGER NOT NULL DEFAULT 0,
-        source     TEXT NOT NULL DEFAULT 'holder',
-        unlinked   INTEGER NOT NULL DEFAULT 0,
-        linked_at  INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (work_id, repo, number)
-    );
-    CREATE INDEX IF NOT EXISTS idx_work_card_prs_pr ON db_work_card_prs (repo, number);";
-
-/// What the review, checks and merge notices add to a row (SPEC_FOLD_REVIEWS_INTO_THE_KANBAN_2026_11_22.md §3): the
-/// repository's numeric id once learned, the commit the checks were for and when, and the merge-queue state and when.
-/// Added to a table an earlier build created, so a default needs no schema version bump.
-pub(crate) const COLUMNS: [&str; 5] = [
-    "ALTER TABLE db_work_card_prs ADD COLUMN repo_id INTEGER",
-    "ALTER TABLE db_work_card_prs ADD COLUMN checks_head TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE db_work_card_prs ADD COLUMN checks_at INTEGER NOT NULL DEFAULT 0",
-    "ALTER TABLE db_work_card_prs ADD COLUMN flow_merge TEXT NOT NULL DEFAULT ''",
-    "ALTER TABLE db_work_card_prs ADD COLUMN flow_at INTEGER NOT NULL DEFAULT 0",
-];
+/// The table is created and migrated by [`super::work_schema`] (versioned, ordered steps), which
+/// also adds the columns a later release wrote.
 
 /// The columns a row is read with.
 const PR_COLS: &str =

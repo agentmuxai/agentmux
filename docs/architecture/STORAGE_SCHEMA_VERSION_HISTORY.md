@@ -2,7 +2,7 @@
 
 **Status:** living: one entry per schema version, added in the change that bumps the constant.
 
-What each `user_version` of the three SQLite stores added, moved here from the doc comments on the version constants in [`crates/srv-core/src/backend/storage/migrations.rs`](../../crates/srv-core/src/backend/storage/migrations.rs). The constants (`SHARED_STORE_SCHEMA_VERSION`, `OBJECT_SCHEMA_VERSION`, `IDENTITY_STORE_SCHEMA_VERSION`) stay in the code, with what a reader needs to change them safely; this file is the log of why each number exists. Add the entry for a new version here, in the same change that bumps the constant.
+What each `user_version` of the three SQLite stores added, moved here from the doc comments on the version constants in [`crates/srv-core/src/backend/storage/migrations.rs`](../../crates/srv-core/src/backend/storage/migrations.rs), and the Kanban's own counter below, which is not a store `user_version`. The constants (`SHARED_STORE_SCHEMA_VERSION`, `OBJECT_SCHEMA_VERSION`, `IDENTITY_STORE_SCHEMA_VERSION`) stay in that file, with what a reader needs to change them safely; this file is the log of why each number exists. Add the entry for a new version here, in the same change that bumps the constant.
 
 ## Shared store (`~/.agentmux/shared/store.db`)
 
@@ -86,3 +86,23 @@ A different file from `store.db`, stamped after `run_identity_store_schema`, wit
 - **v9** — db_bundle_versions, for parity with OBJECT_SCHEMA_VERSION v35 / SHARED_STORE_SCHEMA_VERSION v10 (same reasoning as v3; docs/specs/SPEC_AGENT_FACING_GLOBAL_MEMORY_API_2026_09_15.md)
 - **v10** — db_work_queue.target_agent_uid / claimed_by_uid and db_cron_jobs.target_uid (parity with SHARED_STORE_SCHEMA_VERSION v11): the UID (`db_agents.id`) beside each slug column, dual-written, not yet read (identity M1b, SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §9.1). `target_agent_uid` is resolved ONCE at enqueue (§5.4); `claimed_by_uid` is CARRIED from the claimer's own `AGENTMUX_AGENT_UID` (M1a, #3548), else resolved from its `agent_id` with the fallback counted (§9.2). Empty when unknown, never guessed
 - **v11** — db_work_queue.created_by_uid, and db_cron_jobs.created_by_uid / db_bundle_versions.written_by_uid (parity with SHARED_STORE_SCHEMA_VERSION v12): the actor's UID beside each actor-name column, from the request's `Caller` (its `X-Agent-Token`), never a body field. Empty for an Unattributed request, never guessed. Dual-written, not yet read (identity M4c-1, SPEC_AGENT_IDENTITY_CARRIED_NOT_DERIVED_2026_09_23.md §6.5.9)
+
+## Kanban schema (in `identity-store.db`, `db_kanban_schema.version`)
+
+The Kanban's tables — cards, their history, boards and stages, pull-request links, media, the token ledger — live in `identity-store.db` but are not part of its `user_version`: they were created by direct `CREATE TABLE IF NOT EXISTS` and scattered `ALTER`s on every open, and a new table or column was invisible to an upgrade that could not say which shape a file held. `storage/work_schema.rs` owns them now, with ordered, frozen steps and a counter of their own; `check_before_open` refuses (before any write) a file stamped newer than the build speaks, the rule the stores' `user_version` uses.
+
+The counter is separate on purpose: a bump of `IDENTITY_STORE_SCHEMA_VERSION` makes every older AgentMux on the computer refuse the shared identity store (that constant's rule), and these tables are additive — an older build ignores them and its own `CREATE`/`ALTER` pass is harmless — so an older build must keep opening identity and accounts. The upgrade floor is 0.55.0 (no Kanban tables at all); 0.59.36 is the first release that wrote any.
+
+- **v1** — db_work_cards, db_work_events (release 0.59.36): the task board and its history
+- **v2** — db_work_deps (0.59.37): tasks that start after others
+- **v3** — db_work_prs (0.59.41): the merge and release state of a task's pull request
+- **v4** — db_work_docs (0.60.0): the spec or report a task wrote
+- **v5** — db_work_media, db_work_ui (0.60.3): screenshots and recordings, and a UI task's OK media
+- **v6** — db_boards, db_board_events, and db_work_cards.board_id / board_num (0.60.22): several boards, each with its own numbers
+- **v7** — db_boards.stages (0.60.35): a board's own stage set
+- **v8** — index additions on db_work_events (0.60.36): actor and kind, for the Audit's task links
+- **v9** — db_boards.stages_rev (0.60.37): the counter that refuses a stale stage change
+- **v10** — db_work_card_prs, db_work_pr_unmatched (0.60.38): a card's pull requests, and orphans awaiting a match
+- **v11** — db_work_card_prs.repo_id / checks_head / checks_at / flow_merge / flow_at (0.60.39): review, check and merge-queue state
+- **v12** — db_work_spend, db_work_spend_calls (+ key / counted), db_work_rounds, db_work_weight, db_work_waste (0.60.49): the token ledger and the waste counts
+- **v13** — db_work_closed (0.60.50): when and how a finished task closed, for the ledger's range roll-up
