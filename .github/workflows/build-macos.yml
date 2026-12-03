@@ -362,6 +362,9 @@ jobs:
       OUT: ${{ github.workspace }}/artifacts
 
     steps:
+      # The gate's commit: proven to be on main (compare main...sha is identical or behind) or, for a tag, the gated release
+      # commit, and the run is a schedule or dispatch on main. Code from any other ref never reaches this checkout, so no
+      # step after it can write a cache entry from a ref main did not take. This job also writes no cache of its own.
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
         with:
@@ -443,6 +446,9 @@ jobs:
       OUT: ${{ github.workspace }}/artifacts
 
     steps:
+      # The gate's commit: proven to be on main (compare main...sha is identical or behind) or, for a tag, the gated release
+      # commit, and the run is a schedule or dispatch on main. Code from any other ref never reaches this checkout, so no
+      # step after it can write a cache entry from a ref main did not take. This job also writes no cache of its own.
       - name: Checkout agentmux source (the commit the gate checked)
         uses: actions/checkout@v4
         with:
