@@ -571,7 +571,7 @@ impl AcpController {
                         // What waited for a turn that has since ended goes ahead of this message, in the one prompt:
                         // sent apart, the queued text would be a second prompt while this one is in flight.
                         // `/compact` goes alone, as a command: what waited goes after it, at the turn's end.
-                        let message = if is_compact_command(&message) { message } else { inner.joined_with_queue(message) };
+                        let message = if is_compact_command(&message) { self.carries_compaction(prompt_id); message } else { inner.joined_with_queue(message) };
                         (sid, prompt_id, message)
                     }
                     None if inner.session_failed => {
@@ -621,6 +621,11 @@ impl AcpController {
         }
 
         Ok(SendOutcome::Sent)
+    }
+
+    /// The `/compact` written as prompt `prompt_id` is the one a compaction in progress waits for.
+    fn carries_compaction(&self, prompt_id: u64) {
+        crate::backend::context_reading::acp_compaction_carried_by(&self.block_id, prompt_id);
     }
 
     /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
@@ -679,6 +684,11 @@ impl AcpController {
         let inner = self.inner.lock().unwrap();
         let found = inner.announced_commands.as_ref().and_then(|cmds| cmds.iter().find(|c| c.name == "compact"));
         found.map(|c| c.takes_input).ok_or("unsupported: this harness announced no compaction command; call Agents fresh with a handoff to start a new session instead")
+    }
+
+    /// Whether this agent offers compaction: it announced a `compact` command.
+    pub fn offers_compaction(&self) -> bool {
+        self.compaction_request().is_ok()
     }
 
     /// A running agent with an open session, for tests of the paths above it.

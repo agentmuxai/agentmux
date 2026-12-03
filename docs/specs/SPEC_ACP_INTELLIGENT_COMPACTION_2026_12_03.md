@@ -1,6 +1,6 @@
 # Spec: Intelligent compaction for ACP harnesses: the agent is told when and what to do, and `Agents compact` / `Agents fresh` work for every ACP agent
 
-**Status:** active — approved with the recommendations of section 5; built in two PRs: the first, #8943, is P1 (the reading, the hint and the listings) and P2 (`Agents compact`) together, because the note names `Agents compact` and must not point an agent at a refused command; the second is P3 (the `Agents fresh` check); the harness table of section 3 was filled by the probe of 2026-12-03. **Author:** Mirin@narko, 2026-12-03. **Read at:** `origin/main` `c0c8eeb2e2`, and the pinned npm packages of dsh (0.2.2-rc.5) and pi-acp (0.0.35), read as text only (nothing was run).
+**Status:** active — approved with the recommendations of section 5; built in two PRs: the first, #8943 (merged), is P1 (the reading, the hint and the listings) and P2 (`Agents compact`) together, because the note names `Agents compact` and must not point an agent at a refused command; the second is P3 (the `Agents fresh` check) with four follow-ups of the first review; the harness table of section 3 was filled by the probe of 2026-12-03. **Author:** Mirin@narko, 2026-12-03. **Read at:** `origin/main` `c0c8eeb2e2`, and the pinned npm packages of dsh (0.2.2-rc.5) and pi-acp (0.0.35), read as text only (nothing was run).
 **Builds on:** `SPEC_AGENT_SELF_COMPACTION_2026_10_23.md` (the reading, the hint, `Agents compact` and `Agents fresh` for Claude and Codex), `SPEC_ACP_CONTROLLER_2026_04_16.md`, `SPEC_BYO_HARNESS_CUSTOM_ACP_MANIFEST_2026_11_12.md`.
 
 Marks: **[code]** read in the repository, **[read]** stated by a harness's own package or docs, **[to test]** not checked; the first real session of the build settles it.
@@ -66,7 +66,13 @@ At a clean turn end (`on_prompt_resolved`, the turn over and not by an error) th
 
 ### 4.4 `Agents fresh`
 
-Works today. The build checks, per harness, that after `start_fresh_session` the next message opens a new session (`session/new`, not `session/resume` of the old id) and that the old session id is logged and named in the first note, so a person can take the old session back. A harness that cannot is refused with the reason.
+Works for every ACP harness, and the build checks it per harness. After `start_fresh_session` the saved session id is forgotten, so the launch that follows asks for `session/new`: a test feeds each recorded `initialize` answer (dsh, Pi, Grok, Copilot, OpenCode) to the handshake and checks that without a saved session the request is `session/new`, while the same answer with one takes the old session back (`session/load` or `session/resume`). The old session's id is logged when it ends and named in the new session's first message, so a person can take the old session back from the harness. dsh was also checked live. A harness that cannot is refused with the reason; none of the recorded ones is.
+
+### 4.4a Follow-ups of the first review
+
+- `Agents context` works its hint out with the same rules as the turn-end note (the window's sizes, compaction offered only when announced) for an ACP agent, so the two agree.
+- A harness's command announcement counts while it replays a session it loads, so a restored agent keeps `Agents compact`.
+- A compaction is tied to the id of the `/compact` prompt: the end of any earlier prompt neither finishes it nor drops it.
 
 ### 4.5 The leader's note and the listings
 
