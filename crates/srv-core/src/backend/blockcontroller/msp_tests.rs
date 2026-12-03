@@ -363,3 +363,57 @@ async fn a_real_muse_serve_runs_a_turn_on_its_echo_provider() {
     assert_eq!(c.inner.lock().unwrap().session.session_id().map(str::to_string), sid, "same session");
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
+
+/// `Agents fresh` against a real `muse serve` on its `echo` provider (`MUSE_BIN` set, as above): after the fresh start the
+/// next message opens a new session, not the old one.
+#[tokio::test]
+async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
+    let Ok(bin) = std::env::var("MUSE_BIN") else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let home = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("cmd".into(), json!(bin));
+    meta.insert("cmd:args".into(), json!(["serve", "--provider", "echo", "--no-session-log"]));
+    meta.insert("cmd:cwd".into(), json!(dir.path().to_string_lossy()));
+    meta.insert(
+        "cmd:env".into(),
+        json!({"XDG_CONFIG_HOME": home("cfg"), "XDG_DATA_HOME": home("data"), "MUSE_NO_AUTO_UPDATE": "1", "TBH_DISABLE_TELEMETRY": "1"}),
+    );
+    let c = controller();
+    Controller::start(&c, meta.clone(), None, false).unwrap();
+    c.send_message("hello".into(), None).unwrap();
+    assert!(idle_after(&c).await, "the turn ended");
+    let old = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a session");
+    assert_eq!(c.start_fresh_session(), Ok(Some(old.clone())));
+    assert!(c.send_message("again".into(), None).is_err(), "the process is closed: the caller starts it");
+    Controller::start(&c, meta, None, false).unwrap();
+    c.send_message("again".into(), None).unwrap();
+    assert!(idle_after(&c).await, "the turn in the new session ended");
+    let new = c.inner.lock().unwrap().session.session_id().map(str::to_string).expect("a new session");
+    assert_ne!(new, old, "a fresh start opened a new session");
+    Controller::stop(&c, true, STATUS_DONE).unwrap();
+}
+
+/// `Agents fresh` on a Muse pane: between turns the session id is forgotten and the process closed, so the launch that
+/// follows opens a new session; it is refused while a turn runs.
+#[test]
+fn a_fresh_start_forgets_the_session_and_closes_the_process_between_turns() {
+    let c = controller();
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+        inner.stdin_tx = Some(tx.clone());
+        send(&mut inner.session, "work");
+    }
+    assert_eq!(c.start_fresh_session(), Err("a turn is running"));
+    assert!(c.is_running(), "a refused start stops nothing");
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.session = opened(None);
+    }
+    assert_eq!(c.start_fresh_session(), Ok(Some("s1".to_string())));
+    let inner = c.inner.lock().unwrap();
+    assert_eq!(inner.session.session_id(), None, "the old session is forgotten");
+    assert!(inner.stdin_tx.is_none(), "a message now finds the agent not running and starts it");
+}

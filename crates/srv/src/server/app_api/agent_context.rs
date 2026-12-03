@@ -101,6 +101,8 @@ fn compact_request(provider: &str, container: bool, focus: Option<&str>) -> Resu
         ("codex", true) => Err("unsupported: a Codex agent in a container can't compact yet"),
         ("codex", false) => Ok("/compact".to_string()),
         _ if speaks_acp(provider) => Err("unsupported: this harness has no compaction AgentMux can start; call Agents fresh with a handoff to start a new session instead"),
+        ("gemini", _) => Err("unsupported: Gemini's /compress does not run in the headless mode AgentMux drives it in (it starts the compression without waiting for it and sends the text to the model); call Agents fresh with a handoff to start a new session instead"),
+        ("muse", _) => Err("unsupported: this harness has no compaction AgentMux can start; call Agents fresh with a handoff to start a new session instead"),
         _ => Err("unsupported: only Claude and Codex agents can compact"),
     }
 }
@@ -127,8 +129,9 @@ fn fresh_supported(provider: &str, container: bool) -> Result<(), &'static str> 
     match (provider, container) {
         ("claude" | "codex", _) => Ok(()),
         (_, true) => Err("unsupported in containers: only Claude and Codex agents can start fresh there"),
+        ("gemini" | "muse", false) => Ok(()),
         _ if speaks_acp(provider) => Ok(()),
-        _ => Err("unsupported: only Claude, Codex and ACP agents can start fresh"),
+        _ => Err("unsupported: only Claude, Codex, Gemini, Muse and ACP agents can start fresh"),
     }
 }
 
@@ -260,6 +263,7 @@ const STOP_PENDING: &str = "the agent's process is already stopping or restartin
 /// the new session's first message can name it.
 fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
     use crate::backend::blockcontroller::acp::AcpController;
+    use crate::backend::blockcontroller::msp::MspController;
     use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
     use crate::backend::blockcontroller::subprocess::SubprocessController;
     let ctrl = crate::backend::blockcontroller::get_controller(block_id).ok_or("no controller for the pane")?;
@@ -267,7 +271,11 @@ fn end_session(block_id: &str) -> Result<Option<String>, &'static str> {
     if let Some(acp) = ctrl.as_any().downcast_ref::<AcpController>() {
         return acp.start_fresh_session();
     }
-    // A Codex pane: one `exec` per turn, so ending the thread is forgetting its id.
+    // A Muse pane: the process ends and its saved session id is forgotten, as for an ACP one.
+    if let Some(muse) = ctrl.as_any().downcast_ref::<MspController>() {
+        return muse.start_fresh_session();
+    }
+    // A Codex or Gemini pane: one process per turn, so ending the thread is forgetting its id.
     if let Some(codex) = ctrl.as_any().downcast_ref::<SubprocessController>() {
         return codex.start_fresh_session().map(|_| None);
     }
@@ -441,6 +449,16 @@ mod tests {
         assert!(compact_request("copilot", false, None).is_err_and(|why| why.contains("Agents fresh")), "an ACP harness is told what to do instead");
         assert!(compact_request("dsh", false, None).is_err_and(|why| why.contains("no compaction AgentMux can start")));
         assert!(compact_request("nonesuch", false, None).is_err_and(|why| why.contains("only Claude and Codex")));
+        assert!(compact_request("gemini", false, None).is_err_and(|why| why.contains("/compress") && why.contains("Agents fresh")), "Gemini is told why and what to do instead");
+        assert!(compact_request("muse", false, None).is_err_and(|why| why.contains("Agents fresh")));
+    }
+
+    #[test]
+    fn gemini_and_muse_start_fresh_on_the_host_and_not_in_a_container() {
+        for provider in ["gemini", "muse"] {
+            assert_eq!(fresh_supported(provider, false), Ok(()), "{provider}");
+            assert!(fresh_supported(provider, true).is_err_and(|why| why.contains("containers")), "{provider}");
+        }
     }
 
     #[test]

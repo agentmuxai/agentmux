@@ -193,6 +193,31 @@ impl MspController {
         Controller::start(self, block_meta, None, false)
     }
 
+    /// Ends the agent's session so the next message opens a new one (`Agents fresh`): the process is stopped and the pane's
+    /// saved session id forgotten, so the launch that follows sends `session/start` and not `session/resume`. Only between
+    /// turns; the check, the end of the session and the closing of stdin are one lock hold, so a message either started its
+    /// turn first (refused; the caller waits and tries again) or finds the agent not running and starts it. Returns the old
+    /// session id.
+    pub fn start_fresh_session(&self) -> Result<Option<String>, &'static str> {
+        let (old, kill_tx) = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.session.turn_active() || self.health_monitor.is_active_turn() {
+                return Err("a turn is running");
+            }
+            let old = inner.session.forget_session();
+            inner.stdin_tx = None;
+            Self::set_status(&mut inner, STATUS_DONE);
+            (old, inner.kill_tx.take())
+        };
+        core::persist_session_id(&self.block_id, "", &self.mstore, &self.event_bus);
+        if let Some(tx) = kill_tx {
+            let _ = tx.send(true);
+        }
+        self.health_monitor.set_active_turn(false);
+        self.publish_status();
+        Ok(old)
+    }
+
     /// A user message from `agentinput` / `agent.send`, acknowledged as the
     /// other controllers acknowledge theirs.
     pub fn send_message(&self, message: String, message_id: Option<&str>) -> Result<(), String> {

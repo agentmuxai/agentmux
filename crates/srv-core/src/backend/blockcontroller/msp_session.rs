@@ -104,9 +104,14 @@ impl MspSession {
         proto::request(id, "initialize", proto::initialize_params())
     }
 
-    #[cfg(test)]
     pub(super) fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
+    }
+
+    /// The session is over for good (`Agents fresh`): the id that was open comes back, and nothing is left to resume.
+    pub(super) fn forget_session(&mut self) -> Option<String> {
+        self.resume = None;
+        self.session_id.take()
     }
 
     /// A turn is running, or a message waits to start one.

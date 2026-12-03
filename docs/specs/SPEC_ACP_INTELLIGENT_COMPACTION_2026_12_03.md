@@ -38,8 +38,8 @@ The harnesses left after the beta harness removal are Copilot, dsh, Grok, OpenCo
 | Grok (1.0.92) | unknown [probed to sign-in] | yes [code] | the same: `initialize` works, `session/new` needs a Grok sign-in. Offers `loadSession` and `session/resume` |
 | Claude Code | yes (`/compact [focus]`) [code] | yes [code] | outside ACP; unchanged |
 | Codex | yes (`/compact`, no focus) [code] | yes [code] | outside ACP; unchanged |
-| Gemini (one process per turn) | no [code] | no [code] | refused with the reason: neither a persistent session nor ACP |
-| Muse (MSP) | no [code] | no [code] | refused with the reason |
+| Gemini (`gemini -p` per turn, 0.71.1) | no [read] | yes [code, live pending] | its `/compress` runs in headless mode but starts the compression without waiting for it and then sends the text to the model, and the process exits when the turn does; so it is not offered. A pane resumes with `-r <id>` only when it has an id, so a fresh start is forgetting the id. Its stream reports tokens summed over a turn's calls, not the size of the context, so there is no reading yet |
+| Muse (MSP, 1.4.14-R7309.1) | `session/compact` exists [read: the binary's own schema export]; not wired yet | yes [live: a real `muse serve` on its echo provider opened a new session after the fresh start] | MSP also sends `session/contextUsage` (used tokens, window, pressure), so a reading and the hint can follow |
 | custom manifest | by what it announces | yes [code] | no hand table |
 
 [probed] means observed by the read-only probe of `initialize` and `session/new` with a scrubbed environment, no prompt (dsh was also given one `/compact` prompt, answered by an API-key error before any model call); recorded as fixtures. [live] was seen on a running agent. A signed-in session of Copilot, Grok and Pi settles their [unknown] and [read] cells; because the decision is made from what the harness announces at run time, none of the design waits on it, and until a harness has announced, the agent gets the fresh-only wording.
