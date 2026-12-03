@@ -47,6 +47,8 @@ struct MspInner {
     generation: u64,
     session: MspSession,
     stderr_tail: VecDeque<String>,
+    /// Sessions `Agents fresh` ended: a launch built from a pane meta read before the id was cleared must not resume one.
+    retired_sessions: Vec<String>,
 }
 
 /// Drives one `muse serve` process for an agent pane.
@@ -62,6 +64,13 @@ pub struct MspController {
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (see the ACP controller).
     auth_key: String,
+}
+
+/// The session a launch resumes: the pane's saved one, unless `Agents fresh` ended it (a message that raced the fresh start
+/// can launch from a pane meta read before the id was cleared).
+fn resume_id(block_meta: &super::super::obj::MetaMapType, retired: &[String]) -> Option<String> {
+    let saved = super::super::obj::meta_get_string(block_meta, core::META_SESSION_ID, "");
+    Some(saved).filter(|s| !s.is_empty() && !retired.contains(s))
 }
 
 /// What the reader, waiter and senders share: enough to publish the turn's
@@ -131,6 +140,7 @@ impl MspController {
                 generation: 0,
                 session: MspSession::new(),
                 stderr_tail: VecDeque::new(),
+                retired_sessions: Vec::new(),
             })),
             broker,
             event_bus,
@@ -205,6 +215,7 @@ impl MspController {
                 return Err("a turn is running");
             }
             let old = inner.session.forget_session();
+            inner.retired_sessions.extend(old.clone());
             inner.stdin_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
             (old, inner.kill_tx.take())
@@ -409,7 +420,7 @@ impl Controller for MspController {
         }
         let working_dir = meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
         let args = super::acp::meta_string_list(&block_meta, super::META_KEY_CMD_ARGS);
-        let resume = Some(meta_get_string(&block_meta, core::META_SESSION_ID, "")).filter(|s| !s.is_empty());
+        let resume = resume_id(&block_meta, &self.inner.lock().unwrap().retired_sessions);
         let env_vars = super::acp::session_agent_env(&block_meta, &self.block_id, &self.mstore, &self.auth_key);
         // AgentMux's MCP servers: the config the launch wrote for this agent, which is
         // outside the working directory when that is the user's own project (#3680),

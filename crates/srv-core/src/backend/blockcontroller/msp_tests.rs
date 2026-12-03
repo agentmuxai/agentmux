@@ -394,6 +394,17 @@ async fn a_real_muse_serve_opens_a_new_session_after_a_fresh_start() {
     Controller::stop(&c, true, STATUS_DONE).unwrap();
 }
 
+/// A launch built from a pane meta that still holds the id `Agents fresh` ended starts a new session, not that one.
+#[test]
+fn a_launch_from_a_stale_pane_meta_does_not_resume_a_session_that_was_ended() {
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    assert_eq!(resume_id(&meta, &[]), None);
+    meta.insert(core::META_SESSION_ID.into(), json!("s1"));
+    assert_eq!(resume_id(&meta, &[]), Some("s1".to_string()));
+    assert_eq!(resume_id(&meta, &["s1".to_string()]), None, "the id was retired by a fresh start");
+    assert_eq!(resume_id(&meta, &["older".to_string()]), Some("s1".to_string()));
+}
+
 /// `Agents fresh` on a Muse pane: between turns the session id is forgotten and the process closed, so the launch that
 /// follows opens a new session; it is refused while a turn runs.
 #[test]
@@ -415,5 +426,6 @@ fn a_fresh_start_forgets_the_session_and_closes_the_process_between_turns() {
     assert_eq!(c.start_fresh_session(), Ok(Some("s1".to_string())));
     let inner = c.inner.lock().unwrap();
     assert_eq!(inner.session.session_id(), None, "the old session is forgotten");
+    assert_eq!(inner.retired_sessions, vec!["s1".to_string()], "a launch built from the old pane meta must not resume it");
     assert!(inner.stdin_tx.is_none(), "a message now finds the agent not running and starts it");
 }
