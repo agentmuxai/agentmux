@@ -52,6 +52,9 @@ fn count_large(bytes: usize) {
     LARGE_COUNT.fetch_add(1, Relaxed);
     LARGE_BYTES_TOTAL.fetch_add(bytes, Relaxed);
     LARGEST_BYTES.fetch_max(bytes, Relaxed);
+    // Which call site made it (`super::sites`): a thread-local read and two atomics, and only for a
+    // large one, so the attribution costs nothing on the small allocations that are most of the count.
+    super::sites::record_large(bytes);
 }
 
 #[inline]
