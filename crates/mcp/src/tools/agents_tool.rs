@@ -151,7 +151,7 @@ async fn open_view(cx: &ToolCtx<'_>, args: &Value, host: &str) -> Result<String>
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     // The public `agent` is `agent_id` by now (`ACTS` renames it for `OpenAgent`).
     let agent = str_arg(args, "agent_id").ok_or_else(|| anyhow::anyhow!("missing required parameter: agent"))?;
-    let mut result = cx.post_json("/api/v1/agent/open_view", &json!({ "host": host, "agent": agent }), "agent open view").await?;
+    let mut result = cx.post_json("/api/v1/agent/open_view", &json!({ "host": host, "agent": agent, "block_id": cx.block_id }), "agent open view").await?;
     if let Some(body) = result.as_object_mut() {
         body.insert("note".into(), json!("a watching view of the other computer's agent; only its person can turn on driving"));
     }

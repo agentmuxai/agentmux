@@ -26,6 +26,10 @@ use super::AppState;
 pub(crate) struct OpenViewReq {
     pub host: String,
     pub agent: String,
+    /// The caller's own pane, as `pane.open` takes it: the view goes in that pane's tab (`handle_pane_open` checks it
+    /// against the caller's token and replaces one that is not its own).
+    #[serde(default)]
+    pub block_id: Option<String>,
 }
 
 /// The paired computer `host` names: its name (any case) and, when given, its channel. Several of one name are
@@ -123,6 +127,7 @@ pub(crate) async fn handle_agent_open_view(
     let cmd = crate::backend::rpc_types::CommandPaneOpenData {
         view: "agent".to_string(),
         meta: Some(view_meta(&computer.id, agent, provider.as_deref())),
+        split_reference_block_id: req.block_id.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(str::to_string),
         ..Default::default()
     };
     // The same route as any pane an agent opens: its placement, its tab, no focus taken, and the person told.
