@@ -145,7 +145,7 @@ describe("release channel ledger", () => {
         const results = await checkChannels({ tag: TAG, repo: REPO, get, off: { "container-image": "CONTAINER_IMAGE_ENABLED" } });
         expect(results.homebrew).toEqual({ status: "unreachable", detail: "the cask answered 503" });
         expect(results["container-image"]).toEqual({ status: "off", detail: "switched off by CONTAINER_IMAGE_ENABLED" });
-        expect(get.calls.some((u) => u.includes("ghcr.io"))).toBe(false);
+        expect(get.calls.some((u) => new URL(u).host === "ghcr.io")).toBe(false);
         expect(failing(results).map(([id]) => id)).toEqual(["homebrew"]);
     });
 
@@ -170,6 +170,19 @@ describe("release channel ledger", () => {
             p[`${DL}/AgentMux-${V}-manifest.json`] = { status: 200, headers: {}, bytes: Buffer.from(JSON.stringify(m)) };
         });
         expect(noDmg.homebrew.status).toBe("wrong");
+    });
+
+    it("a release that lost its envelope or a signature is wrong on the release and the updater", async () => {
+        for (const lost of [`AgentMux-${V}-envelope.json`, `AgentMux-${V}-envelope.json.sig`, `AgentMux-${V}-envelope.json.sshsig`]) {
+            const results = await run((p, r) => {
+                const url = `https://api.github.com/repos/${REPO}/releases/tags/${TAG}`;
+                const rel = JSON.parse(Buffer.from(p[url].bytes).toString());
+                rel.assets = rel.assets.filter((a) => a.name !== lost);
+                p[url] = r(200, JSON.stringify(rel));
+            });
+            expect(results["github-release"]).toEqual({ status: "wrong", detail: `the release lacks ${lost}` });
+            expect(results.updater).toEqual({ status: "wrong", detail: `the release lacks ${lost}` });
+        }
     });
 
     it("reads the release once however many channels ask", async () => {

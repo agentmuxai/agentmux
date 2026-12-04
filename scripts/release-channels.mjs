@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
+import { SSHSIG_FLOOR } from "./release-manifest.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const text = (res) => Buffer.from(res.bytes).toString("utf8");
@@ -73,6 +74,12 @@ function readRelease(ctx) {
     return ctx.cache.release;
 }
 
+/** The signing files the updater needs and the release lacks: the envelope and its signature, and the SSH form from SSHSIG_FLOOR on. */
+function lostSigning(r, version) {
+    const needsSsh = highest([version, SSHSIG_FLOOR]) === version;
+    return signedNames(version).filter((n) => !n.endsWith("-manifest.json") && (needsSsh || !n.endsWith(".sshsig")) && !r.assets.has(n));
+}
+
 /** A release that is not published (none, or a draft): the channels cannot be at it yet. */
 const notOut = (r) => Boolean(r.missing || r.draft);
 
@@ -81,6 +88,8 @@ const PROBES = {
         const r = await readRelease(ctx);
         if (notOut(r)) return behind(undefined, ctx.version);
         if (!r.manifest) return wrong("the release has no signed manifest");
+        const lost = lostSigning(r, ctx.version);
+        if (lost.length) return wrong(`the release lacks ${lost.join(", ")}`);
         const names = new Set([...r.manifest.files.map((f) => f.name), ...signedNames(ctx.version)]);
         const extra = [...r.assets.keys()].filter((n) => !names.has(n));
         if (extra.length) return wrong(`files the manifest does not cover: ${extra.join(", ")}`);
@@ -97,6 +106,8 @@ const PROBES = {
         const r = await readRelease(ctx);
         if (notOut(r)) return behind(undefined, ctx.version);
         if (!r.manifest) return wrong("no manifest at the download address");
+        const lost = lostSigning(r, ctx.version);
+        if (lost.length) return wrong(`the release lacks ${lost.join(", ")}`);
         if (r.manifestSha !== r.assets.get(`AgentMux-${ctx.version}-manifest.json`)) return wrong("the manifest at the download address is not the release asset");
         return ok();
     },
