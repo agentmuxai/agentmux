@@ -21,8 +21,9 @@ import { resolveFloatingName } from "./instance-floating-name";
 import type { OpacityControlComponent } from "./InstancePanelRows";
 import type { AboutDetails, WorkspaceRename } from "./instance-panel-state";
 import { keyLabel } from "@/app/keybindings";
+import { AboutMore } from "./InstancePanelDetails";
 
-/** "About" metadata: version, the channel its data is in, commit, CEF, runtime and build time, each only when the host reports it. */
+/** "About" metadata: version, the channel its data is in, commit, CEF, runtime and build time, each only when the host reports it, then how it was installed, its updates and its data folder (`AboutMore`). */
 export const AboutSection = (props: { about: Accessor<AboutDetails> }): JSX.Element => {
     const about = props.about;
     return (
@@ -96,6 +97,7 @@ export const AboutSection = (props: { about: Accessor<AboutDetails> }): JSX.Elem
                     <span class="instance-panel-value instance-panel-mono">{formatUtcTimestamp(about().buildTime!)}</span>
                 </div>
             </Show>
+            <AboutMore about={about} />
         </div>
     );
 };

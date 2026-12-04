@@ -1,0 +1,79 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The rest of the version panel's details (instance-panel-details.ts has the words): how it was installed, what the
+ * last update check found, the update settings and the data folder, and one button that copies all of it as text for
+ * a bug report.
+ */
+
+import { appUpdate, loadAppUpdate } from "@/app/store/app-update";
+import { Button } from "@/app/element/ui";
+import { getApi, getHostName, isDev, settingsAtom } from "@/store/global";
+import { writeText as clipboardWriteText } from "@/util/clipboard";
+import { createSignal, For, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
+import { detailRows, detailsText, type DetailsInput } from "./instance-panel-details";
+import type { AboutDetails } from "./instance-panel-state";
+
+/** The rows the About section does not already show itself. */
+const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Update channel", "Auto-update", "Data folder"]);
+/** How long the button says "Copied". */
+const COPIED_MS = 1500;
+
+/** The data folder of the host that runs this page, or null (a page served from elsewhere describes another machine). */
+async function ownDataDir(): Promise<string | null> {
+    try {
+        const info = (await getApi().getHostInfo()) as { hostname?: string; dataDir?: string };
+        const mine = !!info?.hostname && info.hostname.toLowerCase() === getHostName()?.toLowerCase();
+        return mine && typeof info.dataDir === "string" && info.dataDir !== "" ? info.dataDir : null;
+    } catch {
+        return null;
+    }
+}
+
+export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element => {
+    const [dataDir, setDataDir] = createSignal<string | null>(null);
+    const [copied, setCopied] = createSignal(false);
+    let timer: number | undefined;
+    onMount(() => {
+        if (appUpdate() == null) void loadAppUpdate();
+        void ownDataDir().then(setDataDir);
+    });
+    onCleanup(() => window.clearTimeout(timer));
+
+    const input = (): DetailsInput => ({
+        about: props.about(),
+        update: appUpdate(),
+        autoUpdate: {
+            enabled: settingsAtom()?.["autoupdate:enabled"],
+            channel: settingsAtom()?.["autoupdate:channel"],
+        },
+        dataDir: dataDir(),
+        isDev: isDev(),
+    });
+    const rows = () => detailRows(input()).filter(([label]) => MORE_LABELS.has(label));
+    const copy = () => {
+        void clipboardWriteText(detailsText(input()));
+        setCopied(true);
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setCopied(false), COPIED_MS);
+    };
+
+    return (
+        <>
+            <For each={rows()}>
+                {([label, value]) => (
+                    <div class="instance-panel-row instance-panel-row-meta" data-testid="about-more-row">
+                        <span class="instance-panel-label">{label}</span>
+                        <span class="instance-panel-value instance-panel-mono">{value}</span>
+                    </div>
+                )}
+            </For>
+            <div class="instance-panel-row instance-panel-row-meta" style={{ "justify-content": "flex-end" }}>
+                <Button density="compact" data-testid="copy-details" onClick={copy}>
+                    {copied() ? "Copied" : "Copy details"}
+                </Button>
+            </div>
+        </>
+    );
+};
