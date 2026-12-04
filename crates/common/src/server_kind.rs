@@ -403,6 +403,16 @@ mod tests {
         }
     }
 
+    /// The checks that moved to the table (listener binding, the streamed browser) behave exactly as the headless flag did.
+    #[test]
+    fn the_moved_checks_answer_as_the_headless_flag_did() {
+        for kind in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
+            let caps = caps_for(kind);
+            assert_eq!(caps.listen_shape != ListenShape::LanPortRange, kind.is_hostless(), "{kind:?} listen.shape");
+            assert_eq!(caps.browser_panes != BrowserPanes::RealPanes, kind.is_hostless(), "{kind:?} browser.panes");
+        }
+    }
+
     #[test]
     fn every_row_of_the_specs_table_is_a_row_of_the_code_and_the_other_way_round() {
         let spec = include_str!("../../../docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md");
