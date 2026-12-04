@@ -102,7 +102,7 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
         <>
             <For each={rows()}>
                 {([label, value]) => (
-                    <div class="instance-panel-row instance-panel-row-meta" data-testid="about-more-row">
+                    <div class="instance-panel-row instance-panel-row-meta instance-panel-row-more" data-testid="about-more-row">
                         <span class="instance-panel-label">{rowLabel(label)}</span>
                         <span class="instance-panel-value instance-panel-mono">{value}</span>
                     </div>
