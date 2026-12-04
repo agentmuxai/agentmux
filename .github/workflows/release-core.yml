@@ -1266,8 +1266,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.gate.outputs.version }}
+      LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |
@@ -1275,7 +1276,7 @@ jobs:
             scripts/release-manifest.mjs
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
 
@@ -1283,7 +1284,10 @@ jobs:
         run: |
           set -euo pipefail
           status=0
-          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew | tee channels.txt || status=$?
+          # A channel switched off on purpose is reported as off (the Linux repositories publish only when LINUX_REPO_ROLE is set).
+          off=()
+          if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          node scripts/release-channels.mjs --tag "v${VERSION}" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
           {
             echo "### Channels for v${VERSION}"
             echo

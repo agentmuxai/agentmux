@@ -31,23 +31,27 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          ref: main
           sparse-checkout: |
             scripts/release-channels.mjs
             scripts/release-watch.mjs
             scripts/release-manifest.mjs
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
 
       - name: Read the latest release's channels
         run: |
           set -euo pipefail
-          node scripts/release-watch.mjs --repo "$GH_REPO" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > body.md
+          off=()
+          if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          node scripts/release-watch.mjs --repo "$GH_REPO" "${off[@]}" --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > body.md
           if [ -s body.md ]; then cat body.md >> "$GITHUB_STEP_SUMMARY"; else echo "Every channel that is on serves the latest release." >> "$GITHUB_STEP_SUMMARY"; fi
 
       - name: Keep the standing issue up to date, or close it

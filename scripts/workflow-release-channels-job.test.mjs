@@ -30,12 +30,26 @@ describe("release-core.yml: the channels job", () => {
         expect(job).not.toMatch(/(contents|packages|actions|issues|pull-requests): write/);
     });
 
+    it("reports a Linux repository publisher that is switched off as off, in the release and in the watch", () => {
+        expect(job).toContain("LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}");
+        expect(job).toContain("--off linux-repositories=LINUX_REPO_ROLE");
+        const watch = readFileSync(join(ROOT, ".github/workflows/release-watch.yml"), "utf8");
+        expect(watch).toContain("LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}");
+        expect(watch).toContain("--off linux-repositories=LINUX_REPO_ROLE");
+    });
+
     it("waits up to 30 minutes inside a job limit that is longer, and names Homebrew as the one advisory channel", () => {
         expect(job).toMatch(/--wait-minutes 30\b/);
         expect(job).toMatch(/--advisory homebrew\b/);
         expect(job.match(/--advisory /g)).toHaveLength(1);
         const limit = Number(/timeout-minutes: (\d+)/.exec(job)?.[1]);
         expect(limit).toBeGreaterThan(30);
+    });
+
+    it("pins its actions by commit, like the signing jobs", () => {
+        const uses = [...job.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+        expect(uses.length).toBeGreaterThan(0);
+        for (const u of uses) expect(u).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
     });
 
     it("takes the script from the commit the run was created for and writes the lines to the run summary", () => {
@@ -64,8 +78,15 @@ describe("release-watch.yml: the scheduled watcher", () => {
         expect(watch).not.toMatch(/(contents|actions|pull-requests|packages): write/);
     });
 
+    it("pins its actions by commit", () => {
+        const uses = [...watch.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
+        expect(uses.length).toBeGreaterThan(0);
+        for (const u of uses) expect(u).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    });
+
     it("runs the scripts of the default branch, not of a ref a trigger names", () => {
-        expect(watch).not.toMatch(/ref:/);
+        expect(watch).toMatch(/ref: main$/m);
+        expect(watch.match(/ref:/g)).toHaveLength(1);
         expect(watch).not.toMatch(/pull_request/);
         expect(watch).not.toMatch(/github\.event\.(inputs|client_payload)/);
     });

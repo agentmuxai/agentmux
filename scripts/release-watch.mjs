@@ -6,7 +6,7 @@
 // channel ledger, as the body of one standing issue, or nothing when every channel that is on serves it (or has had less than its
 // bound to catch up). Public facts only: the channel, the version it serves, how long it has been behind, a link to the run.
 //
-//   node scripts/release-watch.mjs [--repo agentmuxai/agentmux] [--bound-minutes 30] [--run-url <url>] [--now <ISO>]
+//   node scripts/release-watch.mjs [--repo agentmuxai/agentmux] [--bound-minutes 30] [--off channel=VARIABLE]... [--run-url <url>] [--now <ISO>]
 //
 // stdout is empty when there is nothing to report (the workflow closes its standing issue then). Exit 0 always.
 import { pathToFileURL } from "node:url";
@@ -20,16 +20,26 @@ export function span(ms) {
     return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min` : `${min} min`;
 }
 
+/** A value read from a channel or the release, as an inert code span: capped, one line, no backtick, so an endpoint that serves hostile text cannot put markdown or a link in the issue. */
+export function code(value, max = 60) {
+    const clean = String(value ?? "").replace(/[\u0000-\u001f\u007f`|]/g, " ").replace(/\s+/g, " ").trim();
+    return "`" + (clean.length > max ? clean.slice(0, max - 1) + "…" : clean || "-") + "`";
+}
+
 /** The issue's body, or "" when nothing is behind for longer than `boundMs` since the release was published. */
 export function render({ tag, publishedAt, results, now, boundMs = 30 * MINUTE, runUrl = "" }) {
     const age = now - Date.parse(publishedAt);
     const bad = failing(results);
     if (bad.length === 0 || !(age > boundMs)) return "";
-    const lines = [`## ${tag} has not reached every channel`, "", `Published ${span(age)} ago. A channel gets ${span(boundMs)} to catch up.`, "", "| Channel | State |", "|---|---|"];
-    for (const [id, r] of bad) lines.push(`| ${id} | ${r.status}${r.detail ? `: ${String(r.detail).replace(/\|/g, "/")}` : ""} |`);
+    const lines = [`## ${code(tag, 24)} has not reached every channel`, "", `Published ${span(age)} ago. A channel gets ${span(boundMs)} to catch up.`, "", "| Channel | State |", "|---|---|"];
+    for (const [id, r] of bad) lines.push(`| ${code(id, 30)} | ${code(r.status, 20)}${r.detail ? ` ${code(r.detail, 100)}` : ""} |`);
     lines.push("", "Run the republish for the channel named above (the workflow `release-channels.yml`, when it exists), or find why it stopped in the release run.");
     if (runUrl) lines.push("", `[This check](${runUrl})`);
     return lines.join("\n") + "\n";
+}
+
+function args(argv, name) {
+    return argv.flatMap((a, i) => (a === name ? [argv[i + 1]] : []));
 }
 
 function arg(argv, name, def) {
@@ -43,7 +53,7 @@ async function main(argv) {
     const res = await get(`https://api.github.com/repos/${repo}/releases/latest`);
     if (res.status !== 200) throw new Error(`the latest release could not be read (${res.status})`);
     const rel = JSON.parse(Buffer.from(res.bytes).toString("utf8"));
-    const results = await checkChannels({ tag: rel.tag_name, repo, get, advisory: ["homebrew"] });
+    const results = await checkChannels({ tag: rel.tag_name, repo, get, advisory: ["homebrew"], off: Object.fromEntries(args(argv, "--off").map((x) => x.split("="))) });
     const now = arg(argv, "--now") ? Date.parse(arg(argv, "--now")) : Date.now();
     const body = render({ tag: rel.tag_name, publishedAt: rel.published_at, results, now, boundMs: Number(arg(argv, "--bound-minutes", 30)) * MINUTE, runUrl: arg(argv, "--run-url", "") });
     if (body) process.stdout.write(body);
