@@ -844,6 +844,7 @@ fn release_status(current: &str, latest: &str) -> crate::backend::update::check:
 
 #[tokio::test]
 async fn the_update_route_answers_the_plan_to_a_proved_caller_and_to_nobody_else() {
+    let _one = ONE_AT_A_TIME.lock().await;
     ensure_shape();
     let router = build_router(test_state());
     let mut open = Open::connect(&router).await;
@@ -862,6 +863,7 @@ async fn the_update_route_answers_the_plan_to_a_proved_caller_and_to_nobody_else
 
 #[tokio::test]
 async fn a_cancel_from_anything_but_the_persons_own_run_is_not_taken() {
+    let _one = ONE_AT_A_TIME.lock().await;
     ensure_shape();
     let router = build_router(test_state());
     let mut open = Open::connect(&router).await;
@@ -891,4 +893,18 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     let mut blocked = available.clone();
     blocked.can_download = false;
     assert!(matches!(decide(&state, &ConfirmHow::Outside, &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
+}
+
+#[tokio::test]
+async fn a_rollback_starts_nothing_here_whoever_asks_and_says_why() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    // This server is not a Headless install that upgrades itself, so there is nothing to go back to, for the person's own run
+    // and for an agent's alike; nothing is started and no request is filed.
+    for how in [ConfirmHow::Outside, ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown] {
+        let answer = open.ask_from(&router, "/auth/update", r#"{"action":"rollback"}"#, how.clone()).await;
+        assert!(answer.contains("unavailable") && !answer.contains("rollback_started") && !answer.contains("rollback_requested"), "{how:?}: {answer}");
+    }
 }

@@ -11,6 +11,7 @@ pub mod install;
 pub mod plan;
 pub mod restart;
 pub mod restart_acp;
+pub mod rollback;
 pub mod signature;
 pub mod signed_source;
 pub mod unpack;

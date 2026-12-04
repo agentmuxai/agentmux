@@ -7,6 +7,8 @@
 //! It proves the server's key the way `open` does before anything is sent. Whether the run is the person's own is not decided
 //! here: the server finds this process and decides (an agent's run files a request instead, and the answer says so).
 //!
+//! `--rollback` is the same flow to the version folder that was current before the last switch.
+//!
 //! Exit codes: 0 done (or nothing to do), 1 not upgraded (declined, refused, asked for, cancelled, rolled back), 2 bad use,
 //! 3 could not do it (no terminal to ask on, server not reachable, the wait ran out).
 
@@ -32,6 +34,7 @@ pub(crate) struct Options {
     pub yes: bool,
     pub version: Option<String>,
     pub now: bool,
+    pub rollback: bool,
 }
 
 /// The server, as `update` talks to it (a trait so the flow is tested without a network).
@@ -42,6 +45,7 @@ pub(crate) trait UpdateServer {
     async fn status(&self) -> Result<UpdatePlan, String>;
     async fn upgrade(&self, version: Option<&str>, now: bool) -> Result<UpdateAnswer, String>;
     async fn cancel(&self) -> Result<UpdateAnswer, String>;
+    async fn rollback(&self, now: bool) -> Result<UpdateAnswer, String>;
 }
 
 /// What passes between two looks at a following upgrade.
@@ -84,14 +88,7 @@ fn settled_by_plan(plan: &UpdatePlan) -> Option<(i32, String)> {
 fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
     let latest = plan.latest.as_deref().unwrap_or("the latest release");
     let mut lines = vec![format!("AgentMux Headless {} -> {latest}", plan.current)];
-    let mut install = format!("  Install: {}", plan.install);
-    if let Some(folder) = &plan.folder {
-        install.push_str(&format!(" in {folder}"));
-    }
-    if let Some(manager) = &plan.manager {
-        install.push_str(&format!(", started by {manager}"));
-    }
-    lines.push(install);
+    lines.push(install_line(plan));
     lines.push("  This server restarts into the new version once every agent has finished its turn; agents resume after it.".to_string());
     for line in &plan.stopping {
         lines.push(format!("  The restart stops: {line}"));
@@ -100,6 +97,9 @@ fn plan_lines(plan: &UpdatePlan) -> Vec<String> {
 }
 
 pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, terminal: &mut T, pace: &mut P, options: &Options) -> i32 {
+    if options.rollback {
+        return run_rollback(server, terminal, pace, options).await;
+    }
     let plan = match server.plan().await {
         Ok(plan) => plan,
         Err(e) => {
@@ -145,7 +145,7 @@ pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, termi
             terminal.say(&format!("agentmux update: {message}"));
             1
         }
-        Ok(UpdateAnswer::Cancelled) => {
+        Ok(UpdateAnswer::Cancelled | UpdateAnswer::RollbackStarted { .. } | UpdateAnswer::RollbackRequested { .. }) => {
             terminal.say("agentmux update: the server answered something unexpected.");
             3
         }
@@ -154,6 +154,137 @@ pub(crate) async fn run<S: UpdateServer, T: Terminal, P: Pace>(server: &S, termi
             3
         }
     }
+}
+
+/// `--rollback`: print where it would go back to, ask, start it, and follow the server to that version.
+async fn run_rollback<S: UpdateServer, T: Terminal, P: Pace>(server: &S, terminal: &mut T, pace: &mut P, options: &Options) -> i32 {
+    let plan = match server.status().await {
+        Ok(plan) => plan,
+        Err(e) => {
+            terminal.say(&format!("agentmux update: {e}"));
+            return 3;
+        }
+    };
+    let Some(target) = plan.rollback_to.clone() else {
+        let why = plan.rollback_blocked.clone().unwrap_or_else(|| "there is no earlier version to go back to".to_string());
+        terminal.say(&format!("Cannot roll back: {why}."));
+        return 1;
+    };
+    terminal.say(&format!("Roll back AgentMux Headless {} -> {target}", plan.current));
+    terminal.say(&install_line(&plan));
+    terminal.say(&format!("  This server restarts into {target} once every agent has finished its turn; agents resume after it."));
+    if options.check {
+        return 0;
+    }
+    if !options.yes {
+        if !terminal.is_terminal() {
+            terminal.say("agentmux update: there is no terminal to ask on. Add --yes to roll back without asking.");
+            return 3;
+        }
+        let answer = terminal.ask(&format!("Go back to {target} now? [y/N] "), ASK_LIMIT).await;
+        if !answer.as_deref().is_some_and(crate::open_cli::is_yes) {
+            terminal.say("Nothing was changed.");
+            return 1;
+        }
+    }
+    match server.rollback(options.now).await {
+        Ok(UpdateAnswer::RollbackStarted { version }) => follow_rollback(server, terminal, pace, &plan.current, &version).await,
+        Ok(UpdateAnswer::RollbackRequested { version }) => {
+            terminal.say(&format!(
+                "This ran inside an agent's terminal, so it did not roll back: going back to {version} was asked for instead. The person can approve it in the page, or run `agentmux update --rollback` in their own terminal."
+            ));
+            1
+        }
+        Ok(UpdateAnswer::Unavailable { message } | UpdateAnswer::NotPerson { message }) => {
+            terminal.say(&format!("agentmux update: {message}"));
+            1
+        }
+        Ok(_) => {
+            terminal.say("agentmux update: the server answered something unexpected.");
+            3
+        }
+        Err(e) => {
+            terminal.say(&format!("agentmux update: {e}"));
+            3
+        }
+    }
+}
+
+/// Follow the rollback to `target` from `from`, as [`follow`] follows an upgrade: the server going away is the restart, and
+/// only an answer decides. The old version answering after the server went down, with no rollback under way, is a rollback that
+/// did not happen, with what the server said of it.
+pub(crate) async fn follow_rollback<S: UpdateServer, T: Terminal, P: Pace>(server: &S, terminal: &mut T, pace: &mut P, from: &str, target: &str) -> i32 {
+    terminal.say(&format!("Going back to {target}. Ctrl-C while it waits for agents cancels it."));
+    let limit = FOLLOW_LIMIT.as_secs();
+    let (mut said, mut down, mut waiting) = (None::<String>, false, false);
+    for polls in 0..limit {
+        match server.status().await {
+            Ok(plan) if plan.current == target => {
+                terminal.say(&format!("Rolled back to {target}."));
+                return 0;
+            }
+            Ok(plan) => {
+                let state = plan.rollback.as_ref().filter(|r| r.version == target);
+                waiting = state.is_some_and(|r| r.state == "waiting");
+                let line = match state.map(|r| (r.state.as_str(), r)) {
+                    Some(("waiting", r)) => Some(waiting_line(r.waiting_for)),
+                    Some(("restarting", _)) => Some("Restarting the server.".to_string()),
+                    Some(("failed", r)) => {
+                        terminal.say(r.error.as_deref().unwrap_or("The rollback did not start."));
+                        return 1;
+                    }
+                    _ if down => {
+                        terminal.say(&plan.failure.clone().unwrap_or_else(|| format!("The rollback to {target} did not finish.")));
+                        terminal.say(&format!("AgentMux Headless {from} is running again."));
+                        return 1;
+                    }
+                    None if polls >= GRACE_POLLS => {
+                        terminal.say("The rollback was cancelled.");
+                        return 1;
+                    }
+                    _ => None,
+                };
+                if let Some(line) = line.filter(|l| said.as_deref() != Some(l.as_str())) {
+                    terminal.say(&line);
+                    said = Some(line);
+                }
+            }
+            Err(_) => {
+                down = true;
+                waiting = false;
+                if said.as_deref() != Some("Restarting the server.") {
+                    terminal.say("Restarting the server.");
+                    said = Some("Restarting the server.".into());
+                }
+            }
+        }
+        if pace.tick().await == Tick::Interrupt {
+            if waiting && matches!(server.cancel().await, Ok(UpdateAnswer::Cancelled)) {
+                terminal.say("Cancelled. The server keeps running AgentMux Headless.");
+                return 1;
+            }
+            terminal.say("Stopped watching; the rollback goes on. `agentmux status` shows the version it ends on.");
+            return 3;
+        }
+    }
+    terminal.say(&format!("Still not finished after {} minutes. `agentmux status` shows the version, and `agentmux logs` the server's log.", limit / 60));
+    3
+}
+
+fn waiting_line(n: u32) -> String {
+    format!("Waiting for {n} agent{} to finish {}turn.", if n == 1 { "" } else { "s" }, if n == 1 { "its " } else { "their " })
+}
+
+/// The install, as the plan states it.
+fn install_line(plan: &UpdatePlan) -> String {
+    let mut install = format!("  Install: {}", plan.install);
+    if let Some(folder) = &plan.folder {
+        install.push_str(&format!(" in {folder}"));
+    }
+    if let Some(manager) = &plan.manager {
+        install.push_str(&format!(", started by {manager}"));
+    }
+    install
 }
 
 /// Follow the upgrade to `target` from `from` until the new version answers, or the old one answers again with the reason, or
@@ -180,7 +311,7 @@ pub(crate) async fn follow<S: UpdateServer, T: Terminal, P: Pace>(server: &S, te
                 let state = plan.download.as_ref().filter(|d| d.version == target);
                 waiting = state.is_some_and(|d| d.state == "waiting");
                 match state.map(|d| (d.state.as_str(), d)) {
-                    Some(("waiting", d)) => say(terminal, format!("Waiting for {} agent{} to finish {}turn.", d.waiting_for, if d.waiting_for == 1 { "" } else { "s" }, if d.waiting_for == 1 { "its " } else { "their " })),
+                    Some(("waiting", d)) => say(terminal, waiting_line(d.waiting_for)),
                     Some(("restarting", _)) => say(terminal, "Restarting the server.".into()),
                     Some(("downloading" | "unpacking", _)) => say(terminal, format!("Fetching {target}.")),
                     Some(("failed", d)) => {
@@ -271,6 +402,10 @@ impl UpdateServer for Remote {
 
     async fn cancel(&self) -> Result<UpdateAnswer, String> {
         self.answer_of(serde_json::json!({ "action": "cancel" })).await
+    }
+
+    async fn rollback(&self, now: bool) -> Result<UpdateAnswer, String> {
+        self.answer_of(serde_json::json!({ "action": "rollback", "now": now })).await
     }
 }
 

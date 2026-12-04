@@ -283,6 +283,11 @@ pub(crate) fn note_for(version: &str) -> Option<String> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(|(to, _)| to == version).map(|(_, line)| line.clone())
 }
 
+/// What to say of the last upgrade or rollback that did not finish, whichever release it was for.
+pub(crate) fn last_failure() -> Option<String> {
+    NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, line)| line.clone())
+}
+
 fn set_note(to: String, line: String) {
     tracing::warn!(%to, "{line}");
     *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some((to, line));

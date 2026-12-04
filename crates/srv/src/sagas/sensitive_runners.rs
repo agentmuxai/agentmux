@@ -15,6 +15,7 @@ use crate::server::AppState;
 /// Say what runs each operation that has a runner. Idempotent: every connection calls it.
 pub fn register_all() {
     window::register_default_runner("upgrade", Arc::new(|state, request| Box::pin(upgrade(state, request))));
+    window::register_default_runner("rollback", Arc::new(|state, request| Box::pin(rollback(state, request))));
     window::register_default_runner(
         "desktop_control_grant",
         Arc::new(|state, request| Box::pin(async move { crate::server::app_api::desktop::grant_after_countdown(&state, &request.id, request.decided_by.as_deref()) })),
@@ -59,6 +60,18 @@ async fn upgrade(state: AppState, request: Request) -> Result<(), String> {
     tracing::info!(version = %version, requester = %request.requester_slug, "upgrade: approved and not vetoed; starting");
     upgrade_request::start_upgrade(version, askers);
     Ok(())
+}
+
+/// Go back to the version the request named, if it is still the one this install would go back to. The agents that are in a turn
+/// are waited for, as for an upgrade.
+async fn rollback(_state: AppState, request: Request) -> Result<(), String> {
+    let wanted = request.facts.get("version").cloned().unwrap_or_default();
+    let have = crate::backend::update::rollback::available()?;
+    if have != wanted {
+        return Err(format!("this install would now go back to {have}, not {wanted}; ask again"));
+    }
+    tracing::info!(version = %have, requester = %request.requester_slug, "rollback: approved and not vetoed; starting");
+    crate::backend::update::rollback::start(false).map(|_| ())
 }
 
 /// Run the build-folder cleanup the request asked for: the pass a low disk runs, on this computer's
@@ -227,6 +240,7 @@ mod tests {
     fn upgrade_has_a_runner_and_a_refusal_says_why() {
         register_all();
         assert!(window::has_runner("upgrade"));
+        assert!(window::has_runner("rollback"));
         assert!(window::has_runner("disk_cleanup"));
         assert_eq!(why_not(&Outcome::UpToDate { current: "1.2.3".into() }), "AgentMux 1.2.3 is already the latest release");
         assert_eq!(why_not(&Outcome::Unavailable { message: "a development build".into(), url: None }), "a development build");

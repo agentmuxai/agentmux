@@ -6,8 +6,9 @@
 //!
 //! The request proves the key the way `open` does, so a program that is not this server's own gets nothing. Reading the plan
 //! and the progress changes nothing. Starting an upgrade, or cancelling one, is the person's own act only from a process found
-//! outside every agent's process tree (the check the browser's confirm uses, unchanged). From inside an agent's tree it is not:
-//! nothing starts, and the request an agent's `App upgrade` files is filed in the agent's name instead. A process that cannot
+//! outside every agent's process tree (the check the browser's confirm uses, unchanged); so is `rollback`, which goes back to the
+//! version folder that was current before the last switch. From inside an agent's tree it is not: nothing starts, and the request
+//! an agent's `App upgrade` files (for a rollback, the request that says it is one) is filed in the agent's name instead. A process that cannot
 //! be found, or a request that came through a proxy, is treated as the agent's, and files nothing for lack of an agent to name.
 
 use axum::body::Bytes;
@@ -27,12 +28,12 @@ const ROUTE: &str = "/auth/update";
 
 #[derive(Deserialize)]
 struct UpdateBody {
-    /// `plan` (asks GitHub), `status` (the plan as it stands), `upgrade` or `cancel`.
+    /// `plan` (asks GitHub), `status` (the plan as it stands), `upgrade`, `rollback` or `cancel`.
     action: String,
     /// `upgrade`: the release asked for; only the latest can be installed.
     #[serde(default)]
     version: Option<String>,
-    /// `upgrade`: do not wait for agents to finish their turns.
+    /// `upgrade`, `rollback`: do not wait for agents to finish their turns.
     #[serde(default)]
     now: bool,
 }
@@ -45,6 +46,10 @@ pub(crate) enum UpdateAnswer {
     Started { version: String, stopping: Vec<String> },
     /// The upgrade was asked for in the name of the agent that ran the command, as a sensitive request.
     Requested { version: String },
+    /// The rollback is under way: the server goes back to `version` once agents have finished their turns.
+    RollbackStarted { version: String },
+    /// The rollback to `version` was asked for in the name of the agent that ran the command, as a sensitive request.
+    RollbackRequested { version: String },
     /// The upgrade that was waiting for agents is cancelled.
     Cancelled,
     UpToDate { current: String },
@@ -77,12 +82,16 @@ pub(super) async fn handle_update(State(state): State<AppState>, conn: Option<Co
     let answer = match req.action.as_str() {
         "plan" => return proved(&admitted, json!({ "plan": crate::backend::update::plan::plan(true).await })),
         "status" => return proved(&admitted, json!({ "plan": crate::backend::update::plan::plan(false).await })),
-        "upgrade" | "cancel" => {
+        "upgrade" | "rollback" | "cancel" => {
             let how = match conn {
                 Some(ConnectInfo(conn)) => classify(&state, conn, is_forwarded(&headers)).await,
                 None => ConfirmHow::Unknown,
             };
-            if req.action == "cancel" { cancel(&how) } else { upgrade(&state, &how, req.version.as_deref(), req.now).await }
+            match req.action.as_str() {
+                "cancel" => cancel(&how),
+                "rollback" => rollback(&state, &how, req.now).await,
+                _ => upgrade(&state, &how, req.version.as_deref(), req.now).await,
+            }
         }
         _ => return refuse(ROUTE, Reason::Code).await,
     };
@@ -129,18 +138,54 @@ pub(crate) async fn decide(state: &AppState, how: &ConfirmHow, status: &crate::b
     }
 }
 
+/// `--rollback`: back to the version folder that was current before the last switch. Whoever asks, only what the install can go
+/// back to; the person's own run goes at once, an agent's is asked for as its own kind of request, which says it is a rollback.
+async fn rollback(state: &AppState, how: &ConfirmHow, now: bool) -> UpdateAnswer {
+    let version = match crate::backend::update::rollback::available() {
+        Ok(v) => v,
+        Err(message) => return UpdateAnswer::Unavailable { message },
+    };
+    match how {
+        ConfirmHow::Outside => {
+            tracing::info!(version = %version, now, "update: the person's own run started a rollback");
+            match crate::backend::update::rollback::start(now) {
+                Ok(started) => UpdateAnswer::RollbackStarted { version: started.version },
+                Err(message) => UpdateAnswer::Unavailable { message },
+            }
+        }
+        ConfirmHow::Refused(who) => match who.strip_prefix("agent:") {
+            Some(agent) => match file_for(state, agent, "rollback", &version, "ran `agentmux update --rollback` in its terminal").await {
+                Ok(()) => UpdateAnswer::RollbackRequested { version },
+                Err(answer) => answer,
+            },
+            None => UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() },
+        },
+        ConfirmHow::Unknown | ConfirmHow::Forwarded => {
+            tracing::warn!(how = %how.label(), "update: a rollback that could not be tied to the person's terminal started nothing");
+            UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() }
+        }
+    }
+}
+
 /// An agent ran the command in its terminal: it is not the person's act, so the same sensitive request an agent's `App upgrade`
 /// files is filed in that agent's name. The person approves it in the page or runs the command in their own terminal.
 async fn file_for_agent(state: &AppState, agent: &str, version: String) -> UpdateAnswer {
+    match file_for(state, agent, "upgrade", &version, "ran `agentmux update` in its terminal").await {
+        Ok(()) => UpdateAnswer::Requested { version },
+        Err(answer) => answer,
+    }
+}
+
+/// File the sensitive request `op` for `version` in the name of `agent`; the answer to give when it could not be filed.
+async fn file_for(state: &AppState, agent: &str, op: &str, version: &str, reason: &str) -> Result<(), UpdateAnswer> {
     let Some(uid) = crate::backend::reactive::get_global_handler().get_agent(agent).and_then(|r| r.uid).filter(|u| !u.is_empty()) else {
-        return UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() };
+        return Err(UpdateAnswer::NotPerson { message: NOT_FOUND_TEXT.into() });
     };
-    let facts = std::collections::BTreeMap::from([("version".to_string(), version.clone())]);
-    let reason = "ran `agentmux update` in its terminal";
-    tracing::info!(agent, version = %version, "update: run from an agent's tree; asking as a sensitive request");
-    match super::sensitive_handlers::file_request(state, &uid, agent, "upgrade", &facts, reason).await {
-        Ok(_) => UpdateAnswer::Requested { version },
-        Err(e) => UpdateAnswer::Unavailable { message: e },
+    let facts = std::collections::BTreeMap::from([("version".to_string(), version.to_string())]);
+    tracing::info!(agent, version, op, "update: run from an agent's tree; asking as a sensitive request");
+    match super::sensitive_handlers::file_request(state, &uid, agent, op, &facts, reason).await {
+        Ok(_) => Ok(()),
+        Err(e) => Err(UpdateAnswer::Unavailable { message: e }),
     }
 }
 
