@@ -1,0 +1,68 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The AgentMux account sign-in as a browser page on a Headless server runs it. The server has no screen to open the sign-in
+ * page on (and the person's browser is often on another computer), so the server hands the page's address back
+ * (`muxbus.login.begin`), the page opens it where the person is, and the server finishes the sign-in when the person has done
+ * it there; the page watches `muxbus.status` for the end. The desktop's own flow (`muxbus.login`) is unchanged.
+ */
+
+/** How long the page waits for the person: the server's own limit on a sign-in, and a little more. */
+export const SIGN_IN_WAIT_MS = 5 * 60_000 + 15_000;
+const POLL_MS = 1500;
+
+/** Whether this page is a browser signed in to a Headless server, which signs in through the page rather than a window of its own. */
+export function signsInThroughThePage(): boolean {
+    // Read from the window as it is, without `getApi()`, which complains when the host bridge is not there yet.
+    return typeof (window as { api?: { signOutThisBrowser?: unknown } }).api?.signOutThisBrowser === "function";
+}
+
+/** What the page does to the server and the browser, so the flow is tested without either. */
+export interface PageSignIn {
+    /** `muxbus.login.begin`: the sign-in page's address, or why it could not start. */
+    begin(): Promise<{ url: string; error?: string }>;
+    /** `muxbus.status`, as far as the flow reads it. */
+    status(): Promise<{ connected: boolean; loginState: string; loginError?: string }>;
+    /** Open the address in a new tab; false when the browser refused. */
+    open(url: string): boolean;
+    sleep(ms: number): Promise<void>;
+    now(): number;
+}
+
+export type PageSignInEnd =
+    | { kind: "signed-in" }
+    | { kind: "failed"; error: string }
+    /** The person (or another page) ended it: not a failure. */
+    | { kind: "cancelled" }
+    | { kind: "timeout" };
+
+/**
+ * Start the sign-in, open its page, and wait until the server says how it ended. `onAddress` hears the address first, so the
+ * panel can show it as a link when the browser did not open it itself (a blocked pop-up).
+ */
+export async function signInThroughThePage(steps: PageSignIn, onAddress: (url: string, opened: boolean) => void): Promise<PageSignInEnd> {
+    const begun = await steps.begin();
+    if (begun.error || !begun.url) {
+        return { kind: "failed", error: begun.error ?? "The sign-in page could not be started." };
+    }
+    onAddress(begun.url, steps.open(begun.url));
+    const until = steps.now() + SIGN_IN_WAIT_MS;
+    while (steps.now() < until) {
+        await steps.sleep(POLL_MS);
+        let status;
+        try {
+            status = await steps.status();
+        } catch {
+            // The server restarting or the connection blinking is not the end of the sign-in: look again.
+            continue;
+        }
+        if (status.loginState === "failed") {
+            return { kind: "failed", error: status.loginError ?? "The sign-in did not complete." };
+        }
+        if (status.loginState === "idle") {
+            return status.connected ? { kind: "signed-in" } : { kind: "cancelled" };
+        }
+    }
+    return { kind: "timeout" };
+}
