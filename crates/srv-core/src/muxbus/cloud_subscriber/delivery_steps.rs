@@ -48,12 +48,15 @@ impl ClaimStep {
 }
 
 /// One log line per claimed relay message and per hold or give-back: its id, sender, agent and how long it had
-/// waited at the relay when this host got to it (the relay's `created_at` to now), a warning past
-/// [`SLOW_CLAIM_SECS`]. It never carries the message text. It exists to tell where the time of a late notice goes
-/// (the relay, or the pull, or a hold on this host), which no other record on this host shows.
-pub(super) fn log_claim(inj: &PendingInj, agent_id: &str, step: ClaimStep) {
+/// waited at the relay when it was claimed (the relay's `created_at` to the relay's `delivered_at` of the claim, both
+/// the relay's own clock, so the time this host spends on the messages before it in a batch is not counted), a warning
+/// past [`SLOW_CLAIM_SECS`]. It never carries the message text. It exists to tell where the time of a late notice goes
+/// (the relay, or the pull, or a hold on this host), which no other record on this host shows. A claim time the relay
+/// gave no readable value for is taken as now.
+pub(super) fn log_claim(inj: &PendingInj, agent_id: &str, claimed_at: &str, step: ClaimStep) {
     let created_ms = inj.created_at.as_deref().and_then(delivery_status::notes::parse_created_at);
-    let Some(waited) = delivery_status::notes::relay_wait_secs(created_ms, now_ms()) else { return };
+    let claimed_ms = delivery_status::notes::parse_created_at(claimed_at).unwrap_or_else(now_ms);
+    let Some(waited) = delivery_status::notes::relay_wait_secs(created_ms, claimed_ms) else { return };
     let source = inj.source_agent.as_deref().unwrap_or("?");
     if waited > SLOW_CLAIM_SECS {
         tracing::warn!(injection_id = %inj.id, agent_id = %agent_id, source = %source, waited_secs = waited, "cloud_subscriber: relay message {} late", step.word());
