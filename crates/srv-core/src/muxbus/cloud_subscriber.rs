@@ -48,7 +48,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{note_refresh, refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -1332,9 +1332,7 @@ pub async fn load_valid_token(
     mstore: &Arc<Store>,
     scheduler: &crate::broker::RefreshScheduler,
 ) -> Option<String> {
-    if let Err(e) = scheduler.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await {
-        tracing::warn!(error = %e, "cloud_subscriber: token refresh failed");
-    }
+    note_refresh(scheduler.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await);
     // Preserve-on-failure means a failed refresh leaves the last-known-good
     // credential in place — re-read regardless of ensure_fresh's outcome and
     // fall back to it if it's still within its validity window, matching the

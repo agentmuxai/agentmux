@@ -145,6 +145,9 @@ pub struct RefreshScheduler {
     // in-flight check/refresh (the reducer decides single-flight; this just
     // wakes waiters once that decision resolves).
     notifiers: Mutex<HashMap<String, Arc<Notify>>>,
+    // What each credential's last logged refusal said, until it is fresh again: a refusal that stands is said once, not on every
+    // attempt (an on-demand `ensure_fresh` re-attempts, and each attempt that fails the same way would say it again).
+    told: Mutex<HashMap<String, String>>,
 }
 
 impl Default for RefreshScheduler {
@@ -164,7 +167,13 @@ impl RefreshScheduler {
             closures: AsyncMutex::new(HashMap::new()),
             tables: Mutex::new(ReducerTables::default()),
             notifiers: Mutex::new(HashMap::new()),
+            told: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Whether a refusal (`said`) of credential `id` is news: the first since it was last fresh, or in other words than the last.
+    fn refusal_is_news(&self, id: &str, said: String) -> bool {
+        self.told.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), said.clone()) != Some(said)
     }
 
     /// Register (or replace) a credential for proactive management.
@@ -404,6 +413,7 @@ impl RefreshScheduler {
         for event in events {
             match event {
                 Event::BecameFresh { id } => {
+                    self.told.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
                     tracing::info!(target: "identity", credential_id = %id, "auth.broker.fresh: credential is fresh");
                 }
                 Event::BecameFailed {
@@ -427,6 +437,9 @@ impl RefreshScheduler {
                         "auth.broker.unreachable: couldn't reach the server to refresh; offline, will keep retrying"
                     );
                 }
+                Event::BecameNeedsReauth { id, reason, rejected: true } if !self.refusal_is_news(id, format!("refused: {reason}")) => {
+                    tracing::debug!(target: "identity", credential_id = %id, reason = %reason, "auth.broker.needs_reauth: still refused");
+                }
                 Event::BecameNeedsReauth { id, reason, rejected: true } => {
                     tracing::warn!(
                         target: "identity",
@@ -434,6 +447,9 @@ impl RefreshScheduler {
                         reason = %reason,
                         "auth.broker.needs_reauth: the server refused the credential; it needs a fresh login"
                     );
+                }
+                Event::BecameNeedsReauth { id, reason, rejected: false } if !self.refusal_is_news(id, format!("stalled: {reason}")) => {
+                    tracing::debug!(target: "identity", credential_id = %id, reason = %reason, "auth.broker.stalled: still failing");
                 }
                 Event::BecameNeedsReauth { id, reason, rejected: false } => {
                     tracing::warn!(
@@ -456,6 +472,19 @@ impl RefreshScheduler {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn a_refusal_that_stands_is_news_once_and_a_fresh_credential_makes_the_next_one_news_again() {
+        let scheduler = RefreshScheduler::new();
+        assert!(scheduler.refusal_is_news("c", "refused: no muxbus credentials stored".into()));
+        for _ in 0..3 {
+            assert!(!scheduler.refusal_is_news("c", "refused: no muxbus credentials stored".into()), "the same refusal on the next attempt");
+        }
+        assert!(scheduler.refusal_is_news("c", "refused: invalid_grant".into()), "other words are news");
+        assert!(scheduler.refusal_is_news("other", "refused: invalid_grant".into()), "each credential has its own");
+        scheduler.trace(&[Event::BecameFresh { id: "c".into() }]);
+        assert!(scheduler.refusal_is_news("c", "refused: invalid_grant".into()), "a refresh that worked ended the last refusal");
+    }
 
     #[tokio::test]
     async fn concurrent_callers_collapse_onto_one_refresh() {

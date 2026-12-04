@@ -23,6 +23,29 @@ pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &crate::broke
     token
 }
 
+/// What the last refresh failure said, while it still stands: the one the log has already shown.
+static SHOWN_REFRESH_FAILURE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Whether a refresh outcome should be logged as a warning: a failure, the first time and each time its words change. The same
+/// failure again (a server with no sign-in finds none every minute) is not new, and a success lets the next failure be new.
+fn is_news(shown: &std::sync::Mutex<Option<String>>, failure: Option<String>) -> bool {
+    let mut shown = shown.lock().unwrap_or_else(|e| e.into_inner());
+    let news = failure.is_some() && *shown != failure;
+    *shown = failure;
+    news
+}
+
+/// Log how a refresh went: a failure at warn when it is news, at debug when it only repeats the last one.
+pub(super) fn note_refresh<T, E: std::fmt::Display>(outcome: Result<T, E>) {
+    let failure = outcome.err().map(|e| e.to_string());
+    let words = failure.clone().unwrap_or_default();
+    if is_news(&SHOWN_REFRESH_FAILURE, failure) {
+        tracing::warn!(error = %words, "cloud_subscriber: token refresh failed");
+    } else if !words.is_empty() {
+        tracing::debug!(error = %words, "cloud_subscriber: token refresh failed again");
+    }
+}
+
 /// A loaded sign-in that can be used now or refreshed: a valid access token,
 /// or a refresh token (all a torn sign-in keeps, see `storage::muxbus`).
 pub(super) fn usable_or_refreshable(c: &crate::muxbus::MuxBusCredentials) -> bool {
@@ -61,5 +84,32 @@ pub(super) async fn wait_for_sign_in(ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlM
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    #[test]
+    fn a_failure_is_news_once_and_again_only_when_it_changes() {
+        let shown = Mutex::new(None);
+        let said = |m: &str| Some(m.to_string());
+        assert!(is_news(&shown, said("no muxbus credentials stored")), "the first time");
+        for _ in 0..5 {
+            assert!(!is_news(&shown, said("no muxbus credentials stored")), "the same failure every minute is not new");
+        }
+        assert!(is_news(&shown, said("the refresh token was refused")), "a different failure is");
+        assert!(!is_news(&shown, said("the refresh token was refused")));
+    }
+
+    #[test]
+    fn a_success_makes_the_next_failure_news_again() {
+        let shown = Mutex::new(None);
+        assert!(is_news(&shown, Some("down".to_string())));
+        assert!(!is_news(&shown, None), "a success is never news");
+        assert!(is_news(&shown, Some("down".to_string())), "the sign-in came back and went again");
     }
 }
