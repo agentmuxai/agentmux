@@ -66,7 +66,7 @@ mod tests {
         assert!(none["accounts"][0]["balance"].is_null(), "nothing is shown before a reading");
         let entry: crate::backend::vault::NewEntry = serde_json::from_value(serde_json::json!({ "kind": "api-key", "label": "DeepSeek API key (harness)", "parts": { "value": "sk-ds-test" } })).unwrap();
         crate::backend::vault::create(&state.identity_store, entry).unwrap();
-        crate::backend::dsh_balance::observe(crate::backend::dsh_balance::Reading { is_available: true, balances: vec![crate::backend::dsh_balance::Balance { currency: "USD".into(), total: 12.5, granted: 0.0, topped_up: 12.5 }], at_ms: 5_000 });
+        crate::backend::dsh_balance::observe(crate::backend::dsh_balance::Reading { is_available: true, balances: vec![crate::backend::dsh_balance::Balance { currency: "USD".into(), total: 12.5, granted: 0.0, topped_up: 12.5 }], at_ms: agentmux_common::time::now_ms() }, "id");
         let shown = listed(&state, serde_json::json!({ "harness": "dsh" })).await;
         assert_eq!(shown["accounts"][0]["key_present"], true);
         assert_eq!(shown["accounts"][0]["balance"]["balances"][0]["balance"], 12.5);
