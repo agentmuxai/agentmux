@@ -379,8 +379,8 @@ fn owned_by_dpkg(exe: &Path, file_list: &Path) -> bool {
 /// How the running AgentMux was installed.
 pub fn detect() -> InstallKind {
     let Ok(exe) = std::env::current_exe() else { return InstallKind::Unknown };
-    // A server started headless has its own kinds; the desktop's srv never is.
-    if crate::backend::startup_mode::headless() {
+    // A server that is not the desktop's has its own kinds; the desktop's srv never is.
+    if agentmux_common::server_kind::caps().version_install_kind != agentmux_common::server_kind::InstallLabels::Desktop {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default();
         let hint = std::env::var_os("AGENTMUX_CONTAINER").is_some_and(|v| !v.is_empty());
         let container = in_container(std::env::consts::OS, hint, |m| Path::new(m).exists());

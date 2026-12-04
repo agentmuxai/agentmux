@@ -1,6 +1,6 @@
 # Spec: Desktop, Headless and AgentMux Web: one table of where they differ, and one place in the code that decides it
 
-**Status:** active — approved 2026-12-04. Step 1 of section 6 (the kind, the table, the launcher's parse, the ratchet and its baseline) shipped in PR #9045 (the build's first PR), and step 2 (the page is told the kind and the table) after it; steps 3 to 5 remain.
+**Status:** active — approved 2026-12-04. Step 1 of section 6 (the kind, the table, the launcher's parse, the ratchet and its baseline) shipped in PR #9045 (the build's first PR), and step 2 (the page is told the kind and the table) after it; step 3 is under way (3a, the listener binding and the streamed browser, shipped in PR #9052, and 3b, the install a server reports); the rest of step 3 and steps 4 and 5 remain.
 **Owner:** AgentA. **Date:** 2026-12-04. **Task:** Spec #2812, build #2813. Read from agentmux `origin/main` at `81ed1d70a7`. Readers before the operator: Lazo (Headless), Korp (AgentMux Web).
 
 ## 0. Summary
@@ -61,6 +61,7 @@ Ids are the names in code (`caps.<id>`). A cell is "same" (as the Desktop cell o
 | `host.open_in_os` | Open a file or folder in the OS file manager, "reveal", drag a file out | Yes, on the person's computer | **Hidden** when the page's browser is not on the server's computer (it can only open something where the browser is); shows a path to copy | Hidden: the files are in the workspace, not on the person's computer; the page offers download where Desktop offers reveal. |
 | `host.commands` | Running commands on "this computer" (Terminal, Shell, WSL, SSH) | On the person's computer | Same, on the server's computer, as the server's user (the person said so by starting it) | In the workspace's own environment only; never "this computer". |
 | `container.agents` | Container agents | Yes where a container runtime is installed | Same | **Off.** The workspace itself is a container with no runtime inside it. |
+| `host.build_cache` | Cleaning old agent build folders on its own | Yes, on the real install (never a development build or a test instance), once an hour and when disk space runs low | **No.** A server is started directly and may share its folders with another install, so it does not prune them by itself; `AGENTMUX_BUILD_CACHE_CLEAN=1` turns it on | **No.** The workspace's storage is the workspace's own; Cloud decides its size. |
 | `window.chrome` | Window, tray, native menu, global shortcuts, window zoom | The window host | A browser tab: none of them; `agentmux status` instead of a tray | Same as Headless |
 | `notify.os` | Notifications | The OS's, from the host | The page's own browser notifications, if the person allows them; nothing when no tab is open | Same as Headless |
 | `agents.provider_login` | A provider's own login (Claude, Codex, ...) | Opens in the person's browser from the host | Shown as a URL and code in the page for the person to open on any computer | Same as Headless |
@@ -92,7 +93,7 @@ pub struct ServerCaps {            // Copy; one field per row of section 3, name
     pub relay_connect: bool,
     pub lan_discovery: Lan,        // OptIn | AskedAtSetup | Never
     pub update_who: UpdateWho,     // App | Person | Cloud
-    // ... the rest of the 23 rows
+    // ... the rest of the 24 rows
 }
 pub const fn caps_for(kind: ServerKind) -> ServerCaps;   // one exhaustive match, no `_ =>`; "same" cells are the Desktop value
 pub fn caps() -> ServerCaps;                             // caps_for(server_kind())
