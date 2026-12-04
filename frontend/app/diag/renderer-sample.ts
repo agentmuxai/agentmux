@@ -46,3 +46,34 @@ export function domNodes(): number {
     if (typeof document === "undefined") return 0;
     return document.getElementsByTagName("*").length;
 }
+
+export interface MediaMb {
+    /** Images in the document (`<img>`) that have loaded, and the memory their decoded pixels would take at most (4 bytes a pixel). */
+    img: { n: number; mb: number };
+    /** Canvases in the document and their backing stores (4 bytes a pixel). */
+    cv: { n: number; mb: number };
+}
+
+/**
+ * What the page's pictures can hold outside the JS heap: a decoded image or a canvas's bitmap is native memory, which
+ * the heap figures do not show. An upper bound for images (the engine may have dropped some decodes); two live
+ * collections walked once, nothing copied.
+ */
+export function mediaMb(): MediaMb {
+    const out: MediaMb = { img: { n: 0, mb: 0 }, cv: { n: 0, mb: 0 } };
+    if (typeof document === "undefined") return out;
+    let imgBytes = 0;
+    for (const img of document.images) {
+        if (!img.complete) continue;
+        out.img.n++;
+        imgBytes += img.naturalWidth * img.naturalHeight * 4;
+    }
+    let cvBytes = 0;
+    for (const cv of document.getElementsByTagName("canvas")) {
+        out.cv.n++;
+        cvBytes += cv.width * cv.height * 4;
+    }
+    out.img.mb = Math.round(imgBytes / MB);
+    out.cv.mb = Math.round(cvBytes / MB);
+    return out;
+}

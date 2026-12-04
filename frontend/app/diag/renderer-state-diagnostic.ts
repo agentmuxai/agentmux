@@ -25,7 +25,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RecordPageReq } from "@/types/rpc/RecordPageReq";
 import { recycleBlockerHolds } from "@/app/store/recycle-blockers";
 import { collectPaneStats, paneTotals, type PaneStats } from "./pane-stats";
-import { domNodes, heapMb, windowLabel, type HeapMb } from "./renderer-sample";
+import { domNodes, heapMb, mediaMb, windowLabel, type HeapMb, type MediaMb } from "./renderer-sample";
 
 const FIRST_REPORT_MS = 60_000;
 const REPORT_INTERVAL_MS = 5 * 60_000;
@@ -50,10 +50,12 @@ export interface RendererState {
     /** The last time the heap fell by a collection's worth: how much, and minutes ago. Null until one is seen. */
     drop: { mb: number; agoMin: number } | null;
     dom: number;
-    panes: { n: number; rows: number; maxRows: number; searches: number };
+    panes: { n: number; rows: number; maxRows: number; searches: number; kb: number };
+    /** Pictures and canvases: native memory the heap figures leave out. */
+    media: MediaMb;
     /** Transcript rows in the document now: in the panes' always-mounted tails (all of them, and the largest one) and in their virtualized parts. */
     mounted: { tail: number; maxTail: number; head: number };
-    top: Array<{ b: string; rows: number; s: PaneStats["search"] }>;
+    top: Array<{ b: string; rows: number; kb: number; s: PaneStats["search"] }>;
     blocked: Array<{ why: string; heldMin: number }>;
 }
 
@@ -74,6 +76,10 @@ function noteHeap(heap: HeapMb | null, now: number): void {
 export function resetRendererStateForTests(): void {
     lastUsedMb = null;
     lastDrop = null;
+}
+
+function toKb(bytes: number): number {
+    return Math.round(bytes / 1024);
 }
 
 /** Counted from the document, a few queries each report: what is mounted is the document's fact, not a store's. */
@@ -104,9 +110,10 @@ export function collectRendererState(now = Date.now()): RendererState {
         heap,
         drop: lastDrop ? { mb: lastDrop.mb, agoMin: Math.floor((now - lastDrop.at) / 60_000) } : null,
         dom: domNodes(),
-        panes: { n: totals.panes, rows: totals.rows, maxRows: totals.maxRows, searches: totals.searches },
+        panes: { n: totals.panes, rows: totals.rows, maxRows: totals.maxRows, searches: totals.searches, kb: toKb(totals.bytes) },
+        media: mediaMb(),
         mounted: mountedRows(),
-        top: stats.slice(0, TOP_PANES).map((s) => ({ b: s.blockId.slice(0, ID_CHARS), rows: s.rows, s: s.search })),
+        top: stats.slice(0, TOP_PANES).map((s) => ({ b: s.blockId.slice(0, ID_CHARS), rows: s.rows, kb: toKb(s.bytes ?? 0), s: s.search })),
         blocked: recycleBlockerHolds(now).map((h) => ({ why: h.reason, heldMin: Math.floor(h.heldMs / 60_000) })),
     };
 }
