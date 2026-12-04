@@ -638,8 +638,11 @@ function useTileStyle(props: DisplayNodeProps, nodeModel: NodeModelOf) {
             visibility: isRevealGated() ? "hidden" : undefined,
             opacity: leaves() || waiting() ? 0 : reduce ? undefined : isRevealGated() ? 0 : 1,
             // No transition out of the wait: the fade is the animation's, and the two would both run.
+            // `ease-out` on the way out, because the ghost that takes over plays the fade-in backwards with `ease-in`,
+            // and the browser eases after reversing: opacity = ease-in(1 - t), which is 1 - ease-out(t) (tilelayout.scss
+            // `.tile-ghost`). The two curves are one curve, so the hand-over has no step.
             transition: leaves()
-                ? `opacity var(${reduce ? "--duration-fast" : "--duration-base"}) ease-in`
+                ? `opacity var(${reduce ? "--duration-fast" : "--duration-base"}) ease-out`
                 : reduce || enters()
                   ? undefined
                   : `opacity var(--duration-quick) ${EASE_OUT}`,
