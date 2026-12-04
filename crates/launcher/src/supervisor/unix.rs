@@ -416,7 +416,8 @@ pub(crate) async fn run_unix(
     // independently useful number.
     startup_sink.stage_begin("host", "Host startup");
     let host_spawn_t = std::time::Instant::now();
-    let mut host_child = match spawn_host_unix(real_exe, args, &srv.result, &host_env, false) {
+    let mut host_degraded = crate::gpu_safe_mode::start_degraded(&paths.common.cef_cache_dir, &paths.common.logs_dir, &paths.config_dir);
+    let mut host_child = match spawn_host_unix(real_exe, args, &srv.result, &host_env, host_degraded) {
         Some(c) => {
             startup_sink.stage_end(
                 "host",
@@ -458,7 +459,6 @@ pub(crate) async fn run_unix(
     // mem_supervisor + SPEC_MEMORY_PRESSURE_SUPERVISION_2026_06_16.
     let mut oom_restarts: Vec<std::time::Instant> = Vec::new();
     let mut last_abnormal_exit: Option<(i32, std::time::Instant)> = None;
-    let mut host_degraded = false;
     // srv's own restart budgets (SPEC_UNIX_SRV_RESTART_BUDGET_2026_10_24): crashes, and exits while
     // the computer was out of memory, which are waited out like the window process's.
     let mut srv_restarts: Vec<std::time::Instant> = Vec::new();
@@ -775,7 +775,7 @@ pub(crate) async fn run_unix(
                         }
                         host_restarts.push(now);
                         let was_degraded = host_degraded;
-                        if super::repeats_crash(last_abnormal_exit, code, now) {
+                        if super::repeats_crash(last_abnormal_exit, code, now) || crate::gpu_safe_mode::gpu_failed_since_spawn() {
                             host_degraded = true;
                         }
                         last_abnormal_exit = Some((code, now));
@@ -788,7 +788,7 @@ pub(crate) async fn run_unix(
                             if host_degraded { ", degraded: --disable-gpu" } else { "" }
                         ));
                         match spawn_host_unix(real_exe, args, &srv.result, &host_env, host_degraded) {
-                            Some(c) => host_child = c,
+                            Some(c) => host_child = relaunched(c, host_degraded),
                             None => {
                                 log("host relaunch failed to spawn — giving up");
                                 break code;
@@ -926,6 +926,12 @@ pub(crate) async fn run_unix(
     }
     log(&format!("launcher exiting with code {}", exit_code));
     std::process::exit(exit_code);
+}
+
+/// A window process relaunched after a crash: a no-acceleration one is written down if it stays up (`gpu_safe_mode`).
+fn relaunched(child: tokio::process::Child, degraded: bool) -> tokio::process::Child {
+    crate::gpu_safe_mode::remember_if_it_stays_up(degraded, child.id());
+    child
 }
 
 /// A `.deb`/`.rpm` upgrade the app did that now can't be kept running: offer the version
