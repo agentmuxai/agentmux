@@ -1,3 +1,4 @@
+# owner: platform (AgentY's seat)
 name: CI — nightly cross-platform build + test
 
 # Consolidates the former ci-nightly-build.yml (compile-only) and ci-fast.yml /
