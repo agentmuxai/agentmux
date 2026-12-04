@@ -5,6 +5,34 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
         "narko"
+    <div class="status-bar-popover-divider">
+    <div class="status-bar-popover-row" data-testid="lan-this-computer">
+      <span class="status-bar-popover-label">
+        "This computer"
+      <span class="status-bar-popover-mono">
+        "narko"
+    <div class="status-bar-popover-row" data-testid="lan-state">
+      <span class="status-bar-popover-label">
+        "LAN"
+      <span style="text-align:right">
+        "Off: other computers can't find this one"
+    <div class="status-bar-popover-divider">
+    <div class="status-bar-popover-row">
+      <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
+        <span class="status-bar-popover-label">
+          "LAN discovery"
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+        <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
+          <span class="ui-switch-thumb">
+    <div class="status-bar-popover-divider">
+    <div class="status-bar-popover-row">
+      <span class="status-bar-popover-label">
+        "MuxBus Cloud"
+      <button style="margin-left: auto;" type="button" class="ui-button ui-tone-danger ui-density-compact muxbus-login-chip muxbus-login-chip-signin">
+        "Sign in"
+    <div class="status-bar-popover-row" style="justify-content:flex-end">
+      <button data-testid="network-settings-link" type="button" class="ui-button ui-tone-quiet ui-button--link">
+        "All network settings"
 -- details
 <div>
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
@@ -33,6 +61,17 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <button style="font-size: 0.85em;" data-tip="Reveal in File Explorer" type="button" class="ui-button ui-tone-quiet ui-button--link ui-button--opens status-bar-popover-mono status-bar-popover-link">
         "C:\Users\me\.agentmux\channels\stable\data"
     <div class="status-bar-popover-divider">
+    <div class="status-bar-popover-row" data-testid="lan-this-computer">
+      <span class="status-bar-popover-label">
+        "This computer"
+      <span class="status-bar-popover-mono">
+        "NARKO"
+    <div class="status-bar-popover-row" data-testid="lan-state">
+      <span class="status-bar-popover-label">
+        "LAN"
+      <span style="text-align:right">
+        "Off: other computers can't find this one"
+    <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
@@ -47,6 +86,9 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
         "MuxBus Cloud"
       <button style="margin-left: auto;" type="button" class="ui-button ui-tone-danger ui-density-compact muxbus-login-chip muxbus-login-chip-signin">
         "Sign in"
+    <div class="status-bar-popover-row" style="justify-content:flex-end">
+      <button data-testid="network-settings-link" type="button" class="ui-button ui-tone-quiet ui-button--link">
+        "All network settings"
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
@@ -97,6 +139,17 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <button style="font-size: 0.85em;" data-tip="Reveal in File Explorer" type="button" class="ui-button ui-tone-quiet ui-button--link ui-button--opens status-bar-popover-mono status-bar-popover-link">
         "C:\Users\me\.agentmux\channels\stable\data"
     <div class="status-bar-popover-divider">
+    <div class="status-bar-popover-row" data-testid="lan-this-computer">
+      <span class="status-bar-popover-label">
+        "This computer"
+      <span class="status-bar-popover-mono">
+        "NARKO"
+    <div class="status-bar-popover-row" data-testid="lan-state">
+      <span class="status-bar-popover-label">
+        "LAN"
+      <span style="text-align:right">
+        "Off: other computers can't find this one"
+    <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
@@ -111,6 +164,9 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
         "MuxBus Cloud"
       <button style="margin-left: auto;" type="button" class="ui-button ui-tone-danger ui-density-compact muxbus-login-chip muxbus-login-chip-signin">
         "Sign in"
+    <div class="status-bar-popover-row" style="justify-content:flex-end">
+      <button data-testid="network-settings-link" type="button" class="ui-button ui-tone-quiet ui-button--link">
+        "All network settings"
     <div class="status-bar-popover-divider">
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
