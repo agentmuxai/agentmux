@@ -46,7 +46,9 @@ jobs:
             --json number,title,url,createdAt,reviewDecision,statusCheckRollup > prs.json
           wid="$(gh api "repos/$GH_REPO/actions/workflows" --paginate --jq '.workflows[] | select(.path | startswith("dynamic/dependabot/")) | .id' | head -n 1)"
           if [ -n "$wid" ]; then
-            gh api "repos/$GH_REPO/actions/workflows/$wid/runs?per_page=50" --jq '.workflow_runs' > runs.json
+            # Every page of the reporting window (seven days), not the newest 50: failures on a later page must not be missed.
+            since="$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+            gh api -X GET "repos/$GH_REPO/actions/workflows/$wid/runs" -f per_page=100 -f "created=>=$since" --paginate --jq '.workflow_runs[]' | jq -s '.' > runs.json
           else
             echo '[]' > runs.json
           fi
