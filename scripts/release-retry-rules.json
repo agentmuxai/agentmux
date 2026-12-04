@@ -5,6 +5,6 @@
     { "id": "registry-rate-limit", "what": "a registry refused the pull for its rate limit", "pattern": "toomanyrequests|reached your (unauthenticated )?pull rate limit|429 Too Many Requests" },
     { "id": "runner-lost", "what": "the runner lost its connection or was shut down", "pattern": "The hosted runner lost communication with the server|The runner has received a shutdown signal" },
     { "id": "compiler-out-of-memory", "what": "the compiler ran out of memory on a runner", "pattern": "rustc-LLVM ERROR: out of memory" },
-    { "id": "spurious-network", "what": "a package download failed on the network", "pattern": "spurious network error" }
+    { "id": "spurious-network", "what": "a package download failed on the network after its last try", "pattern": "spurious network error \\(0 tries remaining\\)" }
   ]
 }
