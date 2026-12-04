@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use agentmux_common::headless_upgrade::OFFLINE_STAGED_EXIT;
+use agentmux_common::headless_upgrade::{OFFLINE_STAGED_EXIT, OFFLINE_STAGED_SERVICE_EXIT};
 
 use crate::backend::update::plan::UpdatePlan;
 use crate::open_cli::Terminal;
@@ -24,9 +24,18 @@ pub(crate) trait Machine {
     async fn stage(&self, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String>;
     /// Leave the plan for switching to `to` (`rollback`: back to it) for the helper.
     fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String>;
+    /// The exit code for "staged; the last step is the caller's".
+    fn staged_exit(&self) -> i32 {
+        OFFLINE_STAGED_EXIT
+    }
+    /// What the switch will be like, a line.
+    fn switch_line(&self) -> &'static str {
+        NO_SERVER_LINE
+    }
 }
 
 const NO_SERVER_LINE: &str = "  No server is running, so nothing waits: it switches at once and starts AgentMux Headless again.";
+const SERVICE_LINE: &str = "  The release is staged in your own folder, then `agentmux service update` replaces the service's program and starts it again: Windows asks for administrator approval, and the service goes back to this version if the new one does not answer.";
 
 pub(crate) async fn run<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, options: &Options) -> i32 {
     if options.rollback {
@@ -44,7 +53,7 @@ pub(crate) async fn run<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, 
     }
     terminal.say(&format!("AgentMux Headless {} -> {latest}", plan.current));
     terminal.say(&install_line(&plan));
-    terminal.say(NO_SERVER_LINE);
+    terminal.say(machine.switch_line());
     if options.check {
         return 0;
     }
@@ -70,7 +79,7 @@ async fn run_rollback<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, op
     };
     terminal.say(&format!("Roll back AgentMux Headless {} -> {target}", plan.current));
     terminal.say(&install_line(&plan));
-    terminal.say(NO_SERVER_LINE);
+    terminal.say(machine.switch_line());
     if options.check {
         return 0;
     }
@@ -98,7 +107,7 @@ async fn ask<T: Terminal>(terminal: &mut T, options: &Options, question: &str, w
 
 fn leave<M: Machine, T: Terminal>(machine: &M, terminal: &mut T, to: &str, rollback: bool) -> i32 {
     match machine.leave_plan(to, rollback) {
-        Ok(()) => OFFLINE_STAGED_EXIT,
+        Ok(()) => machine.staged_exit(),
         Err(e) => {
             terminal.say(&format!("agentmux update: {e}"));
             1
@@ -135,7 +144,12 @@ struct Local {
 
 impl Machine for Local {
     async fn plan(&self, ask: bool) -> UpdatePlan {
-        crate::backend::update::plan::plan(ask).await
+        let mut plan = crate::backend::update::plan::plan(ask).await;
+        // A service is not upgraded by the page or the server, but this command can stage it: what blocks them does not block this.
+        if crate::backend::update::offline::is_service() {
+            plan.blocked = None;
+        }
+        plan
     }
 
     async fn stage(&self, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String> {
@@ -143,7 +157,21 @@ impl Machine for Local {
     }
 
     fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String> {
+        if crate::backend::update::offline::is_service() {
+            if rollback {
+                return Err("a Windows service is not rolled back by this command".to_string());
+            }
+            return crate::backend::update::offline::leave_staged_for_service(to);
+        }
         crate::backend::update::offline::write_plan_for(to, self.web_port, self.home.clone(), rollback)
+    }
+
+    fn staged_exit(&self) -> i32 {
+        if crate::backend::update::offline::is_service() { OFFLINE_STAGED_SERVICE_EXIT } else { OFFLINE_STAGED_EXIT }
+    }
+
+    fn switch_line(&self) -> &'static str {
+        if crate::backend::update::offline::is_service() { SERVICE_LINE } else { NO_SERVER_LINE }
     }
 }
 

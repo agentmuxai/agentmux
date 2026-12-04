@@ -130,6 +130,21 @@ enum Job {
 /// through the host).
 /// Returns at once with the status; progress follows as events.
 pub fn start() -> Result<AppUpdateStatus, String> {
+    start_job(false)
+}
+
+/// [`start`] for a Windows service install, which the page and the server never download for: this is the person's own command
+/// (`agentmux update`), staging the release in the person's own folder, from which `agentmux service update` installs it.
+pub fn start_for_service() -> Result<AppUpdateStatus, String> {
+    start_job(true)
+}
+
+/// Where a Windows service's next version is staged: the person's own folder, since the service's program folder is not theirs.
+pub(crate) fn service_staging_dir() -> PathBuf {
+    updates_root().join(agentmux_common::headless_upgrade::SERVICE_STAGING_DIR)
+}
+
+fn start_job(for_service: bool) -> Result<AppUpdateStatus, String> {
     let status = check::current_status();
     let (Some(version), Some(asset)) = (status.latest.clone(), status.asset.clone()) else {
         return Err("no newer release is known yet".into());
@@ -150,12 +165,14 @@ pub fn start() -> Result<AppUpdateStatus, String> {
     if let (true, Some(floor)) = (status.state == "available", status.install_first.as_deref()) {
         return Err(check::install_first_message(&status.current, &version, floor));
     }
-    if status.state != "available" || !status.can_download {
+    if status.state != "available" || (!status.can_download && !for_service) {
         return Err("AgentMux can't download this release itself; use the release page".into());
     }
     // A portable's new folder goes beside the running one; a setup.exe
     // install's installer is kept as is; an AppImage's next one goes beside it.
     let job = match check::install_kind() {
+        InstallKind::HeadlessService { .. } if for_service => Job::Headless(service_staging_dir()),
+        _ if for_service => return Err("this is not a Windows service install".into()),
         InstallKind::WindowsPortable { root } | InstallKind::LinuxPortable { root } => Job::Portable(root),
         InstallKind::HeadlessUser { base, .. } => Job::Headless(base),
         // A macOS app's .dmg is staged like a setup.exe installer; the

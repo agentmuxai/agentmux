@@ -1007,6 +1007,12 @@ fn run_update_offline(paths: &DataPaths, srv: &Path, port: u16, args: &[String])
     command.status()
 }
 
+/// A Windows service's last step: the staged program's `service update`, which replaces the service's program, asks Windows for
+/// administrator approval and watches the new version start. It keeps the person's console.
+fn run_staged_service_update(paths: &DataPaths, staged: &Path) -> std::io::Result<std::process::ExitStatus> {
+    Command::new(staged).arg("--channel").arg(&paths.channel).args(["service", "update"]).status()
+}
+
 /// Remove what the install command put in place: stop it, take away its login service, its links and its program
 /// folder, and (only with `--remove-data`, asked first) this channel's own folder.
 fn cmd_uninstall(paths: &DataPaths, remove_data: bool, yes: bool) -> i32 {

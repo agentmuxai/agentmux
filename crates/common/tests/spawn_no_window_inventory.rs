@@ -88,6 +88,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/main.rs", "&srv", 3,
      "no-window: calls no_window() in this file; of these three, one is the Unix-only exec that becomes the server and the other two are clients (sign-in, and update when no server runs) that keep the person's console for their question"),
+    ("crates/srv/src/agentmux_cli/main.rs", "staged", 1,
+     "no-window: calls no_window() in this file; the person's own console runs the staged program's service update, which asks Windows for approval"),
     ("crates/srv/src/agentmux_cli/main.rs", "exe", 1,
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/main.rs", "srv", 1,

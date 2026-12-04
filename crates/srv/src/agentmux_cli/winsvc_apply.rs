@@ -24,6 +24,11 @@ use super::winservice;
 /// The seconds a start or a stop may take before it is called stuck.
 const WAIT_SECS: u64 = 60;
 
+/// How long an updated service may take to answer as the new version (its first start copies the previous version's data
+/// forward), and how often it is looked at meanwhile.
+const WATCH_SECS: u64 = 300;
+const WATCH_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// What the step says, to its window and to the log file the person's command reads.
 struct Report {
     file: Option<std::fs::File>,
@@ -241,6 +246,7 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
         win::set_service_environment(&winservice::service_name(channel), &[format!("{}={}", owner_only::KEY_READERS_ENV, readers.join(","))])?;
     }
     claim_folders(layout, &sid)?;
+    let previous = previous_version(layout, crate::VERSION);
     if let Some(stage) = stage {
         place_version(layout, stage)?;
     }
@@ -250,11 +256,78 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
         report.say(&format!("Note: {e}"));
     }
     report.say("Starting the service.");
-    win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()))?;
+    let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
+    // An update is watched until the new version answers, and put back on the version it was on when it does not.
+    let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
+    let held = started.and_then(|()| watch(service, channel, layout, crate::VERSION, report));
+    match held {
+        Ok(()) => {
+            report.say(&format!("The service answers as {}; it was {previous}.", crate::VERSION));
+            after_install_lines(channel, layout, report);
+            Ok(())
+        }
+        Err(why) => roll_back(service, channel, layout, &previous, &why, report),
+    }
+}
+
+fn after_install_lines(channel: &str, layout: &Layout, report: &mut Report) {
     for line in plan::after_install(&winservice::service_name(channel), &layout.exe, &layout.data_root) {
         report.say(&line);
     }
-    Ok(())
+}
+
+/// The version the service runs now, when this install replaces another version of it: the folder `current` leads to, unless that is
+/// the version being installed.
+fn previous_version(layout: &Layout, this: &str) -> Option<String> {
+    let target = std::fs::read_link(&layout.current).ok()?;
+    let name = target.file_name()?.to_string_lossy().into_owned();
+    (name != this && layout.program_root.join(&name).is_dir()).then_some(name)
+}
+
+/// Whether the service of `version` answers: its port file names a port that answers `/health`. The file is the version's own (the
+/// key and the port are written under the version's name), so an old version's answer is never taken for the new one's.
+fn answers(channel: &str, layout: &Layout, version: &str) -> bool {
+    let key = plan::key_file(&layout.data_root, channel, version);
+    std::fs::read_to_string(plan::port_file(&key)).ok().and_then(|s| s.trim().parse::<u16>().ok()).is_some_and(super::process::health_ok)
+}
+
+/// Look at the service until it answers as `version`: `Err` with the reason when it stops first or does not answer in time.
+fn wait_for_answer(version: &str, limit: std::time::Duration, poll: std::time::Duration, mut answers: impl FnMut() -> bool, mut stopped: impl FnMut() -> bool, sleep: impl Fn(std::time::Duration)) -> Result<(), String> {
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        if answers() {
+            return Ok(());
+        }
+        if stopped() {
+            return Err(format!("the service stopped before it answered as {version}"));
+        }
+        if waited >= limit {
+            return Err(format!("the service did not answer as {version} within {} seconds", limit.as_secs()));
+        }
+        sleep(poll);
+        waited += poll;
+    }
+}
+
+fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, report: &mut Report) -> Result<(), String> {
+    report.say(&format!("Waiting for the service to answer as {version} (up to {WATCH_SECS} seconds)."));
+    let stopped = || service.query_status().is_ok_and(|s| s.current_state == windows_service::service::ServiceState::Stopped);
+    wait_for_answer(version, std::time::Duration::from_secs(WATCH_SECS), WATCH_POLL, || answers(channel, layout, version), stopped, std::thread::sleep)
+}
+
+/// The new version did not come up: stop it, lead `current` back to the version it was, start that and see it answer. The error
+/// says why the update did not finish, and that the service is back (or, when it is not, that it is not).
+fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, report: &mut Report) -> Result<(), String> {
+    report.say(&format!("{why}. Putting the service back on {previous}."));
+    let _ = win::stop(service, WAIT_SECS);
+    let back = agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.program_root.join(previous))
+        .map_err(|e| format!("cannot point {} back at {previous}: {e}", layout.current.display()))
+        .and_then(|()| win::start(service, WAIT_SECS))
+        .and_then(|()| watch(service, channel, layout, previous, report));
+    match back {
+        Ok(()) => Err(format!("the update to {} did not finish: {why}. The service is back on {previous}.", crate::VERSION)),
+        Err(e) => Err(format!("the update to {} did not finish: {why}, and the service could not be put back on {previous}: {e}. `agentmux service status` says how it is.", crate::VERSION)),
+    }
 }
 
 /// Every check that needs no service: the folders above, and a program folder or data root that is already there (it must be
@@ -368,6 +441,55 @@ fn place_version(layout: &Layout, stage: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    #[test]
+    fn the_watch_ends_when_the_new_version_answers_or_the_service_stops_or_the_time_is_up() {
+        let looks = Cell::new(0u32);
+        let ok = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || { looks.set(looks.get() + 1); looks.get() == 3 }, || false, |_| {});
+        assert!(ok.is_ok() && looks.get() == 3, "it looks again until the answer comes");
+        let stopped = wait_for_answer("0.60.57", Duration::from_secs(10), Duration::from_secs(1), || false, || true, |_| {});
+        assert!(stopped.unwrap_err().contains("stopped before it answered as 0.60.57"));
+        let slept = Cell::new(0u32);
+        let late = wait_for_answer("0.60.57", Duration::from_secs(5), Duration::from_secs(1), || false, || false, |_| slept.set(slept.get() + 1));
+        assert!(late.unwrap_err().contains("did not answer as 0.60.57 within 5 seconds") && slept.get() == 5);
+    }
+
+    #[test]
+    fn the_previous_version_is_the_folder_current_leads_to_unless_it_is_this_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Headless");
+        for v in ["0.60.56", "0.60.57"] {
+            std::fs::create_dir_all(root.join(v).join("bin")).unwrap();
+        }
+        let layout = Layout { program_root: root.clone(), version_dir: root.join("0.60.57"), current: root.join("current"), exe: root.join("current").join("bin").join("agentmux.exe"), data_root: dir.path().join("data") };
+        assert_eq!(previous_version(&layout, "0.60.57"), None, "no link yet: a first install");
+        agentmux_common::data_paths::ensure_history_link(&layout.current, &root.join("0.60.56")).unwrap();
+        assert_eq!(previous_version(&layout, "0.60.57").as_deref(), Some("0.60.56"));
+        assert_eq!(previous_version(&layout, "0.60.56"), None, "the same version again is not an update");
+    }
+
+    #[test]
+    fn a_version_answers_only_through_its_own_port_file() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let layout = Layout { program_root: dir.path().join("p"), version_dir: dir.path().join("p").join("1"), current: dir.path().join("p").join("current"), exe: dir.path().join("e"), data_root: dir.path().join("data") };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 256];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        });
+        let key = plan::key_file(&layout.data_root, "stable", "0.60.57");
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(plan::port_file(&key), port.to_string()).unwrap();
+        assert!(!answers("stable", &layout, "0.60.56"), "another version's files say nothing of this one");
+        assert!(answers("stable", &layout, "0.60.57"));
+    }
 
     /// Needs an elevated token (the take-over uses the right to take ownership), so it does nothing in a terminal that is not.
     #[test]
