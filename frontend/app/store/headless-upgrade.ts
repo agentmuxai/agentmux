@@ -11,7 +11,7 @@
 // drops and comes back while the old server is still waiting for agents is not that: the phase never got past `asked`.
 // Any other tab only gets the status bar's offer to reload.
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import { freshSrvVersion, srvInfo, srvLinkDown, UI_VERSION } from "./srv-info";
 
 const KEY = "amx-upgrade-started";
@@ -130,6 +130,15 @@ export function upgradeView(state: string | undefined, reason: string | null): V
     const s = started();
     const outcome = s ? outcomeOf(s, freshSrvVersion(), underwayState(state)) : null;
     return viewOf(s, outcome, state, srvLinkDown(), reason);
+}
+
+/**
+ * A connection has answered with its `srvinfo` (`serverVersion`): the status this tab holds is the last connection's, which
+ * is the old server's "restarting" when the restart has only just reached the page. Asks for the status again (`load`), so the
+ * cover and the rollback note are judged from what the server that answered says. Only for a tab that started an upgrade.
+ */
+export function refreshOnFreshServer(serverVersion: string | undefined, load: () => void): void {
+    if (serverVersion !== undefined && untrack(started) !== null) load();
 }
 
 /** The person closed the "did not start" note. */

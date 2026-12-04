@@ -8,8 +8,8 @@
 import { createEffect, Match, Switch, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { Button } from "@/app/element/ui";
-import { appUpdate, releaseDownload } from "@/app/store/app-update";
-import { actOnServer, dismissUpgradeNote, upgradeView } from "@/app/store/headless-upgrade";
+import { appUpdate, loadAppUpdate, releaseDownload } from "@/app/store/app-update";
+import { actOnServer, dismissUpgradeNote, refreshOnFreshServer, upgradeView } from "@/app/store/headless-upgrade";
 import { freshSrvVersion, srvLinkDown } from "@/app/store/srv-info";
 import { getApi } from "@/util/app-api";
 import "./UpgradeOverlay.scss";
@@ -26,6 +26,8 @@ const UpgradeOverlay = (): JSX.Element => {
         freshSrvVersion();
         actOnServer(state, () => getApi().reloadWindow());
     });
+    // A new connection's answer comes with the status the server has now, not the one the last connection left behind.
+    createEffect(() => refreshOnFreshServer(freshSrvVersion(), () => void loadAppUpdate()));
     const upgrading = () => {
         const v = view();
         return v.kind === "upgrading" ? v : null;

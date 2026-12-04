@@ -11,6 +11,7 @@ import {
     nextPhase,
     noteUpgradeStarted,
     outcomeOf,
+    refreshOnFreshServer,
     stepOf,
     upgradeView,
     viewOf,
@@ -147,6 +148,18 @@ describe("the note this tab keeps, over a whole upgrade", () => {
         // Closing the note ends it, and the tab no longer follows the upgrade.
         clearUpgradeStarted();
         expect(upgradeView("ready", null)).toEqual({ kind: "hidden" });
+    });
+
+    it("asks for the status again when a new connection has answered, only for a tab that started an upgrade", () => {
+        const load = vi.fn();
+        refreshOnFreshServer("0.60.54", load);
+        expect(load).not.toHaveBeenCalled();
+        onSrvInfo({ version: "0.60.54" });
+        noteUpgradeStarted("0.60.55");
+        refreshOnFreshServer(undefined, load);
+        expect(load).not.toHaveBeenCalled();
+        refreshOnFreshServer("0.60.54", load);
+        expect(load).toHaveBeenCalledTimes(1);
     });
 
     it("is not fooled by a connection that drops and returns while agents are still waited for", () => {
