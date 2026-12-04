@@ -41,7 +41,7 @@ pub fn display_socket_path(display: &str) -> Option<String> {
 }
 
 /// Ask the server for `deadline`. Never blocks longer than that.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn probe_display(display: &str, deadline: Duration) -> X11Liveness {
     if display.trim().is_empty() {
         return X11Liveness::NoDisplay;
@@ -53,7 +53,7 @@ pub fn probe_display(display: &str, deadline: Duration) -> X11Liveness {
 }
 
 /// Ask the X socket at `path` for `deadline`.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn probe_path(path: &std::path::Path, deadline: Duration) -> X11Liveness {
     use std::io::{Read, Write};
     let Some(path) = path.to_str() else { return X11Liveness::NotChecked };
@@ -79,7 +79,7 @@ pub fn probe_path(path: &std::path::Path, deadline: Duration) -> X11Liveness {
 }
 
 /// How a non-blocking connect ended.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 enum Connect {
     Connected(std::os::unix::net::UnixStream),
     /// The socket is missing or refuses: the failure is immediate, nothing waits on it.
@@ -89,7 +89,7 @@ enum Connect {
 }
 
 /// A non-blocking `connect()`, so a full backlog (EAGAIN) cannot hold us.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn connect_with_deadline(path: &str, deadline: Duration) -> Connect {
     use std::os::fd::{FromRawFd, OwnedFd};
     let bytes = path.as_bytes();
@@ -133,11 +133,11 @@ fn connect_with_deadline(path: &str, deadline: Duration) -> Connect {
     }
 }
 
-/// Probe `DISPLAY` and, when its server is hung, remove it (and `XAUTHORITY`, which only belongs
-/// with it) from this process's environment so nothing started from here waits on it. Returns the
+/// Probe `DISPLAY` and, when its server is hung, remove it from this
+/// process's environment so nothing started from here waits on it. Returns the
 /// display that was dropped. Call while the process is single-threaded, before anything that
 /// inherits the environment is started.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 pub fn drop_display_if_unresponsive(deadline: Duration) -> Option<String> {
     let display = std::env::var("DISPLAY").ok()?;
     if probe_display(&display, deadline) != X11Liveness::Unresponsive {
@@ -164,7 +164,7 @@ pub fn drop_hung_display_at_start(report: impl Fn(&str)) {
     let _ = report;
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
