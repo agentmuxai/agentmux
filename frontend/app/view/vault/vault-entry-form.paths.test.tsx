@@ -98,6 +98,7 @@ const req = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     why: "to open the invoices",
     requested_ms: 0,
     block_id: "",
+    pane: "",
     vault: "",
     ...over,
 });

@@ -42,6 +42,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Builder",
     block_id: PANE,
+    pane: PANE,
     entry_id: "api-key-github",
     entry_label: "GitHub token",
     what: "value",
@@ -78,6 +79,7 @@ const request = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     why: "run the migrations",
     requested_ms: Date.now(),
     block_id: PANE,
+    pane: PANE,
     vault: "",
     ...over,
 });
@@ -228,8 +230,8 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("asks a request with no pane on screen in the Vault pane's list, not in any pane", async () => {
-        uses = [use({ block_id: "", entry_label: "Parked token" })];
-        requests = [request({ block_id: "", label: "Parked URL" })];
+        uses = [use({ block_id: "", pane: "", entry_label: "Parked token" })];
+        requests = [request({ block_id: "", pane: "", label: "Parked URL" })];
         await refreshVault();
         expect(paneRequests.of("")).toHaveLength(0);
         render(() => <VaultRequestsList onFill={vi.fn()} focused={() => "req-1"} />);
@@ -244,7 +246,7 @@ describe("an agent's Vault requests as cards in its pane", () => {
     it("shows the same request in the agent's pane the moment the pane opens, and one answer settles both places", async () => {
         // The agent had no pane on screen when it asked (parked): srv still names its pane, so the toast's "Go to agent" lands on a
         // pane that has the card, and the Vault pane's list has the same request.
-        uses = [use({ entry_label: "Parked token" })];
+        uses = [use({ block_id: "", entry_label: "Parked token" })];
         await refreshVault();
         const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
         expect((await screen.findByRole("region", { name: "Agents' requests" })).textContent).toContain("Parked token");

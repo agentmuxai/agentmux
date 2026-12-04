@@ -28,16 +28,18 @@ const ASKED: &str = "asked to use it";
 /// with no answer is recorded as such at once; every other outcome is recorded
 /// by the caller, with what it did.
 pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: UseRequest, wait: Duration, headline: &str) -> (Ended, Option<UseAnswer>) {
-    // The card lives in the asking agent's own pane, so it stays named even while no window shows that pane: the pane
-    // shows it the moment it opens (the toast's "Go to agent"), and the Vault pane's list has the same request.
-    let shown = shown_pane(state, &request.block_id);
+    // The card lives in the asking agent's own pane: `pane` keeps it named while no window shows the pane, so the pane has
+    // the card the moment it opens (the toast's "Go to agent"); `block_id` is empty then, as the lists that ask in every
+    // window read it.
+    request.pane = request.block_id.clone();
+    request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
     let was_unseen = !request.set_by.is_empty();
     let (id, entry, label, agent) = (request.id.clone(), request.entry_id.clone(), request.entry_label.clone(), request.agent.clone());
     let agent_reason = request.agent_reason.clone();
     let target = target_of(&request);
-    let attention_block = if shown.is_empty() { attention_block.to_string() } else { shown };
+    let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
     let answer = uses::uses().ask(request, wait);
     let _waiting = Waiting::new(id, state.clone());
@@ -108,8 +110,8 @@ fn target_of(r: &UseRequest) -> String {
     }
 }
 
-/// `block_id` while a window shows that pane, else none: where the person's attention goes for a request from an agent
-/// whose pane no window holds (a parked agent, a closed window) is the window that asked, not a pane nobody sees.
+/// `block_id` while a window shows that pane, else none: a request from an agent whose pane no window holds (a parked
+/// agent, a closed window) is asked in every window, where it can be answered, not as a card nobody sees.
 pub(super) fn shown_pane(state: &AppState, block_id: &str) -> String {
     let shown = !block_id.is_empty() && crate::backend::notify::router::resolve_click_target(&state.mstore, block_id).is_some_and(|t| !t.window_ids.is_empty());
     if shown {

@@ -30,6 +30,9 @@ pub struct UseRequest {
     /// The asking agent's own pane, where the person answers it; empty when it
     /// has none.
     pub block_id: String,
+    /// The asking agent's own pane, whether or not a window shows it: its card is there the moment the pane opens (the
+    /// toast's "Go to agent"). `block_id` stays empty while no window shows the pane, for the lists that ask in every window.
+    pub pane: String,
     pub entry_id: String,
     pub entry_label: String,
     /// What is being filled: "Card number", "Social Security number".

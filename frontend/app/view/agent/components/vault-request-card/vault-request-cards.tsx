@@ -100,7 +100,7 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
                 <Button tone="quiet" onClick={() => declineRequest(r.id).catch(() => {})}>
                     Not now
                 </Button>
-                <Button tone="accent" onClick={() => openPaneModal(r.block_id, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
+                <Button tone="accent" onClick={() => openPaneModal(r.block_id || r.pane, RequestForm, { request: r }, { source: "vault-request-form", waits: false, operatorOnly: true })}>
                     Add it
                 </Button>
             </div>
@@ -110,8 +110,9 @@ export function VaultRequestCard(props: { request: VaultRequest } & PaneRequestP
 }
 
 /** Keeps one card per item of `list()` that names a pane, for as long as srv's
- *  list has it. */
-function follow<T extends { id: string; block_id: string }>(list: () => T[], push: (item: T) => PaneRequestHandle): void {
+ *  list has it. A request from an agent no window shows names its pane too (`pane`): the card is there the moment the pane
+ *  opens, and the Vault pane's list has the same request. */
+function follow<T extends { id: string; block_id: string; pane: string }>(list: () => T[], push: (item: T) => PaneRequestHandle): void {
     const shown = new Map<string, PaneRequestHandle>();
     createEffect(
         on(list, (items) => {
@@ -122,7 +123,7 @@ function follow<T extends { id: string; block_id: string }>(list: () => T[], pus
                 shown.delete(id);
             }
             for (const item of items) {
-                if (!item.block_id || shown.has(item.id)) continue;
+                if (!(item.block_id || item.pane) || shown.has(item.id)) continue;
                 shown.set(item.id, push(item));
             }
         })
@@ -138,9 +139,9 @@ export function startVaultRequestCards(): void {
     followVault();
     createRoot(() => {
         follow(vaultUses, (u) =>
-            paneRequests.push(u.block_id, { source: "vault-use", operatorOnly: true, what: "asks to use a secret", Component: VaultUseCard, props: { use: u }, summary: clip(u.entry_label, CLIP.label), deadlineMs: u.goes_ahead ? u.deadline_ms : undefined, waits: false })
+            paneRequests.push(u.block_id || u.pane, { source: "vault-use", operatorOnly: true, what: "asks to use a secret", Component: VaultUseCard, props: { use: u }, summary: clip(u.entry_label, CLIP.label), deadlineMs: u.goes_ahead ? u.deadline_ms : undefined, waits: false })
         );
-        follow(vaultRequests, (r) => paneRequests.push(r.block_id, { source: "vault-request", operatorOnly: true, Component: VaultRequestCard, props: { request: r }, summary: clip(r.label, CLIP.label), waits: false }));
+        follow(vaultRequests, (r) => paneRequests.push(r.block_id || r.pane, { source: "vault-request", operatorOnly: true, Component: VaultRequestCard, props: { request: r }, summary: clip(r.label, CLIP.label), waits: false }));
     });
     // Requests made before this window started. Only the requests: reading the
     // entries could make the keychain ask the person at startup.

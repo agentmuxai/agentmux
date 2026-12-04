@@ -739,8 +739,8 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         label: label.clone(),
         why: reason.clone(),
         requested_ms: agentmux_common::time::now_ms_u64(),
-        // The asking agent's own pane, shown or not: its card is there when the pane opens.
-        block_id: pane.clone().unwrap_or_default(),
+        block_id: super::vault_ask::shown_pane(&state, pane.as_deref().unwrap_or("")),
+        pane: pane.clone().unwrap_or_default(),
     };
     let (request_id, answer) = match requests::requests().ask(req, pane.is_some()) {
         // The person already answered this agent's ask for this entry.

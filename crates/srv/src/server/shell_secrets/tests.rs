@@ -440,14 +440,16 @@ async fn a_rotations_approval_covers_exactly_its_own_secrets() {
 }
 
 #[tokio::test]
-async fn an_agent_whose_pane_no_window_shows_still_has_its_card_named_for_that_pane() {
+async fn an_agent_whose_pane_no_window_shows_is_asked_in_every_window_and_its_pane_is_named() {
     // A parked agent: its pane is in no tab of any window.
     let parked = format!("block-{}", uuid::Uuid::new_v4());
     let s = Setup { block: parked.clone(), ..setup().await };
     s.state.reactive_handler.register_agent_full(&s.auth.agent_id, &parked, None, 1, None, Some(&s.uid), "test.runtime").unwrap();
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     assert!(run(&s, &wanted(&s), false).await.ok().flatten().is_some());
-    assert_eq!(ask.await.unwrap().block_id, parked, "the card is named for the agent's pane, so it shows there the moment the pane opens");
+    let asked = ask.await.unwrap();
+    assert_eq!(asked.block_id, "", "no card nobody sees: every window asks");
+    assert_eq!(asked.pane, parked, "and the request names the agent's pane, so the card is there the moment the pane opens");
 }
 
 #[tokio::test]

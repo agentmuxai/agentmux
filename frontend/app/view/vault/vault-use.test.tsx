@@ -37,6 +37,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     change: false,
     requested_ms: 1,
     block_id: "pane-1",
+    pane: "pane-1",
     deadline_ms: 1,
     expires_ms: 1,
     goes_ahead: false,
