@@ -6,7 +6,6 @@
 1 crates/srv-core/src/adoption.rs::channel-name
 1 crates/srv-core/src/backend/build_cache_service.rs::startup-mode
 2 crates/srv-core/src/backend/update/check.rs::channel-name
-1 crates/srv-core/src/backend/update/install.rs::startup-mode
 1 crates/srv-core/src/muxbus/wan_presence/policy.rs::channel-name
 1 crates/srv/src/agentmux_cli/reach.rs::channel-name
 1 crates/srv/src/server/agent_handlers/composer_origin.rs::headless-flag
