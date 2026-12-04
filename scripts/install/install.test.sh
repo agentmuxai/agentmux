@@ -153,7 +153,8 @@ else
     }
     run_install() { # <release dir> [extra args...]
         rel="$1"; shift
-        rm -rf "$W/h" && mkdir -p "$W/h"
+        if [ -z "${KEEP_HOME:-}" ]; then rm -rf "$W/h"; fi
+        mkdir -p "$W/h"
         HOME="$W/h" AGENTMUX_INSTALL_ROOT="$W/none" AGENTMUX_INSTALL_OS=Linux AGENTMUX_INSTALL_ARCH=x86_64 AGENTMUX_INSTALL_PM=none \
             AGENTMUX_INSTALL_TEST_KEYS="${KEYS:-$TESTKEYS}" AGENTMUX_INSTALL_RELEASE_BASE="$rel" sh "$SCRIPT" --no-launch --method download --version "$VER" "$@"
     }
@@ -371,6 +372,38 @@ else
     PATH="$W/h/.local/bin:$PATH" refuses_to_contain "no PATH hint when the folder is already on the PATH" "export PATH" run_install "$W/good"
     expect "the server install gives the full path to run now" 0 "run it now with the full path:  $W/hs/.local/bin/agentmux" run_server_install "$W/sgood"
     expect "the server install gives the PATH line too" 0 'export PATH="$HOME/.local/bin:$PATH"' run_server_install "$W/sgood"
+
+    # ---- the PATH line is put in the file the person's own shell reads (macOS's zsh never reads ~/.profile) ----
+    marked() { grep -c ">>> agentmux PATH >>>" "$1" 2> /dev/null; }
+    SHELL=/bin/zsh expect "zsh: the files are named" 0 "added ~/.local/bin to your PATH in $W/h/.zprofile and $W/h/.zshrc" run_install "$W/good"
+    [ "$(marked "$W/h/.zprofile")" = 1 ] && [ "$(marked "$W/h/.zshrc")" = 1 ] && pass "zsh: ~/.zprofile and ~/.zshrc each get the block" || fail "zsh: ~/.zprofile and ~/.zshrc each get the block"
+    [ ! -e "$W/h/.profile" ] && pass "zsh: ~/.profile is left alone" || fail "zsh: ~/.profile is left alone"
+    grep -qF 'export PATH="$HOME/.local/bin:$PATH"' "$W/h/.zprofile" && pass "the block puts ~/.local/bin on the PATH" || fail "the block puts ~/.local/bin on the PATH"
+    SHELL=/bin/zsh KEEP_HOME=1 expect "a second run says the lines are there already" 0 "already has the lines" run_install "$W/good" --force
+    [ "$(marked "$W/h/.zprofile")" = 1 ] && pass "a second run does not add the block again" || fail "a second run does not add the block again"
+    ( HOME="$W/h"; PATH="/usr/bin:/bin"; . "$W/h/.zprofile"; case ":$PATH:" in *":$W/h/.local/bin:"*) exit 0 ;; *) exit 1 ;; esac ) && pass "sourcing the file puts ~/.local/bin on the PATH" || fail "sourcing the file puts ~/.local/bin on the PATH"
+    SHELL=/bin/bash expect "bash on Linux: ~/.profile when there is no ~/.bash_profile" 0 "added ~/.local/bin to your PATH in $W/h/.profile" run_install "$W/good"
+    mkdir -p "$W/h" && : > "$W/h/.bash_profile" && : > "$W/h/.bashrc"
+    SHELL=/bin/bash KEEP_HOME=1 expect "bash: an existing ~/.bash_profile and ~/.bashrc are the ones used" 0 "in $W/h/.bash_profile and $W/h/.bashrc" run_install "$W/good"
+    SHELL=/usr/bin/fish expect "fish: a file of its own in conf.d" 0 "in $W/h/.config/fish/conf.d/agentmux.fish" run_install "$W/good"
+    grep -qF 'set -gx PATH "$HOME/.local/bin" $PATH' "$W/h/.config/fish/conf.d/agentmux.fish" && pass "fish: the block is fish syntax" || fail "fish: the block is fish syntax"
+    SHELL= expect "no known shell: ~/.profile" 0 "added ~/.local/bin to your PATH in $W/h/.profile" run_install "$W/good"
+    SHELL=/bin/zsh expect "--no-modify-path says how to do it by hand" 0 "to add it to the PATH of this shell" run_install "$W/good" --no-modify-path
+    [ ! -e "$W/h/.zprofile" ] && [ ! -e "$W/h/.zshrc" ] && pass "--no-modify-path writes no startup file" || fail "--no-modify-path writes no startup file"
+    SHELL=/bin/zsh PATH="$W/h/.local/bin:$PATH" run_install "$W/good" > /dev/null 2>&1
+    [ ! -e "$W/h/.zprofile" ] && pass "nothing is written when ~/.local/bin is on the PATH already" || fail "nothing is written when ~/.local/bin is on the PATH already"
+    # The file choice per system, from the script's own functions.
+    path_files_for() { # <OS: linux|macos> <shell path> <home>
+        ( OS="$1"; SHELL="$2"; HOME="$3"; eval "$(sed -n '/^# ---- the PATH ----/,/^# ---- Linux ----/p' "$SCRIPT")"; path_files | tr '
+' ' ' )
+    }
+    mkdir -p "$W/hm"
+    [ "$(path_files_for macos "" "$W/hm")" = "$W/hm/.zprofile $W/hm/.zshrc " ] && pass "macOS with no \$SHELL set: zsh's files" || fail "macOS with no \$SHELL set: zsh's files ($(path_files_for macos "" "$W/hm"))"
+    [ "$(path_files_for macos /bin/bash "$W/hm")" = "$W/hm/.bash_profile " ] && pass "bash on macOS: ~/.bash_profile, never ~/.profile" || fail "bash on macOS: ~/.bash_profile, never ~/.profile"
+    mkdir -p "$W/hp" "$W/hl" && : > "$W/hp/.profile" && : > "$W/hl/.bash_login"
+    [ "$(path_files_for macos /bin/bash "$W/hp")" = "$W/hp/.profile " ] && pass "bash on macOS with only ~/.profile: that file, so a new ~/.bash_profile does not shadow it" || fail "bash on macOS with only ~/.profile ($(path_files_for macos /bin/bash "$W/hp"))"
+    [ "$(path_files_for linux /bin/bash "$W/hl")" = "$W/hl/.bash_login " ] && pass "bash with only ~/.bash_login: that file" || fail "bash with only ~/.bash_login ($(path_files_for linux /bin/bash "$W/hl"))"
+    [ "$(path_files_for linux "" "$W/hm")" = "$W/hm/.profile " ] && pass "Linux with no \$SHELL set: ~/.profile" || fail "Linux with no \$SHELL set: ~/.profile"
 
     # With the app's real key the test signature must not verify.
     expect "another key's signature is refused" 1 "signature does not match" env AGENTMUX_INSTALL_TEST_KEYS="k1:m9HRZ4UOiBU2vyrjlHXj1D0CjfhAazI2DGdII9JSJLE=" HOME="$W/h" AGENTMUX_INSTALL_ROOT="$W/none" AGENTMUX_INSTALL_OS=Linux AGENTMUX_INSTALL_ARCH=x86_64 AGENTMUX_INSTALL_PM=none AGENTMUX_INSTALL_RELEASE_BASE="$W/good" sh "$SCRIPT" --no-launch --method download --version "$VER"
