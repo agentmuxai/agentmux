@@ -29,6 +29,8 @@ pub enum Action {
 
 #[derive(Debug)]
 struct Turn {
+    /// When the controller's turn started (`TurnActivityTracker::pass_started_ms`): a different value is another turn.
+    pass: Option<i64>,
     first_seen: Instant,
     cancelled_at: Option<Instant>,
     stopped: bool,
@@ -41,13 +43,14 @@ pub struct AcpTurns {
 }
 
 impl AcpTurns {
-    /// One pass: `in_turn` are the ACP controllers in a turn now. A turn that has ended is forgotten, so a later turn of the
-    /// same controller starts its grace again.
-    pub fn step(&mut self, now: Instant, in_turn: &[String]) -> Vec<Action> {
-        self.turns.retain(|block, _| in_turn.contains(block));
+    /// One pass: `in_turn` are the ACP controllers in a turn now, each with when its turn started. A turn that has ended
+    /// is forgotten, and so is one that was replaced by another between two passes (a queued message the harness took
+    /// straight after the end of the turn that was cancelled), so each turn gets its own grace.
+    pub fn step(&mut self, now: Instant, in_turn: &[(String, Option<i64>)]) -> Vec<Action> {
+        self.turns.retain(|block, turn| in_turn.iter().any(|(b, pass)| b == block && *pass == turn.pass));
         let mut actions = Vec::new();
-        for block in in_turn {
-            let turn = self.turns.entry(block.clone()).or_insert(Turn { first_seen: now, cancelled_at: None, stopped: false });
+        for (block, pass) in in_turn {
+            let turn = self.turns.entry(block.clone()).or_insert(Turn { pass: *pass, first_seen: now, cancelled_at: None, stopped: false });
             match turn.cancelled_at {
                 None if now.duration_since(turn.first_seen) >= GRACE => {
                     turn.cancelled_at = Some(now);
@@ -84,8 +87,12 @@ impl AcpTurns {
 mod tests {
     use super::*;
 
-    fn blocks(ids: &[&str]) -> Vec<String> {
-        ids.iter().map(|s| s.to_string()).collect()
+    fn blocks(ids: &[&str]) -> Vec<(String, Option<i64>)> {
+        ids.iter().map(|s| (s.to_string(), Some(1))).collect()
+    }
+
+    fn pass(block: &str, pass: i64) -> Vec<(String, Option<i64>)> {
+        vec![(block.to_string(), Some(pass))]
     }
 
     #[test]
@@ -140,5 +147,18 @@ mod tests {
         turns.step(t0 + GRACE, &blocks(&["b"]));
         assert_eq!(turns.cancel_in_s("b", t0 + GRACE), 0);
         assert_eq!(turns.cancel_in_s("unknown", t0), 0);
+    }
+
+    #[test]
+    fn a_queued_message_that_starts_the_next_turn_between_two_passes_gets_its_own_grace() {
+        let mut turns = AcpTurns::default();
+        let t0 = Instant::now();
+        turns.step(t0, &pass("b", 100));
+        assert_eq!(turns.step(t0 + GRACE, &pass("b", 100)), [Action::Cancel("b".into())]);
+        // The harness obeyed the cancel and started its queued message before the restart looked again.
+        assert!(turns.step(t0 + GRACE + Duration::from_secs(2), &pass("b", 200)).is_empty());
+        assert!(turns.step(t0 + GRACE + CANCEL_ANSWER, &pass("b", 200)).is_empty(), "not stopped as if it had ignored the cancel");
+        assert_eq!(turns.cancel_in_s("b", t0 + GRACE + Duration::from_secs(22)), 100, "its seconds start again");
+        assert_eq!(turns.step(t0 + GRACE * 2 + Duration::from_secs(2), &pass("b", 200)), [Action::Cancel("b".into())], "the new turn's grace");
     }
 }
