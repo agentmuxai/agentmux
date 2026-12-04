@@ -45,7 +45,10 @@ if ($Install) {
 
 if (-not $AgentMux) {
     $found = Get-Command agentmux -ErrorAction SilentlyContinue
+    # The installer puts its bin folder on the PATH in the registry, which this session does not see until it is reopened.
+    $installed = Join-Path $env:LOCALAPPDATA 'AgentMux\Headless\current\bin\agentmux.exe'
     if ($found) { $AgentMux = $found.Source }
+    elseif (Test-Path -LiteralPath $installed) { $AgentMux = $installed }
     else { Stop-Check 'first-run-check: no agentmux program found (give -AgentMux, or -Install)' }
 }
 
@@ -53,8 +56,11 @@ $goalArgs = @()
 foreach ($g in $Goal) { $goalArgs += '--goal'; $goalArgs += $g }
 $checkFile = Join-Path $Out 'check.json'
 # The check exits 1 when a step is open, which is an answer here, not a failure of the check.
+# Windows PowerShell 5.1 turns a native program's stderr into a terminating error under 'Stop': the program's words are the answer here.
+$ErrorActionPreference = 'Continue'
 & $AgentMux setup --check --json @goalArgs 2> (Join-Path $Out 'check.err') | Set-Content -Encoding utf8 $checkFile
 $code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
 try { $check = Get-Content -Raw $checkFile | ConvertFrom-Json } catch { $check = $null }
 if ($code -gt 1 -or -not $check -or -not $check.statuses) {
     Stop-Check "first-run-check: the check could not run (exit $code)"

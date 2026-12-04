@@ -15,7 +15,7 @@ use crate::settings::{check_port, SecretStore, Settings};
 pub struct SetupArgs {
     /// Only look: say what this computer has for the first run and what each goal still needs, ask nothing and change
     /// nothing. Exit 0 when every step is done, 1 when one is left.
-    #[arg(long, conflicts_with_all = ["yes", "service", "no_service", "lan", "no_lan", "no_start", "no_open"])]
+    #[arg(long, conflicts_with_all = ["yes", "service", "no_service", "lan", "no_lan", "no_start", "no_open", "port", "secret_store", "public_origin", "srv_bin", "web_dir"])]
     pub check: bool,
     /// With --check: print the steps as JSON.
     #[arg(long, requires = "check")]
@@ -394,6 +394,16 @@ mod tests {
         let p = plan(&flags(|a| a.yes = true), &Settings::default(), true, false, true, &mut Script::new(false, &[])).unwrap();
         assert_eq!(p.lan, None);
         assert!(SetupArgs::try_parse_from_flags(&["--lan", "--no-lan"]).is_err(), "the two flags exclude each other");
+    }
+
+    #[test]
+    fn check_only_looks_so_it_takes_no_flag_that_changes_or_chooses_anything() {
+        assert!(SetupArgs::try_parse_from_flags(&["--check", "--json", "--goal", "agent", "--goal", "container"]).is_ok());
+        for flag in [&["--yes"][..], &["--service"], &["--lan"], &["--no-start"], &["--port", "7500"], &["--secret-store", "files"], &["--public-origin", "http://127.0.0.1:7500"], &["--srv-bin", "x"], &["--web-dir", "y"]] {
+            let args = [&["--check"][..], flag].concat();
+            assert!(SetupArgs::try_parse_from_flags(&args).is_err(), "--check with {flag:?} is refused, not half ignored");
+        }
+        assert!(SetupArgs::try_parse_from_flags(&["--json"]).is_err(), "--json is for --check");
     }
 
     #[test]
