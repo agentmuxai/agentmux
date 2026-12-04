@@ -410,6 +410,8 @@ mod tests {
             let caps = caps_for(kind);
             assert_eq!(caps.listen_shape != ListenShape::LanPortRange, kind.is_hostless(), "{kind:?} listen.shape");
             assert_eq!(caps.browser_panes != BrowserPanes::RealPanes, kind.is_hostless(), "{kind:?} browser.panes");
+            // The two checks that moved (`dispatch_guard`, `composer_origin`) answer as the headless flag did, for each kind.
+            assert_eq!(caps.page_access != PageAccess::HostProves, kind.is_hostless(), "{kind:?} page.access");
         }
     }
 
