@@ -99,6 +99,7 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Prefix("/api/v1/agent/desktop/"), Audience::NativeOnly(HostCap::Exec, DESKTOP)),
     // The app's own plumbing
     (Match::Prefix("/api/v1/host/"), Audience::AppOnly(APP_ONLY)),
+    (Match::Prefix("/api/v1/person/"), Audience::AppOnly(APP_ONLY)),
     // The app's and the relay's own controls: no agent tool calls them and the handlers don't check who asks
     (Match::Prefix("/agentmux/reactive/poller/"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/agentmux/reactive/unregister"), Audience::AppOnly(APP_ONLY)),

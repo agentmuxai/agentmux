@@ -170,6 +170,8 @@ POST /api/v1/pane/open	Always
 POST /api/v1/pane/open_link	Handler
 POST /api/v1/pane/place	Always
 POST /api/v1/pane/title	Always
+POST /api/v1/person/app_update	Plumbing
+POST /api/v1/person/upgrade_request	Plumbing
 POST /api/v1/ptyshell/create	Always
 POST /api/v1/ptyshell/input	Always
 POST /api/v1/ptyshell/read	Never

@@ -267,6 +267,10 @@
 /api/v1/pane/open_link	everyone	open
 /api/v1/pane/place	everyone	open
 /api/v1/pane/title	everyone	open
+/api/v1/person/	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/app_update	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/more	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/person/upgrade_request	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/pr-flow	everyone	open
 /api/v1/ptyshell/	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
 /api/v1/ptyshell/create	native only (host_exec)	refused: container agents can't run commands on the host. Run it in your own shell in the container, or ask a native agent or your leader.
