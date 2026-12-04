@@ -98,6 +98,8 @@ const SPAWN_INVENTORY: &[(&str, &str, usize, &str)] = &[
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/doctor.rs", "\"node\"", 1,
      "no-window: calls no_window() in this file"),
+    ("crates/srv/src/agentmux_cli/first_run.rs", "program", 1,
+     "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/service.rs", "program", 1,
      "no-window: calls no_window() in this file"),
     ("crates/srv/src/agentmux_cli/upgrade_apply.rs", "\"cmd\"", 1,

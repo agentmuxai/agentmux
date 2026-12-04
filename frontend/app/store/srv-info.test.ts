@@ -17,6 +17,8 @@ describe("srvinfo", () => {
             userName: "u",
             hostName: "h",
             homeDir: "/home/u/.agentmux",
+            serverKind: "",
+            caps: {},
         });
         expect(versionSkew()).toBeNull();
     });

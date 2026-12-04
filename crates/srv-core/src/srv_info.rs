@@ -56,6 +56,11 @@ pub struct SrvInfo {
     pub host_name: String,
     /// The account-wide AgentMux root on srv's machine (`~/.agentmux`, or its override).
     pub home_dir: Option<String>,
+    /// Which of `desktop`, `headless` or `web` this srv is (`agentmux_common::server_kind`), decided once at start.
+    pub server_kind: String,
+    /// What this kind offers: one `capability id -> value name` per row of the capability table
+    /// (docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md). The page asks it by id and never by kind.
+    pub caps: std::collections::BTreeMap<String, String>,
 }
 
 /// The `data` of the `srvinfo` event.
@@ -66,6 +71,8 @@ pub fn srv_info(version: &str, host_name: &str) -> SrvInfo {
         user_name: whoami::username(),
         host_name: host_name.to_string(),
         home_dir: agentmux_home().map(|p| p.to_string_lossy().into_owned()),
+        server_kind: agentmux_common::server_kind::server_kind().name().to_string(),
+        caps: agentmux_common::server_kind::caps().rows().into_iter().map(|(id, value)| (id.to_string(), value.to_string())).collect(),
     }
 }
 
@@ -84,5 +91,18 @@ mod tests {
         );
         assert_eq!(info["userName"], whoami::username());
         assert!(info.get("homeDir").is_some());
+    }
+
+    #[test]
+    fn srv_info_says_the_kind_and_every_capability_of_it() {
+        let info = serde_json::to_value(srv_info("1.2.3", "box")).unwrap();
+        // The kind is unset in a test, which is Desktop.
+        assert_eq!(info["serverKind"], "desktop");
+        let caps = info["caps"].as_object().unwrap();
+        let rows = agentmux_common::server_kind::caps_for(agentmux_common::server_kind::ServerKind::Desktop).rows();
+        assert_eq!(caps.len(), rows.len());
+        for (id, value) in rows {
+            assert_eq!(caps[id], value, "{id}");
+        }
     }
 }
