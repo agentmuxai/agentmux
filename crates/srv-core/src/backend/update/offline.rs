@@ -19,7 +19,7 @@ const STAGING_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// Get the check and the download ready in this process, which has no server around it. Only a Headless install runs this, and
 /// the install is told from what the process says it is, so that is said first.
 pub fn prepare() {
-    crate::backend::startup_mode::set_headless(true);
+    agentmux_common::server_kind::set(agentmux_common::server_kind::ServerKind::Headless);
     check::init(std::sync::Arc::new(crate::backend::eventbus::EventBus::new()));
 }
 

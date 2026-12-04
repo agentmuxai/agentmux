@@ -23,6 +23,12 @@ pub struct CliArgs {
     #[arg(long = "headless")]
     pub headless: bool,
 
+    /// Which of Desktop, Headless or AgentMux Web this srv is (`desktop`, `headless`, `web`); the same as
+    /// `AGENTMUX_SERVER_KIND`. Read early by `headless::launch_kind`, which holds the rules
+    /// (docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md).
+    #[arg(long = "server-kind", value_name = "KIND")]
+    pub server_kind: Option<String>,
+
     /// Headless: read the auth key from this file instead of generating one.
     #[arg(long = "auth-key-file")]
     pub auth_key_file: Option<PathBuf>,
