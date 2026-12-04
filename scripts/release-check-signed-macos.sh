@@ -58,7 +58,10 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         # macOS keys the Local Network permission to the program's signing identity: a fixed identifier keeps the person's grant
         # across upgrades, where the linker's ad-hoc one (agentmux_srv-<hash>) is a new program for every build.
         if [ "$(basename "$f")" = agentmux-srv ] && [ "$(echo "$info" | sed -n 's/^Identifier=//p')" != ai.agentmux.srv ]; then fail "$prog does not carry the fixed identifier ai.agentmux.srv (it has '$(echo "$info" | sed -n 's/^Identifier=//p')')"; continue; fi
-        if ! codesign --verify --strict "$f"; then fail "$prog does not verify"; continue; fi
+        # and against the requirement of a Developer ID Application certificate of our team (the server: with its identifier too)
+        req='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "'"$TEAM"'"'
+        [ "$(basename "$f")" != agentmux-srv ] || req='identifier "ai.agentmux.srv" and '"$req"
+        if ! codesign --verify --strict -R "=$req" "$f"; then fail "$prog does not verify against our team's Developer ID requirement"; continue; fi
         ok=no
         for _ in 1 2 3 4 5; do
             out="$(spctl -a -vvv -t open --context context:primary-signature "$f" 2>&1 || true)"
