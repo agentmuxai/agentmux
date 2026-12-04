@@ -212,6 +212,8 @@ pub struct ServerCaps {
     pub host_open_in_os: OpenInOs,
     pub host_commands: HostCommands,
     pub container_agents: bool,
+    /// srv prunes old agent build folders by itself (an explicit setting can still turn it on or off).
+    pub host_build_cache: bool,
     pub window_chrome: WindowChrome,
     pub notify_os: Notify,
     pub agents_provider_login: ProviderLogin,
@@ -243,6 +245,7 @@ impl ServerCaps {
             ("host.open_in_os", self.host_open_in_os.name()),
             ("host.commands", self.host_commands.name()),
             ("container.agents", flag(self.container_agents)),
+            ("host.build_cache", flag(self.host_build_cache)),
             ("window.chrome", self.window_chrome.name()),
             ("notify.os", self.notify_os.name()),
             ("agents.provider_login", self.agents_provider_login.name()),
@@ -274,6 +277,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         host_open_in_os: OpenInOs::Yes,
         host_commands: HostCommands::ThisComputer,
         container_agents: true,
+        host_build_cache: true,
         window_chrome: WindowChrome::WindowHost,
         notify_os: Notify::Os,
         agents_provider_login: ProviderLogin::HostBrowser,
@@ -295,6 +299,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             browser_panes: BrowserPanes::StreamedWhenAsked,
             host_open_in_os: OpenInOs::HiddenWhenBrowserElsewhere,
             host_commands: HostCommands::ServerComputer,
+            host_build_cache: false,
             window_chrome: WindowChrome::BrowserTab,
             notify_os: Notify::Browser,
             agents_provider_login: ProviderLogin::UrlAndCode,
@@ -316,6 +321,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             host_open_in_os: OpenInOs::Never,
             host_commands: HostCommands::WorkspaceOnly,
             container_agents: false,
+            host_build_cache: false,
             window_chrome: WindowChrome::BrowserTab,
             notify_os: Notify::Browser,
             agents_provider_login: ProviderLogin::UrlAndCode,
@@ -410,6 +416,9 @@ mod tests {
             let caps = caps_for(kind);
             assert_eq!(caps.listen_shape != ListenShape::LanPortRange, kind.is_hostless(), "{kind:?} listen.shape");
             assert_eq!(caps.browser_panes != BrowserPanes::RealPanes, kind.is_hostless(), "{kind:?} browser.panes");
+            // The build-cache cleaner, the install labels and who they are shown to.
+            assert_eq!(caps.host_build_cache, !kind.is_hostless(), "{kind:?} host.build_cache");
+            assert_eq!(caps.version_install_kind != InstallLabels::Desktop, kind.is_hostless(), "{kind:?} version.install_kind");
         }
     }
 
@@ -430,7 +439,7 @@ mod tests {
         for id in &in_spec {
             assert!(in_code.contains(id), "{id} is a row of the spec's table but not a capability in the code");
         }
-        assert_eq!(in_code.len(), 23);
+        assert_eq!(in_code.len(), 24);
         // Every kind answers every row with a name of its own, none empty.
         for k in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
             let rows = caps_for(k).rows();
