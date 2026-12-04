@@ -16,7 +16,7 @@ const job = start < 0 ? "" : source.slice(start);
 describe("release-core.yml: the channels job", () => {
     it("is the last job, after the release is published and the Linux repositories are", () => {
         expect(start).toBeGreaterThan(0);
-        expect(job).toMatch(/needs: \[gate, publish, publish-linux-repo\]/);
+        expect(job).toMatch(/needs: \[gate, publish, publish-linux-repo, follow\]/);
         expect(job).toMatch(/if: \$\{\{ !cancelled\(\) && needs\.publish\.result == 'success' \}\}/);
         // nothing after it
         expect(job.slice(10)).not.toMatch(/^ {2}[a-z][a-z-]*:\n {4}(name|needs|if|uses|runs-on):/m);
