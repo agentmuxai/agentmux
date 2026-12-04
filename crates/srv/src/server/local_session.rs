@@ -83,6 +83,11 @@ pub(crate) enum RouteClass {
     Both,
     /// The cookie alone (for a GET that an element loads by URL and that changes nothing).
     CookieOnly,
+    /// A route that only the person's own confirmed browser may call, instead of the instance key (every agent on the
+    /// machine holds that): the cookie and the token, and the browser's own word that the request is the page's
+    /// (`Sec-Fetch-Site: same-origin`). Its handler also refuses a request that did not come in as a session
+    /// (`local_session_routes::require_person`).
+    PersonSession,
 }
 
 /// What a session's page was handed, once.
@@ -420,7 +425,7 @@ impl SessionStore {
         };
         let token_ok = match class {
             RouteClass::CookieOnly => true,
-            RouteClass::Both => token.is_some_and(|t| secret_eq(&digest(t), &session.token)),
+            RouteClass::Both | RouteClass::PersonSession => token.is_some_and(|t| secret_eq(&digest(t), &session.token)),
         };
         if token_ok {
             session.touch(now);
