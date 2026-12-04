@@ -822,3 +822,73 @@ async fn a_ui_file_asked_for_by_another_name_is_refused_and_by_the_servers_own_i
     assert_eq!(status, 200);
     assert!(body.contains("agentmux-ui") && hs.get(header::CONTENT_SECURITY_POLICY).is_some());
 }
+
+fn release_status(current: &str, latest: &str) -> crate::backend::update::check::AppUpdateStatus {
+    crate::backend::update::check::AppUpdateStatus {
+        state: if current == latest { "up-to-date" } else { "available" }.into(),
+        current: current.into(),
+        latest: Some(latest.into()),
+        url: None,
+        notes: None,
+        published_at: None,
+        checked_ms: 0,
+        install: "headless-user".into(),
+        asset: None,
+        can_download: true,
+        download_blocked: None,
+        download: None,
+        install_first: None,
+        rev: 0,
+    }
+}
+
+#[tokio::test]
+async fn the_update_route_answers_the_plan_to_a_proved_caller_and_to_nobody_else() {
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let answer = open.ask(&router, "/auth/update", r#"{"action":"status"}"#).await;
+    let plan = serde_json::from_str::<serde_json::Value>(&answer).unwrap()["plan"].clone();
+    assert!(plan["current"].is_string() && plan["install"].is_string(), "{answer}");
+    // No proof, a request from a page, a word it does not know, and a body it cannot read are all the same refusal.
+    let unsigned = request(Method::POST, "/auth/update", &[("host", HOST)], r#"{"action":"status"}"#);
+    assert_eq!(call(&router, unsigned).await.0, 403);
+    assert_eq!(call(&router, from_page("/auth/update", r#"{"action":"status"}"#)).await.0, 403);
+    let (req, _) = open.command("/auth/update", r#"{"action":"format-the-disk"}"#);
+    assert_eq!(call(&router, req).await.0, 403);
+    let (req, _) = open.command("/auth/update", "not json");
+    assert_eq!(call(&router, req).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_cancel_from_anything_but_the_persons_own_run_is_not_taken() {
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    for how in [ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
+        let answer = open.ask_from(&router, "/auth/update", r#"{"action":"cancel"}"#, how.clone()).await;
+        assert!(answer.contains("not_person"), "{how:?}: {answer}");
+    }
+    // A bare connection with no process to find is not the person's either.
+    let answer = open.ask_raw(&router, "/auth/update", r#"{"action":"cancel"}"#).await;
+    assert!(answer.contains("not_person"), "{answer}");
+}
+
+#[tokio::test]
+async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
+    use crate::server::local_session_update::{decide, UpdateAnswer};
+    let state = test_state();
+    let available = release_status("0.60.54", "0.60.55");
+    // An agent's run files a request in its name; an agent this server does not know has none to file, so nothing happens.
+    for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
+        let answer = decide(&state, &how, &available, None, false).await;
+        assert!(matches!(answer, UpdateAnswer::NotPerson { .. }), "{how:?}: {answer:?}");
+    }
+    // Whoever asks, the same rule says what may be installed.
+    let current = release_status("0.60.55", "0.60.55");
+    assert_eq!(decide(&state, &ConfirmHow::Outside, &current, None, false).await, UpdateAnswer::UpToDate { current: "0.60.55".into() });
+    assert!(matches!(decide(&state, &ConfirmHow::Outside, &available, Some("0.60.99"), false).await, UpdateAnswer::Unavailable { .. }));
+    let mut blocked = available.clone();
+    blocked.can_download = false;
+    assert!(matches!(decide(&state, &ConfirmHow::Outside, &blocked, None, false).await, UpdateAnswer::Unavailable { .. }));
+}

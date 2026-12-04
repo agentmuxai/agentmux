@@ -124,6 +124,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/logout", post(handle_logout))
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/shutdown", post(handle_shutdown))
+        .route("/auth/update", post(super::local_session_update::handle_update))
         .route("/auth/enter", get(handle_page).post(handle_enter))
         .route("/auth/enter.js", get(handle_script))
         .route("/auth/enter.css", get(handle_style))
@@ -137,7 +138,7 @@ pub(crate) fn routes() -> Router<AppState> {
 
 /// Why a request was refused. For the log; the answer never says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reason {
+pub(super) enum Reason {
     Code,
     Host,
     Origin,
@@ -194,7 +195,7 @@ fn check_shape(shape: &Shape, headers: &HeaderMap, kind: Kind) -> Result<(), Rea
 }
 
 /// The same 403 for every refusal, in the same time: the wait is the same for every reason.
-async fn refuse(route: &'static str, reason: Reason) -> Response {
+pub(super) async fn refuse(route: &'static str, reason: Reason) -> Response {
     static DELAYED: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_DELAYED);
     let recent = store().note_failure(Instant::now());
     match recent {
@@ -223,7 +224,7 @@ fn no_store(mut r: Response) -> Response {
 /// `open` and the other commands: the shape of a non-browser caller, and a request that proves the
 /// caller holds the key on a channel it began with [`handle_hello`]. The key itself is never sent,
 /// and is not accepted on these routes.
-async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> Result<Admitted, Response> {
+pub(super) async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> Result<Admitted, Response> {
     let Some(shape) = SHAPE.get() else { return Err(refusal()) };
     if let Err(reason) = check_shape(shape, headers, Kind::Client) {
         return Err(refuse(route, reason).await);
@@ -240,7 +241,7 @@ async fn channel_gate(headers: &HeaderMap, route: &'static str, body: &[u8]) -> 
 }
 
 /// A 200 answer that carries the proof of the channel for the request it answers.
-fn proved(admitted: &Admitted, value: serde_json::Value) -> Response {
+pub(super) fn proved(admitted: &Admitted, value: serde_json::Value) -> Response {
     let body = serde_json::to_vec(&value).unwrap_or_default();
     let proof = local_proof::response_proof(&admitted.key, admitted.seq, 200, &body);
     let mut r = (StatusCode::OK, body).into_response();

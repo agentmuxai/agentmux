@@ -153,6 +153,17 @@ pub(crate) async fn handle_update_status(
     axum::Json(crate::backend::update::check::current_status())
 }
 
+/// Start the upgrade to `version` on the person's word (their own turn, or their own run of `agentmux update`): prompts other
+/// agents raised for this release are answered by it, and `askers` (panes) hear if it stops short. `now` skips the wait for
+/// agents to finish their turns.
+pub(crate) async fn begin_upgrade(state: &AppState, version: String, mut askers: Vec<String>, now: bool) -> crate::backend::upgrade_request::Outcome {
+    use crate::backend::upgrade_request;
+    askers.extend(upgrade_request::resolve_started(&state.broker, &state.mstore, &version));
+    crate::sagas::sensitive_window::answered_by_another(state, "upgrade", "version", &version, "The person's own request started this upgrade");
+    upgrade_request::start_upgrade_with(version.clone(), askers, now);
+    upgrade_request::Outcome::Started { version, stopping: crate::backend::update::restart::stopping_now().await }
+}
+
 /// `POST /api/v1/agent/self/upgrade`: the `App` tool's `upgrade`. Starts the
 /// upgrade when the user's own turn asked for it (`self_quit::gate_upgrade`: as
 /// for `QuitSelf`, but not a Swarm broadcast), otherwise files a sensitive
@@ -188,13 +199,7 @@ pub(crate) async fn handle_request_upgrade(
     let outcome = match crate::sagas::self_quit::gate_upgrade(provenance.as_ref(), &req.user_instruction) {
         Ok(()) => {
             tracing::info!(agent, version = %version, reason, "upgrade: the user's own turn asked; starting");
-            // Prompts other agents raised for this release are answered by it;
-            // they and this agent hear if the upgrade stops short.
-            let mut askers = upgrade_request::resolve_started(&state.broker, &state.mstore, &version);
-            crate::sagas::sensitive_window::answered_by_another(&state, "upgrade", "version", &version, "The person's own request started this upgrade");
-            askers.push(block_id.clone());
-            upgrade_request::start_upgrade(version.clone(), askers);
-            Outcome::Started { version, stopping: crate::backend::update::restart::stopping_now().await }
+            begin_upgrade(&state, version, vec![block_id.clone()], false).await
         }
         Err(refusal) => {
             tracing::info!(agent, version = %version, reason, why = refusal.as_str(), "upgrade: asking as a sensitive request");
