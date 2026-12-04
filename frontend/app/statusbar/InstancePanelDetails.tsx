@@ -9,6 +9,7 @@
 
 import { appUpdate, loadAppUpdate } from "@/app/store/app-update";
 import { Button } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import { getApi, getHostName, isDev, settingsAtom } from "@/store/global";
 import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { createSignal, For, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
@@ -71,7 +72,7 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
             </For>
             <div class="instance-panel-row instance-panel-row-meta" style={{ "justify-content": "flex-end" }}>
                 <Button density="compact" data-testid="copy-details" onClick={copy}>
-                    {copied() ? "Copied" : "Copy details"}
+                    {copied() ? t("instancePanel.copied") : t("instancePanel.copyDetails")}
                 </Button>
             </div>
         </>

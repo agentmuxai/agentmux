@@ -3348,6 +3348,8 @@
     "instancePanel.copyCef": "Copy CEF version",
     "instancePanel.runtime": "Runtime",
     "instancePanel.buildTime": "Build Time",
+    "instancePanel.copyDetails": "Copy details",
+    "instancePanel.copied": "Copied",
     "instancePanel.workspaceTip": "The open workspace — double-click to rename ({{key}})",
     "instancePanel.workspaceName": "Workspace name",
     "instancePanel.floating": "Floating panes — {{count}}",
