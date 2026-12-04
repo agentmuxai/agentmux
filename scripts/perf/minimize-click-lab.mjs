@@ -63,17 +63,28 @@ export const PROBE = `(() => {
     try { obs.observe({ type: "event", durationThreshold: 16 }); } catch {}
     try { obs.observe({ type: "longtask" }); } catch {}
     let downAt = null;
-    const onDown = (e) => { if (downAt === null) downAt = e.timeStamp; };
+    // What the page already shows when the press lands: a ghost still fading from an earlier close, or a tile already
+    // dimmed, is not this click's animation (a first run read those and called the animation "started" before the click).
+    let ghostsAtDown = 0;
+    let opacityAtDown = 1;
+    const tileOf = () => { const el = document.querySelector(sel); return el ? el.closest(".tile-node") || el : null; };
+    const onDown = (e) => {
+      if (downAt !== null) return;
+      downAt = e.timeStamp;
+      ghostsAtDown = document.querySelectorAll(".tile-ghost").length;
+      const tile = tileOf();
+      opacityAtDown = tile ? parseFloat(getComputedStyle(tile).opacity) : 1;
+    };
     window.addEventListener("pointerdown", onDown, true);
     let changedAt = null;
-    // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity under 1), or its
-    // frame ghost is up, or it is gone. For a close this is where the animation starts; changedAt is the layout's.
+    // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity below what it was
+    // at the press), or a new frame ghost is up, or it is gone. For a close this is where the animation starts;
+    // changedAt is the layout's.
     let animAt = null;
     const animStarted = () => {
-      const el = document.querySelector(sel);
-      if (!el) return true;
-      const tile = el.closest(".tile-node") || el;
-      return parseFloat(getComputedStyle(tile).opacity) < 0.99 || !!document.querySelector(".tile-ghost");
+      const tile = tileOf();
+      if (!tile) return true;
+      return parseFloat(getComputedStyle(tile).opacity) < opacityAtDown - 0.01 || document.querySelectorAll(".tile-ghost").length > ghostsAtDown;
     };
     let live = true;
     const tick = (t) => {
