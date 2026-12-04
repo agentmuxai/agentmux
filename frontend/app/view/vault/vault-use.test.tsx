@@ -23,6 +23,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     page: "",
     field: "Social Security Number",
     offer_always: true,
+    agent_grant: false,
     reason: "the first time this entry is used on this site",
     agent_reason: "",
     needs_value: false,
@@ -36,6 +37,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     change: false,
     requested_ms: 1,
     block_id: "pane-1",
+    pane: "pane-1",
     deadline_ms: 1,
     expires_ms: 1,
     goes_ahead: false,
@@ -117,6 +119,25 @@ describe("the prompt for an agent's use of an entry", () => {
         await refreshVault();
         render(() => <UsePrompt use={uses[0]} close={() => {}} />);
         expect((await screen.findByRole("group")).querySelector(".vault-use-unseen")).toBeNull();
+    });
+
+    it("offers Accept always for the agent, on the site for a fill, when Always is the agent's own standing grant", async () => {
+        uses = [use({ entry_id: "api-key-mail", entry_label: "Mail", kind: "api-key", what: "API key", origin: "https://mail.example", agent_grant: true })];
+        await refreshVault();
+        render(() => <UsePrompt use={uses[0]} close={vi.fn()} />);
+        const dialog = await screen.findByRole("group");
+        expect(dialog.textContent).toContain("Agent1 may fill it on mail.example without asking");
+        fireEvent.click(within(dialog).getByRole("button", { name: "Accept always for Agent1 on mail.example" }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "always" }]));
+    });
+
+    it("says an Accept always for a command is the agent's, and names no site", async () => {
+        uses = [use({ entry_id: "api-key-mail", entry_label: "Mail", kind: "api-key", what: "API key", origin: "", field: "MAIL_KEY (value)", command: "send-mail", cwd: "C:/work", agent_grant: true })];
+        await refreshVault();
+        render(() => <UsePrompt use={uses[0]} close={vi.fn()} />);
+        const dialog = await screen.findByRole("group");
+        expect(dialog.textContent).toContain("Agent1 may run commands with this entry without asking");
+        expect(within(dialog).getByRole("button", { name: "Accept always for Agent1" })).toBeTruthy();
     });
 
     it("shows the command and where it runs, and offers Always for the agent, when the entry goes to a command", async () => {

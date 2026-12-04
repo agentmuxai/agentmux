@@ -463,6 +463,119 @@ jobs:
       # Developer ID signing and notarization of the macOS programs, in a job of their own. Off until the repository variable
       # says so (the same kind of switch as RELEASE_SIGNING_ENABLED).
       sign: ${{ vars.SERVER_PACKAGE_MACOS_SIGNING == 'true' }}
+      # The Windows programs are signed with the company's certificate by the same signing the installer and the portable have,
+      # in the release-signing environment (a tag run only), always: there is no switch, as there is none for them.
+      sign-windows: true
+
+  # ── Phase 2a: Every program the release ships is signed ────────────────────────────────────────────────────────────
+  # The release's own check, made on the files the builds uploaded and before the manifest is signed or anything is
+  # published: it fails when any program in a Windows or macOS package, the Headless ones included, carries no signature of
+  # ours (scripts/windows-signing.ps1 `-Action audit`, scripts/release-check-signed-macos.sh). Holds no secret and no
+  # identity token, and takes its scripts from the commit being released. `sign-release` and `publish` wait for both.
+  check-signed-windows:
+    name: Check — every Windows program is signed
+    needs: [gate, build-windows, build-server-package]
+    if: ${{ !cancelled() && needs.build-server-package.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build-windows.result) }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_DESKTOP: ${{ needs.build-windows.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-package-windows-x64
+          path: check/headless
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DESKTOP == 'true' }}
+        with:
+          name: windows-installer
+          path: check/installer
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DESKTOP == 'true' }}
+        with:
+          name: windows-portable
+          path: check/portable
+
+      # Each package is unpacked into a folder of its own and every program in it is read; nothing in them is run.
+      - name: Every program is signed by AgentMux Corp, valid and timestamped
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $script = Join-Path $env:GITHUB_WORKSPACE "scripts\windows-signing.ps1"
+          $failed = 0
+          function Check($what, $dir) {
+            Write-Host "::group::$what"
+            try { & $script -Action audit -Dir $dir -Layout portable } catch { Write-Host "::error::$what has a program that is not signed by us: $($_.Exception.Message)"; $script:failed++ }
+            Write-Host "::endgroup::"
+          }
+          $zips = @(Get-ChildItem check\headless -Filter "agentmux-headless-*-windows-x64.zip" -File)
+          if ($zips.Count -ne 1) { throw "expected one Headless .zip, found $($zips.Count)" }
+          7z x -tzip -y "-ocheck\unpacked-headless" $zips[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z could not open $($zips[0].Name)" }
+          Check "the Headless .zip ($($zips[0].Name))" "check\unpacked-headless"
+          if ($env:HAS_DESKTOP -eq "true") {
+            $setups = @(Get-ChildItem check\installer -Filter "*.exe" -File)
+            if ($setups.Count -ne 1) { throw "expected one installer, found $($setups.Count)" }
+            Check "the installer ($($setups[0].Name))" "check\installer"
+            $portables = @(Get-ChildItem check\portable -Filter "*.7z" -File)
+            if ($portables.Count -ne 1) { throw "expected one portable, found $($portables.Count)" }
+            7z x -t7z -y "-ocheck\unpacked-portable" $portables[0].FullName | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "7z could not open $($portables[0].Name)" }
+            Check "the portable ($($portables[0].Name))" "check\unpacked-portable"
+          }
+          if ($failed -gt 0) { throw "$failed Windows package(s) hold a program that is not signed by us" }
+
+  check-signed-macos:
+    name: Check — every macOS program is signed and notarized
+    needs: [gate, build-macos, build-server-package]
+    if: ${{ !cancelled() && needs.build-server-package.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build-macos.result) }}
+    runs-on: macos-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      HAS_DMG: ${{ needs.build-macos.result == 'success' }}
+      WANT_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}
+      EXPECTED_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: server-package-macos-arm64
+          path: check/headless
+
+      - uses: actions/download-artifact@v4
+        if: ${{ env.HAS_DMG == 'true' }}
+        with:
+          name: macos-dmg
+          path: check/dmg
+
+      - name: Every macOS program is signed by our team and notarized
+        run: |
+          set -euo pipefail
+          packages=(check/headless/agentmux-headless-*-macos-arm64.tar.gz)
+          [ "${#packages[@]}" = 1 ] && [ -f "${packages[0]}" ] || { echo "::error::expected one macOS Headless package, found ${#packages[@]}"; exit 1; }
+          args=(--headless "${packages[0]}")
+          if [ "$HAS_DMG" = true ]; then
+            dmgs=(check/dmg/*.dmg)
+            [ "${#dmgs[@]}" = 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one DMG"; exit 1; }
+            # the file the build job checked and named by its digest, not another one under the artifact's name
+            [[ "$WANT_DMG_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the macOS build reported no digest for the DMG"; exit 1; }
+            [ "$(shasum -a 256 < "${dmgs[0]}" | cut -d' ' -f1)" = "$WANT_DMG_SHA256" ] || { echo "::error::the DMG in the artifact is not the one the build job checked"; exit 1; }
+            args+=(--dmg "${dmgs[0]}")
+          fi
+          bash scripts/release-check-signed-macos.sh "${args[@]}"
 
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
@@ -494,7 +607,7 @@ jobs:
     # container-image is needed for its digest, not for the release: a failed image job
     # leaves the manifest without an image (the app then uses its versioned tag, as before),
     # so the other jobs are checked one by one instead of by `!failure()`.
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, container-image]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, container-image]
     if: >-
       ${{ vars.RELEASE_SIGNING_ENABLED == 'true' && !cancelled()
       && needs.suite.result == 'success'
@@ -504,6 +617,8 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.check-signed-windows.result == 'success'
+      && needs.check-signed-macos.result == 'success'
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest
     environment: release-signing
@@ -651,7 +766,7 @@ jobs:
   # scripts/release-publish-needs.test.mjs fails when a package job stops being required here.
   publish:
     name: Publish release
-    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, sign-release]
+    needs: [gate, suite, check-macos, cef-runtime-pins, build-windows, build-linux, build-macos, build-server-package, check-signed-windows, check-signed-macos, sign-release]
     if: >-
       ${{ !cancelled()
       && needs.suite.result == 'success'
@@ -661,6 +776,8 @@ jobs:
       && contains(fromJSON('["success","skipped"]'), needs.build-windows.result)
       && contains(fromJSON('["success","skipped"]'), needs.build-linux.result)
       && needs.build-server-package.result == 'success'
+      && needs.check-signed-windows.result == 'success'
+      && needs.check-signed-macos.result == 'success'
       && contains(fromJSON('["success","skipped"]'), needs.sign-release.result)
       && (needs.build-macos.result == 'success' || (needs.build-macos.result == 'skipped' && needs.check-macos.outputs.available != 'true')) }}
     runs-on: ubuntu-latest

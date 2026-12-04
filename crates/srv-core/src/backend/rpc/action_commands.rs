@@ -185,6 +185,7 @@ pub const ALWAYS: &[&str] = &[
     "muxbus.cloudconfig",
     "muxbus.disconnect",
     "muxbus.login",
+    "muxbus.login.begin",
     "muxbus.login.cancel",
     "openinshell",
     "pins.adopt",

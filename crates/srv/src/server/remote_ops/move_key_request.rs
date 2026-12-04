@@ -23,6 +23,7 @@ pub(super) fn request_for(uid: &str, name: &str, key_label: &str) -> VaultReques
         requested_ms: agentmux_common::time::now_ms_u64(),
         // No pane: the agent has not started here, so the person answers it in the Vault.
         block_id: String::new(),
+        pane: String::new(),
         vault: String::new(),
     }
 }

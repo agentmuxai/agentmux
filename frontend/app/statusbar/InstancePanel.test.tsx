@@ -46,6 +46,8 @@ const getObject = (oref: string) => {
     return { oid: id, workspaceid: windowWorkspaces.current[id], meta: name ? { "window:displayname": name } : {} };
 };
 
+// The version panel's extra details have their own tests (InstancePanelDetails.test.tsx).
+vi.mock("./InstancePanelDetails", () => ({ AboutMore: () => null }));
 vi.mock("@/store/global", () => ({
     atoms: {
         client: () => ({ otype: "client", oid: "c1", version: 1, windowids: [], meta: clientMeta() }),

@@ -90,6 +90,39 @@ pub fn cancel_active_login() -> bool {
     }
 }
 
+/// Where the sign-in page address goes when the flow has it.
+#[derive(Debug)]
+pub enum UrlSink {
+    /// Opened in the browser of the machine srv runs on (the desktop).
+    OpenHere,
+    /// Handed back to whoever asked, who opens it where the person is: a Headless server has no screen of its own, and the
+    /// person's browser is on another machine as often as not.
+    Hand(tokio::sync::oneshot::Sender<String>),
+}
+
+/// How the sign-in a Headless page started stands: what `muxbus.status` says of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoginProgress {
+    /// Nothing under way (never started, cancelled, or done and signed in).
+    Idle,
+    /// Waiting for the person to finish in the browser.
+    Waiting,
+    /// It did not complete; why.
+    Failed(String),
+}
+
+static PROGRESS: std::sync::Mutex<LoginProgress> = std::sync::Mutex::new(LoginProgress::Idle);
+
+/// The progress of the sign-in a page started.
+pub fn login_progress() -> LoginProgress {
+    PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Record the progress of the sign-in a page started.
+pub fn set_login_progress(progress: LoginProgress) {
+    *PROGRESS.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+}
+
 /// `identity_provider` (a Cognito provider name, already checked by the
 /// caller) sends the browser straight to that provider; `None` opens
 /// Cognito's own page.
@@ -98,6 +131,17 @@ pub async fn run_pkce_login(
     client_id: &str,
     identity_provider: Option<String>,
     http_client: &reqwest::Client,
+) -> Result<PkceResult, String> {
+    run_pkce_login_with(cognito_domain, client_id, identity_provider, http_client, UrlSink::OpenHere).await
+}
+
+/// [`run_pkce_login`], with the sign-in page address going where `sink` says.
+pub async fn run_pkce_login_with(
+    cognito_domain: &str,
+    client_id: &str,
+    identity_provider: Option<String>,
+    http_client: &reqwest::Client,
+    sink: UrlSink,
 ) -> Result<PkceResult, String> {
     let my_id = NEXT_LOGIN_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
@@ -116,6 +160,7 @@ pub async fn run_pkce_login(
             client_id.to_string(),
             identity_provider,
             http_client.clone(),
+            sink,
         ));
         *guard = Some((my_id, task.abort_handle()));
         task
@@ -152,11 +197,27 @@ pub async fn run_pkce_login(
     }
 }
 
+/// Send the sign-in page's address where `sink` says. Opening the browser is suppressed under test: the supersede test drives real
+/// flows that would otherwise launch real browser windows.
+fn deliver_url(sink: UrlSink, auth_url: &str) {
+    match sink {
+        UrlSink::OpenHere => {
+            if !cfg!(any(test, feature = "test-support")) {
+                open_browser(auth_url);
+            }
+        }
+        UrlSink::Hand(to) => {
+            let _ = to.send(auth_url.to_string());
+        }
+    }
+}
+
 async fn run_pkce_login_inner(
     cognito_domain: String,
     client_id: String,
     identity_provider: Option<String>,
     http_client: reqwest::Client,
+    sink: UrlSink,
 ) -> Result<PkceResult, String> {
     // 1. Generate code_verifier (43–128 chars of URL-safe chars)
     let v1 = uuid::Uuid::new_v4();
@@ -205,11 +266,8 @@ async fn run_pkce_login_inner(
         identity_provider.as_deref(),
     );
 
-    // 6. Open browser (suppressed under test — the supersede test drives
-    //    real flows that would otherwise launch real browser windows)
-    if !cfg!(any(test, feature = "test-support")) {
-        open_browser(&auth_url);
-    }
+    // 6. Open the browser, or hand the address to the one who asked.
+    deliver_url(sink, &auth_url);
 
     tracing::info!(
         cognito_domain = cognito_domain,
@@ -651,6 +709,58 @@ Connection: close
         );
 
         std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+    }
+
+    // A Headless server has no screen to open the sign-in page on: the address goes back to whoever asked, the flow keeps waiting
+    // for the person to finish in their own browser, and a cancel ends it as it ends any other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_sign_in_page_address_is_handed_back_instead_of_opened() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let relay = spawn_fake_relay().await;
+        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", &relay);
+
+        let http = reqwest::Client::new();
+        let (hand, address) = tokio::sync::oneshot::channel();
+        let flow = tokio::spawn({
+            let http = http.clone();
+            async move { run_pkce_login_with("https://auth.example.test", "test-client", None, &http, UrlSink::Hand(hand)).await }
+        });
+        let url = tokio::time::timeout(std::time::Duration::from_secs(2), address)
+            .await
+            .expect("the address should come back as soon as the flow is registered")
+            .expect("the flow sends its address");
+        assert!(url.starts_with("https://auth.example.test/oauth2/authorize?response_type=code&client_id=test-client&"), "{url}");
+        assert!(url.contains("code_challenge_method=S256") && url.contains("&state="), "{url}");
+        assert!(!flow.is_finished(), "the flow keeps waiting for the person");
+
+        assert!(cancel_active_login());
+        let result = tokio::time::timeout(std::time::Duration::from_secs(2), flow).await.expect("cancel ends it promptly").expect("no panic");
+        assert!(result.is_err_and(|e| e.contains("cancelled")));
+        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+    }
+
+    // A flow that fails before it has an address (the relay refused it) drops the sender: the one who asked sees that, not a hang.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_flow_that_cannot_start_hands_back_no_address() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("AGENTMUX_MUXBUS_REST_URL", "http://127.0.0.1:1");
+        let (hand, address) = tokio::sync::oneshot::channel();
+        let http = reqwest::Client::new();
+        let result = run_pkce_login_with("https://auth.example.test", "test-client", None, &http, UrlSink::Hand(hand)).await;
+        assert!(result.is_err_and(|e| e.contains("could not reach the login relay")));
+        assert!(address.await.is_err(), "no address was sent");
+        std::env::remove_var("AGENTMUX_MUXBUS_REST_URL");
+    }
+
+    #[test]
+    fn the_progress_of_a_page_started_sign_in_is_kept_for_the_status() {
+        let _serial = TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        set_login_progress(LoginProgress::Waiting);
+        assert_eq!(login_progress(), LoginProgress::Waiting);
+        set_login_progress(LoginProgress::Failed("login timed out (5 min) - please try again".into()));
+        assert!(matches!(login_progress(), LoginProgress::Failed(why) if why.contains("timed out")));
+        set_login_progress(LoginProgress::Idle);
+        assert_eq!(login_progress(), LoginProgress::Idle);
     }
 
     #[test]

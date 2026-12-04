@@ -89,12 +89,14 @@ fn tell_the_person(title: &str, body: &str) {
     let _ = title;
 }
 
-/// Whether an `agentmux-srv` was started headless, from its arguments and its arguments with its environment
-/// (`ps` without and with `e`); either one that could not be read counts as not.
+/// Whether an `agentmux-srv` was started headless (Headless or Web: no launcher, no window host), from its arguments and its
+/// arguments with its environment (`ps` without and with `e`); either one that could not be read counts as not. The rules are
+/// srv's own (`agentmux_common::server_kind::from_launch`), over the words `ps` shows.
 fn started_headless(args: Option<&str>, with_env: Option<&str>) -> bool {
-    let env = with_env.is_some_and(|c| c.split_whitespace().any(|w| w == "AGENTMUX_HEADLESS=1" || w == "AGENTMUX_HEADLESS=true"));
-    let arg = args.is_some_and(|c| c.split_whitespace().any(|a| a == "--headless"));
-    env || arg
+    let words: Vec<&str> = args.map(|c| c.split_whitespace().collect()).unwrap_or_default();
+    let env_word = |name: &str| with_env.and_then(|c| c.split_whitespace().find_map(|w| w.strip_prefix(name)?.strip_prefix('=')));
+    agentmux_common::server_kind::from_launch(&words, env_word("AGENTMUX_HEADLESS"), env_word(agentmux_common::server_kind::ENV))
+        .is_ok_and(|kind| kind.is_hostless())
 }
 
 /// If `<data_dir>/srv.lock` is held, stop the stale srv holding it. Returns
@@ -336,6 +338,10 @@ mod tests {
         assert!(started_headless(None, Some("/x/agentmux-srv AGENTMUX_HEADLESS=true")));
         assert!(!started_headless(Some("/x/agentmux-srv --wavedata /d"), Some("/x/agentmux-srv HOME=/h AGENTMUX_HEADLESS=0")));
         assert!(!started_headless(None, None), "nothing read is not headless");
+        // A workspace (the `web` server kind) starts without a launcher too, by the flag or the variable.
+        assert!(started_headless(Some("/x/agentmux-srv --server-kind web"), None));
+        assert!(started_headless(None, Some("/x/agentmux-srv AGENTMUX_SERVER_KIND=web HOME=/h")));
+        assert!(!started_headless(Some("/x/agentmux-srv --headless --server-kind desktop"), None), "a contradiction never starts");
     }
 
     #[test]

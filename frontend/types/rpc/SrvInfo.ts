@@ -11,4 +11,13 @@ platform: string, userName: string, hostName: string,
 /**
  * The account-wide AgentMux root on srv's machine (`~/.agentmux`, or its override).
  */
-homeDir: string | null, };
+homeDir: string | null, 
+/**
+ * Which of `desktop`, `headless` or `web` this srv is (`agentmux_common::server_kind`), decided once at start.
+ */
+serverKind: string, 
+/**
+ * What this kind offers: one `capability id -> value name` per row of the capability table
+ * (docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md). The page asks it by id and never by kind.
+ */
+caps: { [key in string]: string }, };

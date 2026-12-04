@@ -1,0 +1,29 @@
+# CodeQL scope for the advanced setup (.github/workflows/codeql.yml).
+#
+# Test code is left out: its fixtures and test inputs are not product behaviour. Product code, the workflows and the
+# scripts that ship stay in scope. A path is added here only when it holds nothing but tests, fixtures, examples or developer-only tooling; a change to this list says why.
+name: AgentMux CodeQL scope
+
+paths-ignore:
+  # Rust tests: integration test crates, test modules kept in their own files, fixtures and test data.
+  - "crates/*/tests/**"
+  - "crates/**/tests/**"
+  - "**/*_tests.rs"
+  - "**/*_test.rs"
+  - "**/tests.rs"
+  - "crates/**/fixtures/**"
+  - "crates/**/testdata/**"
+  # Frontend tests and their fixtures and snapshots.
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.test.js"
+  - "**/*.test.mjs"
+  - "**/__snapshots__/**"
+  - "frontend/test/**"
+  - "test/**"
+  # Documents, specs and their examples and evidence: not shipped code.
+  - "docs/**"
+  # Developer-only tooling: fault injection, benchmarks and dev helpers, run by hand and never shipped.
+  - "scripts/net-fault/**"
+  - "scripts/benchmarks/**"
+  - "scripts/dev/**"

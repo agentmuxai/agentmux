@@ -7,6 +7,7 @@ const rpc = vi.hoisted(() => ({
     MuxBusStatusCommand: vi.fn(),
     MuxBusCloudConfigCommand: vi.fn(),
     MuxBusLoginCommand: vi.fn(),
+    MuxBusLoginBeginCommand: vi.fn(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
@@ -145,5 +146,47 @@ describe("useMuxBusStatus refresh ordering", () => {
         releaseOld(SIGNED_OUT);
         await older;
         expect(muxbus.status()?.connected).toBe(true);
+    });
+});
+
+// A browser signed in to a Headless server: the server has no window of its own, so it hands back the sign-in page's address and
+// the page opens it, then watches `muxbus.status` for the end.
+describe("useMuxBusStatus on a Headless server's page", () => {
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.clearAllMocks();
+        vi.restoreAllMocks();
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
+    it("opens the address the server gives, and ends connected when the server says so", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        const opened = vi.spyOn(window, "open").mockReturnValue({} as Window);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "https://auth.example.test/oauth2/authorize?x=1" });
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, connected: true, email: "p@example.test", valid: true, loginState: "idle" });
+        const muxbus = await controller("compiled-id");
+        await muxbus.refresh();
+        await muxbus.connect("Google");
+        expect(rpc.MuxBusLoginCommand).not.toHaveBeenCalled();
+        expect(rpc.MuxBusLoginBeginCommand).toHaveBeenCalledWith(expect.anything(), {
+            cognitoDomain: "https://auth.compiled.test",
+            clientId: "compiled-id",
+            identityProvider: "Google",
+        });
+        expect(opened).toHaveBeenCalledWith("https://auth.example.test/oauth2/authorize?x=1", "_blank");
+        expect(muxbus.status()?.connected).toBe(true);
+        expect(muxbus.signInUrl()).toBeNull();
+        expect(muxbus.error()).toBeNull();
+    });
+
+    it("shows what the server says when it could not start the sign-in", async () => {
+        (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
+        const opened = vi.spyOn(window, "open").mockReturnValue(null);
+        rpc.MuxBusLoginBeginCommand.mockResolvedValue({ url: "", error: "could not reach the login relay" });
+        rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT);
+        const muxbus = await controller("compiled-id");
+        await muxbus.connect();
+        expect(opened).not.toHaveBeenCalled();
+        expect(muxbus.error()).toBe("could not reach the login relay");
     });
 });

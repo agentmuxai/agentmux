@@ -56,6 +56,7 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./lib/is-main.mjs";
 import { isGenerated, isSourcePath } from "./check-file-sizes.mjs";
 import { maskTs, productionRustPaths, rustCode } from "./lib/source-mask.mjs";
+import { serverKindHits } from "./lib/server-kind-checks.mjs";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_DIR = "scripts/import-ratchets";
@@ -307,8 +308,12 @@ function lines(rows) {
 }
 
 export function formatCounts(counts) {
+    return formatCountsAs(counts, "Files under crates/srv-core/src/backend/ that name crate::server, and how many times", "A file may not name it more often than this, and a file not listed may not name it at all.");
+}
+
+export function formatCountsAs(counts, title, how) {
     const rows = [...counts].sort(([a], [b]) => byText(a, b)).map(([path, n]) => `${n} ${path}`);
-    return header("Files under crates/srv-core/src/backend/ that name crate::server, and how many times", "A file may not name it more often than this, and a file not listed may not name it at all.") + lines(rows);
+    return header(title, how) + lines(rows);
 }
 
 export function formatSet(entries, title, how) {
@@ -331,8 +336,13 @@ function readSource(path) {
 export function measure() {
     const paths = trackedFiles().filter(isSourcePath);
     const rustSources = new Map();
+    const allRust = new Map();
     const sources = new Map();
     for (const path of paths) {
+        if (path.startsWith("crates/") && path.endsWith(".rs")) {
+            const text = readSource(path);
+            if (text !== null) allRust.set(path, text);
+        }
         if (path.startsWith(RUST_BACKEND) && path.endsWith(".rs")) {
             const text = readSource(path);
             if (text !== null) rustSources.set(path, text);
@@ -348,7 +358,14 @@ export function measure() {
     }
     const aliases = aliasesOf(readFileSync(join(REPO_ROOT, "tsconfig.json"), "utf8"));
     const graph = importGraph(sources, aliases);
-    return { backendServer: rust, cycles: filesInCycles(graph.runtime), inverted: invertedImports(graph.all), files: sources.size };
+    const productionRust = new Map(productionRustPaths(allRust).map((path) => [path, allRust.get(path)]));
+    return {
+        backendServer: rust,
+        cycles: filesInCycles(graph.runtime),
+        inverted: invertedImports(graph.all),
+        serverKind: serverKindHits(productionRust, sources),
+        files: sources.size,
+    };
 }
 
 // ── Main ────────────────────────────────────────────────────────────────────
@@ -357,6 +374,7 @@ const BASELINES = {
     backendServer: `${BASELINE_DIR}/backend-server.baseline`,
     cycles: `${BASELINE_DIR}/frontend-cycles.baseline`,
     inverted: `${BASELINE_DIR}/frontend-inverted.baseline`,
+    serverKind: `${BASELINE_DIR}/server-kind.baseline`,
 };
 
 function readBaseline(key) {
@@ -374,6 +392,10 @@ function writeBaselines(next) {
         join(REPO_ROOT, BASELINES.inverted),
         formatSet(next.inverted, "Frontend imports from a lower layer into a higher one (LAYER_RULES in the script)", "An import not listed may not be added.")
     );
+    writeFileSync(
+        join(REPO_ROOT, BASELINES.serverKind),
+        formatCountsAs(next.serverKind, "Places that ask whether srv is headless, which channel it is in or which install it is, instead of the server capability table", "A place may not do it more often than this, and a place not listed may not do it at all. Rules: scripts/lib/server-kind-checks.mjs; the order they move in: docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md section 6.")
+    );
     console.log(`check-import-ratchets: wrote the baselines (${next.backendServer.size} backend files, ${next.cycles.size} cycle files, ${next.inverted.size} inverted imports).`);
 }
 
@@ -389,6 +411,7 @@ if (isMain(import.meta.url)) {
         backendServer: parseCounts(readBaseline("backendServer"), BASELINES.backendServer),
         cycles: new Set(parseLines(readBaseline("cycles"))),
         inverted: new Set(parseLines(readBaseline("inverted"))),
+        serverKind: parseCounts(readBaseline("serverKind"), BASELINES.serverKind),
     };
 
     if (process.argv.includes("--update")) {
@@ -396,6 +419,7 @@ if (isMain(import.meta.url)) {
             backendServer: loweredCounts(now.backendServer, baseline.backendServer),
             cycles: loweredSet(now.cycles, baseline.cycles),
             inverted: loweredSet(now.inverted, baseline.inverted),
+            serverKind: loweredCounts(now.serverKind, baseline.serverKind),
         };
         writeBaselines(next);
         process.exit(0);
@@ -452,9 +476,23 @@ if (isMain(import.meta.url)) {
             "Run `node scripts/check-import-ratchets.mjs --update` and commit the baselines.",
         ]);
     }
+    const kinds = compareCounts(now.serverKind, baseline.serverKind);
+    if (kinds.grew.length) {
+        fail([
+            "ERROR: a feature asks whether srv is headless, which channel it runs in or which install it is. Ask the server capability table (`agentmux_common::server_kind::caps()`, the page's `serverCaps()`) by the name of the capability; a missing capability is a new row in docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md and in `caps_for`:",
+            ...kinds.grew.map((f) => `  ${f.path}: ${f.now} times, allowed ${f.allowed}`),
+        ]);
+    }
+    if (kinds.shrank.length) {
+        fail([
+            `ERROR: ${BASELINES.serverKind} is out of date. These places ask the capability table now (thank you):`,
+            ...kinds.shrank.map((f) => `  ${f.path}: ${f.now}, baseline ${f.allowed}`),
+            "Run `node scripts/check-import-ratchets.mjs --update` and commit the baselines, so the room they gave up can't be taken back.",
+        ]);
+    }
     if (failed) process.exit(1);
 
     console.log(
-        `check-import-ratchets: ok. backend->server ${[...now.backendServer.values()].reduce((a, b) => a + b, 0)} references in ${now.backendServer.size} files; ${now.cycles.size} frontend files in cycles; ${now.inverted.size} inverted imports; ${now.files} frontend files read.`
+        `check-import-ratchets: ok. backend->server ${[...now.backendServer.values()].reduce((a, b) => a + b, 0)} references in ${now.backendServer.size} files; ${now.cycles.size} frontend files in cycles; ${now.inverted.size} inverted imports; ${[...now.serverKind.values()].reduce((a, b) => a + b, 0)} server-kind checks in ${now.serverKind.size} places; ${now.files} frontend files read.`
     );
 }

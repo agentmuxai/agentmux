@@ -524,6 +524,7 @@ import type { MoveScratchFileReq } from "@/types/rpc/MoveScratchFileReq";
 import type { MoveScratchFileResult } from "@/types/rpc/MoveScratchFileResult";
 import type { MuxBusCloudConfigResp } from "@/types/rpc/MuxBusCloudConfigResp";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
+import type { MuxBusLoginBeginResp } from "@/types/rpc/MuxBusLoginBeginResp";
 import type { MuxBusLoginCancelResp } from "@/types/rpc/MuxBusLoginCancelResp";
 import type { MuxBusLoginReq } from "@/types/rpc/MuxBusLoginReq";
 import type { MuxBusLoginResp } from "@/types/rpc/MuxBusLoginResp";
@@ -2282,6 +2283,10 @@ export const GeneratedApi = {
   // command "muxbus.login.cancel"
   MuxBusLoginCancelCommand(client: RpcClient, opts?: RpcOpts): Promise<MuxBusLoginCancelResp> {
     return client.rpcCall("muxbus.login.cancel", {}, opts);
+  },
+  // command "muxbus.login.begin"
+  MuxBusLoginBeginCommand(client: RpcClient, data: MuxBusLoginReq, opts?: RpcOpts): Promise<MuxBusLoginBeginResp> {
+    return client.rpcCall("muxbus.login.begin", data, opts);
   },
   // command "muxbus.login"
   MuxBusLoginCommand(client: RpcClient, data: MuxBusLoginReq, opts?: RpcOpts): Promise<MuxBusLoginResp> {

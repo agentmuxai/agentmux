@@ -12,7 +12,12 @@ agent: string,
  * The asking agent's own pane, where the person answers it; empty when it
  * has none.
  */
-block_id: string, entry_id: string, entry_label: string, 
+block_id: string, 
+/**
+ * The asking agent's own pane, whether or not a window shows it: its card is there the moment the pane opens (the
+ * toast's "Go to agent"). `block_id` stays empty while no window shows the pane, for the lists that ask in every window.
+ */
+pane: string, entry_id: string, entry_label: string, 
 /**
  * What is being filled: "Card number", "Social Security number".
  */
@@ -35,6 +40,11 @@ field: string,
  * what the entry is.
  */
 offer_always: boolean, 
+/**
+ * With `offer_always`: "Always" is this agent's own standing grant for this entry (see `agent_grants`): the card says
+ * "Accept always for <agent>", on this site for a fill. Not set where "Always" is for any agent on a site.
+ */
+agent_grant: boolean, 
 /**
  * Why the person is being asked: it is a new site, or the field doesn't look
  * like what the entry is.

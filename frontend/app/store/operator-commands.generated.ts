@@ -347,6 +347,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "muxbus.cloudconfig",
     "muxbus.disconnect",
     "muxbus.login",
+    "muxbus.login.begin",
     "muxbus.login.cancel",
     "muxbus.status",
     "notify.attention",

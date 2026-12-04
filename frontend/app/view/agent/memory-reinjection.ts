@@ -94,7 +94,10 @@ export type CatchUpReason = ReinjectionReason | "resumed";
 export const CATCH_UP_SIGNATURE = "AgentMux catch-up:";
 
 /** The last words of every catch-up block: Rust's `CATCH_UP_TAIL`. */
-export const CATCH_UP_TAIL = "Then stop and wait for them.";
+export const CATCH_UP_TAIL = "then stop and wait for them.";
+
+/** The last words before an agent with assigned work was told to carry on (Rust's `CATCH_UP_TAIL_LEGACY`): turns already stored end with them. */
+export const CATCH_UP_TAIL_LEGACY = "Then stop and wait for them.";
 
 /**
  * True for a catch-up turn's message, with or without memory in it. Structural,
@@ -108,7 +111,7 @@ export function isCatchUpMessage(text: string): boolean {
     const at = body.lastIndexOf(`\n${CATCH_UP_SIGNATURE} `);
     if (at < 0) return false;
     const block = body.slice(at + 1);
-    return !block.includes("\n") && block.endsWith(CATCH_UP_TAIL);
+    return !block.includes("\n") && (block.endsWith(CATCH_UP_TAIL) || block.endsWith(CATCH_UP_TAIL_LEGACY));
 }
 
 const REASON_CLAUSE: Record<ReinjectionReason, string> = {

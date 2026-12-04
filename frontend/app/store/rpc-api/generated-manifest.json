@@ -1149,6 +1149,10 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.login.begin",
+            "method": "MuxBusLoginBeginCommand"
+        },
+        {
             "command": "muxbus.login",
             "method": "MuxBusLoginCommand",
             "opts": "{ timeout: 360000, ...opts }"

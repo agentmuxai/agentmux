@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { grantText, signinGrantAgent, signinGrantLabel, type AgentNames } from "./vault-grant-labels";
+import { agentGrantLabel, grantText, isSiteGrant, parseAgentGrant, signinGrantAgent, signinGrantLabel, type AgentNames } from "./vault-grant-labels";
 
 const UID = "d96f0fae-d8b4-4816-a821-c8034c4f6ada";
 const names: AgentNames = (agent) => (agent === UID ? "Tester" : undefined);
@@ -46,5 +46,22 @@ describe("a sign-in grant as a person reads it", () => {
 
     it("has only the agent to show for a grant with no site", () => {
         expect(signinGrantLabel(`signin:${UID}`, names)).toBe("Tester");
+    });
+});
+
+describe("an agent's standing grant as a person reads it", () => {
+    const fill = `agent:${UID}|fill|https://mail.example`;
+    const command = `agent:${UID}|command|value`;
+    it("names the agent by its id's name, the site for a fill and the part for commands", () => {
+        expect(agentGrantLabel(fill, names)).toBe("Tester on mail.example");
+        expect(agentGrantLabel(command, names)).toBe("Tester (value)");
+        expect(grantText(fill, names)).toBe("fills it: Tester on mail.example");
+        expect(grantText(command, names)).toBe("runs commands: Tester (value)");
+    });
+    it("is not a site's grant, and is taken apart by its key", () => {
+        expect(isSiteGrant(fill)).toBe(false);
+        expect(parseAgentGrant(fill)).toEqual({ uid: UID, what: "fill", scope: "https://mail.example" });
+        expect(parseAgentGrant("https://mail.example")).toBeNull();
+        expect(parseAgentGrant(`agent:${UID}|other|x`)).toBeNull();
     });
 });

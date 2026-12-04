@@ -14,4 +14,12 @@ needsReauth: boolean,
  * (`muxbus::delivery_status`); live changes arrive as the
  * `muxbus:status` event. Always present from this srv.
  */
-delivery?: MuxBusDeliveryStatus, };
+delivery?: MuxBusDeliveryStatus, 
+/**
+ * How a sign-in a page started stands: `idle`, `waiting` (for the person to finish in their browser) or `failed`.
+ */
+loginState: string, 
+/**
+ * Why the sign-in a page started did not complete, with `login_state: "failed"`.
+ */
+loginError?: string, };

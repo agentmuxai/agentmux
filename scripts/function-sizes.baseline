@@ -215,7 +215,7 @@
 277 crates/srv-core/src/muxbus/cloud_subscriber.rs::run_loop
 113 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agent_reactive
 103 crates/srv-core/src/muxbus/cloud_subscriber.rs::sync_agents_batched
-177 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
+175 crates/srv-core/src/muxbus/pkce.rs::run_pkce_login_inner
 202 crates/srv-core/src/persist.rs::bootstrap_state_from_mstore
 160 crates/srv-core/src/persist_subscriber.rs::apply_event_to_mstore
 177 crates/srv-core/src/reducer.rs::run
@@ -297,7 +297,7 @@
 104 frontend/app/selection/selection-machine.ts::transition
 140 frontend/app/statusbar/BackendStatus.tsx::BackendStatus
 128 frontend/app/statusbar/BackendStatus.tsx::BackendStatusPanel
-141 frontend/app/statusbar/HostPopover.tsx::HostPopover
+129 frontend/app/statusbar/HostPopover.tsx::HostPopover
 258 frontend/app/store/agent-pane-state-store.ts::dispatch
 118 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionBoundary
 103 frontend/app/store/agent-pane-state/reducer-failure.ts::onCompactionStarted

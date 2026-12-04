@@ -32,6 +32,7 @@ import { Rich } from "@/app/i18n/rich";
 import { acceptMuxbusDelivery, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
+import { signInThroughThePage, signsInThroughThePage } from "./muxbus-page-sign-in";
 
 // The build's fallback sign-in pair (.env.production), used together or not at all: a build without a client id has
 // no domain of its own either, and signs in with what AgentMux Cloud publishes.
@@ -102,6 +103,9 @@ export interface MuxBusController {
     isConfigured: () => boolean;
     /** The social sign-ins the cloud publishes, for `MuxBusSignInChoices`. */
     identityProviders: Accessor<string[]>;
+    /** While a page-run sign-in waits (a browser signed in to a Headless server): the sign-in page's address, to open again or
+     *  to open on another computer. Null otherwise. */
+    signInUrl: Accessor<string | null>;
 }
 
 // Every live controller's refresh. Several surfaces own a controller (the
@@ -113,10 +117,43 @@ function refreshOthers(self: () => Promise<void>): void {
     for (const refresh of liveRefreshers) if (refresh !== self) void refresh();
 }
 
+/** What a sign-in run by the page does to the controller that asked for it. */
+interface PageSignInEffects {
+    signedIn: () => Promise<void>;
+    fail: (message: string) => void;
+    address: (url: string | null) => void;
+}
+
+// A browser signed in to a Headless server: the server has no window to open the sign-in page in, so the page opens it here.
+async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLoginBeginCommand>[1], effects: PageSignInEffects) {
+    try {
+        const end = await signInThroughThePage(
+            {
+                begin: () => RpcApi.MuxBusLoginBeginCommand(TabRpcClient, request),
+                status: () => RpcApi.MuxBusStatusCommand(TabRpcClient),
+                open: (url) => {
+                    const opened = window.open(url, "_blank");
+                    if (opened) opened.opener = null;
+                    return opened !== null;
+                },
+                sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+                now: () => Date.now(),
+            },
+            (url) => effects.address(url)
+        );
+        if (end.kind === "signed-in") await effects.signedIn();
+        else if (end.kind === "failed") effects.fail(end.error);
+        else if (end.kind === "timeout") effects.fail(t("signin.timedOut"));
+    } finally {
+        effects.address(null);
+    }
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
+    const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
     // Only the latest refresh may set the status: an older one still in flight
     // (the status bar's 60 s poll, say) would otherwise land after a sign-in's
@@ -151,11 +188,10 @@ export function useMuxBusStatus(): MuxBusController {
         }
         setError(null);
         setLoading(true);
+        const request = identityProvider ? { ...signIn, identityProvider } : signIn;
         try {
-            const result = await RpcApi.MuxBusLoginCommand(
-                TabRpcClient,
-                identityProvider ? { ...signIn, identityProvider } : signIn
-            );
+            if (signsInThroughThePage()) return await connectThroughThePage(request, { signedIn: async () => { await refresh(); refreshOthers(refresh); }, fail: setError, address: setSignInUrl });
+            const result = await RpcApi.MuxBusLoginCommand(TabRpcClient, request);
             if (result.success) {
                 await refresh();
                 refreshOthers(refresh);
@@ -209,6 +245,7 @@ export function useMuxBusStatus(): MuxBusController {
         disconnect,
         isConfigured,
         identityProviders: cloudConfig.identityProviders,
+        signInUrl,
     };
 }
 
@@ -275,6 +312,15 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                                 onSignIn={(provider) => void muxbus.connect(provider)}
                                 onCancel={() => void muxbus.cancel()}
                             />
+                            <Show when={muxbus.signInUrl()}>
+                                {(url) => (
+                                    <div class="oauth-byo-note">
+                                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                                            {t("signin.openPage")}
+                                        </a>
+                                    </div>
+                                )}
+                            </Show>
                         </>
                     }
                 >

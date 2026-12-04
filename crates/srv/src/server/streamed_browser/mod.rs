@@ -50,9 +50,10 @@ pub fn note_own_port(port: u16) {
 pub const ROUTE: &str = "/agentmux/streamed-browser";
 /// `1` in the environment turns the streamed browser on.
 pub const ENABLE_ENV: &str = "AGENTMUX_STREAMED_BROWSER";
-/// Is the streamed browser on? Only a headless srv, only when asked, only on Unix.
+/// Is the streamed browser on? Only a server with no real browser panes of its own (`browser.panes`), only when asked, only on Unix.
 pub fn enabled() -> bool {
-    cfg!(unix) && crate::headless::active() && enabled_by(std::env::var(ENABLE_ENV).ok().as_deref())
+    use agentmux_common::server_kind::{caps, BrowserPanes};
+    cfg!(unix) && caps().browser_panes != BrowserPanes::RealPanes && enabled_by(std::env::var(ENABLE_ENV).ok().as_deref())
 }
 
 fn enabled_by(value: Option<&str>) -> bool {

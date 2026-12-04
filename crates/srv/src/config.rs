@@ -23,6 +23,12 @@ pub struct CliArgs {
     #[arg(long = "headless")]
     pub headless: bool,
 
+    /// Which of Desktop, Headless or AgentMux Web this srv is (`desktop`, `headless`, `web`); the same as
+    /// `AGENTMUX_SERVER_KIND`. Read early by `headless::launch_kind`, which holds the rules
+    /// (docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md).
+    #[arg(long = "server-kind", value_name = "KIND")]
+    pub server_kind: Option<String>,
+
     /// Headless: read the auth key from this file instead of generating one.
     #[arg(long = "auth-key-file")]
     pub auth_key_file: Option<PathBuf>,
@@ -134,6 +140,31 @@ pub enum SrvCommand {
         /// The server's key file (default: `srv-auth-key` in its data folder).
         #[arg(long, value_name = "FILE")]
         key_file: Option<PathBuf>,
+    },
+    /// The AgentMux account of a running headless srv: say whether one is connected (`status`), connect one in the browser
+    /// (`sign-in`) or sign out (`sign-out`). Proves the key to the server the way `open` does; the server decides whether this
+    /// run is the person's own, and an agent's run changes nothing. Run by the same user.
+    Account {
+        /// The server's web port (`--web-port`). By default read from the file the server writes beside its key file.
+        #[arg(long)]
+        port: Option<u16>,
+        /// The server's key file (default: `srv-auth-key` in its data folder).
+        #[arg(long, value_name = "FILE")]
+        key_file: Option<PathBuf>,
+        #[arg(value_parser = ["status", "sign-in", "sign-out"], default_value = "status")]
+        action: String,
+        /// `status`: the server's answer as one line of JSON.
+        #[arg(long)]
+        json: bool,
+        /// `sign-in`: go straight to this provider (`Google` or `SignInWithApple`) instead of the email sign-in.
+        #[arg(long, value_name = "NAME")]
+        provider: Option<String>,
+        /// `sign-in`: only print the sign-in page's address; do not open a browser.
+        #[arg(long)]
+        print: bool,
+        /// `sign-out`: do not ask first.
+        #[arg(long)]
+        yes: bool,
     },
     /// Upgrade a running headless srv to the latest release: print what would happen, ask, start it and follow the restart to the
     /// new version (or to the reason it did not start). Proves the key to the server the way `open` does; the server decides

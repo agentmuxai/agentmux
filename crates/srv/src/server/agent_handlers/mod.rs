@@ -131,6 +131,11 @@ pub(crate) fn purge_identity_store_rows(
     if let Err(e) = crate::backend::vault::shares::forget_agent(identity_store, agent_id) {
         tracing::warn!(agent_id, caller, error = %e, "logins shared with a deleted agent left shared");
     }
+    // The standing grants the person gave it for filling and commands (not for a browser profile's reset, which also
+    // forgets the shares).
+    if let Err(e) = crate::backend::vault::agent_grants::forget_agent(identity_store, agent_id) {
+        tracing::warn!(agent_id, caller, error = %e, "standing grants of a deleted agent left in place");
+    }
     match identity_store.agent_dependents_purge(agent_id) {
         Ok(0) => {}
         Ok(removed) => tracing::debug!(

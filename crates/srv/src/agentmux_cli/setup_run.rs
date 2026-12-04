@@ -8,6 +8,9 @@
 use super::*;
 
 pub(super) fn cmd_setup(paths: &DataPaths, args: &setup::SetupArgs) -> i32 {
+    if args.check {
+        return super::first_run::command(paths, args.json, &args.goal);
+    }
     // Only a channel no server has run on takes the first run's store, so a server that has been using the default keeps its store
     // (through an upgrade too), and the secrets it holds are still found. A server kept apart in a folder of its own (`--home`) keeps
     // its secrets in files there, whatever the machine has: the keychain is the person's, one for every server on the machine.

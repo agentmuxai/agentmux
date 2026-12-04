@@ -50,6 +50,11 @@ on:
         required: false
         type: boolean
         default: false
+      sign-windows:
+        description: "Sign the Windows programs with the company's certificate (a call from a release)"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       ref:
@@ -62,6 +67,11 @@ on:
         default: all
       sign:
         description: "Developer ID sign and notarize the macOS programs. Only a run on main building ref main signs; nothing is uploaded to a release (this file never uploads to one)"
+        required: false
+        type: boolean
+        default: false
+      sign-windows:
+        description: "Sign the Windows programs with the company's certificate, in the release-signing environment (a run on main building ref main, which that environment allows); nothing is uploaded to a release"
         required: false
         type: boolean
         default: false
@@ -83,6 +93,7 @@ jobs:
       legs: ${{ steps.legs.outputs.legs }}
       macos_legs: ${{ steps.legs.outputs.macos_legs }}
       sign: ${{ steps.sign.outputs.sign }}
+      sign_windows: ${{ steps.sign.outputs.sign_windows }}
       build_ref: ${{ steps.sign.outputs.build_ref }}
     steps:
       - id: legs
@@ -106,7 +117,8 @@ jobs:
       # request), made by a run on main or on a release tag, for the commit that run is on.
       - id: sign
         env:
-          WANT: ${{ inputs.sign }}
+          WANT_MACOS: ${{ inputs.sign }}
+          WANT_WINDOWS: ${{ inputs.sign-windows }}
           # In a workflow called by another, `github.event_name` is the caller's event and `github.workflow_ref` the caller's
           # file: a release started by a dispatch of release.yml is a call, not a dispatch of this file.
           WORKFLOW_REF: ${{ github.workflow_ref }}
@@ -115,27 +127,33 @@ jobs:
           RUN_SHA: ${{ github.sha }}
           BUILD_REF: ${{ inputs.ref }}
         run: |
-          sign=false
+          allowed=false
           direct=false
           case "$WORKFLOW_REF" in "$REPO"/.github/workflows/build-server-package.yml@*) direct=true ;; esac
-          if [ "$WANT" = true ]; then
+          if [ "$WANT_MACOS" = true ] || [ "$WANT_WINDOWS" = true ]; then
             if [ "$direct" = true ]; then
               # A dispatch of this file (the proving run of the signing): only a run on main that builds ref main.
-              if [ "$RUN_REF" = refs/heads/main ] && [ "$BUILD_REF" = main ]; then sign=true; else echo "::warning::not signing: a dispatch signs only a run on main building ref main (run on '$RUN_REF', ref '$BUILD_REF')"; fi
+              if [ "$RUN_REF" = refs/heads/main ] && [ "$BUILD_REF" = main ]; then allowed=true; else echo "::warning::not signing: a dispatch signs only a run on main building ref main (run on '$RUN_REF', ref '$BUILD_REF')"; fi
             else
               case "$RUN_REF" in
                 refs/heads/main | refs/tags/v*)
-                  if [ "$BUILD_REF" = "$RUN_SHA" ]; then sign=true; else echo "::warning::not signing: the ref to build ($BUILD_REF) is not the commit of this run ($RUN_SHA)"; fi ;;
+                  if [ "$BUILD_REF" = "$RUN_SHA" ]; then allowed=true; else echo "::warning::not signing: the ref to build ($BUILD_REF) is not the commit of this run ($RUN_SHA)"; fi ;;
                 *) echo "::warning::not signing: a run on '$RUN_REF' is not main or a release tag" ;;
               esac
             fi
           fi
           # What is built: a run that signs builds the commit the run is on (the one the identity token's workflow is at), never
           # a name that can move on while the run waits; any other run builds the ref it was asked for.
-          if [ "$sign" = true ]; then build_ref="$RUN_SHA"; else build_ref="${BUILD_REF:-$RUN_SHA}"; fi
+          if [ "$allowed" = true ]; then build_ref="$RUN_SHA"; else build_ref="${BUILD_REF:-$RUN_SHA}"; fi
+          # Each platform signs when this run may sign and its own switch is on.
+          sign=false
+          sign_windows=false
+          if [ "$allowed" = true ] && [ "$WANT_MACOS" = true ]; then sign=true; fi
+          if [ "$allowed" = true ] && [ "$WANT_WINDOWS" = true ]; then sign_windows=true; fi
           echo "sign=$sign" >> "$GITHUB_OUTPUT"
+          echo "sign_windows=$sign_windows" >> "$GITHUB_OUTPUT"
           echo "build_ref=$build_ref" >> "$GITHUB_OUTPUT"
-          echo "sign=$sign build_ref=$build_ref"
+          echo "sign=$sign sign_windows=$sign_windows build_ref=$build_ref"
 
   package:
     name: Server package (${{ matrix.os }}-${{ matrix.arch }})
@@ -148,6 +166,9 @@ jobs:
     outputs:
       programs_macos_arm64: ${{ steps.programs_digest.outputs.programs_macos_arm64 }}
       programs_macos_x64: ${{ steps.programs_digest.outputs.programs_macos_x64 }}
+      # The digest and name of the Windows .zip a signed run hands to `sign-windows` (only the Windows leg sets them).
+      zip_windows_x64: ${{ steps.zip_digest.outputs.zip_windows_x64 }}
+      zip_name_windows_x64: ${{ steps.zip_digest.outputs.zip_name_windows_x64 }}
     strategy:
       fail-fast: false
       matrix:
@@ -157,10 +178,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.build_ref }}
 
+      # Node only: the cache is restored after the gate below, so a ref that is not main's reads and writes no cache.
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       # Before any step runs code from the checkout (npm scripts, build scripts). Only main's history, or the gated
       # release commit of a tag run, gets this far: a `workflow_dispatch` can name any ref to build, and a tag's own
@@ -214,6 +235,13 @@ jobs:
               echo "::error::a run on '$RUN_REF' does not build here: only main and release tags do"; exit 1
             fi
           fi
+
+      # release builds use no cache
+      - uses: actions/setup-node@v4
+        if: github.ref_type != 'tag'
+        with:
+          node-version: '24'
+          cache: npm
 
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
@@ -518,12 +546,36 @@ jobs:
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'windows'
+        if: matrix.os == 'windows' && needs.plan.outputs.sign_windows != 'true'
         with:
           name: server-package-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-server/agentmux-headless-*-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
+
+      # A signed run does not ship this zip: `sign-windows` signs the programs in it and makes the one that ships. The copy it takes
+      # is not named like a package (scripts/release-collect-files.sh would never take it), and its digest comes by job output.
+      - name: Name the digest of the unsigned zip (Windows)
+        id: zip_digest
+        if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(dist-server/agentmux-headless-*-windows-x64.zip)
+          [ "${#files[@]}" = 1 ] && [ -f "${files[0]}" ] || { echo "::error::expected one Headless .zip in dist-server"; exit 1; }
+          name="$(basename "${files[0]}")"
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cp "${files[0]}" "$RUNNER_TEMP/unsigned/$name.unsigned"
+          echo "zip_windows_x64=$(sha256sum < "${files[0]}" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "zip_name_windows_x64=$name" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'
+        with:
+          name: server-package-windows-x64-unsigned
+          path: ${{ runner.temp }}/unsigned/agentmux-headless-*-windows-x64.zip.unsigned
+          if-no-files-found: error
+          retention-days: 1
 
   # The only job of this file with the identity token, and it runs nothing of the built ref: no checkout, no build, no
   # repository script. Everything it runs is written in this file, which is main's copy (the role the token is asked for
@@ -832,5 +884,160 @@ jobs:
         with:
           name: server-package-${{ matrix.os }}-${{ matrix.arch }}
           path: dist-server/agentmux-headless-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  # ── Signing the Windows programs ────────────────────────────────────────────────────────────────────────────────────
+  # The Headless .zip holds five programs that the desktop signing (build-windows.yml, job `sign`) never sees. This job signs
+  # them with the same certificate, in the same environment, by the same action and the same script, and makes the .zip
+  # that ships: the release collects it, and the signed manifest hashes it. It is the only job of this file that asks Azure
+  # for a token. What it unpacks is data: nothing from the archive is run, and the scripts it runs come from the revision of
+  # this file (main's or a release tag's), never from the commit that was built. No Azure session exists until the .zip has
+  # been checked against its digest, unpacked and listed.
+  sign-windows:
+    name: Sign the Windows programs
+    needs: [plan, package]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.package.result == 'success' && needs.plan.outputs.sign_windows == 'true' }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write   # the one job of this file that exchanges it with Azure
+    env:
+      WORK: ${{ github.workspace }}/sign-work
+      SIGNER: AgentMux Corp
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: server-package-windows-x64-unsigned
+          path: ${{ env.WORK }}/in
+
+      # The .zip is the one `package` made: its digest came by job output, which no other job of the run can set.
+      - name: The zip is the one the build job made
+        shell: bash
+        env:
+          WANT: ${{ needs.package.outputs.zip_windows_x64 }}
+          NAME: ${{ needs.package.outputs.zip_name_windows_x64 }}
+        run: |
+          set -euo pipefail
+          [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::the build job reported no digest for the zip"; exit 1; }
+          [[ "$NAME" =~ ^agentmux-headless-[A-Za-z0-9._+-]+-windows-x64\.zip$ ]] || { echo "::error::the zip's name is not one this job knows"; exit 1; }
+          [ "$(find "$WORK/in" -type f | wc -l | tr -d ' ')" = 1 ] || { echo "::error::the artifact does not hold exactly the one file"; exit 1; }
+          [ -f "$WORK/in/$NAME.unsigned" ] || { echo "::error::the artifact does not hold $NAME.unsigned"; exit 1; }
+          GOT="$(sha256sum < "$WORK/in/$NAME.unsigned" | cut -d' ' -f1)"
+          [ "$GOT" = "$WANT" ] || { echo "::error::the zip in the artifact is not the one the build job made"; exit 1; }
+          echo "ZIP_NAME=$NAME" >> "$GITHUB_ENV"
+
+      # In a called workflow the revision of THIS file is in the identity token the job can ask for. Checked before anything is
+      # fetched from it: the file is main's, the subject is this environment, the ref is main or a v* tag, and a run of this file
+      # itself (a dispatch) is on main.
+      - name: The identity token names build-server-package.yml on main
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange" | jq -r .value)
+          echo "::add-mask::$TOKEN"
+          CLAIMS=$(echo "$TOKEN" | jq -R 'split(".")[1] | @base64d | fromjson')
+          WANT="${GITHUB_REPOSITORY}/.github/workflows/build-server-package.yml@refs/heads/main"
+          GOT=$(echo "$CLAIMS" | jq -r .job_workflow_ref)
+          SUB=$(echo "$CLAIMS" | jq -r .sub)
+          REF=$(echo "$CLAIMS" | jq -r .ref)
+          SHA=$(echo "$CLAIMS" | jq -r .job_workflow_sha)
+          [ "$GOT" = "$WANT" ] || { echo "::error::the identity token's job_workflow_ref is '$GOT', not '$WANT'"; exit 1; }
+          [ "$SUB" = "repo:${GITHUB_REPOSITORY}:environment:release-signing" ] || { echo "::error::the identity token's sub is '$SUB', not this environment's"; exit 1; }
+          case "$REF" in
+            refs/heads/main|refs/tags/v*) ;;
+            *) echo "::error::the identity token's ref is '$REF': only main and v* tags sign"; exit 1 ;;
+          esac
+          case "$(echo "$CLAIMS" | jq -r .workflow_ref)" in
+            "${GITHUB_REPOSITORY}"/.github/workflows/build-server-package.yml@*)
+              [ "$REF" = refs/heads/main ] || { echo "::error::a dispatch signs only a run on main (this one is on '$REF')"; exit 1; } ;;
+          esac
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the identity token has no workflow revision"; exit 1; }
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the signing scripts from the workflow revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: .ci-helper
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/windows-signing.ps1
+            scripts/zip-deterministic.mjs
+          sparse-checkout-cone-mode: false
+
+      # 7-Zip does not write outside the folder it extracts into. The package is one top folder named like the .zip, with the
+      # programs in bin\.
+      - name: Unpack the zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          top="${ZIP_NAME%.zip}"
+          mkdir -p "$WORK/unpacked"
+          7z x -tzip -y -o"$WORK/unpacked" "$WORK/in/$ZIP_NAME.unsigned" > /dev/null
+          [ "$(ls "$WORK/unpacked" | wc -l | tr -d ' ')" = 1 ] && [ -d "$WORK/unpacked/$top/bin" ] || { echo "::error::the zip is not one Headless folder named like it"; exit 1; }
+          echo "PKG_DIR=$WORK/unpacked/$top" >> "$GITHUB_ENV"
+
+      - name: List the files to sign
+        id: list
+        shell: pwsh
+        run: |
+          $list = Join-Path $env:WORK "to-sign.txt"
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action list -Dir $env:PKG_DIR -ListFile $list -Layout headless
+          $files = (Get-Content -LiteralPath $list -Raw).TrimEnd()
+          $delim = "LIST_" + [guid]::NewGuid().ToString("N")
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "files<<$delim`n$files`n$delim" -Encoding utf8
+          "LIST_FILE=$list" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+
+      # From here on this job holds an Azure session. Everything it runs is the Azure actions and the revision's scripts.
+      - name: Sign in to Azure (OIDC, no secret)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Sign the programs
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ steps.list.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+
+      - name: Every program is signed by us, valid and timestamped
+        shell: pwsh
+        run: |
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action verify -Dir $env:PKG_DIR -ListFile $env:LIST_FILE -Subject $env:SIGNER -Layout headless
+
+      # The same archive as `package` makes (scripts/package-server.sh), from the signed folder.
+      - name: Pack the signed zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/out"
+          node "$GITHUB_WORKSPACE/.ci-helper/scripts/zip-deterministic.mjs" "$PKG_DIR" "$WORK/out/$ZIP_NAME"
+
+      # What is uploaded is what is checked: unpack the finished zip afresh and look at every program in it.
+      - name: The zip that ships has only signed programs
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:WORK "final"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          7z x -tzip -y "-o$dir" (Join-Path $env:WORK "out\$env:ZIP_NAME") | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "7z could not open the signed zip" }
+          & "$env:GITHUB_WORKSPACE\.ci-helper\scripts\windows-signing.ps1" -Action audit -Dir $dir -Subject $env:SIGNER -Layout headless
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: server-package-windows-x64
+          path: ${{ env.WORK }}/out/agentmux-headless-*-windows-x64.zip
           if-no-files-found: error
           retention-days: 14

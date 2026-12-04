@@ -30,6 +30,9 @@ pub struct UseRequest {
     /// The asking agent's own pane, where the person answers it; empty when it
     /// has none.
     pub block_id: String,
+    /// The asking agent's own pane, whether or not a window shows it: its card is there the moment the pane opens (the
+    /// toast's "Go to agent"). `block_id` stays empty while no window shows the pane, for the lists that ask in every window.
+    pub pane: String,
     pub entry_id: String,
     pub entry_label: String,
     /// What is being filled: "Card number", "Social Security number".
@@ -44,6 +47,9 @@ pub struct UseRequest {
     /// Whether "Always on this site" is offered: only when the field looks like
     /// what the entry is.
     pub offer_always: bool,
+    /// With `offer_always`: "Always" is this agent's own standing grant for this entry (see `agent_grants`): the card says
+    /// "Accept always for <agent>", on this site for a fill. Not set where "Always" is for any agent on a site.
+    pub agent_grant: bool,
     /// Why the person is being asked: it is a new site, or the field doesn't look
     /// like what the entry is.
     pub reason: String,

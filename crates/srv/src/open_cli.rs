@@ -46,6 +46,15 @@ pub(crate) async fn exit_if_requested() {
         let remote = crate::update_cli::Remote { wavedata: cli.wavedata.clone(), port, key_file };
         std::process::exit(crate::update_cli::command(remote, crate::update_cli::Options { check, yes, version, now, rollback }).await);
     }
+    if let Some(SrvCommand::Account { port, key_file, action, json, provider, print, yes }) = cli.command {
+        let action = match action.as_str() {
+            "sign-in" => crate::account_cli::Action::SignIn { provider, print },
+            "sign-out" => crate::account_cli::Action::SignOut { yes },
+            _ => crate::account_cli::Action::Status { json },
+        };
+        let remote = crate::update_cli::Remote { wavedata: cli.wavedata.clone(), port, key_file };
+        std::process::exit(crate::account_cli::command(remote, action).await);
+    }
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
         Some(SrvCommand::Logout { port, key_file }) => ("logout", port, key_file, false, None),
