@@ -1022,7 +1022,9 @@ mod tests {
         // The notice reaches every kind: a newer release is "available" and the install says what it is.
         let st = status_for("0.60.54", "headless", &release, 1, &user);
         assert_eq!((st.state.as_str(), st.install.as_str(), st.latest.as_deref()), ("available", "headless-user", Some("99.0.0")));
-        assert_eq!(st.download_blocked, None, "a user install is not blocked; it waits for the apply step");
+        // A user install downloads like the desktop's: with no file in the release it says why, as they do.
+        assert_eq!(st.download_blocked.as_deref(), Some("The release's file list isn't available yet."));
+        assert!(!st.can_download);
         for (kind, label, words) in [
             (InstallKind::HeadlessService { base: r"C:\Program Files\AgentMux\Headless".into() }, "headless-service", "administrator"),
             (InstallKind::Container, "container", "pull the new image"),

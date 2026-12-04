@@ -102,6 +102,28 @@ describe("build-windows.yml signs in a job of its own", () => {
     });
 });
 
+describe("the unsigned portable is never named like a package", () => {
+    // The release downloads every artifact of the run and its collector stops on a package file in an artifact that does not make
+    // it (scripts/release-collect-files.sh; v0.60.55 stopped on the unsigned portable, a .7z). The intermediate carries `.unsigned`.
+    it("is uploaded as <name>.7z.unsigned, and the sign job reads it by that name", () => {
+        const upload = stepsOf("build").find((s) => /name: windows-portable-unsigned\n/.test(s));
+        expect(upload).toMatch(/path: \$\{\{ runner\.temp \}\}\/unsigned\/agentmux-\*-x64-portable\.7z\.unsigned\n/);
+        const stage = stepsOf("build").find((s) => /id: portable/.test(s));
+        expect(stage).toMatch(/cp "\$\{files\[0\]\}" "\$RUNNER_TEMP\/unsigned\/\$\(basename "\$\{files\[0\]\}"\)\.unsigned"/);
+        const check = stepsOf("sign").find((s) => /name: The portable is the one the build job made/.test(s));
+        expect(check).toMatch(/sha256sum < "\$WORK\/in\/\$NAME\.unsigned"/);
+        const unpack = stepsOf("sign").find((s) => /name: Unpack the portable/.test(s));
+        expect(unpack).toMatch(/"\$WORK\/in\/\$PORTABLE_NAME\.unsigned"/);
+    });
+
+    it("is the only artifact of a signed run that holds the portable before it is signed, and no .7z is uploaded from the build job of a signed run", () => {
+        const uploads = stepsOf("build").filter((s) => /uses: actions\/upload-artifact/.test(s));
+        for (const s of uploads.filter((u) => /steps\.mode\.outputs\.signing == 'true'/.test(u))) {
+            expect(s, "a signed run's build uploads no package-named file").not.toMatch(/path:.*\.(7z|exe|msix)\s*$/m);
+        }
+    });
+});
+
 describe("the sign job runs nothing from the built commit", () => {
     it("takes its scripts from the revision of this file, read from the identity token (workflow_sha is the caller's)", () => {
         const fetch = stepsOf("sign").find((s) => /name: Fetch the signing scripts from the workflow revision/.test(s));

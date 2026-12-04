@@ -103,9 +103,226 @@ pub(crate) fn unpack_7z(archive: &Path, dest: &Path, stop: &AtomicBool) -> Resul
     }
 }
 
+/// The most one Headless package may unpack to: a bound against an archive made to fill the disk, far above the
+/// package's real size (tens of megabytes).
+const MAX_HEADLESS_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
+
+/// `name` without its first path part, the package's one top folder (`agentmux-headless-<v>-<os>-<arch>/`); `None` for
+/// the folder entry itself (or a file at the archive's root, which a package does not have). A name whose first part is
+/// empty (an absolute path), `..` or has a `:` is refused here, before the rest is looked at.
+fn below_top(name: &str) -> Result<Option<String>, String> {
+    let normalized = name.replace('\\', "/");
+    let trimmed = normalized.trim_start_matches("./");
+    let Some((top, rest)) = trimmed.split_once('/') else { return Ok(None) };
+    if top.is_empty() || top == ".." || top.contains(':') {
+        return Err(format!("refused an entry outside the folder: {name}"));
+    }
+    Ok((!rest.trim_matches('/').is_empty()).then(|| rest.to_string()))
+}
+
+/// Unpacks a Headless package, `agentmux-headless-<v>-<os>-<arch>.tar.gz` or `.zip`, into `dest` (which exists),
+/// without its top folder: `dest/bin`, `dest/web`. The same refusals as the portable's (`entry_path`), plus: a link of any
+/// kind is refused (the package has none), a file's mode is kept on macOS and Linux so the programs run, and the whole
+/// is bounded in size. Blocking: run it off the async runtime.
+pub(crate) fn unpack_headless(archive: &Path, dest: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let file = std::fs::File::open(archive).map_err(|e| format!("can't open {}: {e}", archive.display()))?;
+    let mut budget = MAX_HEADLESS_UNPACKED;
+    let is_zip = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if is_zip { unpack_zip(file, dest, stop, &mut budget) } else { unpack_tar_gz(file, dest, stop, &mut budget) }
+}
+
+/// Write `data` to `path`, creating its folders, and take its size from `budget`.
+fn write_entry(path: &Path, data: &mut dyn Read, stop: &AtomicBool, budget: &mut u64, mode: Option<u32>) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("can't create {}: {e}", parent.display()))?;
+    }
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| format!("can't write {}: {e}", path.display()))?);
+    // One byte more than is left: reaching it means the entry would pass the bound.
+    let mut limited = UntilStopped { inner: data, stop }.take(*budget + 1);
+    let written = std::io::copy(&mut limited, &mut out).map_err(|e| format!("can't unpack {}: {e}", path.display()))?;
+    if written > *budget {
+        return Err("the package unpacks to more than it may".to_string());
+    }
+    *budget -= written;
+    out.flush().map_err(|e| format!("can't write {}: {e}", path.display()))?;
+    drop(out);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        use std::os::unix::fs::PermissionsExt;
+        // Only the permission bits: never a setuid or sticky bit from an archive.
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777)).map_err(|e| format!("can't set the mode of {}: {e}", path.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
+fn unpack_tar_gz(file: std::fs::File, dest: &Path, stop: &AtomicBool, budget: &mut u64) -> Result<(), String> {
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(std::io::BufReader::new(file)));
+    let entries = archive.entries().map_err(|e| format!("can't decode the archive: {e}"))?;
+    for entry in entries {
+        if stop.load(Ordering::Relaxed) {
+            return Err("unpacking was stopped".to_string());
+        }
+        let mut entry = entry.map_err(|e| format!("can't decode the archive: {e}"))?;
+        let name = entry.path().map_err(|e| format!("can't read an entry's name: {e}"))?.to_string_lossy().into_owned();
+        let kind = entry.header().entry_type();
+        if kind.is_symlink() || kind.is_hard_link() {
+            return Err(format!("refused a link in the package: {name}"));
+        }
+        let Some(rest) = below_top(&name)? else { continue };
+        let path = entry_path(dest, &rest)?;
+        if kind.is_dir() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("can't create {}: {e}", path.display()))?;
+        } else if kind.is_file() {
+            let mode = entry.header().mode().ok();
+            write_entry(&path, &mut entry, stop, budget, mode)?;
+        }
+        // Anything else (a device, a pax header the reader consumed itself) is not part of a package: skipped.
+    }
+    Ok(())
+}
+
+fn unpack_zip(file: std::fs::File, dest: &Path, stop: &AtomicBool, budget: &mut u64) -> Result<(), String> {
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| format!("can't decode the archive: {e}"))?;
+    for i in 0..archive.len() {
+        if stop.load(Ordering::Relaxed) {
+            return Err("unpacking was stopped".to_string());
+        }
+        let mut entry = archive.by_index(i).map_err(|e| format!("can't decode the archive: {e}"))?;
+        let name = entry.name().map_err(|e| format!("can't read an entry's name: {e}"))?.into_owned();
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            return Err(format!("refused a link in the package: {name}"));
+        }
+        let Some(rest) = below_top(&name)? else { continue };
+        let path = entry_path(dest, &rest)?;
+        if entry.is_dir() {
+            std::fs::create_dir_all(&path).map_err(|e| format!("can't create {}: {e}", path.display()))?;
+        } else {
+            let mode = entry.unix_mode();
+            write_entry(&path, &mut entry, stop, budget, mode)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Headless-shaped package under one top folder, as `.tar.gz` bytes.
+    fn headless_tar_gz(extra: impl FnOnce(&mut tar::Builder<flate2::write::GzEncoder<Vec<u8>>>)) -> Vec<u8> {
+        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let mut add = |b: &mut tar::Builder<_>, name: &str, data: &[u8], mode: u32| {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(data.len() as u64);
+            header.set_mode(mode);
+            header.set_cksum();
+            b.append_data(&mut header, name, data).unwrap();
+        };
+        add(&mut builder, "agentmux-headless-0.60.55-linux-x64/bin/agentmux", b"#!/bin/sh\n", 0o755);
+        add(&mut builder, "agentmux-headless-0.60.55-linux-x64/bin/agentmux-srv", b"srv", 0o4755);
+        add(&mut builder, "agentmux-headless-0.60.55-linux-x64/web/index.html", b"<html>", 0o644);
+        add(&mut builder, "agentmux-headless-0.60.55-linux-x64/VERSION", b"0.60.55\n", 0o644);
+        extra(&mut builder);
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    #[test]
+    fn a_headless_tar_gz_unpacks_without_its_top_folder_and_keeps_the_program_bits() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("agentmux-headless-0.60.55-linux-x64.tar.gz");
+        std::fs::write(&archive, headless_tar_gz(|_| {})).unwrap();
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        unpack_headless(&archive, &dest, &go()).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("VERSION")).unwrap(), "0.60.55\n");
+        assert!(dest.join("bin").join("agentmux").is_file() && dest.join("web").join("index.html").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &str| std::fs::metadata(dest.join(p)).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode("bin/agentmux"), 0o755);
+            assert_eq!(mode("bin/agentmux-srv"), 0o755, "a setuid bit in the archive is dropped");
+            assert_eq!(mode("web/index.html"), 0o644);
+        }
+    }
+
+    #[test]
+    fn a_headless_package_with_an_escaping_name_or_a_link_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        let archive = dir.path().join("p.tar.gz");
+        // A name that climbs out of the folder (written raw: the builder refuses to make one).
+        let evil = headless_tar_gz(|b| {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(1);
+            header.set_mode(0o644);
+            let name = b"top/../../escape.txt";
+            header.as_old_mut().name[..name.len()].copy_from_slice(name);
+            header.set_cksum();
+            b.append(&header, &b"x"[..]).unwrap();
+        });
+        std::fs::write(&archive, evil).unwrap();
+        let err = unpack_headless(&archive, &dest, &go()).unwrap_err();
+        assert!(err.contains("outside the folder"), "{err}");
+        assert!(!dir.path().join("escape.txt").exists());
+        // A symlink, even one that points inside.
+        let linked = headless_tar_gz(|b| {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_cksum();
+            b.append_link(&mut header, "top/bin/link", "agentmux").unwrap();
+        });
+        std::fs::write(&archive, linked).unwrap();
+        assert!(unpack_headless(&archive, &dest, &go()).unwrap_err().contains("refused a link"));
+        // Not an archive at all, and a stop.
+        std::fs::write(&archive, b"not a gzip file").unwrap();
+        assert!(unpack_headless(&archive, &dest, &go()).unwrap_err().contains("can't decode"));
+        std::fs::write(&archive, headless_tar_gz(|_| {})).unwrap();
+        assert_eq!(unpack_headless(&archive, &dest, &AtomicBool::new(true)).unwrap_err(), "unpacking was stopped");
+    }
+
+    #[test]
+    fn a_headless_zip_unpacks_the_same_way_and_refuses_the_same_things() {
+        use std::io::Write as _;
+        let dir = tempfile::tempdir().unwrap();
+        let make = |names: &[&str]| {
+            let path = dir.path().join("agentmux-headless-0.60.55-windows-x64.zip");
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            for name in names {
+                zip.start_file(*name, options).unwrap();
+                zip.write_all(b"data").unwrap();
+            }
+            zip.finish().unwrap();
+            path
+        };
+        let dest = dir.path().join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        let good = make(&["agentmux-headless-0.60.55-windows-x64/bin/agentmux.exe", "agentmux-headless-0.60.55-windows-x64/web/index.html"]);
+        unpack_headless(&good, &dest, &go()).unwrap();
+        assert!(dest.join("bin").join("agentmux.exe").is_file() && dest.join("web").join("index.html").is_file());
+        for bad in ["top/../../x.txt", "top\\..\\..\\x.txt", "/abs.txt", "top/bin/agentmux.exe:stream"] {
+            let evil = make(&[bad]);
+            assert!(unpack_headless(&evil, &dest, &go()).is_err(), "{bad:?} must be refused");
+        }
+        assert!(!dir.path().join("x.txt").exists());
+    }
+
+    #[test]
+    fn the_top_folder_is_dropped_a_bare_folder_entry_is_skipped_and_a_bad_first_part_is_refused() {
+        assert_eq!(below_top("top/bin/agentmux").unwrap().as_deref(), Some("bin/agentmux"));
+        assert_eq!(below_top("./top/bin/agentmux").unwrap().as_deref(), Some("bin/agentmux"));
+        assert_eq!(below_top("top\\web\\index.html").unwrap().as_deref(), Some("web/index.html"));
+        assert_eq!(below_top("top/").unwrap(), None);
+        assert_eq!(below_top("top").unwrap(), None);
+        for bad in ["/abs.txt", "\\abs.txt", "../top/bin", "C:/x", "C:\\x"] {
+            assert!(below_top(bad).is_err(), "{bad:?} must be refused");
+        }
+    }
 
     /// A portable-shaped folder packed with the release's own flags
     /// (`7z a -t7z -m0=lzma2 -mx=9 -ms=on`) plus `-mf=BCJ2`: 7-Zip only picks

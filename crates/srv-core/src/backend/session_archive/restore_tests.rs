@@ -138,7 +138,47 @@ fn a_block_that_keeps_its_history_in_its_own_copy_stays_archived_when_it_writes_
 }
 
 fn resolve_zone(r: &Rig, store_available: bool) -> Option<String> {
-    crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, store_available)
+    crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, store_available, None)
+}
+
+/// The events a broker published, as (name, data).
+fn watch(broker: &crate::backend::mps::Broker) -> Arc<std::sync::Mutex<Vec<(String, Option<serde_json::Value>)>>> {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| sink.lock().unwrap().push((e.event.clone(), e.data.clone()))));
+    seen
+}
+
+fn block_updates(seen: &std::sync::Mutex<Vec<(String, Option<serde_json::Value>)>>) -> Vec<serde_json::Value> {
+    seen.lock().unwrap().iter().filter(|(name, _)| name == crate::backend::mps::EVENT_MUX_OBJ_UPDATE).filter_map(|(_, d)| d.clone()).collect()
+}
+
+#[test]
+fn a_session_clearing_the_marker_tells_open_panes_the_block_changed() {
+    let r = rig();
+    r.archived(now_ms() - 30 * DAY_MS, b"old
+");
+    let broker = crate::backend::mps::Broker::new();
+    let seen = watch(&broker);
+    crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, true, Some(&broker));
+    let updates = block_updates(&seen);
+    assert_eq!(updates.len(), 1, "one block update: {updates:?}");
+    // A window drops an update whose object has no `otype`, so it is part of what is published.
+    assert_eq!(updates[0]["obj"]["otype"], "block", "{:?}", updates[0]);
+    assert_eq!(updates[0]["otype"], "block");
+    let meta = &updates[0]["obj"]["meta"];
+    assert!(meta.get(META_SESSION_ARCHIVED_AT).is_none(), "the update carries the block without the marker: {meta}");
+}
+
+#[test]
+fn a_block_whose_marker_stays_announces_nothing() {
+    let r = rig();
+    r.archived(now_ms() - 30 * DAY_MS, b"old
+");
+    let broker = crate::backend::mps::Broker::new();
+    let seen = watch(&broker);
+    crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, false, Some(&broker));
+    assert!(block_updates(&seen).is_empty());
 }
 
 #[test]

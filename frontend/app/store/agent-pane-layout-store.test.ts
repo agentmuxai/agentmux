@@ -145,18 +145,18 @@ describe("agent-pane-layout store", () => {
                 dispatch(BID, { type: "RowMeasured", nodeId: id, state: "collapsed", cssPx: 20 });
             }
             // Rows are 20px each, ROW_GAP_PX (4) apart: a 24px stride.
-            // scrollTop=2400, viewportPx=40 → [2400, 2440) overlaps n100 and n101. Five rows of overscan is only
-            // 120px, so the 600px overscan (the scroll-only path applies it too) decides: n75 is the first row
-            // ending below 1800, n126 the last starting above 3040.
+            // scrollTop=2400, viewportPx=40 → [2400, 2440) overlaps n100 and n101. Three rows of overscan is only
+            // 72px, so the 300px overscan (the scroll-only path applies it too) decides: n87 is the first row
+            // ending below 2100, n114 the last starting above 2740.
             dispatch(BID, { type: "Scrolled", scrollTop: 2400, viewportPx: 40 });
             const view = layout.mock.calls.at(-1)![0];
-            expect(view.window).toEqual({ startIndex: 75, endIndex: 126 });
+            expect(view.window).toEqual({ startIndex: 87, endIndex: 114 });
 
             // Scroll again (still no data change) — window must track the
             // NEW scrollTop, not the stale cached one.
             dispatch(BID, { type: "Scrolled", scrollTop: 0, viewportPx: 40 });
             const view2 = layout.mock.calls.at(-1)![0];
-            expect(view2.window).toEqual({ startIndex: 0, endIndex: 26 });
+            expect(view2.window).toEqual({ startIndex: 0, endIndex: 14 });
             // Positions array itself is still the same cached reference.
             expect(view2.rows).toBe(view.rows);
         });

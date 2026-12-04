@@ -289,4 +289,17 @@ mod tests {
         let remembered = resolve(&Inputs { meta_effort: Some("medium"), ..Default::default() });
         assert_eq!(remembered.effort.as_deref(), Some("medium"));
     }
+
+    /// The DeepSeek Harness's agent, which showed "Sonnet" (its pane's placeholder, source requested) for the model the harness
+    /// itself names: the harness's name is what shows, and nothing says it differs from a model nobody asked for.
+    #[test]
+    fn the_deepseek_harness_shows_the_model_it_reports_not_its_panes_placeholder() {
+        use super::super::asked_by_pane;
+        assert_eq!(asked_by_pane("dsh", Some("sonnet")), None);
+        assert_eq!(asked_by_pane("claude", Some("sonnet")), Some("sonnet"), "another harness keeps its pane's choice");
+        let m = resolve(&Inputs { observed: Some("deepseek-v4-flash"), meta_model: asked_by_pane("dsh", Some("sonnet")), running: true, ..Default::default() });
+        assert_eq!((m.id.as_deref(), m.label.as_deref(), m.source, m.differs_from_definition), (Some("deepseek-v4-flash"), Some("deepseek-v4-flash"), ModelSource::Observed, false));
+        let before = resolve(&Inputs { meta_model: Some("sonnet"), running: true, ..Default::default() });
+        assert_eq!((before.source, before.label.as_deref()), (ModelSource::Requested, Some("Sonnet")), "what it showed before the harness reported");
+    }
 }

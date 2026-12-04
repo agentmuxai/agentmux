@@ -68,6 +68,7 @@ pub(crate) fn start(state: AppState) {
     }
     // A route out of credits stops every agent on it; its first success ends that (`on_settled`).
     crate::backend::route_credits::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+    tokio::spawn(super::spend_watch_dsh::poll_balance(state.clone()));
     tokio::spawn(async move {
         let mut refresh = tokio::time::interval(REFRESH_EVERY);
         refresh.tick().await;
@@ -98,10 +99,13 @@ fn refresh_chips(state: &AppState) {
     let spending = spend::agents_today(now);
     let settings = state.config_watcher.get_settings().extra;
     for def in &defs {
+        let harness = on_harness_log(&state.mstore, &def.id);
         let on_route = spends_through_gateway(state, &def.id);
-        drop_stale(state, &def.id, on_route, now);
-        forget_alert_off_route(&def.slug, on_route, now);
-        if on_route && spending.contains(&def.slug) {
+        drop_stale(state, &def.id, on_route || harness, now);
+        forget_alert_off_route(&def.slug, on_route || harness, now);
+        if harness {
+            super::spend_watch_dsh::refresh(state, def, now);
+        } else if on_route && spending.contains(&def.slug) {
             let spent = spend::today(&def.slug, now).cost_usd;
             publish_today(state, &def.id, &def.slug, cap::agent_cap(&state.mstore, &settings, &def.id), spent, now, true);
         }
@@ -118,6 +122,16 @@ pub(super) fn spends_through_gateway(state: &AppState, def_id: &str) -> bool {
 pub(crate) fn on_a_key(mstore: &crate::backend::storage::store::Store, identity_store: &crate::backend::storage::store::Store, def_id: &str) -> bool {
     let claude = mstore.agent_def_get(def_id).ok().flatten().is_some_and(|d| crate::backend::providers::resolve_provider_alias(&mstore.resolve_effective_provider_id(&d)) == "claude");
     claude && identity_store.agent_identity_list_for_agent(def_id).is_ok_and(|links| links.iter().any(|l| l.provider.eq_ignore_ascii_case(catalog::KEY_ROUTE_ID)))
+}
+
+/// An agent on the DeepSeek Harness: it calls the vendor itself, and AgentMux counts its day from the harness's session logs.
+pub(crate) fn on_harness_log(mstore: &crate::backend::storage::store::Store, def_id: &str) -> bool {
+    mstore.agent_def_get(def_id).ok().flatten().is_some_and(|d| crate::backend::providers::resolve_provider_alias(&mstore.resolve_effective_provider_id(&d)) == "dsh")
+}
+
+/// Whether AgentMux counts the agent's spend and holds it to a daily cap: through the gateway, or from the harness's logs.
+pub(crate) fn counts_spend(state: &AppState, def_id: &str) -> bool {
+    spends_through_gateway(state, def_id) || on_harness_log(&state.mstore, def_id)
 }
 
 /// The spend keys on a pane's `meta` that no longer hold. An agent that is not on a model route has no cap and no day of
@@ -169,7 +183,7 @@ fn handle(state: &AppState, event: Event) {
 }
 
 /// Writes the figure the chips show to the agent's open panes: at most every [`TODAY_EVERY_MS`] unless `force`.
-fn publish_today(state: &AppState, def_id: &str, agent: &str, cap: Option<f64>, spent: f64, now: i64, force: bool) {
+pub(super) fn publish_today(state: &AppState, def_id: &str, agent: &str, cap: Option<f64>, spent: f64, now: i64, force: bool) {
     static LAST: OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> = OnceLock::new();
     {
         let mut last = LAST.get_or_init(Default::default).lock().unwrap();
@@ -203,12 +217,16 @@ fn on_settled(state: &AppState, grant: &Grant, now: i64) {
     }
     let (Some(cap), true) = (cap, level > sent) else { return };
     spend::set_alerted(&grant.agent, level, now);
-    let hit = Hit { scope: Scope::Agent, cap, spent };
+    alert(state, grant, level, &Hit { scope: Scope::Agent, cap, spent }, now);
+}
+
+/// What the agent's day reaching `level` of its cap does: a note at 50, a warning on its panes at 80, a stop at 100.
+pub(super) fn alert(state: &AppState, grant: &Grant, level: u8, hit: &Hit, now: i64) {
     match level {
-        100 => stop(state, grant, &hit, now),
-        80 => warn(state, grant, &hit, now),
+        100 => stop(state, grant, hit, now),
+        80 => warn(state, grant, hit, now),
         _ => {
-            let note = format!("{} has used ${spent:.2} of its ${cap:.2} for today on {}.", name_of(state, &grant.def_id), place_of(state, grant));
+            let note = format!("{} has used ${:.2} of its ${:.2} for today on {}.", name_of(state, &grant.def_id), hit.spent, hit.cap, place_of(state, grant));
             // Nothing for the leader to act on yet: it reads this with its next turn, and is not woken for it.
             worker_notes::tell_leader_held(&state.mstore, &grant.def_id, &note, &format!("spend-{}", grant.agent));
         }
@@ -217,6 +235,9 @@ fn on_settled(state: &AppState, grant: &Grant, now: i64) {
 
 /// "OpenRouter (DeepSeek V4.1 Flash)": where the agent's spend goes.
 fn place_of(state: &AppState, grant: &Grant) -> String {
+    if grant.route == crate::backend::dsh_spend::ROUTE {
+        return "the DeepSeek Harness".to_string();
+    }
     let Some(route) = catalog::gateway_route(&grant.route) else { return grant.route.clone() };
     match launch::model_on_route(&state.mstore, &grant.def_id, route) {
         Some(model) => format!("{} ({})", route.label, model.label),
@@ -224,7 +245,7 @@ fn place_of(state: &AppState, grant: &Grant) -> String {
     }
 }
 
-fn name_of(state: &AppState, def_id: &str) -> String {
+pub(super) fn name_of(state: &AppState, def_id: &str) -> String {
     state.mstore.agent_def_get(def_id).ok().flatten().map_or_else(|| def_id.to_string(), |d| d.name)
 }
 
@@ -252,14 +273,14 @@ pub(crate) fn clear(state: &AppState, def_id: &str, key: &str) {
     }
 }
 
-fn warn(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
+pub(super) fn warn(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
     let card = card(state, grant, hit, now);
     for block_id in worker_notes::live_panes_of(&state.mstore, &grant.def_id) {
         set_meta(state, &block_id, WARNING_META_KEY, card.clone());
     }
 }
 
-fn stop(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
+pub(super) fn stop(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
     let card = card(state, grant, hit, now);
     for block_id in worker_notes::live_panes_of(&state.mstore, &grant.def_id) {
         set_meta(state, &block_id, STOPPED_META_KEY, card.clone());
@@ -272,9 +293,14 @@ fn stop(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
         }
     }
     let name = name_of(state, &grant.def_id);
+    let after = if grant.route == crate::backend::dsh_spend::ROUTE {
+        "Its turn in flight was interrupted, but nothing here can refuse the harness's next request: send it nothing until"
+    } else {
+        "The gateway refuses its requests until"
+    };
     let note = match hit.scope {
         Scope::Agent => format!(
-            "{name} is stopped: it has used ${:.2} of its ${:.2} for today on {}. The gateway refuses its requests until its cap is raised (Agents update spend_cap_usd) or the UTC day ends.",
+            "{name} is stopped: it has used ${:.2} of its ${:.2} for today on {}. {after} its cap is raised (Agents update spend_cap_usd) or the UTC day ends.",
             hit.spent, hit.cap, place_of(state, grant)
         ),
         Scope::Route => format!(
@@ -286,19 +312,30 @@ fn stop(state: &AppState, grant: &Grant, hit: &Hit, now: i64) {
     worker_notes::tell_leader(&state.mstore, &grant.def_id, &note);
 }
 
-/// What `Agents list` shows for an agent on a model route: what it has used today and its cap. For an agent on the
-/// DeepSeek Harness, which uses its own key and reports no spend, that nothing is measured. `None` for any other.
+/// What `Agents list` shows for an agent whose spend AgentMux counts: what it has used today (dollars, calls and tokens)
+/// and its cap. An agent on a model route is counted at the gateway; one on the DeepSeek Harness is counted from the
+/// harness's session logs (`source`), at DeepSeek's published prices. `None` for any other.
 pub(crate) fn view(mstore: &crate::backend::storage::store::Store, identity_store: &crate::backend::storage::store::Store, settings: &std::collections::HashMap<String, Value>, defs: &[crate::backend::storage::AgentDefinition], def_id: &str) -> Option<Value> {
-    if defs.iter().any(|d| d.id == def_id && d.provider == "dsh") {
-        return Some(json!({ "measured": false, "why": "this harness bills the vendor account directly and reports no cost or tokens per call, so AgentMux counts nothing and a daily cap cannot apply; its ceiling is the account's balance" }));
-    }
-    if launch::choice_of(mstore, def_id).is_none() && !on_a_key(mstore, identity_store, def_id) {
+    let source = if on_harness_log(mstore, def_id) {
+        "the harness's session logs, priced at DeepSeek's published rates"
+    } else if launch::choice_of(mstore, def_id).is_some() || on_a_key(mstore, identity_store, def_id) {
+        "the model gateway"
+    } else {
         return None;
-    }
+    };
     let slug = &defs.iter().find(|d| d.id == def_id)?.slug;
-    let spent = spend::today(slug, agentmux_common::time::now_ms()).cost_usd;
+    let day = spend::today(slug, agentmux_common::time::now_ms());
     let cap = cap::agent_cap(mstore, settings, def_id);
-    Some(json!({ "spent_usd": spent, "cap_usd": cap, "stopped": cap.is_some_and(|c| spent >= c) }))
+    let t = &day.tokens;
+    Some(json!({
+        "spent_usd": day.cost_usd,
+        "cap_usd": cap,
+        "stopped": cap.is_some_and(|c| day.cost_usd >= c),
+        "requests": day.requests,
+        "tokens": { "input": t.input, "output": t.output, "cache_read": t.cache_read, "cache_write": t.cache_creation },
+        "source": source,
+        "account": on_harness_log(mstore, def_id).then(crate::backend::dsh_balance::view).flatten(),
+    }))
 }
 
 /// The cap before and after a change.
@@ -309,7 +346,7 @@ pub(crate) struct CapChange {
 
 /// A cap, and a day of spend, belong to an agent on a model route or an API key: a login agent has plan limits instead.
 pub(crate) fn on_a_route(state: &AppState, def_id: &str) -> Result<(), String> {
-    if spends_through_gateway(state, def_id) { Ok(()) } else { Err("the agent is not on a model route or an API key, so it has no spend cap".to_string()) }
+    if counts_spend(state, def_id) { Ok(()) } else { Err("the agent is not on a model route or an API key, so it has no spend cap".to_string()) }
 }
 
 /// Sets the agent's daily cap (`None`: no cap). The alert level goes back to where the day now stands, and a stop the
@@ -366,6 +403,9 @@ fn write_cap(state: &AppState, def_id: &str, write: CapWrite) -> Result<CapChang
 /// Zeroes the agent's spend for today and takes its stop and warning off. Returns the dollars that were counted.
 pub(crate) fn reset_today(state: &AppState, def_id: &str) -> Result<f64, String> {
     on_a_route(state, def_id)?;
+    if on_harness_log(&state.mstore, def_id) {
+        return Err("this agent's day is read from the harness's session logs, so it cannot be zeroed: raise its cap instead".to_string());
+    }
     let def = state.mstore.agent_def_get(def_id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no agent {def_id}"))?;
     let now = agentmux_common::time::now_ms();
     let removed = spend::reset_today(&def.slug, now);
@@ -382,15 +422,23 @@ mod tests {
     use crate::backend::storage::store::Store;
 
     #[test]
-    fn an_agent_on_the_deepseek_harness_is_listed_as_not_measured() {
+    fn an_agent_on_the_deepseek_harness_is_listed_with_the_day_its_logs_give_and_its_cap() {
         let store = Store::open_in_memory().unwrap();
         let mut def = crate::backend::storage::agents::test_agent_def("dsh-def", "dsh-agent", "dsh", "host", 1, "");
-        def.slug = "dsh-agent".to_string();
+        def.slug = "dsh-agent-view".to_string();
         store.agent_def_insert(&mut def).unwrap();
         let defs = store.agent_def_list().unwrap();
-        let shown = view(&store, &store, &Default::default(), &defs, "dsh-def").expect("a line saying so");
-        assert_eq!(shown["measured"], json!(false));
-        assert!(shown.get("spent_usd").is_none() && shown.get("cap_usd").is_none(), "no figure is made up");
+        let now = agentmux_common::time::now_ms();
+        let day = crate::backend::model_gateway::spend::Spend { requests: 3, tokens: TokenCounts { input: 10, output: 20, cache_creation: 0, cache_read: 30 }, cost_usd: 1.25 };
+        spend::set_day("dsh-agent-view", crate::backend::dsh_spend::ROUTE, &day, now);
+        let shown = view(&store, &store, &Default::default(), &defs, "dsh-def").expect("a harness agent shows its day");
+        assert_eq!(shown["spent_usd"], json!(1.25));
+        assert_eq!(shown["requests"], json!(3));
+        assert_eq!(shown["tokens"], json!({ "input": 10, "output": 20, "cache_read": 30, "cache_write": 0 }));
+        assert_eq!(shown["cap_usd"], json!(cap::DEFAULT_AGENT_CAP_USD), "it has the default cap like any other agent");
+        assert_eq!(shown["stopped"], json!(false));
+        assert!(shown["source"].as_str().unwrap().contains("session logs"));
+        assert!(shown.get("measured").is_none(), "it is no longer said to be unmeasured");
     }
 
     #[test]

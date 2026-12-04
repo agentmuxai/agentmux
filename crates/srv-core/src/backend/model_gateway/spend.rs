@@ -211,6 +211,18 @@ pub fn record(agent: &str, route: &str, model: &Model, tokens: &TokenCounts, act
     cost
 }
 
+/// Sets the agent's day on `route` to `spend`, for a spend counted somewhere else and read back whole (the DeepSeek
+/// Harness's session logs): the row is replaced, not added to, and keeps the alert level already sent.
+pub fn set_day(agent: &str, route: &str, spend: &Spend, now_ms: i64) {
+    let mut table = table().lock().unwrap();
+    let day_now = day(now_ms);
+    table.retain(|(a, _, d), _| a != agent || *d >= day_now - 1);
+    let key = (agent.to_string(), route.to_string(), day_now);
+    let entry = table.entry(key.clone()).or_default();
+    entry.spend = spend.clone();
+    queue(Write::Save(row_of(&key, entry)));
+}
+
 /// `line`, a JSON frame from the harness, with a route agent's `result` totals
 /// replaced by the provider's own charge: the harness prices its tokens with
 /// Claude's rates, which on a route are wrong by orders of magnitude (#30143).
@@ -259,6 +271,12 @@ fn put_model_usage_right(frame: &mut serde_json::Value, harness_total: f64, real
             entry.insert("contextWindow".to_string(), serde_json::json!(window));
         }
     }
+}
+
+/// The agent's use so far today on `route` alone.
+pub fn today_on(agent: &str, route: &str, now_ms: i64) -> Spend {
+    let d = day(now_ms);
+    table().lock().unwrap().get(&(agent.to_string(), route.to_string(), d)).map(|one| one.spend.clone()).unwrap_or_default()
 }
 
 /// The agent's use so far today, over every route it used.
@@ -479,5 +497,20 @@ mod tests {
         assert!((removed - 2.0).abs() < 1e-12);
         assert_eq!(today("spend-sum-a", now), Spend::default());
         assert!((today("spend-sum-b", now).cost_usd - 2.0).abs() < 1e-12, "another agent's day is untouched");
+    }
+
+    #[test]
+    fn a_days_spend_on_one_route_is_read_apart_from_the_agents_other_routes() {
+        let now = 7_000_000_000;
+        let model = catalog::route("openrouter").unwrap().model("deepseek/deepseek-v4.1-flash-1017").unwrap();
+        let used = TokenCounts { input: 10, ..Default::default() };
+        for _ in 0..3 {
+            record("two-routes", "openrouter", model, &used, None, now);
+        }
+        set_day("two-routes", "dsh", &Spend { requests: 2, cost_usd: 0.5, ..Default::default() }, now);
+        assert_eq!(today_on("two-routes", "dsh", now).requests, 2);
+        assert_eq!(today_on("two-routes", "openrouter", now).requests, 3);
+        assert_eq!(today("two-routes", now).requests, 5, "the day over every route is still the sum");
+        assert_eq!(today_on("two-routes", "nowhere", now).requests, 0);
     }
 }
