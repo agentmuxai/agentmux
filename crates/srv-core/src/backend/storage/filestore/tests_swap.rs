@@ -3,7 +3,7 @@
 
 //! The migration's swap: `output.next` becomes `output` in one transaction (`swap.rs`).
 
-use super::swap::{SwapBase, SwapOutcome, SwapPlan, SwapRename};
+use super::swap::{InPlacePlan, Shorten, SwapBase, SwapOutcome, SwapPlan, SwapRename};
 use super::{FileMeta, FileOpts, FileStore};
 
 const ZONE: &str = "agent:def-1:current";
@@ -266,6 +266,116 @@ fn a_build_made_a_moment_ago_is_not_discarded_and_an_old_one_is() {
     assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 0).unwrap());
     assert!(!exists(&fs, "output.next") && !exists(&fs, "output.next.tsidx"));
     assert!(fs.discard_unless_fresh(ZONE, &["output.next", "output.next.tsidx"], 60_000).unwrap(), "nothing there is gone");
+}
+
+#[test]
+fn an_in_place_rewrite_keeps_the_compact_prefix_and_replaces_only_the_end() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nfrag\n");
+    put(&fs, "output.consol", b"{\"k\":\"old\"}\n");
+    let base = SwapBase { gen: gen(&fs, "output"), size: 4 };
+    let old = gen(&fs, "output");
+    let plan = InPlacePlan {
+        base,
+        old_size: 11,
+        kept_lines: 2,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![],
+        drop: vec![],
+        rewrite: vec![("output.state.json", &|b: &[u8]| Some(b.to_vec()))],
+        records: vec![("output.consol", b"{\"k\":\"done\"}\n".to_vec())],
+    };
+    let out = fs.compact_in_place(ZONE, "output", &plan).unwrap();
+    assert!(matches!(out, SwapOutcome::Swapped { old_size: 11, tail: 2, .. }), "{out:?}");
+    assert_eq!(text(&fs, "output"), "a\nb\nc\nd\n", "the prefix is kept and the end replaced");
+    assert_ne!(gen(&fs, "output"), old, "a reader holding the old generation must reopen");
+    assert_eq!(gen(&fs, "output"), "0123456789abcdef");
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap();
+    assert_eq!(state.lines, 4, "the prefix lines plus the appended ones");
+    assert_eq!(text(&fs, "output.consol"), "{\"k\":\"old\"}\n{\"k\":\"done\"}\n");
+}
+
+#[test]
+fn an_in_place_rewrite_is_behind_when_the_file_grew_and_stale_when_it_was_rewritten() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\n");
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 2 },
+        old_size: 4,
+        kept_lines: 1,
+        compacted: b"b\n",
+        tail: b"",
+        new_gen: "0123456789abcdef",
+        shorten: vec![],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    fs.append_lines(ZONE, "output", b"c\n").unwrap();
+    assert_eq!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Behind { old_size: 6 });
+    assert_eq!(text(&fs, "output"), "a\nb\nc\n", "nothing changed");
+    fs.write_file(ZONE, "output", b"a\nB\n").unwrap();
+    assert_eq!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Stale);
+    assert_eq!(text(&fs, "output"), "a\nB\n", "nothing changed");
+}
+
+#[test]
+fn an_in_place_rewrite_shortens_the_derived_files_for_the_kept_prefix() {
+    let fs = mem();
+    put(&fs, "output", b"a\nb\nc\nd\n");
+    // The index's shape is not the primitive's business: a header and two 8-byte entries.
+    let mut idx = Vec::new();
+    idx.extend_from_slice(&4u64.to_le_bytes());
+    idx.extend_from_slice(&0u64.to_le_bytes());
+    idx.extend_from_slice(&2u64.to_le_bytes());
+    fs.make_file(ZONE, "output.idx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.idx", &idx).unwrap();
+    put(&fs, "output.tsidx", b"{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":3}\n");
+    put(&fs, "output.next", b"x\n");
+    let idx_size = idx.len() as i64;
+    let ts_size = text(&fs, "output.tsidx").len() as i64;
+    let header = 4u64.to_le_bytes();
+    let new_records = b"{\"off\":4,\"ms\":30}\n";
+    let plan = InPlacePlan {
+        base: SwapBase { gen: gen(&fs, "output"), size: 4 },
+        old_size: 8,
+        kept_lines: 2,
+        compacted: b"c\n",
+        tail: b"d\n",
+        new_gen: "0123456789abcdef",
+        shorten: vec![
+            Shorten::To {
+                name: "output.idx",
+                keep: 8 + 2 * 8,
+                header: &header,
+                meta: vec![("for_gen", serde_json::json!("0123456789abcdef"))],
+                append: &[],
+                expected_size: idx_size,
+            },
+            Shorten::To {
+                name: "output.tsidx",
+                keep: 34,
+                header: &[],
+                meta: vec![],
+                append: new_records,
+                expected_size: ts_size,
+            },
+            Shorten::Drop { name: "output.next" },
+        ],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    assert!(matches!(fs.compact_in_place(ZONE, "output", &plan).unwrap(), SwapOutcome::Swapped { .. }));
+    let index = fs.read_file(ZONE, "output.idx").unwrap().unwrap();
+    assert_eq!((index.len(), u64::from_le_bytes(index[..8].try_into().unwrap())), (24, 4), "two entries under a new header");
+    let meta = fs.meta_db(ZONE, "output.idx").unwrap().unwrap();
+    assert_eq!(meta.get("for_gen").and_then(|v| v.as_str()), Some("0123456789abcdef"), "relabelled");
+    let stamps = text(&fs, "output.tsidx");
+    assert_eq!(stamps, "{\"off\":0,\"ms\":1}\n{\"off\":2,\"ms\":2}\n{\"off\":4,\"ms\":30}\n", "the prefix kept, the tail appended");
+    assert!(!exists(&fs, "output.next"), "a dropped derived file is gone");
 }
 
 #[test]

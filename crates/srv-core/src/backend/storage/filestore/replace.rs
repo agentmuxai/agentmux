@@ -66,7 +66,7 @@ impl SnapshotReader<'_> {
 /// reading and rewriting only the parts the range touches. A part shorter
 /// than the range is extended (with zeros up to `offset`, which callers
 /// never leave as a gap). Leaves the file's recorded size to the caller.
-fn patch_range_in(tx: &rusqlite::Transaction<'_>, zone_id: &str, name: &str, offset: i64, data: &[u8]) -> Result<(), StoreError> {
+pub(super) fn patch_range_in(tx: &rusqlite::Transaction<'_>, zone_id: &str, name: &str, offset: i64, data: &[u8]) -> Result<(), StoreError> {
     if data.is_empty() {
         return Ok(());
     }
@@ -120,6 +120,71 @@ pub(super) fn truncate_parts_in(tx: &rusqlite::Transaction<'_>, zone_id: &str, n
             super::parts::put_part(tx, zone_id, name, last, &part)?;
         }
     }
+    Ok(())
+}
+
+/// Shorten a file derived from `guard` (an index or a sidecar of it) in one transaction: keep its
+/// first `new_size` bytes, write `header` (if any) at offset 0, and set `meta`, only if `guard` is
+/// still generation `expected_gen` and `name` is still `expected_size` bytes (the state the caller
+/// computed the shortening from). `false` when either changed: nothing is written.
+///
+/// This is [`FileStore::patch_derived_if`]'s counterpart for a shorter file: the compact pass's
+/// in-place rewrite leaves the bytes before its boundary alone, so a derived file's records for
+/// them are still true (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4 and §8(b)). Only
+/// the parts the new end touches are written.
+pub(super) fn shorten_derived_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    zone_id: &str,
+    name: &str,
+    new_size: i64,
+    header: &[u8],
+    meta: &[(&str, serde_json::Value)],
+    guard: &str,
+    expected_gen: &str,
+    expected_size: Option<i64>,
+) -> Result<bool, StoreError> {
+    let current = super::counter::read_row(tx, zone_id, guard)?.and_then(|r| r.counter()).map(|(gen, _)| gen);
+    if current.as_deref() != Some(expected_gen) {
+        return Ok(false);
+    }
+    let Some(row) = super::counter::read_row(tx, zone_id, name)? else { return Ok(false) };
+    // A header has to fit in what is kept, and a derived file is never grown here.
+    if new_size < header.len() as i64 || new_size > row.size {
+        return Ok(false);
+    }
+    if expected_size.is_some_and(|s| s != row.size) {
+        return Ok(false);
+    }
+    if new_size < row.size {
+        truncate_parts_in(tx, zone_id, name, new_size)?;
+    }
+    if !header.is_empty() {
+        patch_range_in(tx, zone_id, name, 0, header)?;
+    }
+    let now = agentmux_common::time::now_ms();
+    let current_meta: Option<String> = tx
+        .query_row("SELECT meta FROM db_wave_file WHERE zoneid = ?1 AND name = ?2", params![zone_id, name], |r| r.get(0))
+        .optional()?;
+    let mut merged: FileMeta = current_meta.and_then(|m| serde_json::from_str::<FileMeta>(&m).ok()).unwrap_or_default();
+    for (k, v) in meta {
+        merged.insert((*k).to_string(), v.clone());
+    }
+    tx.execute(
+        &format!(
+            "UPDATE db_wave_file SET size = ?1, modts = ?2, meta = ?3, {}
+             WHERE zoneid = ?4 AND name = ?5",
+            super::counter::DROP_EPOCH_SQL
+        ),
+        params![new_size, now, serde_json::to_string(&merged)?, zone_id, name],
+    )?;
+    Ok(true)
+}
+
+/// Delete a derived file's rows in a caller's transaction (it cannot be shortened: rebuild it).
+pub(super) fn delete_file_rows_in_tx(tx: &rusqlite::Transaction<'_>, zone_id: &str, name: &str) -> Result<(), StoreError> {
+    tx.execute("DELETE FROM db_wave_file WHERE zoneid = ?1 AND name = ?2", params![zone_id, name])?;
+    tx.execute("DELETE FROM db_file_data WHERE zoneid = ?1 AND name = ?2", params![zone_id, name])?;
+    super::frames::delete_frames(tx, zone_id, Some(name))?;
     Ok(())
 }
 

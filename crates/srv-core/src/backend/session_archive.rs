@@ -119,14 +119,20 @@ pub fn archive_session_output_with(
     archive_dir: &Path,
 ) -> Result<(u64, i64), String> {
     let source = TranscriptSource::resolve_with(filestore, global, mstore, block_id);
-    // Read existing data from the transcript's source
-    let raw_bytes = match source.fs.read_file(&source.zone, OUTPUT_FILENAME) {
-        Ok(Some(b)) if !b.is_empty() => b,
-        Ok(_) => {
+    // The transcript and its receive-time sidecar from ONE snapshot: the compact pass rewrites the
+    // end of a transcript in place (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §4), so a
+    // sidecar read on its own could describe bytes this archive does not hold.
+    let mut files = source
+        .fs
+        .read_files_consistent(&source.zone, &[OUTPUT_FILENAME, TSIDX_FILENAME])
+        .map_err(|e| format!("filestore read: {e}"))?;
+    let sidecar = files.pop().flatten().unwrap_or_default();
+    let raw_bytes = match files.pop().flatten() {
+        Some(b) if !b.is_empty() => b,
+        _ => {
             // Nothing to archive
             return Ok((0, now_ms()));
         }
-        Err(e) => return Err(format!("filestore read: {e}")),
     };
 
     let archived_bytes = raw_bytes.len() as u64;
@@ -157,14 +163,12 @@ pub fn archive_session_output_with(
         return Err(format!("update_object_meta: {e}"));
     }
 
-    // Sidecar follows output: archive its bytes next to the .jsonl.gz
+    // The sidecar read in the same snapshot as the output: archive it next to the .jsonl.gz
     // (best-effort — auxiliary timing data) before it is deleted below.
-    if let Ok(Some(ts_bytes)) = source.fs.read_file(&source.zone, TSIDX_FILENAME) {
-        if !ts_bytes.is_empty() {
-            let ts_path = archive_dir.join(format!("{}.tsidx.gz", block_id));
-            if let Err(e) = write_gz(&ts_bytes, &ts_path) {
-                tracing::warn!(block_id = %block_id, error = %e, "session_archive: tsidx archive write failed (output archive unaffected)");
-            }
+    if !sidecar.is_empty() {
+        let ts_path = archive_dir.join(format!("{}.tsidx.gz", block_id));
+        if let Err(e) = write_gz(&sidecar, &ts_path) {
+            tracing::warn!(block_id = %block_id, error = %e, "session_archive: tsidx archive write failed (output archive unaffected)");
         }
     }
     // Meta is now persisted; safe to reclaim the FileStore entry, with both

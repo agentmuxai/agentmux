@@ -543,3 +543,166 @@ fn a_dry_run_plans_a_legacy_file_that_was_never_counted_and_writes_nothing() {
     assert_eq!(report.stats.dropped_fragments, 18, "planned, not only sized");
     assert_eq!(bytes(&fs, "output"), before);
 }
+
+// ── Design 2: the in-place rewrite (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD §4, §8) ──
+
+#[test]
+fn an_in_place_pass_keeps_the_compact_prefix_and_rewrites_only_its_end() {
+    let fs = store(&old_transcript(2));
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    let g1 = gen(&fs);
+    let turn = old_turn(9);
+    fs.append_lines(ZONE, "output", join(&turn).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix), "the compact prefix changed");
+    assert!(!after.contains("stream_event"), "{after}");
+    assert_ne!(gen(&fs), g1);
+    let d = done(&fs);
+    assert_eq!(d["scope"], "window");
+    assert_eq!(d["gen_before"], g1.as_str());
+    assert_eq!(d["gen_after"], gen(&fs).as_str());
+    assert_eq!(d["covered_before"].as_i64().unwrap(), prefix.len() as i64);
+    assert_eq!(d["bytes_after"].as_i64().unwrap(), after.len() as i64, "no live window: the compact prefix is the file");
+    assert!(!exists(&fs, NEXT) && !exists(&fs, NEXT_TSIDX), "the half-built file is gone");
+    // One whole-file pass over the same lines gives the same file: the windowed result is the
+    // compact form, not a different one (the property the research measured, §8(a)).
+    let mut all = old_transcript(2);
+    all.extend(turn);
+    let twin = store(&all);
+    migrate_zone(&twin, ZONE, &quick(), &never());
+    assert_eq!(after, text(&twin, "output"));
+}
+
+#[test]
+fn an_in_place_pass_leaves_a_reply_in_progress_alone() {
+    let fs = store(&old_transcript(2));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let before = text(&fs, "output");
+    let g = gen(&fs);
+    let mut live = vec![init(), user("still going")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert_eq!(report.outcome, Outcome::AlreadyCompact, "a reply in progress is not rewritten");
+    assert_eq!(text(&fs, "output"), format!("{before}{}", join(&live)));
+    assert_eq!(gen(&fs), g, "nothing changed");
+    // Its turn ends: the next pass compacts the turn's fragments.
+    fs.append_lines(ZONE, "output", join(&[assistant("live", "half an answer"), result()]).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    assert!(!text(&fs, "output").contains("stream_event"));
+    assert!(text(&fs, "output").starts_with(&before), "the prefix is still the prefix");
+}
+
+#[test]
+fn an_in_place_pass_compacts_a_quiet_cut_as_final() {
+    let fs = store(&old_transcript(2));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let prefix = text(&fs, "output");
+    // No `result` and no `init`: the pass can only cut this stretch at a quiet line. Each complete
+    // line differs from its own fragments, so `Open` would leave them where `Final` closes them.
+    let mut stretch = Vec::new();
+    for i in 0..8 {
+        let id = format!("q{i}");
+        stretch.extend(fragments(&id, &format!("fragment {i}")));
+        stretch.push(assistant(&id, &format!("different {i}")));
+    }
+    // The turn ends: a boundary the pass reaches after the quiet cuts.
+    stretch.push(result());
+    fs.append_lines(ZONE, "output", join(&stretch).as_bytes()).unwrap();
+    let opts = Options { window_bytes: 400, quiet_after_bytes: 400, max_window_bytes: 4000, max_tail: 0, ..quick() };
+    let report = migrate_zone(&fs, ZONE, &opts, &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    assert!(after.starts_with(&prefix));
+    assert!(!after.contains("stream_event"), "compacted as Open, the quiet cut would have kept the fragments");
+    let (want, _) = compact::compact_lines(&stretch, WindowEnd::Final);
+    assert_eq!(&after[prefix.len()..], join(&want));
+}
+
+#[test]
+fn an_in_place_pass_moves_receive_times_and_the_pane_snapshot() {
+    let old = old_transcript(2);
+    let fs = store(&old);
+    let mut at = 0;
+    let mut stamps = String::new();
+    for (i, l) in old.iter().enumerate() {
+        stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 1000 + i));
+        at += l.len() + 1;
+    }
+    fs.make_file(ZONE, "output.tsidx", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_lines(ZONE, "output.tsidx", stamps.as_bytes()).unwrap();
+    fs.make_file(ZONE, "output.state.json", FileMeta::new(), FileOpts::default()).unwrap();
+    fs.append_data(ZONE, "output.state.json", format!("{{\"schemaVersion\":2,\"highWaterMark\":{}}}", old.len()).as_bytes()).unwrap();
+    assert!(matches!(migrate_zone(&fs, ZONE, &quick(), &never()).outcome, Outcome::Swapped { .. }));
+    let prefix = text(&fs, "output");
+    let prefix_lines = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines;
+    // A finished turn, with a record at each of its lines.
+    let turn = old_turn(7);
+    fs.append_lines(ZONE, "output", join(&turn).as_bytes()).unwrap();
+    let mut at = prefix.len();
+    let mut new_stamps = String::new();
+    for (i, l) in turn.iter().enumerate() {
+        new_stamps.push_str(&format!("{{\"off\":{at},\"ms\":{}}}\n", 5000 + i));
+        at += l.len() + 1;
+    }
+    fs.append_lines(ZONE, "output.tsidx", new_stamps.as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let after = text(&fs, "output");
+    let records: Vec<(usize, i64)> = text(&fs, "output.tsidx")
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .map(|v| (v["off"].as_u64().unwrap() as usize, v["ms"].as_i64().unwrap()))
+        .collect();
+    assert!(records.windows(2).all(|w| w[0].0 <= w[1].0), "{records:?}");
+    for (off, _) in &records {
+        assert!(*off == 0 || after.as_bytes()[off - 1] == b'\n', "a record points into the middle of a line");
+    }
+    let reply = after.find("answer number 7").unwrap();
+    let start = after[..reply].rfind('\n').map_or(0, |p| p + 1);
+    assert!(records.contains(&(start, 5008)), "the complete line keeps its time: {records:?}");
+    let snap: Value = serde_json::from_str(&text(&fs, "output.state.json")).unwrap();
+    assert_eq!(snap["highWaterMark"], prefix_lines);
+    assert_eq!(after.lines().nth(prefix_lines as usize).unwrap(), turn[0].as_str());
+}
+
+#[test]
+fn an_in_place_pass_shortens_and_relabels_the_line_index_instead_of_rebuilding_it() {
+    use crate::backend::blockcontroller::shell::indexing::{extend_output_idx, output_index, rebuild_output_idx};
+    const H: i64 = crate::backend::blockcontroller::shell::indexing::OUTPUT_IDX_HEADER_LEN;
+    let fs = store(&old_transcript(2));
+    migrate_zone(&fs, ZONE, &quick(), &never());
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap();
+    let (size, g) = (state.size, state.counted.unwrap().gen);
+    assert!(rebuild_output_idx(&fs, ZONE, size as u64, Some(g)).is_some(), "an index to keep");
+    let prefix_lines = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines;
+    // A finished turn (fragments to drop) and a reply still in progress (a raw live window), so
+    // the index's prefix ends before the file does.
+    let turn = old_turn(9);
+    fs.append_lines(ZONE, "output", join(&turn).as_bytes()).unwrap();
+    let mut live = vec![user("still going")];
+    live.extend(fragments("live", "half an answer"));
+    fs.append_lines(ZONE, "output", join(&live).as_bytes()).unwrap();
+    let report = migrate_zone(&fs, ZONE, &quick(), &never());
+    assert!(matches!(report.outcome, Outcome::Swapped { .. }), "{:?}", report.outcome);
+    let d = done(&fs);
+    let index = fs.read_file(ZONE, "output.idx").unwrap().expect("the index is kept");
+    let header = u64::from_le_bytes(index[..8].try_into().unwrap());
+    assert_eq!(header as i64, d["covered_before"].as_i64().unwrap(), "the index keeps the bytes before the rewrite");
+    let meta = fs.meta_db(ZONE, "output.idx").unwrap().expect("metadata");
+    assert_eq!(meta.get("for_gen").and_then(|v| v.as_str()), Some(gen(&fs).as_str()), "relabelled for the new generation");
+    assert!(index.len() as i64 >= H);
+    assert_eq!(((index.len() as i64 - H) / 8) as u64, prefix_lines, "one entry per kept line");
+    assert!(output_index(&fs, ZONE).unwrap().fresh_lines.is_none(), "a prefix: not fresh until extended");
+    // Extending costs the tail, and gives exactly what a whole-file rebuild would.
+    let extended = extend_output_idx(&fs, ZONE).expect("the prefix extends");
+    let extended_bytes = fs.read_file(ZONE, "output.idx").unwrap().unwrap();
+    let state = fs.line_state(ZONE, "output").unwrap().unwrap();
+    let rebuilt = rebuild_output_idx(&fs, ZONE, state.size as u64, Some(state.counted.unwrap().gen)).unwrap();
+    assert_eq!(extended, rebuilt, "extended and rebuilt indexes differ");
+    assert_eq!(fs.read_file(ZONE, "output.idx").unwrap().unwrap(), extended_bytes, "extend matches a rebuild byte for byte");
+}
