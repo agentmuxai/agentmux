@@ -28,6 +28,9 @@
 //! With nobody to wait for the state is `restarting` at once: `waiting`
 //! always names at least one agent.
 //!
+//! A Headless install has no launcher to ask: once the agents are out of their turns, this server writes the plan, starts the
+//! helper that carries the upgrade on and ends itself (`update::handover`, `hand_over_headless` below).
+//!
 //! Every change of state happens under [`RUN`], checked against the run it
 //! belongs to, so a Cancel can never be overtaken by a run it stopped.
 
@@ -228,8 +231,25 @@ fn waited_for(busy: &[Busy]) -> Vec<WaitingOn> {
     busy.iter().map(|b| b.on.clone()).collect()
 }
 
-/// The staged release of the latest version, if it is still on disk.
-fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), String> {
+/// How the new version is put in place once the agents are out of their turns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Handover {
+    /// The launcher is asked to restart into it (`AGENTMUXSRV-UPGRADE`).
+    Launcher(UpgradeTarget),
+    /// A Headless install: this server writes the plan, starts the helper and stops (`update::handover`).
+    Headless,
+}
+
+/// What the restart is for: the staged release of the latest version, and how it is put in place.
+fn choose(status: &AppUpdateStatus) -> Result<(DownloadStatus, Handover), String> {
+    if status.install == "headless-user" {
+        return staged_headless(status).map(|d| (d, Handover::Headless));
+    }
+    staged(status).map(|(d, target)| (d, Handover::Launcher(target)))
+}
+
+/// The staged release of the latest version, which is a newer one and has finished downloading.
+fn staged_download(status: &AppUpdateStatus) -> Result<DownloadStatus, String> {
     let d = status
         .download
         .clone()
@@ -251,6 +271,22 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
         );
         return Err(format!("{} isn't newer than {}; not restarting into it", d.version, status.current));
     }
+    Ok(d)
+}
+
+/// A Headless install's staged version folder, whole, beside the running one.
+fn staged_headless(status: &AppUpdateStatus) -> Result<DownloadStatus, String> {
+    let d = staged_download(status)?;
+    let folder = d.folder.as_deref().map(PathBuf::from).ok_or("the new version isn't ready yet")?;
+    if !crate::backend::update::download::is_staged_headless(&folder, &d.version) {
+        return Err(format!("{} is gone; download the new version again", folder.display()));
+    }
+    Ok(d)
+}
+
+/// The staged release of the latest version for the launcher, if it is still on disk.
+fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), String> {
+    let d = staged_download(status)?;
     // A portable's new folder, a setup.exe install's installer, or an
     // AppImage's next one.
     if let Some(folder) = d.folder.as_deref().map(PathBuf::from) {
@@ -284,7 +320,7 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
 /// is not confirmed (the user's own click has none).
 pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
-    let (d, target) = staged(&check::current_status())?;
+    let (d, target) = choose(&check::current_status())?;
     *current += 1;
     let run_id = *current;
     // With nobody to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
@@ -354,7 +390,7 @@ fn take_declined(file: &Path, version: &str) -> Option<&'static str> {
     Some(why.map_or("declined", |w| w.as_str()))
 }
 
-async fn run(run_id: u64, d: DownloadStatus, target: UpgradeTarget, now: bool, askers: Vec<String>) {
+async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
     // Waits for every agent to finish its turn for as long as that takes. It ends when nobody is in one, with
     // "Now", or when the user cancels (which supersedes this run). Who is waited for is read again each pass,
     // and logged whenever that changes, so a wait that doesn't end can be explained.
@@ -376,6 +412,10 @@ async fn run(run_id: u64, d: DownloadStatus, target: UpgradeTarget, now: bool, a
         tokio::time::sleep(POLL).await;
     }
     let listed = stopping_now().await;
+    let target = match target {
+        Handover::Launcher(target) => target,
+        Handover::Headless => return hand_over_headless(run_id, d, listed, askers).await,
+    };
     let declined = declined_file();
     let asked = if_current(run_id, || {
         // In the same guarded step that asks, so a run that was superseded while it
@@ -417,6 +457,64 @@ async fn run(run_id: u64, d: DownloadStatus, target: UpgradeTarget, now: bool, a
     }
     // Nothing came back: say so the same way, with its own reason.
     not_confirmed(run_id, &d, UNANSWERED, &askers);
+}
+
+/// How long after the helper is started this server waits to be stopped before it looks at what the helper said. The server
+/// goes within seconds when the hand-over works; the helper's own wait for it to leave is 120 s.
+const HEADLESS_GRACE: Duration = Duration::from_secs(5 * 60);
+
+/// The wording for an upgrade that was decided and could not be started, for an agent that asked for it.
+fn headless_not_started_note(version: &str, why: &str) -> String {
+    format!("[AgentMux] The upgrade to {version} did not start: {why}. The release is staged and waiting. Ask again if it's still wanted.")
+}
+
+/// A Headless install: write the plan, start the helper, and stop this server (`update::handover`). Nothing after the helper is
+/// started can be cancelled: the status says `restarting` until the server is gone, or until the helper says it could not
+/// make this server leave.
+async fn hand_over_headless(run_id: u64, d: DownloadStatus, listed: Vec<String>, askers: Vec<String>) {
+    let kind = check::install_kind();
+    let current = check::current_status().current;
+    let plan = match crate::backend::update::handover::plan_here(&kind, &current, &d.version) {
+        Ok(plan) => plan,
+        Err(why) => return headless_not_started(run_id, &d, &why, &askers),
+    };
+    if !if_current(run_id, || {
+        set(&d, "restarting", Vec::new(), None, listed);
+        tracing::info!(from = %plan.from, to = %plan.to, "upgrade: handing over to the helper");
+    }) {
+        return;
+    }
+    let started = plan.clone();
+    match tokio::task::spawn_blocking(move || crate::backend::update::handover::hand_over(&started)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(why)) => return headless_not_started(run_id, &d, &why, &askers),
+        Err(e) => return headless_not_started(run_id, &d, &format!("the hand-over stopped unexpectedly: {e}"), &askers),
+    }
+    // This server is stopping. If it is still here when the helper has given up on it, say what the helper said.
+    let grace_ends = tokio::time::Instant::now() + HEADLESS_GRACE;
+    while tokio::time::Instant::now() < grace_ends {
+        tokio::time::sleep(POLL).await;
+        if let Some(report) = crate::backend::update::handover::report_for(&plan) {
+            let why = report.failure_line().unwrap_or_else(|| format!("The upgrade to {} finished.", report.to));
+            tracing::warn!(version = %d.version, %why, "upgrade: the helper answered while this server was still running");
+            if_current(run_id, || set(&d, "ready", Vec::new(), Some(why.clone()), Vec::new()));
+            for block_id in &askers {
+                crate::backend::upgrade_request::tell(block_id, &headless_not_started_note(&d.version, &why));
+            }
+            return;
+        }
+    }
+}
+
+/// The hand-over was decided and did not start: back to `ready`, with why, and the agents that asked told.
+fn headless_not_started(run_id: u64, d: &DownloadStatus, why: &str, askers: &[String]) {
+    tracing::warn!(version = %d.version, why, "upgrade: the hand-over did not start");
+    let line = format!("The upgrade to {} did not start: {why}.", d.version);
+    if if_current(run_id, || set(d, "ready", Vec::new(), Some(line.clone()), Vec::new())) {
+        for block_id in askers {
+            crate::backend::upgrade_request::tell(block_id, &headless_not_started_note(&d.version, why));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -647,6 +745,43 @@ mod tests {
             let err = staged(&s).unwrap_err();
             assert!(err.contains("isn't newer than"), "{latest} vs {current}: {err}");
         }
+    }
+
+    #[test]
+    fn a_headless_install_is_handed_over_to_the_helper_and_only_from_a_whole_staged_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("0.59.27");
+        let mut s = status(Some(download("ready", Some(&folder))));
+        s.install = "headless-user".into();
+        // Not there, then half there, then whole: only the whole folder is handed over to.
+        assert!(choose(&s).unwrap_err().contains("download the new version again"));
+        std::fs::create_dir_all(folder.join("bin")).unwrap();
+        assert!(choose(&s).unwrap_err().contains("download the new version again"));
+        let (cli, srv) = crate::backend::update::download::headless_programs();
+        std::fs::create_dir_all(folder.join("web")).unwrap();
+        std::fs::write(folder.join("bin").join(cli), b"").unwrap();
+        std::fs::write(folder.join("bin").join(srv), b"").unwrap();
+        std::fs::write(folder.join("web").join("index.html"), b"").unwrap();
+        std::fs::write(folder.join("VERSION"), "0.59.27\n").unwrap();
+        assert_eq!(choose(&s).unwrap().1, Handover::Headless);
+        // The same checks as every install: still downloading, or not newer.
+        let mut still = s.clone();
+        still.download = Some(download("downloading", Some(&folder)));
+        assert!(choose(&still).is_err());
+        let mut same = s.clone();
+        same.current = "0.59.27".into();
+        assert!(choose(&same).unwrap_err().contains("isn't newer than"));
+        // Another install keeps the launcher, which wants its own files.
+        let mut portable = status(Some(download("ready", Some(&folder))));
+        portable.install = "windows-portable".into();
+        assert!(choose(&portable).unwrap_err().contains("download the new version again"));
+    }
+
+    #[test]
+    fn a_hand_over_that_did_not_start_says_so_in_words_an_agent_can_use() {
+        let note = headless_not_started_note("0.59.27", "systemd-run ended with exit status: 1");
+        assert!(note.starts_with("[AgentMux] The upgrade to 0.59.27 did not start: systemd-run ended"), "{note}");
+        assert!(note.contains("staged and waiting"));
     }
 
     #[test]

@@ -214,6 +214,8 @@ async fn app_main() {
     let stdin_token = bootstrap::install_shutdown_handlers(!headless);
     // `agentmux stop` has no signal to send on Windows: it asks over the signed channel, which ends the server by this token.
     server::local_session_routes::set_shutdown(stdin_token.clone());
+    // A Headless install that upgrades itself ends this server the same way, once the helper that carries on is running.
+    backend::update::handover::set_context(net.web_addr.port(), stdin_token.clone());
 
     bootstrap::spawn_serving_loops(&state, &stdin_token);
 
