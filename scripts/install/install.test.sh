@@ -409,5 +409,23 @@ else
     expect "another key's signature is refused" 1 "signature does not match" env AGENTMUX_INSTALL_TEST_KEYS="k1:m9HRZ4UOiBU2vyrjlHXj1D0CjfhAazI2DGdII9JSJLE=" HOME="$W/h" AGENTMUX_INSTALL_ROOT="$W/none" AGENTMUX_INSTALL_OS=Linux AGENTMUX_INSTALL_ARCH=x86_64 AGENTMUX_INSTALL_PM=none AGENTMUX_INSTALL_RELEASE_BASE="$W/good" sh "$SCRIPT" --no-launch --method download --version "$VER"
 fi
 
+# The launcher at the top of the Linux tarball, run the way the installer leaves it: through ~/.local/bin/agentmux, a link.
+LAUNCHER="$REPO_ROOT/scripts/linux-tarball-launcher.sh"
+mkdir -p "$W/tb/AgentMux/usr/bin" "$W/tb/bin" "$W/tb/other"
+cp "$LAUNCHER" "$W/tb/AgentMux/agentmux.sh"
+printf '#!/bin/sh
+echo "launched: $* stable=$AGENTMUX_STABLE_EXE libs=$LD_LIBRARY_PATH"
+' > "$W/tb/AgentMux/usr/bin/agentmux-launcher"
+chmod +x "$W/tb/AgentMux/agentmux.sh" "$W/tb/AgentMux/usr/bin/agentmux-launcher"
+TB="$(cd -P "$W/tb" && pwd)"
+ln -s "$TB/AgentMux/agentmux.sh" "$W/tb/bin/agentmux"
+expect "the tarball launcher run directly" 0 "launched: a b stable=$TB/AgentMux/agentmux.sh libs=$TB/AgentMux/usr/bin" "$W/tb/AgentMux/agentmux.sh" a b
+expect "the tarball launcher through a link in another folder (the installer's ~/.local/bin/agentmux)" 0 "launched: a b stable=$TB/AgentMux/agentmux.sh libs=$TB/AgentMux/usr/bin" "$W/tb/bin/agentmux" a b
+ln -s ../AgentMux/agentmux.sh "$W/tb/other/rel"
+expect "the tarball launcher through a relative link" 0 "launched: x stable=$TB/AgentMux/agentmux.sh" "$W/tb/other/rel" x
+ln -s "$TB/other/rel" "$W/tb/bin/chained"
+expect "the tarball launcher through a link to a link" 0 "launched: y stable=$TB/AgentMux/agentmux.sh" "$W/tb/bin/chained" y
+expect "the tarball launcher through a link, run by a PATH lookup" 0 "launched: z stable=$TB/AgentMux/agentmux.sh" env PATH="$W/tb/bin:$PATH" agentmux z
+
 echo
 if [ "$FAILS" = 0 ]; then echo "all passed"; else echo "$FAILS failed"; exit 1; fi

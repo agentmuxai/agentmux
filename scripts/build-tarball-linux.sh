@@ -55,14 +55,7 @@ bash "$REPO_ROOT/scripts/stage-linux-runtime.sh" "$STAGEDIR/AgentMux"
 #        AppImage's — see scripts/linux-apprun.sh's identical comment), so
 #        without this the launcher's exec fails to find libcef.so.
 #        Codex P1, PR #3236. ---
-cat > "$STAGEDIR/AgentMux/agentmux.sh" <<'LAUNCH'
-#!/usr/bin/env bash
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export LD_LIBRARY_PATH="$DIR/usr/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-# A start-at-login entry must run this script, not the raw launcher.
-export AGENTMUX_STABLE_EXE="$DIR/agentmux.sh"
-exec "$DIR/usr/bin/agentmux-launcher" "$@"
-LAUNCH
+cp "$REPO_ROOT/scripts/linux-tarball-launcher.sh" "$STAGEDIR/AgentMux/agentmux.sh"
 chmod +x "$STAGEDIR/AgentMux/agentmux.sh"
 
 # --- 3. Archive ---
