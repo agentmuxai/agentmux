@@ -1,6 +1,6 @@
 # SPEC: the compact pass stops holding the transcript writer for seconds — flip or compact in place
 
-**Status:** approved by the operator (relayed by AgentY: "yes, looks good on all the first 4"), 2026-12-03; building as #49171.
+**Status:** implemented — shipped in PR #9012 (approved by the operator, relayed by AgentY: "yes, looks good on all the first 4"), 2026-12-04.
 **Date:** 2026-12-03.
 **Author:** Deephar.
 **Review:** Clamk (owner of this area per `git log`: 6 of the 8 commits in `transcript/migrate.rs`, and 5 in the filestore core), Agent5 (filestore core: 5 commits; 21 and 10 commits respectively across `storage/filestore` and `transcript` since August).
