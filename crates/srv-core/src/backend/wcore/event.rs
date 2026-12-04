@@ -9,39 +9,39 @@ use crate::backend::storage::store::Store;
 use crate::backend::obj::*;
 use crate::backend::mps::Broker;
 
-/// Publish a StoreObj update event through the broker.
+/// Publish a StoreObj update event through the broker. The object carries its `otype`, as a window needs to accept it.
 pub fn send_mux_obj_update(broker: &Broker, store: &Store, oref: &ORef) {
     let obj_json = match oref.otype.as_str() {
         OTYPE_CLIENT => store
             .get::<Client>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         OTYPE_WINDOW => store
             .get::<Window>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         OTYPE_WORKSPACE => store
             .get::<Workspace>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         OTYPE_TAB => store
             .get::<Tab>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         OTYPE_LAYOUT => store
             .get::<LayoutState>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         OTYPE_BLOCK => store
             .get::<Block>(&oref.oid)
             .ok()
             .flatten()
-            .and_then(|o| serde_json::to_value(&o).ok()),
+            .map(|o| crate::backend::obj::mux_obj_to_value(&o)),
         _ => None,
     };
 
