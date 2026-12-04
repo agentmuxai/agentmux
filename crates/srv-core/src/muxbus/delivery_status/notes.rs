@@ -217,6 +217,12 @@ pub fn parse_created_at(created_at: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(created_at.trim()).ok().map(|t| t.timestamp_millis())
 }
 
+/// How long a message waited at the relay, in whole seconds: from the relay's `created_at` to now. `None` when the
+/// relay gave no readable time; never negative (a clock that is behind reads as no wait).
+pub fn relay_wait_secs(created_ms: Option<i64>, now_ms: i64) -> Option<i64> {
+    created_ms.map(|sent| ((now_ms - sent).max(0)) / 1000)
+}
+
 /// `(sent 14:30, delivered 14:41) ` for a message delivered more than
 /// [`DELAYED_AFTER_MS`] after the relay received it; empty otherwise.
 pub fn delayed_prefix(created_ms: Option<i64>, now_ms: i64) -> String {
@@ -616,6 +622,14 @@ mod tests {
         assert_eq!(parse_created_at("2026-10-08T14:30:00Z"), Some(1_791_469_800_000));
         assert_eq!(parse_created_at("2026-10-08T14:30:00.123+00:00"), Some(1_791_469_800_123));
         assert_eq!(parse_created_at("yesterday"), None);
+    }
+
+    #[test]
+    fn the_relay_wait_is_whole_seconds_and_never_negative() {
+        assert_eq!(relay_wait_secs(None, T0), None, "no time from the relay");
+        assert_eq!(relay_wait_secs(Some(T0), T0 + 4_999), Some(4));
+        assert_eq!(relay_wait_secs(Some(T0), T0 + 2 * 60 * 60 * 1000), Some(7200));
+        assert_eq!(relay_wait_secs(Some(T0 + 10_000), T0), Some(0), "a clock behind the relay's reads as no wait");
     }
 
     #[test]
