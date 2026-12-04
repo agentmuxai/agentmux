@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AppUpdateStatus } from "@/types/rpc/AppUpdateStatus";
-import { detailRows, detailsText, installWords, updateLine, type DetailsInput } from "./instance-panel-details";
+import { detailRows, detailsText, installWords, lastCheckLine, updateLine, type DetailsInput } from "./instance-panel-details";
 
 const about = {
     version: "0.60.56",
@@ -39,25 +39,31 @@ describe("installWords", () => {
 });
 
 describe("updateLine", () => {
-    it("says what the last check found, and when", () => {
-        expect(updateLine(update({}))).toBe("Up to date, checked Dec 4, 2026 09:00 UTC");
-        expect(updateLine(update({ state: "available", latest: "0.60.60" }))).toBe("v0.60.60 is available, checked Dec 4, 2026 09:00 UTC");
-        expect(updateLine(update({ state: "local-build", latest: "0.60.60" }))).toBe(
-            "A local build; the latest release is v0.60.60, checked Dec 4, 2026 09:00 UTC"
-        );
+    it("says what the last check found, short enough for one line", () => {
+        expect(updateLine(update({}))).toBe("Up to date");
+        expect(updateLine(update({ state: "available", latest: "0.60.60" }))).toBe("v0.60.60 is available");
+        expect(updateLine(update({ state: "local-build", latest: "0.60.60" }))).toBe("A local build; latest release v0.60.60");
     });
 
     it("says it was not checked yet, and nothing before the host has answered", () => {
         expect(updateLine(update({ state: "unknown", checked_ms: 0 }))).toBe("Not checked yet");
-        expect(updateLine(update({ state: "up-to-date", checked_ms: 0 }))).toBe("Up to date, not checked yet");
+        expect(updateLine(update({ state: "unknown" }))).toBe("Unknown");
         expect(updateLine(null)).toBeNull();
+    });
+});
+
+describe("lastCheckLine", () => {
+    it("is when the last check answered, and nothing when none has", () => {
+        expect(lastCheckLine(update({}))).toBe("Dec 4, 2026 09:00 UTC");
+        expect(lastCheckLine(update({ checked_ms: 0 }))).toBeNull();
+        expect(lastCheckLine(null)).toBeNull();
     });
 });
 
 describe("detailRows", () => {
     it("lists what a supporter needs, in order", () => {
         expect(labels(input())).toEqual([
-            "Version", "Channel", "Commit", "Installed as", "Runtime", "CEF", "Built", "Updates", "Update checks", "Update download", "Data folder",
+            "Version", "Channel", "Commit", "Installed as", "Runtime", "CEF", "Built", "Updates", "Last check", "Update checks", "Update download", "Data folder",
         ]);
         const rows = Object.fromEntries(detailRows(input()));
         expect(rows["Installed as"]).toBe("Windows, installer");
@@ -83,6 +89,7 @@ describe("detailRows", () => {
         const store = input({ update: update({ install: "windows-store", state: "available", latest: "0.60.60" }), storeLine: "The Microsoft Store has no newer version" });
         expect(detailRows(store)).toContainEqual(["Updates", "The Microsoft Store has no newer version"]);
         expect(detailsText(store)).not.toContain("0.60.60");
+        expect(detailRows(store).map(([l]) => l)).not.toContain("Last check");
     });
 
     it("says the checks and the download wait for the person when they are switched off", () => {

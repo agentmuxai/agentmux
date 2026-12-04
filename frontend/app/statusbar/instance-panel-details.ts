@@ -28,20 +28,24 @@ export function installWords(install: string | undefined): string | null {
     return INSTALL_WORDS[install] ?? install;
 }
 
-/** What the last update check found, in one line; null before the host has said. */
+/** What the last update check found, in a few words; null before the host has said. When it was is `lastCheckLine`. */
 export function updateLine(update: AppUpdateStatus | null): string | null {
     if (update == null) return null;
-    const checked = update.checked_ms > 0 ? `checked ${formatUtcTimestamp(update.checked_ms)}` : "not checked yet";
     switch (update.state) {
         case "up-to-date":
-            return `Up to date, ${checked}`;
+            return "Up to date";
         case "available":
-            return `${update.latest ? `v${update.latest}` : "A newer release"} is available, ${checked}`;
+            return `${update.latest ? `v${update.latest}` : "A newer release"} is available`;
         case "local-build":
-            return `A local build${update.latest ? `; the latest release is v${update.latest}` : ""}, ${checked}`;
+            return `A local build${update.latest ? `; latest release v${update.latest}` : ""}`;
         default:
-            return update.checked_ms > 0 ? `Unknown, ${checked}` : "Not checked yet";
+            return update.checked_ms > 0 ? "Unknown" : "Not checked yet";
     }
+}
+
+/** When the last update check answered; null when it has not. */
+export function lastCheckLine(update: AppUpdateStatus | null): string | null {
+    return update != null && update.checked_ms > 0 ? formatUtcTimestamp(update.checked_ms) : null;
 }
 
 export interface DetailsInput {
@@ -75,6 +79,8 @@ export function detailRows(input: DetailsInput): DetailRow[] {
     add("Built", about.buildTime ? formatUtcTimestamp(about.buildTime) : null);
     // A Store install is updated by the Store: its answer, not GitHub's, is what the last check found.
     add("Updates", input.storeLine !== undefined ? input.storeLine : updateLine(update));
+    // The Store's line says when it asked in its own words.
+    add("Last check", input.storeLine !== undefined ? null : lastCheckLine(update));
     add("Update checks", autoUpdate.check ? "Automatic" : "Only when asked");
     add("Update download", autoUpdate.download ? "Automatic" : "Only when asked");
     add("Data folder", dataDir);

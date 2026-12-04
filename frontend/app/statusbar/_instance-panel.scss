@@ -32,7 +32,8 @@
 
 .instance-panel-row-meta {
     .instance-panel-label {
-        flex: 0 0 64px;
+        // Wide enough for "Update download" and "Installed as", so every value starts in the same column.
+        flex: 0 0 100px;
         color: var(--secondary-text-color);
         font-size: var(--text-xs);
     }
@@ -42,13 +43,9 @@
     }
 }
 
-// The version panel's longer details (the update check, the data folder): the label has room for "Update download" and
-// the value wraps instead of being cut, so the whole of it can be read here as well as in the copied text.
+// The version panel's longer details (the update check, the data folder): the value wraps instead of being cut, so the whole of it can be read here as well as in the copied text.
 .instance-panel-row-more {
     align-items: flex-start;
-    .instance-panel-label {
-        flex-basis: 110px;
-    }
     .instance-panel-value {
         white-space: normal;
         overflow-wrap: anywhere;

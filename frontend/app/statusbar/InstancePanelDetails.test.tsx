@@ -69,7 +69,8 @@ describe("AboutMore", () => {
         await waitFor(() => expect(shown().join("|")).toContain("Data folder"));
         const rows = shown().join("|");
         expect(rows).toContain("Installed asWindows, installer");
-        expect(rows).toContain("UpdatesUp to date, checked Dec 4, 2026 09:00 UTC");
+        expect(rows).toContain("UpdatesUp to date");
+        expect(rows).toContain("Last checkDec 4, 2026 09:00 UTC");
         expect(rows).toContain("Update checksAutomatic");
         expect(rows).toContain("Update downloadOnly when asked");
         expect(rows).toContain("Data folderC:\\data");

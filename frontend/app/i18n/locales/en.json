@@ -3353,6 +3353,7 @@
     "instancePanel.row.build": "Build",
     "instancePanel.row.installedAs": "Installed as",
     "instancePanel.row.updates": "Updates",
+    "instancePanel.row.lastCheck": "Last check",
     "instancePanel.row.updateChecks": "Update checks",
     "instancePanel.row.updateDownload": "Update download",
     "instancePanel.row.dataFolder": "Data folder",

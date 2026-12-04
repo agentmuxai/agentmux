@@ -19,7 +19,7 @@ import { sameMachine } from "./same-machine";
 import type { AboutDetails } from "./instance-panel-state";
 
 /** The rows the About section does not already show itself. */
-const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Update checks", "Update download", "Data folder"]);
+const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Last check", "Update checks", "Update download", "Data folder"]);
 /** How long the button says "Copied". */
 const COPIED_MS = 1500;
 
@@ -43,6 +43,8 @@ function rowLabel(label: string): string {
             return t("instancePanel.row.installedAs");
         case "Updates":
             return t("instancePanel.row.updates");
+        case "Last check":
+            return t("instancePanel.row.lastCheck");
         case "Update checks":
             return t("instancePanel.row.updateChecks");
         case "Update download":
