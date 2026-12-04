@@ -138,6 +138,13 @@ describe("release-rehearsal.yml", () => {
         for (const r of runs) expect(r).not.toContain("${{");
     });
 
+    it("reads the DMG's digest only when a macos-dmg artifact is there: its steps run under pipefail, where a find of a missing folder would stop the step", () => {
+        const step = wf.slice(wf.indexOf("The release's flatten step"));
+        expect(step).toContain("set -euo pipefail");
+        expect(step).toMatch(/if \[ -d release-artifacts\/macos-dmg \]; then\n\s+MACOS_DMG_SHA256=/);
+        expect(wf).not.toContain("2> /dev/null");
+    });
+
     it("pins its actions by commit", () => {
         const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
         expect(uses.length).toBeGreaterThan(0);

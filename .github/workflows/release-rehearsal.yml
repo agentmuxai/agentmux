@@ -63,7 +63,10 @@ jobs:
       - name: The release's flatten step
         run: |
           set -euo pipefail
-          MACOS_DMG_SHA256="$(find release-artifacts/macos-dmg -type f -name '*.dmg' -print0 2> /dev/null | xargs -0 -r sha256sum | cut -d ' ' -f 1 | sort | tr '\n' ' ' | sed 's/ $//')"
+          MACOS_DMG_SHA256=""
+          if [ -d release-artifacts/macos-dmg ]; then
+            MACOS_DMG_SHA256="$(find release-artifacts/macos-dmg -type f -name '*.dmg' -print0 | xargs -0 -r sha256sum | cut -d ' ' -f 1 | sort | tr '\n' ' ' | sed 's/ $//')"
+          fi
           export MACOS_DMG_SHA256
           bash scripts/release-flatten.sh release-artifacts dist-flat
 
