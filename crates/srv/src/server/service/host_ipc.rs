@@ -205,4 +205,5 @@ fn reset_signins(state: &AppState) {
     crate::server::browser_signup::reset_offers(state);
     crate::server::browser_signin_list::reset(state);
     crate::server::browser_signin::reset_notices(state);
+    crate::server::vault_agent_grant::migrate_signin_names(state);
 }

@@ -72,6 +72,46 @@ pub fn forget_agent(store: &Store, uid: &str) -> Result<usize, String> {
     Ok(ended)
 }
 
+/// What the first part of a `signin:<who>|...` grant names.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Who {
+    /// An agent's permanent uid: nothing to do.
+    Uid,
+    /// A name that is exactly one current agent: its uid.
+    One(String),
+    /// A name no current agent answers to, or more than one does.
+    NotFound,
+}
+
+/// Standing sign-ins kept before grants were kept by uid are under the agent's name, and a name can be taken by another agent
+/// later (a rename, a deleted agent's name reused). Moves each to its agent's uid when the name is exactly one current agent;
+/// ends any other, with a line in the entry's history. Returns `(moved, ended)`. Safe to run again: a uid key is left alone.
+pub fn migrate_signin_names(store: &Store, who: &dyn Fn(&str) -> Who) -> Result<(usize, usize), String> {
+    let (mut moved, mut ended) = (0, 0);
+    for (entry, key, at) in store.vault_grant_rows().map_err(|e| e.to_string())? {
+        let Some(rest) = key.strip_prefix("signin:") else { continue };
+        let name = rest.split('|').next().unwrap_or_default();
+        let outcome = who(name);
+        if outcome == Who::Uid {
+            continue;
+        }
+        let row = store.vault_get(&entry).map_err(|e| e.to_string())?;
+        store.vault_grant_revoke(&entry, &key).map_err(|e| e.to_string())?;
+        match (outcome, row) {
+            (Who::One(uid), Some(row)) => {
+                store.vault_grant_add(&entry, &format!("signin:{uid}{}", &rest[name.len()..]), at, row.created_at).map_err(|e| e.to_string())?;
+                moved += 1;
+            }
+            (_, row) => {
+                let label = row.map(|r| r.label).unwrap_or_default();
+                super::record(store, &entry, &label, super::PERSON, "removed a standing sign-in", name, "agent not found");
+                ended += 1;
+            }
+        }
+    }
+    Ok((moved, ended))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +168,32 @@ mod tests {
         assert!(!held(&s, &id, "u-1", FILL, "https://a.example") && !held(&s, &id, "u-1", COMMAND, "value"));
         assert!(held(&s, &id, "u-2", FILL, "https://a.example"));
         assert!(s.vault_grant_check(&id, "https://a.example").unwrap(), "a site's own grant stays");
+    }
+
+    #[test]
+    fn a_standing_sign_in_by_name_moves_to_its_only_agent_and_a_name_taken_by_another_gets_nothing() {
+        let (s, id, created) = store_with_key();
+        let site = "https://x.example";
+        s.vault_grant_add(&id, &format!("signin:Pulp|personal|{site}"), 5, created).unwrap();
+        s.vault_grant_add(&id, &format!("signin:Gone|personal|{site}"), 6, created).unwrap();
+        s.vault_grant_add(&id, &format!("signin:Twice|personal|{site}"), 7, created).unwrap();
+        s.vault_grant_add(&id, &format!("signin:u-keep|personal|{site}"), 8, created).unwrap();
+        let who = |n: &str| match n {
+            "Pulp" => Who::One("u-pulp".into()),
+            "u-keep" | "u-pulp" => Who::Uid,
+            _ => Who::NotFound,
+        };
+        assert_eq!(migrate_signin_names(&s, &who).unwrap(), (1, 2));
+        let held = |k: &str| s.vault_grant_check(&id, k).unwrap();
+        assert!(held(&format!("signin:u-pulp|personal|{site}")), "moved to its agent's uid");
+        assert!(!held(&format!("signin:Pulp|personal|{site}")), "the name no longer counts");
+        assert!(!held(&format!("signin:Gone|personal|{site}")) && !held(&format!("signin:Twice|personal|{site}")), "a name that is not exactly one agent is ended");
+        assert!(held(&format!("signin:u-keep|personal|{site}")), "a uid key is left alone");
+        let log = s.vault_activity_list(20).unwrap().iter().map(|a| format!("{} {} {}", a.action, a.target, a.outcome)).collect::<Vec<_>>().join("
+");
+        assert!(log.contains("removed a standing sign-in Gone agent not found"), "{log}");
+        // A second agent given the old name later gets no grant: nothing is under the name any more.
+        assert!(!held(&format!("signin:Pulp|personal|{site}")));
+        assert_eq!(migrate_signin_names(&s, &who).unwrap(), (0, 0), "run again, it changes nothing");
     }
 }

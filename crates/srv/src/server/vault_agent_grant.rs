@@ -51,3 +51,27 @@ pub(super) async fn give(state: &AppState, entry: &Entry<'_>, (uid, agent): (&st
     vault::record(&state.identity_store, entry.id, entry.label, vault::PERSON, action, &target, "done");
     super::vault_handlers::publish(state);
 }
+
+/// Standing sign-ins kept under an agent's name move to its uid when the name is exactly one current agent, and end
+/// otherwise (see `agent_grants::migrate_signin_names`). Run when the host registers; running again changes nothing.
+pub(crate) fn migrate_signin_names(state: &AppState) {
+    use agent_grants::Who;
+    let ids: std::collections::HashSet<String> = state.mstore.agent_def_list().unwrap_or_default().into_iter().map(|d| d.id).collect();
+    let who = |name: &str| {
+        if ids.contains(name) || uuid::Uuid::parse_str(name).is_ok() {
+            return Who::Uid;
+        }
+        match state.mstore.agent_defs_for_target(name).unwrap_or_default().as_slice() {
+            [one] => Who::One(one.id.clone()),
+            _ => Who::NotFound,
+        }
+    };
+    match agent_grants::migrate_signin_names(&state.identity_store, &who) {
+        Ok((0, 0)) => {}
+        Ok((moved, ended)) => {
+            tracing::info!(moved, ended, "[vault] standing sign-ins kept under an agent's name moved to its uid");
+            super::vault_handlers::publish(state);
+        }
+        Err(e) => tracing::warn!(error = %e, "[vault] couldn't move standing sign-ins to agents' uids"),
+    }
+}

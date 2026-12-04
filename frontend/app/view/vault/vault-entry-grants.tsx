@@ -8,6 +8,7 @@
 import { For, Show, type JSX } from "solid-js";
 
 import { CloseButton } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { createAgentNames } from "./vault-agent-names";
 import { AGENT_GRANT, agentGrantLabel, COMMAND_GRANT, commandGrantLabel, isSiteGrant, parseAgentGrant, SETTING_GRANT, settingGrantLabel, SIGNIN_GRANT, signinGrantLabel } from "./vault-grant-labels";
@@ -53,18 +54,18 @@ export function EntryGrants(props: { entry: VaultEntryInfo; revoke: (grant: stri
             />
             <GrantList
                 grants={agentOf("fill")}
-                label={`Agents that may fill ${label()} without asking`}
-                lead="Agents may fill it: "
+                label={t("vault.grants.fill.label", { entry: label() })}
+                lead={t("vault.grants.fill.lead")}
                 name={agentName}
-                stop={(g) => `Stop ${agentName(g)} filling ${label()} without asking`}
+                stop={(g) => t("vault.grants.fill.stop", { agent: agentName(g), entry: label() })}
                 revoke={props.revoke}
             />
             <GrantList
                 grants={agentOf("command")}
-                label={`Agents that may run commands with ${label()} without asking`}
-                lead="Agents may run commands with it: "
+                label={t("vault.grants.agentCommand.label", { entry: label() })}
+                lead={t("vault.grants.agentCommand.lead")}
                 name={agentName}
-                stop={(g) => `Stop ${agentName(g)} running commands with ${label()} without asking`}
+                stop={(g) => t("vault.grants.agentCommand.stop", { agent: agentName(g), entry: label() })}
                 revoke={props.revoke}
             />
             <GrantList

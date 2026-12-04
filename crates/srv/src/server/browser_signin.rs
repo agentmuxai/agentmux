@@ -239,7 +239,8 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
             let shared = row.is_some() && saved != profile;
             let (label, created, updated) = row.map(|r| (r.label, r.created_at, r.updated_at)).unwrap_or_default();
             // The agent's permanent uid, so a renamed agent keeps its "Always" and a new agent that takes the name doesn't get it.
-            let grant_agent = if shared { own.clone() } else { super::vault_agent_grant::uid_for(state, agent, "login") }.unwrap_or_else(|| agent.to_string());
+            // An agent with no uid has none: it is asked every time.
+            let grant_agent = if shared { own.clone() } else { super::vault_agent_grant::uid_for(state, agent, "login") }.unwrap_or_default();
             Ok(Chosen { grant_agent, shared, saved, entry, label, origin, user, profile: profile.to_string(), created, updated })
         }
         Err(e) => {
@@ -259,10 +260,8 @@ async fn chosen(state: &AppState, block_id: &str, agent: &str, profile: &str, en
 /// nobody answered it and it went ahead.
 async fn approve(state: &AppState, block_id: &str, agent: &str, agent_pane: String, c: &Chosen, incognito: bool, reason: &str) -> Result<bool, Refusal> {
     let key = if c.shared { shared_grant_key(&c.grant_agent, &c.profile, &c.origin, &c.saved) } else { grant_key(&c.grant_agent, &c.profile, &c.origin) };
-    // An "Always" given before grants were kept by uid is still honoured, under the agent's name.
-    let by_name = (!c.shared && c.grant_agent != agent).then(|| grant_key(agent, &c.profile, &c.origin));
     let (store, e, k) = (state.identity_store.clone(), c.entry.clone(), key.clone());
-    let granted = !incognito && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false) || by_name.is_some_and(|n| store.vault_grant_check(&e, &n).unwrap_or(false))).await.unwrap_or(false);
+    let granted = !incognito && !c.grant_agent.is_empty() && tokio::task::spawn_blocking(move || store.vault_grant_check(&e, &k).unwrap_or(false)).await.unwrap_or(false);
     if !granted {
         return ask(state, block_id, agent, agent_pane, c, incognito, key, reason).await;
     }
@@ -295,8 +294,8 @@ fn use_request(agent: &str, agent_pane: String, c: &Chosen, incognito: bool, age
         what: "sign-in".to_string(),
         origin: c.origin.clone(),
         field: signins::mask(&c.user),
-        offer_always: !incognito,
-        agent_grant: !incognito,
+        offer_always: !incognito && !c.grant_agent.is_empty(),
+        agent_grant: !incognito && !c.grant_agent.is_empty(),
         reason: if incognito {
             "this is an Incognito tab, which keeps no sign-ins: Personal's is used, and asked for each time".to_string()
         } else if c.shared {

@@ -16,7 +16,7 @@ import type { VaultActivity } from "@/types/rpc/VaultActivity";
 import { formatWhen } from "./vault-format";
 import { openVault } from "./open-vault";
 import { createAgentNames } from "./vault-agent-names";
-import { grantText, SIGNIN_GRANT } from "./vault-grant-labels";
+import { AGENT_GRANT, grantText, SIGNIN_GRANT } from "./vault-grant-labels";
 import { loadActivity, loadGrants, revokeGrant, vaultAvailable, vaultChangedMs, type GrantedEntry } from "./vault-store";
 
 /** How many of the agents' doings to list at first, and how many more each "Show more" adds. */
@@ -108,7 +108,7 @@ function useAgentUses(visible: () => boolean) {
 /** Where each entry may be used without asking, with a button to stop each. */
 function StandingGrants(props: { granted: GrantedEntry[]; revoke: (entryId: string, grant: string) => void | Promise<void> }): JSX.Element {
     // A shared login's sign-in grant holds the agent's id; any entry's share list names every agent.
-    const names = createAgentNames(() => props.granted.find((e) => e.grants.some((g) => g.startsWith(SIGNIN_GRANT)))?.id ?? false);
+    const names = createAgentNames(() => props.granted.find((e) => e.grants.some((g) => g.startsWith(SIGNIN_GRANT) || g.startsWith(AGENT_GRANT)))?.id ?? false);
     return (
         <Show when={props.granted.length > 0}>
             <table class="warden-manager-table" aria-label={t("vault.secrets.standingAria")}>

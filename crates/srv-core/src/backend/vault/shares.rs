@@ -301,10 +301,6 @@ pub fn forget_agent(store: &Store, uid: &str) -> Result<usize, String> {
             }
         }
     }
-    // The standing grants the person gave it for filling and commands.
-    if let Err(e) = super::agent_grants::forget_agent(store, uid) {
-        tracing::warn!(error = %e, "vault: couldn't end a deleted agent's standing grants");
-    }
     Ok(removed)
 }
 

@@ -72,6 +72,8 @@ struct Setup {
     site: String,
     /// A container agent has no signing key: it is proven by its token.
     caller: Option<crate::server::caller::Caller>,
+    /// The agent's permanent uid, which its "Always" is kept under.
+    uid: String,
 }
 
 /// An agent with its own browser pane of `identity`, a sign-in form of a site
@@ -107,10 +109,9 @@ async fn setup_with(identity: Option<&str>, uid: Option<&str>, container: bool) 
         block.meta.insert(crate::server::browser_identity::IDENTITY_META_KEY.into(), json!(i));
     }
     state.mstore.insert(&mut block).unwrap();
-    match uid {
-        Some(u) => state.reactive_handler.register_agent_full(&agent, &block.oid, None, 0, None, Some(u), "test.share").unwrap(),
-        None => state.reactive_handler.register_agent(&agent, &block.oid, None).unwrap(),
-    };
+    // Every agent has a permanent uid, which its standing "Always" is kept under.
+    let own_uid = uid.map(String::from).unwrap_or_else(|| format!("uid-{}", uuid::Uuid::new_v4().simple()));
+    state.reactive_handler.register_agent_full(&agent, &block.oid, None, 0, None, Some(&own_uid), "test.share").unwrap();
     let key = state.mstore.agent_jekt_key_ensure(&agent).unwrap();
     let ts = agentmux_common::time::now_secs();
     let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &agent, "__srv__", ts, "");
@@ -127,7 +128,7 @@ async fn setup_with(identity: Option<&str>, uid: Option<&str>, container: bool) 
         }
         _ => None,
     };
-    Setup { state, host, auth, block: block.oid, site, caller }
+    Setup { state, host, auth, block: block.oid, site, caller, uid: own_uid }
 }
 
 fn save(s: &Setup, user: &str) -> String {
@@ -200,10 +201,10 @@ async fn always_is_kept_for_this_agent_and_then_the_notice_can_stop_it() {
     assert_eq!(signin(&s, None).await.0, StatusCode::OK);
     ask.await.unwrap();
     let check = |agent: &str, profile: &str, site: &str| s.state.identity_store.vault_grant_check(&entry, &grant_key(agent, profile, site)).unwrap();
-    assert!(check(&s.auth.agent_id, PERSONAL, &s.site));
+    assert!(check(&s.uid, PERSONAL, &s.site));
     assert!(!check("another-agent", PERSONAL, &s.site), "for this agent only");
-    assert!(!check(&s.auth.agent_id, PERSONAL, "https://elsewhere.example.com"), "for the site approved only");
-    assert!(!check(&s.auth.agent_id, "profile:work", &s.site), "for the profile approved only");
+    assert!(!check(&s.uid, PERSONAL, "https://elsewhere.example.com"), "for the site approved only");
+    assert!(!check(&s.uid, "profile:work", &s.site), "for the profile approved only");
 
     s.host.seen.lock().unwrap().clear();
     let block = s.block.clone();
@@ -285,7 +286,7 @@ async fn the_notice_goes_when_the_agents_call_is_cancelled_while_it_shows() {
 
 fn grant(s: &Setup, entry: &str) {
     let created = s.state.identity_store.vault_get(entry).unwrap().unwrap().created_at;
-    s.state.identity_store.vault_grant_add(entry, &grant_key(&s.auth.agent_id, PERSONAL, &s.site), agentmux_common::time::now_ms(), created).unwrap();
+    s.state.identity_store.vault_grant_add(entry, &grant_key(&s.uid, PERSONAL, &s.site), agentmux_common::time::now_ms(), created).unwrap();
 }
 
 #[tokio::test]
@@ -353,7 +354,7 @@ async fn a_sign_in_deleted_and_saved_again_while_the_person_is_asked_is_not_type
     assert!(body.to_string().contains("nothing was typed"), "{body}");
     assert!(typed(&s).is_none(), "the replacement's user name and password aren't typed");
     if again == entry {
-        let key = grant_key(&s.auth.agent_id, PERSONAL, &s.site);
+        let key = grant_key(&s.uid, PERSONAL, &s.site);
         assert!(!s.state.identity_store.vault_grant_check(&again, &key).unwrap(), "the Always isn't given to the replacement");
     }
 }
@@ -635,4 +636,31 @@ async fn a4_a_container_agents_incognito_tab_is_offered_no_personal_login() {
         assert!(typed(&s).is_none(), "{identity:?} shared {shared}: nothing typed");
         assert!(uses::uses().list().iter().all(|u| u.agent != s.auth.agent_id), "{identity:?} shared {shared}: nobody was asked");
     }
+}
+
+#[tokio::test]
+async fn a_grant_kept_under_an_agents_name_is_not_honoured_by_whoever_has_the_name_now() {
+    let s = setup(None).await;
+    let entry = save(&s, "alex");
+    let created = s.state.identity_store.vault_get(&entry).unwrap().unwrap().created_at;
+    // From before grants were kept by uid: under the name this agent has now, which it did not have then.
+    s.state.identity_store.vault_grant_add(&entry, &grant_key(&s.auth.agent_id, PERSONAL, &s.site), agentmux_common::time::now_ms(), created).unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert_eq!(signin(&s, None).await.0, StatusCode::OK);
+    let asked = ask.await.unwrap();
+    assert!(asked.signin && asked.offer_always && asked.agent_grant, "it asked: the name's grant gives it nothing");
+}
+
+#[tokio::test]
+async fn an_agent_with_no_uid_is_asked_every_time_and_offered_no_always() {
+    let s = setup(None).await;
+    save(&s, "alex");
+    // Registered again with no uid: nothing to keep an Always under.
+    let agent = s.auth.agent_id.clone();
+    s.state.reactive_handler.unregister_block(&s.block);
+    s.state.reactive_handler.register_agent(&agent, &s.block, None).unwrap();
+    let ask = tokio::spawn(answer_when_asked(agent, Decision::Once));
+    assert_eq!(signin(&s, None).await.0, StatusCode::OK);
+    let asked = ask.await.unwrap();
+    assert!(asked.signin && !asked.offer_always && !asked.agent_grant);
 }

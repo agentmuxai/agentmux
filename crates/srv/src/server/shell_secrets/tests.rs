@@ -183,7 +183,10 @@ async fn taking_the_grant_back_asks_at_once_again_and_an_agent_that_is_gone_take
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
     assert!(run(&s, &wanted(&s), false).await.is_ok());
     ask.await.unwrap();
+    // A browser profile's reset forgets the shares only: the agent is still there, and so is its grant.
     vault::shares::forget_agent(&s.state.identity_store, &s.uid).unwrap();
+    assert!(s.state.identity_store.vault_grant_check(&s.entry, &key).unwrap());
+    vault::agent_grants::forget_agent(&s.state.identity_store, &s.uid).unwrap();
     assert!(!s.state.identity_store.vault_grant_check(&s.entry, &key).unwrap());
 }
 
