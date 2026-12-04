@@ -5,7 +5,7 @@
 #   EXPECTED_TEAM_ID  the Apple team that must have signed them (the repository variable APPLE_TEAM_ID)
 #
 # Headless: each tarball is unpacked, and every program in its bin/ must carry a Developer ID Application signature of our team
-# with the hardened runtime, verify strictly, and read to Gatekeeper as a notarized Developer ID program (a bare program carries
+# with the hardened runtime (agentmux-srv with the fixed identifier ai.agentmux.srv), verify strictly, and read to Gatekeeper as a notarized Developer ID program (a bare program carries
 # no stapled ticket, so Gatekeeper asks Apple, which can be a moment late: five tries).
 # DMG: the disk image is signed by our team, stapled and accepted, and the app in it is signed by our team, verifies with its
 # whole bundle (--deep), is stapled and reads as notarized: what a person who downloads it meets.
@@ -55,6 +55,9 @@ for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
         if ! echo "$info" | grep -q "Authority=Developer ID Application"; then fail "$prog is not signed with a Developer ID certificate"; continue; fi
         if [ "$(echo "$info" | sed -n 's/^TeamIdentifier=//p')" != "$TEAM" ]; then fail "$prog is not signed by our team"; continue; fi
         if ! echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime"; then fail "$prog is not signed with the hardened runtime"; continue; fi
+        # macOS keys the Local Network permission to the program's signing identity: a fixed identifier keeps the person's grant
+        # across upgrades, where the linker's ad-hoc one (agentmux_srv-<hash>) is a new program for every build.
+        if [ "$(basename "$f")" = agentmux-srv ] && [ "$(echo "$info" | sed -n 's/^Identifier=//p')" != ai.agentmux.srv ]; then fail "$prog does not carry the fixed identifier ai.agentmux.srv (it has '$(echo "$info" | sed -n 's/^Identifier=//p')')"; continue; fi
         if ! codesign --verify --strict "$f"; then fail "$prog does not verify"; continue; fi
         ok=no
         for _ in 1 2 3 4 5; do

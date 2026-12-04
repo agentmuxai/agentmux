@@ -94,7 +94,9 @@ function stubs(dir, { codesign, spctl }) {
     return bin;
 }
 
-const SIGNED = `case "$1" in -dvv|-dv) printf 'Identifier=x\\nAuthority=Developer ID Application: T\\nTeamIdentifier=ABCDE12345\\nCodeDirectory v=20500 flags=0x10000(runtime)\\n' >&2 ;; esac`;
+// `$2` is the program's path: the server carries the fixed identifier, the others any
+const signedAs = (srvId) => `case "$1" in -dvv|-dv) case "$2" in *agentmux-srv) id=${srvId} ;; *) id=agentmux ;; esac; printf 'Identifier=%s\\nAuthority=Developer ID Application: T\\nTeamIdentifier=ABCDE12345\\nCodeDirectory v=20500 flags=0x10000(runtime)\\n' "$id" >&2 ;; esac`;
+const SIGNED = signedAs("ai.agentmux.srv");
 const NOTARIZED = `echo "source=Notarized Developer ID"`;
 
 function tarballOf(dir, programs) {
@@ -133,6 +135,12 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
         const r = run({ codesign: `case "$1" in -dvv|-dv) case "$2" in *agentmux-mcp) printf 'Signature=adhoc\\nTeamIdentifier=not set\\n' >&2 ;; *) printf 'Authority=Developer ID Application: T\\nTeamIdentifier=ABCDE12345\\nflags=0x10000(runtime)\\n' >&2 ;; esac ;; esac` });
         expect(r.status, r.out).toBe(1);
         expect(r.out).toMatch(/::error::.*agentmux-mcp is not signed with a Developer ID certificate/);
+    });
+
+    it("fails when the server's identifier is a per-build one: the Local Network grant would be lost on every upgrade", () => {
+        const r = run({ codesign: signedAs("agentmux_srv-0c48d57e4cd097a1") });
+        expect(r.status, r.out).toBe(1);
+        expect(r.out).toMatch(/agentmux-srv does not carry the fixed identifier ai\.agentmux\.srv \(it has 'agentmux_srv-0c48d57e4cd097a1'\)/);
     });
 
     it("fails when a program is signed by another team", () => {
