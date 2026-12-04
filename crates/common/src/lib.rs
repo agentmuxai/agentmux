@@ -85,6 +85,7 @@ pub mod toolchain_path;
 pub mod update_manifest;
 pub mod user_path;
 pub mod win32;
+pub mod x11_liveness;
 #[cfg(target_os = "linux")]
 pub mod xauthority;
 

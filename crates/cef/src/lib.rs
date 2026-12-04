@@ -258,6 +258,7 @@ pub fn run(windows_sandbox_info: *mut std::ffi::c_void) -> i32 {
     // set before anything can fault.
     suppress_os_crash_dialogs();
     dev_home_check::refuse_hand_started_dev_host(launcher_is_genuine_parent());
+    agentmux_common::x11_liveness::drop_hung_display_at_start(|m| eprintln!("{m}")); // a dead Xwayland: no window otherwise
 
     // Set the DLL search path so CEF's runtime LoadLibrary calls (chrome_elf,
     // libEGL, libGLESv2, d3dcompiler_47, …) resolve against the directory that

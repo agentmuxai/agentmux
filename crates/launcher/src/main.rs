@@ -150,7 +150,7 @@ fn main() {
     agentmux_common::secret_env::discard_startup_secrets();
     suppress_os_crash_dialogs();
     logging::install_panic_hook();
-
+    agentmux_common::x11_liveness::drop_hung_display_at_start(logging::log); // a dead Xwayland holds its socket: nothing would answer the splash or Chromium
     // Dev/demo affordance: `--splash-selftest` shows the splash in isolation
     // (no srv/host), holds it briefly, then exits — for eyeballing the footer +
     // layout. See SPEC_SPLASH_USERINFO_AND_DISABLE_2026_06_21.md.
