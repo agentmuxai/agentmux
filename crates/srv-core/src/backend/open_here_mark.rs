@@ -31,8 +31,15 @@ pub fn expected_for_block(store: &Store, block_id: &str, message: &str) -> bool 
 
 /// The agent has moved into this pane. Drop the mark, so every refusal after this one is news again,
 /// and the "open in another pane" failure that asked for the move: it is no longer true, and left in
-/// the pane's meta it brings the recovery row back when the pane reloads.
-pub fn settle_after_move(block_id: &str, store: &std::sync::Arc<Store>, event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>) {
+/// the pane's meta it brings the recovery row back when the pane reloads. The failure's kept event goes too:
+/// the broker replays it to a window that loads the pane, and the replay is what showed the row again.
+pub fn settle_after_move(
+    block_id: &str,
+    store: &std::sync::Arc<Store>,
+    event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>,
+    broker: &crate::backend::mps::Broker,
+) {
+    forget_refusal_event(block_id, broker);
     let written = store.with_tx(|tx| {
         let mut block = tx.must_get::<crate::backend::obj::Block>(block_id)?;
         let mut update = MetaMapType::new();
@@ -66,6 +73,20 @@ pub fn settle_after_move(block_id: &str, store: &std::sync::Arc<Store>, event_bu
     }
 }
 
+/// Drop the kept `agent-failure` event of pane `block_id`, when it is the refusal that asked for the move (an
+/// agent failure of another kind, if one came since, is the broker's newest for the pane and is left).
+fn forget_refusal_event(block_id: &str, broker: &crate::backend::mps::Broker) {
+    use crate::backend::mps_events::Event;
+    let scope = format!("block:{block_id}");
+    let refused = broker
+        .read_event_history(crate::backend::mps_events::AgentFailed::NAME, &scope, 1)
+        .iter()
+        .any(|e| e.data.as_ref().and_then(|d| d.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane"));
+    if refused {
+        broker.forget_event_history(crate::backend::mps_events::AgentFailed::NAME, &scope);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +114,36 @@ mod tests {
         let m = meta(&[(META_OPEN_HERE, json!(true))]);
         assert!(!is_expected_open_here_refusal(&m, "Attachments aren't supported for container agents yet."));
         assert!(!is_expected_open_here_refusal(&m, "Agent was taken over by another AgentMux instance on this host."));
+    }
+
+    fn failure_of(message: &str) -> crate::agents::failure::AgentFailure {
+        crate::agents::failure::classify(None, None, message, None)
+    }
+
+    fn kept(broker: &crate::backend::mps::Broker, scope: &str) -> usize {
+        use crate::backend::mps_events::Event;
+        broker.read_event_history(crate::backend::mps_events::AgentFailed::NAME, scope, 8).len()
+    }
+
+    #[test]
+    fn the_kept_refusal_of_a_pane_that_got_the_agent_is_not_replayed_to_a_window_that_loads_it_later() {
+        let broker = crate::backend::mps::Broker::new();
+        let refusal = failure_of(&held_elsewhere_error("holder-1", false));
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&refusal, vec!["block:claimant".to_string()], 1);
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&refusal, vec!["block:holder".to_string()], 1);
+        assert_eq!(kept(&broker, "block:claimant"), 1);
+        forget_refusal_event("claimant", &broker);
+        assert_eq!(kept(&broker, "block:claimant"), 0, "the claimant's refusal is gone");
+        assert_eq!(kept(&broker, "block:holder"), 1, "another pane's is left");
+        assert_eq!(kept(&broker, ""), 1, "and so is its entry in the all-scope list");
+    }
+
+    #[test]
+    fn a_different_kept_failure_of_the_pane_stays() {
+        let broker = crate::backend::mps::Broker::new();
+        let other = failure_of("429 rate_limit_error: too many requests");
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&other, vec!["block:claimant".to_string()], 1);
+        forget_refusal_event("claimant", &broker);
+        assert_eq!(kept(&broker, "block:claimant"), 1, "only the refusal that asked for the move is dropped");
     }
 }
