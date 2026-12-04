@@ -7,7 +7,7 @@ use std::cell::Cell;
 const NONE: Duration = Duration::ZERO;
 
 fn writer(pid: u32, started_s: u64, version: &str) -> Writer {
-    Writer { pid, started_s, version: version.to_string(), channel: String::new() }
+    Writer { pid, started_s, version: version.to_string(), channel: String::new(), headless: false }
 }
 
 /// Put `w` in place `seq` as a running srv that registered then would be.
@@ -153,4 +153,53 @@ fn the_refusal_names_who_holds_the_folder_and_what_to_do() {
     let text = refusal_text(&["AgentMux 0.60.54".to_string(), "AgentMux 0.60.48 (beta)".to_string()], "0.60.56").unwrap();
     assert!(text.starts_with("AgentMux 0.60.54 and AgentMux 0.60.48 (beta) is using the shared folder"), "{text}");
     assert!(text.contains("update it to 0.60.56 too, or close it, then try again"), "{text}");
+}
+
+fn headless_writer(pid: u32, version: &str) -> Writer {
+    Writer { headless: true, ..writer(pid, 100, version) }
+}
+
+#[test]
+fn facts_name_the_other_srvs_in_the_order_they_registered_and_say_when_a_desktop_and_a_headless_server_share() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));
+    register_at(tmp.path(), 1, &headless_writer(20, "0.60.11"));
+    let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|_| true);
+    let versions: Vec<_> = facts.others.iter().map(|u| (u.version.as_str(), u.headless)).collect();
+    assert_eq!(versions, [("0.60.11", true), ("0.60.12", false)]);
+    assert!(facts.shared && facts.desktop_and_headless);
+    assert_eq!(facts.own.version, "0.60.12");
+}
+
+#[test]
+fn facts_with_only_desktops_or_only_headless_servers_are_not_mixed() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &writer(20, 100, "0.60.12"));
+    assert!(!facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|_| true).desktop_and_headless);
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &headless_writer(20, "0.60.12"));
+    assert!(!facts_in(tmp.path(), &headless_writer(10, "0.60.12"), true, &|_| true).desktop_and_headless);
+    // This srv gave the folder up: it does not count as one of the users.
+    assert!(!facts_in(tmp.path(), &writer(10, 100, "0.60.13"), false, &|_| true).desktop_and_headless);
+}
+
+#[test]
+fn facts_leave_out_a_srv_that_is_gone_and_a_file_from_before_the_headless_field_reads_as_a_desktop() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path()).unwrap();
+    std::fs::write(tmp.path().join("1.json"), br#"{"pid":20,"started_s":100,"version":"0.60.9","channel":"stable"}"#).unwrap();
+    register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));
+    let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|w| w.pid == 20);
+    assert_eq!(facts.others.len(), 1);
+    assert_eq!((facts.others[0].version.as_str(), facts.others[0].headless), ("0.60.9", false));
+}
+
+#[test]
+fn reading_the_facts_leaves_the_files_of_srvs_that_are_gone_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &writer(20, 100, "0.60.9"));
+    register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));
+    let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|w| w.pid == 30);
+    assert_eq!(facts.others.len(), 1);
+    assert_eq!(names(tmp.path()), ["1.json", "2.json"]);
 }

@@ -69,3 +69,18 @@ describe("code scanning scope", () => {
         }
     });
 });
+
+describe("code scanning workflow", () => {
+    const workflow = readFileSync(join(ROOT, ".github/workflows/codeql.yml"), "utf8").replace(/\r\n/g, "\n");
+    const on = workflow.slice(workflow.indexOf("\non:"), workflow.indexOf("\nconcurrency:"));
+
+    it("runs on every pull request to main, with no path filter, so a result always exists", () => {
+        expect(on).toMatch(/\n {2}pull_request:\n {4}branches: \[main\]\n/);
+        expect(on).not.toMatch(/\bpaths(-ignore)?:/);
+    });
+
+    it("runs in the merge queue and on main", () => {
+        expect(on).toMatch(/\n {2}merge_group:\n {4}types: \[checks_requested\]\n/);
+        expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/);
+    });
+});

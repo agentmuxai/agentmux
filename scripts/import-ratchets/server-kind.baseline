@@ -2,8 +2,3 @@
 # (scripts/check-import-ratchets.mjs). A place may not do it more often than this, and a place not listed may not do it at all. Rules: scripts/lib/server-kind-checks.mjs; the order they move in: docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md section 6.
 # Run `node scripts/check-import-ratchets.mjs --update` after fixing some; adding
 # an entry is a hand edit that the PR has to justify.
-2 crates/launcher/src/second_instance.rs::channel-name
-1 crates/srv-core/src/adoption.rs::channel-name
-2 crates/srv-core/src/backend/update/check.rs::channel-name
-1 crates/srv-core/src/muxbus/wan_presence/policy.rs::channel-name
-1 crates/srv/src/agentmux_cli/reach.rs::channel-name

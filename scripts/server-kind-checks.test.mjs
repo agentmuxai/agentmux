@@ -4,7 +4,7 @@
 // Unit tests for scripts/lib/server-kind-checks.mjs (the `server-kind` ratchet of check-import-ratchets.mjs).
 
 import { describe, expect, it } from "vitest";
-import { ALLOWED, rustHits, serverKindHits, tsHits } from "./lib/server-kind-checks.mjs";
+import { ALLOWED, ALLOWED_SITES, rustHits, serverKindHits, tsHits } from "./lib/server-kind-checks.mjs";
 
 describe("rustHits", () => {
     it("counts a feature that asks whether srv is headless", () => {
@@ -59,5 +59,14 @@ describe("serverKindHits", () => {
             ["frontend/app/x.ts::install-label", 1],
         ]);
         expect(ALLOWED.has("crates/common/src/server_kind.rs")).toBe(true);
+    });
+
+    it("does not count a site that names the channel on purpose, and says why", () => {
+        const site = "crates/launcher/src/second_instance.rs";
+        const src = `fn f(channel: &str) -> bool { channel.starts_with("dev-") }`;
+        expect(ALLOWED_SITES.get(`${site}::channel-name`)).toMatch(/\S/);
+        expect([...serverKindHits(new Map([[site, src]]), new Map())]).toEqual([]);
+        // The same check anywhere else is counted.
+        expect([...serverKindHits(new Map([["crates/srv/src/other.rs", src]]), new Map())]).toEqual([["crates/srv/src/other.rs::channel-name", 1]]);
     });
 });
