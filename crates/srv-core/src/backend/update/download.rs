@@ -210,7 +210,8 @@ pub fn start() -> Result<AppUpdateStatus, String> {
             Ok((path, folder)) => {
                 tracing::info!(path = %path.display(), "update: {version} is ready");
                 let staged = if folder { Staged::Folder(&path) } else { Staged::Installer(&path) };
-                set(&version, "ready", asset.size, asset.size, None, staged);
+                // An upgrade to this version that began and did not finish says so beside it (Headless).
+                set(&version, "ready", asset.size, asset.size, crate::backend::update::handover::note_for(&version), staged);
             }
             Err(e) => {
                 tracing::warn!(error = %e, "update: downloading {version} failed");
@@ -507,7 +508,7 @@ async fn download(asset: &ReleaseAsset, dest: &Path, version: &str) -> Result<()
 }
 
 /// The programs of a Headless version folder.
-fn headless_programs() -> (&'static str, &'static str) {
+pub(crate) fn headless_programs() -> (&'static str, &'static str) {
     if cfg!(windows) { ("agentmux.exe", "agentmux-srv.exe") } else { ("agentmux", "agentmux-srv") }
 }
 

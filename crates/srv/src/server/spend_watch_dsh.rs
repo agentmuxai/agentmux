@@ -93,7 +93,7 @@ async fn read_balance(state: &AppState) {
     let key = tokio::task::spawn_blocking(move || crate::backend::vault::route_key::for_route(&store, dsh_balance::KEY_LABEL, "agentmux", "deepseek balance")).await;
     let Ok(Ok(key)) = key else { return };
     match dsh_balance::fetch(&key.value, agentmux_common::time::now_ms()).await {
-        Ok(reading) => dsh_balance::observe(reading),
+        Ok(reading) => dsh_balance::observe(reading, &dsh_balance::identity_of(&key.value)),
         Err(why) => tracing::warn!(%why, "the DeepSeek account's balance was not read"),
     }
 }
