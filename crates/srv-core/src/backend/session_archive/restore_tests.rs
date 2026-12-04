@@ -163,6 +163,9 @@ fn a_session_clearing_the_marker_tells_open_panes_the_block_changed() {
     crate::backend::transcript::append::resolve_global_output_zone_with(&Some(r.mstore.clone()), &r.block_id, true, Some(&broker));
     let updates = block_updates(&seen);
     assert_eq!(updates.len(), 1, "one block update: {updates:?}");
+    // A window drops an update whose object has no `otype`, so it is part of what is published.
+    assert_eq!(updates[0]["obj"]["otype"], "block", "{:?}", updates[0]);
+    assert_eq!(updates[0]["otype"], "block");
     let meta = &updates[0]["obj"]["meta"];
     assert!(meta.get(META_SESSION_ARCHIVED_AT).is_none(), "the update carries the block without the marker: {meta}");
 }
