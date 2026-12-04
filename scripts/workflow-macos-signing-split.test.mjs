@@ -300,18 +300,23 @@ describe("what the release picks up", () => {
 // upload an artifact of its own, so a .dmg is taken from the artifact the publish job uploads and from no other.
 describe("release-core.yml takes the macOS DMG from the macos-dmg artifact only", () => {
     const releaseCore = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
-    const finds = releaseCore.split("\n").filter((l) => /^\s+bash scripts\/release-collect-files\.sh release-artifacts dist-flat$/.test(l));
+    const finds = releaseCore.split("\n").filter((l) => /^\s+bash scripts\/release-flatten\.sh release-artifacts dist-flat$/.test(l));
+    // The flatten script is what the two steps (and the release rehearsal) run: it collects from each package's own artifact and takes the DMG from macos-dmg alone.
+    const flatten = readFileSync(join(ROOT, "scripts/release-flatten.sh"), "utf8").replace(/\r\n/g, "\n");
 
     it("has the two flatten steps (sign-release and publish), each collecting the package files from their own artifacts, neither selecting *.dmg generally", () => {
         expect(finds).toHaveLength(2);
         expect(releaseCore).not.toMatch(/find release-artifacts -type f \\\(/);
         expect(releaseCore).not.toContain('-name "*.dmg" -o');
+        expect(flatten).toContain('bash "$HERE/release-collect-files.sh" "$SRC" "$OUT"');
+        expect(flatten).not.toContain('-name "*.dmg" -o');
     });
 
     it("stops the release on a .dmg in any other artifact, in both steps", () => {
-        const guard = "find release-artifacts -type f -name '*.dmg' ! -path 'release-artifacts/macos-dmg/*'";
-        expect(releaseCore.split(guard)).toHaveLength(3);
-        expect(releaseCore.split('find release-artifacts/macos-dmg -type f -name "*.dmg" -exec cp {} dist-flat/').length).toBe(3);
+        // both steps run the one script, and the script has the guard once
+        expect(releaseCore).not.toContain("a .dmg came in an artifact other than macos-dmg");
+        expect(flatten.split("find \"$SRC\" -type f -name '*.dmg' ! -path \"$SRC/macos-dmg/*\"")).toHaveLength(2);
+        expect(flatten.split('find "$SRC/macos-dmg" -type f -name "*.dmg" -exec cp {} "$OUT/"')).toHaveLength(2);
     });
 });
 
@@ -353,7 +358,8 @@ describe("the hand-offs are bound by digest", () => {
         expect(source).toMatch(/outputs:\n {6}dmg-sha256:[\s\S]*?value: \$\{\{ jobs\.publish\.outputs\.dmg_sha256 \}\}/);
         const releaseCore = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
         expect(releaseCore.split("MACOS_DMG_SHA256: ${{ needs.build-macos.outputs.dmg-sha256 }}")).toHaveLength(3);
-        expect(releaseCore.split("the macOS DMG is not the one build-macos.yml published")).toHaveLength(3);
+        expect(releaseCore).not.toContain("the macOS DMG is not the one build-macos.yml published");
+        expect(readFileSync(join(ROOT, "scripts/release-flatten.sh"), "utf8").split("the macOS DMG is not the one build-macos.yml published")).toHaveLength(2);
     });
 });
 
