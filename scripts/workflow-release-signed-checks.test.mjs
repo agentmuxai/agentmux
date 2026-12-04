@@ -181,7 +181,8 @@ describe.skipIf(!haveBash)("scripts/release-check-signed-macos.sh", () => {
 
 // ── scripts/windows-signing.ps1 -Action audit, where PowerShell is installed ────────────────────────────────────────────────
 const pwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "$PSVersionTable.PSVersion.Major"], { encoding: "utf8" });
-const havePwsh = pwsh.status === 0;
+// Get-AuthenticodeSignature exists on Windows only: a Linux runner with pwsh cannot read a signature.
+const havePwsh = pwsh.status === 0 && process.platform === "win32";
 
 describe.skipIf(!havePwsh)("scripts/windows-signing.ps1: the audit and the Headless layout", () => {
     const ps1 = join(ROOT, "scripts/windows-signing.ps1");
