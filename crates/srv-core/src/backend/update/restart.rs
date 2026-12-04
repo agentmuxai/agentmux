@@ -333,6 +333,10 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
 /// is not confirmed (the user's own click has none).
 pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
+    // A rollback that waits for agents or has handed over is the one restart under way: an upgrade does not supersede it.
+    if let Some(why) = super::rollback::busy() {
+        return Err(why);
+    }
     let (d, target) = choose(&check::current_status())?;
     *current += 1;
     let run_id = *current;

@@ -47,6 +47,11 @@ fn record(version: &str, state: &str, waiting_for: u32, error: Option<String>) {
     set(Some(Rollback { version: version.to_string(), state: state.to_string(), waiting_for, error }));
 }
 
+/// Why an upgrade or another rollback cannot start now: a rollback is waiting for agents or has handed over.
+pub fn busy() -> Option<String> {
+    progress().filter(|p| matches!(p.state.as_str(), "waiting" | "restarting")).map(|p| format!("AgentMux is already going back to {}", p.version))
+}
+
 /// Stop a rollback that is still waiting for agents. Called with the restart's run lock held, which is what supersedes the wait.
 pub(super) fn cancel_waiting() -> bool {
     let waiting = progress().is_some_and(|p| p.state == "waiting");
@@ -99,8 +104,8 @@ pub fn start(now: bool) -> Result<Rollback, String> {
         return Err(format!("AgentMux is already upgrading to {}", d.version));
     }
     let mut run = restart::run_lock();
-    if let Some(p) = progress().filter(|p| matches!(p.state.as_str(), "waiting" | "restarting")) {
-        return Err(format!("AgentMux is already going back to {}", p.version));
+    if let Some(why) = busy() {
+        return Err(why);
     }
     *run += 1;
     let run_id = *run;
@@ -152,6 +157,9 @@ mod tests {
     use super::*;
     use crate::backend::update::install::HeadlessManager;
 
+    /// The record is one per process, shared by the tests that change it.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn install(base: &std::path::Path) -> InstallKind {
         InstallKind::HeadlessUser { base: base.to_path_buf(), manager: HeadlessManager::Direct }
     }
@@ -198,7 +206,21 @@ mod tests {
     }
 
     #[test]
+    fn a_rollback_that_waits_or_has_handed_over_holds_off_an_upgrade_and_another_rollback() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        record("0.60.54", "waiting", 1, None);
+        assert_eq!(busy().as_deref(), Some("AgentMux is already going back to 0.60.54"));
+        record("0.60.54", "restarting", 0, None);
+        assert!(busy().is_some());
+        record("0.60.54", "failed", 0, Some("no".into()));
+        assert_eq!(busy(), None, "a rollback that failed holds nothing off");
+        set(None);
+        assert_eq!(busy(), None);
+    }
+
+    #[test]
     fn a_cancel_stops_only_a_rollback_that_is_waiting() {
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         record("0.60.54", "restarting", 0, None);
         assert!(!cancel_waiting());
         assert_eq!(progress().map(|p| p.state), Some("restarting".to_string()));
