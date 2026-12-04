@@ -213,6 +213,14 @@ end
         expect(fine.homebrew.advisory).toBeUndefined();
     });
 
+    it("reads only the channels it is asked for", async () => {
+        const get = world();
+        const results = await checkChannels({ tag: TAG, repo: REPO, get, only: ["github-release"] });
+        expect(Object.keys(results)).toEqual(["github-release"]);
+        expect(get.calls.some((u) => u.includes("packages.agentmux.ai") || u.includes("ghcr.io"))).toBe(false);
+        await expect(checkChannels({ tag: TAG, repo: REPO, get, only: ["no-such"] })).rejects.toThrow(/no such channel/);
+    });
+
     it("highest ignores a Debian revision and compares numbers, not text", () => {
         expect(highest(["0.60.9", "0.60.10-1", "0.60.2"])).toBe("0.60.10-1");
         expect(highest([])).toBeUndefined();

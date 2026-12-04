@@ -11,7 +11,7 @@
 //   off (switched off by VARIABLE)      switched off on purpose: not counted
 //   unreachable (why)                   it could not be read: not counted as ok
 //
-//   node scripts/release-channels.mjs --tag v0.60.55 [--repo agentmuxai/agentmux] [--off channel=VARIABLE]... [--advisory channel]...
+//   node scripts/release-channels.mjs --tag v0.60.55 [--repo agentmuxai/agentmux] [--off channel=VARIABLE]... [--advisory channel]... [--only channel]...
 //                                     [--wait-minutes 30] [--interval-seconds 60] [--json]
 //
 // Exit 0 when every channel that is on is ok; 1 after the wait (default: no wait) when one is not. GITHUB_TOKEN, when set, is sent to
@@ -199,11 +199,13 @@ const PROBES = {
 export const CHANNELS = Object.keys(PROBES);
 
 /** One pass: every channel once. `off` maps a channel to the variable that switched it off. */
-export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, off = {}, advisory = [] }) {
+export async function checkChannels({ tag, repo = "agentmuxai/agentmux", get, off = {}, advisory = [], only = [] }) {
+    const unknown = only.filter((id) => !CHANNELS.includes(id));
+    if (unknown.length) throw new Error(`no such channel: ${unknown.join(", ")}`);
     const ctx = { tag, repo, version: versionOfTag(tag), get, cache: {} };
     const results = {};
     await Promise.all(
-        CHANNELS.map(async (id) => {
+        CHANNELS.filter((id) => only.length === 0 || only.includes(id)).map(async (id) => {
             if (off[id]) return void (results[id] = { status: "off", detail: `switched off by ${off[id]}` });
             try {
                 results[id] = await PROBES[id](ctx);
@@ -247,7 +249,7 @@ async function main(argv) {
     const off = Object.fromEntries(args("--off").map((s) => s.split("=")));
     const get = realGet();
     const results = await waitForChannels({
-        pass: () => checkChannels({ tag, repo: args("--repo")[0], get, off, advisory: args("--advisory") }),
+        pass: () => checkChannels({ tag, repo: args("--repo")[0], get, off, advisory: args("--advisory"), only: args("--only") }),
         boundMs: Number(args("--wait-minutes")[0] ?? 0) * 60_000,
         intervalMs: Number(args("--interval-seconds")[0] ?? 60) * 1000,
     });
