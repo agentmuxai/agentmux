@@ -193,6 +193,21 @@ fn an_expired_route_key_is_the_routes_too_and_a_login_the_agents_own() {
     }
 }
 
+/// The gateway's expired-key sentence quotes the Vault entry to replace; inside the JSON error body the quotes are escaped.
+#[test]
+fn a_route_refusal_keeps_the_quoted_name_in_the_provider_sentence() {
+    let expired = "authentication_failed API Error: 401 {\"error\":{\"message\":\"Bedrock refused the key; it may have expired. Replace the \\\"Bedrock API key\\\" entry in the Vault.\"}}";
+    let f = classify(Some(0), None, expired, None);
+    assert_eq!(f.code, FailureClass::RouteRefused);
+    assert!(f.detail.starts_with("Bedrock refused the key; it may have expired. Replace the \"Bedrock API key\" entry in the Vault."), "{}", f.detail);
+    assert!(!f.detail.contains('\\') && !f.detail.contains("}}"), "{}", f.detail);
+    // The same words in a plain line, with the quotes as they are written, are not cut at the first one either.
+    let plain = "API Error: 401 Bedrock refused the key; it may have expired. Replace the \"Bedrock API key\" entry in the Vault.\nnext line";
+    let f = classify(Some(0), None, plain, None);
+    assert!(f.detail.starts_with("Bedrock refused the key; it may have expired. Replace the \"Bedrock API key\" entry in the Vault."), "{}", f.detail);
+    assert!(!f.detail.contains("next line"), "{}", f.detail);
+}
+
 #[test]
 fn a_route_refusal_does_not_put_the_agent_in_a_state_that_holds_its_messages() {
     use crate::backend::agent_state::{decide, StateInputs};
