@@ -57,11 +57,13 @@ const code = (text) =>
 const names = (job) => stepsOf(job).map((s) => (/- name: (.*)/.exec(s) ?? [])[1] ?? (/- uses: (\S+)/.exec(s) ?? [])[1] ?? "");
 
 describe("build-server-package.yml: the signing job", () => {
-    it("is the only job with the identity token and the only one in an environment", () => {
-        expect(source.match(/id-token: write/g)).toHaveLength(1);
+    it("is one of two jobs with the identity token and in an environment, the other being the Windows signing", () => {
+        expect(source.match(/id-token: write/g)).toHaveLength(2);
         expect(jobText("sign-macos")).toMatch(/id-token: write/);
-        expect(source.match(/^ {4}environment:/gm)).toHaveLength(1);
+        expect(jobText("sign-windows")).toMatch(/id-token: write/);
+        expect(source.match(/^ {4}environment:/gm)).toHaveLength(2);
         expect(jobText("sign-macos")).toMatch(/^ {4}environment: apple-signing\s*$/m);
+        expect(jobText("sign-windows")).toMatch(/^ {4}environment: release-signing\s*$/m);
     });
 
     it("accepts the apple-signing environment's token, and only main and v* tags", () => {
@@ -143,7 +145,7 @@ describe("build-server-package.yml: the hand-offs are bound by digest", () => {
 describe("build-server-package.yml: what a signing run builds", () => {
     it("the plan names the commit of the run for a run that signs, and the checkouts take it from the plan", () => {
         const plan = stepsOf("plan").find((s) => /id: sign/.test(s));
-        expect(plan).toMatch(/if \[ "\$sign" = true \]; then build_ref="\$RUN_SHA"; else build_ref="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
+        expect(plan).toMatch(/if \[ "\$allowed" = true \]; then build_ref="\$RUN_SHA"; else build_ref="\$\{BUILD_REF:-\$RUN_SHA\}"; fi/);
         expect(plan).toMatch(/echo "build_ref=\$build_ref" >> "\$GITHUB_OUTPUT"/);
         expect(jobText("plan")).toMatch(/build_ref: \$\{\{ steps\.sign\.outputs\.build_ref \}\}/);
         for (const job of ["package", "pack-macos"]) {
@@ -168,6 +170,20 @@ describe("build-server-package.yml: a dispatch can ask for signing, on main only
         expect(code(plan)).not.toMatch(/event_name|EVENT/);
         expect(plan).toMatch(/\[ "\$RUN_REF" = refs\/heads\/main \] && \[ "\$BUILD_REF" = main \]/);
         expect(plan).toMatch(/\[ "\$BUILD_REF" = "\$RUN_SHA" \]/);
+    });
+
+    it("each platform signs only when the run may sign and its own switch is on", () => {
+        const plan = stepsOf("plan").find((s) => /id: sign/.test(s));
+        expect(plan).toMatch(/if \[ "\$allowed" = true \] && \[ "\$WANT_MACOS" = true \]; then sign=true; fi/);
+        expect(plan).toMatch(/if \[ "\$allowed" = true \] && \[ "\$WANT_WINDOWS" = true \]; then sign_windows=true; fi/);
+        expect(plan).toMatch(/WANT_MACOS: \$\{\{ inputs\.sign \}\}/);
+        expect(plan).toMatch(/WANT_WINDOWS: \$\{\{ inputs\.sign-windows \}\}/);
+        expect(jobText("plan")).toMatch(/sign_windows: \$\{\{ steps\.sign\.outputs\.sign_windows \}\}/);
+    });
+
+    it("has a boolean `sign-windows` input on the call and on the dispatch, off by default", () => {
+        expect(source).toMatch(/workflow_call:[\s\S]*?\n {6}sign-windows:\n[\s\S]*?type: boolean\n {8}default: false/);
+        expect(source).toMatch(/workflow_dispatch:[\s\S]*?\n {6}sign-windows:\n[\s\S]*?type: boolean\n {8}default: false/);
     });
 
     it("the signing job refuses a dispatch that is not on main, whatever the plan said", () => {
@@ -235,5 +251,117 @@ describe("build-server-package.yml: the packed programs must read as notarized",
     it("waits for a ticket that comes late: the fourth try is enough", () => {
         const r = run(`f="$COUNT_DIR/n"; n=$(cat "$f" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$f"; if [ $n -lt 4 ]; then echo rejected >&2; exit 3; fi; echo "source=Notarized Developer ID"; rm -f "$f"`);
         expect(r.status, r.out).toBe(0);
+    });
+});
+
+// The Windows programs of the Headless package: the zip `package` builds is not what ships when the run signs. `sign-windows`
+// checks it against a digest, signs its programs with the desktop's certificate (the release-signing environment) and makes the
+// zip that is collected and hashed into the signed manifest.
+describe("build-server-package.yml: the Windows signing job", () => {
+    const job = jobText("sign-windows");
+    const n = names("sign-windows");
+    const at = (re) => n.findIndex((x) => re.test(x));
+
+    it("runs only for a run that signs, after the build, in the release-signing environment, with the only other identity token", () => {
+        expect(job).toMatch(/^ {4}needs: \[plan, package\]$/m);
+        expect(job).toContain("needs.plan.outputs.sign_windows == 'true'");
+        expect(job).toContain("needs.package.result == 'success'");
+        expect(job).toMatch(/^ {4}environment: release-signing\s*$/m);
+        expect(job).toMatch(/permissions:\n {6}contents: read\n {6}id-token: write/);
+        expect(job).toMatch(/runs-on: windows-latest/);
+    });
+
+    it("checks the zip against the build job's digest before the identity token, the scripts, Azure and the signing", () => {
+        const digest = at(/^The zip is the one the build job made/);
+        expect(digest).toBeGreaterThan(-1);
+        for (const later of [at(/^The identity token/), at(/^Fetch the signing scripts/), at(/^Sign in to Azure/), at(/^Sign the programs/)]) {
+            expect(later).toBeGreaterThan(digest);
+        }
+        const step = stepsOf("sign-windows")[digest];
+        expect(step).toContain("WANT: ${{ needs.package.outputs.zip_windows_x64 }}");
+        expect(step).toContain("NAME: ${{ needs.package.outputs.zip_name_windows_x64 }}");
+        expect(step).toMatch(/\[ "\$GOT" = "\$WANT" \]/);
+        expect(step).toMatch(/\[ "\$\(find "\$WORK\/in" -type f \| wc -l \| tr -d ' '\)" = 1 \]/);
+    });
+
+    it("accepts the release-signing environment's token for this file on main, and only main and v* tags", () => {
+        const text = code(stepsOf("sign-windows")[at(/^The identity token/)]);
+        expect(text).toContain('WANT="${GITHUB_REPOSITORY}/.github/workflows/build-server-package.yml@refs/heads/main"');
+        expect(text).toContain('"repo:${GITHUB_REPOSITORY}:environment:release-signing"');
+        expect(text).toMatch(/refs\/heads\/main\|refs\/tags\/v\*\) ;;/);
+        expect(text).toMatch(/\[ "\$REF" = refs\/heads\/main \] \|\| \{ echo "::error::a dispatch signs only a run on main/);
+        expect(text).not.toMatch(/\.event_name/);
+    });
+
+    it("runs only scripts of the workflow's own revision: the one checkout is of the revision in the token, and nothing of the built ref runs", () => {
+        const checkouts = stepsOf("sign-windows").filter((s) => /actions\/checkout/.test(s));
+        expect(checkouts).toHaveLength(1);
+        expect(checkouts[0]).toContain("ref: ${{ steps.identity.outputs.sha }}");
+        expect(checkouts[0]).toContain("path: .ci-helper");
+        expect(checkouts[0]).toMatch(/sparse-checkout: \|\n\s+scripts\/windows-signing\.ps1\n\s+scripts\/zip-deterministic\.mjs\n/);
+        const text = code(job);
+        expect(text).not.toMatch(/inputs\.ref|build_ref/);
+        expect(text).not.toMatch(/\bnpm\b|\bcargo\b|\bbash scripts\/|\bnode scripts\//);
+        for (const s of stepsOf("sign-windows")) {
+            for (const m of code(s).matchAll(/\bnode "[^"]*"|& "[^"]*"/g)) expect(m[0], m[0]).toContain(".ci-helper");
+        }
+    });
+
+    it("unpacks the zip as data and lists what to sign before it opens an Azure session", () => {
+        expect(at(/^Unpack the zip/)).toBeGreaterThan(at(/^Fetch the signing scripts/));
+        expect(at(/^List the files to sign/)).toBeGreaterThan(at(/^Unpack the zip/));
+        expect(at(/^Sign in to Azure/)).toBeGreaterThan(at(/^List the files to sign/));
+        const list = stepsOf("sign-windows")[at(/^List the files to sign/)];
+        expect(list).toMatch(/-Action list .* -Layout headless/);
+    });
+
+    it("signs with the desktop's certificate settings, checks the signatures, and checks the zip it uploads", () => {
+        const sign = stepsOf("sign-windows")[at(/^Sign the programs/)];
+        expect(sign).toContain("Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82");
+        expect(sign).toContain("signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}");
+        expect(sign).toContain("certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}");
+        expect(sign).toContain("timestamp-rfc3161: http://timestamp.acs.microsoft.com");
+        const verify = stepsOf("sign-windows")[at(/^Every program is signed by us/)];
+        expect(verify).toMatch(/-Action verify .* -Layout headless/);
+        const pack = at(/^Pack the signed zip/);
+        const audit = at(/^The zip that ships has only signed programs/);
+        expect(pack).toBeGreaterThan(at(/^Every program is signed by us/));
+        expect(audit).toBeGreaterThan(pack);
+        expect(stepsOf("sign-windows")[audit]).toMatch(/-Action audit .* -Layout headless/);
+        expect(n.findIndex((x) => /upload-artifact/.test(x))).toBeGreaterThan(audit);
+    });
+
+    it("pins every third-party action by commit", () => {
+        for (const step of stepsOf("sign-windows")) {
+            const uses = /^\s*(?:- )?uses: (\S+)/m.exec(step);
+            if (uses) expect(uses[1], uses[1]).toMatch(/@[0-9a-f]{40}$/);
+        }
+    });
+
+    it("what ships is the signed zip under the package's own artifact name, and a signed run never uploads the unsigned one under it", () => {
+        const upload = stepsOf("sign-windows").find((s) => /upload-artifact/.test(s));
+        expect(upload).toContain("name: server-package-windows-x64\n");
+        expect(upload).toContain("agentmux-headless-*-windows-x64.zip");
+        const pkg = stepsOf("package");
+        const plain = pkg.find((s) => /upload-artifact/.test(s) && /name: server-package-\$\{\{ matrix\.os \}\}-\$\{\{ matrix\.arch \}\}\n\s+path: dist-server\/agentmux-headless-\*-windows-x64\.zip/.test(s));
+        expect(plain).toContain("needs.plan.outputs.sign_windows != 'true'");
+        const unsigned = pkg.find((s) => /name: server-package-windows-x64-unsigned/.test(s));
+        expect(unsigned).toContain("needs.plan.outputs.sign_windows == 'true'");
+        // not a name the release collects: the collector takes *-windows-x64.zip from server-package-windows-* only, and this is .zip.unsigned
+        expect(unsigned).toContain("agentmux-headless-*-windows-x64.zip.unsigned");
+        const collect = readFileSync(join(ROOT, "scripts/release-collect-files.sh"), "utf8");
+        expect(collect).toContain("server-package-windows-* agentmux-headless-*-windows-x64.zip");
+        expect(collect).not.toContain(".unsigned");
+    });
+
+    it("`package` reports the unsigned zip's digest and name from the step that makes the copy, before it uploads it", () => {
+        const text = jobText("package");
+        expect(text).toContain("zip_windows_x64: ${{ steps.zip_digest.outputs.zip_windows_x64 }}");
+        expect(text).toContain("zip_name_windows_x64: ${{ steps.zip_digest.outputs.zip_name_windows_x64 }}");
+        const ps = stepsOf("package");
+        expect(ps.findIndex((x) => /id: zip_digest/.test(x))).toBeLessThan(ps.findIndex((x) => /name: server-package-windows-x64-unsigned/.test(x)));
+        const step = stepsOf("package").find((s) => /id: zip_digest/.test(s));
+        expect(step).toMatch(/sha256sum < "\$\{files\[0\]\}"/);
+        expect(step).toContain("if: matrix.os == 'windows' && needs.plan.outputs.sign_windows == 'true'");
     });
 });
