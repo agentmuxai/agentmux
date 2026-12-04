@@ -38,13 +38,23 @@ export function failureWindow(log) {
     return [...keep].sort((a, b) => a - b).map((i) => lines[i]).join("\n");
 }
 
+/** A line of our own code's failing (a compile error, a failed test, a panic): when the failure window holds one, the job failed for it and no infrastructure message beside it explains it. */
+const OWN_FAILURE = /error\[E\d+\]|test result: FAILED|panicked at|^(\S+Z )?FAIL /m;
+
+/** The id of the rule a failed job's log matches at its end, or null: none when our own code's failure is in the window too. */
+export function matchRule(log, rules) {
+    const window = failureWindow(log);
+    if (OWN_FAILURE.test(window)) return null;
+    return rules.find((r) => r.re.test(window))?.id ?? null;
+}
+
 /** What to do with a finished run: `{ action: "retry" | "leave", reason, jobs: [{ name, rule }] }`. `failed` is [{ name, log }]. */
 export function decide({ run, failed, rules, now = Date.now(), hours = 12 }) {
     if (run.status !== "completed" || run.conclusion !== "failure") return { action: "leave", reason: "the run did not fail", jobs: [] };
     if (run.run_attempt !== 1) return { action: "leave", reason: "this is already a second attempt: one retry only", jobs: [] };
     if (now - Date.parse(run.created_at) > hours * 3600_000) return { action: "leave", reason: `the run is older than ${hours} hours`, jobs: [] };
     if (failed.length === 0) return { action: "leave", reason: "no failed job was found", jobs: [] };
-    const jobs = failed.map((j) => ({ name: j.name, rule: rules.find((r) => r.re.test(failureWindow(j.log)))?.id ?? null }));
+    const jobs = failed.map((j) => ({ name: j.name, rule: matchRule(j.log, rules) }));
     const unknown = jobs.filter((j) => !j.rule);
     if (unknown.length) return { action: "leave", reason: `no rule matches the failure of: ${unknown.map((j) => j.name).join(", ")}`, jobs };
     return { action: "retry", reason: "every failed job matches a known infrastructure failure", jobs };
