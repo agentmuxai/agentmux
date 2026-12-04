@@ -49,10 +49,14 @@ jobs:
           - language: rust
             build-mode: none
     steps:
+      # The queue's run skips Rust (about 23 minutes, against 4 for the other languages): the pull request's own run and the push to
+      # main analyse it.
       - name: Check out the repository
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: actions/checkout@v4
 
       - name: Initialize CodeQL
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -60,6 +64,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Analyze
+        if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"
