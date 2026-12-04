@@ -1,0 +1,138 @@
+# owner: platform (AgentY's seat)
+# Release channels: send a published release to one channel again, alone, after its signed manifest is checked.
+#
+# The release watch's issue, or the last job of a release, names the channel that is behind; this is what to run for it.
+# docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 3.
+#
+# Run it from main (the job that sends anything out refuses any other ref) with a published tag and a channel:
+#   gh workflow run release-channels.yml --ref main -f tag=v0.60.55 -f channel=linux-repositories
+#
+# What it does, in order:
+#   1. `verify`: the tag's release is published, its signed manifest checks out against the keys the app pins, and the files of
+#      the release are the manifest's (the ledger's GitHub Release probe). Nothing is sent before this passes.
+#   2. The channel's own publish step, only that one, idempotent: it does nothing when the channel is already at the version.
+#   3. `ledger`: every channel is read again, so the run says whether the channel caught up.
+#
+# What each channel does here (a test keeps this list and scripts/release-channels.mjs's channels the same: a channel without
+# a line, or an `option` that is not a choice below, fails it):
+# channel github-release: follows the release. A published release cannot be changed, so there is nothing to send again.
+# channel updater: follows the release. It reads the latest published release.
+# channel linux-repositories: option. Adds the release to the apt and dnf repositories (publish-linux-repo.yml).
+# channel container-image: follows the release. The manifest signs the image's digests, so the image is not built again.
+# channel install-and-downloads: waits for the landing dispatch's own credential path (a later item of the spec).
+# channel homebrew: waits for the tap dispatch (a later item of the spec).
+# channel documentation: waits for the documentation's version dispatch (a later item of the spec).
+name: Release channels
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'A published release tag, like v0.60.55'
+        required: true
+        type: string
+      channel:
+        description: 'The channel to send the release to again (verify only: check and read, send nothing)'
+        required: true
+        type: choice
+        options:
+          - verify-only
+          - linux-repositories
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-channels-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: The tag's signed manifest and files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: ${{ github.ref == 'refs/heads/main' }}
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: The tag is a release version
+        id: tag
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a release tag like v0.60.55"; exit 1; }
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: The signed manifest checks out against the keys the app pins
+        run: |
+          set -euo pipefail
+          mkdir manifest
+          V="${TAG#v}"
+          for f in "AgentMux-${V}-manifest.json" "AgentMux-${V}-envelope.json" "AgentMux-${V}-envelope.json.sig" "AgentMux-${V}-envelope.json.sshsig"; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$f" --dir manifest || echo "not in the release: $f"
+          done
+          KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
+          node scripts/release-manifest.mjs verify --dir manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
+
+      - name: The release's files are the manifest's
+        run: |
+          set -euo pipefail
+          node scripts/release-channels.mjs --tag "$TAG" --repo "$GITHUB_REPOSITORY" --only github-release
+
+  linux-repositories:
+    name: Add the release to the apt and dnf repositories
+    needs: verify
+    if: ${{ inputs.channel == 'linux-repositories' }}
+    permissions:
+      contents: read
+      id-token: write   # the OIDC token the repository's publish role accepts
+    uses: agentmuxai/agentmux/.github/workflows/publish-linux-repo.yml@main
+    with:
+      version: ${{ needs.verify.outputs.version }}
+
+  ledger:
+    name: Every channel, read again
+    needs: [verify, linux-repositories]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.linux-repositories.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+      LINUX_REPO_ROLE: ${{ vars.LINUX_REPO_ROLE }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+
+      - name: Read each channel, waiting up to 30 minutes for one that is behind
+        run: |
+          set -euo pipefail
+          status=0
+          off=()
+          if [ -z "$LINUX_REPO_ROLE" ]; then off+=(--off linux-repositories=LINUX_REPO_ROLE); fi
+          node scripts/release-channels.mjs --tag "$TAG" --repo "$GITHUB_REPOSITORY" --wait-minutes 30 --advisory homebrew "${off[@]}" | tee channels.txt || status=$?
+          {
+            echo "### Channels for ${TAG}"
+            echo
+            echo '```'
+            cat channels.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
