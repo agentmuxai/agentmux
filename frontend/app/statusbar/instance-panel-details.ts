@@ -47,8 +47,8 @@ export function updateLine(update: AppUpdateStatus | null): string | null {
 export interface DetailsInput {
     about: AboutDetails;
     update: AppUpdateStatus | null;
-    /** `autoupdate:enabled` and `autoupdate:channel` as set; undefined for a setting nobody set. */
-    autoUpdate: { enabled: boolean | undefined; channel: string | undefined };
+    /** `update:auto` (check in the background) and `update:autodownload`, both on unless set false. */
+    autoUpdate: { check: boolean; download: boolean };
     /** The host's data folder, when the host that runs this page reports it; else null. */
     dataDir: string | null;
     isDev: boolean;
@@ -72,8 +72,8 @@ export function detailRows(input: DetailsInput): DetailRow[] {
     add("CEF", about.cefVersion);
     add("Built", about.buildTime ? formatUtcTimestamp(about.buildTime) : null);
     add("Updates", updateLine(update));
-    add("Update channel", autoUpdate.channel);
-    add("Auto-update", autoUpdate.enabled == null ? null : autoUpdate.enabled ? "On" : "Off");
+    add("Update checks", autoUpdate.check ? "Automatic" : "Only when asked");
+    add("Update download", autoUpdate.download ? "Automatic" : "Only when asked");
     add("Data folder", dataDir);
     return rows;
 }

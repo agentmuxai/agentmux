@@ -17,7 +17,7 @@ import { detailRows, detailsText, type DetailsInput } from "./instance-panel-det
 import type { AboutDetails } from "./instance-panel-state";
 
 /** The rows the About section does not already show itself. */
-const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Update channel", "Auto-update", "Data folder"]);
+const MORE_LABELS = new Set(["Build", "Installed as", "Updates", "Update checks", "Update download", "Data folder"]);
 /** How long the button says "Copied". */
 const COPIED_MS = 1500;
 
@@ -46,8 +46,8 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
         about: props.about(),
         update: appUpdate(),
         autoUpdate: {
-            enabled: settingsAtom()?.["autoupdate:enabled"],
-            channel: settingsAtom()?.["autoupdate:channel"],
+            check: settingsAtom()?.["update:auto"] !== false,
+            download: settingsAtom()?.["update:autodownload"] !== false,
         },
         dataDir: dataDir(),
         isDev: isDev(),

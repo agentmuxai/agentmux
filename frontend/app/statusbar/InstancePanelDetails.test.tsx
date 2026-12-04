@@ -41,7 +41,7 @@ const about = () => ({
 });
 
 beforeEach(() => {
-    h.settings = { "autoupdate:enabled": true, "autoupdate:channel": "stable" };
+    h.settings = { "update:autodownload": false };
     h.hostInfo = async () => ({ hostname: "NARKO", dataDir: "C:\\data" });
     h.written = [];
     h.loads = 0;
@@ -58,7 +58,8 @@ describe("AboutMore", () => {
         const rows = shown().join("|");
         expect(rows).toContain("Installed asWindows, installer");
         expect(rows).toContain("UpdatesUp to date, checked Dec 4, 2026 09:00 UTC");
-        expect(rows).toContain("Auto-updateOn");
+        expect(rows).toContain("Update checksAutomatic");
+        expect(rows).toContain("Update downloadOnly when asked");
         expect(rows).toContain("Data folderC:\\data");
         // The rows the About section shows itself are not repeated.
         expect(rows).not.toContain("Commit");

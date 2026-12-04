@@ -20,7 +20,7 @@ const update = (over: Partial<AppUpdateStatus>): AppUpdateStatus =>
 const input = (over: Partial<DetailsInput> = {}): DetailsInput => ({
     about,
     update: update({}),
-    autoUpdate: { enabled: true, channel: "stable" },
+    autoUpdate: { check: true, download: true },
     dataDir: "C:\\Users\\me\\.agentmux\\channels\\stable\\data",
     isDev: false,
     ...over,
@@ -57,11 +57,11 @@ describe("updateLine", () => {
 describe("detailRows", () => {
     it("lists what a supporter needs, in order", () => {
         expect(labels(input())).toEqual([
-            "Version", "Channel", "Commit", "Installed as", "Runtime", "CEF", "Built", "Updates", "Update channel", "Auto-update", "Data folder",
+            "Version", "Channel", "Commit", "Installed as", "Runtime", "CEF", "Built", "Updates", "Update checks", "Update download", "Data folder",
         ]);
         const rows = Object.fromEntries(detailRows(input()));
         expect(rows["Installed as"]).toBe("Windows, installer");
-        expect(rows["Auto-update"]).toBe("On");
+        expect(rows["Update checks"]).toBe("Automatic");
         expect(rows["Runtime"]).toBe("windows · x86_64");
     });
 
@@ -74,13 +74,15 @@ describe("detailRows", () => {
 
     it("leaves out a row the host has nothing for", () => {
         const rows = labels(
-            input({ update: null, autoUpdate: { enabled: undefined, channel: undefined }, dataDir: null, about: { ...about, gitHash: null, cefVersion: null, buildTime: null } })
+            input({ update: null, dataDir: null, about: { ...about, gitHash: null, cefVersion: null, buildTime: null } })
         );
-        expect(rows).toEqual(["Version", "Channel", "Runtime"]);
+        expect(rows).toEqual(["Version", "Channel", "Runtime", "Update checks", "Update download"]);
     });
 
-    it("says Off for auto-update when it is switched off", () => {
-        expect(detailRows(input({ autoUpdate: { enabled: false, channel: "beta" } }))).toContainEqual(["Auto-update", "Off"]);
+    it("says the checks and the download wait for the person when they are switched off", () => {
+        const rows = detailRows(input({ autoUpdate: { check: false, download: false } }));
+        expect(rows).toContainEqual(["Update checks", "Only when asked"]);
+        expect(rows).toContainEqual(["Update download", "Only when asked"]);
     });
 });
 
