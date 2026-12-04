@@ -166,3 +166,35 @@ fn a_prefix_copy_never_overwrites_a_destination_that_has_any_of_the_files() {
     assert_eq!(fs.copy_prefixes_to_zone(SRC, DST, &[("output", 8), ("output.tsidx", 0)]).unwrap(), None);
     assert!(fs.line_state(DST, "output").unwrap().is_none(), "nothing was copied");
 }
+
+/// A copy reads a committed state, so a transcript the compact pass rewrote in place
+/// (`SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md` §4) copies as the new generation: never
+/// a mixture of the old prefix and the new end, and never the old generation's name.
+#[test]
+fn a_copy_after_an_in_place_rewrite_takes_the_new_generation() {
+    use super::swap::{InPlacePlan, SwapBase, SwapOutcome};
+    let fs = mem();
+    let old = b"a\nb\nfrag\nc\n".to_vec();
+    file(&fs, SRC, "output");
+    fs.append_lines(SRC, "output", &old).unwrap();
+    let base = SwapBase { gen: fs.line_state(SRC, "output").unwrap().unwrap().counted.unwrap().gen, size: 4 };
+    let plan = InPlacePlan {
+        base,
+        old_size: old.len() as i64,
+        kept_lines: 2,
+        old_lines: 4,
+        compacted: b"c\n",
+        tail: b"",
+        new_gen: "0123456789abcdef",
+        shorten: vec![],
+        drop: vec![],
+        rewrite: vec![],
+        records: vec![],
+    };
+    assert!(matches!(fs.compact_in_place(SRC, "output", &plan).unwrap(), SwapOutcome::Swapped { .. }));
+    assert_eq!(fs.copy_files_to_zone(SRC, DST, &["output"]).unwrap(), Some(6));
+    assert_eq!(all(&fs, DST, "output"), b"a\nb\nc\n");
+    let dst = fs.line_state(DST, "output").unwrap().unwrap().counted.expect("a copy is counted");
+    assert_ne!(dst.gen, "0123456789abcdef", "a copy is a new file, with its own generation");
+    assert_eq!(dst.lines, 3);
+}
