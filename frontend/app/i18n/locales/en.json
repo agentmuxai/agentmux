@@ -402,6 +402,7 @@
     "browser.profileCard.driverTook": "Driven by {{agent}} (took control)",
     "browser.profileCard.driverPaused": "{{agent}} is paused here",
     "browser.profileCard.autoApprove": "Auto-approve on, {{left}}",
+    "browser.profileCard.autoApproveOffSites": "Auto-approve paused: this page is off its sites",
     "browser.driven.log": "Log ({{n}})",
     "browser.driven.logTitle": "What {{agent}} did in this pane",
     "browser.driven.pause": "Pause",

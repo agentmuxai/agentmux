@@ -31,8 +31,8 @@ export interface ProfileCardInput {
     paused: boolean;
     /** The sites the driving agent is limited to. */
     allowedOrigins: string[];
-    /** Auto-approve while it lasts: whether it has no end, and the minutes left. */
-    autoApprove?: { always: boolean; minutesLeft: number };
+    /** Auto-approve while it lasts: whether it has no end, the minutes left, and whether the page is off its sites (so it holds nothing there). */
+    autoApprove?: { always: boolean; minutesLeft: number; offSites: boolean };
     /** An agent's id, as a person reads it. */
     agentName: (id: string) => string;
 }
@@ -87,7 +87,9 @@ export function profileCardInput(
         takenFrom: model.lastDriverAtom(),
         paused: model.pausedAtom(),
         allowedOrigins: model.allowedOriginsAtom(),
-        autoApprove: bypass ? { always: !!bypass.always, minutesLeft: model.bypassMinutesLeft() } : undefined,
+        autoApprove: bypass
+            ? { always: !!bypass.always, minutesLeft: model.bypassMinutesLeft(), offSites: model.bypassPaused() }
+            : undefined,
         agentName: agentDisplayName,
     };
 }
@@ -97,8 +99,13 @@ export function profileCardRows(i: ProfileCardInput): ProfileCardRows {
     const notes: string[] = [];
     // Auto-approve is the one thing that changes what an agent may do unasked, so it comes first.
     if (i.driver && i.autoApprove) {
+        // Off its sites the grant holds nothing: the agent's clicks ask again, as the strip says.
         notes.push(
-            tr("browser.profileCard.autoApprove", { left: leftLabel(i.autoApprove.always, i.autoApprove.minutesLeft) })
+            i.autoApprove.offSites
+                ? tr("browser.profileCard.autoApproveOffSites")
+                : tr("browser.profileCard.autoApprove", {
+                      left: leftLabel(i.autoApprove.always, i.autoApprove.minutesLeft),
+                  })
         );
     }
     if (i.driver && i.allowedOrigins.length > 0) {

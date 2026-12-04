@@ -95,15 +95,19 @@ describe("what the card says", () => {
         const driven = input({
             driver: "tess-2",
             allowedOrigins: ["https://a.com", "https://b.com"],
-            autoApprove: { always: false, minutesLeft: 12 },
+            autoApprove: { always: false, minutesLeft: 12, offSites: false },
         });
         expect(profileCardRows(driven).notes).toEqual(["Auto-approve on, 12 min left", "Limited to 2 sites"]);
         expect(profileCardRows({ ...driven, allowedOrigins: ["https://a.com"], autoApprove: undefined }).notes).toEqual(
             ["Limited to 1 site"]
         );
-        expect(profileCardRows({ ...driven, autoApprove: { always: true, minutesLeft: 1 } }).notes[0]).toBe(
-            "Auto-approve on, always, until you revoke it in Settings"
-        );
+        expect(
+            profileCardRows({ ...driven, autoApprove: { always: true, minutesLeft: 1, offSites: false } }).notes[0]
+        ).toBe("Auto-approve on, always, until you revoke it in Settings");
+        // Off the grant's sites it holds nothing, and the card does not say it is on.
+        expect(
+            profileCardRows({ ...driven, autoApprove: { always: false, minutesLeft: 12, offSites: true } }).notes[0]
+        ).toBe("Auto-approve paused: this page is off its sites");
         expect(profileCardRows({ ...driven, driver: undefined }).notes).toEqual([]);
         expect(profileCardRows(input()).notes).toEqual([]);
     });
@@ -122,6 +126,7 @@ function pane(meta: Record<string, unknown>, extra: Partial<Record<string, () =>
         allowedOriginsAtom: () => (meta["browser:allowed_origins"] as string[] | undefined) ?? [],
         bypassAtom: () => undefined,
         bypassMinutesLeft: () => 0,
+        bypassPaused: () => false,
         ...extra,
     } as unknown as BrowserViewModel;
 }
