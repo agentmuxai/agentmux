@@ -98,6 +98,9 @@ export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
         userName: data.userName ?? "",
         hostName: data.hostName ?? "",
         homeDir: data.homeDir ?? null,
+        // A srv from before the server kinds says neither: the page then knows nothing of what it offers (`server-caps.ts`).
+        serverKind: data.serverKind ?? "",
+        caps: data.caps ?? {},
     });
     return true;
 }
