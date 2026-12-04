@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decide, loadRules, summary } from "./release-retry.mjs";
+import { RERUN_CONCLUSIONS, decide, failureWindow, loadRules, summary } from "./release-retry.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const rules = loadRules();
@@ -38,6 +38,27 @@ describe("release retry rules", () => {
         for (const text of ["test result: FAILED. 11895 passed; 1 failed", "error[E0308]: mismatched types", "thread 'x' panicked at src/a.rs:1", "Error: Process completed with exit code 1.", "the release is published and cannot be changed"]) {
             expect(rules.some((r) => r.re.test(text))).toBe(false);
         }
+    });
+});
+
+describe("what part of a log counts", () => {
+    const filler = (n) => Array.from({ length: n }, (_, i) => `line ${i}`).join("\n");
+
+    it("ignores a message an earlier try printed and then got past, when the job failed for another reason", () => {
+        const log = [SAMPLES["spurious-network"], filler(500), "test result: FAILED. 1 failed", "##[error]Process completed with exit code 101."].join("\n");
+        expect(rules.some((r) => r.re.test(failureWindow(log)))).toBe(false);
+        expect(ask([{ name: "suite", log }]).action).toBe("leave");
+    });
+
+    it("sees the message when it is what ended the step", () => {
+        const log = [filler(500), SAMPLES["spurious-network"], "error: failed to download", "##[error]Process completed with exit code 101.", "post steps", filler(300)].join("\n");
+        expect(ask([{ name: "build", log }]).action).toBe("retry");
+    });
+
+    it("with no error annotation reads the last lines only", () => {
+        const log = [SAMPLES["runner-lost"], filler(300)].join("\n");
+        expect(rules.some((r) => r.re.test(failureWindow(log)))).toBe(false);
+        expect(rules.some((r) => r.re.test(failureWindow([filler(300), SAMPLES["runner-lost"]].join("\n"))))).toBe(true);
     });
 });
 
@@ -90,5 +111,13 @@ describe("release-retry.yml", () => {
         const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1]);
         expect(uses.length).toBeGreaterThan(0);
         for (const u of uses) expect(u).toMatch(/^actions\/[a-z-]+@[0-9a-f]{40}$/);
+    });
+});
+
+describe("which jobs are checked", () => {
+    it("every conclusion a re-run of the failed jobs would run again is checked against the rules, a timed-out or cancelled job too", () => {
+        expect([...RERUN_CONCLUSIONS].sort()).toEqual(["cancelled", "failure", "timed_out"]);
+        // a job like that has no matching failure here, so the run is left red rather than retried without looking at it
+        expect(ask([{ name: "build", log: SAMPLES["dmg-resource-busy"] }, { name: "macOS test", log: "Error: The operation was canceled." }]).action).toBe("leave");
     });
 });

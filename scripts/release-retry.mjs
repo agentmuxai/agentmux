@@ -8,7 +8,7 @@
 //   node scripts/release-retry.mjs [--repo agentmuxai/agentmux] [--hours 12] [--dry-run]
 //
 // It looks at the newest run of release.yml. It tries again only when that run is finished, failed, is its first attempt, is not
-// older than --hours, and EVERY failed job of it has a log that matches a rule: a run with one failure the list does not know is a
+// older than --hours, and EVERY job that a re-run would run again (failed, timed out, cancelled) has a failure that matches a rule: a run with one failure the list does not know is a
 // real failure, and re-running it would only hide that. The summary names jobs and rule ids, never log text. Exit 0 always.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,8 +17,26 @@ import { realGet } from "./release-channels.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TAIL_BYTES = 400_000;
+const WINDOW_LINES = 60;
+const NO_ERROR_LINES = 100;
+/** The conclusions a re-run of the failed jobs would run again: every one of them must be a known failure. */
+export const RERUN_CONCLUSIONS = ["failure", "timed_out", "cancelled"];
 
 export const loadRules = (file = join(HERE, "release-retry-rules.json")) => JSON.parse(readFileSync(file, "utf8")).rules.map((r) => ({ ...r, re: new RegExp(r.pattern, "i") }));
+
+/**
+ * The part of a job's log that says why it failed: the lines just before each `##[error]` annotation (the failing step's end),
+ * or the last lines when there is none. A message printed earlier by a try that then succeeded (cargo's "spurious network error"
+ * warning, a registry's slow answer) is not in it, so it cannot make a real failure look like an infrastructure one.
+ */
+export function failureWindow(log) {
+    const lines = log.split("\n");
+    const marks = lines.flatMap((l, i) => (l.includes("##[error]") ? [i] : []));
+    if (marks.length === 0) return lines.slice(-NO_ERROR_LINES).join("\n");
+    const keep = new Set();
+    for (const m of marks) for (let i = Math.max(0, m - WINDOW_LINES); i <= m; i++) keep.add(i);
+    return [...keep].sort((a, b) => a - b).map((i) => lines[i]).join("\n");
+}
 
 /** What to do with a finished run: `{ action: "retry" | "leave", reason, jobs: [{ name, rule }] }`. `failed` is [{ name, log }]. */
 export function decide({ run, failed, rules, now = Date.now(), hours = 12 }) {
@@ -26,7 +44,7 @@ export function decide({ run, failed, rules, now = Date.now(), hours = 12 }) {
     if (run.run_attempt !== 1) return { action: "leave", reason: "this is already a second attempt: one retry only", jobs: [] };
     if (now - Date.parse(run.created_at) > hours * 3600_000) return { action: "leave", reason: `the run is older than ${hours} hours`, jobs: [] };
     if (failed.length === 0) return { action: "leave", reason: "no failed job was found", jobs: [] };
-    const jobs = failed.map((j) => ({ name: j.name, rule: rules.find((r) => r.re.test(j.log))?.id ?? null }));
+    const jobs = failed.map((j) => ({ name: j.name, rule: rules.find((r) => r.re.test(failureWindow(j.log)))?.id ?? null }));
     const unknown = jobs.filter((j) => !j.rule);
     if (unknown.length) return { action: "leave", reason: `no rule matches the failure of: ${unknown.map((j) => j.name).join(", ")}`, jobs };
     return { action: "retry", reason: "every failed job matches a known infrastructure failure", jobs };
@@ -56,7 +74,7 @@ async function main(argv) {
     const run = runs[0];
     const { jobs } = await json(get, `${api}/actions/runs/${run.id}/jobs?per_page=100`);
     const failed = [];
-    for (const j of jobs.filter((x) => x.conclusion === "failure")) {
+    for (const j of jobs.filter((x) => RERUN_CONCLUSIONS.includes(x.conclusion))) {
         const res = await get(`${api}/actions/jobs/${j.id}/logs`);
         const bytes = res.status === 200 ? res.bytes.slice(-TAIL_BYTES) : new Uint8Array();
         failed.push({ name: j.name, log: Buffer.from(bytes).toString("utf8") });
