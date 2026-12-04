@@ -13,6 +13,16 @@ use crate::settings::{check_port, SecretStore, Settings};
 
 #[derive(Args, Debug, Clone, Default)]
 pub struct SetupArgs {
+    /// Only look: say what this computer has for the first run and what each goal still needs, ask nothing and change
+    /// nothing. Exit 0 when every step is done, 1 when one is left.
+    #[arg(long, conflicts_with_all = ["yes", "service", "no_service", "lan", "no_lan", "no_start", "no_open"])]
+    pub check: bool,
+    /// With --check: print the steps as JSON.
+    #[arg(long, requires = "check")]
+    pub json: bool,
+    /// With --check: what you want to do first (`agent`, `container`); the agent goal when none is named.
+    #[arg(long, value_enum, requires = "check")]
+    pub goal: Vec<super::first_run::Goal>,
     /// Take the current choice, or the default, for every question without a flag.
     #[arg(long)]
     pub yes: bool,
