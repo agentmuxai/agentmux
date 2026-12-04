@@ -1,3 +1,4 @@
+# owner: platform (AgentY's seat)
 name: Headless srv image
 
 # Builds docker/Dockerfile.srv and smoke-tests the container

@@ -1,3 +1,4 @@
+# owner: platform (AgentY's seat)
 # Docs stale-sweep — SPEC_DOCS_LIFECYCLE_HARDENING_2026_08_03.md Phase 5, item 2.
 #
 # Weekly: run scripts/docs-stale-sweep.mjs (docs that claim to be current,

@@ -8,6 +8,7 @@
  * order they were there.
  */
 
+import { feedSize } from "@/app/agent-model/live-feed";
 import { registerPaneStats, searchState } from "@/app/diag/pane-stats";
 import { historyRestoring } from "@/app/store/agent-document-store";
 import { snapshot as layoutSnapshot } from "@/app/store/agent-pane-layout-store";
@@ -78,6 +79,7 @@ export function usePaneInput(p: { found: PaneFoundation; model: AgentViewModel; 
         registerPaneStats(model.blockId, () => ({
             rows: paneModel.document().length,
             search: searchState(search.visible(), search.text()),
+            bytes: feedSize(paneModel.document()).bytes,
         }))
     );
 

@@ -1,3 +1,4 @@
+# owner: product (AgentX's seat)
 name: Typing stress (nightly, Windows)
 
 # Runs the typing stress scenario (scripts/perf/typing-backlog-lab.mjs's default run: ten streaming agent panes, a hundred keys

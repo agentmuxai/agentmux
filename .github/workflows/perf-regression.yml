@@ -1,3 +1,4 @@
+# owner: product (AgentX's seat)
 name: Performance check (nightly, Windows)
 
 # Compares the latest nightly Windows portable (B) with the previous nightly build (A) on the memory lab

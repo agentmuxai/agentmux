@@ -147,7 +147,7 @@ const NotificationItem = ({
                     </Show>
                     <ToastMessage notification={notification} />
                     <Show when={isBubble && notification.countdown}>
-                        <ToastCountdownLine countdown={hold.countdown} ms={notification.countdown} />
+                        <ToastCountdownLine countdown={hold.countdown} />
                     </Show>
                     <Show when={actions && actions.length > 0}>
                         <div class="notification-actions">

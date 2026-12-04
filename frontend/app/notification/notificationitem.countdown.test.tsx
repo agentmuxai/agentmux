@@ -2,7 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// A toast with a countdown closes itself after TOAST_COUNTDOWN_MS and says when: the seconds left and a shrinking bar.
+// A toast with a countdown closes itself after TOAST_COUNTDOWN_MS and says when: the seconds left.
 // It holds while the pointer or focus is on it and starts again from the top when both leave; Esc and the X close it at
 // once, and its buttons work until it closes.
 
@@ -46,8 +46,7 @@ function mount(n: NotificationType = toast(), isBubble = true) {
     ));
     const root = view.container.querySelector(".notification-bubble, .notification") as HTMLElement;
     const text = () => view.container.querySelector(".toast-countdown-text")?.textContent ?? null;
-    const bar = () => view.container.querySelector(".toast-countdown-bar");
-    return { view, root, onRemove, onActionClick, text, bar };
+    return { view, root, onRemove, onActionClick, text };
 }
 
 let fake: FakeAnimate;
@@ -68,15 +67,14 @@ describe("a toast's countdown", () => {
         expect(TOAST_COUNTDOWN_MS).toBe(10_000);
     });
 
-    it("shows the seconds left and a bar, and closes itself at ten seconds", () => {
+    it("shows the seconds left and no bar, and closes itself at ten seconds", () => {
         const m = mount();
-        expect(m.text()).toBe("Closing in 10 s.");
-        expect(m.bar()).not.toBeNull();
-        expect((m.bar() as HTMLElement).style.animationDuration).toBe("10s");
+        expect(m.text()).toBe("Toast closes in 10s");
+        expect(m.view.container.querySelector(".toast-countdown-bar")).toBeNull();
         vi.advanceTimersByTime(3000);
-        expect(m.text()).toBe("Closing in 7 s.");
+        expect(m.text()).toBe("Toast closes in 7s");
         vi.advanceTimersByTime(6000);
-        expect(m.text()).toBe("Closing in 1 s.");
+        expect(m.text()).toBe("Toast closes in 1s");
         expect(m.onRemove).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1000);
         expect(m.onRemove).toHaveBeenCalledTimes(1);
@@ -91,11 +89,9 @@ describe("a toast's countdown", () => {
         fireEvent.mouseEnter(m.root);
         vi.advanceTimersByTime(60_000);
         expect(m.onRemove).not.toHaveBeenCalled();
-        expect(m.text()).toBe("Closing in 6 s.");
-        expect(m.bar()?.classList.contains("toast-countdown-bar--held")).toBe(true);
+        expect(m.text()).toBe("Toast closes in 6s");
         fireEvent.mouseLeave(m.root);
-        expect(m.text()).toBe("Closing in 10 s.");
-        expect(m.bar()?.classList.contains("toast-countdown-bar--held")).toBe(false);
+        expect(m.text()).toBe("Toast closes in 10s");
         vi.advanceTimersByTime(9000);
         expect(m.onRemove).not.toHaveBeenCalled();
         vi.advanceTimersByTime(1000);
@@ -122,13 +118,12 @@ describe("a toast's countdown", () => {
         expect(m.onRemove).not.toHaveBeenCalled();
     });
 
-    it("with reduced motion draws no bar and still counts the seconds", () => {
+    it("with reduced motion counts the seconds the same", () => {
         reduce.categories.add("status");
         const m = mount();
-        expect(m.bar()).toBeNull();
-        expect(m.text()).toBe("Closing in 10 s.");
+        expect(m.text()).toBe("Toast closes in 10s");
         vi.advanceTimersByTime(4000);
-        expect(m.text()).toBe("Closing in 6 s.");
+        expect(m.text()).toBe("Toast closes in 6s");
         vi.advanceTimersByTime(6000);
         expect(m.onRemove).toHaveBeenCalledTimes(1);
     });
