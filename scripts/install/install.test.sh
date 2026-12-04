@@ -400,6 +400,9 @@ else
     mkdir -p "$W/hm"
     [ "$(path_files_for macos "" "$W/hm")" = "$W/hm/.zprofile $W/hm/.zshrc " ] && pass "macOS with no \$SHELL set: zsh's files" || fail "macOS with no \$SHELL set: zsh's files ($(path_files_for macos "" "$W/hm"))"
     [ "$(path_files_for macos /bin/bash "$W/hm")" = "$W/hm/.bash_profile " ] && pass "bash on macOS: ~/.bash_profile, never ~/.profile" || fail "bash on macOS: ~/.bash_profile, never ~/.profile"
+    mkdir -p "$W/hp" "$W/hl" && : > "$W/hp/.profile" && : > "$W/hl/.bash_login"
+    [ "$(path_files_for macos /bin/bash "$W/hp")" = "$W/hp/.profile " ] && pass "bash on macOS with only ~/.profile: that file, so a new ~/.bash_profile does not shadow it" || fail "bash on macOS with only ~/.profile ($(path_files_for macos /bin/bash "$W/hp"))"
+    [ "$(path_files_for linux /bin/bash "$W/hl")" = "$W/hl/.bash_login " ] && pass "bash with only ~/.bash_login: that file" || fail "bash with only ~/.bash_login ($(path_files_for linux /bin/bash "$W/hl"))"
     [ "$(path_files_for linux "" "$W/hm")" = "$W/hm/.profile " ] && pass "Linux with no \$SHELL set: ~/.profile" || fail "Linux with no \$SHELL set: ~/.profile"
 
     # With the app's real key the test signature must not verify.

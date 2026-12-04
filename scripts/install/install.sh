@@ -394,9 +394,17 @@ path_files() {
         zsh) printf '%s
 ' "$HOME/.zprofile" "$HOME/.zshrc" ;; # a login shell, and the interactive one a terminal tab or an editor opens
         bash)
-            # macOS's Terminal opens login shells, which read ~/.bash_profile and never ~/.profile when that exists.
-            if [ "$OS" = macos ] || [ -f "$HOME/.bash_profile" ]; then printf '%s
-' "$HOME/.bash_profile"; else printf '%s
+            # A bash login shell reads the first of these that exists; a new file ahead of an existing one would stop that one
+            # from loading, so the first that exists is the one used. With none, macOS's Terminal (login shells) gets ~/.bash_profile.
+            if [ -f "$HOME/.bash_profile" ]; then printf '%s
+' "$HOME/.bash_profile"
+            elif [ -f "$HOME/.bash_login" ]; then printf '%s
+' "$HOME/.bash_login"
+            elif [ -f "$HOME/.profile" ]; then printf '%s
+' "$HOME/.profile"
+            elif [ "$OS" = macos ]; then printf '%s
+' "$HOME/.bash_profile"
+            else printf '%s
 ' "$HOME/.profile"; fi
             if [ -f "$HOME/.bashrc" ]; then printf '%s
 ' "$HOME/.bashrc"; fi
