@@ -146,6 +146,11 @@ export const afterControlPaint = queue.afterPaintOrNow;
 /** Runs `fn` so that the `afterControlPaint` calls it makes are held until after the paint. `fn` must not await. */
 export const deferToAfterPaint = queue.deferring;
 
+/** Resolves once the next frame is drawn (or after the fallback when none comes). A close's own exit starts before it. */
+export function controlFramePainted(): Promise<void> {
+    return new Promise((resolve) => realPaint(resolve));
+}
+
 /** Resolves after a paint and after every step asked for before this call. A close's srv call waits on it. */
 export const controlPaintPassed = queue.paintPassed;
 

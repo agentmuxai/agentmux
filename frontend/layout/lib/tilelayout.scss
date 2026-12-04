@@ -338,6 +338,11 @@
             visibility: visible;
         }
 
+        // A pane whose close is under way fades (inline opacity, TileLayout.core.tsx `leaves`): nothing in it takes a pointer.
+        &.tile-leaving {
+            pointer-events: none;
+        }
+
         &.tile-minimized.tile-resize-skip .block-content {
             content-visibility: hidden;
         }
