@@ -3,10 +3,7 @@ order (2026-11-05), which replaced "warning first". The logo is 120 px, so the w
 fold. See docs/specs/SPEC_EARLY_ALPHA_WARNING_2026_06_05.md. -->
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./assets/icon/agentmux-dark.svg">
-    <img src="./assets/icon/agentmux-light.svg" alt="AgentMux" width="120">
-  </picture>
+  <img src="./assets/icon/agentmux-tile.svg" alt="AgentMux" width="120">
 </p>
 
 > ## Alpha

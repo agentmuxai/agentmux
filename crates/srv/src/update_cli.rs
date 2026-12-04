@@ -19,7 +19,7 @@ use crate::open_cli::Terminal;
 use crate::server::local_session_update::UpdateAnswer;
 
 /// How long the question waits for an answer.
-const ASK_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const ASK_LIMIT: Duration = Duration::from_secs(120);
 /// How long an upgrade is followed: agents' turns, the restart, the new version's first start and a rollback if it comes to that.
 pub(crate) const FOLLOW_LIMIT: Duration = Duration::from_secs(30 * 60);
 /// The polls, at the start of a follow, that may find no download yet: it is recorded a moment after the server accepts.
@@ -62,7 +62,7 @@ pub(crate) trait Pace {
 }
 
 /// What the plan alone says: the line to print and the exit code, when the upgrade cannot or need not go on.
-fn settled_by_plan(plan: &UpdatePlan) -> Option<(i32, String)> {
+pub(crate) fn settled_by_plan(plan: &UpdatePlan) -> Option<(i32, String)> {
     match plan.state.as_str() {
         "up-to-date" => Some((0, format!("AgentMux Headless {} is up to date.", plan.current))),
         "local-build" => Some((1, "This is a development build, which runs from source and does not upgrade itself.".to_string())),
@@ -276,7 +276,7 @@ fn waiting_line(n: u32) -> String {
 }
 
 /// The install, as the plan states it.
-fn install_line(plan: &UpdatePlan) -> String {
+pub(crate) fn install_line(plan: &UpdatePlan) -> String {
     let mut install = format!("  Install: {}", plan.install);
     if let Some(folder) = &plan.folder {
         install.push_str(&format!(" in {folder}"));
