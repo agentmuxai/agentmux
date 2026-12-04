@@ -52,8 +52,12 @@ export const PROBE = `(() => {
     const events = [];
     const longTasks = [];
     const frames = [];
-    const heightOf = () => { const el = document.querySelector(sel); return el ? el.getBoundingClientRect().height : null; };
-    const before = heightOf();
+    // The probe adds no work of its own to the click it measures: the pane is found once, nothing is read from the page
+    // before the press, and a size change is seen by a ResizeObserver (its callback runs after layout, so its read is
+    // free). A first run read the pane's rectangle in every frame, which forced a layout each time and made up most of the
+    // long tasks it reported.
+    const paneEl = document.querySelector(sel);
+    const before = paneEl ? paneEl.getBoundingClientRect().height : null;
     const obs = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) {
         if (e.entryType === "event") events.push({ name: e.name, start: e.startTime, procStart: e.processingStart, procEnd: e.processingEnd, dur: e.duration });
@@ -67,7 +71,8 @@ export const PROBE = `(() => {
     // dimmed, is not this click's animation (a first run read those and called the animation "started" before the click).
     let ghostsAtDown = 0;
     let opacityAtDown = 1;
-    const tileOf = () => { const el = document.querySelector(sel); return el ? el.closest(".tile-node") || el : null; };
+    const tileEl = paneEl ? paneEl.closest(".tile-node") || paneEl : null;
+    const tileOf = () => (paneEl && paneEl.isConnected ? tileEl : null);
     const onDown = (e) => {
       if (downAt !== null) return;
       downAt = e.timeStamp;
@@ -77,6 +82,10 @@ export const PROBE = `(() => {
     };
     window.addEventListener("pointerdown", onDown, true);
     let changedAt = null;
+    const ro = paneEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => {
+      if (downAt !== null && changedAt === null && before !== null && Math.abs(paneEl.getBoundingClientRect().height - before) > 40) changedAt = performance.now();
+    }) : null;
+    if (ro && paneEl) ro.observe(paneEl);
     // The first frame in which the pane is visibly leaving: its own fade has begun (computed opacity below what it was
     // at the press), or a new frame ghost is up, or it is gone. For a close this is where the animation starts;
     // changedAt is the layout's.
@@ -90,18 +99,18 @@ export const PROBE = `(() => {
     const tick = (t) => {
       if (!live) return;
       frames.push(t);
+      if (downAt === null) { requestAnimationFrame(tick); return; }
       // The time the page really looks: t is the frame start, which a long click handler leaves in the past, so a
       // frame that runs after an 80 ms handler would be dated before the handler began (a first run read an animation
       // "starting" ahead of its own click that way).
       const now = performance.now();
-      const h = heightOf();
-      if (changedAt === null && downAt !== null && (h === null || (before !== null && Math.abs(h - before) > 40))) changedAt = now;
-      if (animAt === null && downAt !== null && animStarted()) animAt = now;
+      if (changedAt === null && paneEl && !paneEl.isConnected) changedAt = now; // gone from the page
+      if (animAt === null && animStarted()) animAt = now;
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-    lab.stop = () => { live = false; obs.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
-    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: heightOf() }; };
+    lab.stop = () => { live = false; obs.disconnect(); if (ro) ro.disconnect(); window.removeEventListener("pointerdown", onDown, true); };
+    lab.read = () => { lab.stop(); return { events, longTasks, frames, downAt, changedAt, animAt, before, after: paneEl && paneEl.isConnected ? paneEl.getBoundingClientRect().height : null }; };
     return before !== null;
   };
   return true;
