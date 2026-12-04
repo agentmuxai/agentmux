@@ -25,6 +25,7 @@ import {
     parseIdentity,
 } from "@/app/util/browser-identity";
 import type { BrowserViewModel } from "./browser-model";
+import { ProfileHoverCard, profileCardInput } from "./browser-profile-card";
 import { followBrowserProfiles, loadBrowserProfiles, profileById, profileInitial, userProfiles } from "./browser-profiles";
 import { profileMarkColor } from "./browser-tab-badge";
 import { NewProfileModal } from "./new-profile-modal";
@@ -89,6 +90,13 @@ const badgeIcon = (name: string, color: string) => (
     </span>
 );
 
+/** What a tab's identity is called: Personal, Incognito, or the profile's name. */
+function profileNameOf(id: ReturnType<typeof parseIdentity>, profile: { name: string } | undefined): string {
+    if (id.kind === "incognito") return "Incognito";
+    if (id.kind === "profile") return profile?.name ?? "A deleted profile";
+    return "Personal";
+}
+
 // Follows the live profile list: an agent's own profile is made when it first opens a browser, after this
 // button is drawn, and the button must show it at once, not after the menu's first open reloads the list.
 export function BrowserProfileButton(props: {
@@ -104,13 +112,10 @@ export function BrowserProfileButton(props: {
         const id = identity();
         return id.kind === "profile" ? profileById(id.id) : undefined;
     };
-    const name = () => {
-        const id = identity();
-        if (id.kind === "incognito") return "Incognito";
-        if (id.kind === "profile") return profile()?.name ?? "A deleted profile";
-        return "Personal";
-    };
+    const name = () => profileNameOf(identity(), profile());
     const tabUrl = () => newTabUrl(model.urlAtom(), props.home());
+    const [menuOpen, setMenuOpen] = createSignal(false);
+    const card = () => profileCardInput(model, identity(), profile());
     // The New profile dialog locks this pane only (scope="pane"), not the window.
     const [creating, setCreating] = createSignal(false);
 
@@ -161,27 +166,30 @@ export function BrowserProfileButton(props: {
 
     return (
         <>
-            <MenuTrigger
-                items={items()}
-                placement="bottom-start"
-                containWithin={props.containWithin}
-                alignToAnchorSide
-                onOpenChange={(open) => {
-                    // Another window may have added or renamed one.
-                    if (open) void loadBrowserProfiles();
-                }}
-            >
-                <IconButton
-                    class={clsx("browser-nav-btn browser-profile-btn", {
-                        "browser-profile-btn-incognito": identity().kind === "incognito",
-                    })}
-                    style={profile() ? { color: profileMarkColor(profile()!.color) } : undefined}
-                    icon={identity().kind === "incognito" ? INCOGNITO_ICON : "circle-user"}
-                    label={`Profile: browsing as ${name()}`}
-                    // The menu opens on click; a tooltip over it would only get in the way.
-                    tooltip={false}
-                />
-            </MenuTrigger>
+            <ProfileHoverCard input={card} menuOpen={menuOpen}>
+                <MenuTrigger
+                    items={items()}
+                    placement="bottom-start"
+                    containWithin={props.containWithin}
+                    alignToAnchorSide
+                    onOpenChange={(open) => {
+                        setMenuOpen(open);
+                        // Another window may have added or renamed one.
+                        if (open) void loadBrowserProfiles();
+                    }}
+                >
+                    <IconButton
+                        class={clsx("browser-nav-btn browser-profile-btn", {
+                            "browser-profile-btn-incognito": identity().kind === "incognito",
+                        })}
+                        style={profile() ? { color: profileMarkColor(profile()!.color) } : undefined}
+                        icon={identity().kind === "incognito" ? INCOGNITO_ICON : "circle-user"}
+                        label={`Profile: browsing as ${name()}`}
+                        // The hover card (browser-profile-card.tsx) is its tooltip, and opens at once.
+                        tooltip={false}
+                    />
+                </MenuTrigger>
+            </ProfileHoverCard>
             <Show when={creating()}>
                 <NewProfileModal
                     close={() => setCreating(false)}
