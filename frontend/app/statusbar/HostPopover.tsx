@@ -8,11 +8,8 @@ import {
     lanFirewallAtom,
     lanInstancesAtom,
     lanDiscoveryErrorAtom,
-    setLanDiscoveryErrorAtom,
     settingsAtom,
 } from "@/store/global";
-import { RpcApi } from "@/app/store/rpc-api";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { resolveLanIndicator } from "./lan-indicator";
 import { AnchoredPopover } from "@/app/element/anchored-popover";
@@ -21,7 +18,8 @@ import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/m
 import { PairDevicePanel } from "./PairDevicePanel";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
-import { createHostPanel, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
+import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
+import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 
 /** Whether the host's reported name is srv's machine (names compare case-insensitively). */
 export function sameMachine(hostName: string | undefined, srvHostName: string | undefined): boolean {
@@ -56,20 +54,30 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
             <Show when={props.hostInfo()}>
                 <HostFacts p={props} />
                 <ProcessRows p={props} t={t} />
-                <LanRows p={props} />
+            </Show>
 
-                {/* Pairing a device with this computer's viewer: a QR with a
-                    one-time code and the certificate's fingerprint, never the
-                    instance key (agentmux-mobile's
-                    SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). It
-                    replaces the old `agentmux://connect` QR, which carried the
-                    instance's full auth key. */}
+            {/* The network block does not wait for the host's own facts: on the Headless page in a browser they
+                never come, and the LAN switch is the one thing that page needs here. */}
+            <div class="status-bar-popover-divider" />
+            <ThisComputerRows p={props} />
+            <LanRows p={props} />
+
+            {/* Pairing a device with this computer's viewer: a QR with a
+                one-time code and the certificate's fingerprint, never the
+                instance key (agentmux-mobile's
+                SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2). It
+                replaces the old `agentmux://connect` QR, which carried the
+                instance's full auth key. */}
+            <Show when={props.hostInfo()}>
                 <PairDevicePanel lanDiscoveryEnabled={props.lanDiscoveryEnabled} />
+            </Show>
 
-                <MuxBusCloud p={props} t={t} />
+            <PublishPresenceRow p={props} />
+            <MuxBusCloud p={props} t={t} />
+            <NetworkSettingsLink p={props} />
 
+            <Show when={props.hostInfo()}>
                 <div class="status-bar-popover-divider" />
-
                 <PortRows p={props} />
             </Show>
         </AnchoredPopover>
@@ -125,22 +133,8 @@ const HostPopover = (): JSX.Element => {
             firewall: lanFirewallAtom()?.status,
         });
 
-    // Toggle the network:lan_discovery setting. The backend's setconfig handler
-    // calls LanDiscoveryController.apply, which starts/stops the mDNS daemon
-    // live — no restart. On Windows, the first enable triggers the firewall
-    // prompt; if the user clicks Block, a "laninstances:error" event flows back
-    // and surfaces in the panel.
-    // Spec: docs/specs/lan-discovery-toggle.md
-    const handleLanToggle = async (enabled: boolean) => {
-        // Optimistic clear of any prior error; backend will resend if it still
-        // can't start the daemon.
-        setLanDiscoveryErrorAtom(null);
-        try {
-            await RpcApi.SetConfigCommand(TabRpcClient, { "network:lan_discovery": enabled } as any);
-        } catch (e) {
-            setLanDiscoveryErrorAtom(`Failed to update setting: ${e}`);
-        }
-    };
+    // `cloud:publishpresence` (default on): whether this computer's presence reaches the person's other devices.
+    const publishPresence = () => settingsAtom()?.["cloud:publishpresence"] !== false;
 
     const handleClick = async () => {
         if (popoverOpen()) {
@@ -211,7 +205,9 @@ const HostPopover = (): JSX.Element => {
                     lanDiscoveryError={lanDiscoveryError}
                     lanDiscoverability={lanDiscoverabilityAtom}
                     lanFirewall={lanFirewallAtom}
-                    onLanToggle={(enabled) => void handleLanToggle(enabled)}
+                    onLanToggle={(enabled) => void setNetworkSetting("network:lan_discovery", enabled)}
+                    publishPresence={publishPresence}
+                    onPublishToggle={(enabled) => void setNetworkSetting("cloud:publishpresence", enabled)}
                     muxbus={muxbus}
                     showMuxbusCloud={showMuxbusCloud}
                 />

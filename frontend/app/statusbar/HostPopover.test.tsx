@@ -38,6 +38,8 @@ vi.mock("@/store/global", () => ({
     viewerPairedAtom: () => null,
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+const openSettingsAt = vi.hoisted(() => vi.fn(async (_section: string) => {}));
+vi.mock("@/app/view/settings/open-settings", () => ({ openSettingsAt }));
 const devMode = vi.hoisted(() => ({ on: true }));
 vi.mock("@/app/store/dev-mode", () => ({ devModeOn: () => devMode.on }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -473,5 +475,68 @@ describe("sameMachine", () => {
         expect(sameMachine("box", "other")).toBe(false);
         expect(sameMachine("", "")).toBe(false);
         expect(sameMachine(undefined, "box")).toBe(false);
+    });
+});
+
+describe("HostPopoverPanel — the network block without the host's facts (the Headless page in a browser)", () => {
+    afterEach(() => {
+        cleanup();
+        openSettingsAt.mockClear();
+    });
+
+    it("still offers the LAN switch, the publish switch and the settings link when no host facts came", () => {
+        renderPanel(muxbus, { hostInfo: () => null });
+        expect(screen.getByRole("switch", { name: "LAN discovery" })).toBeInTheDocument();
+        expect(screen.getByTestId("network-settings-link")).toBeInTheDocument();
+        expect(screen.getByTestId("lan-this-computer")).toHaveTextContent("narko");
+        // The host's own facts stay out: they would describe another machine.
+        expect(screen.queryByText("PID")).toBeNull();
+        expect(screen.queryByText("IPC")).toBeNull();
+    });
+
+    it("the LAN switch turns discovery on from a page with no host facts", () => {
+        const onLanToggle = vi.fn();
+        renderPanel(muxbus, { hostInfo: () => null, onLanToggle });
+        fireEvent.click(screen.getByRole("switch", { name: "LAN discovery" }));
+        expect(onLanToggle).toHaveBeenCalledWith(true);
+    });
+
+    it("says what this computer is on the LAN as and whether it is listening", () => {
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => false });
+        expect(screen.getByTestId("lan-state")).toHaveTextContent("Off: other computers can't find this one");
+        cleanup();
+        renderPanel(muxbus, { lanDiscoveryEnabled: () => true });
+        expect(screen.getByTestId("lan-state")).toHaveTextContent("On and listening; no other computer found yet");
+        cleanup();
+        renderPanel(muxbus, {
+            lanDiscoveryEnabled: () => true,
+            lanDiscoverability: () => ({ state: "undiscoverable", missing: [], rebuilds: 0 }),
+        });
+        expect(screen.getByTestId("lan-state")).toHaveTextContent("other computers can't see this one");
+            });
+
+    it("the publish switch follows the setting (on unless it is false) and changes it", () => {
+        const onPublishToggle = vi.fn();
+        renderPanel(muxbus, { publishPresence: () => true, onPublishToggle });
+        const sw = screen.getByRole("switch", { name: "Publish to my devices" });
+        expect(sw).toHaveAttribute("aria-checked", "true");
+        fireEvent.click(sw);
+        expect(onPublishToggle).toHaveBeenCalledWith(false);
+        cleanup();
+        renderPanel(muxbus, { publishPresence: () => false, onPublishToggle });
+        expect(screen.getByRole("switch", { name: "Publish to my devices" })).toHaveAttribute("aria-checked", "false");
+    });
+
+    it("has no publish switch when the panel is given no handler for it", () => {
+        renderPanel(muxbus);
+        expect(screen.queryByRole("switch", { name: "Publish to my devices" })).toBeNull();
+    });
+
+    it("the link closes the panel and opens the Devices settings", () => {
+        const onClose = vi.fn();
+        renderPanel(muxbus, { onClose });
+        fireEvent.click(screen.getByTestId("network-settings-link"));
+        expect(onClose).toHaveBeenCalled();
+        expect(openSettingsAt).toHaveBeenCalledWith("devices");
     });
 });

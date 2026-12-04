@@ -1,0 +1,103 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * The network block of the host popover (HostPopover.tsx) that needs nothing from the host's own facts, so it shows on
+ * every page, the Headless one in a browser included: what this computer is on the LAN as and whether it is
+ * listening, the switch that sends its presence to the person's other devices, and the link to the full settings.
+ * The LAN switch itself is `LanRows` (host-popover-parts.tsx).
+ */
+
+import { Show, type JSX } from "solid-js";
+import { Button, Switch } from "@/app/element/ui";
+import { openSettingsAt } from "@/app/view/settings/open-settings";
+import { resolveLanIndicator, type LanIndicatorState } from "./lan-indicator";
+import type { HostPopoverPanelProps } from "./host-popover-state";
+
+type Props = { p: HostPopoverPanelProps };
+
+/** What each LAN state means for this computer, in a few words (the rows under the switch say what to do about it). */
+const STATE_WORDS: Record<LanIndicatorState, string> = {
+    off: "Off: other computers can't find this one",
+    idle: "On and listening; no other computer found yet",
+    peers: "On and listening",
+    error: "On, but it could not start",
+    undiscoverable: "On, but other computers can't see this one",
+    blocked: "On, but the firewall stops other computers reaching this one",
+    "needs-setup": "On, but the firewall stops other computers reaching this one",
+    "public-network": "On, but the firewall stops other computers reaching this one",
+    managed: "On, but your administrator's firewall may stop other computers reaching this one",
+};
+
+/** The one line that says what this computer is on the LAN as and whether it is listening. */
+export function lanStateLine(p: HostPopoverPanelProps): string {
+    const { state } = resolveLanIndicator({
+        enabled: p.lanDiscoveryEnabled(),
+        peerCount: p.lanCount(),
+        error: p.lanDiscoveryError(),
+        discoverability: p.lanDiscoverability()?.state,
+        firewall: p.lanFirewall()?.status,
+    });
+    return STATE_WORDS[state];
+}
+
+/** This computer's name on the LAN (its address is the host facts' IP row), and whether it is listening. */
+export function ThisComputerRows(props: Props): JSX.Element {
+    const p = props.p;
+    return (
+        <>
+            <div class="status-bar-popover-row" data-testid="lan-this-computer">
+                <span class="status-bar-popover-label">This computer</span>
+                <span class="status-bar-popover-mono">{p.hostInfo()?.hostname ?? p.hostname}</span>
+            </div>
+            <div class="status-bar-popover-row" data-testid="lan-state">
+                <span class="status-bar-popover-label">LAN</span>
+                <span style={{ "text-align": "right" }}>{lanStateLine(p)}</span>
+            </div>
+        </>
+    );
+}
+
+/** The switch for sending this computer's presence to the person's other devices through the cloud relay. */
+export function PublishPresenceRow(props: Props): JSX.Element {
+    const p = props.p;
+    return (
+        <Show when={p.onPublishToggle}>
+        {(toggle) => (
+        <div class="status-bar-popover-row" data-testid="publish-presence">
+            <span class="status-bar-popover-label">Publish to my devices</span>
+            <span
+                class="status-bar-toggle"
+                data-tip="Lets your signed-in devices list this computer when they are not on this network"
+                style={{ "margin-left": "auto" }}
+            >
+                <Switch
+                    density="compact"
+                    ariaLabel="Publish to my devices"
+                    checked={p.publishPresence?.() ?? true}
+                    onChange={(on) => toggle()(on)}
+                />
+            </span>
+        </div>
+        )}
+        </Show>
+    );
+}
+
+/** The link to the rest of the network settings. */
+export function NetworkSettingsLink(props: Props): JSX.Element {
+    return (
+        <div class="status-bar-popover-row" style={{ "justify-content": "flex-end" }}>
+            <Button
+                variant="link"
+                data-testid="network-settings-link"
+                onClick={() => {
+                    props.p.onClose();
+                    void openSettingsAt("devices");
+                }}
+            >
+                All network settings
+            </Button>
+        </div>
+    );
+}

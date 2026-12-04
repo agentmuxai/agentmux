@@ -6,7 +6,9 @@
  * file manager's name on this platform, and how the MuxBus Cloud session reads.
  */
 
-import { getApi, type LanDiscoverability, type LanFirewall } from "@/store/global";
+import { getApi, setLanDiscoveryErrorAtom, type LanDiscoverability, type LanFirewall } from "@/store/global";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { createSignal, type Accessor } from "solid-js";
 import { revealInFileManagerLabel } from "@/app/util/file-manager-label";
 import { type PopoverAnchor } from "@/app/element/anchored-popover";
@@ -42,6 +44,10 @@ export interface HostPopoverPanelProps {
     lanDiscoverability: Accessor<LanDiscoverability | null>;
     lanFirewall: Accessor<LanFirewall | null>;
     onLanToggle: (enabled: boolean) => void;
+    /** `cloud:publishpresence`: whether this computer's presence goes to the person's other devices. Absent means on. */
+    publishPresence?: Accessor<boolean>;
+    /** The switch's change. Absent: the panel shows no such switch. */
+    onPublishToggle?: (enabled: boolean) => void;
     muxbus: MuxBusController;
     /** `statusbar:showmuxbuscloud`: false hides the MuxBus Cloud block. Absent means shown. */
     showMuxbusCloud?: Accessor<boolean>;
@@ -71,3 +77,19 @@ export function createHostPanel(props: HostPopoverPanelProps) {
 
 /** What the host popover panel's markup reads beyond its props. */
 export type HostPanelState = ReturnType<typeof createHostPanel>;
+
+/**
+ * Sets one of the panel's two network switches. The backend's setconfig handler applies `network:lan_discovery` live
+ * (it starts or stops the mDNS daemon, no restart; on Windows the first enable can raise the firewall prompt, and a
+ * Block comes back as a `laninstances:error` event the panel shows). A failure shows in the same place as that error.
+ * Spec: docs/specs/lan-discovery-toggle.md
+ */
+export async function setNetworkSetting(key: "network:lan_discovery" | "cloud:publishpresence", enabled: boolean): Promise<void> {
+    // Optimistic clear of any prior error; the backend resends it if it still can't start.
+    setLanDiscoveryErrorAtom(null);
+    try {
+        await RpcApi.SetConfigCommand(TabRpcClient, { [key]: enabled } as any);
+    } catch (e) {
+        setLanDiscoveryErrorAtom(`Failed to update setting: ${e}`);
+    }
+}
