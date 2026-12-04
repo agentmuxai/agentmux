@@ -76,12 +76,6 @@ pub fn data_dir() -> Option<&'static Path> {
     DATA_DIR.get().map(PathBuf::as_path)
 }
 
-/// Is this process a server started without a launcher or window host (Headless or Web)? The kind `main` set from the command line
-/// (`agentmux_common::server_kind`); a feature that needs more asks the capability table, not this.
-pub fn active() -> bool {
-    agentmux_common::server_kind::server_kind().is_hostless()
-}
-
 /// File name of the generated auth key, beside the databases.
 pub const AUTH_KEY_FILE_NAME: &str = "srv-auth-key";
 
@@ -290,7 +284,7 @@ pub(crate) fn normalize_public_origin(origin: &str) -> Result<String, String> {
 
 /// Does this headless srv serve its own UI, so a browser signs in to it? (`--frontend-dir`.)
 pub fn local_sign_in() -> bool {
-    active() && frontend_dir().is_some()
+    agentmux_common::server_kind::server_kind().is_hostless() && frontend_dir().is_some()
 }
 
 /// `--public-origin`, when given.

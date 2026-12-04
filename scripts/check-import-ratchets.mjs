@@ -374,7 +374,6 @@ const BASELINES = {
     backendServer: `${BASELINE_DIR}/backend-server.baseline`,
     cycles: `${BASELINE_DIR}/frontend-cycles.baseline`,
     inverted: `${BASELINE_DIR}/frontend-inverted.baseline`,
-    serverKind: `${BASELINE_DIR}/server-kind.baseline`,
 };
 
 function readBaseline(key) {
@@ -392,10 +391,6 @@ function writeBaselines(next) {
         join(REPO_ROOT, BASELINES.inverted),
         formatSet(next.inverted, "Frontend imports from a lower layer into a higher one (LAYER_RULES in the script)", "An import not listed may not be added.")
     );
-    writeFileSync(
-        join(REPO_ROOT, BASELINES.serverKind),
-        formatCountsAs(next.serverKind, "Places that ask whether srv is headless, which channel it is in or which install it is, instead of the server capability table", "A place may not do it more often than this, and a place not listed may not do it at all. Rules: scripts/lib/server-kind-checks.mjs; the order they move in: docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md section 6.")
-    );
     console.log(`check-import-ratchets: wrote the baselines (${next.backendServer.size} backend files, ${next.cycles.size} cycle files, ${next.inverted.size} inverted imports).`);
 }
 
@@ -411,7 +406,6 @@ if (isMain(import.meta.url)) {
         backendServer: parseCounts(readBaseline("backendServer"), BASELINES.backendServer),
         cycles: new Set(parseLines(readBaseline("cycles"))),
         inverted: new Set(parseLines(readBaseline("inverted"))),
-        serverKind: parseCounts(readBaseline("serverKind"), BASELINES.serverKind),
     };
 
     if (process.argv.includes("--update")) {
@@ -419,7 +413,6 @@ if (isMain(import.meta.url)) {
             backendServer: loweredCounts(now.backendServer, baseline.backendServer),
             cycles: loweredSet(now.cycles, baseline.cycles),
             inverted: loweredSet(now.inverted, baseline.inverted),
-            serverKind: loweredCounts(now.serverKind, baseline.serverKind),
         };
         writeBaselines(next);
         process.exit(0);
@@ -476,18 +469,11 @@ if (isMain(import.meta.url)) {
             "Run `node scripts/check-import-ratchets.mjs --update` and commit the baselines.",
         ]);
     }
-    const kinds = compareCounts(now.serverKind, baseline.serverKind);
+    const kinds = compareCounts(now.serverKind, new Map());
     if (kinds.grew.length) {
         fail([
             "ERROR: a feature asks whether srv is headless, which channel it runs in or which install it is. Ask the server capability table (`agentmux_common::server_kind::caps()`, the page's `serverCaps()`) by the name of the capability; a missing capability is a new row in docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md and in `caps_for`:",
             ...kinds.grew.map((f) => `  ${f.path}: ${f.now} times, allowed ${f.allowed}`),
-        ]);
-    }
-    if (kinds.shrank.length) {
-        fail([
-            `ERROR: ${BASELINES.serverKind} is out of date. These places ask the capability table now (thank you):`,
-            ...kinds.shrank.map((f) => `  ${f.path}: ${f.now}, baseline ${f.allowed}`),
-            "Run `node scripts/check-import-ratchets.mjs --update` and commit the baselines, so the room they gave up can't be taken back.",
         ]);
     }
     if (failed) process.exit(1);
