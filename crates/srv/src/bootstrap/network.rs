@@ -104,7 +104,7 @@ pub async fn bind_listeners_and_network(
 /// `lan::ports::LAN_PORT_RANGE`, so one firewall rule on that range covers every build and update
 /// (SPEC_LAN_FIREWALL_SETUP_2026_10_01.md §4.1); OS-chosen only if the range is exhausted.
 async fn bind_startup_listeners() -> (TcpListener, TcpListener) {
-    if crate::headless::active() {
+    if agentmux_common::server_kind::caps().listen_shape != agentmux_common::server_kind::ListenShape::LanPortRange {
         let web_bind = crate::headless::startup_bind_addr(crate::headless::Listener::Web);
         let ws_bind = crate::headless::startup_bind_addr(crate::headless::Listener::Ws);
         let web = crate::headless::bind_exclusive(&web_bind)
