@@ -187,8 +187,22 @@ enum Cmd {
         #[arg(short, long)]
         follow: bool,
     },
-    /// How to update: the install command that replaces this version.
-    Update,
+    /// Upgrade this server to the latest release: shows what would happen, asks, restarts into the new version and says how it
+    /// went. Without a running server it says how to update instead.
+    Update {
+        /// Only show what would happen; change nothing.
+        #[arg(long)]
+        check: bool,
+        /// Do not ask first (for scripts).
+        #[arg(long)]
+        yes: bool,
+        /// The release to install: only the latest, and only when it is newer than the running one.
+        #[arg(long, value_name = "X.Y.Z")]
+        version: Option<String>,
+        /// Do not wait for agents to finish their turns.
+        #[arg(long)]
+        now: bool,
+    },
     /// Remove AgentMux Headless that the install command put here: its login service and its program folder.
     Uninstall {
         /// Also delete this channel's own folder: its settings, key and log, and the workspaces, windows, tabs and
@@ -265,10 +279,7 @@ fn dispatch(cli: Cli) -> i32 {
             }
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
-        Cmd::Update => {
-            tell!("{}", uninstall::update_text(&paths.channel, DEFAULT_CHANNEL));
-            0
-        }
+        Cmd::Update { check, yes, version, now } => cmd_update(&paths, &update_args(check, yes, version, now)),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
@@ -338,6 +349,25 @@ fn checked_home(home: &Path) -> Result<PathBuf, String> {
 /// environment. A login service made by `setup` is given the same.
 fn data_home_override() -> Option<PathBuf> {
     std::env::var_os(HOME_VAR).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// The flags `agentmux-srv update` takes, from this command's.
+fn update_args(check: bool, yes: bool, version: Option<String>, now: bool) -> Vec<String> {
+    let mut args: Vec<String> = [(check, "--check"), (yes, "--yes"), (now, "--now")].iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()).collect();
+    if let Some(version) = version {
+        args.extend(["--version".to_string(), version]);
+    }
+    args
+}
+
+/// `update`: with a server running, it does the upgrade (it asks the server, which does it and which decides whether this run is
+/// the person's own); without one it says how to update.
+fn cmd_update(paths: &DataPaths, args: &[String]) -> i32 {
+    if running(paths).is_none() && winsvc_cli::service_target(&paths.channel).is_none() {
+        tell!("{}", uninstall::update_text(&paths.channel, DEFAULT_CHANNEL));
+        return 0;
+    }
+    cmd_client(paths, "update", args)
 }
 
 fn client_args(print: bool, origin: Option<String>) -> Vec<String> {
@@ -1375,7 +1405,16 @@ mod tests {
 
     #[test]
     fn update_and_uninstall_parse_and_remove_data_is_never_the_default() {
-        assert!(matches!(Cli::try_parse_from(["agentmux", "update"]).unwrap().command, Cmd::Update));
+        match Cli::try_parse_from(["agentmux", "update"]).unwrap().command {
+            Cmd::Update { check, yes, version, now } => assert!(!check && !yes && version.is_none() && !now),
+            _ => panic!("not update"),
+        }
+        match Cli::try_parse_from(["agentmux", "update", "--check", "--yes", "--now", "--version", "0.60.56"]).unwrap().command {
+            Cmd::Update { check, yes, version, now } => assert_eq!((check, yes, version.as_deref(), now), (true, true, Some("0.60.56"), true)),
+            _ => panic!("not update"),
+        }
+        assert_eq!(update_args(true, false, Some("0.60.56".into()), true), ["--check", "--now", "--version", "0.60.56"]);
+        assert!(update_args(false, false, None, false).is_empty());
         match Cli::try_parse_from(["agentmux", "uninstall"]).unwrap().command {
             Cmd::Uninstall { remove_data, yes } => assert!(!remove_data && !yes),
             _ => panic!("not uninstall"),
