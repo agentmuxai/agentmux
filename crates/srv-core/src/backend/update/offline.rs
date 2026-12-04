@@ -26,7 +26,8 @@ pub fn prepare() {
 /// Download, verify and unpack the release the last check found into the install's folder, and wait for it. `progress` is told
 /// the state (`downloading`, `unpacking`) and how many bytes have arrived of how many. The version that is staged.
 pub async fn stage(progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String> {
-    let version = super::download::start()?.latest.ok_or_else(|| "no newer release is known yet".to_string())?;
+    let started = if is_service() { super::download::start_for_service() } else { super::download::start() };
+    let version = started?.latest.ok_or_else(|| "no newer release is known yet".to_string())?;
     let began = Instant::now();
     loop {
         if let Some(d) = check::current_status().download.filter(|d| d.version == version) {
@@ -42,6 +43,22 @@ pub async fn stage(progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, S
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
+}
+
+/// Whether this install is a Windows service, which is not switched by the helper: its next version is staged in the person's own
+/// folder and `agentmux service update` (an administrator step) installs it.
+pub fn is_service() -> bool {
+    matches!(check::install_kind(), InstallKind::HeadlessService { .. })
+}
+
+/// Say which folder `version` was staged in, for the command that ran this to find it: one line in the staging folder.
+pub fn leave_staged_for_service(version: &str) -> Result<(), String> {
+    let dir = super::download::service_staging_dir();
+    let folder = dir.join(version);
+    if !super::download::is_staged_service_release(&folder, version) {
+        return Err(format!("{} is not a staged AgentMux Headless {version} release", folder.display()));
+    }
+    std::fs::write(dir.join(agentmux_common::headless_upgrade::SERVICE_STAGED_FILE), folder.display().to_string()).map_err(|e| format!("can't record where {version} was staged: {e}"))
 }
 
 /// The plan for the helper to carry out `kind`'s switch from `from` to `to`, or why it cannot. With `rollback` it goes back to the

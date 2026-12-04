@@ -56,6 +56,31 @@ impl Machine for Fake {
     }
 }
 
+/// The same machine for a Windows service: staged for `agentmux service update` to install.
+struct ServiceFake(Fake);
+
+impl Machine for ServiceFake {
+    async fn plan(&self, ask: bool) -> UpdatePlan {
+        self.0.plan(ask).await
+    }
+
+    async fn stage(&self, progress: &mut dyn FnMut(&str, u64, u64)) -> Result<String, String> {
+        self.0.stage(progress).await
+    }
+
+    fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String> {
+        self.0.leave_plan(to, rollback)
+    }
+
+    fn staged_exit(&self) -> i32 {
+        OFFLINE_STAGED_SERVICE_EXIT
+    }
+
+    fn switch_line(&self) -> &'static str {
+        "  service line"
+    }
+}
+
 #[derive(Default)]
 struct Screen {
     terminal: bool,
@@ -200,4 +225,13 @@ async fn a_rollback_with_nothing_to_go_back_to_says_why() {
     let mut screen = Screen::person("n");
     let ask = Options { rollback: true, check: true, ..Options::default() };
     assert_eq!(run(&Fake::new(available()), &mut screen, &ask).await, 0, "--check asks nothing");
+}
+
+#[tokio::test]
+async fn a_service_is_staged_and_ends_with_its_own_exit_code_and_line() {
+    let machine = ServiceFake(Fake::new(available()));
+    let mut screen = Screen::default();
+    assert_eq!(run(&machine, &mut screen, &yes()).await, OFFLINE_STAGED_SERVICE_EXIT);
+    assert!(screen.said_has("service line") && !screen.said_has("No server is running"));
+    assert!(machine.0.did.borrow().iter().any(|d| d == "stage"));
 }

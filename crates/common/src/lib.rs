@@ -42,6 +42,7 @@ pub mod muxbus_reconnect;
 pub mod incidents;
 pub mod login_pty;
 pub mod owner_only;
+pub mod package_entry;
 pub mod pagefile;
 pub mod platform_name;
 pub mod agent_roots;

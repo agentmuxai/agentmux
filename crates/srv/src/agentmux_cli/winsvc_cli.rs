@@ -68,6 +68,7 @@ pub(crate) enum Action {
     Uninstall,
     Start,
     Stop,
+    Update,
 }
 
 #[derive(Args, Debug)]
@@ -89,6 +90,9 @@ pub(crate) struct ApplyArgs {
     /// Wait for Enter before the window closes, when something went wrong.
     #[arg(long)]
     pub pause: bool,
+    /// The folder a release was staged in (update): a hint, checked as the copy of it is.
+    #[arg(long)]
+    pub from: Option<std::path::PathBuf>,
 }
 
 /// The arguments the person's command gives the administrator step, after the program's own name.
@@ -100,9 +104,13 @@ pub(crate) fn apply_command(channel: &str, a: &ApplyArgs) -> Vec<String> {
             Action::Uninstall => "uninstall",
             Action::Start => "start",
             Action::Stop => "stop",
+            Action::Update => "update",
         }
         .to_string(),
     );
+    if let Some(from) = &a.from {
+        args.extend(["--from".to_string(), from.display().to_string()]);
+    }
     for (flag, value) in [("--digest", &a.digest), ("--reader", &a.reader)] {
         if let Some(value) = value {
             args.extend([flag.to_string(), value.clone()]);
@@ -157,6 +165,32 @@ pub(crate) fn service_target(channel: &str) -> Option<(std::path::PathBuf, u16, 
 #[cfg(not(windows))]
 pub(crate) fn service_target(_channel: &str) -> Option<(std::path::PathBuf, u16, std::path::PathBuf)> {
     None
+}
+
+/// Whether this program is the Windows service's own copy (it runs from the service's program folder): only that install is
+/// updated by staging a release for the service. A program of another install is not.
+#[cfg(windows)]
+pub(crate) fn is_the_services_own_copy(channel: &str) -> bool {
+    use super::winsvc_win::{self as win, Known};
+    let (Ok(files), Ok(data)) = (win::known_folder(Known::ProgramFiles), win::known_folder(Known::ProgramData)) else { return false };
+    let root = plan::layout(&files, &data, channel, "0").program_root;
+    std::env::current_exe().and_then(|p| p.canonicalize()).ok().zip(root.canonicalize().ok()).is_some_and(|(me, root)| me.starts_with(root))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_the_services_own_copy(_channel: &str) -> bool {
+    false
+}
+
+/// `agentmux update` on a Windows service, its last step: the installed copy's `service update --from <folder>`, as an administrator.
+#[cfg(windows)]
+pub(crate) fn update_from_staged(channel: &str, from: &std::path::Path) -> i32 {
+    front::update_from(channel, from)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn update_from_staged(_channel: &str, _from: &std::path::Path) -> i32 {
+    crate::fail("a Windows service is for Windows")
 }
 
 /// What `status` says when no server of the person's own is running but a Windows service of the channel is installed.
@@ -231,7 +265,7 @@ mod front {
     use super::{apply_command, status_text, Action, ApplyArgs, InstallArgs};
 
     fn nothing(action: Action) -> ApplyArgs {
-        ApplyArgs { action, digest: None, reader: None, allow_domain_joined: false, purge: false, port: None, pause: false }
+        ApplyArgs { action, digest: None, reader: None, allow_domain_joined: false, purge: false, port: None, pause: false, from: None }
     }
 
     /// The program's own package: the folder above its `bin`.
@@ -281,6 +315,33 @@ mod front {
         }
         let port = a.port.or_else(|| plan::port_of_command(&command));
         install(channel, &InstallArgs { allow_domain_joined: a.allow_domain_joined, port })
+    }
+
+    /// `service update --from <folder>`: the release the person staged is installed by the installed copy, as an administrator, and
+    /// never by a program from a folder the person writes in.
+    pub fn update_from(channel: &str, from: &std::path::Path) -> i32 {
+        let name = winservice::service_name(channel);
+        if let Err(e) = super::super::winsvc_release::staged_folder(from) {
+            return crate::fail(&e);
+        }
+        let Some(command) = win::open(&name, ServiceAccess::QUERY_CONFIG).ok().and_then(|s| s.query_config().ok()).map(|c| c.executable_path.to_string_lossy().into_owned()) else {
+            println!("The service {name} is not installed. `agentmux service install` installs it.");
+            return 1;
+        };
+        let (files_dir, data_dir) = match (win::known_folder(Known::ProgramFiles), win::known_folder(Known::ProgramData)) {
+            (Ok(f), Ok(d)) => (f, d),
+            (Err(e), _) | (_, Err(e)) => return crate::fail(&e),
+        };
+        let exe = plan::layout(&files_dir, &data_dir, channel, "0").exe;
+        if !exe.is_file() {
+            return crate::fail(&format!("the installed copy {} is missing, and this does not run anything else as an administrator: {}", exe.display(), plan::NEEDS_ADMINISTRATOR));
+        }
+        let step = ApplyArgs { from: Some(from.to_path_buf()), reader: owner_only::user_sid(), port: plan::port_of_command(&command), pause: true, ..nothing(Action::Update) };
+        let installed_here = std::env::current_exe().and_then(|p| p.canonicalize()).ok().zip(exe.parent().and_then(|p| p.canonicalize().ok())).is_some_and(|(me, dir)| me.starts_with(dir));
+        if owner_only::is_elevated() && installed_here {
+            return apply::run(channel, &ApplyArgs { pause: false, ..step });
+        }
+        elevated(channel, &exe, &step)
     }
 
     pub fn uninstall(channel: &str, purge: bool, yes: bool) -> i32 {
@@ -428,6 +489,7 @@ mod tests {
             purge: false,
             port: Some(7500),
             pause: true,
+            from: None,
         };
         let args = apply_command("test", &sent);
         assert_eq!(&args[..5], ["--channel", "test", "service", "apply", "install"]);
@@ -436,7 +498,7 @@ mod tests {
         let Wrap::Service { command: ServiceCmd::Apply(got) } = probe.command else { panic!("not the step") };
         assert_eq!((got.action, got.digest, got.reader, got.allow_domain_joined, got.purge, got.port, got.pause), (Action::Install, sent.digest, sent.reader, true, false, Some(7500), true));
         // A step with nothing but its action gives nothing else.
-        let bare = ApplyArgs { action: Action::Uninstall, digest: None, reader: None, allow_domain_joined: false, purge: true, port: None, pause: false };
+        let bare = ApplyArgs { action: Action::Uninstall, digest: None, reader: None, allow_domain_joined: false, purge: true, port: None, pause: false, from: None };
         assert_eq!(apply_command("headless", &bare), ["--channel", "headless", "service", "apply", "uninstall", "--purge"]);
     }
 

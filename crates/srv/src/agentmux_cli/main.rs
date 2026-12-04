@@ -38,8 +38,11 @@ mod winsvc_apply;
 mod winsvc_cli;
 mod winsvc_files;
 mod winsvc_plan;
+mod winsvc_release;
 #[cfg(windows)]
 mod winsvc_report;
+#[cfg(windows)]
+mod winsvc_trust;
 #[cfg(windows)]
 mod winsvc_win;
 

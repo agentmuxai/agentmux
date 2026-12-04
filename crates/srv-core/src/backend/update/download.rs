@@ -36,6 +36,7 @@ use tokio::io::AsyncWriteExt;
 
 use crate::backend::update::check::{self, AppUpdateStatus, DownloadStatus, ReleaseAsset};
 use crate::backend::update::install::InstallKind;
+use crate::backend::update::signature::file_names;
 
 /// Release files come only from here (`browser_download_url`).
 pub(crate) const RELEASE_DOWNLOAD_PREFIX: &str = "https://github.com/agentmuxai/agentmux/releases/download/";
@@ -124,12 +125,30 @@ enum Job {
     AppImage(PathBuf),
     /// A Headless version folder beside the running one, in the install's `base`.
     Headless(PathBuf),
+    /// A Windows service's next version, as the release made it (the package and its signed files), in the person's own
+    /// folder: the service's installed program unpacks and checks it where only administrators write.
+    HeadlessService,
 }
 
 /// Start downloading the release the update check found (the user's Download,
 /// through the host).
 /// Returns at once with the status; progress follows as events.
 pub fn start() -> Result<AppUpdateStatus, String> {
+    start_job(false)
+}
+
+/// [`start`] for a Windows service install, which the page and the server never download for: this is the person's own command
+/// (`agentmux update`), staging the release in the person's own folder, from which `agentmux service update` installs it.
+pub fn start_for_service() -> Result<AppUpdateStatus, String> {
+    start_job(true)
+}
+
+/// Where a Windows service's next version is staged: the person's own folder, since the service's program folder is not theirs.
+pub(crate) fn service_staging_dir() -> PathBuf {
+    updates_root().join(agentmux_common::headless_upgrade::SERVICE_STAGING_DIR)
+}
+
+fn start_job(for_service: bool) -> Result<AppUpdateStatus, String> {
     let status = check::current_status();
     let (Some(version), Some(asset)) = (status.latest.clone(), status.asset.clone()) else {
         return Err("no newer release is known yet".into());
@@ -150,12 +169,14 @@ pub fn start() -> Result<AppUpdateStatus, String> {
     if let (true, Some(floor)) = (status.state == "available", status.install_first.as_deref()) {
         return Err(check::install_first_message(&status.current, &version, floor));
     }
-    if status.state != "available" || !status.can_download {
+    if status.state != "available" || (!status.can_download && !for_service) {
         return Err("AgentMux can't download this release itself; use the release page".into());
     }
     // A portable's new folder goes beside the running one; a setup.exe
     // install's installer is kept as is; an AppImage's next one goes beside it.
     let job = match check::install_kind() {
+        InstallKind::HeadlessService { .. } if for_service => Job::HeadlessService,
+        _ if for_service => return Err("this is not a Windows service install".into()),
         InstallKind::WindowsPortable { root } | InstallKind::LinuxPortable { root } => Job::Portable(root),
         InstallKind::HeadlessUser { base, .. } => Job::Headless(base),
         // A macOS app's .dmg is staged like a setup.exe installer; the
@@ -204,6 +225,7 @@ pub fn start() -> Result<AppUpdateStatus, String> {
             Job::Installer => run_installer(&asset, &version).await.map(|i| (i, false)),
             Job::AppImage(appimage) => run_appimage(&asset, &version, appimage).await.map(|i| (i, false)),
             Job::Headless(base) => run_headless(&asset, &version, base).await.map(|f| (f, true)),
+            Job::HeadlessService => run_headless_service(&asset, &version).await.map(|f| (f, true)),
         };
         RUNNING.store(false, Ordering::SeqCst);
         match result {
@@ -622,6 +644,36 @@ async fn run_headless(asset: &ReleaseAsset, version: &str, base: &Path) -> Resul
     let staged = install_headless_package(&file, base, version).await;
     let _ = tokio::fs::remove_file(&file).await;
     staged
+}
+
+/// The folder a Windows service's release is staged in: the package under the name the release gives it, and the release's
+/// signed files, nothing else. What the person's folder holds is a hint: the service's installed program copies these files
+/// where only administrators write, and checks the copy.
+async fn run_headless_service(asset: &ReleaseAsset, version: &str) -> Result<PathBuf, String> {
+    let signed = crate::backend::update::signature::signed_files(version, asset).await?;
+    let (root, dir) = (service_staging_dir(), service_staging_dir().join(version));
+    let _ = tokio::fs::remove_dir_all(&root).await;
+    tokio::fs::create_dir_all(&dir).await.map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    let (envelope, signatures, manifest) = file_names(version);
+    let written = async {
+        tokio::fs::write(dir.join(envelope), &signed.envelope).await.map_err(|e| e.to_string())?;
+        tokio::fs::write(dir.join(signatures), signed.signatures.as_bytes()).await.map_err(|e| e.to_string())?;
+        tokio::fs::write(dir.join(manifest), &signed.manifest).await.map_err(|e| e.to_string())?;
+        download(asset, &dir.join(&asset.name), version).await
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        return Err(e);
+    }
+    Ok(dir)
+}
+
+/// Whether `dir` holds a staged Windows service release of `version`: the three signed files and the package.
+pub(crate) fn is_staged_service_release(dir: &Path, version: &str) -> bool {
+    let (envelope, signatures, manifest) = file_names(version);
+    let named = [&envelope, &signatures, &manifest].iter().all(|n| dir.join(n).is_file());
+    named && std::fs::read_dir(dir).is_ok_and(|d| d.filter_map(Result::ok).count() == 4)
 }
 
 /// Whether `dir` is an unpacked AgentMux `version` portable: on Windows the
