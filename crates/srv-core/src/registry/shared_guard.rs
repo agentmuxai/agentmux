@@ -409,9 +409,10 @@ fn user_of(w: &Writer) -> SharedFolderUser {
     SharedFolderUser { version: w.version.clone(), channel: w.channel.clone(), headless: w.headless }
 }
 
-/// Who uses the shared folder now, for the version panel. `None` when there is no shared folder (a bare run).
+/// Who uses the shared folder now, for the version panel, whether or not this srv still uses it. `None` when there is no shared folder (a bare run).
 pub fn facts() -> Option<SharedFolderFacts> {
-    let root = crate::registry::resolve_global_shared_root()?;
+    // Also while this srv gave the folder up: that is when the panel most needs to say who has it.
+    let root = crate::registry::shared_root_ignoring_deferral()?;
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
     let alive = |w: &Writer| {

@@ -63,7 +63,9 @@ fn facts_of(wanted: bool, daemon: Option<Running>) -> LanFacts {
 
 impl LanDiscovery {
     fn running(&self) -> Running {
-        Running { port: self.port, announced: self.announced_v4.lock().clone(), health: mdns_health::corrected(self.health()) }
+        // Copied and released first: `health()` takes the same lock, and a guard held across it would wait for itself.
+        let announced = self.announced_v4.lock().clone();
+        Running { port: self.port, announced, health: mdns_health::corrected(self.health()) }
     }
 }
 
