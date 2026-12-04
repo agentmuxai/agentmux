@@ -150,9 +150,7 @@ pub(super) async fn claim_and_deliver(
     using_per_agent: bool,
 ) -> AgentSyncOutcome {
     if body.injections.is_empty() {
-        delivery_status::fetched(agent_id, 0, &body.expired);
-        tell_once_it_can_work(agent_id, mstore, handler).await;
-        return AgentSyncOutcome::Ok;
+        return nothing_pulled(agent_id, &body, mstore, handler).await;
     }
     let Some(hooks) = crate::muxbus::server_hooks::installed() else { return AgentSyncOutcome::Ok }; // see `installed`
 
@@ -238,6 +236,18 @@ pub(super) async fn claim_and_deliver(
     if !limited {
         delivery_status::can_work_again(agent_id);
     }
+    AgentSyncOutcome::Ok
+}
+
+/// A pull that brought nothing: noted as fetched with nothing, and the agent told once if it can work again.
+async fn nothing_pulled(
+    agent_id: &str,
+    body: &PendingResp,
+    mstore: &Arc<Store>,
+    handler: &'static crate::backend::reactive::handler::ReactiveHandler,
+) -> AgentSyncOutcome {
+    delivery_status::fetched(agent_id, 0, &body.expired);
+    tell_once_it_can_work(agent_id, mstore, handler).await;
     AgentSyncOutcome::Ok
 }
 
