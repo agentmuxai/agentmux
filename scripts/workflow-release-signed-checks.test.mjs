@@ -216,3 +216,32 @@ describe.skipIf(!havePwsh)("scripts/windows-signing.ps1: the audit and the Headl
         expect(src).toContain('[ValidateSet("portable", "headless")][string]$Layout = "portable"');
     });
 });
+
+// The macOS job's own step, run as the runner runs it, with the check script replaced by one that prints what it was given: a
+// package that is there must reach the script (a miscount of the arguments once stopped every release before any check ran).
+describe.skipIf(process.platform === "win32")("release-core.yml: the macOS check step hands the package to the script", () => {
+    const text = job("check-signed-macos");
+    const at = text.indexOf("- name: Every macOS program is signed by our team and notarized");
+    const body = text.slice(text.indexOf("run: |", at)).split("\n").slice(1).map((l) => l.replace(/^ {10}/, "")).join("\n");
+
+    function runStep(files) {
+        const dir = mkdtempSync(join(tmpdir(), "mac-step-"));
+        mkdirSync(join(dir, "check/headless"), { recursive: true });
+        mkdirSync(join(dir, "scripts"));
+        writeFileSync(join(dir, "scripts/release-check-signed-macos.sh"), 'echo "ARGS: $*"\n');
+        for (const f of files) writeFileSync(join(dir, "check/headless", f), "x");
+        const r = spawnSync("bash", ["-c", body], { cwd: dir, env: { ...process.env, HAS_DMG: "false" }, encoding: "utf8" });
+        return { status: r.status, out: `${r.stdout}${r.stderr}` };
+    }
+
+    it("passes the one package it finds", () => {
+        const r = runStep(["agentmux-headless-9.9.9-macos-arm64.tar.gz"]);
+        expect(r.status, r.out).toBe(0);
+        expect(r.out).toContain("ARGS: --headless check/headless/agentmux-headless-9.9.9-macos-arm64.tar.gz");
+    });
+
+    it("stops when there is no package, or two", () => {
+        expect(runStep([]).status).toBe(1);
+        expect(runStep(["agentmux-headless-9.9.9-macos-arm64.tar.gz", "agentmux-headless-9.9.8-macos-arm64.tar.gz"]).status).toBe(1);
+    });
+});

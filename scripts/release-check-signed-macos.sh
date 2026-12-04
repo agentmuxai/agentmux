@@ -39,7 +39,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for tarball in "${tarballs[@]}"; do
+# `${tarballs[@]+...}`: an empty array is an unbound variable to the bash 3.2 of a macOS runner under `set -u`.
+for tarball in ${tarballs[@]+"${tarballs[@]}"}; do
     name="$(basename "$tarball")"
     dir="$work/$name.d"
     mkdir -p "$dir"

@@ -564,9 +564,9 @@ jobs:
       - name: Every macOS program is signed by our team and notarized
         run: |
           set -euo pipefail
-          args=()
-          for f in check/headless/agentmux-headless-*-macos-arm64.tar.gz; do args+=(--headless "$f"); done
-          [ "${#args[@]}" = 1 ] || { echo "::error::expected one macOS Headless package, found ${#args[@]}"; exit 1; }
+          packages=(check/headless/agentmux-headless-*-macos-arm64.tar.gz)
+          [ "${#packages[@]}" = 1 ] && [ -f "${packages[0]}" ] || { echo "::error::expected one macOS Headless package, found ${#packages[@]}"; exit 1; }
+          args=(--headless "${packages[0]}")
           if [ "$HAS_DMG" = true ]; then
             dmgs=(check/dmg/*.dmg)
             [ "${#dmgs[@]}" = 1 ] && [ -f "${dmgs[0]}" ] || { echo "::error::expected one DMG"; exit 1; }
