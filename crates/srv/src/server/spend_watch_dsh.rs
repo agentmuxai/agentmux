@@ -9,7 +9,7 @@
 
 use std::path::Path;
 
-use crate::backend::dsh_spend;
+use crate::backend::{dsh_balance, dsh_spend};
 use crate::backend::model_gateway::cap::{self, Hit, Scope};
 use crate::backend::model_gateway::spend;
 use crate::backend::model_gateway::token::Grant;
@@ -38,8 +38,9 @@ pub(super) fn folder_of(cmd_cwd: &str) -> Option<String> {
 pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefinition, now: i64) {
     let Some((home, folder)) = home_and_folder(state, &def.id) else { return };
     let read = dsh_spend::today(Path::new(&home), &folder, now);
-    // A log that has since been removed must not take a day the store already holds back to less.
-    if read.requests >= spend::today(&def.slug, now).requests && read.requests > 0 {
+    // A log that has since been removed must not take a day the store already holds back to less. Only the harness's own
+    // row is compared: the same agent's earlier calls through a gateway route today are another row.
+    if read.requests >= spend::today_on(&def.slug, dsh_spend::ROUTE, now).requests && read.requests > 0 {
         spend::set_day(&def.slug, dsh_spend::ROUTE, &read, now);
     }
     let spent = spend::today(&def.slug, now).cost_usd;
@@ -61,6 +62,40 @@ pub(super) fn refresh(state: &AppState, def: &crate::backend::storage::AgentDefi
     spend::set_alerted(&def.slug, level, now);
     let grant = Grant { agent: def.slug.clone(), def_id: def.id.clone(), route: dsh_spend::ROUTE.to_string(), account: String::new(), peer: None };
     spend_watch::alert(state, &grant, level, &Hit { scope: Scope::Agent, cap, spent }, now);
+}
+
+/// How often the account's balance is read.
+const BALANCE_EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Reads the DeepSeek account's balance every few minutes while an agent runs on the harness and the Vault holds the
+/// account's key. The key is opened for each request, sent in one header and dropped; nothing of it is kept or logged.
+pub(super) async fn poll_balance(state: AppState) {
+    tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+    loop {
+        let (store, mstore) = (state.identity_store.clone(), state.mstore.clone());
+        let wanted = tokio::task::spawn_blocking(move || {
+            mstore.agent_def_list().is_ok_and(|defs| defs.iter().any(|d| spend_watch::on_harness_log(&mstore, &d.id)))
+                && crate::backend::vault::route_key::present(&store, dsh_balance::KEY_LABEL)
+        })
+        .await
+        .unwrap_or(false);
+        if wanted {
+            read_balance(&state).await;
+        } else {
+            dsh_balance::forget();
+        }
+        tokio::time::sleep(BALANCE_EVERY).await;
+    }
+}
+
+async fn read_balance(state: &AppState) {
+    let store = state.identity_store.clone();
+    let key = tokio::task::spawn_blocking(move || crate::backend::vault::route_key::for_route(&store, dsh_balance::KEY_LABEL, "agentmux", "deepseek balance")).await;
+    let Ok(Ok(key)) = key else { return };
+    match dsh_balance::fetch(&key.value, agentmux_common::time::now_ms()).await {
+        Ok(reading) => dsh_balance::observe(reading),
+        Err(why) => tracing::warn!(%why, "the DeepSeek account's balance was not read"),
+    }
 }
 
 #[cfg(test)]
