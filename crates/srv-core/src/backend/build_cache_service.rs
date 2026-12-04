@@ -52,8 +52,8 @@ pub fn agents_root() -> Option<PathBuf> {
 struct Start<'a> {
     /// `AGENTMUX_HOME_OVERRIDE` is set: a test or capture instance with a home of its own.
     own_home: bool,
-    /// `--headless` / `AGENTMUX_HEADLESS`: srv started directly, with no launcher.
-    headless: bool,
+    /// The server kind does not prune by itself (`host.build_cache` of the capability table).
+    kind_does_not_clean: bool,
     /// The binary sits in a source-tree output folder (`target/debug`, `target/release`, `dist/cef-dev*`),
     /// whatever the environment it inherited says.
     built_in_tree: bool,
@@ -90,7 +90,7 @@ fn may_clean(s: &Start) -> bool {
         Some(true) => !s.own_home,
         None => {
             !s.own_home
-                && !s.headless
+                && !s.kind_does_not_clean
                 && !s.built_in_tree
                 && !s.dev_mode
                 && s.channel.is_some_and(|c| !c.starts_with("dev-"))
@@ -141,7 +141,7 @@ pub fn this_srv_may_clean() -> bool {
     let channel = agentmux_common::DataPaths::from_env().map(|p| p.channel);
     may_clean(&Start {
         own_home: std::env::var_os("AGENTMUX_HOME_OVERRIDE").is_some_and(|v| !v.is_empty()),
-        headless: crate::backend::startup_mode::headless(),
+        kind_does_not_clean: !agentmux_common::server_kind::caps().host_build_cache,
         built_in_tree: agentmux_common::is_dev_self(),
         dev_mode: matches!(agentmux_common::RuntimeMode::from_env(), Some(agentmux_common::RuntimeMode::Dev { .. })),
         channel: channel.as_deref(),
@@ -616,7 +616,7 @@ mod tests {
         assert!(may_clean(&started("local-loap-3-x")));
         // Each way of not being one, alone:
         assert!(!may_clean(&Start { own_home: true, ..started("stable") }), "an instance with a home of its own");
-        assert!(!may_clean(&Start { headless: true, ..started("stable") }), "a headless srv");
+        assert!(!may_clean(&Start { kind_does_not_clean: true, ..started("stable") }), "a headless srv");
         assert!(!may_clean(&Start { built_in_tree: true, ..started("stable") }), "a binary from target/debug or target/release");
         assert!(!may_clean(&Start { dev_mode: true, ..started("local-x") }), "a task dev build");
         assert!(!may_clean(&started("dev-main-0123456789abcdef")), "a dev channel");
@@ -628,7 +628,7 @@ mod tests {
         let local = || Start { channel: Some("local-x"), ..Default::default() };
         assert!(!may_clean(&Start { forced: Some(false), channel: Some("stable"), ..Default::default() }), "0 stops the installed release");
         assert!(!may_clean(&Start { forced: Some(false), ..local() }));
-        assert!(may_clean(&Start { forced: Some(true), headless: true, ..Default::default() }), "1 lets a headless host clean");
+        assert!(may_clean(&Start { forced: Some(true), kind_does_not_clean: true, ..Default::default() }), "1 lets a headless host clean");
         assert!(may_clean(&Start { forced: Some(true), dev_mode: true, ..local() }));
         assert!(!may_clean(&Start { forced: Some(true), own_home: true, ..local() }), "a home of its own never cleans the real folder");
         assert_eq!(forced_by(None), None);
