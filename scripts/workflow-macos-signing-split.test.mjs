@@ -391,8 +391,8 @@ describe("release-core.yml jobs that read the macOS build's output name it in th
     }
     const readers = Object.entries(jobs).filter(([, text]) => text.join("\n").includes("needs.build-macos.outputs."));
 
-    it("has the two jobs that read it", () => {
-        expect(readers.map(([name]) => name).sort()).toEqual(["publish", "sign-release"]);
+    it("has the three jobs that read it", () => {
+        expect(readers.map(([name]) => name).sort()).toEqual(["check-signed-macos", "publish", "sign-release"]);
     });
 
     it.each(readers)("%s lists build-macos in its needs", (name, text) => {

@@ -74,8 +74,15 @@ async fn moving_the_agent_here_stops_the_holder_pane_and_waits_for_its_lease() {
         graceful
     });
 
+    // The refusal was also published, kept for a window that loads the pane later (the broker replays it on subscribe).
+    let scope = format!("block:{}", claimant.block_id());
+    let refusal = crate::agents::failure::classify(None, None, &crate::backend::blockcontroller::persistent::held_elsewhere_error(holder.block_id(), false), None);
+    state.broker.publish_event::<crate::backend::mps_events::AgentFailed>(&refusal, vec![scope.clone()], 1);
+    let kept = |scope: &str| state.broker.read_event_history(<crate::backend::mps_events::AgentFailed as crate::backend::mps_events::Event>::NAME, scope, 1).len();
+    assert_eq!(kept(&scope), 1, "the refusal is kept for replay before the move");
     let moved = crate::server::agent_move_here::move_here(&state, claimant.block_id()).await;
     let graceful = stopped.await.unwrap();
+    assert_eq!(kept(&scope), 0, "a window that loads the pane after the move is not replayed the refusal");
     let notice = state.mstore.get::<crate::backend::obj::Block>(holder.block_id()).unwrap().unwrap();
     crate::backend::blockcontroller::delete_controller(holder.block_id());
 
