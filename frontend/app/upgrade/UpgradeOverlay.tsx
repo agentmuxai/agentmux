@@ -1,0 +1,67 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// The full-page cover while a Headless server upgrades itself, from the moment it is restarting until the new version
+// answers (store/headless-upgrade.ts says when and what): this tab then reloads by itself. When the new version did not
+// start, it says so, with the reason the server has, and the old version is running again.
+
+import { createEffect, Match, Switch, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
+import { appUpdate, releaseDownload } from "@/app/store/app-update";
+import { actOnServer, dismissUpgradeNote, upgradeView } from "@/app/store/headless-upgrade";
+import { srvConnections, srvInfo } from "@/app/store/srv-info";
+import { getApi } from "@/util/app-api";
+import "./UpgradeOverlay.scss";
+
+const UpgradeOverlay = (): JSX.Element => {
+    const view = () => {
+        const d = releaseDownload(appUpdate());
+        return upgradeView(d?.state, d?.error ?? null);
+    };
+    // The new version answered: reload this tab, which started the upgrade, without asking.
+    createEffect(() => {
+        srvInfo();
+        srvConnections();
+        actOnServer(() => getApi().reloadWindow());
+    });
+    const upgrading = () => {
+        const v = view();
+        return v.kind === "upgrading" ? v : null;
+    };
+    const rolledBack = () => {
+        const v = view();
+        return v.kind === "rolled-back" ? v : null;
+    };
+    return (
+        <Switch>
+            <Match when={upgrading()}>
+                {(v) => (
+                    <div class="headless-upgrade-overlay" role="alert" aria-live="polite">
+                        <div class="headless-upgrade-card">
+                            <div class="headless-upgrade-title">{t("headlessUpgrade.title", { version: v().to })}</div>
+                            <div class="headless-upgrade-step">{t(`headlessUpgrade.step.${v().step}`)}</div>
+                            <div class="headless-upgrade-hint">{t("headlessUpgrade.hint")}</div>
+                        </div>
+                    </div>
+                )}
+            </Match>
+            <Match when={rolledBack()}>
+                {(v) => (
+                    <div class="headless-upgrade-overlay" role="alertdialog" aria-live="assertive">
+                        <div class="headless-upgrade-card">
+                            <div class="headless-upgrade-title">{t("headlessUpgrade.rolledBack", { from: v().from })}</div>
+                            {v().reason ? <div class="headless-upgrade-reason">{v().reason}</div> : null}
+                            <button type="button" class="headless-upgrade-close" onClick={() => dismissUpgradeNote()}>
+                                {t("headlessUpgrade.close")}
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </Match>
+        </Switch>
+    );
+};
+
+UpgradeOverlay.displayName = "UpgradeOverlay";
+
+export { UpgradeOverlay };

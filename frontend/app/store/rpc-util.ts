@@ -6,10 +6,10 @@ import { mpsReconnectHandler } from "@/app/store/mps";
 import { TabClient } from "@/app/store/tabrpcclient";
 import { makeTabRouteId, RpcRouter } from "@/app/store/rpc-router";
 import { getWSServerEndpoint } from "@/util/endpoints";
-import { addWSReconnectHandler, globalWS, initGlobalWS, WSControl } from "./ws";
+import { addWSCloseHandler, addWSReconnectHandler, globalWS, initGlobalWS, WSControl } from "./ws";
 import { DefaultRouter, setDefaultRouter } from "./rpc-util-base";
 import { getApi } from "./global";
-import { noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
+import { noteSrvConnectionLost, noteSrvConnectionOpened, noteSrvInfoMessage } from "./srv-info";
 import { noteEventsDroppedMessage } from "./resync";
 import { expectOperatorProof, proveOperatorConnection } from "./operator-proof";
 import { RpcApi } from "./rpc-api";
@@ -35,6 +35,7 @@ function initWshrpc(tabId: string): WSControl {
     initGlobalWS(getWSServerEndpoint(), tabId, handleFn, authOpts);
     // Each connection reports its own srvinfo (a reconnect can reach another srv).
     addWSReconnectHandler(noteSrvConnectionOpened);
+    addWSCloseHandler(noteSrvConnectionLost);
     // Each connection proves, through the host, that it is the operator's
     // window: operator-only RPCs are refused until it has.
     if (getApi().approvals?.attestOperator) expectOperatorProof();

@@ -165,11 +165,44 @@ function desktopOnlyApi() {
                 "resolveWindowAtCursor"
             )
         ),
-        approvals: unavailableHostApi<ApprovalHostApi>(
-            "approvals",
-            refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget")
-        ),
+        approvals: {
+            ...unavailableHostApi<ApprovalHostApi>(
+                "approvals",
+                refused("decideCredential", "decideSsh", "decideBrowserAttention", "decideWidget")
+            ),
+            // The version panel's buttons and the answer to an agent's upgrade request. A browser has no host to relay
+            // them, so they are the person's own requests from this signed-in tab (a route only that session opens).
+            appUpdate: (action, now) => personRequest("/api/v1/person/app_update", { action, now: now ?? false }),
+            decideUpgrade: async (id, version, accept) => {
+                await personRequest("/api/v1/person/upgrade_request", { id, version, accept });
+            },
+        },
     } satisfies Partial<AppApi>;
+}
+
+/**
+ * A request only the person's own signed-in tab may make (srv's `PersonSession` routes): the tab's token goes in the header and
+ * the session cookie with the request, and the browser itself adds the word that it is this page asking. srv answers
+ * `{ ok, data }` or `{ ok: false, error }`; the data is returned and an error thrown with srv's own words.
+ */
+export async function personRequest(path: string, body: unknown): Promise<unknown> {
+    let token = "";
+    try {
+        token = window.sessionStorage.getItem("amx-session") ?? "";
+    } catch {
+        // No tab storage: the request goes without a token and srv refuses it.
+    }
+    const resp = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-AM-Session": token },
+        body: JSON.stringify(body),
+        credentials: "same-origin",
+    });
+    const answer = (await resp.json().catch(() => ({}))) as { ok?: boolean; data?: unknown; error?: unknown };
+    if (!resp.ok || answer.ok === false) {
+        throw new Error(typeof answer.error === "string" && answer.error ? answer.error : "srv did not accept the request");
+    }
+    return answer.data;
 }
 
 /** Links, the clipboard and dropped files. */

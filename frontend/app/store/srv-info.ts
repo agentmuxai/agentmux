@@ -28,6 +28,21 @@ let connAnswered = false;
 export function noteSrvConnectionOpened(): void {
     connSentInfo = false;
     connAnswered = false;
+    setSrvConnections(srvConnections() + 1);
+    setSrvLinkDown(false);
+}
+
+const [srvConnections, setSrvConnections] = createSignal(0);
+const [srvLinkDown, setSrvLinkDown] = createSignal(false);
+
+/** How many WebSocket connections this page has opened to srv: a higher number is a srv that was restarted or reached again. */
+export { srvConnections };
+/** The connection to srv is closed and not yet opened again. */
+export { srvLinkDown };
+
+/** Called when the WebSocket connection closes. */
+export function noteSrvConnectionLost(): void {
+    setSrvLinkDown(true);
 }
 
 /**
