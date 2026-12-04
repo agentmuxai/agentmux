@@ -4,15 +4,20 @@
 // The tab that started a Headless upgrade (docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md §4.2, §4.3).
 //
 // The server stops and comes back as another version, so this page's code is the old version's. For an upgrade this tab
-// started it keeps a note in `sessionStorage` (it survives a reload of this tab only): which version it was on, which it
-// asked for, and how many connections it had made. When the server answers with the new version the tab reloads itself,
-// without asking; when a later connection answers with the version it was on, the new version did not start (the helper
-// put the old one back) and the page says so. Any other tab only gets the status bar's offer to reload.
+// started it keeps a note in `sessionStorage` (it survives a reload of this tab only): the version it was on, the version
+// asked for, and how far the restart has been seen to go (`phase`). When the server answers with the new version the tab
+// reloads itself, without asking. When the server answers with the version the tab was on *after the tab saw it go down
+// while restarting*, the new version did not start (the helper put the old one back) and the page says so. A connection that
+// drops and comes back while the old server is still waiting for agents is not that: the phase never got past `asked`.
+// Any other tab only gets the status bar's offer to reload.
 
 import { createSignal } from "solid-js";
-import { srvConnections, srvInfo, srvLinkDown, UI_VERSION } from "./srv-info";
+import { freshSrvVersion, srvInfo, srvLinkDown, UI_VERSION } from "./srv-info";
 
 const KEY = "amx-upgrade-started";
+
+/** How far this tab has seen the restart go: it asked; the server said it is restarting; and then the connection went down. */
+export type Phase = "asked" | "restarting" | "down";
 
 /** What the tab remembers of an upgrade it started. */
 export type Started = {
@@ -20,16 +25,17 @@ export type Started = {
     from: string;
     /** The version asked for. */
     to: string;
-    /** `srvConnections()` when it was started: a later connection is the server after the restart. */
-    connections: number;
+    phase: Phase;
 };
+
+const PHASES: readonly string[] = ["asked", "restarting", "down"];
 
 function read(): Started | null {
     try {
         const raw = window.sessionStorage.getItem(KEY);
         if (!raw) return null;
         const s = JSON.parse(raw) as Partial<Started>;
-        return typeof s.from === "string" && typeof s.to === "string" && typeof s.connections === "number" ? (s as Started) : null;
+        return typeof s.from === "string" && typeof s.to === "string" && PHASES.includes(String(s.phase)) ? (s as Started) : null;
     } catch {
         return null;
     }
@@ -46,32 +52,54 @@ function write(s: Started | null): void {
 
 const [started, setStarted] = createSignal<Started | null>(read());
 
-/** This tab started an upgrade to `to` just now (the server is waiting for agents, then restarts). */
-export function noteUpgradeStarted(to: string): void {
-    const s: Started = { from: srvInfo()?.version ?? UI_VERSION, to, connections: srvConnections() };
+function keep(s: Started | null): void {
     write(s);
     setStarted(s);
 }
 
+/** This tab started an upgrade to `to` just now (the server is waiting for agents, then restarts). */
+export function noteUpgradeStarted(to: string): void {
+    keep({ from: srvInfo()?.version ?? UI_VERSION, to, phase: "asked" });
+}
+
 /** The upgrade this tab started is over or was cancelled: forget it. */
 export function clearUpgradeStarted(): void {
-    write(null);
-    setStarted(null);
+    keep(null);
+}
+
+/**
+ * How far the restart has gone, given what the server's status says (`state`: the release's download state) and whether the
+ * connection is down. Only forward: a status of `restarting` moves `asked` on, and a lost connection moves `restarting` on.
+ * A lost connection while the server is still waiting for agents (`asked`) is only a lost connection.
+ */
+export function nextPhase(phase: Phase, state: string | undefined, linkDown: boolean): Phase {
+    if (phase === "asked" && state === "restarting") return linkDown ? "down" : "restarting";
+    if (phase === "restarting" && linkDown) return "down";
+    return phase;
 }
 
 /** What the page does about an upgrade it started, from what the server says now. */
 export type Outcome =
-    /** Nothing to do yet: the old server is still there (waiting for agents), or the connection is down. */
+    /** Nothing to do yet: the old server is still there (waiting for agents or restarting), or the connection is down. */
     | { kind: "waiting" }
     /** The new version answered: reload the tab. */
     | { kind: "reload" }
-    /** A later connection reached the version the tab was on: the new one did not start. */
+    /** The server went down while restarting and the old version answered after it: the new one did not start. */
     | { kind: "rolled-back"; from: string; to: string };
 
-export function outcomeOf(s: Started, serverVersion: string | undefined, connections: number): Outcome {
+/**
+ * `serverVersion` is what the *current* connection's `srvinfo` said (`freshSrvVersion`), never an earlier connection's.
+ * `underway`: the server still says an upgrade is waiting or restarting, which a restarted old version does not.
+ */
+export function outcomeOf(s: Started, serverVersion: string | undefined, underway: boolean): Outcome {
     if (serverVersion === s.to) return { kind: "reload" };
-    if (serverVersion === s.from && connections > s.connections) return { kind: "rolled-back", from: s.from, to: s.to };
+    if (s.phase === "down" && serverVersion === s.from && !underway) return { kind: "rolled-back", from: s.from, to: s.to };
     return { kind: "waiting" };
+}
+
+/** Is a download state one of an upgrade that is under way? */
+function underwayState(state: string | undefined): boolean {
+    return state === "waiting" || state === "restarting";
 }
 
 /** What the overlay shows; `hidden` when this tab has no upgrade to show. */
@@ -91,8 +119,8 @@ export function viewOf(s: Started | null, outcome: Outcome | null, state: string
     if (!s) return { kind: "hidden" };
     if (outcome?.kind === "rolled-back") return { kind: "rolled-back", from: outcome.from, to: outcome.to, reason };
     // While the server still waits for agents the status bar's panel (with its Cancel) is the place; the page is covered
-    // from the moment the server is restarting, or lost.
-    if (state === "restarting" || linkDown) return { kind: "upgrading", to: s.to, step: stepOf(state, linkDown) };
+    // from the moment the server is restarting until the new connection's answer decides (a reload, or the rollback note).
+    if (state === "restarting" || s.phase === "down" || (linkDown && s.phase === "restarting")) return { kind: "upgrading", to: s.to, step: stepOf(state, linkDown) };
     return { kind: "hidden" };
 }
 
@@ -100,7 +128,7 @@ export function viewOf(s: Started | null, outcome: Outcome | null, state: string
  *  the signals, so it is called from a component or an effect. */
 export function upgradeView(state: string | undefined, reason: string | null): View {
     const s = started();
-    const outcome = s ? outcomeOf(s, srvInfo()?.version, srvConnections()) : null;
+    const outcome = s ? outcomeOf(s, freshSrvVersion(), underwayState(state)) : null;
     return viewOf(s, outcome, state, srvLinkDown(), reason);
 }
 
@@ -109,11 +137,19 @@ export function dismissUpgradeNote(): void {
     clearUpgradeStarted();
 }
 
-/** Called when the server's version or connection changes: reload for the new version. Returns what it decided. */
-export function actOnServer(reload: () => void): Outcome | null {
-    const s = started();
+/**
+ * Called whenever the server's status, its version or the connection changes: moves the phase on, and reloads this tab when
+ * the new version answered. Returns what it decided, or null when this tab started no upgrade.
+ */
+export function actOnServer(state: string | undefined, reload: () => void): Outcome | null {
+    let s = started();
     if (!s) return null;
-    const outcome = outcomeOf(s, srvInfo()?.version, srvConnections());
+    const phase = nextPhase(s.phase, state, srvLinkDown());
+    if (phase !== s.phase) {
+        s = { ...s, phase };
+        keep(s);
+    }
+    const outcome = outcomeOf(s, freshSrvVersion(), underwayState(state));
     if (outcome.kind === "reload") {
         clearUpgradeStarted();
         reload();

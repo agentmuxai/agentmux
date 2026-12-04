@@ -7,9 +7,10 @@
 
 import { createEffect, Match, Switch, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import { Button } from "@/app/element/ui";
 import { appUpdate, releaseDownload } from "@/app/store/app-update";
 import { actOnServer, dismissUpgradeNote, upgradeView } from "@/app/store/headless-upgrade";
-import { srvConnections, srvInfo } from "@/app/store/srv-info";
+import { freshSrvVersion, srvLinkDown } from "@/app/store/srv-info";
 import { getApi } from "@/util/app-api";
 import "./UpgradeOverlay.scss";
 
@@ -20,9 +21,10 @@ const UpgradeOverlay = (): JSX.Element => {
     };
     // The new version answered: reload this tab, which started the upgrade, without asking.
     createEffect(() => {
-        srvInfo();
-        srvConnections();
-        actOnServer(() => getApi().reloadWindow());
+        const state = releaseDownload(appUpdate())?.state;
+        srvLinkDown();
+        freshSrvVersion();
+        actOnServer(state, () => getApi().reloadWindow());
     });
     const upgrading = () => {
         const v = view();
@@ -51,9 +53,9 @@ const UpgradeOverlay = (): JSX.Element => {
                         <div class="headless-upgrade-card">
                             <div class="headless-upgrade-title">{t("headlessUpgrade.rolledBack", { from: v().from })}</div>
                             {v().reason ? <div class="headless-upgrade-reason">{v().reason}</div> : null}
-                            <button type="button" class="headless-upgrade-close" onClick={() => dismissUpgradeNote()}>
-                                {t("headlessUpgrade.close")}
-                            </button>
+                            <div class="headless-upgrade-actions">
+                                <Button onClick={() => dismissUpgradeNote()}>{t("headlessUpgrade.close")}</Button>
+                            </div>
                         </div>
                     </div>
                 )}

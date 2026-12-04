@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     actOnServer,
     clearUpgradeStarted,
+    nextPhase,
     noteUpgradeStarted,
     outcomeOf,
     stepOf,
@@ -15,28 +16,42 @@ import {
     viewOf,
     type Started,
 } from "./headless-upgrade";
-import { noteSrvConnectionLost, noteSrvConnectionOpened, onSrvInfo, srvConnections } from "./srv-info";
+import { freshSrvVersion, noteSrvConnectionLost, noteSrvConnectionOpened, onSrvInfo } from "./srv-info";
 
-const started: Started = { from: "0.60.54", to: "0.60.55", connections: 1 };
+const asked: Started = { from: "0.60.54", to: "0.60.55", phase: "asked" };
+const down: Started = { ...asked, phase: "down" };
+
+describe("how far the restart has gone", () => {
+    it("moves only forward, and a lost connection while agents are waited for is only a lost connection", () => {
+        expect(nextPhase("asked", "waiting", true)).toBe("asked");
+        expect(nextPhase("asked", "waiting", false)).toBe("asked");
+        expect(nextPhase("asked", "restarting", false)).toBe("restarting");
+        expect(nextPhase("asked", "restarting", true)).toBe("down");
+        expect(nextPhase("restarting", "restarting", false)).toBe("restarting");
+        expect(nextPhase("restarting", undefined, true)).toBe("down");
+        expect(nextPhase("down", "ready", false)).toBe("down");
+        expect(nextPhase("down", undefined, false)).toBe("down");
+    });
+});
 
 describe("what the tab does about an upgrade it started", () => {
-    it("reloads when the server answers with the version asked for", () => {
-        expect(outcomeOf(started, "0.60.55", 1)).toEqual({ kind: "reload" });
-        expect(outcomeOf(started, "0.60.55", 2)).toEqual({ kind: "reload" });
+    it("reloads when the current connection says the version asked for", () => {
+        expect(outcomeOf(asked, "0.60.55", true)).toEqual({ kind: "reload" });
+        expect(outcomeOf(down, "0.60.55", false)).toEqual({ kind: "reload" });
     });
 
-    it("keeps waiting while the old server is still the one it was connected to", () => {
-        // The old server waits for agents' turns with this very connection open: not a rollback.
-        expect(outcomeOf(started, "0.60.54", 1)).toEqual({ kind: "waiting" });
-        expect(outcomeOf(started, undefined, 2)).toEqual({ kind: "waiting" });
+    it("says the new version did not start only after the server was seen going down, and the old one answers with no upgrade under way", () => {
+        expect(outcomeOf(down, "0.60.54", false)).toEqual({ kind: "rolled-back", from: "0.60.54", to: "0.60.55" });
+        // The old server that is still there (waiting for agents, or restarting) is no rollback.
+        expect(outcomeOf(down, "0.60.54", true)).toEqual({ kind: "waiting" });
+        // A connection that was lost and came back while agents were waited for: the phase never got past `asked`.
+        expect(outcomeOf(asked, "0.60.54", false)).toEqual({ kind: "waiting" });
+        expect(outcomeOf({ ...asked, phase: "restarting" }, "0.60.54", false)).toEqual({ kind: "waiting" });
     });
 
-    it("says the new version did not start when a later connection reaches the old version", () => {
-        expect(outcomeOf(started, "0.60.54", 2)).toEqual({ kind: "rolled-back", from: "0.60.54", to: "0.60.55" });
-    });
-
-    it("waits on a version that is neither", () => {
-        expect(outcomeOf(started, "0.60.99", 2)).toEqual({ kind: "waiting" });
+    it("waits while the new connection has said nothing yet, or a version that is neither", () => {
+        expect(outcomeOf(down, undefined, false)).toEqual({ kind: "waiting" });
+        expect(outcomeOf(down, "0.60.99", false)).toEqual({ kind: "waiting" });
     });
 });
 
@@ -48,29 +63,30 @@ describe("what the overlay says", () => {
         expect(stepOf(undefined, true)).toBe("starting");
     });
 
-    it("covers the page from the restart, or a lost connection, and not while agents are waited for", () => {
+    it("covers the page from the restart, or a lost connection after the server said it was restarting, and not while agents are waited for", () => {
         const waiting = { kind: "waiting" } as const;
         expect(viewOf(null, null, "restarting", false, null)).toEqual({ kind: "hidden" });
-        expect(viewOf(started, waiting, "waiting", false, null)).toEqual({ kind: "hidden" });
-        expect(viewOf(started, waiting, "ready", false, null)).toEqual({ kind: "hidden" });
-        expect(viewOf(started, waiting, "restarting", false, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "stopping" });
-        expect(viewOf(started, waiting, "restarting", true, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "starting" });
-        expect(viewOf(started, waiting, undefined, true, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "starting" });
+        expect(viewOf(asked, waiting, "waiting", false, null)).toEqual({ kind: "hidden" });
+        expect(viewOf(asked, waiting, "waiting", true, null)).toEqual({ kind: "hidden" });
+        expect(viewOf(asked, waiting, "ready", false, null)).toEqual({ kind: "hidden" });
+        expect(viewOf(asked, waiting, "restarting", false, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "stopping" });
+        expect(viewOf(down, waiting, "restarting", true, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "starting" });
+        expect(viewOf(down, waiting, undefined, true, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "starting" });
     });
 
-    it("shows the rollback with the reason the server has, once a later connection reached the old version", () => {
-        const back = outcomeOf(started, "0.60.54", 2);
-        expect(viewOf(started, back, "ready", false, "The upgrade to 0.60.55 did not finish: it did not answer")).toEqual({
+    it("shows the rollback with the reason the server has", () => {
+        const back = outcomeOf(down, "0.60.54", false);
+        expect(viewOf(down, back, "ready", false, "The upgrade to 0.60.55 did not finish: it did not answer")).toEqual({
             kind: "rolled-back",
             from: "0.60.54",
             to: "0.60.55",
             reason: "The upgrade to 0.60.55 did not finish: it did not answer",
         });
-        expect(viewOf(started, back, "ready", false, null)).toMatchObject({ kind: "rolled-back", reason: null });
+        expect(viewOf(down, back, "ready", false, null)).toMatchObject({ kind: "rolled-back", reason: null });
     });
 });
 
-describe("the note this tab keeps", () => {
+describe("the note this tab keeps, over a whole upgrade", () => {
     beforeEach(() => {
         window.sessionStorage.clear();
         clearUpgradeStarted();
@@ -80,42 +96,71 @@ describe("the note this tab keeps", () => {
         window.sessionStorage.clear();
     });
 
+    const note = () => JSON.parse(window.sessionStorage.getItem("amx-upgrade-started") ?? "null");
+
     it("is written when the upgrade starts and gone when it is cleared", () => {
         onSrvInfo({ version: "0.60.54" });
         noteUpgradeStarted("0.60.55");
-        const kept = JSON.parse(window.sessionStorage.getItem("amx-upgrade-started") ?? "null");
-        expect(kept).toMatchObject({ from: "0.60.54", to: "0.60.55", connections: srvConnections() });
+        expect(note()).toEqual({ from: "0.60.54", to: "0.60.55", phase: "asked" });
         clearUpgradeStarted();
-        expect(window.sessionStorage.getItem("amx-upgrade-started")).toBeNull();
+        expect(note()).toBeNull();
         expect(upgradeView("restarting", null)).toEqual({ kind: "hidden" });
     });
 
-    it("reloads this tab once, only when the server answers with the version asked for", () => {
+    it("reloads once when the new server answers on the next connection, however the old connection's answer lingers", () => {
         const reload = vi.fn();
         onSrvInfo({ version: "0.60.54" });
         noteUpgradeStarted("0.60.55");
-        // The old server answers on the same connection: nothing happens.
-        expect(actOnServer(reload)).toEqual({ kind: "waiting" });
-        // The connection drops, and the new server answers on the next one.
+        expect(actOnServer("waiting", reload)).toEqual({ kind: "waiting" });
+        expect(actOnServer("restarting", reload)).toEqual({ kind: "waiting" });
+        expect(note().phase).toBe("restarting");
         noteSrvConnectionLost();
+        expect(actOnServer("restarting", reload)).toEqual({ kind: "waiting" });
+        expect(note().phase).toBe("down");
+        // The new connection is open but has said nothing: the last connection's version is not its answer.
         noteSrvConnectionOpened();
+        expect(freshSrvVersion()).toBeUndefined();
+        expect(actOnServer(undefined, reload)).toEqual({ kind: "waiting" });
+        expect(upgradeView(undefined, null)).toEqual({ kind: "upgrading", to: "0.60.55", step: "starting" });
         onSrvInfo({ version: "0.60.55" });
-        expect(actOnServer(reload)).toEqual({ kind: "reload" });
+        expect(actOnServer(undefined, reload)).toEqual({ kind: "reload" });
         expect(reload).toHaveBeenCalledTimes(1);
-        // The note is gone, so a second look does not reload again.
-        expect(actOnServer(reload)).toBeNull();
+        expect(note()).toBeNull();
+        expect(actOnServer(undefined, reload)).toBeNull();
         expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it("says the new version did not start when the next connection is the old version again", () => {
+    it("says the new version did not start when the old one answers on a new connection after the server went down restarting", () => {
         const reload = vi.fn();
         onSrvInfo({ version: "0.60.54" });
         noteUpgradeStarted("0.60.55");
+        actOnServer("restarting", reload);
         noteSrvConnectionLost();
+        actOnServer("restarting", reload);
         noteSrvConnectionOpened();
+        // Before the new connection's `srvinfo` there is no verdict, whatever the last connection said.
+        expect(upgradeView(undefined, null)).not.toMatchObject({ kind: "rolled-back" });
         onSrvInfo({ version: "0.60.54" });
-        expect(actOnServer(reload)).toEqual({ kind: "rolled-back", from: "0.60.54", to: "0.60.55" });
+        expect(actOnServer("ready", reload)).toEqual({ kind: "rolled-back", from: "0.60.54", to: "0.60.55" });
         expect(reload).not.toHaveBeenCalled();
         expect(upgradeView("ready", "why")).toMatchObject({ kind: "rolled-back", reason: "why" });
+        // Closing the note ends it, and the tab no longer follows the upgrade.
+        clearUpgradeStarted();
+        expect(upgradeView("ready", null)).toEqual({ kind: "hidden" });
+    });
+
+    it("is not fooled by a connection that drops and returns while agents are still waited for", () => {
+        const reload = vi.fn();
+        onSrvInfo({ version: "0.60.54" });
+        noteUpgradeStarted("0.60.55");
+        actOnServer("waiting", reload);
+        noteSrvConnectionLost();
+        actOnServer("waiting", reload);
+        noteSrvConnectionOpened();
+        onSrvInfo({ version: "0.60.54" });
+        expect(actOnServer("waiting", reload)).toEqual({ kind: "waiting" });
+        expect(note().phase).toBe("asked");
+        expect(upgradeView("waiting", null)).toEqual({ kind: "hidden" });
+        expect(reload).not.toHaveBeenCalled();
     });
 });
