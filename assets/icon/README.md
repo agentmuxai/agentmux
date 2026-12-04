@@ -22,7 +22,7 @@ No image tools needed: the script reads the rectangles from the SVG and draws th
 
 ## What it writes
 
-- Linux: `assets/linux/icons/hicolor/<size>/apps/agentmux.png` (16 to 512).
+- Linux: `assets/linux/icons/hicolor/<size>/apps/agentmux.png` (16 to 512), and `assets/linux/icons/hicolor/scalable/apps/agentmux.svg` for launchers that draw the icon large (`scripts/install-linux-desktop.sh` installs both).
 - Windows: `crates/cef/resources/win/agentmux.ico` (16, 24, 32, 48, 64, 256), used by the exe, the launcher, srv and mcp. `agentmux-light.ico` is the same picture: the host embeds it as resource 2 and swaps the window icon to it while Windows is in light mode (`crates/cef/src/client/window_icon.rs`), a swap that stays so the host needs no change.
 - The frontend's `frontend/app/asset/agentmux-icon.png` (256), and the tray and notification PNGs `assets/favicon-{71,150,300}x*.png`.
 - MSIX (`packaging/msix/assets/`): the Store and tile logos (`StoreLogo`, `Square44x44Logo`, `Square71/150/310`, `Wide310x150`) and the taskbar sets (`Square44x44Logo.targetsize-N_altform-unplated` and `..._altform-lightunplated`): all the same tile.
