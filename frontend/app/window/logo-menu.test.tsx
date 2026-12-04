@@ -616,14 +616,14 @@ describe("the menu button's glyph", () => {
         const drawn = [...svg.querySelectorAll("rect")].map((r) => ["x", "y", "width", "height"].map((a) => Number(r.getAttribute(a))));
         expect(drawn).toHaveLength(4);
         for (const rect of drawn) for (const v of rect) expect(Number.isInteger(v)).toBe(true);
-        // The shape of frontend/app/asset/logo-mark.svg (its blocks span 384 units; 32 to a grid unit, 12 units
-        // across) with every edge moved to the nearest of the 5 cells.
-        const cells = (n: number) => Math.round(((n / 32 - 2) * 5) / 12);
-        const mark = [...logoMark.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)"/g)].map((m) => {
-            const [x, y, w, h] = m.slice(1).map(Number);
-            return [cells(x), cells(y), cells(x + w) - cells(x), cells(y + h) - cells(y)];
-        });
-        expect(drawn).toEqual(mark);
+        // The icon's shape on 5 cells (frontend/app/asset/logo-mark.svg is the same four blocks on 512 units): the bar, the
+        // two right-hand blocks and every gap are one cell thick, as in the icon, where the bar and the right blocks are one thickness.
+        expect(drawn).toEqual([
+            [0, 0, 5, 1],
+            [0, 2, 2, 3],
+            [3, 2, 2, 1],
+            [3, 4, 2, 1],
+        ]);
     });
 
     it("sizes its cell in whole device pixels at any chrome zoom, so no edge of the mark drifts against another", () => {
