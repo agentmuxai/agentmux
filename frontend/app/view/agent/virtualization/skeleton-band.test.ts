@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { LayoutView, RowPosition } from "../../../store/agent-pane-layout/reducer";
+import { windowRangeOf, type LayoutView, type RowPosition } from "../../../store/agent-pane-layout/reducer";
+import { initialState } from "../../../store/agent-pane-layout/types";
 import { SKELETON_MAX_ROWS, skeletonRows } from "./skeleton-band";
 
 const rowsOf = (n: number, height = 100): RowPosition[] =>
@@ -34,5 +35,21 @@ describe("skeletonRows", () => {
     it("never draws more than the cap, however small the rows", () => {
         const rows = rowsOf(2000, 4);
         expect(skeletonRows(view(rows, 1000, 1010), 100_000).length).toBeLessThanOrEqual(SKELETON_MAX_ROWS);
+    });
+
+    it("with the window's overscan, covers a viewport that grew by more than the overscan (the composer emptying on a send)", () => {
+        // The overscan is a few hundred px; a larger composer than that empties on a send. What the window has not
+        // reached yet is a placeholder of the row's own height, not a hole, until the next frame mounts the row.
+        const rows = rowsOf(200, 20);
+        const s = initialState();
+        const bottom = rows[199].end;
+        const w = windowRangeOf(rows, bottom - 800, 800, s.overscan, s.overscanPx);
+        const band = new Set(skeletonRows(view(rows, w.startIndex, w.endIndex)).map((r) => r.index));
+        const grownTop = bottom - 800 - 450; // 450 px taller viewport: the scroll position clamps down by 450
+        for (const r of rows) {
+            if (r.end > grownTop && r.start < bottom - 800) {
+                expect(r.index >= w.startIndex || band.has(r.index)).toBe(true);
+            }
+        }
     });
 });

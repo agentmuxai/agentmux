@@ -550,6 +550,16 @@ pub fn resolve_global_output_zone(
     mstore: &Option<Arc<crate::backend::storage::store::Store>>,
     block_id: &str,
 ) -> Option<String> {
+    resolve_global_output_zone_with(mstore, block_id, crate::backend::agent_session::global_transcript_store().is_some())
+}
+
+/// [`resolve_global_output_zone`] with whether the global transcript store opened. Without it nothing is written to the
+/// agent's zone and a pane reads its own copy, which an archive deleted: the marker is then what keeps Restore reachable.
+pub(crate) fn resolve_global_output_zone_with(
+    mstore: &Option<Arc<crate::backend::storage::store::Store>>,
+    block_id: &str,
+    store_available: bool,
+) -> Option<String> {
     let store = mstore.as_ref()?;
     let block = store
         .must_get::<crate::backend::obj::Block>(block_id)
@@ -562,6 +572,7 @@ pub fn resolve_global_output_zone(
     // own copy, which an archive deletes, so its marker is what keeps Restore reachable; a Restore clears it when the pane
     // has newer output (`session_archive::restore_session_output`).
     let reads_zone = zone.is_some()
+        && store_available
         && crate::backend::providers::get_provider(&crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).is_none();
     let archived = block
         .meta

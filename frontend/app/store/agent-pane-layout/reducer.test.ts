@@ -382,7 +382,7 @@ describe("agent-pane-layout reducer", () => {
         };
 
         it("returns the rows overlapping the viewport, padded by overscan", () => {
-            let s = { ...build(), overscanPx: 0 }; // 20 rows × 100px = 2000px; overscan default 5, no pixel overscan
+            let s = { ...build(), overscan: 5, overscanPx: 0 }; // 20 rows × 100px = 2000px; five rows of overscan, no pixel overscan
             s = apply(s, { type: "Scrolled", scrollTop: 1000, viewportPx: 300 });
             const w = windowRange(s);
             // Rows are 100px + ROW_GAP_PX apart: row 9 spans 936..1036 and
@@ -393,7 +393,7 @@ describe("agent-pane-layout reducer", () => {
         });
 
         it("covers at least overscanPx past each edge when the rows are thin", () => {
-            // 40 rows of 20px (24px apart): five rows of overscan is only 120px.
+            // 40 rows of 20px (24px apart): the default three rows of overscan is only 72px.
             let s = initialState();
             const ids = Array.from({ length: 40 }, (_, i) => `t${i}`);
             s = apply(s, { type: "NodesChanged", orderedIds: ids });
@@ -422,9 +422,19 @@ describe("agent-pane-layout reducer", () => {
             for (const id of ids) s = apply(s, { type: "RowMeasured", nodeId: id, state: "collapsed", cssPx: 20 });
             const contentEnd = positions(s)[59].end;
             const before = windowRangeOf(positions(s), contentEnd - 800, 800, s.overscan, s.overscanPx);
-            const grownTop = contentEnd - 800 - 400; // 400px taller viewport at the bottom: the scroll position clamps down by 400
+            const grownTop = contentEnd - 800 - 250; // 250px taller viewport at the bottom (a composer of a few lines): the scroll position clamps down by 250
             const firstVisible = positions(s).findIndex((p) => p.end > grownTop);
             expect(before.startIndex).toBeLessThanOrEqual(firstVisible);
+        });
+
+        it("mounts 3 rows or 300 px past the view, no more: what a frame costs follows how much the page carries", () => {
+            // Measured on twenty streaming panes (100 keys a second): at 600 px and 5 rows the layer pass took 12.7 and
+            // 12.8 ms a frame and the main frame 22 ms; at 300 px and 3 rows, 8.4 and 7.6 ms and 15 ms, with 23% to 29%
+            // fewer elements on the page and no blank stretch in a fast scroll. A larger window is a cost in every
+            // pane's every frame; change these only with a measurement (docs/specs/REPORT_TYPING_AT_THE_DISPLAY_FLOOR_2026_12_03.md).
+            const s = initialState();
+            expect(s.overscan).toBe(3);
+            expect(s.overscanPx).toBe(300);
         });
 
         it("empty region → empty range", () => {

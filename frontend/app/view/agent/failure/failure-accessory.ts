@@ -124,6 +124,7 @@ export interface FailureViewState {
 /** Per-class sigil. */
 const ICON: Record<AgentFailure["code"], string> = {
     auth: "🔐",
+    route_refused: "🚧",
     rate_limited: "⏱",
     overloaded: "🌀",
     network: "🌐",
@@ -360,7 +361,7 @@ export function failureToRow(f: AgentFailure, view: FailureViewState, on: Failur
                 });
             }
             break;
-        default: // killed, no_output, unknown_non_zero
+        default: // killed, no_output, unknown_non_zero, route_refused
             actions.push({ ...retry, label: "Retry" });
             break;
     }

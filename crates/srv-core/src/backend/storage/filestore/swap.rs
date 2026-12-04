@@ -82,8 +82,10 @@ pub struct SwapStamps<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwapOutcome {
     /// Done. `tail` is the bytes of the old file's end that were copied across, `old_size` the
-    /// size the old file had, and `new_gen` the counted generation the file now has.
-    Swapped { old_size: i64, tail: i64, new_gen: String },
+    /// size the old file had, `new_gen` the counted generation the file now has, and `hold_ms` how
+    /// long the call waited for and held the store's writer (the number the hourly pass budgets:
+    /// #49143).
+    Swapped { old_size: i64, tail: i64, new_gen: String, hold_ms: u64 },
     /// The old file is not what the build read: another generation (it was rewritten, repaired,
     /// trimmed or swapped), or it shrank. The build is out of date and is thrown away.
     Stale,
@@ -125,6 +127,9 @@ impl FileStore {
         debug_assert!(plan.next != plan.name && !plan.drop.contains(&plan.name) && !plan.drop.contains(&plan.next));
         let now = agentmux_common::time::now_ms();
         let opts_json = serde_json::to_string(&super::FileOpts::default())?;
+        // The number the hourly pass budgets: from here until the writer is free again (the lock's
+        // wait, the body, and the commit). #49143.
+        let started = std::time::Instant::now();
         let outcome = self.write_txn(|tx| {
             let Some(old) = super::counter::read_row(tx, zone_id, plan.name)? else { return Ok(SwapOutcome::Stale) };
             // `counter()` is the epoch only while nothing has rewritten the file's bytes.
@@ -143,38 +148,9 @@ impl FileStore {
             if next_row.counter().is_none() {
                 return Ok(SwapOutcome::NotBuilt);
             }
-            let tail = old.size - base.size;
-            if tail > plan.max_tail {
+            let Some(tail) = copy_tail_in_tx(tx, zone_id, plan, base, old.size, old.modts, now, &opts_json)? else {
                 return Ok(SwapOutcome::Behind { old_size: old.size });
-            }
-            let mut bytes = if tail > 0 {
-                super::counter::read_bytes_exact(tx, zone_id, plan.name, base.size, tail)?
-                    .ok_or_else(|| StoreError::Other(format!("{zone_id}/{}: tail {}..{} not stored", plan.name, base.size, old.size)))?
-            } else {
-                Vec::new()
             };
-            if bytes.last().is_some_and(|b| *b != b'\n') {
-                // An unterminated last line is still being written, unless the file has not been written to for
-                // `settle_ms`: then it is a torn write nobody will finish, and it is left out of the copy.
-                if plan.settle_ms <= 0 || now - old.modts < plan.settle_ms {
-                    return Ok(SwapOutcome::Behind { old_size: old.size });
-                }
-                let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-                bytes.truncate(whole);
-            }
-            if !bytes.is_empty() {
-                let (pos, _) = Self::append_in_tx(tx, zone_id, plan.next, &bytes, AppendMode::Lines, now)?;
-                if let Some(rename) = plan.renames.iter().find(|r| r.to.ends_with(".tsidx")) {
-                    // A tail with no record of its own keeps the time of the record before it, which is how
-                    // an unstamped line is read; a time is made up only for a file with no records at all.
-                    let covered = super::counter::read_row(tx, zone_id, rename.from)?.is_some_and(|r| r.size > 0);
-                    let stamps = tail_stamps(tx, zone_id, plan.stamps, base.size, &bytes, pos.offset, now, covered)?;
-                    if !stamps.is_empty() {
-                        ensure_counted_file(tx, zone_id, rename.from, now, &opts_json)?;
-                        Self::append_in_tx(tx, zone_id, rename.from, stamps.as_bytes(), AppendMode::Raw, now)?;
-                    }
-                }
-            }
             // Deletes first, then renames: a rename onto a name that still exists would collide.
             let mut gone: Vec<&str> = vec![plan.name];
             gone.extend(plan.drop.iter().copied());
@@ -201,8 +177,17 @@ impl FileStore {
                 .and_then(|r| r.counter())
                 .map(|(gen, _)| gen)
                 .ok_or_else(|| StoreError::Other(format!("{zone_id}/{}: no counted epoch after the swap", plan.name)))?;
-            Ok(SwapOutcome::Swapped { old_size: old.size, tail, new_gen })
+            // `hold_ms` is filled in below, once the writer is free again: inside the transaction
+            // there is nothing to measure it with.
+            Ok(SwapOutcome::Swapped { old_size: old.size, tail, new_gen, hold_ms: 0 })
         })?;
+        let hold_ms = started.elapsed().as_millis() as u64;
+        let outcome = match outcome {
+            SwapOutcome::Swapped { old_size, tail, new_gen, .. } => {
+                SwapOutcome::Swapped { old_size, tail, new_gen, hold_ms }
+            }
+            other => other,
+        };
         if matches!(outcome, SwapOutcome::Swapped { .. }) {
             let mut forget: Vec<&str> = vec![plan.name, plan.next];
             forget.extend(plan.drop.iter().copied());
@@ -213,6 +198,54 @@ impl FileStore {
         }
         Ok(outcome)
     }
+}
+
+/// Copy what the old file gained since the build onto `next`, with the receive-time records of those
+/// lines. `Ok(Some(tail))` is the old file's bytes past `base.size`; `Ok(None)` means the swap must
+/// wait (`Behind`: more than `max_tail`, or an unterminated last line still being written).
+fn copy_tail_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    zone_id: &str,
+    plan: &SwapPlan<'_>,
+    base: &SwapBase,
+    old_size: i64,
+    old_modts: i64,
+    now: i64,
+    opts_json: &str,
+) -> Result<Option<i64>, StoreError> {
+    let tail = old_size - base.size;
+    if tail > plan.max_tail {
+        return Ok(None);
+    }
+    let mut bytes = if tail > 0 {
+        super::counter::read_bytes_exact(tx, zone_id, plan.name, base.size, tail)?
+            .ok_or_else(|| StoreError::Other(format!("{zone_id}/{}: tail {}..{} not stored", plan.name, base.size, old_size)))?
+    } else {
+        Vec::new()
+    };
+    if bytes.last().is_some_and(|b| *b != b'\n') {
+        // An unterminated last line is still being written, unless the file has not been written to for
+        // `settle_ms`: then it is a torn write nobody will finish, and it is left out of the copy.
+        if plan.settle_ms <= 0 || now - old_modts < plan.settle_ms {
+            return Ok(None);
+        }
+        let whole = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        bytes.truncate(whole);
+    }
+    if !bytes.is_empty() {
+        let (pos, _) = FileStore::append_in_tx(tx, zone_id, plan.next, &bytes, AppendMode::Lines, now)?;
+        if let Some(rename) = plan.renames.iter().find(|r| r.to.ends_with(".tsidx")) {
+            // A tail with no record of its own keeps the time of the record before it, which is how
+            // an unstamped line is read; a time is made up only for a file with no records at all.
+            let covered = super::counter::read_row(tx, zone_id, rename.from)?.is_some_and(|r| r.size > 0);
+            let stamps = tail_stamps(tx, zone_id, plan.stamps, base.size, &bytes, pos.offset, now, covered)?;
+            if !stamps.is_empty() {
+                ensure_counted_file(tx, zone_id, rename.from, now, opts_json)?;
+                FileStore::append_in_tx(tx, zone_id, rename.from, stamps.as_bytes(), AppendMode::Raw, now)?;
+            }
+        }
+    }
+    Ok(Some(tail))
 }
 
 /// The receive-time records for the lines copied across: the old sidecar's records from `read_to`

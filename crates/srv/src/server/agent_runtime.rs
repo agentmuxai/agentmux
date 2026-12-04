@@ -169,7 +169,25 @@ pub fn runtime_of(status: &AgentStatus) -> (AgentRuntimeState, Option<String>, O
     };
     let desired = desired_from(recorded, state);
     let (state, detail) = wanted_running_is_idle(state, detail, desired, status.controller);
+    let (state, detail) = stop_ends_what_is_left_over(state, detail, desired, status.controller);
     (state, detail, resets_at, desired)
+}
+
+/// An agent wanted stopped with no controller has no process, so a sign-in failure it was left with, or a registration that
+/// lingers (which reads as idle), does not say what it is: it is `stopped`. Without this an agent that `Agents stop` set
+/// wanted stopped went on showing `signed_out` or `idle` and `delete` refused it as running. Only the runtime row reads
+/// this: whether a message or a bulletin reaches the agent is the availability view's own answer.
+pub fn stop_ends_what_is_left_over(
+    state: AgentRuntimeState,
+    detail: Option<String>,
+    desired: AgentDesiredState,
+    has_controller: bool,
+) -> (AgentRuntimeState, Option<String>) {
+    if desired == AgentDesiredState::Stopped && !has_controller && matches!(state, AgentRuntimeState::SignedOut | AgentRuntimeState::Idle) {
+        (AgentRuntimeState::Stopped, None)
+    } else {
+        (state, detail)
+    }
 }
 
 /// Why a start would be refused, for an agent that is stopped and wanted running: its block says running,
@@ -727,6 +745,23 @@ mod tests {
         assert_eq!(runtime_of(&status(stopped, Wanted::Unset, true)), (off, None, None, off_wanted));
         let limited = Availability::Limited { resets_at_ms: Some(9_000), since_ms: 7 };
         assert_eq!(runtime_of(&status(limited, Wanted::Unset, true)), (AgentRuntimeState::Limited, Some("usage_limit".into()), Some(9_000), AgentDesiredState::Running));
+    }
+
+    /// An agent `Agents stop` set wanted stopped, signed out or idle with no controller, did not read stopped, so `delete` refused it
+    /// as running.
+    #[test]
+    fn an_agent_wanted_stopped_with_no_controller_reads_stopped_whatever_a_stored_sign_in_failure_or_registration_says() {
+        use crate::backend::agent_status::{Pane, Reach};
+        let status = |availability, wanted, controller| AgentStatus { availability, pane: Pane::Parked, wanted, api: Reach::Online, controller };
+        let stopped = (AgentRuntimeState::Stopped, None, None, AgentDesiredState::Stopped);
+        for left_over in [Availability::SignedOut { since_ms: 1 }, Availability::Idle { quiet_for_ms: None }, Availability::Unknown] {
+            assert_eq!(runtime_of(&status(left_over, Wanted::Stopped, false)), stopped, "{left_over:?}");
+            assert_ne!(runtime_of(&status(left_over, Wanted::Stopped, true)).0, AgentRuntimeState::Stopped, "{left_over:?}: a controller still holds it");
+            assert_ne!(runtime_of(&status(left_over, Wanted::Running, false)).0, AgentRuntimeState::Stopped, "{left_over:?}: wanted running, it is what it says");
+            assert_ne!(runtime_of(&status(left_over, Wanted::Unset, false)).0, AgentRuntimeState::Stopped, "{left_over:?}: nothing asked for a stop");
+        }
+        let limited = Availability::Limited { resets_at_ms: Some(9_000), since_ms: 7 };
+        assert_eq!(runtime_of(&status(limited, Wanted::Stopped, false)).0, AgentRuntimeState::Limited, "a limit keeps its reset");
     }
 
     #[test]

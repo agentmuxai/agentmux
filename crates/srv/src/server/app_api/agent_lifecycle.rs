@@ -210,7 +210,9 @@ pub(super) async fn stop(state: &AppState, actor: &Actor, req: &LifecycleRequest
     let Some(block_id) = target.block_id.clone() else {
         return Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "stopped": false, "note": "already stopped: it has no process" }));
     };
-    if !may_have_process(&target) {
+    // No controller is no process to end (a signed-out agent's launch was refused, a stopped one's registration lingers): the
+    // stop is the wanted state alone, and answers at once rather than waiting out a window for a teardown that finds nothing.
+    if !may_have_process(&target) || crate::backend::blockcontroller::get_controller(&block_id).is_none() {
         crate::server::app_api::agent_attach::set_desired(&state.mstore, &block_id, crate::server::app_api::agent_attach::DESIRED_STOPPED);
         return Ok(json!({ "agent": target.name, "agent_id": target.agent_id, "stopped": false, "block_id": block_id, "note": "already stopped" }));
     }

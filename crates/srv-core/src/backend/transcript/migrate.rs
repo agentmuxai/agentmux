@@ -63,6 +63,10 @@ pub struct Options {
     /// a torn write nobody will finish (the process died mid-line): the swap leaves that fragment out
     /// instead of waiting for it for ever. 0 or less: never.
     pub settle_ms: i64,
+    /// The budget for one swap's hold on the store's writer (#49143). A swap that holds (or waits
+    /// for) the writer longer than this is counted and named in the pass summary, so a pass that
+    /// stops being bounded is visible in the log without a lab.
+    pub hold_budget_ms: u64,
 }
 
 impl Default for Options {
@@ -77,6 +81,7 @@ impl Default for Options {
             swap_attempts: 5,
             busy_ms: 10 * 60 * 1000,
             settle_ms: 60 * 60 * 1000,
+            hold_budget_ms: 250,
         }
     }
 }
@@ -117,6 +122,9 @@ pub struct Report {
     pub stats: compact::Stats,
     /// This pass made `output.next` (so it, and only it, deletes it if the pass does not finish).
     pub created_next: bool,
+    /// How long the swap held (or waited for) the store's writer, in ms; 0 when there was no swap.
+    /// The pass budgets this (#49143).
+    pub swap_hold_ms: u64,
 }
 
 impl Report {
@@ -131,6 +139,7 @@ impl Report {
             windows: 0,
             stats: compact::Stats::default(),
             created_next: false,
+            swap_hold_ms: 0,
         }
     }
 }
@@ -610,7 +619,10 @@ fn run_zone(fs: &Arc<FileStore>, zone: &str, opts: &Options, stop: &AtomicBool, 
             }
             let base = SwapBase { gen: b.gen.clone(), size: b.pos };
             match swap_with_record(fs, zone, &base, &b, size, opts)? {
-                SwapOutcome::Swapped { new_gen, .. } => break Outcome::Swapped { new_gen },
+                SwapOutcome::Swapped { new_gen, hold_ms, .. } => {
+                    b.report.swap_hold_ms = hold_ms;
+                    break Outcome::Swapped { new_gen };
+                }
                 SwapOutcome::Stale => break Outcome::Stale,
                 SwapOutcome::NotBuilt => return Err("the built file is not counted".to_string()),
                 SwapOutcome::Behind { .. } => {
@@ -713,7 +725,14 @@ pub fn migrate_all(fs: &Arc<FileStore>, prefix: &str, opts: &Options, stop: &Ato
         if fs.stat(&zone, "output").ok().flatten().is_none() {
             continue;
         }
-        reports.push(migrate_zone(fs, &zone, opts, stop));
+        let report = migrate_zone(fs, &zone, opts, stop);
+        let swapped = matches!(report.outcome, Outcome::Swapped { .. });
+        reports.push(report);
+        // Yield between swaps, not just between windows: a writer queued behind the swap of one zone
+        // gets a turn before the next zone takes the store's writer again (#49143).
+        if swapped && !opts.pause.is_zero() {
+            std::thread::sleep(opts.pause);
+        }
     }
     reports
 }

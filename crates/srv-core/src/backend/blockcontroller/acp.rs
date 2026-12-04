@@ -127,7 +127,7 @@ fn is_session_replay(loading: bool, is_session_response: bool) -> bool {
 /// `cwd`: the pane's working directory (`~` expanded; a relative one resolved
 /// against the server's, as `Command::current_dir` resolves it), else the
 /// directory the agent process itself starts in.
-pub(super) fn session_cwd(working_dir: &str) -> String {
+pub fn session_cwd(working_dir: &str) -> String {
     let here = std::env::current_dir().unwrap_or_default();
     let dir = if working_dir.is_empty() {
         here.clone()

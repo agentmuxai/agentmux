@@ -90,7 +90,7 @@ fn act(state: &AppState, req: &AgentSpendReq) -> Result<(AgentSpendResult, Strin
     let result = AgentSpendResult {
         cap_usd: cap::agent_cap(&state.mstore, &settings, &def.id),
         spent_usd: spend::today(&def.slug, agentmux_common::time::now_ms()).cost_usd,
-        applies: crate::server::spend_watch::spends_through_gateway(state, &def.id),
+        applies: crate::server::spend_watch::counts_spend(state, &def.id),
         own_cap: cap::has_own_cap(&state.mstore, &def.id),
         default_cap_usd: cap::default_agent_cap(&settings),
     };
