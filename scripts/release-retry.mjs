@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+// Copyright 2026, AgentMux Corp
+// SPDX-License-Identifier: Apache-2.0
+
+// Retry by rule (docs/specs/SPEC_ROBUST_CI_AND_RELEASE_2026_12_03.md item 4). A release run that failed for a known infrastructure
+// reason is run again once, failed jobs only; any other failure stays red. The known reasons are scripts/release-retry-rules.json.
+//
+//   node scripts/release-retry.mjs [--repo agentmuxai/agentmux] [--hours 12] [--dry-run]
+//
+// It looks at the newest run of release.yml. It tries again only when that run is finished, failed, is its first attempt, is not
+// older than --hours, and EVERY failed job of it has a log that matches a rule: a run with one failure the list does not know is a
+// real failure, and re-running it would only hide that. The summary names jobs and rule ids, never log text. Exit 0 always.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import { realGet } from "./release-channels.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const TAIL_BYTES = 400_000;
+
+export const loadRules = (file = join(HERE, "release-retry-rules.json")) => JSON.parse(readFileSync(file, "utf8")).rules.map((r) => ({ ...r, re: new RegExp(r.pattern, "i") }));
+
+/** What to do with a finished run: `{ action: "retry" | "leave", reason, jobs: [{ name, rule }] }`. `failed` is [{ name, log }]. */
+export function decide({ run, failed, rules, now = Date.now(), hours = 12 }) {
+    if (run.status !== "completed" || run.conclusion !== "failure") return { action: "leave", reason: "the run did not fail", jobs: [] };
+    if (run.run_attempt !== 1) return { action: "leave", reason: "this is already a second attempt: one retry only", jobs: [] };
+    if (now - Date.parse(run.created_at) > hours * 3600_000) return { action: "leave", reason: `the run is older than ${hours} hours`, jobs: [] };
+    if (failed.length === 0) return { action: "leave", reason: "no failed job was found", jobs: [] };
+    const jobs = failed.map((j) => ({ name: j.name, rule: rules.find((r) => r.re.test(j.log))?.id ?? null }));
+    const unknown = jobs.filter((j) => !j.rule);
+    if (unknown.length) return { action: "leave", reason: `no rule matches the failure of: ${unknown.map((j) => j.name).join(", ")}`, jobs };
+    return { action: "retry", reason: "every failed job matches a known infrastructure failure", jobs };
+}
+
+/** The summary line(s): job names and rule ids only. */
+export function summary(d, runUrl = "") {
+    const lines = [`**Release retry:** ${d.action === "retry" ? "trying the failed jobs again (once)" : "left as it is"}: ${d.reason}.`];
+    for (const j of d.jobs) lines.push(`- ${j.name}: ${j.rule ?? "no rule"}`);
+    if (runUrl) lines.push("", runUrl);
+    return lines.join("\n") + "\n";
+}
+
+async function json(get, url, init) {
+    const res = await get(url, init);
+    if (res.status < 200 || res.status > 299) throw new Error(`${init?.method ?? "GET"} ${new URL(url).pathname} answered ${res.status}`);
+    return res.bytes.length ? JSON.parse(Buffer.from(res.bytes).toString("utf8")) : {};
+}
+
+async function main(argv) {
+    const arg = (n, d) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : d);
+    const repo = arg("--repo", "agentmuxai/agentmux");
+    const get = realGet();
+    const api = `https://api.github.com/repos/${repo}`;
+    const { workflow_runs: runs } = await json(get, `${api}/actions/workflows/release.yml/runs?per_page=1`);
+    if (!runs.length) return console.log("No release run.");
+    const run = runs[0];
+    const { jobs } = await json(get, `${api}/actions/runs/${run.id}/jobs?per_page=100`);
+    const failed = [];
+    for (const j of jobs.filter((x) => x.conclusion === "failure")) {
+        const res = await get(`${api}/actions/jobs/${j.id}/logs`);
+        const bytes = res.status === 200 ? res.bytes.slice(-TAIL_BYTES) : new Uint8Array();
+        failed.push({ name: j.name, log: Buffer.from(bytes).toString("utf8") });
+    }
+    const d = decide({ run, failed, rules: loadRules(), hours: Number(arg("--hours", 12)) });
+    if (d.action === "retry" && !argv.includes("--dry-run")) await json(get, `${api}/actions/runs/${run.id}/rerun-failed-jobs`, { method: "POST" });
+    process.stdout.write(summary(d, run.html_url));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) main(process.argv.slice(2)).catch((e) => (console.error(e.message), process.exit(2)));
