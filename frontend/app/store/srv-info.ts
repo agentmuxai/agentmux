@@ -47,6 +47,15 @@ export function freshSrvVersion(): string | undefined {
     return srvInfoFresh() ? srvInfo()?.version : undefined;
 }
 
+/**
+ * What srv reported on the *current* connection: null from the moment a connection opens until its `srvinfo` arrives. What the
+ * server offers (`server-caps.ts`) is read through this, so a reconnect that reaches a different server never shows the old
+ * one's capabilities in between.
+ */
+export function freshSrvInfo(): SrvInfo | null {
+    return srvInfoFresh() ? srvInfo() : null;
+}
+
 /** Called when the WebSocket connection closes. */
 export function noteSrvConnectionLost(): void {
     setSrvLinkDown(true);
@@ -98,6 +107,9 @@ export function onSrvInfo(data: Partial<SrvInfo> | null | undefined): boolean {
         userName: data.userName ?? "",
         hostName: data.hostName ?? "",
         homeDir: data.homeDir ?? null,
+        // A srv from before the server kinds says neither: the page then knows nothing of what it offers (`server-caps.ts`).
+        serverKind: data.serverKind ?? "",
+        caps: data.caps ?? {},
     });
     return true;
 }
