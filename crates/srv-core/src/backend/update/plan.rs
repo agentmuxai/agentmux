@@ -119,6 +119,16 @@ pub async fn plan(ask: bool) -> UpdatePlan {
         Ok(version) => plan.rollback_to = Some(version),
         Err(why) => plan.rollback_blocked = Some(why),
     }
+    // What would keep the new version from starting, said before anything stops: the same words the click is refused with.
+    if plan.blocked.is_none() && plan.state == "available" && plan.install_first.is_none() && status.can_download {
+        plan.blocked = status.latest.as_deref().and_then(crate::registry::shared_guard::beside_refusal_recent);
+    }
+    if let Some(version) = plan.rollback_to.clone() {
+        if let Some(why) = crate::registry::shared_guard::beside_refusal_recent(&version) {
+            plan.rollback_to = None;
+            plan.rollback_blocked = Some(why);
+        }
+    }
     plan.rollback = super::rollback::progress();
     plan.failure = super::handover::last_failure();
     plan

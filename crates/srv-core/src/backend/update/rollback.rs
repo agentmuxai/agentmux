@@ -100,6 +100,9 @@ pub fn available() -> Result<String, String> {
 pub fn start(now: bool) -> Result<Rollback, String> {
     let status = check::current_status();
     let (_, version) = target(&check::install_kind(), &status.current, check::build_floor())?;
+    if let Some(why) = crate::registry::shared_guard::beside_refusal(&version) {
+        return Err(why);
+    }
     if let Some(d) = status.download.as_ref().filter(|d| matches!(d.state.as_str(), "waiting" | "restarting")) {
         return Err(format!("AgentMux is already upgrading to {}", d.version));
     }

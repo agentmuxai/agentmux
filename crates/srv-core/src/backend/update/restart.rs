@@ -338,6 +338,12 @@ pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> 
         return Err(why);
     }
     let (d, target) = choose(&check::current_status())?;
+    // Before anything waits or stops: another AgentMux of another version would keep the new one from starting.
+    if matches!(target, Handover::Headless) {
+        if let Some(why) = crate::registry::shared_guard::beside_refusal(&d.version) {
+            return Err(why);
+        }
+    }
     *current += 1;
     let run_id = *current;
     // With nobody to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
