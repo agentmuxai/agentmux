@@ -232,7 +232,9 @@ pub fn observe_claude_frame(block_id: &str, frame: &Value) {
             r.catalog_window = model.as_deref().and_then(crate::backend::model_gateway::catalog::window_of_model);
             r.model = model;
         }
-        if tokens < HINT_REARM_BELOW {
+        // A route agent's hint is sized by its catalog window, so it is re-armed below that window's share, not the fixed one.
+        let rearm_below = if r.catalog_window.is_some() { window_scaled(r.window_in_use(), hint_at(), fresh_hint_at()).2 } else { HINT_REARM_BELOW };
+        if tokens < rearm_below {
             r.hinted = false;
         }
     });
@@ -882,6 +884,29 @@ mod tests {
         assert!(note.contains("of 164K"), "{note}");
         forget(&plain);
         forget(&route);
+    }
+
+    /// The hint is given once, then again only after the context has dropped below the window's own re-arm point: for a
+    /// 164K route window that is 25% of it (41K), not the fixed 250K that would clear the mark on every reply.
+    #[test]
+    fn a_route_agent_hinted_once_is_not_hinted_again_until_it_drops_under_a_quarter_of_its_window() {
+        let route_call = |id: &str, tokens: u64| {
+            let mut c = call(id, tokens);
+            c["message"]["model"] = json!("deepseek.v3.2");
+            c
+        };
+        let b = block();
+        observe_claude_frame(&b, &route_call("m1", 70_000));
+        assert!(take_hint_for_kind(&b, HintFor::NATIVE).is_some(), "past 40% of 164K it is told");
+        observe_claude_frame(&b, &route_call("m2", 80_000));
+        assert!(take_hint_for_kind(&b, HintFor::NATIVE).is_none(), "a reply at 80K is not told again");
+        observe_claude_frame(&b, &route_call("m3", 45_000));
+        assert!(get(&b).unwrap().hinted, "45K is still over a quarter of the window");
+        observe_claude_frame(&b, &route_call("m4", 30_000));
+        assert!(!get(&b).unwrap().hinted, "under a quarter of 164K the hint is armed again");
+        observe_claude_frame(&b, &route_call("m5", 70_000));
+        assert!(take_hint_for_kind(&b, HintFor::NATIVE).is_some());
+        forget(&b);
     }
 
     #[test]
