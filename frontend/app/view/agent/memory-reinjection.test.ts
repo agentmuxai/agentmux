@@ -454,6 +454,12 @@ describe("isCatchUpMessage", () => {
         expect(isCatchUpMessage(bare)).toBe(true);
     });
 
+    it("knows a catch-up with the ending that lets an agent with assigned work carry on", () => {
+        const block =
+            "AgentMux catch-up: You are picking up this conversation after a compaction. If you were assigned work, carry on with it after replying. Otherwise give two or three suggested next steps they can choose from, then stop and wait for them.";
+        expect(isCatchUpMessage(`<system-reminder>\n${block}\n</system-reminder>\n`)).toBe(true);
+    });
+
     it("knows a catch-up that follows a memory re-delivery", () => {
         const memory = composeReinjectionMessage([{ label: "g1", source: "global", body: "global body", sizeBytes: 11 }], "compaction");
         const text = memory.replace(`\n</system-reminder>\n`, `\n\n${BLOCK}\n</system-reminder>\n`);

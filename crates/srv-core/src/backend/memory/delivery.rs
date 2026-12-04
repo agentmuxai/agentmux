@@ -459,8 +459,9 @@ impl CatchUpKind {
 const CATCH_UP_INSTRUCTION: &str = "Review the conversation and anything AgentMux just gave you. Before replying you may re-check real state \
 read-only (git status, open pull requests, files) to confirm what is still true; do not change anything yet. \
 Then reply to the user in a few lines: where you are picking up (the last thing they asked and whether it was \
-done), anything in flight or waiting on them, and two or three suggested next steps they can choose from. Then \
-stop and wait for them.";
+done) and anything in flight or waiting on them. If you were assigned work or told to start something (a task \
+you hold, a leader's instruction), carry on with it after replying: do not wait for the user. Otherwise give two \
+or three suggested next steps they can choose from, then stop and wait for them.";
 
 /// The message of a catch-up turn: the memory re-delivery when `memory` is the
 /// text of one (`compose_fallback`), then the catch-up block, in one
@@ -477,7 +478,11 @@ pub fn compose_catch_up(kind: CatchUpKind, memory: Option<&str>) -> String {
 
 /// The last words of the instruction, which end every catch-up block. The
 /// frontend's `isCatchUpMessage` matches the block by them too.
-pub const CATCH_UP_TAIL: &str = "Then stop and wait for them.";
+pub const CATCH_UP_TAIL: &str = "then stop and wait for them.";
+
+/// The last words of the instruction before work already assigned to the agent was carried on with. Catch-up turns
+/// already stored in a conversation end with them, so they are still known for what they are.
+pub const CATCH_UP_TAIL_LEGACY: &str = "Then stop and wait for them.";
 
 /// Whether `text` is a catch-up message, which has no reinjection signature
 /// when it carries no memory. Its input is hidden, but the agent's reply is
@@ -495,7 +500,7 @@ pub fn is_catch_up_text(text: &str) -> bool {
     let Some(body) = text.strip_suffix("\n</system-reminder>\n") else { return false };
     let Some(at) = body.rfind(&format!("\n{CATCH_UP_SIGNATURE} ")) else { return false };
     let block = &body[at + 1..];
-    !block.contains('\n') && block.ends_with(CATCH_UP_TAIL)
+    !block.contains('\n') && (block.ends_with(CATCH_UP_TAIL) || block.ends_with(CATCH_UP_TAIL_LEGACY))
 }
 
 /// How much of one item a delivery carried.
@@ -908,6 +913,22 @@ mod tests {
     #[test]
     fn the_instruction_ends_with_the_tail_the_matchers_use() {
         assert!(CATCH_UP_INSTRUCTION.ends_with(CATCH_UP_TAIL));
+    }
+
+    #[test]
+    fn the_instruction_lets_an_agent_with_assigned_work_carry_on() {
+        assert!(CATCH_UP_INSTRUCTION.contains("carry on with it after replying"));
+        assert!(CATCH_UP_INSTRUCTION.contains("do not wait for the user"));
+        // The wait is for an agent with nothing assigned: it comes after the "Otherwise".
+        let (assigned, otherwise) = CATCH_UP_INSTRUCTION.split_once("Otherwise").expect("an otherwise");
+        assert!(!assigned.contains("stop and wait"), "{assigned}");
+        assert!(otherwise.contains("stop and wait"));
+    }
+
+    #[test]
+    fn a_catch_up_already_stored_with_the_old_ending_is_still_a_catch_up() {
+        let old = format!("<system-reminder>\n{CATCH_UP_SIGNATURE} You are picking up this conversation after a compaction. Reply in a few lines. {CATCH_UP_TAIL_LEGACY}\n</system-reminder>\n");
+        assert!(is_catch_up_text(&old));
     }
 
     /// A memory body is copied into a reinjection verbatim: one that happens to
