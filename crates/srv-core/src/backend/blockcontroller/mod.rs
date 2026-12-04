@@ -362,6 +362,12 @@ pub trait Controller: Send + Sync {
         self.send_input(BlockInputUnion::signal("SIGINT"), None)
     }
 
+    /// Ask the harness to end the turn in progress and keep its session, as the protocol offers it (ACP's `session/cancel`).
+    /// `Err` for a controller that has no such request; the turn then ends only by itself or by [`Self::interrupt_turn`].
+    fn cancel_turn(&self) -> Result<(), String> {
+        Err("this controller cannot be asked to cancel a turn".to_string())
+    }
+
     /// Get the controller type (e.g., "shell", "cmd").
     fn controller_type(&self) -> &str;
 

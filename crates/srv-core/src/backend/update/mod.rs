@@ -9,6 +9,7 @@ pub mod download;
 pub mod handover;
 pub mod install;
 pub mod restart;
+pub mod restart_acp;
 pub mod signature;
 pub mod signed_source;
 pub mod unpack;
