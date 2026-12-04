@@ -16,6 +16,7 @@
 
 mod browsers;
 mod doctor;
+mod first_run;
 mod logs;
 mod uninstall;
 mod upgrade_apply;

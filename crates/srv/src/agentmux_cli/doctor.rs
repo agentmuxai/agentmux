@@ -224,7 +224,7 @@ fn login_service_check(f: &Facts) -> Check {
 pub const NODE_MIN: &str = "20.0.0";
 
 /// `v22.1.0` or `22.1.0` as numbers; `None` for anything else.
-fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+pub(super) fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.trim().trim_start_matches('v').split('.');
     let mut next = || parts.next()?.split(['-', '+']).next()?.parse::<u64>().ok();
     Some((next()?, next()?, next()?))
