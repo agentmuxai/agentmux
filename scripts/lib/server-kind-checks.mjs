@@ -18,7 +18,6 @@ import { blankCfgTest, maskRust, rustCode } from "./source-mask.mjs";
 export const ALLOWED = new Set([
     "crates/common/src/server_kind.rs",
     "crates/srv/src/headless.rs",
-    "crates/srv-core/src/backend/startup_mode.rs",
     // The build kind (stable, dev, a local build) is its own axis, derived from the channel's name on purpose.
     "crates/common/src/build_kind.rs",
 ]);

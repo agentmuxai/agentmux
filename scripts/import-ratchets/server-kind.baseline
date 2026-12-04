@@ -1,4 +1,0 @@
-# Places that ask whether srv is headless, which channel it is in or which install it is, instead of the server capability table
-# (scripts/check-import-ratchets.mjs). A place may not do it more often than this, and a place not listed may not do it at all. Rules: scripts/lib/server-kind-checks.mjs; the order they move in: docs/specs/SPEC_SERVER_KINDS_DESKTOP_HEADLESS_WEB_2026_12_04.md section 6.
-# Run `node scripts/check-import-ratchets.mjs --update` after fixing some; adding
-# an entry is a hand edit that the PR has to justify.
