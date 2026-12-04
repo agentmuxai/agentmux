@@ -58,4 +58,29 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         expect(updateWait([...turn("Vmer"), { agent: "", why: "turn" }], 2)?.lines).toEqual(["Waiting for 2 agents to finish their turn."]);
         expect(updateWait([{ agent: "", why: "network_retry" }], 1)?.lines).toEqual(["Waiting for 1 agent to finish its turn.", "It is retrying after an error."]);
     });
+
+    it("says an ACP harness can't be asked to pause and when its turn is cancelled", () => {
+        const wait = updateWait([{ agent: "Deephar", why: "acp_turn", cancel_in_s: 95 }], 1);
+        expect(wait?.lines).toEqual(["Waiting for Deephar, an ACP harness that can't be asked to pause. Its turn is cancelled in 95 s unless it ends first."]);
+        expect(wait?.interrupts).toBe("Restart anyway interrupts Deephar.");
+    });
+
+    it("says an ACP harness is being asked to end its turn once the grace is up", () => {
+        const wait = updateWait([{ agent: "Deephar", why: "acp_turn", cancel_in_s: 0 }], 1);
+        expect(wait?.lines).toEqual(["Deephar, an ACP harness that can't be asked to pause, is being asked to end its turn."]);
+    });
+
+    it("keeps an ACP harness apart from the agents that are retrying", () => {
+        const wait = updateWait([{ agent: "A", why: "turn" }, { agent: "D", why: "acp_turn", cancel_in_s: 10 }], 2);
+        expect(wait?.lines[0]).toBe("Waiting for A to finish its turn.");
+        expect(wait?.lines[1]).toContain("Waiting for D, an ACP harness");
+        expect(wait?.lines.some((l) => l.includes("retrying"))).toBe(false);
+    });
+
+    it("counts ACP harnesses in the summary when there are too many to name", () => {
+        const many = ["A", "B", "C"].map((agent) => ({ agent, why: "turn" }));
+        const lines = updateWait([...many, { agent: "D", why: "acp_turn", cancel_in_s: 30 }], 4)?.lines ?? [];
+        expect(lines[0]).toBe("Waiting for 4 agents to finish their turn.");
+        expect(lines).toContain("One is an ACP harness that can't be asked to pause; its turn is cancelled after a short wait.");
+    });
 });

@@ -41,6 +41,20 @@ function heldUpBy(why: string): string {
     return why === "network_retry" ? "a network error" : "an API error";
 }
 
+/** A turn that waits only on its own end (a Claude-style turn, or an ACP harness's one with its seconds left). */
+const isRetry = (w: WaitingOn): boolean => w.why === "network_retry" || w.why === "api_retry";
+
+/**
+ * An ACP harness's turn cannot be asked to pause, so the restart cancels it once its grace is up: the line says so, with
+ * the seconds left, rather than waiting for it as for a turn that will end.
+ */
+function acpLine(w: WaitingOn): string {
+    const left = w.cancel_in_s ?? 0;
+    return left > 0
+        ? `Waiting for ${w.agent}, an ACP harness that can't be asked to pause. Its turn is cancelled in ${left} s unless it ends first.`
+        : `${w.agent}, an ACP harness that can't be asked to pause, is being asked to end its turn.`;
+}
+
 /**
  * The wait for `waitingOn` (srv's list), or for `count` agents when srv gave no
  * list. Null when there is nobody to wait for: that is not a wait, and nothing
@@ -50,9 +64,17 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
     const on = waitingOn ?? [];
     const n = on.length || count;
     if (n <= 0) return null;
-    const retrying = on.filter((w) => w.why !== "turn");
+    const retrying = on.filter(isRetry);
+    const acp = on.filter((w) => w.why === "acp_turn");
     if (on.length === 0 || on.length > NAMED_AT_MOST || on.some((w) => !w.agent)) {
         const lines = [n === 1 ? "Waiting for 1 agent to finish its turn." : `Waiting for ${n} agents to finish their turn.`];
+        if (acp.length > 0) {
+            lines.push(
+                acp.length === 1
+                    ? "One is an ACP harness that can't be asked to pause; its turn is cancelled after a short wait."
+                    : `${acp.length} are ACP harnesses that can't be asked to pause; their turns are cancelled after a short wait.`,
+            );
+        }
         if (retrying.length > 0) {
             lines.push(
                 n === 1
@@ -68,5 +90,6 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
         lines.push(`Waiting for ${listed(working)} to finish ${working.length === 1 ? "its turn" : "their turn"}.`);
     }
     for (const w of retrying) lines.push(`Waiting for ${w.agent}, which is retrying after ${heldUpBy(w.why)}.`);
+    for (const w of acp) lines.push(acpLine(w));
     return { lines, interrupts: `Restart anyway interrupts ${listed(on.map((w) => w.agent))}.` };
 }
