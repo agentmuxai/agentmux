@@ -664,6 +664,19 @@ impl Broker {
         }
     }
 
+    /// Drop the kept `event_type` events for `scope`: a window that subscribes later is not replayed
+    /// what is no longer true (a failure the agent has since recovered from). The all-scope list drops
+    /// the events that were published to `scope` too.
+    pub fn forget_event_history(&self, event_type: &str, scope: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.persist_map.remove(&PersistKey { event: event_type.to_string(), scope: scope.to_string() });
+        if let Some(all) = inner.persist_map.get_mut(&PersistKey { event: event_type.to_string(), scope: String::new() }) {
+            all.events.retain(|k| !k.event.scopes.iter().any(|s| s == scope));
+            all.bytes = all.events.iter().map(|k| k.bytes).sum();
+            all.arr_total_adds = all.events.len();
+        }
+    }
+
     fn persist_event(inner: &mut BrokerInner, event: &MuxEvent) {
         let num_persist = event.persist.min(MAX_PERSIST);
         let kept = Kept { bytes: kept_event_bytes(event), event: std::sync::Arc::new(event.clone()) };
