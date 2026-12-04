@@ -265,6 +265,37 @@ async fn sign_out_with_no_account_says_so_and_asks_nothing() {
     let mut screen = Screen::person("y");
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: false }).await, 0);
     assert!(screen.said_has("No AgentMux account is connected") && screen.asked.is_empty());
+    // A sign-in that holds only a refresh token reads as not connected: the server's idempotent sign-out is asked anyway.
+    assert_eq!(server.did("disconnect"), 1);
+}
+
+#[tokio::test]
+async fn a_sign_out_the_server_cannot_do_says_so_even_when_no_account_shows() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
+    server.disconnect = Ok(AccountAnswer::Unavailable { message: "the keychain is locked".into() });
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Action::SignOut { yes: true }).await, 1);
+    assert!(screen.said_has("the keychain is locked") && !screen.said_has("No AgentMux account"));
+}
+
+#[tokio::test]
+async fn a_cancelled_sign_in_again_is_not_a_success_while_the_account_still_needs_it() {
+    let needs_it = AccountAnswer::Status { offered: true, connected: true, email: Some("pat@example.test".into()), needs_reauth: true, login_state: "idle".into(), login_error: None };
+    let waiting = AccountAnswer::Status { offered: true, connected: true, email: Some("pat@example.test".into()), needs_reauth: true, login_state: "waiting".into(), login_error: None };
+    let server = Fake::new(vec![Ok(needs_it.clone()), Ok(waiting), Ok(needs_it)]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 1);
+    assert!(screen.said_has("still needs signing in again") && !screen.said_has("Connected:"));
+}
+
+#[tokio::test]
+async fn a_start_that_failed_on_the_way_ends_whatever_it_began() {
+    let mut server = Fake::new(vec![Ok(standing_of(false, "", "idle"))]);
+    server.begin = Err("could not reach the server".into());
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &sign_in()).await, 3);
+    assert_eq!(server.did("cancel"), 1);
+    assert!(screen.said_has("could not reach the server"));
 }
 
 #[tokio::test]
