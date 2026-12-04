@@ -13,9 +13,64 @@ pub(crate) const OUTPUT_IDX_HEADER_LEN: i64 = 8;
 /// Key in `output.idx`'s file metadata naming the `output` generation the
 /// index was built for (Phase 5a-2b; `filestore/counter.rs`). Written in the
 /// same transaction as the index, so the label always describes the bytes.
-const IDX_GEN_META: &str = "for_gen";
+pub(crate) const IDX_GEN_META: &str = "for_gen";
 
 const IDX: &str = "output.idx";
+
+/// The part of `output.idx` an in-place rewrite keeps: its entries below `covered` are still
+/// offsets of line starts in the rewritten file, because the bytes before `covered` are unchanged
+/// (SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md §8(b)).
+pub struct IndexPrefix {
+    /// The index's size now (the shortening is guarded on it).
+    pub size: i64,
+    /// The size it keeps: its header and the entries below `covered`.
+    pub keep: i64,
+    /// How many entries it keeps (the kept prefix's line count).
+    pub entries: u64,
+}
+
+/// [`IndexPrefix`] for `zone`'s `output.idx`, from one snapshot with `output`: `None` when there is
+/// no index, or it does not describe the current `output` exactly (missing, another generation's,
+/// not a whole number of entries). Then no prefix of it is known to be true and it is left to
+/// rebuild.
+pub fn index_prefix(fs: &FileStore, zone: &str, covered: i64) -> Option<IndexPrefix> {
+    const H: i64 = OUTPUT_IDX_HEADER_LEN;
+    const E: i64 = 8;
+    if covered <= 0 {
+        return None;
+    }
+    fs.read_snapshot(|snap| {
+        let Some(out) = snap.file(zone, "output")? else { return Ok(None) };
+        let Some(idx) = snap.file(zone, IDX)? else { return Ok(None) };
+        if idx.size < H + E || (idx.size - H) % E != 0 {
+            return Ok(None);
+        }
+        let Some(header) = snap.bytes(zone, IDX, 0, H)? else { return Ok(None) };
+        let covered_size = u64::from_le_bytes(header.as_slice().try_into().unwrap_or([0; 8]));
+        // An index built for this generation and since overtaken by appends is a true prefix of the
+        // file: the bytes below its covered size have not been rewritten (only a new generation
+        // would say otherwise).
+        if covered_size > out.size.max(0) as u64 || !labelled_for(&idx.meta, out.gen.as_deref()) {
+            return Ok(None);
+        }
+        let total = ((idx.size - H) / E) as u64;
+        let (mut lo, mut hi) = (0u64, total);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let Some(entry) = snap.bytes(zone, IDX, H + (mid as i64) * E, E)? else { return Ok(None) };
+            let at = u64::from_le_bytes(entry.as_slice().try_into().unwrap_or([0; 8]));
+            if (at as i64) < covered {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        Ok(Some(IndexPrefix { size: idx.size, keep: H + (lo as i64) * E, entries: lo }))
+    })
+    .ok()
+    .flatten()
+}
+
 
 /// `output`'s size and valid generation, from the database — never this
 /// process's `stat` cache, which another srv instance's append makes stale.

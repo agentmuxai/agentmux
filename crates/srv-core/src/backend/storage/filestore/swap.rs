@@ -2,20 +2,34 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The swap that ends a transcript's migration to the compact form
-//! (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` section 9).
+//! (`SPEC_HISTORY_COMPACT_FORM_ONLY_2026_11_23.md` section 9), and the in-place rewrite the hourly
+//! pass uses after it (`SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md` section 4).
 //!
-//! A worker builds the compact transcript beside the old one, in the same zone, as `output.next`
-//! (with its own sidecars). The old file is never edited in place and keeps being appended to
-//! while the build runs. [`FileStore::swap_in_next`] then does the whole change in ONE
-//! transaction: it checks the old file is still what the build read, copies what was appended
-//! since (a few lines, as they are), deletes the old file's rows, and renames the built files'
-//! rows to the old names. Nothing is copied but that tail: the rows of the new file move, so the
-//! write lock is held for the tail and the renames, not for the file.
+//! **The first compact pass builds beside the old file.** A worker builds the compact transcript in
+//! the same zone as `output.next` (with its own sidecars). The old file keeps being appended to
+//! while the build runs. [`FileStore::swap_in_next`] then does the whole change in ONE transaction:
+//! it checks the old file is still what the build read, copies what was appended since (a few
+//! lines, as they are), deletes the old file's rows, and renames the built files' rows to the old
+//! names. Nothing is copied but that tail: the rows of the new file move, so the write lock is held
+//! for the tail and the renames, not for the file.
 //!
-//! The new file keeps the counted epoch (`gen`) it was built under, which is never the old file's,
-//! so a reader holding the old `gen` gets a mismatch and opens again from the tail
-//! (`blockfile:read_range` `expect_gen`), exactly as for any replaced file. A crash before the
-//! commit leaves the old file and a half-built `next`, which the worker discards or continues.
+//! **Every later pass rewrites only the end, in place.** The done record names the byte `output` is
+//! compact to; the pass reads from there, compacts the turns that have settled, and
+//! [`FileStore::compact_in_place`] keeps that prefix byte for byte, truncates the file at it,
+//! appends the compacted turns and the still-raw live window, shortens the derived files for the
+//! prefix, and bumps the generation — all in ONE transaction. So a file's bytes may change under
+//! one generation's readers only by a later generation: they see the old file or the new one,
+//! never a mixture, exactly as for a swap.
+//!
+//! In both paths the new file keeps a counted epoch (`gen`) that is never the old file's, so a
+//! reader holding the old `gen` gets a mismatch and opens again from the tail (`blockfile:read_range`
+//! `expect_gen`). A crash before the commit leaves the old file (and, for a build, a half-built
+//! `next`, which the worker discards or continues).
+//!
+//! Everything that reads a file for another purpose — a fork's copy (`copy.rs`), a store repair
+//! (`repair.rs`), an archive — reads a committed state, so an in-place rewrite is to them a file
+//! that changed between two transactions under a new generation, exactly like a swap. They never
+//! see half of one.
 
 use rusqlite::{params, OptionalExtension};
 
@@ -91,6 +105,10 @@ pub enum SwapOutcome {
     Stale,
     /// The old file grew by more than `max_tail`, or its end is not a whole line yet: read on.
     Behind { old_size: i64 },
+    /// The pass's own line count does not agree with the file's counter (see
+    /// [`InPlacePlan::old_lines`]): the in-place plan cannot be trusted, so the whole file must be
+    /// built again. Nothing was written.
+    PlanMismatch,
     /// `next` is missing or has no valid counted epoch: it is not a finished build.
     NotBuilt,
 }
@@ -197,6 +215,183 @@ impl FileStore {
             self.forget_cached(zone_id, &forget);
         }
         Ok(outcome)
+    }
+}
+
+/// The in-place rewrite's plan: the file's compact prefix is kept and its end replaced
+/// (`SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md` section 4, design 2).
+pub struct InPlacePlan<'a> {
+    /// The file as the pass read it: its generation and the byte its compact prefix ends at.
+    pub base: SwapBase,
+    /// The size the pass read everything from. The file must still be this (nothing appended in
+    /// between), or the rewrite answers [`SwapOutcome::Behind`] and the pass reads its tail again.
+    pub old_size: i64,
+    /// Counted lines before `base.size`: the kept prefix's line count.
+    pub kept_lines: u64,
+    /// The pass's own count of the whole old file: `kept_lines` plus every counted line from the
+    /// boundary to `old_size`, as the pass read the end. The rewrite seeds the counter with
+    /// `kept_lines`, so it must equal the file counter's `lines` exactly; a mismatch (a bug in the
+    /// pass, or a boundary record that no longer describes the file) is [`SwapOutcome::PlanMismatch`].
+    pub old_lines: u64,
+    /// The compact bytes of the turns settled since the last pass, complete lines.
+    pub compacted: &'a [u8],
+    /// The live window, complete lines; a blank line in it is dropped as every line append drops
+    /// one, and is in the caller's map.
+    pub tail: &'a [u8],
+    /// The generation the file gets.
+    pub new_gen: &'a str,
+    /// Derived files to shorten for the kept prefix (the line index, the receive-time sidecar).
+    pub shorten: Vec<Shorten<'a>>,
+    /// Files to remove in the same transaction (the pass's half-built `output.next`).
+    pub drop: Vec<&'a str>,
+    /// Small files whose content follows the map (the pane's snapshot).
+    pub rewrite: Vec<(&'a str, &'a dyn Fn(&[u8]) -> Option<Vec<u8>>)>,
+    /// The record of this pass (`output.consol`).
+    pub records: Vec<(&'a str, Vec<u8>)>,
+}
+
+/// A derived file's part in an in-place rewrite: its records for the kept prefix are still true.
+pub enum Shorten<'a> {
+    /// Keep `keep` bytes, write `header` (if any) at offset 0, set `meta`, then append `append` —
+    /// only if the file is still `expected_size` bytes.
+    To {
+        name: &'a str,
+        keep: i64,
+        header: &'a [u8],
+        meta: Vec<(&'a str, serde_json::Value)>,
+        append: &'a [u8],
+        expected_size: i64,
+    },
+    /// Remove it: it cannot be shortened, and it is derived (a rebuildable cache).
+    Drop { name: &'a str },
+}
+
+impl FileStore {
+    /// Rewrite the end of `zone_id`'s `name` in place, in one transaction (see the module doc):
+    /// truncate it at `plan.base.size`, append the compacted turns and the live window, shorten or
+    /// drop the derived files in `plan.shorten`, rewrite the small files in `plan.rewrite`, and
+    /// append `plan.records`. The file gets `plan.new_gen`.
+    #[track_caller]
+    pub fn compact_in_place(&self, zone_id: &str, name: &str, plan: &InPlacePlan<'_>) -> Result<SwapOutcome, StoreError> {
+        let now = agentmux_common::time::now_ms();
+        let started = std::time::Instant::now();
+        let outcome = self.write_txn(|tx| {
+            let Some(old) = super::counter::read_row(tx, zone_id, name)? else { return Ok(SwapOutcome::Stale) };
+            let Some((gen, count)) = old.counter() else { return Ok(SwapOutcome::Stale) };
+            if gen != plan.base.gen || plan.base.size < 0 || plan.base.size > old.size {
+                return Ok(SwapOutcome::Stale);
+            }
+            // What the pass read is no longer the file's end: it reads its tail again.
+            if old.size != plan.old_size {
+                return Ok(SwapOutcome::Behind { old_size: old.size });
+            }
+            // The kept prefix ends a whole line, and holds at least the lines the pass was told.
+            if plan.base.size > 0 {
+                let last = super::counter::read_bytes_exact(tx, zone_id, name, plan.base.size - 1, 1)?;
+                if last.as_deref() != Some(b"\n") {
+                    return Ok(SwapOutcome::Stale);
+                }
+            }
+            // The counter seeds the kept prefix with `kept_lines`, so it must be the prefix's exact
+            // line count. Splitting the file's count at an arbitrary byte would mean reading the
+            // prefix, the bytes this rewrite exists to leave alone; instead the pass counted on from
+            // the boundary, and its total must be the counter's. A mismatch means the boundary
+            // record the plan came from is wrong, and the whole file is built instead.
+            if count.lines != plan.old_lines {
+                return Ok(SwapOutcome::PlanMismatch);
+            }
+            Self::in_place_body_in_tx(tx, zone_id, name, plan, now)?;
+            Ok(SwapOutcome::Swapped { old_size: old.size, tail: plan.tail.len() as i64, new_gen: plan.new_gen.to_string(), hold_ms: 0 })
+        })?;
+        let hold_ms = started.elapsed().as_millis() as u64;
+        let outcome = match outcome {
+            SwapOutcome::Swapped { old_size, tail, new_gen, .. } => SwapOutcome::Swapped { old_size, tail, new_gen, hold_ms },
+            other => other,
+        };
+        if matches!(outcome, SwapOutcome::Swapped { .. }) {
+            let mut forget: Vec<&str> = vec![name];
+            forget.extend(plan.drop.iter().copied());
+            forget.extend(plan.rewrite.iter().map(|(n, _)| *n));
+            forget.extend(plan.records.iter().map(|(n, _)| *n));
+            for s in &plan.shorten {
+                match s {
+                    Shorten::To { name, .. } | Shorten::Drop { name } => forget.push(name),
+                }
+            }
+            self.forget_cached(zone_id, &forget);
+        }
+        Ok(outcome)
+    }
+
+    /// [`FileStore::compact_in_place`] after the base is verified: shorten or drop the derived files,
+    /// truncate the file at the boundary, seed its counter with the kept prefix's count, append the
+    /// compacted turns and the live window, then write the small files and records that follow it.
+    fn in_place_body_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        zone_id: &str,
+        name: &str,
+        plan: &InPlacePlan<'_>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        for s in &plan.shorten {
+            match s {
+                Shorten::To { name: derived, keep, header, meta, append, expected_size } => {
+                    let applied = super::replace::shorten_derived_in_tx(
+                        tx, zone_id, derived, *keep, header, meta, name, &plan.base.gen, Some(*expected_size),
+                    )?;
+                    if applied {
+                        if !append.is_empty() {
+                            Self::append_in_tx(tx, zone_id, derived, append, AppendMode::Raw, now)?;
+                        }
+                    } else {
+                        // The derived file changed under the pass (its size) or no longer describes
+                        // this file. Keeping it would leave records for bytes the rewrite replaced,
+                        // and the done record's `stamps_at` would name a sidecar layout that no
+                        // longer exists. It is a derived cache: drop it and let its reader rebuild it
+                        // (the line index) or restart it at the next append (the receive times).
+                        super::replace::delete_file_rows_in_tx(tx, zone_id, derived)?;
+                    }
+                }
+                Shorten::Drop { name: derived } => {
+                    super::replace::delete_file_rows_in_tx(tx, zone_id, derived)?;
+                }
+            }
+        }
+        super::replace::truncate_parts_in(tx, zone_id, name, plan.base.size)?;
+        // Seed the epoch for the kept prefix; the ordinary line append then advances it, so the
+        // count, the open line and the `rev` guard are the ones every other writer keeps.
+        tx.execute(
+            "UPDATE db_wave_file SET size = ?1, modts = ?2, gen = ?3, lines = ?4, lines_size = ?1,
+                 lines_tail = ?1, lines_modts = ?2, lines_rev = COALESCE(rev, 0)
+             WHERE zoneid = ?5 AND name = ?6",
+            params![plan.base.size, now, plan.new_gen, plan.kept_lines as i64, zone_id, name],
+        )?;
+        let mut appended = Vec::with_capacity(plan.compacted.len() + plan.tail.len());
+        appended.extend_from_slice(plan.compacted);
+        appended.extend_from_slice(plan.tail);
+        let (_, new_size) = Self::append_in_tx(tx, zone_id, name, &appended, AppendMode::Lines, now)?;
+        if new_size != plan.base.size + appended.len() as i64 {
+            return Err(StoreError::Other(format!(
+                "{zone_id}/{name}: the in-place append wrote {} bytes, not {}",
+                new_size - plan.base.size,
+                appended.len()
+            )));
+        }
+        for (fname, f) in &plan.rewrite {
+            let Some(row) = super::counter::read_row(tx, zone_id, fname)? else { continue };
+            let Some(bytes) = super::counter::read_bytes_exact(tx, zone_id, fname, 0, row.size)? else { continue };
+            if let Some(new) = f(&bytes) {
+                Self::replace_content_in(tx, zone_id, fname, &new, now)?;
+            }
+        }
+        for (rname, bytes) in &plan.records {
+            ensure_counted_file(tx, zone_id, rname, now, &serde_json::to_string(&super::FileOpts::default())?)?;
+            Self::append_in_tx(tx, zone_id, rname, bytes, AppendMode::Raw, now)?;
+        }
+        for gone in &plan.drop {
+            super::replace::delete_file_rows_in_tx(tx, zone_id, gone)?;
+        }
+        Ok(())
     }
 }
 

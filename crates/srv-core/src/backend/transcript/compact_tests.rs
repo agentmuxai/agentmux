@@ -406,6 +406,54 @@ fn the_last_quiet_line_is_where_every_message_with_fragments_has_its_complete_li
     assert_eq!(last_quiet_line(&cut_off), Some(3));
 }
 
+/// The quiet-cut rule (`SPEC_TRANSCRIPT_STORE_COMPACT_PASS_HOLD_2026_12_03.md` §8(a), the
+/// mismatched complete line): at a cut with no turn boundary, `Open` leaves the fragments of a
+/// message whose complete line proves different content as pending, while `Final` closes the
+/// message there and writes the interrupted line a whole-file compaction would.
+#[test]
+fn a_quiet_cut_compacted_as_open_keeps_the_fragments_of_a_mismatched_complete_line() {
+    let old: Vec<String> = vec![
+        start("m1"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "one thing"),
+        stop(0),
+        assistant("m1", vec![json!({ "type": "text", "text": "another thing" })]),
+    ];
+    let (open, p) = check(&old, WindowEnd::Open);
+    assert_eq!(open, old, "Open leaves a quiet cut's fragments where they are");
+    assert_eq!(p.stats.pending_fragments, 4);
+    let (fin, p) = check(&old, WindowEnd::Final);
+    assert!(no_fragments(&fin).is_ok(), "{fin:?}");
+    assert_eq!(p.stats.dropped_fragments, 4);
+    assert_eq!(p.stats.interrupted_lines, 1);
+    assert!(fin.iter().any(|l| l.contains("another thing")), "the complete line stays");
+    assert!(fin.iter().any(|l| l.contains("one thing") && l.contains("interrupted")));
+}
+
+/// The same rule for a reply a newer message took the stream from (§8(a), the superseded reply).
+#[test]
+fn a_quiet_cut_compacted_as_open_keeps_a_superseded_reply_s_fragments() {
+    let old: Vec<String> = vec![
+        start("m1"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "first reply"),
+        stop(0),
+        // m2 starts on the same stream: m1 will never get a complete line.
+        start("m2"),
+        block_start(0, json!({ "type": "text", "text": "" })),
+        text_delta(0, "second reply"),
+        stop(0),
+    ];
+    let (open, p) = check(&old, WindowEnd::Open);
+    assert_eq!(open, old, "Open keeps both replies' fragments");
+    assert_eq!(p.stats.pending_fragments, 8);
+    let (fin, p) = check(&old, WindowEnd::Final);
+    assert!(no_fragments(&fin).is_ok(), "{fin:?}");
+    assert_eq!(p.stats.interrupted_lines, 2);
+    assert!(fin.iter().any(|l| l.contains("first reply") && l.contains("interrupted")));
+    assert!(fin.iter().any(|l| l.contains("second reply") && l.contains("interrupted")));
+}
+
 #[test]
 fn a_kind_with_a_proof_is_dropped_with_its_complete_line_and_a_kind_without_one_is_named() {
     // The kinds a real stream carries that the reduce did not rebuild: a server tool, citations on a text block, a result block
