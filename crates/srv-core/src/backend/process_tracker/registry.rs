@@ -186,6 +186,22 @@ pub enum Join {
     Adopted,
 }
 
+/// The pids of `members` that descend from `root_pid` through their parent pids (`root_pid` itself is not one). The root
+/// need not be a member: it has usually exited. A parent pid is followed only to members, and each pid is visited once.
+pub fn descendants_of(root_pid: u32, members: &[TrackedProcess]) -> Vec<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let mut frontier = vec![root_pid];
+    while let Some(parent) = frontier.pop() {
+        for m in members.iter().filter(|m| m.parent_pid == Some(parent) && m.pid != root_pid) {
+            if !found.contains(&m.pid) {
+                found.push(m.pid);
+                frontier.push(m.pid);
+            }
+        }
+    }
+    found
+}
+
 /// Spawn `cmd` for `block_id` already inside the block's tracker, so nothing
 /// it starts can escape between spawn and assignment: on Linux it joins the
 /// cgroup before exec ([`place_spawn`]); on Windows it starts suspended, is
@@ -456,6 +472,14 @@ impl AgentProcessRegistry {
         agent_started(tracker.list_members(), &roots)
     }
 
+    /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent
+    /// CLI left behind. A Windows parent's death does not end its children, and the tree is told by each member's parent
+    /// pid, which stays what it was after the parent has gone. Empty without a tracker.
+    pub fn descendants_of_pid(&self, block_id: &str, root_pid: u32) -> Vec<u32> {
+        let tracker = self.inner.lock().get(block_id).map(|e| e.tracker.clone());
+        tracker.map_or_else(Vec::new, |t| descendants_of(root_pid, &t.list_members()))
+    }
+
     /// The block of the agent whose process tree holds any of `pids` (a process and its ancestors), if one does. Terminals
     /// a person types in are not agents' trees. The trackers are queried outside the registry lock.
     pub fn agent_block_holding(&self, pids: &[u32]) -> Option<String> {
@@ -609,6 +633,29 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn member(pid: u32, parent: u32) -> TrackedProcess {
+        TrackedProcess { pid, command: String::new(), rss_bytes: 0, started_at_ms: 0, parent_pid: Some(parent), exe: String::new() }
+    }
+
+    #[test]
+    fn what_a_stopped_harness_left_is_every_descendant_of_its_pid_though_the_pid_is_gone() {
+        // The harness (10) has exited and is not listed. It left a runner (11) with a shell (12), and an MCP server (13);
+        // a harness started since (20) has its own children (21), which are not touched.
+        let members = [member(11, 10), member(12, 11), member(13, 10), member(21, 20), member(20, 1), member(30, 99)];
+        let mut left = descendants_of(10, &members);
+        left.sort_unstable();
+        assert_eq!(left, [11, 12, 13]);
+        assert_eq!(descendants_of(20, &members), [21]);
+        assert!(descendants_of(10, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_parent_pid_loop_or_the_root_listed_as_its_own_child_ends() {
+        let members = [member(10, 10), member(11, 12), member(12, 11)];
+        assert!(descendants_of(10, &members).is_empty(), "the root is not its own descendant");
+        assert!(descendants_of(11, &members).len() <= 1, "a cycle is visited once: {:?}", descendants_of(11, &members));
+    }
 
     #[test]
     fn agent_cpu_priority_policy_defaults_on_and_follows_the_setting() {
