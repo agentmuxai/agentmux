@@ -67,6 +67,8 @@ const services = vi.hoisted(() => () => ({
 }));
 
 
+// The version panel's extra details have their own tests (InstancePanelDetails.test.tsx).
+vi.mock("./InstancePanelDetails", () => ({ AboutMore: () => null }));
 vi.mock("@/store/global", async () => {
     const { createSignal } = await import("solid-js");
     const [entries, setEntries] = createSignal<Array<{ label: string; windowId: string | null }>>([]);
