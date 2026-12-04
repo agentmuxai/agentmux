@@ -28,9 +28,9 @@ pub struct HostPanelFacts {
 }
 
 /// Collect the facts now.
-pub fn collect(lan: &LanDiscoveryController) -> HostPanelFacts {
+pub fn collect(lan: &LanDiscoveryController, lan_setting: bool) -> HostPanelFacts {
     HostPanelFacts {
-        lan: lan.facts(),
+        lan: lan.facts(lan_setting),
         installed_ms: std::env::current_exe().ok().and_then(|p| created_ms(&p)),
         shared_folder: shared_guard::facts(),
     }

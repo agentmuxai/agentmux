@@ -17,7 +17,8 @@ use crate::backend::lan::discovery::{LanDiscovery, LanDiscoveryController};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct LanFacts {
-    /// `network:lan_discovery` is on.
+    /// The `network:lan_discovery` switch is on (the person's setting; the daemon can still be down when no LAN
+    /// interface is reachable).
     pub wanted: bool,
     /// A daemon is running (on, and it started).
     pub running: bool,
@@ -70,10 +71,12 @@ impl LanDiscovery {
 }
 
 impl LanDiscoveryController {
-    /// This computer's LAN advertisement now.
-    pub fn facts(&self) -> LanFacts {
+    /// This computer's LAN advertisement now. `setting` is the person's `network:lan_discovery` switch: the daemon
+    /// is wanted only when that is on AND a LAN interface is reachable, so it cannot stand for the switch.
+    pub fn facts(&self, setting: bool) -> LanFacts {
+        // The daemon is read in its own statement: the slot's read lock is not held while the facts are put together.
         let daemon = self.slot.read().as_ref().map(|d| d.running());
-        facts_of(self.is_wanted(), daemon)
+        facts_of(setting, daemon)
     }
 }
 
@@ -110,5 +113,45 @@ mod tests {
         assert_eq!(f.health, "undiscoverable");
         assert_eq!(f.missing, ["192.0.2.20"]);
         assert!(f.addresses.is_empty());
+    }
+
+    /// A daemon past its start-up grace, where `health()` takes the announced-addresses lock the facts also read.
+    fn discovery_past_grace() -> LanDiscovery {
+        use parking_lot::{Mutex, RwLock};
+        use std::collections::HashMap;
+        use std::sync::Arc;
+        LanDiscovery {
+            daemon: mdns_sd::ServiceDaemon::new().expect("daemon construction (no register/browse)"),
+            instances: Arc::new(RwLock::new(HashMap::new())),
+            instance_id: "test".to_string(),
+            event_bus: Arc::new(crate::backend::eventbus::EventBus::new()),
+            service_fullname: String::new(),
+            auth_key: String::new(),
+            hostname: String::new(),
+            version: String::new(),
+            port: 29701,
+            udp_cancel: Mutex::new(None),
+            udp_peer_cancel: Mutex::new(None),
+            agent_names_cancel: Mutex::new(None),
+            instance_record_cancel: Mutex::new(None),
+            instances_dir: None,
+            instance_record_live: Mutex::new(false),
+            announced_v4: Arc::new(Mutex::new(BTreeSet::from([ip("192.0.2.20")]))),
+            monitored: true,
+            started_at: std::time::Instant::now() - mdns_health::GRACE - std::time::Duration::from_secs(1),
+        }
+    }
+
+    /// The facts read the announced addresses and ask `health()`, which takes the same lock: holding the guard across
+    /// that call made the whole `host.facts` call wait for itself.
+    #[test]
+    fn reading_the_facts_of_a_daemon_past_its_grace_does_not_wait_on_its_own_lock() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let running = discovery_past_grace().running();
+            let _ = tx.send((running.port, running.announced.len()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(got, Ok((29701, 1)), "the facts did not come back");
     }
 }

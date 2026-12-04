@@ -5,7 +5,8 @@
  */
 export type LanFacts = { 
 /**
- * `network:lan_discovery` is on.
+ * The `network:lan_discovery` switch is on (the person's setting; the daemon can still be down when no LAN
+ * interface is reachable).
  */
 wanted: boolean, 
 /**
