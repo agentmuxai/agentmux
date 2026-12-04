@@ -34,6 +34,15 @@ pub fn set_context(web_port: u16, stop: tokio_util::sync::CancellationToken) {
     *CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Context { web_port, stop });
 }
 
+/// The data root this server was started with (`--home`), when it is not the default. The variable it came in is taken out of
+/// the environment as the server starts, so it is kept here first.
+static HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// Keep `home_override`, the value of `AGENTMUX_HOME_OVERRIDE`, for the plan. Called before the server removes the variable.
+pub fn note_home(home_override: Option<&std::ffi::OsStr>) {
+    *HOME.lock().unwrap_or_else(|e| e.into_inner()) = home_override.filter(|v| !v.is_empty()).map(PathBuf::from);
+}
+
 /// A helper that has not finished this long after its plan was written is taken to have died: its own waits add up to well
 /// under this (spec §6.2: 120 s for the server to leave, 300 s for the new version, 120 s for the old one again).
 const ABANDONED_AFTER_SECS: u64 = 20 * 60;
@@ -80,7 +89,7 @@ pub(crate) fn plan_for(kind: &InstallKind, from: &str, to: &str, web_port: u16, 
 pub(crate) fn plan_here(kind: &InstallKind, from: &str, to: &str) -> Result<Plan, String> {
     let web_port = CONTEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| c.web_port).ok_or("this server isn't serving yet")?;
     let channel = std::env::var("AGENTMUX_CHANNEL").unwrap_or_default();
-    let home = std::env::var_os("AGENTMUX_HOME_OVERRIDE").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
     plan_for(kind, from, to, web_port, &channel, home, std::process::id(), agentmux_common::time::now_secs_u64())
 }
 
@@ -467,6 +476,16 @@ mod tests {
         // Some other version running says nothing.
         write_plan(&plan).unwrap();
         assert_eq!(recover(&base, "0.60.50", late), Recovery::Nothing);
+    }
+
+    #[test]
+    fn the_data_root_the_server_started_with_is_kept_for_the_plan() {
+        note_home(Some(std::ffi::OsStr::new("/data/am")));
+        assert_eq!(HOME.lock().unwrap().clone(), Some(PathBuf::from("/data/am")));
+        note_home(Some(std::ffi::OsStr::new("")));
+        assert_eq!(HOME.lock().unwrap().clone(), None, "an empty override is no override");
+        note_home(None);
+        assert_eq!(HOME.lock().unwrap().clone(), None);
     }
 
     #[test]
