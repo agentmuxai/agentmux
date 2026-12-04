@@ -313,11 +313,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # On Windows the programs end in .exe (and the shell finds `agentmux` for `agentmux.exe`, so only the real name is looked for).
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=".exe"; fi
           programs=()
           for name in agentmux agentmux-srv agentmuxw; do
-            for file in "target/fast-release/$name" "target/fast-release/$name.exe"; do
-              if [ -f "$file" ]; then programs+=("$file"); fi
-            done
+            file="target/fast-release/$name$ext"
+            if [ -f "$file" ]; then programs+=("$file"); fi
           done
           node scripts/check-release-binary-strings.mjs "${programs[@]}"
 
