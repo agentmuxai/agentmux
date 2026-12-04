@@ -7,7 +7,8 @@
  * The typing probe says that keys were slow and the long-frame lines say which script was slow; neither says how
  * often something ran. Code that is cheap but runs ten times per key is invisible to both. Once a minute, when keys were
  * typed, one `[perf] census` line lists the ten things that ran the most, each as a count and a count per key, and marks
- * with SUSPECT any that ran more than once per key for each pane open.
+ * with SUSPECT any that ran more than once per key for each pane open. A minute with no keys makes a line too when the
+ * page was busy (`IDLE_MUTATIONS_MIN` DOM changes in the sample): `keys=0`, counts without a rate.
  *
  * What is counted, and what it costs:
  * - resize reports (`ro`): every ResizeObserver entry, by its target's element class. A counter bump per entry.
@@ -24,6 +25,11 @@ export const CENSUS_WINDOW_MS = 60_000;
 export const MUTATION_SAMPLE_MS = 5_000;
 /** The things a line lists. */
 export const TOP = 10;
+/**
+ * DOM changes in a window's sample that make a line even when no key was typed (60 a second over the sample): a page
+ * that is busy while its person is away is the case the keyed line cannot show, and where idle memory growth is looked for.
+ */
+export const IDLE_MUTATIONS_MIN = 300;
 /** The most distinct names held in a window; more are counted together as `other`. */
 const MAX_NAMES = 512;
 const LABEL_MAX = 48;
@@ -35,7 +41,7 @@ export interface Census {
     key(): void;
     /** Whether DOM changes are being counted now (so the keys typed meanwhile are known). */
     sampling(on: boolean): void;
-    /** The window's line, or null when no key was typed; starts the next window. */
+    /** The window's line, or null when no key was typed and the page was quiet; starts the next window. */
     flush(panes: number): string | null;
 }
 
@@ -75,6 +81,7 @@ export function createCensus(): Census {
     let sampledKeys = 0;
     let inSample = false;
     let sampled = false;
+    let mutations = 0;
     return {
         count(group, name, n = 1) {
             const id = `${group}\u0000${name}`;
@@ -90,7 +97,10 @@ export function createCensus(): Census {
                 }
             }
             row.n += n;
-            if (group === "mut") sampled = true;
+            if (group === "mut") {
+                sampled = true;
+                mutations += n;
+            }
         },
         key() {
             keys++;
@@ -100,11 +110,13 @@ export function createCensus(): Census {
             inSample = on;
         },
         flush(panes) {
-            const line = keys > 0 ? formatCensus([...counts.values()], keys, sampledKeys, panes, sampled) : null;
+            const worth = keys > 0 || mutations >= IDLE_MUTATIONS_MIN;
+            const line = worth ? formatCensus([...counts.values()], keys, sampledKeys, panes, sampled) : null;
             counts = new Map();
             keys = 0;
             sampledKeys = 0;
             sampled = false;
+            mutations = 0;
             return line;
         },
     };

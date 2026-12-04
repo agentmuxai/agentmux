@@ -17,6 +17,8 @@ export interface PaneStats {
     /** Rows in the pane's loaded transcript. */
     rows: number;
     search: SearchState;
+    /** The text the loaded transcript holds, as the live feed measures it (a cached walk, not a copy). Absent for a pane that doesn't say. */
+    bytes?: number;
 }
 
 const panes = new Map<string, () => PaneStats>();
@@ -42,6 +44,8 @@ export interface PaneTotals {
     searches: number;
     /** The largest pane's rows. */
     maxRows: number;
+    /** The text all panes' transcripts hold. */
+    bytes: number;
 }
 
 /** Each mounted pane's counts, largest transcript first. */
@@ -61,10 +65,12 @@ export function paneTotals(stats: ReadonlyArray<PaneStats> = collectPaneStats())
     let rows = 0;
     let searches = 0;
     let maxRows = 0;
+    let bytes = 0;
     for (const s of stats) {
         rows += s.rows;
+        bytes += s.bytes ?? 0;
         if (s.search > 0) searches++;
         if (s.rows > maxRows) maxRows = s.rows;
     }
-    return { panes: stats.length, rows, searches, maxRows };
+    return { panes: stats.length, rows, searches, maxRows, bytes };
 }
