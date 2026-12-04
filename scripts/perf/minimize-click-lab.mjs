@@ -90,7 +90,7 @@ export const PROBE = `(() => {
     const tick = (t) => {
       if (!live) return;
       frames.push(t);
-      // The time the page really looks: `t` is the frame's start, which a long click handler leaves in the past, so a
+      // The time the page really looks: t is the frame start, which a long click handler leaves in the past, so a
       // frame that runs after an 80 ms handler would be dated before the handler began (a first run read an animation
       // "starting" ahead of its own click that way).
       const now = performance.now();
