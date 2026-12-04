@@ -250,6 +250,28 @@ describe("pane controls: the click paints first", () => {
         expect(model.onNodeDelete).not.toHaveBeenCalled();
     });
 
+    it("a tab that joins the pane while the exit's frame is drawn was never confirmed: the pane stays", async () => {
+        const model = createLayoutModel();
+        const { a: nodeId } = twoPanes(model);
+        await afterTheFrame();
+        model.onNodeDelete = vi.fn(async () => {});
+        model.beforeNodeDelete = vi.fn(async () => true);
+
+        paneControlHandlers(model, nodeId).onClose();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(isLeaving(model, nodeId)).toBe(true);
+        // A backend stack push changes the pane's data in place before the frame is drawn.
+        const data = findNode(model.treeState.rootNode, nodeId)!.data!;
+        data.blockStack = [data.blockId, "b-new"];
+
+        await afterTheFrame();
+        expect(findNode(model.treeState.rootNode, nodeId)).toBeDefined();
+        expect(model.onNodeDelete).not.toHaveBeenCalled();
+        expect(isLeaving(model, nodeId)).toBe(false);
+    });
+
     it("a close that srv refuses is reported and does not stop the controls after it", async () => {
         const model = createLayoutModel();
         const { a: first, b: second } = twoPanes(model);

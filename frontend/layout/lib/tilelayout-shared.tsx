@@ -18,7 +18,7 @@ import { getCurrentDragPayload, setCurrentDragPayload } from "@/app/drag/CrossWi
 import { pointerOverOwnPane, selfReleasePayload } from "@/app/drag/pane-self-release";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import clsx from "clsx";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { Key } from "@/util/keyed";
@@ -122,19 +122,24 @@ export function ClosedPaneGhosts(props: { layoutModel: LayoutModel }) {
     return (
         <div class="ghost-container" aria-hidden="true">
             <Key each={ghosts()} by={(ghost) => ghost.id}>
-                {(ghost) => (
-                    <div
-                        class="tile-ghost"
-                        style={{
-                            ...(setTransform(ghost().rect) as JSX.CSSProperties),
-                            "animation-duration": duration(),
-                            // A pane that began its exit in its click carries on from where that fade has got to.
-                            "animation-delay": `-${Math.round(leavingForMs(props.layoutModel, ghost().id))}ms`,
-                        }}
-                    >
-                        <div class="tile-ghost-frame" />
-                    </div>
-                )}
+                {(ghost) => {
+                    // A pane that began its exit in its click carries on from where that fade has got to. Read once, when
+                    // the ghost appears: a running animation's delay must not move when the close ends or another pane's
+                    // begins.
+                    const carriedOn = `-${Math.round(untrack(() => leavingForMs(props.layoutModel, ghost().id)))}ms`;
+                    return (
+                        <div
+                            class="tile-ghost"
+                            style={{
+                                ...(setTransform(ghost().rect) as JSX.CSSProperties),
+                                "animation-duration": duration(),
+                                "animation-delay": carriedOn,
+                            }}
+                        >
+                            <div class="tile-ghost-frame" />
+                        </div>
+                    );
+                }}
             </Key>
         </div>
     );

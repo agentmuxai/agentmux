@@ -194,11 +194,15 @@ async function closeNodeOnce(model: LayoutModel, nodeId: string, opts: { confirm
     // having passed; the layout change that takes it out of the tree, and everything after it, waits for that frame
     // to be drawn (the operator's rule: anything other than the animation can happen after it starts).
     if (opts?.paintFirst && nodeId !== model.magnifiedNodeId) {
+        // The tabs that passed the guards, as text: a pane's data is changed in place, so the object cannot say it.
+        const approvedMembers = effectiveStack(closingData).join("\n");
         beginLeaving(model, nodeId);
         trace.mark("exit");
         await controlFramePainted();
-        // Gone meanwhile (a push from the backend, another close): nothing left to take out.
-        if (!findNode(model.treeState.rootNode, nodeId)) return;
+        // Gone meanwhile (a push from the backend, another close): nothing left to take out. A tab that joined the
+        // pane while the frame was drawn was never confirmed: the pane stays (its exit ends with the close).
+        const now = findNode(model.treeState.rootNode, nodeId);
+        if (!now?.data || effectiveStack(now.data).join("\n") !== approvedMembers) return;
     }
     // The send and the caret move wait for the paint.
     const hold = <T,>(fn: () => T): T => (opts?.paintFirst ? deferToAfterPaint(fn) : fn());
