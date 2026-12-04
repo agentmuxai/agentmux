@@ -371,9 +371,13 @@ pub(crate) struct Remote {
 
 impl Remote {
     async fn ask(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        self.ask_at("/auth/update", body).await
+    }
+
+    pub(crate) async fn ask_at(&self, route: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
         let target = crate::open_cli::prepare(self.wavedata.as_deref(), self.port, self.key_file.clone(), None)?;
         let server = crate::open_cli::HttpServer::connect(&target).await?;
-        server.post("/auth/update", body).await
+        server.post(route, body).await
     }
 
     async fn plan_of(&self, action: &str) -> Result<UpdatePlan, String> {

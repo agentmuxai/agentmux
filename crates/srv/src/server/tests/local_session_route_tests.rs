@@ -861,6 +861,37 @@ async fn the_update_route_answers_the_plan_to_a_proved_caller_and_to_nobody_else
     assert_eq!(call(&router, req).await.0, 403);
 }
 
+// The account: anyone with the key may look at how it stands (without its email), and only the person's own run may start a
+// sign-in, end one or sign out.
+#[tokio::test]
+async fn the_account_route_shows_how_it_stands_to_a_proved_caller_and_changes_it_only_for_the_person() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    ensure_shape();
+    let router = build_router(test_state());
+    let mut open = Open::connect(&router).await;
+    let seen = open.ask_raw(&router, "/auth/account", r#"{"action":"status"}"#).await;
+    let answer = serde_json::from_str::<serde_json::Value>(&seen).unwrap()["answer"].clone();
+    assert_eq!(answer["result"], "status", "{seen}");
+    assert!(answer["email"].is_null() && answer["offered"].is_boolean() && answer["login_state"].is_string(), "{seen}");
+    for action in ["begin", "cancel", "disconnect"] {
+        for how in [ConfirmHow::Refused("agent:opaz".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
+            let body = format!(r#"{{"action":"{action}"}}"#);
+            let answer = open.ask_from(&router, "/auth/account", &body, how.clone()).await;
+            assert!(answer.contains("not_person"), "{action} {how:?}: {answer}");
+        }
+        let answer = open.ask_raw(&router, "/auth/account", &format!(r#"{{"action":"{action}"}}"#)).await;
+        assert!(answer.contains("not_person"), "{action}: {answer}");
+    }
+    // No proof, a request from a page, a word it does not know and a body it cannot read are all the same refusal.
+    let unsigned = request(Method::POST, "/auth/account", &[("host", HOST)], r#"{"action":"status"}"#);
+    assert_eq!(call(&router, unsigned).await.0, 403);
+    assert_eq!(call(&router, from_page("/auth/account", r#"{"action":"status"}"#)).await.0, 403);
+    for body in [r#"{"action":"delete-everything"}"#, "not json"] {
+        let (req, _) = open.command("/auth/account", body);
+        assert_eq!(call(&router, req).await.0, 403);
+    }
+}
+
 #[tokio::test]
 async fn a_cancel_from_anything_but_the_persons_own_run_is_not_taken() {
     let _one = ONE_AT_A_TIME.lock().await;

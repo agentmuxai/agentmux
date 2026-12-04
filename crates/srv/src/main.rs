@@ -15,6 +15,7 @@ mod system_drive;
 mod drone;
 mod messaging;
 mod open_cli;
+mod account_cli;
 mod update_cli;
 mod update_offline;
 #[cfg(windows)]

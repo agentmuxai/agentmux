@@ -125,6 +125,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/auth/sessions", post(handle_sessions))
         .route("/auth/shutdown", post(handle_shutdown))
         .route("/auth/update", post(super::local_session_update::handle_update))
+        .route("/auth/account", post(super::local_session_account::handle_account))
         .route("/auth/enter", get(handle_page).post(handle_enter))
         .route("/auth/enter.js", get(handle_script))
         .route("/auth/enter.css", get(handle_style))
