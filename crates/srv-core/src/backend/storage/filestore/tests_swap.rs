@@ -521,3 +521,68 @@ fn a_snapshot_is_rewritten_in_the_same_transaction_and_a_failure_leaves_it() {
     assert!(matches!(fs.swap_in_next(ZONE, &base, &p).unwrap(), SwapOutcome::Swapped { .. }));
     assert_eq!(text(&fs, "output.state.json"), "{\"highWaterMark\":7}\n");
 }
+
+/// The production shape: a multi-part transcript whose early parts are framed, rewritten in place at
+/// a boundary that falls inside a frame, at a part edge, and at a frame edge.
+#[test]
+fn an_in_place_rewrite_of_a_framed_multi_part_file_keeps_every_byte_and_the_count() {
+    use super::frames::{CODEC_ZSTD, FRAME_PARTS};
+    for boundary_line in [1000usize, 768, 4096, 4097, 4500] {
+        let fs = mem();
+        let lines: Vec<String> = (0..5000).map(|i| format!("{:0>255}\n", i)).collect();
+        let body = lines.concat();
+        put(&fs, "output", body.as_bytes());
+        let framed = fs.frame_parts(ZONE, "output", 0, FRAME_PARTS, CODEC_ZSTD).unwrap();
+        assert!(matches!(framed, super::frames::FrameOutcome::Framed { .. }), "setup: {framed:?}");
+        let covered = (boundary_line * 256) as i64;
+        let base = SwapBase { gen: gen(&fs, "output"), size: covered };
+        let compacted = "C".repeat(63) + "\n";
+        let compacted = compacted.repeat(7);
+        let tail = "T".repeat(127) + "\n";
+        let plan = InPlacePlan {
+            base,
+            old_size: body.len() as i64,
+            kept_lines: boundary_line as u64,
+            old_lines: 5000,
+            compacted: compacted.as_bytes(),
+            tail: tail.as_bytes(),
+            new_gen: "0123456789abcdef",
+            shorten: vec![],
+            drop: vec![],
+            rewrite: vec![],
+            records: vec![],
+        };
+        let out = fs.compact_in_place(ZONE, "output", &plan).unwrap();
+        assert!(matches!(out, SwapOutcome::Swapped { .. }), "line {boundary_line}: {out:?}");
+        let want = format!("{}{compacted}{tail}", &body[..covered as usize]);
+        assert!(text(&fs, "output") == want, "line {boundary_line}: bytes differ");
+        let st = fs.line_state(ZONE, "output").unwrap().unwrap();
+        assert_eq!(st.size as usize, want.len(), "line {boundary_line}");
+        assert_eq!(st.counted.unwrap().lines as usize, boundary_line + 8, "line {boundary_line}: counted lines");
+        // A later ordinary append and a second in-place rewrite at the new boundary.
+        fs.append_lines(ZONE, "output", b"later\n").unwrap();
+        let want2 = format!("{want}later\n");
+        assert!(text(&fs, "output") == want2, "line {boundary_line}: after append");
+        let st = fs.line_state(ZONE, "output").unwrap().unwrap();
+        let new_boundary = covered + compacted.len() as i64;
+        let plan2 = InPlacePlan {
+            base: SwapBase { gen: st.counted.as_ref().unwrap().gen.clone(), size: new_boundary },
+            old_size: st.size,
+            kept_lines: boundary_line as u64 + 7,
+            old_lines: boundary_line as u64 + 9,
+            compacted: b"",
+            tail: b"T2\nlater\n",
+            new_gen: "fedcba9876543210",
+            shorten: vec![],
+            drop: vec![],
+            rewrite: vec![],
+            records: vec![],
+        };
+        let out = fs.compact_in_place(ZONE, "output", &plan2).unwrap();
+        assert!(matches!(out, SwapOutcome::Swapped { .. }), "line {boundary_line} second: {out:?}");
+        let want3 = format!("{}{compacted}T2\nlater\n", &body[..covered as usize]);
+        assert!(text(&fs, "output") == want3, "line {boundary_line}: second rewrite bytes");
+        let n = fs.line_state(ZONE, "output").unwrap().unwrap().counted.unwrap().lines as usize;
+        assert_eq!(n, want3.matches('\n').count(), "line {boundary_line}: final count");
+    }
+}
