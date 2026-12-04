@@ -13,18 +13,35 @@ export const KEY_MARKER = "AGENTMUX-TEST-RELEASE-KEY:";
 /** The folder of the origin a test-only build reads from. */
 export const SOURCE_PATH = "/agentmux-test-release-source";
 
-/** A new key pair for one run: the file the build is given (the marker and the 32-byte public key) and the private key as PEM. */
-export function makeKey() {
+/**
+ * A new key pair for one run: the file the build is given (the marker, the 32-byte public key and the 40 hex digits of the thumbprint of
+ * the run's own signing certificate) and the private key as PEM.
+ */
+export function makeKey(thumbprint) {
+    if (!/^[0-9A-Fa-f]{40}$/.test(thumbprint ?? "")) throw new Error("the certificate's thumbprint is 40 hex digits");
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
-    return { keyFile: Buffer.concat([Buffer.from(KEY_MARKER), raw]), privatePem: privateKey.export({ format: "pem", type: "pkcs8" }), publicRaw: raw };
+    const keyFile = Buffer.concat([Buffer.from(KEY_MARKER), raw, Buffer.from(thumbprint.toUpperCase())]);
+    return { keyFile, privatePem: privateKey.export({ format: "pem", type: "pkcs8" }), publicRaw: raw };
+}
+
+const THUMBPRINT_LEN = 40;
+
+function checked(keyFile) {
+    const marker = Buffer.from(KEY_MARKER);
+    if (keyFile.length !== marker.length + 32 + THUMBPRINT_LEN || !keyFile.subarray(0, marker.length).equals(marker)) throw new Error("not a test key file");
+    return marker.length;
 }
 
 /** The public key inside a key file. */
 export function publicKeyOf(keyFile) {
-    const marker = Buffer.from(KEY_MARKER);
-    if (keyFile.length !== marker.length + 32 || !keyFile.subarray(0, marker.length).equals(marker)) throw new Error("not a test key file");
-    return keyFile.subarray(marker.length);
+    const at = checked(keyFile);
+    return keyFile.subarray(at, at + 32);
+}
+
+/** The certificate thumbprint inside a key file. */
+export function thumbprintOf(keyFile) {
+    return keyFile.subarray(checked(keyFile) + 32).toString();
 }
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");

@@ -8,7 +8,7 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows_sys::Win32::Security::Cryptography::{CertGetNameStringW, CERT_NAME_SIMPLE_DISPLAY_TYPE};
+use windows_sys::Win32::Security::Cryptography::{CertGetCertificateContextProperty, CertGetNameStringW, CERT_HASH_PROP_ID, CERT_NAME_SIMPLE_DISPLAY_TYPE};
 use windows_sys::Win32::Security::WinTrust::{
     WTHelperGetProvCertFromChain, WTHelperGetProvSignerFromChain, WTHelperProvDataFromStateData, WinVerifyTrust, WINTRUST_ACTION_GENERIC_VERIFY_V2, WINTRUST_DATA, WINTRUST_FILE_INFO,
     WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
@@ -21,18 +21,37 @@ pub const PUBLISHER: &str = "AgentMux Corp";
 #[cfg(feature = "test-release-source")]
 pub const PUBLISHER: &str = agentmux_common::test_release_source::PUBLISHER;
 
+/// The certificate thumbprint (SHA-1, 40 hex digits) a test-only build's publisher must have: the run's own certificate, so a certificate
+/// that only carries the publisher's name is not accepted. A release build pins no thumbprint: its publisher is a name its CA vouches for.
+#[cfg(not(feature = "test-release-source"))]
+const PINNED_THUMBPRINT: Option<&str> = None;
+#[cfg(feature = "test-release-source")]
+const PINNED_THUMBPRINT: Option<&str> = Some(agentmux_common::test_release_source::CERT_THUMBPRINT);
+
+/// Who signed a program: the name of the signing certificate and its thumbprint (uppercase hex).
+struct Signer {
+    name: String,
+    thumbprint: String,
+}
+
 /// `Ok` when `path` carries a signature that Windows trusts and that is ours; otherwise why not, in words.
 pub fn signed_by_us(path: &Path) -> Result<(), String> {
-    let who = signer_of(path)?;
-    if who == PUBLISHER {
-        Ok(())
-    } else {
-        Err(format!("it is signed by {who:?}, not by {PUBLISHER:?}"))
+    accepts(&signer_of(path)?, PUBLISHER, PINNED_THUMBPRINT)
+}
+
+/// Whether `who` is the publisher: the name, and when a thumbprint is pinned, that certificate.
+fn accepts(who: &Signer, publisher: &str, pinned: Option<&str>) -> Result<(), String> {
+    if who.name != publisher {
+        return Err(format!("it is signed by {:?}, not by {publisher:?}", who.name));
+    }
+    match pinned {
+        Some(thumbprint) if !who.thumbprint.eq_ignore_ascii_case(thumbprint) => Err(format!("it is signed by a certificate named {publisher:?} that is not this run's (thumbprint {})", who.thumbprint)),
+        _ => Ok(()),
     }
 }
 
-/// The name of the certificate that signed `path`, when its signature is valid.
-fn signer_of(path: &Path) -> Result<String, String> {
+/// The certificate that signed `path`, when its signature is valid.
+fn signer_of(path: &Path) -> Result<Signer, String> {
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
     // SAFETY: the structures are plain data that `WinVerifyTrust` reads and fills; `wide` and `file` outlive both calls, and the
     // state it opens is closed before this returns. Every pointer it hands back is checked for null before it is read, and is read
@@ -52,7 +71,7 @@ fn signer_of(path: &Path) -> Result<String, String> {
         let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
         let no_window = -1isize as windows_sys::Win32::Foundation::HWND;
         let status = WinVerifyTrust(no_window, &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void);
-        let named = if status == 0 { name_of_signer(data.hWVTStateData) } else { Err(untrusted(status)) };
+        let named = if status == 0 { signer_of_state(data.hWVTStateData) } else { Err(untrusted(status)) };
         data.dwStateAction = WTD_STATEACTION_CLOSE;
         WinVerifyTrust(no_window, &mut action, &mut data as *mut WINTRUST_DATA as *mut core::ffi::c_void);
         named
@@ -68,11 +87,11 @@ fn untrusted(status: i32) -> String {
     }
 }
 
-/// The signer's certificate name, from the state `WinVerifyTrust` left open.
+/// The signer's certificate, from the state `WinVerifyTrust` left open.
 ///
 /// # Safety
 /// `state` is the `hWVTStateData` of a `WinVerifyTrust` call that verified and has not been closed yet.
-unsafe fn name_of_signer(state: windows_sys::Win32::Foundation::HANDLE) -> Result<String, String> {
+unsafe fn signer_of_state(state: windows_sys::Win32::Foundation::HANDLE) -> Result<Signer, String> {
     let provider = WTHelperProvDataFromStateData(state);
     if provider.is_null() {
         return Err("Windows did not say who signed it".to_string());
@@ -93,7 +112,13 @@ unsafe fn name_of_signer(state: windows_sys::Win32::Foundation::HANDLE) -> Resul
     let mut name = vec![0u16; len as usize];
     CertGetNameStringW(context, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, std::ptr::null(), name.as_mut_ptr(), len);
     name.truncate(len as usize - 1);
-    Ok(String::from_utf16_lossy(&name))
+    let mut size = 0u32;
+    CertGetCertificateContextProperty(context, CERT_HASH_PROP_ID, std::ptr::null_mut(), &mut size);
+    let mut hash = vec![0u8; size as usize];
+    if size == 0 || CertGetCertificateContextProperty(context, CERT_HASH_PROP_ID, hash.as_mut_ptr().cast(), &mut size) == 0 {
+        return Err("Windows did not give the signer's thumbprint".to_string());
+    }
+    Ok(Signer { name: String::from_utf16_lossy(&name), thumbprint: hash.iter().map(|b| format!("{b:02X}")).collect() })
 }
 
 #[cfg(test)]
@@ -108,6 +133,16 @@ mod tests {
         let said = signed_by_us(&program).unwrap_err();
         assert!(said.contains("no signature") || said.contains("does not trust"), "{said}");
         assert!(signed_by_us(&dir.path().join("missing.exe")).is_err());
+    }
+
+    #[test]
+    fn the_publisher_is_the_name_and_when_pinned_the_certificate() {
+        let who = Signer { name: "AgentMux Test Only".into(), thumbprint: "AB".repeat(20) };
+        accepts(&who, "AgentMux Test Only", None).unwrap();
+        accepts(&who, "AgentMux Test Only", Some(&"ab".repeat(20))).unwrap();
+        let other_cert = accepts(&who, "AgentMux Test Only", Some(&"CD".repeat(20))).unwrap_err();
+        assert!(other_cert.contains("not this run's"), "{other_cert}");
+        assert!(accepts(&who, "AgentMux Corp", None).unwrap_err().contains("not by \"AgentMux Corp\""));
     }
 
     #[test]

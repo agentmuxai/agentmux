@@ -7,26 +7,31 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { KEY_MARKER, makeKey, makeRelease, packageVersion, publicKeyOf, signatureHolds } from "./lib.mjs";
+import { KEY_MARKER, makeKey, makeRelease, packageVersion, publicKeyOf, signatureHolds, thumbprintOf } from "./lib.mjs";
 import { fileFor, handler } from "./serve.mjs";
 
 const ORIGIN = "http://127.0.0.1:47391";
 const NAME = "agentmux-headless-0.60.58-windows-x64.zip";
+const THUMB = "0123456789abcdef0123456789abcdef01234567";
+const key = () => makeKey(THUMB);
 
 describe("test release: the key", () => {
-    it("is the marker and the 32-byte public key, a new one each time", () => {
-        const a = makeKey();
-        const b = makeKey();
+    it("is the marker, the 32-byte public key and the certificate's thumbprint, a new key each time", () => {
+        const a = key();
+        const b = key();
         expect(a.keyFile.subarray(0, KEY_MARKER.length).toString()).toBe(KEY_MARKER);
-        expect(a.keyFile.length).toBe(KEY_MARKER.length + 32);
+        expect(a.keyFile.length).toBe(KEY_MARKER.length + 32 + 40);
         expect(publicKeyOf(a.keyFile).equals(a.publicRaw)).toBe(true);
+        expect(thumbprintOf(a.keyFile)).toBe(THUMB.toUpperCase());
+        expect(() => makeKey("not a thumbprint")).toThrow(/40 hex digits/);
+        expect(() => makeKey(undefined)).toThrow(/40 hex digits/);
         expect(a.keyFile.equals(b.keyFile)).toBe(false);
         expect(() => publicKeyOf(Buffer.from("something else"))).toThrow(/not a test key file/);
     });
 });
 
 describe("test release: the signed files", () => {
-    const key = makeKey();
+    const key = makeKey(THUMB);
     const made = makeRelease({ version: "0.60.58", packages: [{ name: NAME, bytes: Buffer.from("package") }], privatePem: key.privatePem, origin: ORIGIN });
     const file = (name) => made.files.find((f) => f.name === name).bytes;
 
@@ -40,7 +45,7 @@ describe("test release: the signed files", () => {
     });
 
     it("is not signed by another key, and a changed envelope is not what was signed", () => {
-        const other = makeKey();
+        const other = makeKey(THUMB);
         expect(signatureHolds(other.keyFile, file("AgentMux-0.60.58-envelope.json"), file("AgentMux-0.60.58-envelope.json.sig"))).toBe(false);
         const changed = Buffer.from(file("AgentMux-0.60.58-envelope.json").toString().replace("v0.60.58", "v0.60.59"));
         expect(signatureHolds(key.keyFile, changed, file("AgentMux-0.60.58-envelope.json.sig"))).toBe(false);
