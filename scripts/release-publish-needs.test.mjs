@@ -14,6 +14,8 @@ const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "u
 
 // The jobs that build or package something the release ships. A new one is added here, and the test then requires it.
 const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package"];
+// The checks that every Windows and macOS program is signed (scripts/workflow-release-signed-checks.test.mjs): a release that is not signed is not published.
+const CHECK_JOBS = ["check-signed-windows", "check-signed-macos"];
 
 function jobBlock(name) {
     const start = source.search(new RegExp(`^  ${name}:\n`, "m"));
@@ -44,6 +46,14 @@ describe("release-core.yml: what a release waits for", () => {
 
             it("checks the result of every package job", () => {
                 for (const p of PACKAGE_JOBS) expect(cond, `${job} checks needs.${p}.result`).toContain(`needs.${p}.result`);
+            });
+
+            it("waits for the signature checks and requires them to have succeeded", () => {
+                const list = needs[1].split(",").map((n) => n.trim());
+                for (const c of CHECK_JOBS) {
+                    expect(list, `${job} needs ${c}`).toContain(c);
+                    expect(cond, `${job} requires needs.${c}.result == 'success'`).toContain(`needs.${c}.result == 'success'`);
+                }
             });
 
             it("requires the Headless server package to have succeeded, not skipped or failed", () => {
