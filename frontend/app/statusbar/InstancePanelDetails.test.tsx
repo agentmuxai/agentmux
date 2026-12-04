@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
     hostInfo: (async () => ({})) as () => Promise<unknown>,
     written: [] as string[],
     loads: 0,
+    clipboardFails: false,
     offer: null as null | { state: string; version: string; message: string; checkedMs: number },
 }));
 const [updateSignal, setUpdateSignal] = createSignal<unknown>(null);
@@ -30,7 +31,12 @@ vi.mock("@/store/global", () => ({
     isDev: () => false,
     settingsAtom: () => h.settings,
 }));
-vi.mock("@/util/clipboard", () => ({ writeText: async (text: string) => void h.written.push(text) }));
+vi.mock("@/util/clipboard", () => ({
+    writeText: async (text: string) => {
+        if (h.clipboardFails) throw new Error("no clipboard");
+        h.written.push(text);
+    },
+}));
 
 import { AboutMore } from "./InstancePanelDetails";
 
@@ -49,6 +55,7 @@ beforeEach(() => {
     h.settings = { "update:autodownload": false };
     h.hostInfo = async () => ({ hostname: "NARKO", dataDir: "C:\\data" });
     h.written = [];
+    h.clipboardFails = false;
     h.loads = 0;
     setUpdateSignal({ state: "up-to-date", current: "0.60.56", checked_ms: Date.UTC(2026, 11, 4, 9, 0), install: "windows-setup", can_download: true });
 });
@@ -101,16 +108,27 @@ describe("AboutMore", () => {
         expect(shown().join("|")).not.toContain("Data folder");
     });
 
+    it("does not say Copied when the clipboard write fails", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        h.clipboardFails = true;
+        render(() => <AboutMore about={about} />);
+        await waitFor(() => expect(shown().join("|")).toContain("Data folder"));
+        fireEvent.click(screen.getByTestId("copy-details"));
+        await waitFor(() => expect(error).toHaveBeenCalled());
+        expect(screen.getByTestId("copy-details")).toHaveTextContent("Copy details");
+        error.mockRestore();
+    });
+
     it("Copy details copies every row as text, and says Copied", async () => {
         render(() => <AboutMore about={about} />);
         await waitFor(() => expect(shown().join("|")).toContain("Data folder"));
         fireEvent.click(screen.getByTestId("copy-details"));
-        expect(h.written).toHaveLength(1);
+        await waitFor(() => expect(h.written).toHaveLength(1));
         expect(h.written[0]).toContain("AgentMux details");
         expect(h.written[0]).toContain("Version: v0.60.56");
         expect(h.written[0]).toContain("Commit: a3bd89a51d");
         expect(h.written[0]).toContain("Installed as: Windows, installer");
         expect(h.written[0]).toContain("Data folder: C:\\data");
-        expect(screen.getByTestId("copy-details")).toHaveTextContent("Copied");
+        await waitFor(() => expect(screen.getByTestId("copy-details")).toHaveTextContent("Copied"));
     });
 });

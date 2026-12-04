@@ -19,14 +19,12 @@ import { AnchoredPopover } from "@/app/element/anchored-popover";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import { PairDevicePanel } from "./PairDevicePanel";
+import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { createHostPanel, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 
-/** Whether the host's reported name is srv's machine (names compare case-insensitively). */
-export function sameMachine(hostName: string | undefined, srvHostName: string | undefined): boolean {
-    return !!hostName && !!srvHostName && hostName.toLowerCase() === srvHostName.toLowerCase();
-}
+export { sameMachine };
 
 /**
  * The actual popover content, split out from `HostPopover` so it mounts

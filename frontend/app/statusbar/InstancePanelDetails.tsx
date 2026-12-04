@@ -15,6 +15,7 @@ import { writeText as clipboardWriteText } from "@/util/clipboard";
 import { formatUtcTimestamp } from "@/util/format-time";
 import { createSignal, For, onCleanup, onMount, type Accessor, type JSX } from "solid-js";
 import { detailRows, detailsText, type DetailsInput } from "./instance-panel-details";
+import { sameMachine } from "./same-machine";
 import type { AboutDetails } from "./instance-panel-state";
 
 /** The rows the About section does not already show itself. */
@@ -26,10 +27,30 @@ const COPIED_MS = 1500;
 async function ownDataDir(): Promise<string | null> {
     try {
         const info = (await getApi().getHostInfo()) as { hostname?: string; dataDir?: string };
-        const mine = !!info?.hostname && info.hostname.toLowerCase() === getHostName()?.toLowerCase();
+        const mine = sameMachine(info?.hostname, getHostName());
         return mine && typeof info.dataDir === "string" && info.dataDir !== "" ? info.dataDir : null;
     } catch {
         return null;
+    }
+}
+
+/** A row's label in the language of this screen (the copied text keeps the English ones). */
+function rowLabel(label: string): string {
+    switch (label) {
+        case "Build":
+            return t("instancePanel.row.build");
+        case "Installed as":
+            return t("instancePanel.row.installedAs");
+        case "Updates":
+            return t("instancePanel.row.updates");
+        case "Update checks":
+            return t("instancePanel.row.updateChecks");
+        case "Update download":
+            return t("instancePanel.row.updateDownload");
+        case "Data folder":
+            return t("instancePanel.row.dataFolder");
+        default:
+            return label;
     }
 }
 
@@ -64,8 +85,14 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
         isDev: isDev(),
     });
     const rows = () => detailRows(input()).filter(([label]) => MORE_LABELS.has(label));
-    const copy = () => {
-        void clipboardWriteText(detailsText(input()));
+    const copy = async () => {
+        // The copied text stays English: a supporter reads it, whatever language this screen is in.
+        try {
+            await clipboardWriteText(detailsText(input()));
+        } catch (e) {
+            console.error("[InstancePanel] copying the details failed:", e);
+            return;
+        }
         setCopied(true);
         window.clearTimeout(timer);
         timer = window.setTimeout(() => setCopied(false), COPIED_MS);
@@ -76,13 +103,13 @@ export const AboutMore = (props: { about: Accessor<AboutDetails> }): JSX.Element
             <For each={rows()}>
                 {([label, value]) => (
                     <div class="instance-panel-row instance-panel-row-meta" data-testid="about-more-row">
-                        <span class="instance-panel-label">{label}</span>
+                        <span class="instance-panel-label">{rowLabel(label)}</span>
                         <span class="instance-panel-value instance-panel-mono">{value}</span>
                     </div>
                 )}
             </For>
             <div class="instance-panel-row instance-panel-row-meta" style={{ "justify-content": "flex-end" }}>
-                <Button density="compact" data-testid="copy-details" onClick={copy}>
+                <Button density="compact" data-testid="copy-details" onClick={() => void copy()}>
                     {copied() ? t("instancePanel.copied") : t("instancePanel.copyDetails")}
                 </Button>
             </div>
