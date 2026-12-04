@@ -202,6 +202,9 @@ enum Cmd {
         /// Do not wait for agents to finish their turns.
         #[arg(long)]
         now: bool,
+        /// Go back to the version that was current before the last upgrade, instead of upgrading.
+        #[arg(long, conflicts_with = "version")]
+        rollback: bool,
     },
     /// Remove AgentMux Headless that the install command put here: its login service and its program folder.
     Uninstall {
@@ -279,7 +282,7 @@ fn dispatch(cli: Cli) -> i32 {
             }
         },
         Cmd::UpgradeApply { plan } => upgrade_apply::command(&paths, &plan),
-        Cmd::Update { check, yes, version, now } => cmd_update(&paths, &update_args(check, yes, version, now)),
+        Cmd::Update { check, yes, version, now, rollback } => cmd_update(&paths, &update_args(check, yes, version, now, rollback)),
         Cmd::Uninstall { remove_data, yes } => cmd_uninstall(&paths, remove_data, yes),
         Cmd::Version { .. } => unreachable!("answered above"),
         Cmd::Service { command } => winsvc_cli::dispatch(command, &paths),
@@ -352,8 +355,9 @@ fn data_home_override() -> Option<PathBuf> {
 }
 
 /// The flags `agentmux-srv update` takes, from this command's.
-fn update_args(check: bool, yes: bool, version: Option<String>, now: bool) -> Vec<String> {
-    let mut args: Vec<String> = [(check, "--check"), (yes, "--yes"), (now, "--now")].iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()).collect();
+fn update_args(check: bool, yes: bool, version: Option<String>, now: bool, rollback: bool) -> Vec<String> {
+    let flags = [(check, "--check"), (yes, "--yes"), (now, "--now"), (rollback, "--rollback")];
+    let mut args: Vec<String> = flags.iter().filter(|(on, _)| *on).map(|(_, flag)| flag.to_string()).collect();
     if let Some(version) = version {
         args.extend(["--version".to_string(), version]);
     }
@@ -1406,15 +1410,17 @@ mod tests {
     #[test]
     fn update_and_uninstall_parse_and_remove_data_is_never_the_default() {
         match Cli::try_parse_from(["agentmux", "update"]).unwrap().command {
-            Cmd::Update { check, yes, version, now } => assert!(!check && !yes && version.is_none() && !now),
+            Cmd::Update { check, yes, version, now, rollback } => assert!(!check && !yes && version.is_none() && !now && !rollback),
             _ => panic!("not update"),
         }
         match Cli::try_parse_from(["agentmux", "update", "--check", "--yes", "--now", "--version", "0.60.56"]).unwrap().command {
-            Cmd::Update { check, yes, version, now } => assert_eq!((check, yes, version.as_deref(), now), (true, true, Some("0.60.56"), true)),
+            Cmd::Update { check, yes, version, now, rollback } => assert_eq!((check, yes, version.as_deref(), now, rollback), (true, true, Some("0.60.56"), true, false)),
             _ => panic!("not update"),
         }
-        assert_eq!(update_args(true, false, Some("0.60.56".into()), true), ["--check", "--now", "--version", "0.60.56"]);
-        assert!(update_args(false, false, None, false).is_empty());
+        assert_eq!(update_args(true, false, Some("0.60.56".into()), true, false), ["--check", "--now", "--version", "0.60.56"]);
+        assert!(update_args(false, false, None, false, false).is_empty());
+        assert_eq!(update_args(false, true, None, false, true), ["--yes", "--rollback"]);
+        assert!(Cli::try_parse_from(["agentmux", "update", "--rollback", "--version", "0.60.54"]).is_err(), "a rollback names no release");
         match Cli::try_parse_from(["agentmux", "uninstall"]).unwrap().command {
             Cmd::Uninstall { remove_data, yes } => assert!(!remove_data && !yes),
             _ => panic!("not uninstall"),

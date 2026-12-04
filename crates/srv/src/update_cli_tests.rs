@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::backend::update::plan::PlanDownload;
+use crate::backend::update::rollback::Rollback;
 
 fn plan(current: &str, state: &str) -> UpdatePlan {
     UpdatePlan {
@@ -19,6 +20,7 @@ fn plan(current: &str, state: &str) -> UpdatePlan {
         install_first: None,
         stopping: Vec::new(),
         download: None,
+        ..UpdatePlan::default()
     }
 }
 
@@ -36,12 +38,14 @@ struct Fake {
     after: Result<UpdatePlan, String>,
     upgrades: RefCell<Vec<(Option<String>, bool)>>,
     cancelled: Cell<bool>,
+    rolled: Result<UpdateAnswer, String>,
+    rollbacks: RefCell<Vec<bool>>,
 }
 
 impl Fake {
     fn new(plan: UpdatePlan) -> Fake {
         let started = UpdateAnswer::Started { version: "0.60.55".into(), stopping: Vec::new() };
-        Fake { plan, upgrade: Ok(started), statuses: RefCell::default(), after: Err("down".into()), upgrades: RefCell::default(), cancelled: Cell::new(false) }
+        Fake { plan, upgrade: Ok(started), statuses: RefCell::default(), after: Err("down".into()), upgrades: RefCell::default(), cancelled: Cell::new(false), rolled: Ok(UpdateAnswer::RollbackStarted { version: "0.60.54".into() }), rollbacks: RefCell::default() }
     }
 
     fn script(self, statuses: Vec<Result<UpdatePlan, String>>) -> Fake {
@@ -67,6 +71,11 @@ impl UpdateServer for Fake {
     async fn cancel(&self) -> Result<UpdateAnswer, String> {
         self.cancelled.set(true);
         Ok(UpdateAnswer::Cancelled)
+    }
+
+    async fn rollback(&self, now: bool) -> Result<UpdateAnswer, String> {
+        self.rollbacks.borrow_mut().push(now);
+        self.rolled.clone()
     }
 }
 
@@ -296,4 +305,113 @@ async fn the_watch_has_an_end() {
     let mut screen = Screen::default();
     assert_eq!(run(&stuck, &mut screen, &mut Script::default(), &yes()).await, 3);
     assert!(screen.said_has("Still not finished after 30 minutes"));
+}
+
+// ---- --rollback ----
+
+fn back(current: &str) -> UpdatePlan {
+    UpdatePlan { current: current.into(), state: "up-to-date".into(), install: "headless-user".into(), rollback_to: Some("0.60.54".into()), ..UpdatePlan::default() }
+}
+
+fn going(current: &str, state: &str, waiting_for: u32, error: Option<&str>) -> UpdatePlan {
+    let rollback = Rollback { version: "0.60.54".into(), state: state.into(), waiting_for, error: error.map(str::to_string) };
+    UpdatePlan { rollback: Some(rollback), ..back(current) }
+}
+
+fn rollback_options() -> Options {
+    Options { rollback: true, yes: true, ..Options::default() }
+}
+
+#[tokio::test]
+async fn a_rollback_with_nothing_to_go_back_to_says_why_and_asks_nothing() {
+    let mut blocked = back("0.60.55");
+    blocked.rollback_to = None;
+    blocked.rollback_blocked = Some("there is no earlier version to go back to: this install has not been upgraded".into());
+    let server = Fake::new(blocked.clone()).script(vec![Ok(blocked)]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &rollback_options()).await, 1);
+    assert!(screen.said_has("Cannot roll back: there is no earlier version"));
+    assert!(server.rollbacks.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn rollback_check_says_where_it_would_go_and_changes_nothing() {
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55"))]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options { rollback: true, check: true, ..Options::default() }).await, 0);
+    assert!(screen.said_has("Roll back AgentMux Headless 0.60.55 -> 0.60.54"));
+    assert!(server.rollbacks.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn a_rollback_asks_first_and_a_bare_enter_is_no() {
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55"))]);
+    let mut screen = Screen::person("");
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options { rollback: true, ..Options::default() }).await, 1);
+    assert_eq!(screen.asked, vec!["Go back to 0.60.54 now? [y/N] ".to_string()]);
+    assert!(server.rollbacks.borrow().is_empty());
+    *server.statuses.borrow_mut() = VecDeque::from([Ok(back("0.60.55"))]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options { rollback: true, ..Options::default() }).await, 3);
+    assert!(screen.said_has("Add --yes"));
+}
+
+#[tokio::test]
+async fn it_follows_a_rollback_through_the_restart_to_the_old_version() {
+    let server = Fake::new(back("0.60.55")).script(vec![
+        Ok(back("0.60.55")),
+        Ok(going("0.60.55", "waiting", 1, None)),
+        Ok(going("0.60.55", "restarting", 0, None)),
+        Err("down".into()),
+        Ok(back("0.60.54")),
+    ]);
+    let mut screen = Screen::default();
+    let options = Options { now: true, ..rollback_options() };
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &options).await, 0);
+    assert_eq!(*server.rollbacks.borrow(), vec![true]);
+    assert!(screen.said_has("Waiting for 1 agent to finish its turn."));
+    assert!(screen.said_has("Rolled back to 0.60.54."));
+}
+
+#[tokio::test]
+async fn a_rollback_that_did_not_happen_says_what_the_server_said() {
+    let mut again = going("0.60.55", "restarting", 0, None);
+    again.rollback = None;
+    again.failure = Some("The upgrade to 0.60.54 did not finish: it did not answer".into());
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55")), Ok(going("0.60.55", "restarting", 0, None)), Err("down".into()), Ok(again)]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &rollback_options()).await, 1);
+    assert!(screen.said_has("did not finish: it did not answer"));
+    assert!(screen.said_has("0.60.55 is running again"));
+    assert!(!screen.said_has("Rolled back"));
+}
+
+#[tokio::test]
+async fn a_rollback_that_could_not_start_says_why() {
+    let reason = "The rollback to 0.60.54 did not start: the helper could not be started.";
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55")), Ok(going("0.60.55", "failed", 0, Some(reason)))]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &rollback_options()).await, 1);
+    assert!(screen.said_has(reason));
+}
+
+#[tokio::test]
+async fn a_rollback_run_inside_an_agents_terminal_is_asked_for_and_does_not_go_back() {
+    let mut server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55"))]);
+    server.rolled = Ok(UpdateAnswer::RollbackRequested { version: "0.60.54".into() });
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &rollback_options()).await, 1);
+    assert!(screen.said_has("did not roll back"));
+    assert!(screen.said_has("`agentmux update --rollback` in their own terminal"));
+    assert!(!screen.said_has("Going back to"));
+}
+
+#[tokio::test]
+async fn ctrl_c_while_a_rollback_waits_for_agents_cancels_it() {
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55")), Ok(going("0.60.55", "waiting", 2, None))]);
+    let mut screen = Screen::default();
+    let mut pace = Script(VecDeque::from([Tick::Interrupt]));
+    assert_eq!(run(&server, &mut screen, &mut pace, &rollback_options()).await, 1);
+    assert!(server.cancelled.get());
+    assert!(screen.said_has("Cancelled. The server keeps running"));
 }

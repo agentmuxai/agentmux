@@ -56,11 +56,14 @@ const fn op(
 
 /// The operations. 30 s by default; a restart of AgentMux is critical and
 /// gets the longest window.
-pub const OPS: [OpSpec; 17] = [
+pub const OPS: [OpSpec; 18] = [
     op("stop_agents", "stop agents", ("Keep running", "Close now"), 15, false, &["target"]),
     op("close_pane", "close a pane", ("Keep running", "Close now"), 15, false, &["target"]),
     op("quit_agentmux", "close this AgentMux", ("Keep open", "Close now"), MAX_WINDOW_SECS, true, &[]),
     op("upgrade", "upgrade AgentMux", ("Don't upgrade", "Upgrade now"), MAX_WINDOW_SECS, true, &["version"]),
+    // `agentmux update --rollback` run from inside an agent's terminal: the version folder that was current before the last
+    // switch. The person's own run of the command goes back at once, as pressing the button does.
+    op("rollback", "roll AgentMux back to an earlier version", ("Don't roll back", "Roll back now"), MAX_WINDOW_SECS, true, &["version"]),
     op("widget_install", "install a widget", ("Don't install", "Install now"), 30, true, &["widget", "publisher", "permissions"]),
     op("desktop_control_grant", "let an agent control the desktop", ("Don't allow", "Allow now"), 30, true, &["scope"]),
     op("vault_use", "use a Vault entry", ("Don't allow", "Allow now"), 30, true, &["entry", "kind"]),
@@ -179,6 +182,8 @@ mod tests {
             assert!(o.cancel.chars().count() <= 20 && o.now.chars().count() <= 20, "{}: a toast button is short", o.op);
         }
         assert_eq!((spec("upgrade").unwrap().cancel, spec("upgrade").unwrap().now), ("Don't upgrade", "Upgrade now"));
+        let back = spec("rollback").unwrap();
+        assert_eq!((back.cancel, back.now, back.facts, back.reviewed), ("Don't roll back", "Roll back now", &["version"][..], true));
     }
 
     fn facts(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {

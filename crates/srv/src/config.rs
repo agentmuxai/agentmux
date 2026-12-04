@@ -157,6 +157,9 @@ pub enum SrvCommand {
         /// Do not wait for agents to finish their turns.
         #[arg(long)]
         now: bool,
+        /// Go back to the version that was current before the last upgrade, instead of upgrading.
+        #[arg(long, conflicts_with = "version")]
+        rollback: bool,
     },
     /// Print how many browsers are open on a headless srv that serves its own UI: one number. Proves the
     /// key to the server the way `open` does. Run by the same user; `agentmux status` shows it.

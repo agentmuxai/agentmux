@@ -25,7 +25,7 @@ pub struct PlanDownload {
 }
 
 /// The plan, and the progress that follows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct UpdatePlan {
     /// `available`, `up-to-date`, `local-build` or `unknown` (`check::AppUpdateStatus::state`).
     pub state: String,
@@ -53,6 +53,18 @@ pub struct UpdatePlan {
     pub stopping: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download: Option<PlanDownload>,
+    /// The version `--rollback` would go back to, when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_to: Option<String>,
+    /// Why it cannot go back, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_blocked: Option<String>,
+    /// What the last upgrade or rollback that did not finish said, when this server started after one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// A rollback under way, or the last one that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback: Option<super::rollback::Rollback>,
 }
 
 fn manager_word(manager: HeadlessManager) -> &'static str {
@@ -92,6 +104,7 @@ pub fn plan_of(status: &AppUpdateStatus, kind: &InstallKind, stopping: Vec<Strin
             waiting_for: d.waiting_for,
             error: d.error.clone(),
         }),
+        ..UpdatePlan::default()
     }
 }
 
@@ -101,7 +114,14 @@ pub async fn plan(ask: bool) -> UpdatePlan {
     use super::check;
     let status = if ask { check::check_now().await.unwrap_or_else(|_| check::current_status()) } else { check::current_status() };
     let stopping = super::restart::stopping_now().await;
-    plan_of(&status, &check::install_kind(), stopping)
+    let mut plan = plan_of(&status, &check::install_kind(), stopping);
+    match super::rollback::available() {
+        Ok(version) => plan.rollback_to = Some(version),
+        Err(why) => plan.rollback_blocked = Some(why),
+    }
+    plan.rollback = super::rollback::progress();
+    plan.failure = super::handover::last_failure();
+    plan
 }
 
 #[cfg(test)]

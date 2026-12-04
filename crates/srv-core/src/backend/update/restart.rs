@@ -44,7 +44,7 @@ use crate::backend::blockcontroller::{BlockControllerRuntimeStatus, STATUS_DONE}
 use crate::backend::update::check::{self, AppUpdateStatus, DownloadStatus, WaitingOn};
 use crate::backend::update::restart_acp;
 
-const POLL: Duration = Duration::from_secs(2);
+pub(super) const POLL: Duration = Duration::from_secs(2);
 /// How long the launcher has to quit and restart (or, for a prompt it still has to show, to ask the user). Longer
 /// than the launcher counts a Yes (`ANSWER_WITHIN`, 150 s in `crates/launcher/src/upgrade_restart.rs`), so once
 /// this says the restart didn't happen, no open prompt can still start one.
@@ -54,12 +54,12 @@ const RESTART_GRACE: Duration = Duration::from_secs(3 * 60);
 /// change of state, so a run that was cancelled changes nothing.
 static RUN: Mutex<u64> = Mutex::new(0);
 
-fn run_lock() -> std::sync::MutexGuard<'static, u64> {
+pub(super) fn run_lock() -> std::sync::MutexGuard<'static, u64> {
     RUN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Do `f` only if `run` is still the current run.
-fn if_current(run: u64, f: impl FnOnce()) -> bool {
+pub(super) fn if_current(run: u64, f: impl FnOnce()) -> bool {
     let current = run_lock();
     if *current != run {
         return false;
@@ -333,6 +333,10 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
 /// is not confirmed (the user's own click has none).
 pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
+    // A rollback that waits for agents or has handed over is the one restart under way: an upgrade does not supersede it.
+    if let Some(why) = super::rollback::busy() {
+        return Err(why);
+    }
     let (d, target) = choose(&check::current_status())?;
     *current += 1;
     let run_id = *current;
@@ -348,6 +352,11 @@ pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> 
 /// can't be cancelled here.
 pub fn cancel() -> Result<AppUpdateStatus, String> {
     let mut current = run_lock();
+    // A rollback that is still waiting for agents is stopped the same way.
+    if super::rollback::cancel_waiting() {
+        *current += 1;
+        return Ok(check::current_status());
+    }
     let status = check::current_status();
     match status.download.as_ref() {
         Some(d) if d.state == "restarting" => {
@@ -448,30 +457,36 @@ fn perform(action: &restart_acp::Action) -> bool {
     }
 }
 
-async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
-    // Waits for every agent to finish its turn for as long as that takes. It ends when nobody is in one, with
-    // "Now", or when the user cancels (which supersedes this run). Who is waited for is read again each pass,
-    // and logged whenever that changes, so a wait that doesn't end can be explained.
+/// Wait for every agent to finish its turn, for as long as that takes. It ends when nobody is in one, with `now`, or when the
+/// user cancels (which supersedes this run: `false`). Who is waited for is read again each pass and logged whenever that
+/// changes, so a wait that doesn't end can be explained; `waiting` is told who, and what the restart stops, on each pass.
+pub(super) async fn wait_for_agents(run_id: u64, now: bool, version: &str, mut waiting: impl FnMut(Vec<WaitingOn>, Vec<String>)) -> bool {
     let mut last_busy: Option<Vec<String>> = None;
     let mut acp_turns = restart_acp::AcpTurns::default();
     loop {
         let mut busy = if now { Vec::new() } else { busy_now() };
         if busy.is_empty() {
-            break;
+            return true;
         }
         if !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
-            return;
+            return false;
         }
         let lines: Vec<String> = busy.iter().map(|b| b.log.clone()).collect();
         if last_busy.as_ref() != Some(&lines) {
-            tracing::info!(version = %d.version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
+            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
             last_busy = Some(lines);
         }
         let listed = stopping_now().await;
-        if !if_current(run_id, || set(&d, "waiting", waited_for(&busy), None, listed)) {
-            return;
+        if !if_current(run_id, || waiting(waited_for(&busy), listed)) {
+            return false;
         }
         tokio::time::sleep(POLL).await;
+    }
+}
+
+async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
+    if !wait_for_agents(run_id, now, &d.version, |on, listed| set(&d, "waiting", on, None, listed)).await {
+        return;
     }
     let listed = stopping_now().await;
     let target = match target {
@@ -523,7 +538,7 @@ async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers
 
 /// How long after the helper is started this server waits to be stopped before it looks at what the helper said. The server
 /// goes within seconds when the hand-over works; the helper's own wait for it to leave is 120 s.
-const HEADLESS_GRACE: Duration = Duration::from_secs(5 * 60);
+pub(super) const HEADLESS_GRACE: Duration = Duration::from_secs(5 * 60);
 
 /// The wording for an upgrade that was decided and could not be started, for an agent that asked for it.
 fn headless_not_started_note(version: &str, why: &str) -> String {

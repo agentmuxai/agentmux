@@ -38,9 +38,9 @@ pub(crate) async fn exit_if_requested() {
         println!("{line}");
         std::process::exit(if line == "works" { 0 } else { 1 });
     }
-    if let Some(SrvCommand::Update { port, key_file, check, yes, version, now }) = cli.command {
+    if let Some(SrvCommand::Update { port, key_file, check, yes, version, now, rollback }) = cli.command {
         let remote = crate::update_cli::Remote { wavedata: cli.wavedata.clone(), port, key_file };
-        std::process::exit(crate::update_cli::command(remote, crate::update_cli::Options { check, yes, version, now }).await);
+        std::process::exit(crate::update_cli::command(remote, crate::update_cli::Options { check, yes, version, now, rollback }).await);
     }
     let (name, port, key_file, print, origin) = match cli.command {
         Some(SrvCommand::Open { port, key_file, print, origin }) => ("open", port, key_file, print, origin),
