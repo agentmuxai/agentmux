@@ -17,6 +17,7 @@ use windows_service::service::{Service, ServiceAccess};
 use super::winevent;
 use super::winsvc_cli::{Action, ApplyArgs};
 use super::winsvc_files as files;
+use super::winsvc_release as release;
 use super::winsvc_plan::{self as plan, Layout, Reach};
 use super::winsvc_win::{self as win, Known};
 use super::winservice;
@@ -91,6 +92,7 @@ fn run_inner(channel: &str, a: &ApplyArgs, report: &mut Report) -> Result<(), St
     }
     match a.action {
         Action::Install => install(channel, a, &layout, report),
+        Action::Update => update(channel, a, report),
         other => {
             only_the_installed_copy(&layout)?;
             let service = win::open(&winservice::service_name(channel), ServiceAccess::ALL_ACCESS).map_err(|_| "the service is not installed".to_string())?;
@@ -122,7 +124,7 @@ fn manage(channel: &str, action: Action, a: &ApplyArgs, service: &Service, layou
             }
             Ok(())
         }
-        Action::Install => unreachable!("handled by the caller"),
+        Action::Install | Action::Update => unreachable!("handled by the caller"),
     }
 }
 
@@ -209,6 +211,49 @@ fn install(channel: &str, a: &ApplyArgs, layout: &Layout, report: &mut Report) -
     done
 }
 
+/// `service update --from <staged folder>`, as an administrator, by the installed copy. The folder is the person's staged release, a
+/// hint: its files are copied into a folder only administrators write, and the copy is what is checked (the release key's signature
+/// of the manifest, the package's size and hash against it, each program's publisher) and unpacked. Anything wrong deletes the copy
+/// and changes nothing. Then the service is stopped, given the new version, started, and watched until it answers (or put back).
+fn update(channel: &str, a: &ApplyArgs, report: &mut Report) -> Result<(), String> {
+    let from = a.from.as_deref().ok_or_else(|| "no staged release was given (`--from <folder>`)".to_string())?;
+    let version = release::staged_folder(from)?;
+    let (files_dir, data_dir) = (win::known_folder(Known::ProgramFiles)?, win::known_folder(Known::ProgramData)?);
+    let layout = plan::layout(&files_dir, &data_dir, channel, &version);
+    only_the_installed_copy(&layout)?;
+    if !win::exists(&winservice::service_name(channel)) {
+        return Err("the service is not installed".to_string());
+    }
+    if !a.allow_domain_joined && win::domain_joined() {
+        return Err(plan::DOMAIN_JOINED.to_string());
+    }
+    let readers = readers_of(a)?;
+    if let Some(said) = plan::update_verdict(super::winsvc_report::installed_version(channel).as_deref(), &version)? {
+        report.say(&said);
+        return Ok(());
+    }
+    check_folders(&layout)?;
+    report.say(&format!("Copying AgentMux Headless {version} into the program folder and checking the copy."));
+    let parent = layout.program_root.parent().ok_or_else(|| "cannot tell where the program folder is".to_string())?;
+    let work = parent.join(format!(".stage-{}", uuid::Uuid::new_v4().simple()));
+    let package = work.join("package");
+    let prepared = release::copy_and_verify(from, &version, &work.join("release"), agentmux_common::update_manifest::UPDATE_KEYS)
+        .and_then(|archive| release::unpack_and_check(&archive, &package, &version, &super::winsvc_trust::signed_by_us));
+    if let Err(why) = prepared {
+        let _ = std::fs::remove_dir_all(&work);
+        return Err(format!("{why}. The copy is deleted and nothing was changed."));
+    }
+    report.say("The copy is the release that was signed, and its programs are signed by AgentMux Corp.");
+    let done = commit(channel, a, &layout, Some(&package), &readers, report);
+    let _ = std::fs::remove_dir_all(&work);
+    done
+}
+
+/// The version a layout is for: its version folder's name.
+fn version_of(layout: &Layout) -> String {
+    layout.version_dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// Touch the service: stop the one that is there, make or change it, give it its folders and its version, and start it. If this
 /// fails after the old service was stopped, it is started again (the service it was, or the one this made is removed).
 fn commit(channel: &str, a: &ApplyArgs, layout: &Layout, stage: Option<&Path>, readers: &[String], report: &mut Report) -> Result<(), String> {
@@ -246,7 +291,8 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
         win::set_service_environment(&winservice::service_name(channel), &[format!("{}={}", owner_only::KEY_READERS_ENV, readers.join(","))])?;
     }
     claim_folders(layout, &sid)?;
-    let previous = previous_version(layout, crate::VERSION);
+    let version = version_of(layout);
+    let previous = previous_version(layout, &version);
     if let Some(stage) = stage {
         place_version(layout, stage)?;
     }
@@ -259,10 +305,10 @@ fn commit_into(channel: &str, layout: &Layout, stage: Option<&Path>, readers: &[
     let started = win::start(service, WAIT_SECS).map_err(|e| format!("{e}. The service stays installed: `agentmux service status` says how it is, and its log is in {}", layout.data_root.display()));
     // An update is watched until the new version answers, and put back on the version it was on when it does not.
     let Some(previous) = previous else { return started.map(|()| after_install_lines(channel, layout, report)) };
-    let held = started.and_then(|()| watch(service, channel, layout, crate::VERSION, report));
+    let held = started.and_then(|()| watch(service, channel, layout, &version, report));
     match held {
         Ok(()) => {
-            report.say(&format!("The service answers as {}; it was {previous}.", crate::VERSION));
+            report.say(&format!("The service answers as {version}; it was {previous}."));
             after_install_lines(channel, layout, report);
             Ok(())
         }
@@ -319,14 +365,18 @@ fn watch(service: &Service, channel: &str, layout: &Layout, version: &str, repor
 /// says why the update did not finish, and that the service is back (or, when it is not, that it is not).
 fn roll_back(service: &Service, channel: &str, layout: &Layout, previous: &str, why: &str, report: &mut Report) -> Result<(), String> {
     report.say(&format!("{why}. Putting the service back on {previous}."));
-    let _ = win::stop(service, WAIT_SECS);
-    let back = agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.program_root.join(previous))
-        .map_err(|e| format!("cannot point {} back at {previous}: {e}", layout.current.display()))
+    let version = version_of(layout);
+    // A service that does not stop is still the new version: nothing is started or watched as the previous one until it has stopped.
+    let back = win::stop(service, WAIT_SECS)
+        .map_err(|e| format!("cannot stop the new version: {e}"))
+        .and_then(|()| {
+            agentmux_common::data_paths::ensure_history_link(&layout.current, &layout.program_root.join(previous)).map_err(|e| format!("cannot point {} back at {previous}: {e}", layout.current.display()))
+        })
         .and_then(|()| win::start(service, WAIT_SECS))
         .and_then(|()| watch(service, channel, layout, previous, report));
     match back {
-        Ok(()) => Err(format!("the update to {} did not finish: {why}. The service is back on {previous}.", crate::VERSION)),
-        Err(e) => Err(format!("the update to {} did not finish: {why}, and the service could not be put back on {previous}: {e}. `agentmux service status` says how it is.", crate::VERSION)),
+        Ok(()) => Err(format!("the update to {version} did not finish: {why}. The service is back on {previous}.")),
+        Err(e) => Err(format!("the update to {version} did not finish: {why}, and the service could not be put back on {previous}: {e}. `agentmux service status` says how it is.")),
     }
 }
 

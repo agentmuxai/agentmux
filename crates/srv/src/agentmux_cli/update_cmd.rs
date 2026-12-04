@@ -11,7 +11,9 @@ use super::*;
 pub(super) fn cmd_update(paths: &DataPaths, args: &[String], check: bool, in_an_agents_terminal: bool) -> i32 {
     if running(paths).is_none() {
         return match winsvc_cli::service_target(&paths.channel) {
-            Some((_, port, _)) => cmd_update_service(paths, args, port, check, in_an_agents_terminal),
+            Some((_, port, _)) if winsvc_cli::is_the_services_own_copy(&paths.channel) => cmd_update_service(paths, args, port, check, in_an_agents_terminal),
+            // Another install's service of this channel is asked, as it always was.
+            Some(_) => cmd_client(paths, "update", args),
             None => cmd_update_without_server(paths, args, check, in_an_agents_terminal),
         };
     }
@@ -19,8 +21,8 @@ pub(super) fn cmd_update(paths: &DataPaths, args: &[String], check: bool, in_an_
 }
 
 /// A Windows service: its program folder is an administrator's, so the release is staged in the person's own folder (the same
-/// downloads and checks), and the staged program's `service update` does the rest. Like the run with no server it is the person's own:
-/// from an agent's terminal it only looks (`--check`).
+/// downloads and checks), and the installed program's `service update --from` does the rest, as an administrator, with the copy it
+/// makes of the staged release. Like the run with no server it is the person's own: from an agent's terminal it only looks (`--check`).
 fn cmd_update_service(paths: &DataPaths, args: &[String], port: u16, check: bool, in_an_agents_terminal: bool) -> i32 {
     if in_an_agents_terminal && !check {
         warn!("this ran inside an agent's terminal and the service's upgrade needs the person at the terminal (and Windows' approval), so nothing was changed. The person runs `agentmux update` in their own terminal.");
@@ -37,22 +39,16 @@ fn cmd_update_service(paths: &DataPaths, args: &[String], port: u16, check: bool
     }
 }
 
-/// The program staged for the service (the folder `update --offline` named), and its `service update`.
+/// The release staged for the service (the folder `update --offline` named), given to the service's installed program. The name of
+/// the folder is only a hint: the installed program takes it only from the updates folder and installs what it verifies.
 fn hand_to_service_update(paths: &DataPaths) -> i32 {
     use agentmux_common::headless_upgrade::{SERVICE_STAGED_FILE, SERVICE_STAGING_DIR};
     let named = paths.data_dir.join("updates").join(SERVICE_STAGING_DIR).join(SERVICE_STAGED_FILE);
     let Some(folder) = std::fs::read_to_string(&named).ok().map(|s| PathBuf::from(s.trim())).filter(|p| p.is_absolute()) else {
         return fail("the release was staged, but where is not recorded. Run `agentmux update` again.");
     };
-    let program = folder.join("bin").join(if cfg!(windows) { "agentmux.exe" } else { "agentmux" });
-    if !program.is_file() {
-        return fail(&format!("the staged release has no program at {}. Run `agentmux update` again.", program.display()));
-    }
     tell!("Staged in {}. Installing it as the service (Windows asks for administrator approval).", folder.display());
-    match run_staged_service_update(paths, &program) {
-        Ok(s) => s.code().unwrap_or(3),
-        Err(e) => fail(&format!("cannot run {}: {e}", program.display())),
-    }
+    winsvc_cli::update_from_staged(&paths.channel, &folder)
 }
 
 /// No server runs, so no agent does either, and there is no server to ask whether this run is the person's own. A run in an

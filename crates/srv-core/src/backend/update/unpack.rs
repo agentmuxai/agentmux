@@ -12,7 +12,9 @@
 //! absolute path, a drive or root, or a `..` never reaches the disk.
 
 use std::io::{Read, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use agentmux_common::package_entry::{below_top, entry_path};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An entry's data, read until `stop` is set: a timed-out unpack must stop
@@ -29,35 +31,6 @@ impl Read for UntilStopped<'_> {
         }
         self.inner.read(buf)
     }
-}
-
-/// `dest` joined with an archive entry's `name`, or why it may not be
-/// written. Both `/` and `\` separate, so a Windows-authored name is checked
-/// the same on every platform. A `:` is refused too: on Windows `x:y` writes
-/// an NTFS alternate data stream, and no release file has one.
-fn entry_path(dest: &Path, name: &str) -> Result<PathBuf, String> {
-    let normalized = name.replace('\\', "/");
-    let mut path = dest.to_path_buf();
-    let mut named = false;
-    for part in Path::new(&normalized).components() {
-        match part {
-            Component::Normal(p) if p.to_string_lossy().contains(':') => {
-                return Err(format!("refused an entry with a ':' in its name: {name}"));
-            }
-            Component::Normal(p) => {
-                path.push(p);
-                named = true;
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(format!("refused an entry outside the folder: {name}"));
-            }
-        }
-    }
-    if !named {
-        return Err(format!("refused an entry with no name: {name:?}"));
-    }
-    Ok(path)
 }
 
 /// Unpacks the `.7z` at `archive` into `dest`, which exists. Blocking: run it
@@ -106,19 +79,6 @@ pub(crate) fn unpack_7z(archive: &Path, dest: &Path, stop: &AtomicBool) -> Resul
 /// The most one Headless package may unpack to: a bound against an archive made to fill the disk, far above the
 /// package's real size (tens of megabytes).
 const MAX_HEADLESS_UNPACKED: u64 = 2 * 1024 * 1024 * 1024;
-
-/// `name` without its first path part, the package's one top folder (`agentmux-headless-<v>-<os>-<arch>/`); `None` for
-/// the folder entry itself (or a file at the archive's root, which a package does not have). A name whose first part is
-/// empty (an absolute path), `..` or has a `:` is refused here, before the rest is looked at.
-fn below_top(name: &str) -> Result<Option<String>, String> {
-    let normalized = name.replace('\\', "/");
-    let trimmed = normalized.trim_start_matches("./");
-    let Some((top, rest)) = trimmed.split_once('/') else { return Ok(None) };
-    if top.is_empty() || top == ".." || top.contains(':') {
-        return Err(format!("refused an entry outside the folder: {name}"));
-    }
-    Ok((!rest.trim_matches('/').is_empty()).then(|| rest.to_string()))
-}
 
 /// Unpacks a Headless package, `agentmux-headless-<v>-<os>-<arch>.tar.gz` or `.zip`, into `dest` (which exists),
 /// without its top folder: `dest/bin`, `dest/web`. The same refusals as the portable's (`entry_path`), plus: a link of any

@@ -408,8 +408,6 @@ mod spawn_site_coverage {
          "own-exe: Windows only, when the person clicks Set up in the AgentMux window: runs `agentmux.exe --configure-lan-firewall` of its own install (the folder above this program's), which asks Windows for administrator permission itself and adds two port rules; no input, its last stderr line is read and shown, no environment is added"),
         ("src/agentmuxw.rs", "agentmux", 1,
          "own-exe: `agentmuxw`, the Windows logon task's program, runs the `agentmux.exe` in its own folder with `run` and a channel name, and nothing else; no environment is added"),
-        ("src/agentmux_cli/main.rs", "staged", 1,
-         "own-exe: `agentmux update` on a Windows service runs the `agentmux service update` of the release it just staged in the person's own folder, in the person's console; no environment is added"),
         ("src/agentmux_cli/main.rs", "exe", 1,
          "own-exe: `agentmux start` runs `agentmux run` in the background from its own executable; the shell's AGENTMUX_* variables were dropped first"),
         ("src/agentmux_cli/service.rs", "program", 1,

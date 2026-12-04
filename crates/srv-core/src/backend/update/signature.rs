@@ -78,9 +78,33 @@ pub(crate) async fn fetch_small(client: &reqwest::Client, url: &str, cap: usize)
 /// sit side by side, so the others' addresses are the asset's with the name
 /// swapped; an address that isn't on AgentMux's releases is not fetched.
 pub(crate) async fn check(version: &str, asset: &ReleaseAsset) -> (Outcome, SignedFloor) {
-    let tag = format!("v{version}");
+    match fetch_signed(version, asset).await {
+        Ok(f) => judge_with_floor(UPDATE_KEYS, &format!("v{version}"), Some((&f.envelope, &f.signatures, &f.manifest)), asset),
+        Err(answer) => answer,
+    }
+}
+
+/// A release's three signed files, as published.
+pub(crate) struct SignedFiles {
+    pub envelope: Vec<u8>,
+    pub signatures: String,
+    pub manifest: Vec<u8>,
+}
+
+/// The signed files of `asset`'s release, for an install that checks them itself where it is made (a Windows service's
+/// update): a release that has none, or that cannot be read, is an error with the words to say.
+pub(crate) async fn signed_files(version: &str, asset: &ReleaseAsset) -> Result<SignedFiles, String> {
+    fetch_signed(version, asset).await.map_err(|(outcome, _)| match outcome {
+        Outcome::Unsigned => "this release has no signed manifest, and a Windows service is updated only to a signed release".to_string(),
+        Outcome::Failed(why) | Outcome::Unreachable(why) => why,
+        other => format!("the release's signed manifest cannot be used: {other:?}"),
+    })
+}
+
+async fn fetch_signed(version: &str, asset: &ReleaseAsset) -> Result<SignedFiles, (Outcome, SignedFloor)> {
+    let absent = SignedFloor::Absent;
     let Some(dir) = asset.url.strip_suffix(asset.name.as_str()).filter(|d| d.starts_with(RELEASE_DOWNLOAD_PREFIX)) else {
-        return (Outcome::Failed("the release file isn't on AgentMux's GitHub releases".into()), SignedFloor::Absent);
+        return Err((Outcome::Failed("the release file isn't on AgentMux's GitHub releases".into()), absent));
     };
     let client = match crate::http_client::builder()
         .user_agent(format!("AgentMux/{}", env!("CARGO_PKG_VERSION")))
@@ -88,25 +112,25 @@ pub(crate) async fn check(version: &str, asset: &ReleaseAsset) -> (Outcome, Sign
         .build()
     {
         Ok(c) => c,
-        Err(e) => return (Outcome::Unreachable(e.to_string()), SignedFloor::Absent),
+        Err(e) => return Err((Outcome::Unreachable(e.to_string()), absent)),
     };
     let (envelope_name, signature_name, manifest_name) = file_names(version);
     let envelope = match fetch_small(&client, &format!("{dir}{envelope_name}"), MAX_ENVELOPE_BYTES).await {
         Ok(Some(b)) => b,
-        Ok(None) => return (Outcome::Unsigned, SignedFloor::Absent),
-        Err(e) => return (Outcome::Unreachable(format!("couldn't fetch the envelope: {e}")), SignedFloor::Absent),
+        Ok(None) => return Err((Outcome::Unsigned, absent)),
+        Err(e) => return Err((Outcome::Unreachable(format!("couldn't fetch the envelope: {e}")), absent)),
     };
     let signatures = match fetch_small(&client, &format!("{dir}{signature_name}"), MAX_ENVELOPE_BYTES).await {
         Ok(Some(b)) => String::from_utf8_lossy(&b).into_owned(),
-        Ok(None) => return (Outcome::Failed("the envelope has no signature file".into()), SignedFloor::Absent),
-        Err(e) => return (Outcome::Unreachable(format!("couldn't fetch the signature: {e}")), SignedFloor::Absent),
+        Ok(None) => return Err((Outcome::Failed("the envelope has no signature file".into()), absent)),
+        Err(e) => return Err((Outcome::Unreachable(format!("couldn't fetch the signature: {e}")), absent)),
     };
     let manifest = match fetch_small(&client, &format!("{dir}{manifest_name}"), MAX_MANIFEST_BYTES).await {
         Ok(Some(b)) => b,
-        Ok(None) => return (Outcome::Failed("the envelope has no manifest".into()), SignedFloor::Absent),
-        Err(e) => return (Outcome::Unreachable(format!("couldn't fetch the manifest: {e}")), SignedFloor::Absent),
+        Ok(None) => return Err((Outcome::Failed("the envelope has no manifest".into()), absent)),
+        Err(e) => return Err((Outcome::Unreachable(format!("couldn't fetch the manifest: {e}")), absent)),
     };
-    judge_with_floor(UPDATE_KEYS, &tag, Some((&envelope, &signatures, &manifest)), asset)
+    Ok(SignedFiles { envelope, signatures, manifest })
 }
 
 /// Refuse a release whose signed upgrade floor is above the running build: the higher of the floor the verified manifest

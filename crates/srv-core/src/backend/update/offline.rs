@@ -55,8 +55,8 @@ pub fn is_service() -> bool {
 pub fn leave_staged_for_service(version: &str) -> Result<(), String> {
     let dir = super::download::service_staging_dir();
     let folder = dir.join(version);
-    if !super::download::is_staged_headless(&folder, version) {
-        return Err(format!("{} is not a staged AgentMux Headless {version}", folder.display()));
+    if !super::download::is_staged_service_release(&folder, version) {
+        return Err(format!("{} is not a staged AgentMux Headless {version} release", folder.display()));
     }
     std::fs::write(dir.join(agentmux_common::headless_upgrade::SERVICE_STAGED_FILE), folder.display().to_string()).map_err(|e| format!("can't record where {version} was staged: {e}"))
 }

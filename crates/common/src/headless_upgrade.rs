@@ -24,7 +24,7 @@ pub const HELPER_LOG: &str = "helper.log";
 pub const OFFLINE_STAGED_EXIT: i32 = 10;
 /// The exit code of `agentmux-srv update --offline` for a Windows service install: the release is staged in the person's own
 /// folder (not in the service's program folder, which only administrators write), and [`SERVICE_STAGED_FILE`] names it. The command
-/// that ran it hands the last step to `agentmux service update` of that staged program.
+/// that ran it hands the last step to the installed program's `service update --from <folder>`, which checks a copy of it.
 pub const OFFLINE_STAGED_SERVICE_EXIT: i32 = 11;
 /// Under the person's `updates` folder: where a Windows service's next version is staged.
 pub const SERVICE_STAGING_DIR: &str = "headless-service";
