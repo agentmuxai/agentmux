@@ -44,3 +44,29 @@ describe("release-core.yml: the channels job", () => {
         expect(job).toContain("exit \"$status\"");
     });
 });
+
+describe("release-watch.yml: the scheduled watcher", () => {
+    const watch = readFileSync(join(ROOT, ".github/workflows/release-watch.yml"), "utf8").replace(/\r\n/g, "\n");
+
+    it("runs every 30 minutes, names its owner, and keeps one issue", () => {
+        expect(watch).toMatch(/^# owner: \S/m);
+        expect(watch).toMatch(/cron: '\d+,\d+ \* \* \* \*'/);
+        expect(watch).toContain("gh issue edit");
+        expect(watch).toContain("gh issue close");
+        expect(watch).toMatch(/group: release-watch\n\s+cancel-in-progress: false/);
+    });
+
+    it("reads and writes one issue only: no secret, no environment, no identity token, no write to contents", () => {
+        expect(watch).toMatch(/permissions:\n {2}contents: read\n {2}issues: write\n/);
+        expect(watch).not.toMatch(/secrets\./);
+        expect(watch).not.toMatch(/^ {4}environment:/m);
+        expect(watch).not.toMatch(/id-token:/);
+        expect(watch).not.toMatch(/(contents|actions|pull-requests|packages): write/);
+    });
+
+    it("runs the scripts of the default branch, not of a ref a trigger names", () => {
+        expect(watch).not.toMatch(/ref:/);
+        expect(watch).not.toMatch(/pull_request/);
+        expect(watch).not.toMatch(/github\.event\.(inputs|client_payload)/);
+    });
+});
