@@ -20,6 +20,7 @@ import { sameMachine } from "./same-machine";
 import { StatusChip } from "./StatusChip";
 import { HostFacts, HostIdentity, LanRows, MuxBusCloud, PortRows, ProcessRows } from "./host-popover-parts";
 import { NetworkSettingsLink, PublishPresenceRow, ThisComputerRows } from "./host-popover-network";
+import { serverCapIs } from "@/app/store/server-caps";
 import { createHostPanel, setNetworkSetting, type HostInfo, type HostPopoverPanelProps } from "./host-popover-state";
 
 export { sameMachine };
@@ -58,7 +59,9 @@ const HostPopoverPanel = (props: HostPopoverPanelProps): JSX.Element => {
                 never come, and the LAN switch is the one thing that page needs here. */}
             <div class="status-bar-popover-divider" />
             <ThisComputerRows p={props} />
-            <LanRows p={props} />
+            <Show when={!serverCapIs("lan.discovery", "never")}>
+                <LanRows p={props} />
+            </Show>
 
             {/* Pairing a device with this computer's viewer: a QR with a
                 one-time code and the certificate's fingerprint, never the

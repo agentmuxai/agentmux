@@ -642,6 +642,9 @@ pub const COMMAND_AGENT_INPUT_HISTORY_RESTORE: &str = "agent.input-history-resto
 pub const COMMAND_AGENT_INPUT_DRAFT: &str = "agent.input-draft";
 // What srv knows about newer AgentMux releases (backend::update::check).
 pub const COMMAND_APP_UPDATE_STATUS: &str = "app.update-status";
+/// What this computer is on the LAN, when this version was installed and who shares the shared folder, for
+/// the status bar's network and version panels. Returns `backend::host_facts::HostPanelFacts`.
+pub const COMMAND_HOST_FACTS: &str = "host.facts";
 // Ask GitHub now: the version panel's Check for update (backend::update::check).
 pub const COMMAND_APP_UPDATE_CHECK: &str = "app.update-check";
 // Agents' upgrade requests waiting for the user (backend::upgrade_request).

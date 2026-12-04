@@ -540,3 +540,22 @@ describe("HostPopoverPanel — the network block without the host's facts (the H
         expect(openSettingsAt).toHaveBeenCalledWith("devices");
     });
 });
+
+describe("HostPopoverPanel — the LAN switch follows the server's capability table", () => {
+    it("shows the switch for each kind that offers discovery, and before the server has said what it offers", async () => {
+        const { onSrvInfo, UI_VERSION } = await import("@/app/store/srv-info");
+        for (const caps of [undefined, { "lan.discovery": "opt-in" }, { "lan.discovery": "asked-at-setup" }]) {
+            onSrvInfo({ version: UI_VERSION, serverKind: "desktop", caps });
+            renderPanel();
+            expect(screen.queryByRole("switch", { name: "LAN discovery" })).not.toBeNull();
+            cleanup();
+        }
+    });
+
+    it("leaves the switch out where the table says discovery is never offered", async () => {
+        const { onSrvInfo, UI_VERSION } = await import("@/app/store/srv-info");
+        onSrvInfo({ version: UI_VERSION, serverKind: "web", caps: { "lan.discovery": "never" } });
+        renderPanel();
+        expect(screen.queryByRole("switch", { name: "LAN discovery" })).toBeNull();
+    });
+});

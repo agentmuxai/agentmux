@@ -451,6 +451,7 @@ pub const READ_ONLY: &[&str] = &[
     "history.agents",
     "history.locate",
     "history.usage",
+    "host.facts",
     "identity.account.availability",
     "identity.account.usage",
     "identity.self.accounts",

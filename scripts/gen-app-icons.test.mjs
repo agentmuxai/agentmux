@@ -121,6 +121,12 @@ describe("drawing", () => {
         expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-tile.svg")));
     });
 
+    it("the Linux scalable icon is the tile as a vector, with no crisp-edge hint, so a launcher that draws it large stays clean", () => {
+        const svg = out("assets/linux/icons/hicolor/scalable/apps/agentmux.svg").toString();
+        expect(svg).not.toMatch(/shape-rendering|<style/);
+        expect(readRects(svg)).toEqual(readRects(read("assets/icon/agentmux-tile.svg")));
+    });
+
     it("the menu-bar glyph is black ink on transparent, 36 x 36, with one thickness and one gap", () => {
         const img = decode(out("crates/launcher/resources/menubar-template.png"));
         expect([img.w, img.h]).toEqual([36, 36]);
