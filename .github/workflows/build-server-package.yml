@@ -178,10 +178,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.build_ref }}
 
+      # Node only: the cache is restored after the gate below, so a ref that is not main's reads and writes no cache.
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: ${{ github.ref_type != 'tag' && 'npm' || '' }}
 
       # Before any step runs code from the checkout (npm scripts, build scripts). Only main's history, or the gated
       # release commit of a tag run, gets this far: a `workflow_dispatch` can name any ref to build, and a tag's own
@@ -235,6 +235,13 @@ jobs:
               echo "::error::a run on '$RUN_REF' does not build here: only main and release tags do"; exit 1
             fi
           fi
+
+      # release builds use no cache
+      - uses: actions/setup-node@v4
+        if: github.ref_type != 'tag'
+        with:
+          node-version: '24'
+          cache: npm
 
       - uses: dtolnay/rust-toolchain@1.99.1
         with:

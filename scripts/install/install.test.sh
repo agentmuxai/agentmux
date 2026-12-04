@@ -427,5 +427,52 @@ ln -s "$TB/other/rel" "$W/tb/bin/chained"
 expect "the tarball launcher through a link to a link" 0 "launched: y stable=$TB/AgentMux/agentmux.sh" "$W/tb/bin/chained" y
 expect "the tarball launcher through a link, run by a PATH lookup" 0 "launched: z stable=$TB/AgentMux/agentmux.sh" env PATH="$W/tb/bin:$PATH" agentmux z
 
+# The same launcher with the desktop-entry writer and its assets beside it, as the tarball ships them: a start writes the
+# app-menu entry and icons, pointing at ~/.local/bin/agentmux when that is a link to this script; it writes nothing a second
+# time; a new version replaces the older entry of the same file; a tarball without the writer still starts.
+mkdir -p "$W/de/AgentMux/usr/bin" "$W/de/AgentMux/usr/share/agentmux" "$W/de/AgentMux/assets" "$W/de/home/.local/bin"
+cp "$LAUNCHER" "$W/de/AgentMux/agentmux.sh"
+cp "$REPO_ROOT/scripts/install-linux-desktop.sh" "$W/de/AgentMux/install-linux-desktop.sh"
+cp -R "$REPO_ROOT/assets/linux" "$W/de/AgentMux/assets/linux"
+printf '#!/bin/sh
+echo "launched: $*"
+' > "$W/de/AgentMux/usr/bin/agentmux-launcher"
+chmod +x "$W/de/AgentMux/agentmux.sh" "$W/de/AgentMux/install-linux-desktop.sh" "$W/de/AgentMux/usr/bin/agentmux-launcher"
+echo 1.2.3 > "$W/de/AgentMux/usr/share/agentmux/VERSION"
+echo stable > "$W/de/AgentMux/usr/share/agentmux/CHANNEL"
+DE="$(cd -P "$W/de" && pwd)"
+DAPPS="$DE/home/.local/share/applications"
+ln -s "$DE/AgentMux/agentmux.sh" "$DE/home/.local/bin/agentmux"
+expect "a start through the link still starts the app" 0 "launched: a" env HOME="$DE/home" "$DE/home/.local/bin/agentmux" a
+if [ -f "$DAPPS/agentmux-stable-1.2.3.desktop" ]; then pass "a start writes the app-menu entry"; else fail "a start writes the app-menu entry"; fi
+if grep -qx "Exec=\"$DE/home/.local/bin/agentmux\" %F" "$DAPPS/agentmux-stable-1.2.3.desktop" 2> /dev/null; then pass "the entry starts ~/.local/bin/agentmux"; else fail "the entry starts ~/.local/bin/agentmux: $(grep '^Exec=' "$DAPPS/agentmux-stable-1.2.3.desktop" 2> /dev/null)"; fi
+if grep -qx "StartupWMClass=agentmux-stable-1.2.3" "$DAPPS/agentmux-stable-1.2.3.desktop" 2> /dev/null; then pass "the entry's window class is the app id the window gets"; else fail "the entry's window class"; fi
+if [ -f "$DE/home/.local/share/icons/hicolor/256x256/apps/agentmux.png" ]; then pass "a start installs the icons"; else fail "a start installs the icons"; fi
+touch -d '2020-01-01' "$DAPPS/agentmux-stable-1.2.3.desktop"
+env HOME="$DE/home" "$DE/home/.local/bin/agentmux" b > /dev/null 2>&1
+if [ "$(date -r "$DAPPS/agentmux-stable-1.2.3.desktop" +%Y)" = 2020 ]; then pass "a second start leaves the entry alone"; else fail "a second start leaves the entry alone"; fi
+echo 1.2.4 > "$DE/AgentMux/usr/share/agentmux/VERSION"
+printf '[Desktop Entry]
+Exec="/somewhere/else" %%F
+' > "$DAPPS/agentmux-dev-x.desktop"
+env HOME="$DE/home" "$DE/home/.local/bin/agentmux" c > /dev/null 2>&1
+if [ -f "$DAPPS/agentmux-stable-1.2.4.desktop" ] && [ ! -e "$DAPPS/agentmux-stable-1.2.3.desktop" ]; then pass "a new version's entry replaces the older one of the same file"; else fail "a new version's entry replaces the older one: $(ls "$DAPPS")"; fi
+if [ -f "$DAPPS/agentmux-dev-x.desktop" ]; then pass "an entry that starts another file stays"; else fail "an entry that starts another file stays"; fi
+rm -f "$DE/AgentMux/install-linux-desktop.sh"; rm -rf "$DE/home/.local/share"
+expect "a tarball without the entry writer still starts" 0 "launched: d" env HOME="$DE/home" "$DE/home/.local/bin/agentmux" d
+[ ! -e "$DAPPS" ] && pass "and writes no entry" || fail "and writes no entry"
+expect "--version writes nothing" 0 "launched: --version" env HOME="$DE/home" "$DE/AgentMux/agentmux.sh" --version
+
+# The installer's own step after unpacking the portable tarball: the entry is written for the version in the tarball and
+# points at ~/.local/bin/agentmux; a tarball without the writer adds nothing and does not fail.
+reg_out="$( HOME="$DE/home2"; mkdir -p "$HOME/.local/bin"; say() { echo "$*"; }
+    eval "$(sed -n '/^register_linux_desktop_entry() {/,/^}/p' "$SCRIPT")"
+    cp "$REPO_ROOT/scripts/install-linux-desktop.sh" "$DE/AgentMux/install-linux-desktop.sh"
+    register_linux_desktop_entry "$DE/AgentMux"; echo "rc=$?"
+    rm -f "$DE/AgentMux/install-linux-desktop.sh"; register_linux_desktop_entry "$DE/AgentMux"; echo "rc=$?" )"
+printf '%s' "$reg_out" | grep -qF "added AgentMux to your app launcher" && pass "install.sh adds the app-launcher entry after unpacking" || fail "install.sh adds the app-launcher entry: $reg_out"
+grep -qx "Exec=\"$DE/home2/.local/bin/agentmux\" %F" "$DE/home2/.local/share/applications/agentmux-stable-1.2.4.desktop" 2> /dev/null && pass "install.sh's entry starts ~/.local/bin/agentmux" || fail "install.sh's entry starts ~/.local/bin/agentmux"
+[ "$(printf '%s' "$reg_out" | grep -c '^rc=0$')" = 2 ] && pass "a tarball without the writer is not an error" || fail "a tarball without the writer is not an error: $reg_out"
+
 echo
 if [ "$FAILS" = 0 ]; then echo "all passed"; else echo "$FAILS failed"; exit 1; fi

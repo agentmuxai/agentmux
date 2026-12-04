@@ -92,6 +92,17 @@ describe("build-server-package.yml", () => {
     it("runs the gate before any step that runs the checkout's code", () => {
         expect(steps.findIndex((s, i) => i !== gate && runsCheckoutCode(s))).toBeGreaterThan(gate);
     });
+
+    it("restores no cache before the gate, so a ref that is not main's reads and writes none", () => {
+        const cacheSteps = steps
+            .map((s, i) => [s, i])
+            .filter(([s]) => /uses: Swatinem\/rust-cache@|uses: actions\/cache@|^\s+cache: (?!'?'?\s*$)/m.test(s));
+        expect(cacheSteps.length).toBeGreaterThan(0);
+        for (const [, i] of cacheSteps) expect(i).toBeGreaterThan(gate);
+        // The node that runs before the gate asks for no cache.
+        const early = steps.slice(0, gate).filter((s) => /uses: actions\/setup-node@/.test(s));
+        for (const s of early) expect(s).not.toMatch(/\bcache:/);
+    });
 });
 
 // The macOS build's gate is a job of its own (see workflow-macos-signing-split.test.mjs): it runs no code from the

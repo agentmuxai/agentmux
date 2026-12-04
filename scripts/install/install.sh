@@ -518,6 +518,7 @@ install_linux_portable() {
         printf '+ download %s and check it against the signed manifest\n' "$name"
         printf '+ tar -xJf %s -C %s\n' "$name" "$dest"
         printf '+ ln -sf %s/AgentMux/agentmux.sh %s/.local/bin/agentmux\n' "$dest" "$HOME"
+        printf '+ add AgentMux to the app launcher (~/.local/share/applications and icons)\n'
         return
     fi
     mktmp
@@ -527,7 +528,22 @@ install_linux_portable() {
     tar -xJf "$TMP/$name" -C "$dest" || die "could not unpack $name (is xz installed?)"
     [ -x "$dest/AgentMux/agentmux.sh" ] || die "the tarball has no AgentMux/agentmux.sh"
     ln -sf "$dest/AgentMux/agentmux.sh" "$HOME/.local/bin/agentmux"
+    register_linux_desktop_entry "$dest/AgentMux"
     path_hint agentmux
+}
+
+# Put AgentMux in the desktop's app launcher (an app-menu entry and the icons, in ~/.local/share), so it is listed there
+# and not only started by the `agentmux` command. The tarball carries the writer; a tarball from before it did has none,
+# and agentmux.sh does the same on its first start. A failure only means no entry.
+register_linux_desktop_entry() {
+    root="$1"
+    [ -x "$root/install-linux-desktop.sh" ] || return 0
+    ver="$(cat "$root/usr/share/agentmux/VERSION" 2> /dev/null || true)"
+    [ -n "$ver" ] || return 0
+    chan="$(cat "$root/usr/share/agentmux/CHANNEL" 2> /dev/null || echo stable)"
+    if AGENTMUX_REGISTER_LINKS=1 AGENTMUX_PRUNE_OLD_ENTRIES=1 bash "$root/install-linux-desktop.sh" "$HOME/.local/bin/agentmux" "agentmux-$chan-$ver" > /dev/null 2>&1; then
+        say "added AgentMux to your app launcher"
+    fi
 }
 
 launch_linux() {
