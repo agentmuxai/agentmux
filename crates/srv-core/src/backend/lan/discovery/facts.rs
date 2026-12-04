@@ -10,7 +10,7 @@ use std::net::Ipv4Addr;
 
 use serde::Serialize;
 
-use super::mdns_health::MdnsHealth;
+use super::mdns_health::{self, MdnsHealth};
 use crate::backend::lan::discovery::{LanDiscovery, LanDiscoveryController};
 
 /// This computer's LAN advertisement.
@@ -63,7 +63,7 @@ fn facts_of(wanted: bool, daemon: Option<Running>) -> LanFacts {
 
 impl LanDiscovery {
     fn running(&self) -> Running {
-        Running { port: self.port, announced: self.announced_v4.lock().clone(), health: self.health() }
+        Running { port: self.port, announced: self.announced_v4.lock().clone(), health: mdns_health::corrected(self.health()) }
     }
 }
 

@@ -118,11 +118,10 @@ fn seq_of(path: &Path) -> Option<u64> {
     path.file_stem()?.to_str()?.parse().ok()
 }
 
-/// The registered srvs other than `me` that are still running; a file whose process is gone is
-/// removed.
-fn live_others(dir: &Path, me: u32, alive: &dyn Fn(&Writer) -> bool) -> Vec<Entry> {
-    let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else { return out };
+/// The registered srvs other than `me` that are still running, and the files of those whose process is gone.
+fn scan_others(dir: &Path, me: u32, alive: &dyn Fn(&Writer) -> bool) -> (Vec<Entry>, Vec<PathBuf>) {
+    let (mut live, mut dead) = (Vec::new(), Vec::new());
+    let Ok(entries) = std::fs::read_dir(dir) else { return (live, dead) };
     for entry in entries.flatten() {
         let path = entry.path();
         let Some(seq) = seq_of(&path) else { continue };
@@ -131,12 +130,22 @@ fn live_others(dir: &Path, me: u32, alive: &dyn Fn(&Writer) -> bool) -> Vec<Entr
             continue;
         }
         if alive(&writer) {
-            out.push(Entry { seq, writer });
+            live.push(Entry { seq, writer });
         } else {
-            let _ = std::fs::remove_file(&path);
+            dead.push(path);
         }
     }
-    out
+    (live, dead)
+}
+
+/// The registered srvs other than `me` that are still running; a file whose process is gone is
+/// removed.
+fn live_others(dir: &Path, me: u32, alive: &dyn Fn(&Writer) -> bool) -> Vec<Entry> {
+    let (live, dead) = scan_others(dir, me, alive);
+    for path in dead {
+        let _ = std::fs::remove_file(path);
+    }
+    live
 }
 
 /// The highest place taken, or 0.
@@ -413,7 +422,8 @@ pub fn facts() -> Option<SharedFolderFacts> {
 }
 
 fn facts_in(dir: &Path, me: &Writer, shared: bool, alive: &dyn Fn(&Writer) -> bool) -> SharedFolderFacts {
-    let mut entries = live_others(dir, me.pid, alive);
+    // Looks only: a read of the facts does not clean up the files of srvs that are gone.
+    let (mut entries, _gone) = scan_others(dir, me.pid, alive);
     entries.sort_by_key(|e| e.seq);
     let others: Vec<SharedFolderUser> = entries.iter().map(|e| user_of(&e.writer)).collect();
     let own = user_of(me);

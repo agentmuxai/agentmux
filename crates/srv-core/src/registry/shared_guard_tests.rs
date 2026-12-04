@@ -193,3 +193,13 @@ fn facts_leave_out_a_srv_that_is_gone_and_a_file_from_before_the_headless_field_
     assert_eq!(facts.others.len(), 1);
     assert_eq!((facts.others[0].version.as_str(), facts.others[0].headless), ("0.60.9", false));
 }
+
+#[test]
+fn reading_the_facts_leaves_the_files_of_srvs_that_are_gone_in_place() {
+    let tmp = tempfile::tempdir().unwrap();
+    register_at(tmp.path(), 1, &writer(20, 100, "0.60.9"));
+    register_at(tmp.path(), 2, &writer(30, 100, "0.60.12"));
+    let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|w| w.pid == 30);
+    assert_eq!(facts.others.len(), 1);
+    assert_eq!(names(tmp.path()), ["1.json", "2.json"]);
+}

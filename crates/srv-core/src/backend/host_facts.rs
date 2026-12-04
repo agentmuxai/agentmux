@@ -39,8 +39,9 @@ pub fn collect(lan: &LanDiscoveryController) -> HostPanelFacts {
 /// When the file at `path` was created (Unix ms).
 fn created_ms(path: &Path) -> Option<u64> {
     let created = std::fs::metadata(path).ok()?.created().ok()?;
-    let ms = created.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-    u64::try_from(ms).ok()
+    // Its age against the clock now; a creation time in the future (a skewed clock) is not an install time.
+    let age = u64::try_from(created.elapsed().ok()?.as_millis()).ok()?;
+    agentmux_common::time::now_ms_u64().checked_sub(age)
 }
 
 #[cfg(test)]
@@ -56,7 +57,7 @@ mod tests {
         match created_ms(&path) {
             Some(ms) => {
                 assert!(kept);
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+                let now = agentmux_common::time::now_ms_u64();
                 assert!(ms <= now + 1000 && now - ms < 60_000, "{ms} vs {now}");
             }
             None => assert!(!kept),
