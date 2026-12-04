@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" shape-rendering="crispEdges">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <title>AgentMux icon: four flat blocks of one thickness on a dark tile (the icon on every surface)</title>
-  <!-- 16 px grid: every edge is a multiple of 32 units = 1 px at 16 px, 2 px at 32, 3 px at 48. Margin 32, every block 128 thick, every gap 32 (3 x 128 + 2 x 32 = 448 = 512 - 2 x 32); the columns are 224 | 32 | 192 wide (7 + 1 + 6 px at 16 px: the width left over after the gap is an odd number of grid units, so the columns cannot be equal and still sit on whole pixels). -->
+  <!-- No shape-rendering attribute: the crisp setting snaps each edge on its own at a fractional scale and makes the gaps 2 or 3 px; the default antialiasing keeps them even at any zoom (the 16 px favicon and the PNGs are drawn on whole pixels by the generator). 16 px grid: every edge is a multiple of 32 units = 1 px at 16 px, 2 px at 32, 3 px at 48. Margin 32, every block 128 thick, every gap 32 (3 x 128 + 2 x 32 = 448 = 512 - 2 x 32); the columns are 224 | 32 | 192 wide (7 + 1 + 6 px at 16 px: the width left over after the gap is an odd number of grid units, so the columns cannot be equal and still sit on whole pixels). -->
   <rect width="512" height="512" fill="#111016"/>
   <rect x="32" y="32" width="448" height="128" fill="#6b82de"/>
   <rect x="32" y="192" width="224" height="288" fill="#6b82de"/>

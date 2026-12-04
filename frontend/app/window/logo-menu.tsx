@@ -42,7 +42,7 @@ export function LogoMenu(props: LogoMenuProps): JSX.Element {
                  * pixel and the bar, the gaps and the small blocks are all one cell. Colour comes from
                  * `--accent-color` (logo-menu.scss).
                  */}
-                <svg width="20" height="20" viewBox="0 0 5 5" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 5 5" fill="currentColor" aria-hidden="true">
                     <rect x="0" y="0" width="5" height="1" />
                     <rect x="0" y="2" width="2" height="3" />
                     <rect x="3" y="2" width="2" height="1" />
