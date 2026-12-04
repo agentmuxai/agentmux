@@ -29,6 +29,11 @@ describe("check-test-support-off: the commands", () => {
         ]);
     });
 
+    it("finds the test-only release source feature too", () => {
+        expect(commandProblems("run: cargo build -p agentmux-srv --features test-release-source\nrun: cargo build\n")).toEqual([{ line: 1, what: "test-release-source" }]);
+        expect(commandProblems("name: test-release-sources\n")).toEqual([]);
+    });
+
     it("skips comment lines and names that only contain it", () => {
         expect(commandProblems("# cargo build --all-features\n// --features test-support\n")).toEqual([]);
         expect(commandProblems("use crate::test_support;\nmy-test-support-lib\ntest-supports\n")).toEqual([]);

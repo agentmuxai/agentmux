@@ -14,8 +14,12 @@ use windows_sys::Win32::Security::WinTrust::{
     WTD_CHOICE_FILE, WTD_REVOKE_NONE, WTD_REVOCATION_CHECK_NONE, WTD_STATEACTION_CLOSE, WTD_STATEACTION_VERIFY, WTD_UI_NONE,
 };
 
-/// Who signs our programs: the subject of the release's signing certificate (scripts/windows-signing.ps1).
+/// Who signs our programs: the subject of the release's signing certificate (scripts/windows-signing.ps1). A test-only build
+/// (the `test-release-source` feature, which release builds refuse) expects its test publisher instead; the check is the same.
+#[cfg(not(feature = "test-release-source"))]
 pub const PUBLISHER: &str = "AgentMux Corp";
+#[cfg(feature = "test-release-source")]
+pub const PUBLISHER: &str = agentmux_common::test_release_source::PUBLISHER;
 
 /// `Ok` when `path` carries a signature that Windows trusts and that is ours; otherwise why not, in words.
 pub fn signed_by_us(path: &Path) -> Result<(), String> {

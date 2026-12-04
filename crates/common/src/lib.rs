@@ -36,6 +36,8 @@ pub mod lan_install_binding;
 pub mod layout_intent;
 pub mod layout_types;
 pub mod pin;
+#[cfg(feature = "test-release-source")]
+pub mod test_release_source;
 pub mod server_kind;
 pub mod log_retention;
 pub mod muxbus_reconnect;

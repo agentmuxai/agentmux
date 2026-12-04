@@ -22,7 +22,8 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "./lib/is-main.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const FEATURE = "test-support";
+/** The test-only features: no shipped build has any of them. */
+const FEATURES = ["test-support", "test-release-source"];
 
 /** Lines of `text` that ask for every feature or name the test-only one, with their numbers; comment lines skipped. */
 export function commandProblems(text) {
@@ -30,7 +31,10 @@ export function commandProblems(text) {
     text.split("\n").forEach((line, i) => {
         if (/^\s*(#|\/\/)/.test(line)) return;
         if (/--all-features\b/.test(line)) out.push({ line: i + 1, what: "--all-features" });
-        else if (new RegExp(`(?<![\\w-])${FEATURE}(?![\\w-])`).test(line)) out.push({ line: i + 1, what: FEATURE });
+        else {
+            const named = FEATURES.find((f) => new RegExp(`(?<![\\w-])${f}(?![\\w-])`).test(line));
+            if (named) out.push({ line: i + 1, what: named });
+        }
     });
     return out;
 }
@@ -67,7 +71,8 @@ export function resolvedProblems(tree) {
         const m = /^(\S+) v\S+ \(([^)]+)\) features=\[([^\]]*)\]/.exec(line.trim());
         if (!m || m[2].includes("://")) continue;
         if (m[1] === "agentmux-srv-core") sawSrv = true;
-        if (m[3].split(",").map((f) => f.trim()).includes(FEATURE)) out.push(`${m[1]} resolves with ${FEATURE} on in a normal build`);
+        const on = m[3].split(",").map((f) => f.trim());
+        for (const feature of FEATURES.filter((f) => on.includes(f))) out.push(`${m[1]} resolves with ${feature} on in a normal build`);
     }
     if (!sawSrv) out.push("the resolve did not list agentmux-srv-core: the check read nothing");
     return [...new Set(out)];
