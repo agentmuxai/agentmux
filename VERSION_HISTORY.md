@@ -1,5 +1,39 @@
 # AgentMux Version History
 
+## 0.60.56 — 2026-12-03
+
+- A model route's refusal (a model with no access, a key it no longer takes) is a route error with the provider's reason, not a sign-in: the agent keeps taking messages. Route agents show the gateway's cost and the catalog's window, and a stopped agent that is signed out or idle reads stopped.
+- srv: opening or searching a conversation streams the transcript instead of allocating the whole file
+- feat(icon): the app icon loses its dark tile: four blocks edge to edge on a transparent background with a thin solid dark outline (Windows, Linux, tray, favicons; macOS keeps its dark tile, because macOS 26 plates a bare icon); the MSIX tile and Store logos and the apple-touch icon keep the tile
+- A first message to a stopped agent that can't be started yet says when it will start, and a resent copy is held once, so the work isn't done twice
+- GPU panel: columns are named GPU time and GPU memory, with a tip that says what each measures and a row tip splitting memory into on the card and in the computer's memory
+- Headless checks for a newer release like the desktop and shows the notice; its install kinds (user, Windows service, container, other) say whether and why it cannot upgrade itself (spec: docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md, build U1)
+- srv names the call sites that make its large allocations
+- A pane with output is never shown as Archived, and Restore no longer replaces a newer transcript with an older archive: it says what it restored, or why it did not
+- A window tab shows at once when you click it, a tab you have not opened yet as its pane shells and loading covers, instead of after the backend answers
+- Headless: the upgrade helper (agentmux upgrade-apply) switches current to a staged version, watches it come up and rolls back when it does not; not wired to a button yet (spec: docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md, build U2a)
+- An archived agent pane keeps its Restore button when the shared transcript store could not be opened
+- srv: the history compact pass reports and budgets its hold on the transcript store, and pane history reads use the read-only pool
+- Close: a pane's own exit starts in the click's frame (a fade on opacity alone) and the layout change follows the first drawn frame
+- The DeepSeek Harness's agent shows the model the harness reports (its own name for it) instead of a placeholder.
+- The DeepSeek Harness's agent shows its real spend and tokens for the day, read from the harness's session logs at DeepSeek's published prices, and a daily cap can stop it
+- The DeepSeek account's balance, and how far it has fallen today, is read with the key from the Vault and shown with the routes and on each DeepSeek Harness agent's spend
+- An agent pane mounts fewer rows past its view (300 px and 3 rows of overscan, was 600 px and 5), so each frame, and so each keystroke, costs less on a window of many panes
+- Headless stages a newer release beside the running version in the background and checks the new program before anything moves; the Headless page and agentmux update will use it (spec: docs/specs/SPEC_HEADLESS_UPGRADES_ITSELF_2026_12_03.md, build U2b)
+- The ARCHIVED strip shows and clears in an open agent pane as soon as it is archived, restored or writes again, without a reload
+- Headless: the upgrade is handed over to a helper that outlives the server (plan, detached start per platform, recovery and the last result on the version panel)
+- zip updated to 9.9 in srv and srv-core (with calamine 0.39): local file imports and package extraction keep refusing unsafe paths, symlinks and oversized entries
+- The DeepSeek account balance starts its day's count again when the key in the Vault is replaced, and no longer shows an earlier day's spend as today's
+- The macOS packaging script's icon comment says what the icon is: the blocks on the rounded tile
+- Headless: person-only routes for the version panel (Download, Upgrade & restart, Cancel, the answer to an upgrade request), open to the confirmed browser session and never to the instance key
+- The install script puts agentmux on the PATH in the startup file of your own shell (zsh, bash, fish), so a new Terminal on a Mac finds it
+- A restart no longer waits forever for an ACP harness agent in a long turn: the turn is cancelled after two minutes, and the status says the harness can't be asked to pause and when
+- Headless: the web page drives the version panel through the person-only routes, covers the page while the server upgrades and reloads itself when the new version answers
+- The pane-click lab's probe adds no layout reads of its own, dates frames by when the page looks, and watches a pane leave only on a close
+- A restart no longer cancels or stops an ACP harness after the restart was cancelled, and a queued message that starts the next turn gets its own two-minute grace
+- Compact the transcript store in place: the hourly pass rewrites only the appends since its last pass, with the line index and receive times kept for the prefix
+- Headless: agentmux update upgrades a running server (--check, --yes, --version, --now), asks first, follows the restart to the new version or the reason it did not start, and from inside an agent's terminal asks for the upgrade instead of running it
+
 ## 0.60.55 — 2026-12-03
 
 - A Muse Code agent is told when its context is large (from the host's context usage), and Agents compact works for it through the host's own compaction
