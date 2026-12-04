@@ -55,6 +55,7 @@ export interface HostPopoverPanelProps {
 
 /** The host popover panel's state: everything its markup reads beyond its props, and what its controls do. */
 export function createHostPanel(props: HostPopoverPanelProps) {
+    setPublishError(null);
     // Data-path link → OS file manager. Errors surface inline (a headless
     // Linux box with no handler would otherwise look like a dead link).
     const fileManagerLabel = () => revealInFileManagerLabel("folder");
@@ -78,18 +79,23 @@ export function createHostPanel(props: HostPopoverPanelProps) {
 /** What the host popover panel's markup reads beyond its props. */
 export type HostPanelState = ReturnType<typeof createHostPanel>;
 
+/** Why the last change of the publish switch failed; the LAN switch's failures go to the LAN error row. */
+export const [publishError, setPublishError] = createSignal<string | null>(null);
+
 /**
  * Sets one of the panel's two network switches. The backend's setconfig handler applies `network:lan_discovery` live
  * (it starts or stops the mDNS daemon, no restart; on Windows the first enable can raise the firewall prompt, and a
- * Block comes back as a `laninstances:error` event the panel shows). A failure shows in the same place as that error.
+ * Block comes back as a `laninstances:error` event the panel shows). A failure shows under its own switch: the LAN
+ * one in the LAN error row (which only the LAN switch clears), the publish one under itself.
  * Spec: docs/specs/lan-discovery-toggle.md
  */
 export async function setNetworkSetting(key: "network:lan_discovery" | "cloud:publishpresence", enabled: boolean): Promise<void> {
-    // Optimistic clear of any prior error; the backend resends it if it still can't start.
-    setLanDiscoveryErrorAtom(null);
+    const setError = key === "network:lan_discovery" ? setLanDiscoveryErrorAtom : setPublishError;
+    // Optimistic clear of any prior error; the backend resends the LAN one if it still can't start.
+    setError(null);
     try {
         await RpcApi.SetConfigCommand(TabRpcClient, { [key]: enabled } as any);
     } catch (e) {
-        setLanDiscoveryErrorAtom(`Failed to update setting: ${e}`);
+        setError(`Failed to update setting: ${e}`);
     }
 }

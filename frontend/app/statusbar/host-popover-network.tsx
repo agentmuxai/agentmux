@@ -13,22 +13,29 @@ import { Button, Switch } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { resolveLanIndicator, type LanIndicatorState } from "./lan-indicator";
-import type { HostPopoverPanelProps } from "./host-popover-state";
+import { publishError, type HostPopoverPanelProps } from "./host-popover-state";
 
 type Props = { p: HostPopoverPanelProps };
 
 /** What each LAN state means for this computer, in a few words (the rows under the switch say what to do about it). */
-const STATE_WORDS: Record<LanIndicatorState, string> = {
-    off: "Off: other computers can't find this one",
-    idle: "On and listening; no other computer found yet",
-    peers: "On and listening",
-    error: "On, but it could not start",
-    undiscoverable: "On, but other computers can't see this one",
-    blocked: "On, but the firewall stops other computers reaching this one",
-    "needs-setup": "On, but the firewall stops other computers reaching this one",
-    "public-network": "On, but the firewall stops other computers reaching this one",
-    managed: "On, but your administrator's firewall may stop other computers reaching this one",
-};
+function stateWords(state: LanIndicatorState): string {
+    switch (state) {
+        case "off":
+            return t("statusBar.hostPanel.state.off");
+        case "idle":
+            return t("statusBar.hostPanel.state.idle");
+        case "peers":
+            return t("statusBar.hostPanel.state.peers");
+        case "error":
+            return t("statusBar.hostPanel.state.error");
+        case "undiscoverable":
+            return t("statusBar.hostPanel.state.undiscoverable");
+        case "managed":
+            return t("statusBar.hostPanel.state.managed");
+        default:
+            return t("statusBar.hostPanel.state.firewall");
+    }
+}
 
 /** The one line that says what this computer is on the LAN as and whether it is listening. */
 export function lanStateLine(p: HostPopoverPanelProps): string {
@@ -39,7 +46,7 @@ export function lanStateLine(p: HostPopoverPanelProps): string {
         discoverability: p.lanDiscoverability()?.state,
         firewall: p.lanFirewall()?.status,
     });
-    return STATE_WORDS[state];
+    return stateWords(state);
 }
 
 /** This computer's name on the LAN (its address is the host facts' IP row), and whether it is listening. */
@@ -64,23 +71,34 @@ export function PublishPresenceRow(props: Props): JSX.Element {
     const p = props.p;
     return (
         <Show when={p.onPublishToggle}>
-        {(toggle) => (
-        <div class="status-bar-popover-row" data-testid="publish-presence">
-            <span class="status-bar-popover-label">{t("statusBar.hostPanel.publish")}</span>
-            <span
-                class="status-bar-toggle"
-                data-tip={t("statusBar.hostPanel.publishTip")}
-                style={{ "margin-left": "auto" }}
-            >
-                <Switch
-                    density="compact"
-                    ariaLabel={t("statusBar.hostPanel.publish")}
-                    checked={p.publishPresence?.() ?? true}
-                    onChange={(on) => toggle()(on)}
-                />
-            </span>
-        </div>
-        )}
+            {(toggle) => (
+                <>
+                    <div class="status-bar-popover-row" data-testid="publish-presence">
+                        <span class="status-bar-popover-label">{t("statusBar.hostPanel.publish")}</span>
+                        <span
+                            class="status-bar-toggle"
+                            data-tip={t("statusBar.hostPanel.publishTip")}
+                            style={{ "margin-left": "auto" }}
+                        >
+                            <Switch
+                                density="compact"
+                                ariaLabel={t("statusBar.hostPanel.publish")}
+                                checked={p.publishPresence?.() ?? true}
+                                onChange={(on) => toggle()(on)}
+                            />
+                        </span>
+                    </div>
+                    <Show when={publishError()}>
+                        <div
+                            class="status-bar-popover-row"
+                            data-testid="publish-error"
+                            style={{ "padding-left": "12px", "font-size": "0.85em", color: "var(--warning-text-color)" }}
+                        >
+                            <span>⚠ {publishError()}</span>
+                        </div>
+                    </Show>
+                </>
+            )}
         </Show>
     );
 }

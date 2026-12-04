@@ -513,7 +513,7 @@ describe("HostPopoverPanel — the network block without the host's facts (the H
             lanDiscoverability: () => ({ state: "undiscoverable", missing: [], rebuilds: 0 }),
         });
         expect(screen.getByTestId("lan-state")).toHaveTextContent("other computers can't see this one");
-            });
+    });
 
     it("the publish switch follows the setting (on unless it is false) and changes it", () => {
         const onPublishToggle = vi.fn();
