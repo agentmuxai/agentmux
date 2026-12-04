@@ -16,6 +16,29 @@ export const COMMAND_GRANT = "command:";
  *  a site's HTTP prompt, `prompt:site|<realm>`, and for a proxy's, `prompt:proxy|<realm>`. */
 export const SIGNIN_GRANT = "signin:";
 
+/** The person's "Accept always for <agent>" is stored as `agent:<uid>|fill|<site>` (filling a form on that site) or
+ *  `agent:<uid>|command|<part>` (running commands with that part of the entry): the agent's permanent id, never its name. */
+export const AGENT_GRANT = "agent:";
+
+export type AgentGrantWhat = "fill" | "command";
+
+/** An agent grant's key taken apart, or null for any other grant. */
+export function parseAgentGrant(grant: string): { uid: string; what: AgentGrantWhat; scope: string } | null {
+    if (!grant.startsWith(AGENT_GRANT)) return null;
+    const [uid, what, ...scope] = grant.slice(AGENT_GRANT.length).split("|");
+    if (!uid || (what !== "fill" && what !== "command") || scope.length === 0) return null;
+    return { uid, what, scope: scope.join("|") };
+}
+
+/** An agent grant as a person reads it: `Agent1 on example.com`, or `Agent1 (value)` for commands. `names` gives the
+ *  agent's name for its id; without one the stored id is shown. */
+export function agentGrantLabel(grant: string, names?: AgentNames): string {
+    const p = parseAgentGrant(grant);
+    if (!p) return grant;
+    const agent = names?.(p.uid) ?? p.uid;
+    return p.what === "fill" ? t("vault.grant.agentFill", { agent, site: siteOf(p.scope) }) : t("vault.grant.agentCommand", { agent, part: p.scope });
+}
+
 /** The name of the agent a grant was stored under, where the pane knows it (a shared login's grant names the
  *  agent by its id). */
 export type AgentNames = (agent: string) => string | undefined;
@@ -54,7 +77,7 @@ export function settingGrantLabel(grant: string): string {
 
 /** A grant for a site, not one for an agent's commands or sign-ins, or for a setting. */
 export function isSiteGrant(grant: string): boolean {
-    return !grant.startsWith(COMMAND_GRANT) && !grant.startsWith(SIGNIN_GRANT) && !grant.startsWith(SETTING_GRANT);
+    return !grant.startsWith(COMMAND_GRANT) && !grant.startsWith(SIGNIN_GRANT) && !grant.startsWith(SETTING_GRANT) && !grant.startsWith(AGENT_GRANT);
 }
 
 /** `command:<agent>:<part>` as a person reads it: `Agent1 (value)`. */
@@ -68,5 +91,6 @@ export function commandGrantLabel(grant: string): string {
 export function grantText(g: string, names?: AgentNames): string {
     if (g.startsWith(COMMAND_GRANT)) return `runs commands: ${commandGrantLabel(g)}`;
     if (g.startsWith(SETTING_GRANT)) return `read by a setting: ${settingGrantLabel(g)}`;
+    if (g.startsWith(AGENT_GRANT)) return `${parseAgentGrant(g)?.what === "command" ? "runs commands" : "fills it"}: ${agentGrantLabel(g, names)}`;
     return g.startsWith(SIGNIN_GRANT) ? `signs in: ${signinGrantLabel(g, names)}` : siteOf(g);
 }

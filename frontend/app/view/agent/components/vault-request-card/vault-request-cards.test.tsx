@@ -42,6 +42,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Builder",
     block_id: PANE,
+    pane: PANE,
     entry_id: "api-key-github",
     entry_label: "GitHub token",
     what: "value",
@@ -49,6 +50,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     page: "",
     field: "GH_TOKEN (value)",
     offer_always: true,
+    agent_grant: false,
     reason: "it is the first time Builder runs a command with this entry",
     agent_reason: "check the build output for task 27968",
     needs_value: false,
@@ -77,6 +79,7 @@ const request = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     why: "run the migrations",
     requested_ms: Date.now(),
     block_id: PANE,
+    pane: PANE,
     vault: "",
     ...over,
 });
@@ -227,8 +230,8 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("asks a request with no pane on screen in the Vault pane's list, not in any pane", async () => {
-        uses = [use({ block_id: "", entry_label: "Parked token" })];
-        requests = [request({ block_id: "", label: "Parked URL" })];
+        uses = [use({ block_id: "", pane: "", entry_label: "Parked token" })];
+        requests = [request({ block_id: "", pane: "", label: "Parked URL" })];
         await refreshVault();
         expect(paneRequests.of("")).toHaveLength(0);
         render(() => <VaultRequestsList onFill={vi.fn()} focused={() => "req-1"} />);
@@ -238,6 +241,27 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect([...list.querySelectorAll(".is-focused")].map((e) => (e as HTMLElement).dataset.request), "the one Answer sent the person to").toEqual(["req-1"]);
         fireEvent.click(within(list).getByRole("button", { name: "Deny" }));
         await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }]));
+    });
+
+    it("shows the same request in the agent's pane the moment the pane opens, and one answer settles both places", async () => {
+        // The agent had no pane on screen when it asked (parked): srv still names its pane, so the toast's "Go to agent" lands on a
+        // pane that has the card, and the Vault pane's list has the same request.
+        uses = [use({ block_id: "", entry_label: "Parked token" })];
+        await refreshVault();
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        expect((await screen.findByRole("region", { name: "Agents' requests" })).textContent).toContain("Parked token");
+        list.unmount();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const dock = await screen.findByTestId("pane-request-dock");
+        expect(dock.textContent).toContain("Builder wants to run a command with your value");
+        fireEvent.click(within(dock).getByRole("button", { name: "Deny" }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }]));
+        // srv's list is the one state: once it drops the request, neither place has it.
+        uses = [];
+        await refreshVault();
+        await waitFor(() => expect(paneRequests.of(PANE)).toHaveLength(0));
+        render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        expect(screen.queryByText(/Parked token/)).toBeNull();
     });
 
     it("keeps what the person typed in the Vault pane's list when srv's lists refresh", async () => {

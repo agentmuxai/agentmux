@@ -34,6 +34,8 @@ pub struct VaultRequest {
     /// The asking agent's own pane, where the person answers it; empty when
     /// the agent's identity didn't verify.
     pub block_id: String,
+    /// The asking agent's own pane, shown by a window or not: its card is there when the pane opens.
+    pub pane: String,
     /// The Vault the agent asked the entry to go in (its id), if it named one: the form
     /// starts on it. Empty when it didn't.
     pub vault: String,
@@ -189,6 +191,7 @@ mod tests {
             why: "tests".into(),
             requested_ms: now(),
             block_id: "pane-1".into(),
+            pane: "pane-1".into(),
         }
     }
 

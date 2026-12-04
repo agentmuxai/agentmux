@@ -28,6 +28,10 @@ const ASKED: &str = "asked to use it";
 /// with no answer is recorded as such at once; every other outcome is recorded
 /// by the caller, with what it did.
 pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: UseRequest, wait: Duration, headline: &str) -> (Ended, Option<UseAnswer>) {
+    // The card lives in the asking agent's own pane: `pane` keeps it named while no window shows the pane, so the pane has
+    // the card the moment it opens (the toast's "Go to agent"); `block_id` is empty then, as the lists that ask in every
+    // window read it.
+    request.pane = request.block_id.clone();
     request.block_id = shown_pane(state, &request.block_id);
     // A value an agent had the Vault read, and the person has not seen, is never used on silence.
     agent_set::apply(&state.identity_store, &mut request);
@@ -106,9 +110,8 @@ fn target_of(r: &UseRequest) -> String {
     }
 }
 
-/// `block_id` while a window shows that pane, else none: a request from an agent
-/// whose pane no window holds (a parked agent, a closed window) is asked in
-/// every window, where it can be answered, not as a card nobody sees.
+/// `block_id` while a window shows that pane, else none: a request from an agent whose pane no window holds (a parked
+/// agent, a closed window) is asked in every window, where it can be answered, not as a card nobody sees.
 pub(super) fn shown_pane(state: &AppState, block_id: &str) -> String {
     let shown = !block_id.is_empty() && crate::backend::notify::router::resolve_click_target(&state.mstore, block_id).is_some_and(|t| !t.window_ids.is_empty());
     if shown {

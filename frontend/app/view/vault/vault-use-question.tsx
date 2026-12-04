@@ -76,10 +76,21 @@ function promptNote(u: UseRequest): string {
  *  with included). */
 function alwaysLabel(u: UseRequest): string {
     const agent = clip(u.agent, CLIP.name);
+    // The agent's own standing grant (one agent, this entry, this site for a fill): the card names both.
+    if (u.agent_grant) {
+        return u.command ? t("vault.use.always.accept", { agent }) : t("vault.use.always.acceptOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
+    }
     if (u.signin || u.account || u.share) return t("vault.use.always.agentOnSite", { agent, site: clip(siteOf(u.origin), CLIP.label) });
     // A field in another site's frame is granted as that frame on that page.
     if (u.page) return t("vault.use.always.frame", { page: siteOf(u.page), origin: siteOf(u.origin) });
     return u.command ? t("vault.use.always.agent", { agent }) : t("vault.use.always.site", { site: siteOf(u.origin) });
+}
+
+/** What "Accept always" would let the agent do, when it is the agent's own standing grant: the site is named for a fill. */
+function alwaysNote(u: UseRequest): string | undefined {
+    if (!u.agent_grant || !u.offer_always || u.signin || u.account || u.share) return undefined;
+    const agent = clip(u.agent, CLIP.name);
+    return u.command ? t("vault.use.alwaysNote.command", { agent }) : t("vault.use.alwaysNote.fill", { agent, site: clip(siteOf(u.origin), CLIP.label) });
 }
 
 /** Where a fill or a sign-in goes, for a use that runs no command. */
@@ -465,6 +476,7 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                     )}
                 </Show>
                 <p class="warden-manager-dim">{promptNote(u)}</p>
+                <Show when={alwaysNote(u)}>{(note) => <p class="warden-manager-dim">{note()}</p>}</Show>
                 <Show when={a.error()}>
                     <div class="warden-manager-error" role="alert">
                         {a.error()}

@@ -25,6 +25,7 @@ use agentmux_common::api_types::UiAutomationAuth;
 
 use super::browser_actions::{note, How, Kind};
 use super::ui_handlers::{err_response, proxy_value, target_block_id};
+use super::vault_agent_grant;
 use super::AppState;
 
 /// How long the person has to answer.
@@ -235,6 +236,10 @@ struct Approval {
     fits: bool,
     /// Whether the person asked to keep a typed value.
     save: bool,
+    /// The agent's uid, when its standing grant is what is asked about (or went ahead): "Always" is kept under it.
+    agent_uid: Option<String>,
+    /// The use went ahead on the agent's own standing grant, with nobody asked.
+    by_standing: bool,
 }
 
 /// `POST /api/v1/ui/browser/vault_fill`.
@@ -267,13 +272,12 @@ pub(crate) async fn handle_vault_fill(
         Err(refused) => return refused,
     };
     let fill = Fill { state: &state, block_id: &block_id, agent: &agent, reason_given: &reason_given, target: &target, field: &field, site: format!("{} ({})", field.grant_key(), field.label) };
-    let Approval { always, went_ahead, typed_answer, fits, save } = match approve(&fill, caller.as_deref(), &req.auth).await {
+    let Approval { always, went_ahead, typed_answer, fits, save, agent_uid, by_standing } = match approve(&fill, caller.as_deref(), &req.auth).await {
         Ok(a) => a,
         Err(refused) => return refused,
     };
     if always {
-        let (store, entry, origin, created) = (state.identity_store.clone(), target.id.clone(), field.grant_key(), target.created_at);
-        let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &origin, agentmux_common::time::now_ms(), created)).await;
+        keep_always(&fill, agent_uid.as_deref()).await;
     }
 
     // The value leaves the sealed row only now, for the host's request.
@@ -286,7 +290,13 @@ pub(crate) async fn handle_vault_fill(
     let (filled, invalid) = type_into_field(&fill, &req.ref_, value).await;
     match filled {
         Ok(data) => {
-            fill.record(if target.typed { "done (typed by the person)" } else { "done" });
+            fill.record(if target.typed {
+                "done (typed by the person)"
+            } else if by_standing {
+                vault_agent_grant::USED
+            } else {
+                "done"
+            });
             let (entry_id, saved_note) = keep_or_touch(&fill, to_keep, fits).await;
             let out = answer_body(&fill, &entry_id, saved_note, &data, invalid, (save, went_ahead));
             (StatusCode::OK, Json(json!({ "ok": true, "data": out }))).into_response()
@@ -294,6 +304,18 @@ pub(crate) async fn handle_vault_fill(
         Err((code, e)) => {
             fill.record("failed");
             err_response(code, e)
+        }
+    }
+}
+
+/// The person's "Always": the agent's own standing grant for this site when it may have one, else the site's, as before.
+async fn keep_always(fill: &Fill<'_>, agent_uid: Option<&str>) {
+    let (state, target, site) = (fill.state, fill.target, fill.field.grant_key());
+    match agent_uid {
+        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &target.id, label: &target.label, created_at: target.created_at }, (uid, fill.agent), vault::agent_grants::FILL, &site).await,
+        None => {
+            let (store, entry, created) = (state.identity_store.clone(), target.id.clone(), target.created_at);
+            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&entry, &site, agentmux_common::time::now_ms(), created)).await;
         }
     }
 }
@@ -328,7 +350,14 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
     let (state, target, field) = (fill.state, fill.target, fill.field);
     let store = state.identity_store.clone();
     let (entry, origin) = (target.id.clone(), field.grant_key());
-    let granted = !target.typed && tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &origin).unwrap_or(false)).await.unwrap_or(false);
+    let site_granted = !target.typed && tokio::task::spawn_blocking(move || store.vault_grant_check(&entry, &origin).unwrap_or(false)).await.unwrap_or(false);
+    // The agent's own standing grant, for this site: another agent, or a new site, doesn't have it.
+    let agent_uid = vault_agent_grant::uid_for(state, fill.agent, target.kind).filter(|_| !target.typed);
+    let standing = match &agent_uid {
+        Some(uid) => vault_agent_grant::held(state, &target.id, uid, vault::agent_grants::FILL, &field.grant_key()).await,
+        None => false,
+    };
+    let granted = site_granted || standing;
     let fits = target.slot.is_some_and(|s| field.slots.iter().any(|x| x == s));
 
     let (mut always, mut went_ahead) = (false, false);
@@ -338,6 +367,7 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
     if target.typed && !matches!(decided, Plan::Refuse(_)) {
         decided = Plan::Ask { offer_always: false, reason: "there is no Vault entry for this yet, so you type it here" };
     }
+    let straight = matches!(decided, Plan::Go);
     match decided {
         Plan::Refuse(why) => {
             fill.record("refused");
@@ -345,7 +375,10 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
         }
         Plan::Go => {}
         Plan::Ask { offer_always, reason } => {
-            let request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
+            // An ID or a card keeps its per-site "Always"; any other entry's is the agent's own, so it needs the agent's uid.
+            let offer_always = offer_always && (agent_uid.is_some() || !vault::agent_grants::allowed_kind(target.kind));
+            let mut request = fill_request(fill.agent, super::vault_ask::agent_pane(state, caller, auth), target, field, (offer_always, reason), fill.reason_given);
+            request.agent_grant = offer_always && agent_uid.is_some();
             let headline = format!("{} wants to fill your {} on {}", fill.agent, target.what, field.origin);
             let (ended, answer) = super::vault_ask::ask(state, fill.block_id, request, ANSWER_WAIT, &headline).await;
             if !ended.allowed() {
@@ -359,7 +392,8 @@ async fn approve(fill: &Fill<'_>, caller: Option<&crate::server::caller::Caller>
         }
     }
     let save = target.typed && typed_answer.as_ref().is_some_and(|a| a.save);
-    Ok(Approval { always, went_ahead, typed_answer, fits, save })
+    let by_standing = standing && !site_granted && straight;
+    Ok(Approval { always, went_ahead, typed_answer, fits, save, agent_uid, by_standing })
 }
 
 /// The value to type: what the person typed, or the entry's, read from the sealed row.

@@ -11,6 +11,7 @@
 
 pub mod account_key;
 pub mod agent_changes;
+pub mod agent_grants;
 pub mod agent_set;
 pub mod aws_import;
 pub mod aws_import_batch;

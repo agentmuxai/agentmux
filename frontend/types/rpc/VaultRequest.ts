@@ -15,6 +15,10 @@ why: string, requested_ms: number,
  */
 block_id: string, 
 /**
+ * The asking agent's own pane, shown by a window or not: its card is there when the pane opens.
+ */
+pane: string, 
+/**
  * The Vault the agent asked the entry to go in (its id), if it named one: the form
  * starts on it. Empty when it didn't.
  */
