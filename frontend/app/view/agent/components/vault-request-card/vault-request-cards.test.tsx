@@ -49,6 +49,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     page: "",
     field: "GH_TOKEN (value)",
     offer_always: true,
+    agent_grant: false,
     reason: "it is the first time Builder runs a command with this entry",
     agent_reason: "check the build output for task 27968",
     needs_value: false,
@@ -238,6 +239,27 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect([...list.querySelectorAll(".is-focused")].map((e) => (e as HTMLElement).dataset.request), "the one Answer sent the person to").toEqual(["req-1"]);
         fireEvent.click(within(list).getByRole("button", { name: "Deny" }));
         await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }]));
+    });
+
+    it("shows the same request in the agent's pane the moment the pane opens, and one answer settles both places", async () => {
+        // The agent had no pane on screen when it asked (parked): srv still names its pane, so the toast's "Go to agent" lands on a
+        // pane that has the card, and the Vault pane's list has the same request.
+        uses = [use({ entry_label: "Parked token" })];
+        await refreshVault();
+        const list = render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        expect((await screen.findByRole("region", { name: "Agents' requests" })).textContent).toContain("Parked token");
+        list.unmount();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const dock = await screen.findByTestId("pane-request-dock");
+        expect(dock.textContent).toContain("Builder wants to run a command with your value");
+        fireEvent.click(within(dock).getByRole("button", { name: "Deny" }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }]));
+        // srv's list is the one state: once it drops the request, neither place has it.
+        uses = [];
+        await refreshVault();
+        await waitFor(() => expect(paneRequests.of(PANE)).toHaveLength(0));
+        render(() => <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />);
+        expect(screen.queryByText(/Parked token/)).toBeNull();
     });
 
     it("keeps what the person typed in the Vault pane's list when srv's lists refresh", async () => {

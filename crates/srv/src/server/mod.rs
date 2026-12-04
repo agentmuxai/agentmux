@@ -230,6 +230,7 @@ pub(crate) mod zoom_browser;
 pub(crate) mod widget_access_handlers;
 pub(crate) mod widget_agent_handlers;
 pub(crate) mod vault_ask;
+pub(crate) mod vault_agent_grant;
 pub(crate) mod drone_vault;
 pub(crate) mod needs_key;
 pub(crate) mod vault_handlers;

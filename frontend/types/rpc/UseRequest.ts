@@ -36,6 +36,11 @@ field: string,
  */
 offer_always: boolean, 
 /**
+ * With `offer_always`: "Always" is this agent's own standing grant for this entry (see `agent_grants`): the card says
+ * "Accept always for <agent>", on this site for a fill. Not set where "Always" is for any agent on a site.
+ */
+agent_grant: boolean, 
+/**
  * Why the person is being asked: it is a new site, or the field doesn't look
  * like what the entry is.
  */

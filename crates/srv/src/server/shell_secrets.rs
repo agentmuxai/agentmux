@@ -23,6 +23,7 @@ use crate::backend::vault::scrub::{self, Scrubber};
 use crate::backend::vault::uses::{Ended, UseRequest};
 use crate::backend::vault::{self, FillTarget};
 
+use super::vault_agent_grant;
 use super::AppState;
 
 /// Under the 150 s the Terminal tool waits for the job to be created.
@@ -217,8 +218,15 @@ async fn ask_all<'a>(state: &AppState, agent_block_id: &str, agent: &str, questi
             Ended::WentAhead => went_ahead.push(first.label.clone()),
             Ended::Always => {
                 for (_, t) in &waiting_on {
-                    let (store, id, key, created) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at);
-                    let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+                    match vault_agent_grant::uid_for(state, agent, t.kind) {
+                        // The agent's own standing grant, for this part: it needs the agent's uid.
+                        Some(uid) => vault_agent_grant::give(state, &vault_agent_grant::Entry { id: &t.id, label: &t.label, created_at: t.created_at }, (&uid, agent), vault::agent_grants::COMMAND, t.part).await,
+                        // An ID or a card keeps the grant it had.
+                        None => {
+                            let (store, id, key, created) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part), t.created_at);
+                            let _ = tokio::task::spawn_blocking(move || store.vault_grant_add(&id, &key, agentmux_common::time::now_ms(), created)).await;
+                        }
+                    }
                 }
             }
             ended => return Err((first, ended)),
@@ -257,6 +265,26 @@ fn command_request(agent: &str, first: &FillTarget, waiting_on: &[(&Delivery, &F
         requested_ms: agentmux_common::time::now_ms_u64(),
         ..Default::default()
     }
+}
+
+/// The parts of `first`'s entry the agent hasn't been allowed to use in commands, the uid its own standing grant is kept
+/// under (when it may have one), and whether a part went ahead on that grant. A grant by the agent's name still counts.
+async fn parts_waiting<'a>(state: &AppState, agent: &str, first: &FillTarget, targets: &'a [(Delivery, FillTarget)]) -> (Vec<(&'a Delivery, &'a FillTarget)>, Option<String>, bool) {
+    let mut waiting_on = Vec::new();
+    let (uid, mut by_standing) = (vault_agent_grant::uid_for(state, agent, first.kind), false);
+    for (delivery, t) in targets.iter().filter(|(_, t)| t.id == first.id) {
+        let (store, id, key) = (state.identity_store.clone(), t.id.clone(), grant_key(agent, t.part));
+        let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &key).unwrap_or(false)).await.unwrap_or(false);
+        let standing = match &uid {
+            Some(uid) if !granted => vault_agent_grant::held(state, &t.id, uid, vault::agent_grants::COMMAND, t.part).await,
+            _ => false,
+        };
+        by_standing |= standing;
+        if !granted && !standing {
+            waiting_on.push((delivery, t));
+        }
+    }
+    (waiting_on, uid, by_standing)
 }
 
 /// Resolves, asks for and reads the entries a command was given. `None` when it
@@ -321,6 +349,7 @@ pub(super) async fn inject(
     // answering several waits 30 s for them together, within the Terminal tool's wait.
     let mut asked: Vec<&str> = Vec::new();
     let mut questions = Vec::new();
+    let mut standing_used: Vec<String> = Vec::new(); // the entries that went ahead on the agent's own standing grant
     for (_, first) in &targets {
         if preapproved {
             break;
@@ -329,21 +358,20 @@ pub(super) async fn inject(
             continue;
         }
         asked.push(&first.id);
-        let mut waiting_on: Vec<(&Delivery, &FillTarget)> = Vec::new();
-        for (delivery, t) in targets.iter().filter(|(_, t)| t.id == first.id) {
-            let (store, id, key) = (state.identity_store.clone(), t.id.clone(), grant_key(&agent, t.part));
-            let granted = tokio::task::spawn_blocking(move || store.vault_grant_check(&id, &key).unwrap_or(false)).await.unwrap_or(false);
-            if !granted {
-                waiting_on.push((delivery, t));
-            }
-        }
+        let (waiting_on, uid, by_standing) = parts_waiting(state, &agent, first, &targets).await;
         if waiting_on.is_empty() {
+            if by_standing {
+                standing_used.push(first.id.clone());
+            }
             continue;
         }
         let mut whats: Vec<&str> = waiting_on.iter().map(|(_, t)| t.what.as_str()).collect();
         whats.dedup();
         let what = whats.join(" and ");
-        let request = command_request(&agent, first, &waiting_on, (cmd, cwd), &reason);
+        let mut request = command_request(&agent, first, &waiting_on, (cmd, cwd), &reason);
+        // An ID or a card keeps its grant by the agent's name; any other entry's is the agent's own, by its uid.
+        request.offer_always = uid.is_some() || !vault::agent_grants::allowed_kind(first.kind);
+        request.agent_grant = uid.is_some();
         questions.push((first, waiting_on, request, format!("{agent} wants to run a command with your {what}")));
     }
     let went_ahead = match ask_all(state, agent_block_id, &agent, questions).await {
@@ -384,7 +412,7 @@ pub(super) async fn inject(
         }
     }
     for (_, target) in &targets {
-        record(target, "done");
+        record(target, if standing_used.contains(&target.id) { vault_agent_grant::USED } else { "done" });
         let (store, id) = (state.identity_store.clone(), target.id.clone());
         let _ = tokio::task::spawn_blocking(move || store.vault_touch(&id, agentmux_common::time::now_ms())).await;
     }

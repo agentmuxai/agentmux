@@ -65,9 +65,15 @@ struct Setup {
     host: Arc<Host>,
     auth: UiAutomationAuth,
     entry: String,
+    /// The agent's permanent uid, which its standing grant is kept under; empty for an agent with none.
+    uid: String,
 }
 
 async fn setup(field: Value) -> Setup {
+    setup_with(field, true).await
+}
+
+async fn setup_with(field: Value, with_uid: bool) -> Setup {
     seal::use_test_key();
     let state = crate::server::tests::test_state();
     let host = Arc::new(Host::default());
@@ -80,7 +86,8 @@ async fn setup(field: Value) -> Setup {
 
     let agent = format!("filler-{}", uuid::Uuid::new_v4());
     let block = format!("block-{}", uuid::Uuid::new_v4());
-    state.reactive_handler.register_agent(&agent, &block, None).unwrap();
+    let uid = if with_uid { format!("uid-{}", uuid::Uuid::new_v4().simple()) } else { String::new() };
+    state.reactive_handler.register_agent_full(&agent, &block, None, 1, None, Some(uid.as_str()).filter(|u| !u.is_empty()), "test.runtime").unwrap();
     let key = state.mstore.agent_jekt_key_ensure(&agent).unwrap();
     let ts = agentmux_common::time::now_secs();
     let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &agent, "__srv__", ts, "");
@@ -96,7 +103,7 @@ async fn setup(field: Value) -> Setup {
         },
     )
     .unwrap();
-    Setup { state, host, auth, entry }
+    Setup { state, host, auth, entry, uid }
 }
 
 async fn fill(s: &Setup, vault: &str) -> (StatusCode, Value) {
@@ -898,4 +905,91 @@ async fn a_request_must_name_an_entry_or_ask_for_a_value_and_not_both_or_neither
         assert!(body.contains("name an entry (vault), or ask for a value (request_value), not both"), "{body}");
     }
     assert!(routes(&s).is_empty(), "the host was not asked about the field");
+}
+
+// "Accept always for <agent>": the agent's own standing grant for one entry on one site.
+
+fn api_key_field(origin: &str) -> Value {
+    json!({ "origin": origin, "page": format!("{origin}/settings"), "label": "API key", "fingerprint": "fp-2", "slots": ["api-key"], "password_like": false, "fillable": true })
+}
+
+/// A setup whose agent has a permanent uid, and an API key entry (not an ID or a card) to fill.
+async fn api_key_setup(origin: &str) -> (Setup, String) {
+    let s = setup(api_key_field(origin)).await;
+    let uid = s.uid.clone();
+    let entry = create(
+        &s.state.identity_store,
+        NewEntry { kind: "api-key".into(), label: format!("Mail {}", uuid::Uuid::new_v4().simple()), fields: Default::default(), tags: vec![], parts: crate::backend::vault::seal::Parts([("value".to_string(), "sk_live_abcdefgh1234".to_string())].into()) },
+    )
+    .unwrap();
+    (Setup { entry, ..s }, uid)
+}
+
+#[tokio::test]
+async fn always_is_this_agents_own_on_this_site_and_a_new_site_or_another_agent_asks_again() {
+    use crate::backend::vault::agent_grants;
+    let (s, uid) = api_key_setup("https://mail.example").await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert_eq!(fill(&s, &s.entry).await.0, StatusCode::OK);
+    let shown = ask.await.unwrap();
+    assert!(shown.offer_always && shown.agent_grant, "the card says Accept always for <agent>");
+    let store = &s.state.identity_store;
+    assert!(agent_grants::held(store, &s.entry, &uid, agent_grants::FILL, "https://mail.example"), "kept under the agent's uid and the site");
+    assert!(!store.vault_grant_check(&s.entry, "https://mail.example").unwrap(), "not a grant any agent may use");
+    let log = activity_text(&s);
+    assert!(log.contains("let an agent fill it without asking"), "the grant is in the history: {log}");
+
+    // The same agent on the same site fills with no question, and the history says it used the grant.
+    let (status, body) = fill(&s, &s.entry).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(uses::uses().list().iter().all(|u| u.agent != s.auth.agent_id), "it didn't ask");
+    assert!(activity_text(&s).contains("done, under its standing grant"));
+
+    // Another site asks again, and its card names the site.
+    *s.host.field.lock().unwrap() = api_key_field("https://evil.example");
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Deny));
+    assert_eq!(fill(&s, &s.entry).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(ask.await.unwrap().origin, "https://evil.example");
+
+    // Another agent, on the same site, is asked: the grant is not the site's.
+    *s.host.field.lock().unwrap() = api_key_field("https://mail.example");
+    let other = format!("other-{}", uuid::Uuid::new_v4());
+    s.state.reactive_handler.register_agent_full(&other, &format!("block-{}", uuid::Uuid::new_v4()), None, 2, None, Some("uid-another-agent"), "test.runtime").unwrap();
+    let key = s.state.mstore.agent_jekt_key_ensure(&other).unwrap();
+    let ts = agentmux_common::time::now_secs();
+    let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &other, "__srv__", ts, "");
+    let theirs = Setup { auth: UiAutomationAuth { agent_id: other.clone(), ts_secs: ts, sig }, state: s.state.clone(), host: s.host.clone(), entry: s.entry.clone(), uid: "uid-another-agent".into() };
+    let ask = tokio::spawn(answer_when_asked(other, Decision::Deny));
+    assert_eq!(fill(&theirs, &s.entry).await.0, StatusCode::FORBIDDEN);
+    ask.await.unwrap();
+
+    // Taking it back asks at once.
+    let key = agent_grants::key(&uid, agent_grants::FILL, "https://mail.example");
+    assert!(store.vault_grant_revoke(&s.entry, &key).unwrap());
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert_eq!(fill(&s, &s.entry).await.0, StatusCode::OK);
+    ask.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_agent_without_a_uid_is_offered_no_always_for_an_entry_that_is_not_an_id_or_a_card() {
+    let s = setup_with(api_key_field("https://mail.example"), false).await;
+    let entry = create(
+        &s.state.identity_store,
+        NewEntry { kind: "api-key".into(), label: format!("Mail {}", uuid::Uuid::new_v4().simple()), fields: Default::default(), tags: vec![], parts: crate::backend::vault::seal::Parts([("value".to_string(), "sk_live_abcdefgh1234".to_string())].into()) },
+    )
+    .unwrap();
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert_eq!(fill(&s, &entry).await.0, StatusCode::OK);
+    let shown = ask.await.unwrap();
+    assert!(!shown.offer_always && !shown.agent_grant, "no uid, no standing grant to keep it under");
+}
+
+#[tokio::test]
+async fn an_id_keeps_its_site_grant_and_is_offered_no_agent_grant() {
+    let s = setup(ssn_field("https://irs.gov")).await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert_eq!(fill(&s, &s.entry).await.0, StatusCode::OK);
+    let shown = ask.await.unwrap();
+    assert!(shown.offer_always && !shown.agent_grant);
 }

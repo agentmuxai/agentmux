@@ -10,7 +10,7 @@ import { For, Show, type JSX } from "solid-js";
 import { CloseButton } from "@/app/element/ui";
 import type { VaultEntryInfo } from "@/types/rpc/VaultEntryInfo";
 import { createAgentNames } from "./vault-agent-names";
-import { COMMAND_GRANT, commandGrantLabel, isSiteGrant, SETTING_GRANT, settingGrantLabel, SIGNIN_GRANT, signinGrantLabel } from "./vault-grant-labels";
+import { AGENT_GRANT, agentGrantLabel, COMMAND_GRANT, commandGrantLabel, isSiteGrant, parseAgentGrant, SETTING_GRANT, settingGrantLabel, SIGNIN_GRANT, signinGrantLabel } from "./vault-grant-labels";
 import { EntryShares } from "./vault-share";
 import { siteOf } from "./vault-clip";
 
@@ -37,8 +37,10 @@ export function EntryGrants(props: { entry: VaultEntryInfo; revoke: (grant: stri
     const label = () => props.entry.label;
     const starting = (prefix: string) => props.entry.grants.filter((g) => g.startsWith(prefix));
     // A shared login's sign-in grant holds the agent's id: read the names only for an entry that has such a grant.
-    const names = createAgentNames(() => starting(SIGNIN_GRANT).length > 0 && props.entry.id);
+    const names = createAgentNames(() => (starting(SIGNIN_GRANT).length > 0 || starting(AGENT_GRANT).length > 0) && props.entry.id);
     const signin = (g: string) => signinGrantLabel(g, names);
+    const agentOf = (what: "fill" | "command") => starting(AGENT_GRANT).filter((g) => parseAgentGrant(g)?.what === what);
+    const agentName = (g: string) => agentGrantLabel(g, names);
     return (
         <>
             <GrantList
@@ -47,6 +49,22 @@ export function EntryGrants(props: { entry: VaultEntryInfo; revoke: (grant: stri
                 lead="Agents may fill it on "
                 name={siteOf}
                 stop={(g) => `Stop filling ${label()} on ${siteOf(g)} without asking`}
+                revoke={props.revoke}
+            />
+            <GrantList
+                grants={agentOf("fill")}
+                label={`Agents that may fill ${label()} without asking`}
+                lead="Agents may fill it: "
+                name={agentName}
+                stop={(g) => `Stop ${agentName(g)} filling ${label()} without asking`}
+                revoke={props.revoke}
+            />
+            <GrantList
+                grants={agentOf("command")}
+                label={`Agents that may run commands with ${label()} without asking`}
+                lead="Agents may run commands with it: "
+                name={agentName}
+                stop={(g) => `Stop ${agentName(g)} running commands with ${label()} without asking`}
                 revoke={props.revoke}
             />
             <GrantList

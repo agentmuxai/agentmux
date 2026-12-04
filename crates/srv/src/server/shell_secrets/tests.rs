@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use super::*;
 use crate::backend::vault::seal;
 use crate::backend::vault::uses::{self, Decision};
-use crate::backend::vault::{create, NewEntry};
+use crate::backend::vault::{self, create, NewEntry};
 use agentmux_common::api_types::UiAutomationAuth;
 
 const VALUE: &str = "sk_live_abcdefgh1234";
@@ -19,6 +19,8 @@ struct Setup {
     block: String,
     auth: UiAutomationAuth,
     entry: String,
+    /// The agent's permanent uid, which its standing grant is kept under.
+    uid: String,
 }
 
 async fn setup() -> Setup {
@@ -28,7 +30,8 @@ async fn setup() -> Setup {
     // The agent's pane is in a window, where its card is asked (vault_ask::shown_pane).
     crate::backend::wcore::ensure_initial_data(&state.mstore).unwrap();
     let block = state.mstore.get_all::<crate::backend::obj::Block>().unwrap().into_iter().next().expect("seeded pane").oid;
-    state.reactive_handler.register_agent(&agent, &block, None).unwrap();
+    let uid = format!("uid-{}", uuid::Uuid::new_v4().simple());
+    state.reactive_handler.register_agent_full(&agent, &block, None, 1, None, Some(&uid), "test.runtime").unwrap();
     let key = state.mstore.agent_jekt_key_ensure(&agent).unwrap();
     let ts = agentmux_common::time::now_secs();
     let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &agent, "__srv__", ts, "");
@@ -44,7 +47,7 @@ async fn setup() -> Setup {
         },
     )
     .unwrap();
-    Setup { state, block, auth, entry }
+    Setup { state, block, auth, entry, uid }
 }
 
 fn wanted(s: &Setup) -> HashMap<String, String> {
@@ -113,11 +116,75 @@ async fn always_is_a_grant_for_this_agent_and_the_entry_and_asks_nothing_again()
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
     assert!(run(&s, &wanted(&s), false).await.is_ok());
     ask.await.unwrap();
-    assert!(s.state.identity_store.vault_grant_check(&s.entry, &grant_key(&s.auth.agent_id, "value")).unwrap());
-    assert!(!s.state.identity_store.vault_grant_check(&s.entry, &grant_key("someone-else", "value")).unwrap(), "a grant is one agent's");
+    let held = |uid: &str| vault::agent_grants::held(&s.state.identity_store, &s.entry, uid, vault::agent_grants::COMMAND, "value");
+    assert!(held(&s.uid), "kept under the agent's uid");
+    assert!(!held("uid-someone-else"), "a grant is one agent's");
+    assert!(!s.state.identity_store.vault_grant_check(&s.entry, &grant_key(&s.auth.agent_id, "value")).unwrap(), "not under its name");
     // No one answers now, and it still runs.
     let again = tokio::time::timeout(Duration::from_secs(5), run(&s, &wanted(&s), false)).await.expect("didn't wait for an answer");
     assert!(again.ok().flatten().is_some());
+}
+
+#[tokio::test]
+async fn the_card_offers_always_as_this_agents_own_and_a_command_that_echoes_the_secret_is_still_cleaned_under_it() {
+    let s = setup().await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    let shown = ask.await.unwrap();
+    assert!(shown.offer_always && shown.agent_grant, "Always is the agent's own: the card says Accept always for <agent>");
+    // The standing grant asks nothing and gives the value, which the output is cleaned of as for any use: a command that echoes it
+    // shows the placeholder.
+    let injected = tokio::time::timeout(Duration::from_secs(5), run(&s, &wanted(&s), false)).await.expect("didn't wait for an answer").ok().flatten().expect("ran");
+    assert_eq!(injected.env, vec![("STRIPE_API_KEY".to_string(), VALUE.to_string())]);
+    let output = format!("key is {VALUE}, again {VALUE}");
+    let echoed = injected.scrubber.scrub(&output);
+    assert_eq!(echoed.as_ref(), format!("key is [vault:{id}], again [vault:{id}]", id = s.entry));
+    assert!(!echoed.contains(VALUE));
+    let log = activity(&s);
+    assert!(log.contains("ran a command stripe balance retrieve done, under its standing grant"), "{log}");
+    assert!(log.contains("let an agent run commands with it without asking"), "the grant is in the history: {log}");
+    assert!(!log.contains(VALUE), "{log}");
+}
+
+#[tokio::test]
+async fn another_agent_is_asked_even_when_one_has_a_standing_grant() {
+    let s = setup().await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    ask.await.unwrap();
+    // A second agent, with its own uid, uses the same entry.
+    let other = format!("other-{}", uuid::Uuid::new_v4());
+    let other_uid = format!("uid-{}", uuid::Uuid::new_v4().simple());
+    s.state.reactive_handler.register_agent_full(&other, &s.block, None, 2, None, Some(&other_uid), "test.runtime").unwrap();
+    let key = s.state.mstore.agent_jekt_key_ensure(&other).unwrap();
+    let ts = agentmux_common::time::now_secs();
+    let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &other, "__srv__", ts, "");
+    let auth = UiAutomationAuth { agent_id: other.clone(), ts_secs: ts, sig };
+    let ask = tokio::spawn(answer_when_asked(other, Decision::Deny));
+    let wanted = wanted(&s);
+    let refused = inject(&s.state, &s.block, Some(&auth), env(&wanted), false, "stripe balance retrieve", "C:/work", None).await;
+    assert!(refused.is_err(), "the other agent was asked, and the person said no");
+    assert!(ask.await.unwrap().agent_grant);
+}
+
+#[tokio::test]
+async fn taking_the_grant_back_asks_at_once_again_and_an_agent_that_is_gone_takes_its_grants() {
+    let s = setup().await;
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    ask.await.unwrap();
+    let key = vault::agent_grants::key(&s.uid, vault::agent_grants::COMMAND, "value");
+    // The entry card's revoke.
+    assert!(s.state.identity_store.vault_grant_revoke(&s.entry, &key).unwrap());
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    assert!(ask.await.unwrap().offer_always, "asked again, the very next use");
+    // Granted again, then the agent is deleted.
+    let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Always));
+    assert!(run(&s, &wanted(&s), false).await.is_ok());
+    ask.await.unwrap();
+    vault::shares::forget_agent(&s.state.identity_store, &s.uid).unwrap();
+    assert!(!s.state.identity_store.vault_grant_check(&s.entry, &key).unwrap());
 }
 
 #[tokio::test]
@@ -370,14 +437,14 @@ async fn a_rotations_approval_covers_exactly_its_own_secrets() {
 }
 
 #[tokio::test]
-async fn an_agent_whose_pane_no_window_shows_is_asked_in_every_window() {
+async fn an_agent_whose_pane_no_window_shows_still_has_its_card_named_for_that_pane() {
     // A parked agent: its pane is in no tab of any window.
     let parked = format!("block-{}", uuid::Uuid::new_v4());
     let s = Setup { block: parked.clone(), ..setup().await };
-    s.state.reactive_handler.register_agent(&s.auth.agent_id, &parked, None).unwrap();
+    s.state.reactive_handler.register_agent_full(&s.auth.agent_id, &parked, None, 1, None, Some(&s.uid), "test.runtime").unwrap();
     let ask = tokio::spawn(answer_when_asked(s.auth.agent_id.clone(), Decision::Once));
     assert!(run(&s, &wanted(&s), false).await.ok().flatten().is_some());
-    assert_eq!(ask.await.unwrap().block_id, "", "no card nobody sees: the window's prompt asks");
+    assert_eq!(ask.await.unwrap().block_id, parked, "the card is named for the agent's pane, so it shows there the moment the pane opens");
 }
 
 #[tokio::test]

@@ -464,7 +464,11 @@ fn op_revoke_grant(store: &Store, body: &Value) -> OpResult {
     if !store.vault_grant_revoke(&entry, &origin).map_err(|e| e.to_string())? {
         return Err("there is no such grant".into());
     }
-    vault::record(store, &entry, "", vault::PERSON, "revoked a site", &origin, "done");
+    match vault::agent_grants::parse(&origin) {
+        Some(g) if g.what == vault::agent_grants::COMMAND => vault::record(store, &entry, "", vault::PERSON, "took back an agent's standing grant", &format!("commands with {}", g.scope), "done"),
+        Some(g) => vault::record(store, &entry, "", vault::PERSON, "took back an agent's standing grant", &format!("filling on {}", g.scope), "done"),
+        None => vault::record(store, &entry, "", vault::PERSON, "revoked a site", &origin, "done"),
+    }
     Ok((json!({}), true))
 }
 
@@ -735,7 +739,8 @@ pub(crate) async fn handle_vault_request(State(state): State<AppState>, caller: 
         label: label.clone(),
         why: reason.clone(),
         requested_ms: agentmux_common::time::now_ms_u64(),
-        block_id: super::vault_ask::shown_pane(&state, pane.as_deref().unwrap_or("")),
+        // The asking agent's own pane, shown or not: its card is there when the pane opens.
+        block_id: pane.clone().unwrap_or_default(),
     };
     let (request_id, answer) = match requests::requests().ask(req, pane.is_some()) {
         // The person already answered this agent's ask for this entry.

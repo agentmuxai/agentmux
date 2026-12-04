@@ -44,6 +44,9 @@ pub struct UseRequest {
     /// Whether "Always on this site" is offered: only when the field looks like
     /// what the entry is.
     pub offer_always: bool,
+    /// With `offer_always`: "Always" is this agent's own standing grant for this entry (see `agent_grants`): the card says
+    /// "Accept always for <agent>", on this site for a fill. Not set where "Always" is for any agent on a site.
+    pub agent_grant: bool,
     /// Why the person is being asked: it is a new site, or the field doesn't look
     /// like what the entry is.
     pub reason: String,
