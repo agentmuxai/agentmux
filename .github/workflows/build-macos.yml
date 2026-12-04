@@ -779,6 +779,10 @@ jobs:
   sign:
     name: macOS arm64 — sign, notarize and staple
     needs: [gate, build]
+    # Explicit, not the default (success of every job in the chain): for a ref that predates the pieces, srv, host and helpers are
+    # skipped and `build` runs anyway, and GitHub then skips a job that needs `build` by its default condition (shown by a throwaway
+    # run of a chain of the same shape: a skipped, b runs after it, c needs b and is skipped).
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' }}
     runs-on: macos-latest
     # Two notarizations (the app, then the DMG) took up to 12.5 minutes each before the first one was added;
     # the rest is minutes. The limit fails a stuck notarization long before GitHub's 6-hour limit.
@@ -1040,6 +1044,7 @@ jobs:
   publish:
     name: macOS arm64 — check the DMG and publish it
     needs: [gate, sign]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.sign.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 30
     outputs:

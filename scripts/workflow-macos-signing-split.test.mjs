@@ -134,6 +134,18 @@ describe("the gate", () => {
         expect(pin).toBeGreaterThan(gate);
     });
 
+    // For a ref that predates the pieces, srv, host and helpers are skipped and `build` runs anyway. GitHub skips a job whose
+    // `needs` job ran after a skipped one when the job has only the default condition (a throwaway chain of that shape: a
+    // skipped, b ran, c needs b and was skipped), so `sign` and `publish` say what they need explicitly.
+    it("`sign` and `publish` run on the result of the job before them, so a rebuild of an older ref is signed and published", () => {
+        expect(jobText("sign")).toMatch(
+            /^ {4}if: \$\{\{ !cancelled\(\) && needs\.gate\.result == 'success' && needs\.build\.result == 'success' \}\}\s*$/m,
+        );
+        expect(jobText("publish")).toMatch(
+            /^ {4}if: \$\{\{ !cancelled\(\) && needs\.gate\.result == 'success' && needs\.sign\.result == 'success' \}\}\s*$/m,
+        );
+    });
+
     it("passes the verified commit on, and each building job checks out that commit, not the ref", () => {
         expect(jobText("gate")).toMatch(/sha: \$\{\{ steps\.pin\.outputs\.sha \}\}/);
         for (const job of [...PIECES, "build"]) {
